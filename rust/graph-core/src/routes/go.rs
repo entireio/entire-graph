@@ -8,6 +8,7 @@ use super::*;
 mod mounts;
 #[path = "go/package.rs"]
 mod package;
+pub(crate) use package::package_key;
 pub(super) use package::resolve_packages;
 use package::{fail, Source};
 

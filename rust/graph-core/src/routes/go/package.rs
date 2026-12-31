@@ -4,7 +4,9 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-fn package_key(f: &File) -> (&str, &str) {
+/// The directory and the name of the package clause, which keeps `app` and
+/// `app_test` apart.
+pub(crate) fn package_key(f: &File) -> (&str, &str) {
     let dir = f.path.rsplit_once('/').map_or("", |(d, _)| d);
     std::str::from_utf8(&f.content)
         .ok()

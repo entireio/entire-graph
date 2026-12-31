@@ -367,6 +367,33 @@ func Shadow(c pb.GreeterClient) { go func() { c := fake(); c.SayHello() }() }
 }
 
 #[test]
+fn a_go_server_is_registered_from_another_file() {
+    let server = "\u{feff}package main\ntype server struct{}\ntype twice struct{}\nfunc (s *server) SayHello() {}\n";
+    let embeds = "package main\nimport pb \"example.com/app/gen/greetpb\"\ntype full struct{ pb.UnimplementedGreeterServer }\nfunc (f *full) SayBye() {}\n";
+    let main = "package main\nimport pb \"example.com/app/gen/greetpb\"\nfunc main() { pb.RegisterGreeterServer(g, &server{}); pb.RegisterGreeterServer(g, &full{}); pb.RegisterGreeterServer(g, &twice{}) }\n";
+    let other = "package other\ntype server struct{}\nfunc (s *server) SayBye() {}\n";
+    assert_eq!(
+        links(&[
+            PROTO,
+            ("cmd/server.go", server),
+            ("cmd/embeds.go", embeds),
+            ("cmd/main.go", main),
+            (
+                "cmd/again_windows.go",
+                "package main\ntype twice struct{}\n"
+            ),
+            ("other/server.go", other),
+        ]),
+        [
+            "method:full.SayBye OVERRIDES rpc:Greeter.SayBye",
+            "method:server.SayHello OVERRIDES rpc:Greeter.SayHello",
+            "type:full IMPLEMENTS service:Greeter",
+            "type:server IMPLEMENTS service:Greeter",
+        ]
+    );
+}
+
+#[test]
 fn python_servers_and_clients() {
     let code = r#"
 import greet_pb2_grpc
@@ -792,7 +819,7 @@ def sent(): orders_producer.send("orders", b"x")
 const producer = new EmailProducer();
 export function mail() { producer.send({ topic: "welcome" }) }
 "#;
-    let made = "import { Kafka } from 'kafkajs';\nconst producer = new Kafka(c).producer();\nexport function sent() { producer.send({ topic: 'orders' }) }\n";
+    let made = "import { Kafka } from 'kafkajs';\nconst producer = new Kafka(c).producer();\nexport function sent() { producer.send({ topic: 'orders' }) }\nconst p = kafka.producer();\nexport function short() { p.send({ topic: 'orders', messages: [] }) }\nlet c: Consumer = kafka.consumer({ groupId: 'g' });\nexport function got() { c.subscribe({ topics: ['orders'] }) }\nexport function wrong() { p.subscribe({ topic: 'no' }); q.send({ topic: 'no' }) }\nconst m = new Mailer(); m = kafka.producer();\nexport function mixed() { m.send({ topic: 'no' }) }\n";
     assert_eq!(
         links(&[
             ("A.java", java),
@@ -802,8 +829,10 @@ export function mail() { producer.send({ topic: "welcome" }) }
             ("b.js", made)
         ]),
         [
+            "function:got LISTENS_ON external:channel:orders",
             "function:sent EMITS external:channel:orders",
             "function:sent EMITS external:channel:orders",
+            "function:short EMITS external:channel:orders",
             "method:A.asked EMITS external:channel:requests",
             "method:A.sent EMITS external:channel:orders",
         ]

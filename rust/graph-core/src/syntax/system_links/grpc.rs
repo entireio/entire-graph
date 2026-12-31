@@ -9,6 +9,7 @@
 //! code names the package it imports, that package must be the one the
 //! .proto file declares; otherwise the service name must be the only one.
 use super::*;
+use crate::syntax::registrations::package_key;
 use std::collections::HashSet;
 
 struct Service<'a> {
@@ -58,6 +59,8 @@ pub(super) struct Services<'a> {
     packages: HashMap<(&'a str, &'a str), Vec<&'a File>>,
     /// The client fields of the packages read so far.
     fields: std::cell::RefCell<HashMap<(&'a str, &'a str), std::rc::Rc<Fields>>>,
+    /// The links emitted so far. Two files may name the same server.
+    linked: std::cell::RefCell<HashSet<(String, String, String)>>,
 }
 
 /// The struct fields of a Go package that hold a client.
@@ -66,30 +69,6 @@ struct Fields {
     /// By type and field.
     clients: HashMap<(String, String), Bound>,
     names: HashSet<String>,
-}
-
-/// A Go file's package: its directory and the name its clause gives, which
-/// keeps `app` and `app_test` apart.
-fn package(f: &File) -> (&str, &str) {
-    let mut text = std::str::from_utf8(&f.content).unwrap_or("").trim_start();
-    loop {
-        let rest = if text.starts_with("//") {
-            text.split_once('\n')
-        } else if text.starts_with("/*") {
-            text.split_once("*/")
-        } else {
-            break;
-        };
-        text = rest.map_or("", |(_, rest)| rest.trim_start());
-    }
-    let name = text
-        .strip_prefix("package")
-        .and_then(|rest| {
-            rest.split(|c: char| c.is_whitespace() || c == ';' || c == '/')
-                .find(|w| !w.is_empty())
-        })
-        .unwrap_or("");
-    (directory(&f.path), name)
 }
 
 fn directory(path: &str) -> &str {
@@ -295,7 +274,7 @@ impl<'a> Services<'a> {
             );
         }
         for f in inv.files.iter().filter(|f| !f.skip && f.language == "Go") {
-            out.packages.entry(package(f)).or_default().push(f);
+            out.packages.entry(package_key(f)).or_default().push(f);
             if generated(f) {
                 continue;
             }
@@ -359,7 +338,7 @@ impl<'a> Services<'a> {
     /// The client fields of the structs of a Go file's package, each file
     /// read once with its own imports.
     fn fields(&self, f: &'a File) -> std::rc::Rc<Fields> {
-        let home = package(f);
+        let home = package_key(f);
         if let Some(known) = self.fields.borrow().get(&home) {
             return known.clone();
         }
@@ -463,9 +442,9 @@ impl<'a> Services<'a> {
             project: self.project(&f.path),
         };
         let lines = line_starts(&f.content);
-        let mut seen = HashSet::new();
         let mut add = |from: &str, to: &Symbol, kind: &str, fit: Fit, at: usize| {
-            if from == to.id || !seen.insert((from.to_owned(), to.id.clone(), kind.to_owned())) {
+            let link = (from.to_owned(), to.id.clone(), kind.to_owned());
+            if from == to.id || !self.linked.borrow_mut().insert(link) {
                 return;
             }
             let (evidence, reason) = match kind {
@@ -508,19 +487,29 @@ impl<'a> Services<'a> {
         };
         for (class, bound, at) in reader.servers(root) {
             let service = &self.all[bound.service];
-            let Some(owner) = owners.others.iter().find(|s| {
-                s.source_start_byte <= at && at < s.source_end_byte && s.name == class
-                    || f.language == "Go" && s.name == class && s.qualified_name == class
-            }) else {
-                continue;
-            };
-            add(&owner.id, service.symbol, "IMPLEMENTS", bound.fit, at);
-            // A Go type's methods may be in any file of its package.
+            // A Go type and its methods may be in any file of its package.
             let go = f.language == "Go";
-            let files = match self.packages.get(&package(f)).filter(|_| go) {
+            let files = match self.packages.get(&package_key(f)).filter(|_| go) {
                 Some(files) => files.as_slice(),
                 None => std::slice::from_ref(&f),
             };
+            let local = owners.others.iter().copied().find(|s| {
+                s.source_start_byte <= at && at < s.source_end_byte && s.name == class
+                    || go && s.name == class && s.qualified_name == class
+            });
+            // Files for different systems may each declare the type.
+            let shared = || {
+                let mut types = files.iter().flat_map(|other| &other.symbols).filter(|s| {
+                    go && s.name == class
+                        && s.qualified_name == class
+                        && !matches!(s.kind.as_str(), "function" | "method")
+                });
+                types.next().filter(|_| types.next().is_none())
+            };
+            let Some(owner) = local.or_else(shared) else {
+                continue;
+            };
+            add(&owner.id, service.symbol, "IMPLEMENTS", bound.fit, at);
             let prefix = format!("{}.", owner.qualified_name);
             for s in files.iter().flat_map(|other| &other.symbols) {
                 let own = s.container_id.as_str() == owner.id

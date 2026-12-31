@@ -152,6 +152,8 @@ struct Clients<'a> {
     /// The names on the lines that make a client with `kafka.producer()` or
     /// `kafka.consumer()`.
     made: HashSet<&'a str>,
+    /// Each name given such a client, with `producer` or `consumer`.
+    roles: HashSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Clients<'a> {
@@ -190,7 +192,14 @@ impl<'a> Clients<'a> {
             .filter(|line| line.contains(".producer(") || line.contains(".consumer("))
             .flat_map(|line| line.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$'))
             .collect();
-        Self { types, made }
+        // const p = kafka.producer(); this.c = new Kafka({}).consumer({})
+        let roles = re!(
+            r"(?P<name>[\w$]+)\s*(?::\s*[\w.]+\s*)?=\s*(?:await\s+)?(?:new\s+)?[\w$.]+(?:\([^()]*\))?\.(?P<role>producer|consumer)\("
+        )
+        .captures_iter(text)
+        .filter_map(|c| Some((c.name("name")?.as_str(), c.name("role")?.as_str())))
+        .collect();
+        Self { types, made, roles }
     }
 
     /// Whether every type the file gives a name is one of those, or None
@@ -230,18 +239,20 @@ impl<'a> Clients<'a> {
         if let Some(true) = self.typed(name, client) {
             return true;
         }
-        let lower = name.to_ascii_lowercase();
         // new Kafka(...).producer()
+        let typed = self.typed(name, |t| t.contains("Kafka") || client(t));
+        if self.roles.contains(&(name, kind)) && typed != Some(false) {
+            return true;
+        }
+        let lower = name.to_ascii_lowercase();
         lower.ends_with(kind)
-            && self
-                .typed(name, |t| t.contains("Kafka") || client(t))
-                .unwrap_or_else(|| {
-                    let plain: String = lower.split('_').collect();
-                    ["", "aio", "kafka", "share"]
-                        .iter()
-                        .any(|prefix| plain.strip_prefix(prefix) == Some(kind))
-                        || self.made.contains(name)
-                })
+            && typed.unwrap_or_else(|| {
+                let plain: String = lower.split('_').collect();
+                ["", "aio", "kafka", "share"]
+                    .iter()
+                    .any(|prefix| plain.strip_prefix(prefix) == Some(kind))
+                    || self.made.contains(name)
+            })
     }
 }
 

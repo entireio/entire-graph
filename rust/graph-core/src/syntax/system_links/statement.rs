@@ -228,7 +228,8 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
                 continue;
             }
             b'-' if next == b'-' => {
-                i += src[i..].iter().position(|&c| c == b'\n')?.max(2);
+                let rest = &src[i..];
+                i += rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
                 continue;
             }
             b'/' if next == b'*' => {
@@ -1062,6 +1063,8 @@ mod tests {
             ("SELECT * FROM `Work Queue`", "Work Queue"),
             ("SELECT * FROM \"Users\" WHERE \"Id\" = 1", "Users"),
             ("-- name: Get :one\nSELECT id FROM users;\n", "users"),
+            ("SELECT * FROM users -- read users", "users"),
+            ("SELECT * FROM users --", "users"),
             ("BEGIN; UPDATE a SET x = 1; DELETE FROM b; COMMIT", "a! b!"),
             ("SELECT EXTRACT(epoch FROM created) FROM users FOR UPDATE SKIP LOCKED", "users"),
             ("SELECT a IS DISTINCT FROM b FROM users", "users"),
