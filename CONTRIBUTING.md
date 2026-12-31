@@ -61,9 +61,10 @@ covers its comment script locally).
 The `merge-base compare` workflow builds your pull request's merge base and
 head and fails when a symbol or relation the merge base records on the fixture
 corpus is gone at the head, unless you list it with a reason in a new file
-of your own under `tools/mergebasecompare/intended-removals/`. Run it before
-pushing with
-`mise run compare:merge-base` (see `tools/mergebasecompare/README.md`).
+of your own under `tools/mergebasecompare/intended-removals/`. Push early and open
+a draft. Wait for this check to pass on the current head before marking a
+parser or resolver change ready for review. Run `mise run compare:merge-base`
+locally only to reproduce a CI failure (see `tools/mergebasecompare/README.md`).
 
 ## Changes that need more than code
 
@@ -144,8 +145,9 @@ pushing with
   base. For a ready pull request from this repository, a scheduled check
   can post a neutral `Merge conflict observed on PR #N` notice. When a pull
   request run starts, the file diagnostic can still name conflicts with a
-  changed base or another ready base. Resolve any conflicts and push to the
-  ready pull request, or mark a draft ready to start checks on its head.
+  changed base or another ready base. Resolve any conflicts and push
+  again. Drafts run the comparison. Marking a draft ready starts the other
+  applicable checks.
 - Report a suspected vulnerability privately as described in
   [SECURITY.md](SECURITY.md), not in a public issue.
 

@@ -33,10 +33,23 @@ class ReadyCITest(unittest.TestCase):
                 found.add(path.stem)
                 self.assertLessEqual(PR_EVENTS, set(events["pull_request"]["types"]))
                 self.check_concurrency(path.stem, workflow["concurrency"], len(events) == 1)
+                if path.stem == "merge-base-compare":
+                    self.check_draft_comparison(workflow["jobs"])
+                    continue
                 for key, job in workflow["jobs"].items():
                     with self.subTest(job=key):
                         self.check_guard(job)
         self.assertLessEqual(PR_WORKFLOWS, found)
+
+    def check_draft_comparison(self, jobs):
+        # Drafts need the entire comparison, including a failing report if a
+        # build or shard failed. Only cancellation should suppress the report.
+        self.assertEqual(set(jobs), {"build", "tool", "compare", "report"})
+        for key in ("build", "tool", "compare"):
+            self.assertNotIn("if", jobs[key])
+        self.assertCountEqual(jobs["compare"]["needs"], ["build", "tool"])
+        self.assertEqual(jobs["report"]["needs"], "compare")
+        self.assertEqual(jobs["report"]["if"], "${{ !cancelled() }}")
 
     def check_concurrency(self, name, concurrency, pr_only):
         # Groups must survive both a head change and a conversion to draft.
