@@ -106,8 +106,11 @@ class TargetSettingsTests(unittest.TestCase):
         for item in darwin["heavyPackages"]:
             self.assertTrue(item["binaryName"].endswith(".test"))
             self.assertNotIn(".exe", item["binaryName"])
-            filename = ("testmain_unix_test.go" if item["argument"] in ("./internal/cli", "./internal/sem")
-                        else "temp_darwin_test.go")
+            filename = {
+                "./internal/termsafe": "offline_git_test.go",
+                "./internal/cli": "testmain_unix_test.go",
+                "./internal/sem": "testmain_unix_test.go",
+            }.get(item["argument"], "temp_darwin_test.go")
             self.assertEqual([entry["file"] for entry in item["expectedTestMainDeclarations"]], [filename])
         for key in ("timeout", "shuffle", "testParallel", "goMaxProcs", "defaultWeightSeconds"):
             self.assertEqual(darwin[key], windows[key], key)

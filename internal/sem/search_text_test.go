@@ -438,3 +438,176 @@ func TestSearchTextFallbackAndScope(t *testing.T) {
 		t.Fatalf("did not fall back after losing the index: %+v", got.Stats)
 	}
 }
+
+// Compare the complete gzip stream, filters, offsets and footer as well as
+// the lookup decision. A silently disabled shortcut would pass equality alone.
+func TestSearchTextMemberReuse(t *testing.T) {
+	root := t.TempDir()
+	entry := func(letter string) cacheEntry {
+		e, err := newCacheEntry(root, "search", searchSnapshotCacheVersion(), strings.Repeat(letter, 64))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	first, second := entry("a"), entry("b")
+	opts := ProviderSnapshotOptions{extraction: &indexExtraction{entry: cacheEntry{relative: "variant"}, routedProfile: ProfileFull}}
+	const secret = "inventedCanaryValue"
+	const plain = "package x\r\nconst password = \"" + secret + "\"\r\n"
+	paths := []string{"a.go", "x\xff.txt", "binary", "lib.ts", "empty"}
+	files := []string{plain, string(utf16WithMark(plain, binary.LittleEndian)), "x\x00y", strings.Repeat("export const live = 2;\n", 128), ""}
+	sc := sourceContext{paths: paths}
+	build := func(target cacheEntry, reuse *searchTextReuse, expectHits bool) []byte {
+		t.Helper()
+		var dst bytes.Buffer
+		w := &searchTextWriter{dst: &dst, reuse: reuse}
+		for i, path := range paths {
+			p := w.prepare(path, files[i])
+			unchanged := i != 2 && (i != 0 || files[0] == plain)
+			if (p.member != nil) != (expectHits && unchanged) {
+				t.Fatalf("hit %q = %v", path, p.member != nil)
+			}
+			// Exercise the ordered fallback for an exhausted speculative window.
+			if i%2 != 0 {
+				p = nil
+			}
+			w.add(sc, providerFileResult{path: path, searchContent: &files[i], prepared: p})
+		}
+		if err := w.finish(target); err != nil {
+			t.Fatal(err)
+		}
+		if reuse != nil {
+			reuse.close()
+			if err := os.WriteFile(filepath.Join(root, searchTextEntry(target).relative), dst.Bytes(), 0600); err != nil {
+				t.Fatal(err)
+			}
+			reuse.publish(w.filterBytes)
+		}
+		return dst.Bytes()
+	}
+	firstBase := newSearchTextReuse(opts, first, "version")
+	if firstBase == nil {
+		t.Fatal("missing routed text base")
+	}
+	firstBytes := build(first, firstBase, false)
+	basePath := filepath.Join(root, firstBase.base.relative)
+	proofs, err := os.ReadFile(basePath)
+	if err != nil || bytes.Contains(proofs, []byte(secret)) {
+		t.Fatalf("unexpected reuse metadata: %v", err)
+	}
+	open := func() *searchTextReuse { return newSearchTextReuse(opts, second, "version") }
+	reuse := open()
+	defer reuse.close()
+	w := &searchTextWriter{reuse: reuse}
+	for _, in := range [][2]string{
+		{"b.go", plain}, {"a.go", strings.ReplaceAll(plain, "\r\n", "\n")}, {"a.go", strings.ReplaceAll(plain, "Canary", "CanaRy")}, {"a.go", files[1]}, {"x\xff.txt", plain}, {"binary", files[2]},
+	} {
+		if w.prepare(in[0], in[1]).member != nil {
+			t.Fatalf("reused changed or binary input for %q", in[0])
+		}
+	}
+	// Move every following member and change the first directory row.
+	files[0] += "// extra source bytes before every copied member\n"
+	want := build(second, nil, false)
+	if got := build(second, reuse, true); !bytes.Equal(got, want) {
+		t.Fatal("copied members differ from fresh sidecar")
+	}
+	idx := openSearchText(second)
+	if idx == nil {
+		t.Fatal("new directory failed integrity check")
+	}
+	for _, path := range paths[:2] {
+		content, ok := idx.read(path)
+		if !ok || strings.Contains(content, secret) {
+			t.Fatalf("unmasked or missing output for %q", path)
+		}
+	}
+	idx.file.Close()
+	if err := os.WriteFile(basePath, proofs, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("filter budget", func(t *testing.T) {
+		r := open()
+		defer r.close()
+		w := &searchTextWriter{reuse: r, dst: &bytes.Buffer{}, filterBytes: 24}
+		p := w.prepare(paths[3], files[3])
+		if p.member == nil {
+			t.Fatal("missing control hit")
+		}
+		row, _, _ := w.writeMember(sc, providerFileResult{path: paths[3], searchContent: &files[3], prepared: p})
+		if !bytes.Equal(row.Filter, searchTextFilter(files[3], 24)) {
+			t.Fatal("reused incompatible filter")
+		}
+	})
+	t.Run("incompatible", func(t *testing.T) {
+		for _, change := range []func(*ProviderSnapshotOptions){
+			func(o *ProviderSnapshotOptions) { o.extraction.entry.relative = "other-policy" },
+			func(o *ProviderSnapshotOptions) { o.ForceRebuild = true },
+			func(o *ProviderSnapshotOptions) { o.extraction.retry = true },
+			func(o *ProviderSnapshotOptions) { o.extraction.routedProfile = ProfileFast },
+			func(o *ProviderSnapshotOptions) { o.extraction.routedProfile = "" },
+			func(o *ProviderSnapshotOptions) { o.indexSpool = &indexSpool{growth: func() int64 { return 128 }} },
+		} {
+			o := opts
+			o.extraction = &indexExtraction{entry: opts.extraction.entry, routedProfile: ProfileFull}
+			change(&o)
+			r := newSearchTextReuse(o, second, "version")
+			if r != nil && r.file != nil {
+				r.close()
+				t.Fatal("read incompatible prior text")
+			}
+		}
+		if r := newSearchTextReuse(opts, second, "changed"); r.file != nil {
+			r.close()
+			t.Fatal("read another provider version")
+		}
+	})
+	filePath := filepath.Join(root, searchTextEntry(first).relative)
+	for _, tc := range []struct {
+		name, path string
+		source     []byte
+		offset     int
+	}{
+		{"marker", basePath, proofs, 0}, {"directory", filePath, firstBytes, len(firstBytes) - 37}, {"member", filePath, firstBytes, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := bytes.Clone(tc.source)
+			bad[tc.offset] ^= 1
+			if err := os.WriteFile(tc.path, bad, 0600); err != nil {
+				t.Fatal(err)
+			}
+			r := open()
+			w := &searchTextWriter{reuse: r}
+			p := w.prepare(paths[0], plain)
+			if p.member != nil || strings.Contains(p.raw, secret) || p.raw == "" {
+				t.Fatal("damaged bytes did not trigger fresh masking")
+			}
+			if tc.name == "member" && w.prepare(paths[3], files[3]).member == nil {
+				t.Fatal("damage disabled an unrelated intact member")
+			}
+			r.close()
+			if err := os.WriteFile(tc.path, tc.source, 0600); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	t.Run("symbolic link", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			return
+		} // link privileges vary
+		outside := filepath.Join(t.TempDir(), "lexical")
+		if err := os.WriteFile(outside, firstBytes, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filePath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filePath); err != nil {
+			t.Fatal(err)
+		}
+		if r := open(); r.file != nil {
+			r.close()
+			t.Fatal("accepted redirected member file")
+		}
+	})
+}

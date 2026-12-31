@@ -208,5 +208,10 @@ func rustCommand(ctx context.Context, binary, mode string) *membudget.Command {
 	cmd := exec.CommandContext(ctx, binary, mode)
 	gitutil.HideConsoleWindow(cmd)
 	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
+	if route, err := nextRoute(); err != nil {
+		cmd.Err = err
+	} else if route != "" {
+		cmd.Env = append(cmd.Env, nextEnv+"="+route)
+	}
 	return membudget.NewCommand(ctx, cmd)
 }

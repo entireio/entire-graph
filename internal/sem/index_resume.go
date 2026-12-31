@@ -115,7 +115,7 @@ func (c *indexExtraction) resume() {
 			// Keep a complete pack's resolution only while its parsed
 			// language is current. A .h can be keyed as C but read as C++.
 			old, ok := c.previous[path]
-			if !ok || old.Input != d.Input || old.Excluded != "" || old.Revision != fileIdentityRevision(old.Language) {
+			if !ok || old.Input != d.Input || old.Excluded != "" || old.Revision != fileIdentityRevision(old.Language) || !c.acceptsFrames(old) {
 				c.previous[path] = d
 			}
 		}
@@ -161,27 +161,35 @@ func (p *rustProvider) checkpoints(ctx context.Context) error {
 			Path, Language string
 			Count          *int
 			Symbols        *int
+			Facts          json.RawMessage
 		}
 		if err := json.Unmarshal(raw, &h); err != nil {
 			return err
 		}
 		key, ok := j.keys.LoadAndDelete(h.Path)
 		if h.Count != nil {
+			// A routed journal must be self-contained. Only a complete frame
+			// can replace an omitted or incompatible pack entry on resume.
+			d := declarationFrames{Language: h.Language}
+			if p.extraction.routedProfile != "" {
+				d.Facts = h.Facts
+				ok = ok && p.extraction.acceptsFrames(d)
+			}
 			rows.Reset()
 			for i := 0; i < *h.Count; i++ {
 				var m rustSymbol
 				if err := p.decode(ctx, &m); err != nil {
 					return err
 				}
-				if m.Symbol.FilePath != h.Path || len(m.Symbol.Aliases) > 0 || j.size+rows.Len() > maxExtractionBytes {
+				if m.Symbol.FilePath != h.Path || len(m.Symbol.Aliases) > 0 || j.size+rows.Len()+len(d.Facts) > maxExtractionBytes {
 					ok = false
 				}
 				if ok && enc.Encode(m) != nil {
 					ok = false
 				}
 			}
-			if ok && h.Language != "" && j.size+rows.Len() <= maxExtractionBytes {
-				d := declarationFrames{Input: key.(string), Language: h.Language, Revision: fileIdentityRevision(h.Language), Rows: rows.Bytes()}
+			if ok && h.Language != "" && j.size+rows.Len()+len(d.Facts) <= maxExtractionBytes {
+				d.Input, d.Revision, d.Rows = key.(string), fileIdentityRevision(h.Language), rows.Bytes()
 				d.Digest = d.checksum(d.Input)
 				frame.Reset()
 				if err := writeExtractionFrame(&frame, h.Path, d); err != nil {

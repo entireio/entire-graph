@@ -52,7 +52,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 	base := p.options
 	base.Profile = resolveProfile(opts.Profile).name
 	base.OnlyFiles = nil
-	engine, err := rustEnginePath()
+	engine, err := routedRustEnginePath(ctx)
 	if err != nil {
 		return ProviderSnapshot{}, false
 	}
