@@ -40,12 +40,46 @@ func runFieldLookup(t *testing.T, repo string, args ...string) (string, error) {
 	return out.String(), err
 }
 
+// fieldAnswer is what def, neighbors and impact have in common in JSON.
+type fieldAnswer struct {
+	Focus        *neighborEndpoint
+	Matches      []neighborFocus
+	Declarations []defDeclaration
+	fieldsLeftAside
+}
+
+// selected lists the definitions the answer is about, as `name file:line`.
+func (answer fieldAnswer) selected() string {
+	var out []string
+	add := func(name, file string, line int) { out = append(out, fmt.Sprintf("%s %s:%d", name, file, line)) }
+	if answer.Focus != nil {
+		add(answer.Focus.QualifiedName, answer.Focus.FilePath, answer.Focus.StartLine)
+	}
+	for _, match := range answer.Matches {
+		add(match.Symbol.QualifiedName, match.Symbol.FilePath, match.Symbol.StartLine)
+	}
+	for _, declaration := range answer.Declarations {
+		add(declaration.QualifiedName, declaration.FilePath, declaration.StartLine)
+	}
+	return strings.Join(out, ", ")
+}
+
+func answerFieldLookup(t *testing.T, repo string, args ...string) fieldAnswer {
+	t.Helper()
+	out, err := runFieldLookup(t, repo, append(args, "--format", "json")...)
+	var answer fieldAnswer
+	if err != nil || json.Unmarshal([]byte(out), &answer) != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out)
+	}
+	return answer
+}
+
 // A Python field that shares its name with one function, method or class
 // leaves that definition the answer, and the answer names the field.
 func TestLookupPrefersOneDefinitionOverPythonFields(t *testing.T) {
 	t.Parallel()
 	repo := pythonFieldsRepo(t)
-	note := "Also 3 fields of this name: A.limit (limits.py:13), B.limit (limits.py:20), C.limit (limits.py:27); add --kind field to select them."
+	note := "Also 3 fields of this name: A.limit (limits.py:13), B.limit (limits.py:20), C.limit (limits.py:27); add --kind field to select one."
 	for _, verb := range []string{"def", "neighbors", "impact"} {
 		formats := []string{"text"}
 		if verb == "neighbors" {
@@ -57,16 +91,9 @@ func TestLookupPrefersOneDefinitionOverPythonFields(t *testing.T) {
 				t.Errorf("%s --format %s: %v\n%s", verb, format, err, out)
 			}
 		}
-		out, err := runFieldLookup(t, repo, verb, "--symbol", "limit", "--format", "json")
-		var got struct {
-			OtherFields      []neighborEndpoint `json:"other_fields"`
-			OtherFieldsTotal int                `json:"other_fields_total"`
-		}
-		if err != nil || json.Unmarshal([]byte(out), &got) != nil {
-			t.Fatalf("%s: %v\n%s", verb, err, out)
-		}
-		if got.OtherFieldsTotal != 3 || len(got.OtherFields) != 3 || got.OtherFields[0].QualifiedName != "A.limit" {
-			t.Errorf("%s: other fields = %d %+v", verb, got.OtherFieldsTotal, got.OtherFields)
+		got := answerFieldLookup(t, repo, verb, "--symbol", "limit")
+		if got.selected() != "limit limits.py:1" || got.OtherFieldsTotal != 3 || len(got.OtherFields) != 3 || got.OtherFields[0].QualifiedName != "A.limit" {
+			t.Errorf("%s: %s, other fields = %d %+v", verb, got.selected(), got.OtherFieldsTotal, got.OtherFields)
 		}
 
 		// Two functions stay ambiguous, and so do fields alone.
@@ -82,16 +109,19 @@ func TestLookupPrefersOneDefinitionOverPythonFields(t *testing.T) {
 			name, at string
 		}{
 			{[]string{"A.limit"}, "A.limit", "limits.py:13"},
-			{[]string{"limits.py:13"}, "A.limit", "limits.py:13"},
+			// A field of a class body; line 13 is in a method, see
+			// TestLineInPythonMethodSelectsTheMethod.
+			{[]string{"limits.py:10"}, "A.label", "limits.py:10"},
+			{[]string{"limits.py:13", "--kind", "field"}, "A.limit", "limits.py:13"},
 			{[]string{"size", "--kind", "field"}, "Box.size", "sizes.py:6"},
 		} {
-			out, err := runFieldLookup(t, repo, append([]string{verb, "--format", "text", "--symbol"}, field.args...)...)
-			if err != nil || strings.Contains(out, "of this name") || !strings.Contains(out, field.name) && !strings.Contains(out, field.at) {
-				t.Errorf("%s %v: %v\n%s", verb, field.args, err, out)
+			got := answerFieldLookup(t, repo, append([]string{verb, "--symbol"}, field.args...)...)
+			if got.selected() != field.name+" "+field.at || got.OtherFieldsTotal != 0 {
+				t.Errorf("%s %v = %s, other fields %+v", verb, field.args, got.selected(), got.OtherFields)
 			}
 		}
 		// The rule is for Python alone.
-		out, err = runFieldLookup(t, repo, verb, "--format", "text", "--symbol", "total")
+		out, err := runFieldLookup(t, repo, verb, "--format", "text", "--symbol", "total")
 		if verb != "def" && err == nil || strings.Contains(out, "of this name") {
 			t.Errorf("%s total: %v\n%s", verb, err, out)
 		}
@@ -114,5 +144,86 @@ func TestImpactListsPythonMethodsBeforeFields(t *testing.T) {
 	}
 	if strings.Join(names, " ") != "last first" || got.Siblings.Total != 5 {
 		t.Fatalf("siblings = %v of %d", names, got.Siblings.Total)
+	}
+}
+
+// A line of a method selects the method, also where the method assigns a
+// field on it, as a stack trace that names the line expects. The answer names
+// the field. A line of a class body selects the field declared there.
+func TestLineInPythonMethodSelectsTheMethod(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, "bank.py", "class Account:\n"+
+		"    rates = [\n        1,\n    ]\n\n"+
+		"    def __init__(self, owner):\n        self.owner = owner\n        self.rows = [\n            1,\n        ]\n\n"+
+		"    def one(self): self.single = 1\n\n\n"+
+		"def make():\n    class Local:\n        depth = 1\n\n        def set(self):\n            self.width = 2\n\n    return Local\n")
+	git(t, repo, "init", "-q")
+	git(t, repo, "add", ".")
+	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
+	for _, verb := range []string{"def", "neighbors", "impact"} {
+		for _, tc := range []struct {
+			line, focus, aside string
+		}{
+			{"2", "Account.rates bank.py:2", ""},
+			{"3", "Account.rates bank.py:2", ""},
+			{"6", "Account.__init__ bank.py:6", ""},
+			{"7", "Account.__init__ bank.py:6", "Account.owner"},
+			{"8", "Account.__init__ bank.py:6", "Account.rows"},
+			{"9", "Account.__init__ bank.py:6", ""},
+			{"12", "Account.one bank.py:12", "Account.single"},
+			{"17", "Local.depth bank.py:17", ""},
+			{"20", "Local.set bank.py:19", "Local.width"},
+		} {
+			got := answerFieldLookup(t, repo, verb, "--symbol", "bank.py:"+tc.line)
+			aside := ""
+			for _, field := range got.OtherFields {
+				aside += field.QualifiedName
+			}
+			if got.selected() != tc.focus || aside != tc.aside {
+				t.Errorf("%s bank.py:%s = %s aside %q, want %s aside %q", verb, tc.line, got.selected(), aside, tc.focus, tc.aside)
+			}
+		}
+		out, err := runFieldLookup(t, repo, verb, "--symbol", "bank.py:7", "--format", "text")
+		if want := "Also 1 field on this line: Account.owner (bank.py:7); add --kind field to select it."; err != nil || !strings.Contains(out, want) {
+			t.Errorf("%s: %v\n%s", verb, err, out)
+		}
+	}
+}
+
+// `path` selects its ends by the same rule and names the fields it left aside.
+func TestPathNamesPythonFieldsLeftAside(t *testing.T) {
+	t.Parallel()
+	repo := pythonFieldsRepo(t)
+	for _, tc := range []struct {
+		from, to, note string
+		err            bool
+	}{
+		{"caller", "limit", "To: also 3 fields of this name: A.limit (limits.py:13), B.limit (limits.py:20), C.limit (limits.py:27); use a qualified name to select one.", false},
+		{"limit", "Wide.focus", "From: also 3 fields of this name: ", true},
+		{"limits.py:13", "Wide.focus", "From: also 1 field on this line: A.limit (limits.py:13); use a qualified name to select it.", true},
+	} {
+		out, err := runFieldLookup(t, repo, "path", "--from", tc.from, "--to", tc.to)
+		if (err != nil) != tc.err || !strings.Contains(out, tc.note) {
+			t.Errorf("path %s %s: %v\n%s", tc.from, tc.to, err, out)
+		}
+	}
+	out, err := runFieldLookup(t, repo, "path", "--from", "caller", "--to", "limit", "--format", "json")
+	var got struct {
+		From      []neighborEndpoint `json:"from_other_fields"`
+		FromTotal int                `json:"from_other_fields_total"`
+		To        []neighborEndpoint `json:"to_other_fields"`
+		ToTotal   int                `json:"to_other_fields_total"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got.FromTotal != 0 || got.From != nil || got.ToTotal != 3 || len(got.To) != 3 || got.To[0].QualifiedName != "A.limit" {
+		t.Errorf("path fields = %+v", got)
+	}
+	// A field that is asked for is an end of its own.
+	out, _ = runFieldLookup(t, repo, "path", "--from", "caller", "--to", "A.limit")
+	if strings.Contains(out, "also ") {
+		t.Errorf("path to a field:\n%s", out)
 	}
 }

@@ -142,18 +142,15 @@ type impactResponse struct {
 	DisambiguationRequired bool               `json:"disambiguation_required"`
 	Definitions            []neighborEndpoint `json:"definitions,omitempty"`
 	Focus                  *neighborEndpoint  `json:"focus,omitempty"`
-	// OtherFields names the first of the Python fields that share the name and
-	// were left aside for its one other definition. See python_fields.go.
-	OtherFields      []neighborEndpoint `json:"other_fields,omitempty"`
-	OtherFieldsTotal int                `json:"other_fields_total,omitempty"`
-	Container        *neighborEndpoint  `json:"container,omitempty"`
-	References       *impactSection     `json:"references,omitempty"`
-	Callers          impactSection      `json:"callers"`
-	Callees          impactSection      `json:"callees"`
-	TypeConsumers    impactSection      `json:"type_consumers"`
-	Contracts        *impactSection     `json:"contracts,omitempty"`
-	Proofs           *impactSection     `json:"proofs,omitempty"`
-	GhostUses        *impactSection     `json:"ghost_uses,omitempty"`
+	fieldsLeftAside
+	Container     *neighborEndpoint `json:"container,omitempty"`
+	References    *impactSection    `json:"references,omitempty"`
+	Callers       impactSection     `json:"callers"`
+	Callees       impactSection     `json:"callees"`
+	TypeConsumers impactSection     `json:"type_consumers"`
+	Contracts     *impactSection    `json:"contracts,omitempty"`
+	Proofs        *impactSection    `json:"proofs,omitempty"`
+	GhostUses     *impactSection    `json:"ghost_uses,omitempty"`
 	// Readers lists the code that reads the focus as a value, such as a
 	// constant. It is present only when there is one.
 	Readers *impactSection `json:"readers,omitempty"`
@@ -557,7 +554,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	focus := focuses[0]
 	focusEndpoint := endpointForSymbol(focus)
 	response.Focus = &focusEndpoint
-	response.OtherFields, response.OtherFieldsTotal = fieldsAside(snapshot.Symbols, ref, focuses)
+	response.fieldsLeftAside = fieldsAside(snapshot.Symbols, ref, focuses)
 	// Callers come from CALLS edges only; disclose the value references they cannot
 	// include. See value_refs.go.
 	response.Warnings = withValueReferenceDisclosure(response.Warnings, focusEndpoint)
@@ -1109,7 +1106,7 @@ func writeImpactText(out io.Writer, response impactResponse) {
 		return
 	}
 
-	if note := fieldsAsideNote(response.OtherFields, response.OtherFieldsTotal); note != "" {
+	if note := response.note(); note != "" {
 		fmt.Fprintln(out, note)
 		fmt.Fprintln(out)
 	}

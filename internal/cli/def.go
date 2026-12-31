@@ -137,20 +137,17 @@ type defResponse struct {
 	FuzzyMatchKind   string           `json:"fuzzy_match_kind,omitempty"`
 	Declarations     []defDeclaration `json:"declarations"`
 	DeclarationTotal int              `json:"declarations_total"`
-	// OtherFields names the first of the Python fields that share the name and
-	// were left aside for its one other definition. See python_fields.go.
-	OtherFields      []neighborEndpoint     `json:"other_fields,omitempty"`
-	OtherFieldsTotal int                    `json:"other_fields_total,omitempty"`
-	Truncated        bool                   `json:"truncated"`
-	BudgetOmitted    *defBudgetOmission     `json:"budget_omitted,omitempty"`
-	Warnings         []sem.ProviderWarning  `json:"warnings"`
-	PartialFailures  []sem.PartialFailure   `json:"partial_failures"`
-	Completeness     sem.CompletenessReport `json:"completeness"`
-	Overlay          *sem.OverlayStats      `json:"worktree_overlay,omitempty"`
-	IndexCacheHit    bool                   `json:"index_cache_hit"`
-	IndexLatencyMS   int64                  `json:"index_latency_ms"`
-	QueryLatencyMS   int64                  `json:"query_latency_ms"`
-	TotalLatencyMS   int64                  `json:"total_latency_ms"`
+	fieldsLeftAside
+	Truncated       bool                   `json:"truncated"`
+	BudgetOmitted   *defBudgetOmission     `json:"budget_omitted,omitempty"`
+	Warnings        []sem.ProviderWarning  `json:"warnings"`
+	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
+	Completeness    sem.CompletenessReport `json:"completeness"`
+	Overlay         *sem.OverlayStats      `json:"worktree_overlay,omitempty"`
+	IndexCacheHit   bool                   `json:"index_cache_hit"`
+	IndexLatencyMS  int64                  `json:"index_latency_ms"`
+	QueryLatencyMS  int64                  `json:"query_latency_ms"`
+	TotalLatencyMS  int64                  `json:"total_latency_ms"`
 	// SkippedMentions names skipped files that contain the asked-for name
 	// when no declaration matched; see sem.SkippedNameMentions.
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
@@ -793,7 +790,7 @@ func buildDefResponse(snapshot sem.ProviderSnapshot, flags defFlags) defResponse
 	response.FuzzyMatchKind = index.fuzzyKind
 	for _, form := range defQualifiedNameForms(strings.TrimSpace(flags.Symbol)) {
 		ref := parseSymbolRef(form, flags.File, flags.Line, flags.Kind, index.repoRoot, index.filePaths)
-		if response.OtherFields, response.OtherFieldsTotal = fieldsAside(index.symbols, ref, matches); response.OtherFieldsTotal > 0 {
+		if response.fieldsLeftAside = fieldsAside(index.symbols, ref, matches); response.OtherFieldsTotal > 0 {
 			break
 		}
 	}
@@ -1346,7 +1343,7 @@ func renderDefText(response defResponse, limit int) []byte {
 		fmt.Fprintf(&buffer, "(+%d more declaration%s named %s; narrow with --file, --line or --kind)\n",
 			omitted, pluralSuffix(omitted), response.Query)
 	}
-	if note := fieldsAsideNote(response.OtherFields, response.OtherFieldsTotal); note != "" {
+	if note := response.note(); note != "" {
 		fmt.Fprintln(&buffer, note)
 	}
 	return []byte(buffer.String())

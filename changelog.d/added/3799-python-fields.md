@@ -9,5 +9,7 @@ known class, following base classes in the repository. `entire graph impact
 changes, and `query` ranks as before. A changed class-level value or
 annotation now shows in `diff` and `commit` as a change of the field instead
 of the class. A name that one function, method or class shares with fields
-still selects that definition in `def`, `neighbors` and `impact`; the answer
-names the fields, in JSON as `other_fields` and `other_fields_total`.
+still selects that definition in `def`, `neighbors`, `impact` and `path`, and
+a `<file>:<line>` address inside a method still selects the method; the answer
+names the fields, in JSON as `other_fields` and `other_fields_total`
+(`from_other_fields` and `to_other_fields` in `path`).

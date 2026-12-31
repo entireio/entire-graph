@@ -145,13 +145,10 @@ type neighborResponse struct {
 	FocusMatchesTruncated  bool              `json:"focus_matches_truncated"`
 	DisambiguationRequired bool              `json:"disambiguation_required"`
 	Matches                []neighborFocus   `json:"matches"`
-	// OtherFields names the first of the Python fields that share the name and
-	// were left aside for its one other definition. See python_fields.go.
-	OtherFields      []neighborEndpoint    `json:"other_fields,omitempty"`
-	OtherFieldsTotal int                   `json:"other_fields_total,omitempty"`
-	Warnings         []sem.ProviderWarning `json:"warnings,omitempty"`
-	PartialFailures  []sem.PartialFailure  `json:"partial_failures"`
-	Stats            sem.ProviderStats     `json:"stats"`
+	fieldsLeftAside
+	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
+	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
+	Stats           sem.ProviderStats     `json:"stats"`
 	// SkippedMentions names skipped files that contain the asked-for name
 	// when no symbol matched; see sem.SkippedNameMentions.
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
@@ -524,7 +521,7 @@ func buildNeighborResponseFromReader(
 		return response
 	}
 
-	response.OtherFields, response.OtherFieldsTotal = fieldsAside(snapshot.Symbols, ref, focuses)
+	response.fieldsLeftAside = fieldsAside(snapshot.Symbols, ref, focuses)
 
 	// Index the requested adjacency once. Keep only the best deterministic
 	// --limit edges while scanning so a high-degree symbol does not accumulate
@@ -998,7 +995,7 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 			fmt.Fprintln(out)
 		}
 		fmt.Fprintf(out, "Focus: %s\n", formatNeighborFocus(match.Symbol))
-		if note := fieldsAsideNote(response.OtherFields, response.OtherFieldsTotal); note != "" {
+		if note := response.note(); note != "" {
 			fmt.Fprintln(out, note)
 		}
 		// A section that was never queried must not be printed as an empty
@@ -1118,8 +1115,8 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 			fmt.Sprintf("F %s:%d %s\n", focusPath, focus.StartLine, termsafe.Line(endpointDisplayName(focus))),
 			fmt.Sprintf("F %s:%d\n", focusPath, focus.StartLine),
 		)
-		if note := fieldsAsideNote(response.OtherFields, response.OtherFieldsTotal); note != "" {
-			appendVariant(note+"\n", fmt.Sprintf("+%d fields: --kind field\n", response.OtherFieldsTotal))
+		if note := response.note(); note != "" {
+			appendVariant(note+"\n", fmt.Sprintf("+%d field(s): --kind field\n", response.OtherFieldsTotal))
 		}
 	}
 
