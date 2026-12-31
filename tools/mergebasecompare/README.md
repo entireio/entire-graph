@@ -6,8 +6,13 @@ This comparison checks the other direction mechanically: every symbol and
 relation that the change's merge base records on the fixture corpus must still
 be recorded at the head, unless the change says it means to remove it.
 
-It runs on pull requests ready for review as the `merge-base compare` workflow
-(`.github/workflows/merge-base-compare.yml`) and locally as
+Push early and open a draft. The `merge-base compare` workflow
+(`.github/workflows/merge-base-compare.yml`) runs when you open or reopen
+a pull request or push a new head, whether the pull request is a draft or
+ready for review. Changing draft status alone leaves the run in place.
+Check the final `merge-base compare` job summary for removals.
+Before marking a parser or resolver change ready for review, wait for that
+job to pass on the current head. Run locally only to reproduce a CI failure.
 
     mise run compare:merge-base            # against origin/main
     mise run compare:merge-base -- --base-ref upstream/main --summary /tmp/summary.md
@@ -30,7 +35,7 @@ that ignores the switch exits 2. No merge base or removal lists are used.
 
 ## Pull request family parity
 
-Every pull request runs the fixture corpus, provider fixtures and language
+Every ready pull request runs the fixture corpus, provider fixtures and language
 matrix through the CLI in isolated test workers. To repeat the job after building the companion,
 run the following from the repository root on Linux or macOS.
 
