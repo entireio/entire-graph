@@ -608,7 +608,8 @@ pub(super) fn collisions<'a>(file: &'a File, bindings: &'a imports::Bindings) ->
     if !js(&file.language) {
         return HashSet::new();
     }
-    let local_script = matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+    let local_script = (matches!(file.language.as_str(), "JavaScript" | "TypeScript")
+        && crate::next::use_family(&file.language))
         || (file.language == "Svelte" && crate::next::selected("Svelte"));
     file.symbols
         .iter()
@@ -642,7 +643,11 @@ impl<'c> Calls<'c> {
     // A renamed local export has already supplied its public key. Multiple
     // targets (including star exports) still need ordinary arbitration.
     pub(super) fn private_import(&self, bound: &imports::Binding<'_>, name: &str) -> bool {
-        if !bound.js_named_import || bound.js_export_key.is_some() || bound.raw.len() != 1 {
+        if !bound.js_named_import
+            || bound.js_export_key.is_some()
+            || bound.raw.len() != 1
+            || !crate::next::use_family(&self.source.language)
+        {
             return false;
         }
         let mut targets = bound
@@ -1021,10 +1026,11 @@ impl Calls<'_> {
         name: &str,
     ) -> Option<&crate::syntax::js_scopes::ScopedUse> {
         self.raw_use(from, name).filter(|sites| {
-            !from.is_some_and(|s| {
-                !self.nested_declaration(s, name)
-                    && self.legacy_nested_lookup(s, name, sites, false)
-            })
+            !crate::next::use_family(&self.source.language)
+                || !from.is_some_and(|s| {
+                    !self.nested_declaration(s, name)
+                        && self.legacy_nested_lookup(s, name, sites, false)
+                })
         })
     }
 
@@ -1046,6 +1052,9 @@ impl Calls<'_> {
         offsets: &[usize],
     ) -> Option<crate::syntax::js_scopes::ScopedUse> {
         let sites = self.raw_use(Some(from), name)?;
+        if !crate::next::use_family(&from.language) {
+            return Some(sites.at(offsets));
+        }
         // A return flow can still be attributed to the wrapper when a
         // direct child declaration prevents a corresponding CALLS edge.
         let mut usage = sites.at(offsets);
@@ -1179,7 +1188,8 @@ impl Calls<'_> {
         let Some(s) = from else { return false };
         // A nested declaration looks like a call in a text scan, even on
         // a shared line. Prefer lexical sites for imported and local names.
-        let script = matches!(s.language.as_str(), "JavaScript" | "TypeScript");
+        let script = matches!(s.language.as_str(), "JavaScript" | "TypeScript")
+            && crate::next::use_family(&s.language);
         // A nested listener can hide the action's own name. A callback
         // parameter can also hide a sibling function in the script.
         // Only suppress a name when every candidate use is shadowed.

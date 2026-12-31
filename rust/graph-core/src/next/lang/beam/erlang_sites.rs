@@ -185,7 +185,11 @@ pub(in crate::syntax) fn named_invocations(
         return;
     };
     let src = view.src;
-    if facts.conditional || view.root.has_error() || !src.windows(3).any(|w| w == b"fun") {
+    if !crate::next::use_family("Erlang")
+        || facts.conditional
+        || view.root.has_error()
+        || !src.windows(3).any(|w| w == b"fun")
+    {
         return;
     }
     let mut targets = HashMap::new();

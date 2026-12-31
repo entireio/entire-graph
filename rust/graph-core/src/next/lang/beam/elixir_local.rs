@@ -202,7 +202,7 @@ fn local_calls(
 
 pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     let src = view.src;
-    if view.root.has_error() {
+    if !crate::next::use_family("Elixir") || view.root.has_error() {
         return;
     }
     let current = src.windows(10).any(|s| s == b"__MODULE__");

@@ -86,7 +86,7 @@ fn sites(block: &str) -> BTreeMap<(String, String), Vec<usize>> {
 }
 
 pub(super) struct Project<'a> {
-    modules: HashSet<(&'a str, &'a str)>,
+    pub(super) modules: HashSet<(&'a str, &'a str)>,
     facts: HashMap<&'a str, &'a Facts>,
     headers: HashMap<&'a str, Option<(&'a str, &'a Facts)>>,
 }

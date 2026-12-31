@@ -46,6 +46,8 @@ pub(crate) mod full_go;
 mod haskell;
 #[path = "../lang/scientific/bindings.rs"]
 mod julia;
+#[path = "../../edges/erlang.rs"]
+mod legacy_erlang;
 #[path = "../lang/markup/links.rs"]
 mod markdown;
 #[path = "members.rs"]
@@ -994,7 +996,9 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                     .filter(|(_, end)| **end <= range.end)
                     .map(|(&start, &end)| start - range.start..end - range.start)
                     .collect()
-            } else if rules.java_receivers && matches!(from.kind.as_str(), "method" | "annotation")
+            } else if rules.java_receivers
+                && crate::next::use_family("Java")
+                && matches!(from.kind.as_str(), "method" | "annotation")
             {
                 java_methods::nested(from, &f.symbols[index + 1..], &range)
             } else if static_block || task {
@@ -1038,7 +1042,13 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 .and_then(|idx| calls.java_receivers(idx, from, call_block, range.start, emit));
             let call_block = java.as_deref().unwrap_or(call_block);
             if rules.pass == FilePass::Erlang {
-                erlang.scan(from, block, range.start, &global, sites, emit);
+                if crate::next::use_family("Erlang") {
+                    erlang.scan(from, block, range.start, &global, sites, emit);
+                } else {
+                    specialists::scan(f, range.clone(), sites, emit, |emit| {
+                        legacy_erlang::scan(from, block, &global, &erlang.modules, emit)
+                    });
+                }
             } else if let Some(imports) = &haskell_imports {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
                     imports.scan(from, block, &global, emit)

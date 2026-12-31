@@ -49,6 +49,13 @@ fn cue_field(n: Node, src: &[u8], context: &mut Context, out: &mut Declarations)
     if n.ty() != b"field" {
         return Enter::Continue;
     }
+    if !crate::next::use_family("CUE") {
+        // The original reader treats the first label as a flat declaration.
+        if let Some(label) = n.text(src).split(|&b| b == b':').next() {
+            out.emit(n, Field, context.owner, trim(label), 0);
+        }
+        return Enter::Children;
+    }
     // CUE's "a: b: value" has two labels on the same field node.
     // Each label establishes a scope for the next one and the expression.
     for label in n.children().into_iter().filter(|c| c.ty() == b"label") {
