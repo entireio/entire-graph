@@ -520,14 +520,14 @@ exists, its total bytes and files, the staging files in it, and bytes per
 family (`cache` in `--json`). It only reads, follows no link, and stops after
 one million files with `truncated` set.
 
-A writer fills a `.<prefix>-<random>.json.gz` staging file and renames it into
-place, so a killed run can leave one behind. The next command that writes the
-cache removes staging files older than 24 hours from the `search`, `records`
-and `stats` families. It runs only when the command refreshes the version
-directory's `last-used.marker`, which happens at most once per hour across
-every process sharing the cache, so a cache hit does not pay for the walk.
-`index` sweeps on every run, whatever the marker says. A live writer keeps touching its staging file, so it is
-never that old.
+A writer fills a `.<prefix>-<hex>.json.gz` staging file and renames it into
+place. A killed process can leave the file behind. Cache writes check for
+abandoned files older than 24 hours when they refresh the version directory's
+`last-used.marker`, at most once per hour across processes. The sweep covers
+the `search`, `records`, `extraction` and `stats` families. An explicit
+`index` checks on every run. A live owner protects its staging file even
+when writing pauses for longer than 24 hours. Reuse of a process ID can
+delay cleanup.
 
 `entire graph cache prune` removes key-addressed artifacts no write has touched
 for `--older-than` (`<n>h`, `<n>d` or `<n>w`, default `30d`), staging files
@@ -538,16 +538,17 @@ the next command that needs it rebuilds it. A version directory with a lock
 another process holds is skipped. `--dry-run` reports without removing;
 `--format json` prints the counts.
 
-Local search publications also check for entries from missing worktrees
-and abandoned staging files. This pass stops after 256 checks or 50 ms,
-whichever comes first. A warm `index` also rechecks retired worktrees.
-The [retention window](store-contract.md) protects live HEAD trees across
-policy variants. Reclaiming a snapshot means its next use needs a re-index.
+During `index`, staging cleanup and local worktree reclamation share a
+limit of 256 file checks or 50 ms of cleanup work. Directory entries count
+toward the limit. The pass checks its deadline between filesystem operations
+and can defer work to a later run. The ordinary recency sort at publication
+is separate. A warm `index` also checks for retired worktrees.
 
-The `reclaimable_files` count in `cache prune` reports files associated
-with missing local checkouts and staging files over 24 hours old. It does
-not change the manual age threshold. Protected trees, busy writers and the
-automatic pass limits can defer removal.
+The `reclaimable_files` count reports artifacts of retired local worktrees
+and abandoned staging files over 24 hours old. Manual removal still uses
+the age threshold. The [retention window](store-contract.md) protects live
+HEAD trees across policy variants. Asking for an evicted tree requires a
+new index.
 
 Both the sweep and `prune` stay beneath the cache root, open every directory
 with the redirect checks above, never follow a link, and touch only the

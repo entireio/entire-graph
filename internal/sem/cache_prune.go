@@ -95,13 +95,13 @@ func noteCacheVersionUse(cacheDir, family, version string) {
 // stale staging files every time, whatever the use marker says: `index` is the
 // explicit maintenance-time write that promises a clean cache, and it pays a
 // full build anyway, so the walk is not a hit-path cost.
-func noteIndexCacheVersionUse(cacheDir, family, version string) {
-	noteCacheVersionUseSweeping(cacheDir, family, version, true)
+func noteIndexCacheVersionUse(cacheDir, family, version string) *reclaimBudget {
+	return noteCacheVersionUseSweeping(cacheDir, family, version, true)
 }
 
-func noteCacheVersionUseSweeping(cacheDir, family, version string, alwaysSweep bool) {
+func noteCacheVersionUseSweeping(cacheDir, family, version string, alwaysSweep bool) *reclaimBudget {
 	if cacheDir == "" {
-		return
+		return nil
 	}
 	now := time.Now()
 	refreshed := noteCacheVersionReadAt(cacheDir, family, version, now)
@@ -109,8 +109,21 @@ func noteCacheVersionUseSweeping(cacheDir, family, version string, alwaysSweep b
 		PruneStaleCacheVersions(cacheDir)
 	}
 	if refreshed || alwaysSweep {
-		sweepStaleCacheStaging(cacheDir, now)
+		budget := newReclaimBudget()
+		// Reserve room for retired worktrees even when a large extraction
+		// directory would otherwise consume every check before publication.
+		const reserved = 96
+		if alwaysSweep {
+			budget.left -= reserved
+		}
+		budget.sweep(cacheDir, now)
+		if alwaysSweep {
+			budget.left += reserved
+		}
+		budget.paused = time.Now()
+		return &budget
 	}
+	return nil
 }
 
 // markCacheVersionUsed touches the use marker in an existing version directory,

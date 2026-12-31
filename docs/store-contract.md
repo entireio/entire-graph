@@ -45,6 +45,12 @@ exceed both limits. Set `ENTIRE_GRAPH_SEARCH_STORE_KEEP` to change the
 count. Zero or a negative number disables automatic entry eviction and
 worktree reclamation within the current version.
 
+A local index records consumers in the counts file using their Git
+administrative directories. Moving a linked worktree preserves its identity.
+A missing source path alone does not retire a shared snapshot. A private
+store for another local ID prefix shares its snapshot's slot and leaves
+with that snapshot or when its last checkout is removed.
+
 Eviction unlinks the store, snapshot, text, counts and other same-key
 artifacts together. Lock files stay in place. Asking for an evicted tree
 requires indexing it again. A store removed after resolution reads as

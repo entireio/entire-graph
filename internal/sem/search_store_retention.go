@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -90,6 +91,8 @@ type searchStoreRetention struct {
 	// Hosted HEAD and the local checkout registry are mutually exclusive.
 	protectTree  string
 	roots, heads map[string]bool
+	localGroup   string
+	warm         bool
 	observed     time.Time
 	// remove deletes one store; os.Root.Remove in production.
 	remove func(directory *os.Root, name string) error
@@ -104,13 +107,15 @@ type searchStoreEviction struct {
 }
 
 type searchStoreCandidate struct {
-	name      string
-	size      int64
-	modTime   time.Time
-	tree      string
-	files     []string
-	info      fs.FileInfo
-	otherRoot string
+	name    string
+	size    int64
+	modTime time.Time
+	tree    string
+	files   []string
+	info    fs.FileInfo
+	parent  string
+	counts  fs.FileInfo
+	budget  *reclaimBudget
 }
 
 func searchStoreRetentionGroup(repositoryKey, repoScope string) string {
@@ -189,6 +194,9 @@ func lockStorePublication(ctx context.Context, directory *os.Root, _, _ string, 
 		if !gitMetadataSafeForSubprocessContext(fresh, root) {
 			r.keep = 0
 		} else if strings.HasPrefix(cache.Snapshot.Header.RepoKey, "local/") {
+			if owner, ok := localConsumer(root, cache.RepoScope, cache.Snapshot.Header.RepoKey); ok {
+				r.localGroup = owner.Group
+			}
 			r.observed = time.Now()
 			heads, err := gitutil.WorktreeHeads(fresh, root)
 			if err != nil {
@@ -246,8 +254,8 @@ func acquireSearchStoreRetentionLock(ctx context.Context, directory *os.Root) *c
 // outside it. The caller holds the retention lock. Leave unidentifiable
 // artifacts alone. Only optional reclamation shares the short pass budget.
 func evictSearchStoreSidecars(ctx context.Context, directory *os.Root, directoryPath string, retention searchStoreRetention) (searchStoreEviction, error) {
-	budget := newReclaimBudget()
-	candidates, err := listSearchStoreGroup(ctx, directory, directoryPath, retention, &budget)
+	budget := publicationBudget(ctx)
+	candidates, err := listSearchStoreGroup(ctx, directory, directoryPath, retention, budget)
 	if err != nil {
 		return searchStoreEviction{}, err
 	}
@@ -265,12 +273,8 @@ func evictSearchStoreSidecars(ctx context.Context, directory *os.Root, directory
 	}
 	for _, name := range evict {
 		candidate := byName[name]
-		if candidate.otherRoot != "" {
-			// The root could belong to an unrelated live repository.
-			// Recheck absence only when we can finish the whole key.
-			if !budget.reserve(1+len(candidate.files)) || !missingCheckout(candidate.otherRoot) {
-				continue
-			}
+		if candidate.budget != nil && !budget.reserve(len(candidate.files)+3) {
+			continue
 		}
 		err := removeSearchCandidate(directory, candidate, retention.remove)
 		switch {
@@ -323,80 +327,194 @@ func retentionIdentity(ctx context.Context, directory *os.Root, name string) (re
 		return header, "", "", err
 	}
 	defer reader.Close()
-	var envelope struct {
-		Tree      string                           `json:"tree"`
-		RepoScope string                           `json:"repo_scope"`
-		Snapshot  struct{ Header retentionHeader } `json:"snapshot"`
+	// Legacy entries can put repo_scope after the record arrays. Walk
+	// tokens instead of buffering the entire uncompressed graph.
+	var tree, scope string
+	decoder := json.NewDecoder(reader)
+	err = readRetentionFields(ctx, decoder, map[string]any{
+		"tree": &tree, "repo_scope": &scope,
+		"snapshot": map[string]any{"header": &header},
+	})
+	return header, scope, tree, err
+}
+
+// Decode only the selected fields at their expected object paths. In
+// particular, records and maps may themselves contain a field named tree.
+func readRetentionFields(ctx context.Context, decoder *json.Decoder, fields map[string]any) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
 	}
-	err = decodeCacheValue(reader, &envelope)
-	return envelope.Snapshot.Header, envelope.RepoScope, envelope.Tree, err
+	if token != json.Delim('{') {
+		return errors.New("expected cache object")
+	}
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		switch target := fields[strings.ToLower(key.(string))].(type) {
+		case map[string]any:
+			err = readRetentionFields(ctx, decoder, target)
+		case nil:
+			err = skipRetentionValue(ctx, decoder)
+		default:
+			err = decoder.Decode(target)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err = decoder.Token()
+	return err
+}
+
+func skipRetentionValue(ctx context.Context, decoder *json.Decoder) error {
+	depth := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		switch token {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+		case json.Delim('}'), json.Delim(']'):
+			depth--
+		}
+		if depth == 0 {
+			return nil
+		}
+	}
 }
 
 func listSearchStoreGroup(ctx context.Context, directory *os.Root, directoryPath string, r searchStoreRetention, budget *reclaimBudget) ([]searchStoreCandidate, error) {
-	names, err := cacheDirectoryNames(directory)
-	if err != nil {
-		return nil, err
-	}
-	groups := make(map[string][]string)
-	for _, name := range names {
-		if cacheArtifactName(name) {
-			groups[name[:64]] = append(groups[name[:64]], name)
-		}
-	}
-	var candidates []searchStoreCandidate
 	if r.roots != nil {
 		if _, refused := CacheDirInRefusedCheckout(filepath.Dir(filepath.Dir(directoryPath))); refused {
 			return nil, ErrCacheInRefusedCheckout
 		}
-		reclaimStaging(directory, names, budget)
 	}
+	groups := make(map[string][]string)
+	add := func(name string) {
+		if cacheArtifactName(name) {
+			groups[name[:64]] = append(groups[name[:64]], name)
+		}
+	}
+	// Publications need the full recency order. A warm hit only needs
+	// reclamation, so bound its listing too. Never evict from a prefix.
+	if r.warm {
+		budget.walk(directory, add)
+		if budget.left == 0 || !budget.active() {
+			return nil, nil
+		}
+	} else {
+		names, err := cacheDirectoryNames(directory)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			add(name)
+		}
+	}
+	var candidates []searchStoreCandidate
 	for key, files := range groups {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		name := key + ".sqlite"
-		info, err := directory.Lstat(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			name = key + ".json.gz"
-			info, err = directory.Lstat(name)
+		if r.warm && !budget.reserve(3) {
+			break
 		}
+		if r.roots != nil && !slices.Contains(files, key+".json.gz") {
+			continue
+		}
+		name := key + ".sqlite"
+		if !slices.Contains(files, name) {
+			name = key + ".json.gz"
+		}
+		info, err := directory.Lstat(name)
 		if err != nil || !info.Mode().IsRegular() || pathMayRedirect(info) {
 			continue
 		}
-		header, scope, tree, err := retentionIdentity(ctx, directory, name)
-		if err != nil || header.RepoKey == "" || tree == "" {
-			continue
+		c := searchStoreCandidate{name: name, size: info.Size(), modTime: info.ModTime(), files: files, info: info}
+		counts := key + ".counts.json"
+		if r.warm && !budget.active() {
+			break
 		}
-		var otherRoot string
-		if r.roots != nil {
-			if !strings.HasPrefix(header.RepoKey, "local/") {
+		c.counts, _ = directory.Lstat(counts)
+		if r.warm && !budget.active() {
+			break
+		}
+		meta := readSnapshotRetention(directory, counts)
+		if meta == nil {
+			if r.warm {
 				continue
 			}
-			// A sibling that published since we sampled HEAD may have advanced
-			// to another tree. Do not apply stale HEAD information to its write.
-			if !info.ModTime().Before(r.observed) {
+			header, scope, tree, err := retentionIdentity(ctx, directory, name)
+			if err != nil {
+				continue
+			}
+			meta = &snapshotRetention{Header: header, Scope: scope, Tree: tree}
+		}
+		if meta.Header.RepoKey == "" || meta.Tree == "" {
+			continue
+		}
+		c.tree = meta.Tree
+		if r.roots == nil {
+			if !r.warm && searchStoreRetentionGroup(meta.Header.RepoKey, meta.Scope) == r.group {
+				candidates = append(candidates, c)
+			}
+			continue
+		}
+		if !strings.HasPrefix(meta.Header.RepoKey, "local/") {
+			continue
+		}
+		if !info.ModTime().Before(r.observed) {
+			r.protectNames[name] = true
+		}
+		if len(meta.Consumers) == 0 {
+			// Legacy snapshots participate only in the ordinary window
+			// of a known live checkout. Never infer a missing checkout.
+			if !r.warm && r.roots[retentionCheckout(meta.Header.RepoRoot, meta.Scope)] {
+				candidates = append(candidates, c)
+			}
+			continue
+		}
+		if r.localGroup == "" || slices.ContainsFunc(meta.Consumers, func(owner snapshotConsumer) bool { return owner.Group != r.localGroup }) {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, owner := range meta.Consumers {
+			if seen[owner.Key] {
+				continue
+			}
+			seen[owner.Key] = true
+			projected := projectionKey(key, owner.Key)
+			sidecars := groups[projected]
+			if len(sidecars) == 0 || slices.Contains(sidecars, projected+".json.gz") {
+				continue
+			}
+			store := projected + ".sqlite"
+			if r.protectNames[store] {
 				r.protectNames[name] = true
 			}
-			root := retentionCheckout(header.RepoRoot, scope)
-			if root == "" {
-				continue
-			}
-			if !r.roots[root] {
-				otherRoot = root
-				// A shared snapshot may still back a live HEAD. A local ID
-				// projection (a store with no same-key snapshot) belongs
-				// only to its former namespace, even for that same tree.
-				if searchStoreSidecarName(name) && !slices.Contains(files, key+".json.gz") {
-					tree = ""
+			if meta.retired(owner.Key, budget) && budget.take() {
+				stat, err := directory.Lstat(store)
+				if err == nil && stat.Mode().IsRegular() && !pathMayRedirect(stat) && stat.ModTime().Before(r.observed) {
+					candidates = append(candidates, searchStoreCandidate{name: store, files: sidecars, info: stat, modTime: stat.ModTime(), parent: key, counts: c.counts, budget: budget})
+					continue
 				}
 			}
-		} else if searchStoreRetentionGroup(header.RepoKey, scope) != r.group {
+			c.files = append(c.files, sidecars...)
+		}
+		if meta.retired("", budget) {
+			c.budget = budget
+		} else if r.warm {
 			continue
 		}
-		candidates = append(candidates, searchStoreCandidate{
-			name: name, size: info.Size(), modTime: info.ModTime(), tree: tree,
-			files: files, info: info, otherRoot: otherRoot,
-		})
+		candidates = append(candidates, c)
 	}
 	return candidates, nil
 }
@@ -419,7 +537,7 @@ func planSearchStoreEviction(candidates []searchStoreCandidate, retention search
 	windowOpen := true
 	for _, candidate := range sorted {
 		protected := retention.protectNames[candidate.name] || retention.heads[candidate.tree] || (retention.protectTree != "" && candidate.tree == retention.protectTree)
-		if candidate.otherRoot != "" {
+		if candidate.budget != nil {
 			if !protected {
 				evict = append(evict, candidate.name)
 			}

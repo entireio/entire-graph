@@ -6,15 +6,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
-// CacheStagingMaxAge is the age past which a staging file (the
-// `.<prefix>-<random>.json.gz` a writer fills before renaming it into place)
-// is an orphan of a killed run. A live writer keeps writing its staging file
-// and renames it within its own lifetime, so a file this long untouched is
-// never one a running build still owns.
+// CacheStagingMaxAge is the minimum age to probe for an abandoned write.
+// A writer can pause for longer, so always check ownership before unlinking.
 const CacheStagingMaxAge = 24 * time.Hour
 
 // cacheMaintainedFamilies are the top-level directories this binary owns under
@@ -220,7 +220,34 @@ func CacheDirInRefusedCheckout(cacheDir string) (string, bool) {
 // cache inside a checkout whose Git metadata is refused is left alone.
 // Best-effort: errors are ignored. It returns how many files it removed.
 func sweepStaleCacheStaging(cacheDir string, now time.Time) int {
-	if cacheDir == "" {
+	budget := newReclaimBudget()
+	return budget.sweep(cacheDir, now)
+}
+
+// Unlike the manual prune walk, even discovery is charged. Never materialize
+// a directory listing just to look for staging names.
+func (b *reclaimBudget) walk(dir *os.Root, visit func(string)) {
+	f, err := dir.Open(".")
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	for b.left > 0 && b.active() {
+		names, err := f.Readdirnames(min(b.left, 32))
+		for _, name := range names {
+			if !b.take() {
+				return
+			}
+			visit(name)
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (b *reclaimBudget) sweep(cacheDir string, now time.Time) int {
+	if cacheDir == "" || !b.active() {
 		return 0
 	}
 	if _, refused := CacheDirInRefusedCheckout(cacheDir); refused {
@@ -232,15 +259,99 @@ func sweepStaleCacheStaging(cacheDir string, now time.Time) int {
 	}
 	defer root.Close()
 	removed := 0
-	forEachCacheVersion(root, func(directory *os.Root) {
-		visitCacheVersionFiles(directory, func(parent *os.Root, name string, info fs.FileInfo) bool {
-			if cacheStagingName(name) && now.Sub(info.ModTime()) > CacheStagingMaxAge && parent.Remove(name) == nil {
-				removed++
+	check := func(dir *os.Root, name string) {
+		if !cacheStagingName(name) || !b.active() {
+			return
+		}
+		info, err := dir.Lstat(name)
+		if err == nil && now.Sub(info.ModTime()) > CacheStagingMaxAge && removeIdleStaging(dir, name, info, false, b) {
+			removed++
+		}
+	}
+	for _, family := range cacheMaintainedFamilies {
+		if !b.take() {
+			break
+		}
+		parent, err := openExistingCacheComponent(root, family)
+		if err != nil {
+			continue
+		}
+		b.walk(parent, func(version string) {
+			if !cacheVersionDirectoryName(family, version) {
+				return
 			}
-			return true
-		}, nil)
-	})
+			dir, err := openExistingCacheComponent(parent, version)
+			if err != nil {
+				return
+			}
+			defer dir.Close()
+			b.walk(dir, func(name string) {
+				if !validSHA256Hex(name) {
+					check(dir, name)
+					return
+				}
+				group, err := openExistingCacheComponent(dir, name)
+				if err != nil {
+					return
+				}
+				defer group.Close()
+				b.walk(group, func(file string) { check(group, file) })
+			})
+		})
+		parent.Close()
+	}
 	return removed
+}
+
+// PID reuse may delay reclamation. A live owner must never lose the
+// name, even while a writer reopens the file or is about to rename it.
+func stagingOwnerLive(dir *os.Root, name string) bool {
+	suffix := name[len(name)-len(".json.gz")-32:]
+	word, err := strconv.ParseUint(suffix[:16], 16, 64)
+	if err != nil || word>>48 != stagingOwnerTag {
+		return legacyStagingBusy(dir, name)
+	}
+	pid := int(uint32(word >> 16))
+	if pid <= 0 {
+		return false
+	}
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		return errors.Is(err, os.ErrPermission)
+	}
+	defer process.Release()
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return !errors.Is(process.Signal(syscall.Signal(0)), os.ErrProcessDone)
+}
+
+func removeIdleStaging(dir *os.Root, name string, info fs.FileInfo, dryRun bool, b *reclaimBudget) bool {
+	if !info.Mode().IsRegular() || pathMayRedirect(info) || !b.active() || stagingOwnerLive(dir, name) {
+		return false
+	}
+	file, err := OpenCacheRegularFile(dir, name)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	if tryLockBuildLockFile(file) != nil {
+		return false
+	}
+	// Closing the handle releases the lock.
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) || !b.active() {
+		return false
+	}
+	current, err := dir.Lstat(name)
+	if err != nil || !os.SameFile(current, info) || !current.ModTime().Equal(info.ModTime()) || !b.active() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		// Windows refuses deletion while our own handle is open.
+		_ = file.Close()
+	}
+	return dryRun || dir.Remove(name) == nil
 }
 
 // CacheUsage is what `doctor` reports about a cache root.
@@ -391,7 +502,15 @@ func pruneCacheVersionDirectory(directory *os.Root, now time.Time, artifactAge, 
 	remove := func(parent *os.Root, name string, info fs.FileInfo) bool {
 		age := now.Sub(info.ModTime())
 		staging := cacheStagingName(name)
-		if (staging && age > CacheStagingMaxAge) || (parent == directory && cacheArtifactName(name) && missing[name[:64]]) {
+		if staging && age > stagingAge {
+			if !removeIdleStaging(parent, name, info, dryRun, nil) {
+				return true
+			}
+			if age > CacheStagingMaxAge {
+				result.ReclaimableFiles++
+			}
+		}
+		if parent == directory && cacheArtifactName(name) && missing[name[:64]] {
 			result.ReclaimableFiles++
 		}
 		switch {
@@ -400,7 +519,7 @@ func pruneCacheVersionDirectory(directory *os.Root, now time.Time, artifactAge, 
 		default:
 			return true
 		}
-		if !dryRun && parent.Remove(name) != nil {
+		if !staging && !dryRun && parent.Remove(name) != nil {
 			return true
 		}
 		result.RemovedFiles++
