@@ -7,6 +7,7 @@ Reproduce a code example by placing the indicated files in an empty directory an
 | Family | Events | New core right | Old engine right | Both wrong | Excluded |
 |---|---:|---:|---:|---:|---:|
 | [c_family](#family-c_family) | 1,532 | 17 | 2 | 1 | 0 |
+| [go](#family-go) | 12,624 | 17 | 2 | 0 | 0 |
 | [javascript](#family-javascript) | 74,200 | 20 | 7 | 1 | 0 |
 | [jvm](#family-jvm) | 204,920 | 31 | 3 | 3 | 0 |
 | [markup](#family-markup) | 3,536 | 10 | 1 | 1 | 0 |
@@ -293,6 +294,274 @@ C++ qualified base declaration behind a namespace-opening macro.
 - **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 identifies the public base lib::Arg&lt;int>. Compiled real headers also confirm namespace-wrapped base identities.
 - **Decision** The namespace macro supplies the qualifier missing from the short symbol name.
 - **Test** `lang/c_family/phase1.rs phase1_c_family_wrapped`
+
+## Family go
+
+### go-first-site
+
+**New core right** · 224 events
+
+Earlier typed element call precedes another call to the same endpoint.
+
+**Fixture** `range_index_and_interface_candidates — first calls v.Owner() inside a range, then x.Owner() on another Book`
+
+- **Old** The representative site is the later x.Owner, type_inferred 0.85.
+- **New** The first site v.Owner supplies evidence, type_inferred 0.77.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Selections on both receivers designate (*Book).Owner. AST order places the range call first.
+- **Decision** The first resolved invocation supplies the representative site for a coalesced edge.
+- **Test** `lang/go/phase1_go.rs::range_index_and_interface_candidates`
+
+### go-generic-import
+
+**New core right** · 880 events
+
+Explicit generic instantiation in the imported package.
+
+**Fixture** `generic_instantiation_in_package_and_test — use calls other.New[int]()`
+
+- **Old** No call to the instantiated function.
+- **New** CALLS to New, import_resolved 0.84.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses names the declared New function behind the indexed type argument. For corpus/case-1690 the selected declaration is NewStack.
+- **Decision** The indexed expression instantiates the visible function. Scope determines the declaration.
+- **Test** `lang/go/phase1_go.rs::generic_instantiation_in_package_and_test`
+
+### go-generic-local
+
+**New core right** · 372 events
+
+Explicit generic instantiation in the same file.
+
+**Fixture** `generic_instantiation_in_package_and_test — use calls New[int]()`
+
+- **Old** No call to the instantiated function.
+- **New** CALLS to New, exact 0.92.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses names the declared New function behind the indexed type argument. For corpus/case-1690 the selected declaration is NewStack.
+- **Decision** The indexed expression instantiates the visible function. Scope determines the declaration.
+- **Test** `lang/go/phase1_go.rs::generic_instantiation_in_package_and_test`
+
+### go-generic-peer
+
+**New core right** · 288 events
+
+Explicit generic instantiation in the sibling file.
+
+**Fixture** `generic_instantiation_in_package_and_test — peer invokes New[bool]() from other.go`
+
+- **Old** No call to the instantiated function.
+- **New** CALLS to New, package 0.80.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses names the declared New function behind the indexed type argument. For corpus/case-1690 the selected declaration is NewStack.
+- **Decision** The indexed expression instantiates the visible function. Scope determines the declaration.
+- **Test** `lang/go/phase1_go.rs::generic_instantiation_in_package_and_test`
+
+### go-generic-receiver
+
+**New core right** · 508 events
+
+An instantiated factory returns a type with a stable method set.
+
+**Fixture** `go_generic_factories_preserve_receiver_and_callable_bindings — explicit calls New[int](1).Add() where New returns Set[T]`
+
+- **Old** Missing method call.
+- **New** explicit → Set.Add CALLS type_inferred 0.77.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. The instantiated result type is Set[int]. Selections names the Add method declared on Set[T].
+- **Decision** Instantiation changes the type argument without removing this method.
+- **Test** `lang/go/dispatch.rs::go_generic_factories_preserve_receiver_and_callable_bindings`
+
+### go-generic-site
+
+**New core right** · 16 events
+
+An explicit instantiation precedes an inferred call to the same generic function.
+
+**Fixture** `earliest_binding_and_generic_test_site_supply_evidence — TestBoth uses other.Echo[int](1) before other.Echo(2)`
+
+- **Old** CALLS and TESTS use a caller-wide other.Echo span.
+- **New** CALLS and TESTS name Echo on the explicit call line. Confidence stays 0.84 and 0.80.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Both selectors target other.Echo. token.FileSet orders the explicit instantiation first.
+- **Decision** The earlier resolved invocation supplies an exact token range.
+- **Test** `lang/go/phase1_go.rs::earliest_binding_and_generic_test_site_supply_evidence`
+
+### go-implementation
+
+**New core right** · 2,140 events
+
+An interface element dispatches to compatible concrete implementations.
+
+**Fixture** `range_index_and_interface_candidates — fan(items []Item) invokes v.Owner(), with Item declaring Owner and *Book implementing it`
+
+- **Old** Missing implementation candidate.
+- **New** fan → Book.Owner CALLS type_inferred 0.70.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. The selector resolves to Item.Owner. types.Implements(*Book, Item) holds.
+- **Decision** The implementation is a possible dynamic target, so it receives lower confidence than the interface method.
+- **Test** `lang/go/phase1_go.rs::range_index_and_interface_candidates`
+
+### go-indexed
+
+**New core right** · 1,920 events
+
+Indexing a slice recovers the element method set.
+
+**Fixture** `range_index_and_interface_candidates — indexed(items []*Book) calls items[0].Owner()`
+
+- **Old** Missing receiver call.
+- **New** indexed → Book.Owner CALLS type_inferred 0.77.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. The IndexExpr has type *Book and Owner selects its method.
+- **Decision** Indexes and aliases preserve the element type.
+- **Test** `lang/go/phase1_go.rs::range_index_and_interface_candidates`
+
+### go-make
+
+**New core right** · 340 events
+
+make creates a defined collection with its own methods.
+
+**Fixture** `go_generic_factories_preserve_receiver_and_callable_bindings — create uses make(Set[int],8) and calls x.Add()`
+
+- **Old** Missing method call.
+- **New** create → Set.Add CALLS type_inferred 0.77.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. The expression make(Set[int],8) has the defined map type Set[int] and its method set includes Add.
+- **Decision** Creating a defined collection preserves its methods.
+- **Test** `lang/go/dispatch.rs::go_generic_factories_preserve_receiver_and_callable_bindings`
+
+### go-method-namesake
+
+**New core right** · 96 events
+
+A Go method invokes an unqualified same-named package function.
+
+**Fixture** `generic_instantiation_in_package_and_test — func (Book) Wrap(){Wrap()} with a package function Wrap`
+
+- **Old** Missing package function call.
+- **New** Book.Wrap → Wrap CALLS exact 0.92.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses resolves the bare identifier to the package-level *types.Func Wrap.
+- **Decision** An unqualified identifier does not select a receiver method.
+- **Test** `lang/go/phase1_go.rs::generic_instantiation_in_package_and_test`
+
+### go-range
+
+**New core right** · 5,452 events
+
+Range values and values derived from them retain element method sets.
+
+**Fixture** `range_index_and_interface_candidates — each(items []*Book) ranges over items and calls v.Owner()`
+
+- **Old** Missing element call.
+- **New** each → Book.Owner CALLS type_inferred 0.77.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. The second range variable has type *Book. The method selection names (*Book).Owner. The same check resolves s.Stop to (*Server).Stop in corpus/case-1686.
+- **Decision** An element binding has the method set of the declared slice element, including pointer methods for pointer elements.
+- **Test** `lang/go/phase1_go.rs::range_index_and_interface_candidates`
+
+### go-range-import
+
+**Old engine right** · 8 events
+
+Range variable shadows a package alias after a multi-result initializer.
+
+**Fixture** `range_element_shadows_package_after_multiple_results — consume calls module.Owner() inside for _,module := range group.All. A control calls the imported package.`
+
+- **Old** No external call in consume.
+- **New** consume → example.org/module.Owner CALLS import_external 0.78.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses binds module to *types.Var at the range clause. Owner resolves on Item, not the imported package.
+- **Decision** Only the control outside the loop can call the package function.
+- **Test** `lang/go/phase1_go.rs::range_element_shadows_package_after_multiple_results`
+
+### go-range-inferred
+
+**New core right** · 8 events
+
+A range value shadows a named result of the same method set.
+
+**Fixture** `earliest_binding_and_generic_test_site_supply_evidence — inferred() (book *Book,err error) ranges over []Book with for _,book := range books`
+
+- **Old** Missing method call.
+- **New** inferred → Book.Owner CALLS type_inferred 0.85.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. The range variable is an addressable Book. Its method selection obtains (*Book).Owner.
+- **Decision** The local element may call the pointer method despite the shadowed result name.
+- **Test** `lang/go/phase1_go.rs::earliest_binding_and_generic_test_site_supply_evidence`
+
+### go-range-package
+
+**Old engine right** · 20 events
+
+A ranged os.FileInfo collides with an unrelated package method set.
+
+**Fixture** `unrelated_multi_result_cannot_supply_range_element_type — consume calls fi.Name() on f.Readdir(-1) results, with an unimported decoy declaring FileInfo.Name and Metadata.Name`
+
+- **Old** No decoy targets.
+- **New** CALLS to unrelated interface at 0.77 and implementation at 0.70, both type_inferred.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. With the standard library importer, fi has type os.FileInfo and Name selects io/fs.FileInfo.Name. The decoy package is absent from imports.
+- **Decision** A same-named Stat in another package cannot supply the returned element type.
+- **Test** `lang/go/phase1_go.rs::unrelated_multi_result_cannot_supply_range_element_type`
+
+### go-range-reason
+
+**New core right** · 8 events
+
+Range selector and assigned-return selector have identical receiver spelling.
+
+**Fixture** `earliest_binding_and_generic_test_site_supply_evidence — Library.inspect calls book.Owner() in a range before book,err := fetch()`
+
+- **Old** Assigned-return reason, type_inferred 0.77.
+- **New** Go receiver reason, type_inferred 0.77.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses binds the earlier book to the range declaration. Both calls name the same Book method.
+- **Decision** A later declaration cannot supply the earlier receiver.
+- **Test** `lang/go/phase1_go.rs::earliest_binding_and_generic_test_site_supply_evidence`
+
+### go-range-returned
+
+**New core right** · 8 events
+
+An earlier declaration and a ranged variable share a concrete method set.
+
+**Fixture** `earliest_binding_and_generic_test_site_supply_evidence — returned ranges over books from List() ([]Book,error) after a book from fetch()`
+
+- **Old** Missing method call.
+- **New** returned → Book.Owner CALLS type_inferred 0.77.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. List returns []Book as its first result. The loop book is its addressable element and selects (*Book).Owner.
+- **Decision** The collection element has the same concrete type as the earlier receiver.
+- **Test** `lang/go/phase1_go.rs::earliest_binding_and_generic_test_site_supply_evidence`
+
+### go-string
+
+**New core right** · 8 events
+
+An ordinary Go function is named String.
+
+**Fixture** `generic_instantiation_in_package_and_test — func String(){} and func useString(){String()}`
+
+- **Old** Missing call.
+- **New** useString → String CALLS exact 0.92.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses gives *types.Func for String. The predeclared string type is lower case.
+- **Decision** A function declaration determines the meaning of the capitalized identifier.
+- **Test** `lang/go/phase1_go.rs::generic_instantiation_in_package_and_test`
+
+### go-test-import
+
+**New core right** · 240 events
+
+A generic import resolved call from a Go test.
+
+**Fixture** `generic_instantiation_in_package_and_test — TestImported in pkg_test.go instantiates New[int]()`
+
+- **Old** No TESTS relation.
+- **New** TestImported → New TESTS import_resolved 0.80.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses identifies the declared function invoked inside TestImported. The go test compiler accepts the matching test signature.
+- **Decision** The explicit invocation establishes a direct test dependency.
+- **Test** `lang/go/phase1_go.rs::generic_instantiation_in_package_and_test`
+
+### go-test-local
+
+**New core right** · 88 events
+
+A generic package call from a Go test.
+
+**Fixture** `generic_instantiation_in_package_and_test — TestLocal in pkg_test.go instantiates New[int]()`
+
+- **Old** No TESTS relation.
+- **New** TestLocal → New TESTS package 0.80.
+- **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses identifies the declared function invoked inside TestLocal. The go test compiler accepts the matching test signature.
+- **Decision** The explicit invocation establishes a direct test dependency.
+- **Test** `lang/go/phase1_go.rs::generic_instantiation_in_package_and_test`
 
 ## Family javascript
 

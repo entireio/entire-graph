@@ -591,3 +591,7 @@ func opaque() { identity(Other{}).Trap() }
         ]
     );
 }
+
+#[cfg(test)]
+#[path = "phase1_go.rs"]
+mod phase1_go;

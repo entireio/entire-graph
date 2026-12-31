@@ -142,6 +142,14 @@ pub(crate) struct Receiver {
     pub steps: Vec<String>,
 }
 
+impl Receiver {
+    // A range value may derive from a multi-result initializer. Its name
+    // still denotes a local, even if the collection type was unavailable.
+    pub(crate) fn ranged_result(&self) -> bool {
+        self.first_multi && self.steps.last().is_some_and(|step| step == "[]")
+    }
+}
+
 // A single declared result determines the next receiver, including when
 // the declaration is an interface requirement with no known implementer.
 fn single_result(decl: Node) -> Option<Node> {
@@ -1134,12 +1142,16 @@ fn record_selector(
     // Only the lexical receiver can qualify this site for flat lookup.
     let flat = base.ty() == b"identifier" && bindings.get(text(base)).is_none_or(|b| b.first_multi);
     // Even an unresolved first result participates in per-site flat lookup.
+    let ranged = p.ranged_result();
     if known || (flat && p.first_multi) {
         plan.sites.push((
             p,
             method.into(),
             format!("{detail}.{method}"),
-            Selector { flat, offset },
+            Selector {
+                flat: flat && !ranged,
+                offset,
+            },
         ));
     } else if flat {
         plan.flat.insert(format!("{}.{method}", text(base)));

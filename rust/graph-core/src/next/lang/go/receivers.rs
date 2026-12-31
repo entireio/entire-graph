@@ -315,6 +315,27 @@ impl<'a> Index<'a> {
                 hits.push(hit);
             }
         }
+        // A ranged element shadows any package qualifier. Keep a local
+        // receiver inference for it only when its owner is in scope.
+        if let Some(plan) = plan {
+            for (site, method, detail, _) in &plan.sites {
+                if !site.ranged_result() {
+                    continue;
+                }
+                let Some((recv, _)) = detail.split_once('.') else {
+                    continue;
+                };
+                if let Some(hit) = self.inferred(from, &vars, recv, method) {
+                    if self.same_package(&from.file_path, &hit.to.file_path)
+                        || bindings
+                            .values()
+                            .any(|b| b.matches(&from.file_path, &hit.to.file_path))
+                    {
+                        hits.push(hit);
+                    }
+                }
+            }
+        }
         if plan.is_none() {
             self.chains(from, &masked, &mut hits);
         }
