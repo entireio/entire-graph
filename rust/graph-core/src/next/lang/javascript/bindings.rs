@@ -996,9 +996,14 @@ impl Calls<'_> {
             && sites.locals.is_empty()
             && !sites.imported
             && !self.bindings.contains_key(name)
-            && !self.nested_declaration(from, name)
             && self.file.get(name).is_some_and(|items| {
-                items.len() > 1
+                items
+                    .iter()
+                    .filter(|s| {
+                        s.kind == "function" && s.id != from.id && (!s.local || reachable(from, s))
+                    })
+                    .nth(1)
+                    .is_some()
                     && items.iter().any(|s| {
                         s.kind == "function"
                             && from.source_start_byte < s.source_start_byte
@@ -1012,8 +1017,11 @@ impl Calls<'_> {
         from: Option<&Symbol>,
         name: &str,
     ) -> Option<&crate::syntax::js_scopes::ScopedUse> {
-        self.raw_use(from, name)
-            .filter(|sites| !from.is_some_and(|s| self.legacy_nested_lookup(s, name, sites)))
+        self.raw_use(from, name).filter(|sites| {
+            !from.is_some_and(|s| {
+                !self.nested_declaration(s, name) && self.legacy_nested_lookup(s, name, sites)
+            })
+        })
     }
 
     fn block_only(&self, from: &Symbol, name: &str) -> bool {
@@ -1033,7 +1041,13 @@ impl Calls<'_> {
         name: &str,
         offsets: &[usize],
     ) -> Option<crate::syntax::js_scopes::ScopedUse> {
-        let usage = self.scoped_use(Some(from), name)?.at(offsets);
+        let sites = self.raw_use(Some(from), name)?;
+        // A return flow can still be attributed to the wrapper when a
+        // direct child declaration prevents a corresponding CALLS edge.
+        if self.legacy_nested_lookup(from, name, sites) {
+            return None;
+        }
+        let usage = sites.at(offsets);
         // The legacy flow scanner attributes a nested return to the enclosing
         // method even outside the block. Keep that existing flow and its
         // confidence for phase 1, without creating an accompanying call.
@@ -1180,7 +1194,11 @@ impl Calls<'_> {
             if let Some(sites) = self.raw_use(from, name) {
                 // A bare call outside a block has no local target. A
                 // workspace name lookup must not resurrect that function.
-                if sites.locals.is_empty() && self.block_only(s, name) {
+                if sites.locals.is_empty()
+                    && self.block_only(s, name)
+                    && (self.nested_declaration(s, name)
+                        || !self.legacy_nested_lookup(s, name, sites))
+                {
                     return true;
                 }
                 if s.name != name {

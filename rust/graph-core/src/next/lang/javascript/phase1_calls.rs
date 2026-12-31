@@ -573,3 +573,42 @@ export function Container(){
         "{rows:?}"
     );
 }
+
+#[test]
+fn two_nested_peers_retain_ambiguous_wrapper_only() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src = "function outer(){\n function child(){\n  function step(){}\n  return step()\n }\n function peer(){\n  function step(){}\n }\n}";
+    let rows = edges(src, "JavaScript", true);
+    assert!(
+        rows.iter().any(|r| r == "CALLS outer step name_only 0.62"),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| r == "CALLS child step exact 0.92"),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn ambiguous_direct_declaration_preserves_flow_without_call() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src = "function outer(){\n function step(){}\n function child(){\n  let val=step();\n  return val;\n }\n}\nfunction step(){}";
+    let rows = edges(src, "JavaScript", true);
+    assert!(
+        rows.iter()
+            .any(|r| r == "DATA_FLOWS step outer name_only 0.62"),
+        "{rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|r| r.starts_with("CALLS outer step ")),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| r == "DATA_FLOWS step child exact 0.75"),
+        "{rows:?}"
+    );
+}
