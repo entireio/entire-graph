@@ -17,22 +17,31 @@ import (
 // candidate can be retried on a later publish. Never infer disappearance
 // from an inaccessible checkout or a relative path.
 type reclaimBudget struct {
-	left   int
-	until  time.Time
-	paused time.Time
+	left  int
+	until time.Time
 }
+
+const (
+	reclaimFiles = 256
+	reclaimTime  = 50 * time.Millisecond
+)
 
 type reclaimBudgetKey struct{}
 
-// Charge the command's initial staging sweep and all publication passes
-// together, excluding the intervening index build.
+// A command pays for staging first. Start the second clock at publication,
+// so time spent building the index is never charged as cleanup.
+type indexReclaim struct {
+	files     int
+	remaining time.Duration
+	pass      *reclaimBudget
+}
+
 func publicationBudget(ctx context.Context) *reclaimBudget {
-	if b, _ := ctx.Value(reclaimBudgetKey{}).(*reclaimBudget); b != nil {
-		if !b.paused.IsZero() {
-			b.until = b.until.Add(time.Since(b.paused))
-			b.paused = time.Time{}
+	if command, _ := ctx.Value(reclaimBudgetKey{}).(*indexReclaim); command != nil {
+		if command.pass == nil {
+			command.pass = &reclaimBudget{left: command.files, until: time.Now().Add(command.remaining)}
 		}
-		return b
+		return command.pass
 	}
 	b := newReclaimBudget()
 	return &b
@@ -41,7 +50,7 @@ func publicationBudget(ctx context.Context) *reclaimBudget {
 func (b *reclaimBudget) active() bool { return b == nil || time.Now().Before(b.until) }
 
 func newReclaimBudget() reclaimBudget {
-	return reclaimBudget{left: 256, until: time.Now().Add(50 * time.Millisecond)}
+	return reclaimBudget{left: reclaimFiles, until: time.Now().Add(reclaimTime)}
 }
 
 func (b *reclaimBudget) take() bool {
@@ -133,7 +142,17 @@ func localConsumer(repo, scope, key string) (snapshotConsumer, bool) {
 	return snapshotConsumer{Group: group, Admin: admin, Key: key}, true
 }
 
+const maxRetentionBytes = 1 << 20
+
 func readRetentionCounts(dir *os.Root, name string) *searchSnapshotCounts {
+	counts := readCountsFile(dir, name, searchSnapshotCountsMaxBytes)
+	if counts != nil && counts.External {
+		return readCountsFile(dir, name[:64]+".owners.json", maxRetentionBytes)
+	}
+	return counts
+}
+
+func readCountsFile(dir *os.Root, name string, limit int) *searchSnapshotCounts {
 	info, err := dir.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || pathMayRedirect(info) {
 		return nil
@@ -143,9 +162,9 @@ func readRetentionCounts(dir *os.Root, name string) *searchSnapshotCounts {
 		return nil
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, searchSnapshotCountsMaxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
 	var counts searchSnapshotCounts
-	if err != nil || len(data) > searchSnapshotCountsMaxBytes || json.Unmarshal(data, &counts) != nil {
+	if err != nil || len(data) > limit || json.Unmarshal(data, &counts) != nil {
 		return nil
 	}
 	return &counts
@@ -170,6 +189,9 @@ func snapshotOwnership(dir *os.Root, name string, cache cachedSearchSnapshot, pr
 			return nil
 		}
 		if prior != nil && prior.Retention != nil && prior.Retention.Tree == cache.Tree && prior.Retention.Scope == cache.RepoScope {
+			if slices.Contains(prior.Retention.Consumers, owner) {
+				return prior.Retention
+			}
 			// Forget retired consumers once their private projection is
 			// gone. Repeated temporary worktrees must not fill the counts file.
 			for _, old := range prior.Retention.Consumers {
@@ -189,6 +211,27 @@ func snapshotOwnership(dir *os.Root, name string, cache cachedSearchSnapshot, pr
 	return meta
 }
 
+func tryPinSearchEntry(entry cacheEntry, key string) *completeBuildLock {
+	dir, err := openCacheEntryDirectory(entry)
+	if err != nil {
+		return nil
+	}
+	defer dir.Close()
+	return tryCacheLock(dir, key+".build.lock")
+}
+
+func tryCacheLock(dir *os.Root, name string) *completeBuildLock {
+	f, err := openCacheLockFileIn(dir, name)
+	if err != nil {
+		return nil
+	}
+	if tryLockBuildLockFile(f) != nil {
+		f.Close()
+		return nil
+	}
+	return &completeBuildLock{file: f}
+}
+
 // Do not wait for a builder while holding the retention lock: the builder
 // itself needs it to publish. Keep lock files permanently, even when idle.
 // Recheck the listed identity after acquiring the lock, including when a
@@ -201,21 +244,21 @@ func removeSearchCandidate(dir *os.Root, c searchStoreCandidate, remove func(*os
 	if !c.budget.active() {
 		return context.DeadlineExceeded
 	}
-	file, err := openCacheLockFileIn(dir, key+".build.lock")
-	if err != nil {
-		return err
+	lock := tryCacheLock(dir, key+".build.lock")
+	if lock == nil {
+		return errBuildLockBusy
 	}
-	if err := tryLockBuildLockFile(file); err != nil {
-		file.Close()
-		return err
-	}
-	defer (&completeBuildLock{file: file}).release()
+	defer lock.release()
 	if !c.budget.active() {
 		return context.DeadlineExceeded
 	}
 	if c.counts != nil {
 		latest, err := dir.Lstat(key + ".counts.json")
 		if err != nil || !os.SameFile(c.counts, latest) {
+			return errBuildLockBusy
+		}
+	} else {
+		if _, err := dir.Lstat(key + ".counts.json"); !errors.Is(err, fs.ErrNotExist) {
 			return errBuildLockBusy
 		}
 	}
@@ -231,25 +274,51 @@ func removeSearchCandidate(dir *os.Root, c searchStoreCandidate, remove func(*os
 			return errBuildLockBusy
 		}
 	}
-	// In particular, if an open store cannot be unlinked, leave its entire
-	// snapshot available for the reader and retry on a future publication.
-	if !c.budget.active() {
-		return context.DeadlineExceeded
+	// Keep the snapshot and its ownership record discoverable until all
+	// companions are gone. In particular, try the database before its
+	// snapshot, since a reader can prevent deletion on Windows.
+	files := c.files
+	if c.release == nil && !slices.Contains(files, c.name) {
+		files = append(files, c.name)
 	}
-	if err := remove(dir, c.name); err != nil {
-		return err
-	}
-	for _, name := range c.files {
-		if name == c.name {
-			continue
+	priority := func(name string) int {
+		switch name {
+		case key + ".counts.json":
+			return 4
+		case key + ".owners.json":
+			return 3
+		case key + ".json.gz":
+			return 2
 		}
+		if searchStoreSidecarName(name) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(files, func(a, b string) int { return priority(a) - priority(b) })
+	for _, name := range files {
 		if !c.budget.active() {
 			return context.DeadlineExceeded
 		}
 		info, err := dir.Lstat(name)
-		if err == nil && info.Mode().IsRegular() && !pathMayRedirect(info) && c.budget.active() {
-			_ = remove(dir, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || pathMayRedirect(info) {
+			return errBuildLockBusy
+		}
+		if !c.budget.active() {
+			return context.DeadlineExceeded
+		}
+		if err := remove(dir, name); err != nil {
+			return err
+		}
+	}
+	if c.release != nil {
+		return publishCounts(dir, key+".counts.json", *c.release)
 	}
 	return nil
 }
@@ -266,16 +335,35 @@ func retainSearchSnapshot(ctx context.Context, entry cacheEntry, cache *cachedSe
 		return
 	}
 	defer dir.Close()
-	r, lock := lockStorePublication(ctx, dir, "", "", searchStoreEntryFor(entry), cache, nil)
+	if !warm {
+		r, lock := lockStorePublication(ctx, dir, dir.Name(), "", searchStoreEntryFor(entry), cache, nil)
+		defer lock.release()
+		if lock != nil && r.keep > 0 {
+			r.protectNames[filepath.Base(entry.relative)] = true
+			_, _ = evictSearchStoreSidecars(ctx, dir, dir.Name(), r)
+		}
+		return
+	}
+	// Warm cleanup never waits behind a publication and never runs the
+	// recency sort. Only recorded consumer identities can be retired.
+	b := publicationBudget(ctx)
+	if !b.take() {
+		return
+	}
+	header := cache.Snapshot.Header
+	owner, ok := localConsumer(header.RepoRoot, cache.RepoScope, header.RepoKey)
+	if !ok || !b.take() {
+		return
+	}
+	lock := tryCacheLock(dir, searchStoreRetentionLockName)
 	if lock == nil {
 		return
 	}
 	defer lock.release()
-	if r.keep == 0 {
-		return
-	}
-	r.protectNames[filepath.Base(entry.relative)] = true
-	r.warm = warm
+	r := searchStoreRetention{warmRoot: header.RepoRoot, localGroup: owner.Group, observed: time.Now(),
+		roots: map[string]bool{}, protectTree: cache.Tree, protectNames: map[string]bool{
+			filepath.Base(entry.relative): true, filepath.Base(searchStoreEntryFor(entry).relative): true,
+		}, remove: removeSearchStoreSidecar}
 	_, _ = evictSearchStoreSidecars(ctx, dir, dir.Name(), r)
 }
 
@@ -316,15 +404,18 @@ func missingSearchKeys(directory *os.Root) map[string]bool {
 	keys := make(map[string]bool)
 	names, _ := cacheDirectoryNames(directory)
 	for _, name := range names {
-		if !cacheArtifactName(name) || name[64:] != ".counts.json" {
-			continue
-		}
-		meta := readSnapshotRetention(directory, name)
-		if meta == nil {
+		if !cacheArtifactName(name) || (name[64:] != ".counts.json" && name[64:] != ".json.gz") {
 			continue
 		}
 		key := name[:64]
-		if meta.retired("", nil) {
+		meta := readSnapshotRetention(directory, key+".counts.json")
+		if meta == nil {
+			meta = legacyLocalRetention(context.Background(), directory, key)
+		}
+		if meta == nil || !strings.HasPrefix(meta.Header.RepoKey, "local/") {
+			continue
+		}
+		if meta.retired("", nil) || (len(meta.Consumers) == 0 && missingCheckout(meta.Header.RepoRoot)) {
 			keys[key] = true
 		}
 		for _, owner := range meta.Consumers {

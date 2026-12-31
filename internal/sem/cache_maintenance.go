@@ -3,6 +3,7 @@ package sem
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -224,25 +225,76 @@ func sweepStaleCacheStaging(cacheDir string, now time.Time) int {
 	return budget.sweep(cacheDir, now)
 }
 
-// Unlike the manual prune walk, even discovery is charged. Never materialize
-// a directory listing just to look for staging names.
-func (b *reclaimBudget) walk(dir *os.Root, visit func(string)) {
+// Read names in small batches. Only potential files and subdirectories
+// cost a file check. A permanent lock cannot crowd out useful work.
+// Return false on interruption so a partial listing is never authoritative.
+func (b *reclaimBudget) walk(dir *os.Root, visit func(string) bool) bool {
 	f, err := dir.Open(".")
 	if err != nil {
-		return
+		return false
 	}
 	defer f.Close()
-	for b.left > 0 && b.active() {
-		names, err := f.Readdirnames(min(b.left, 32))
+	for b.active() {
+		names, err := f.Readdirnames(64)
 		for _, name := range names {
-			if !b.take() {
-				return
+			if !b.active() || !visit(name) {
+				return false
 			}
-			visit(name)
 		}
 		if err != nil {
-			return
+			return errors.Is(err, io.EOF)
 		}
+	}
+	return false
+}
+
+// A cursor is a hint, never a filename to open. Advance past inspected
+// candidates on interruption and wrap at EOF. Concurrent passes may
+// repeat work. Atomic replacement keeps the hint independent of locks.
+func readSweepCursor(dir *os.Root, name string) int {
+	f, err := OpenCacheRegularFile(dir, name)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	var n int
+	_, _ = fmt.Fscan(io.LimitReader(f, 20), &n)
+	return max(0, n)
+}
+
+func saveSweepCursor(dir *os.Root, name string, n int) {
+	if n == 0 {
+		_ = dir.Remove(name)
+		return
+	}
+	_ = writeCacheMetadata(dir, name, []byte(strconv.Itoa(n)))
+}
+
+// Skip only names, without a stat or open. Keep separate positions in
+// each directory so a busy version or derived group cannot reset another.
+func (b *reclaimBudget) scan(dir *os.Root, cursor string, match func(string) bool, visit func(string)) {
+	start := readSweepCursor(dir, cursor)
+	next := 0
+	done := b.walk(dir, func(name string) bool {
+		if !match(name) {
+			return true
+		}
+		if next < start {
+			next++
+			return true
+		}
+		if !b.take() {
+			return false
+		}
+		next++
+		visit(name)
+		return true
+	})
+	if done {
+		next = 0
+	}
+	if next != start {
+		saveSweepCursor(dir, cursor, next)
 	}
 }
 
@@ -259,33 +311,48 @@ func (b *reclaimBudget) sweep(cacheDir string, now time.Time) int {
 	}
 	defer root.Close()
 	removed := 0
+	var legacy []stagingFile
 	check := func(dir *os.Root, name string) {
 		if !cacheStagingName(name) || !b.active() {
 			return
 		}
 		info, err := dir.Lstat(name)
-		if err == nil && now.Sub(info.ModTime()) > CacheStagingMaxAge && removeIdleStaging(dir, name, info, false, b) {
-			removed++
+		if err != nil || now.Sub(info.ModTime()) <= CacheStagingMaxAge || !info.Mode().IsRegular() || pathMayRedirect(info) {
+			return
+		}
+		if pid, ok := stagingOwner(name); ok {
+			if !stagingOwnerLive(pid) && removeIdleStaging(dir, name, info, false, b) {
+				removed++
+			}
+			return
+		}
+		// Batch old names across families. Keep the confined directory,
+		// since the scan closes each root before visiting the next one.
+		if pin, err := dir.OpenRoot("."); err == nil {
+			legacy = append(legacy, stagingFile{dir: pin, name: name, info: info})
 		}
 	}
-	for _, family := range cacheMaintainedFamilies {
+	const familyCursor = "staging-family.cursor"
+	const cursor = "staging.cursor"
+	start := readSweepCursor(root, familyCursor) % len(cacheMaintainedFamilies)
+	for i := range cacheMaintainedFamilies {
+		idx := (start + i) % len(cacheMaintainedFamilies)
+		family := cacheMaintainedFamilies[idx]
 		if !b.take() {
+			saveSweepCursor(root, familyCursor, idx)
 			break
 		}
 		parent, err := openExistingCacheComponent(root, family)
 		if err != nil {
 			continue
 		}
-		b.walk(parent, func(version string) {
-			if !cacheVersionDirectoryName(family, version) {
-				return
-			}
+		b.scan(parent, cursor, func(name string) bool { return cacheVersionDirectoryName(family, name) }, func(version string) {
 			dir, err := openExistingCacheComponent(parent, version)
 			if err != nil {
 				return
 			}
 			defer dir.Close()
-			b.walk(dir, func(name string) {
+			b.scan(dir, cursor, func(name string) bool { return cacheStagingName(name) || validSHA256Hex(name) }, func(name string) {
 				if !validSHA256Hex(name) {
 					check(dir, name)
 					return
@@ -295,29 +362,43 @@ func (b *reclaimBudget) sweep(cacheDir string, now time.Time) int {
 					return
 				}
 				defer group.Close()
-				b.walk(group, func(file string) { check(group, file) })
+				b.scan(group, cursor, cacheStagingName, func(file string) { check(group, file) })
 			})
 		})
 		parent.Close()
 	}
+	if len(legacy) > 0 && b.active() {
+		probeLegacyStaging(legacy, b)
+	}
+	for _, f := range legacy {
+		if f.idle && removeIdleStaging(f.dir, f.name, f.info, false, b) {
+			removed++
+		}
+		f.dir.Close()
+	}
 	return removed
+}
+
+type stagingFile struct {
+	dir  *os.Root
+	name string
+	info fs.FileInfo
+	idle bool
+}
+
+func stagingOwner(name string) (int, bool) {
+	suffix := name[len(name)-len(".json.gz")-32:]
+	word, err := strconv.ParseUint(suffix[:16], 16, 64)
+	pid := int(uint32(word >> 16))
+	return pid, err == nil && word>>48 == stagingOwnerTag && pid > 0
 }
 
 // PID reuse may delay reclamation. A live owner must never lose the
 // name, even while a writer reopens the file or is about to rename it.
-func stagingOwnerLive(dir *os.Root, name string) bool {
-	suffix := name[len(name)-len(".json.gz")-32:]
-	word, err := strconv.ParseUint(suffix[:16], 16, 64)
-	if err != nil || word>>48 != stagingOwnerTag {
-		return legacyStagingBusy(dir, name)
-	}
-	pid := int(uint32(word >> 16))
-	if pid <= 0 {
-		return false
-	}
+func stagingOwnerLive(pid int) bool {
 	process, err := os.FindProcess(pid)
 	if err != nil {
-		return errors.Is(err, os.ErrPermission)
+		return !errors.Is(err, syscall.Errno(87)) // Windows ERROR_INVALID_PARAMETER for an absent PID
 	}
 	defer process.Release()
 	if runtime.GOOS == "windows" {
@@ -327,7 +408,7 @@ func stagingOwnerLive(dir *os.Root, name string) bool {
 }
 
 func removeIdleStaging(dir *os.Root, name string, info fs.FileInfo, dryRun bool, b *reclaimBudget) bool {
-	if !info.Mode().IsRegular() || pathMayRedirect(info) || !b.active() || stagingOwnerLive(dir, name) {
+	if !info.Mode().IsRegular() || pathMayRedirect(info) || !b.active() {
 		return false
 	}
 	file, err := OpenCacheRegularFile(dir, name)
@@ -503,6 +584,17 @@ func pruneCacheVersionDirectory(directory *os.Root, now time.Time, artifactAge, 
 		age := now.Sub(info.ModTime())
 		staging := cacheStagingName(name)
 		if staging && age > stagingAge {
+			if pid, ok := stagingOwner(name); ok {
+				if stagingOwnerLive(pid) {
+					return true
+				}
+			} else {
+				files := []stagingFile{{dir: parent, name: name, info: info}}
+				probeLegacyStaging(files, nil)
+				if !files[0].idle {
+					return true
+				}
+			}
 			if !removeIdleStaging(parent, name, info, dryRun, nil) {
 				return true
 			}

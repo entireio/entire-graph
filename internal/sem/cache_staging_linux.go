@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"errors"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -19,5 +18,14 @@ func legacyStagingBusy(dir *os.Root, name string) bool {
 	if err == nil {
 		_, _ = unix.FcntlInt(file.Fd(), unix.F_SETLEASE, unix.F_UNLCK)
 	}
-	return errors.Is(err, unix.EAGAIN)
+	return err != nil
+}
+
+func probeLegacyStaging(files []stagingFile, b *reclaimBudget) {
+	for i, f := range files {
+		if !b.active() {
+			return
+		}
+		files[i].idle = !legacyStagingBusy(f.dir, f.name)
+	}
 }

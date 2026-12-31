@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"errors"
@@ -1055,4 +1056,344 @@ func TestSearchStoreRetentionLegacyWriter(t *testing.T) {
 	}
 	retentionIndex(t, repo, cache, true)
 	assertCacheFile(t, name, false)
+}
+
+// A warm hit must progress past permanent build locks and unrelated keys.
+func TestSearchStoreRetentionLargeDirectory(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "3")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	other := filepath.Join(t.TempDir(), "other")
+	git(t, repo, "worktree", "add", "-q", "--detach", other)
+	retentionCommit(t, other, 1)
+	retentionIndex(t, other, cache, false)
+	git(t, repo, "worktree", "remove", other)
+	version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+	for i := range 260 {
+		plantCacheFile(t, version, retentionTestKey(i)+".build.lock", time.Hour)
+	}
+	var stale []string
+	for _, dir := range []string{version, filepath.Join(cache, "records", providerRecordsCacheVersion()), filepath.Join(cache, "stats", "v5"), filepath.Join(cache, "extraction", extractionVersion())} {
+		stale = append(stale, plantCacheFile(t, dir, testStagingName, 48*time.Hour))
+	}
+	retentionIndex(t, repo, cache, true)
+	retentionCount(t, cache, 1, 1)
+	for _, name := range stale {
+		assertCacheFile(t, name, false)
+	}
+	for i := range 260 {
+		assertCacheFile(t, filepath.Join(version, retentionTestKey(i)+".build.lock"), true)
+	}
+}
+
+// A second common directory can reuse the exact same snapshot key.
+// Each group drops its own claim only after the tree leaves its window.
+func TestSearchStoreRetentionIndependentWindows(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "2")
+	for _, same := range []bool{false, true} {
+		t.Run(fmt.Sprintf("same-prefix=%t", same), func(t *testing.T) {
+			a, b, cache := retentionRepo(t), retentionRepo(t), t.TempDir()
+			if same {
+				renamed := filepath.Join(t.TempDir(), filepath.Base(a))
+				if err := os.Rename(b, renamed); err != nil {
+					t.Fatal(err)
+				}
+				b = renamed
+			}
+			step := func(repo string, n int, hit bool) {
+				if err := os.WriteFile(filepath.Join(repo, "note.md"), fmt.Appendf(nil, "step %d", n), 0600); err != nil {
+					t.Fatal(err)
+				}
+				git(t, repo, "add", ".")
+				git(t, repo, "commit", "-qm", "step")
+				retentionIndex(t, repo, cache, hit)
+			}
+			for i := range 5 {
+				step(a, i, false)
+				step(b, i, true)
+			}
+			if same {
+				retentionCount(t, cache, 2, 2)
+			} else {
+				retentionCount(t, cache, 2, 4)
+			}
+			for i := range 3 {
+				step(a, i+5, false)
+			}
+			retentionIndex(t, b, cache, true)
+		})
+	}
+}
+
+func TestSearchStoreRetentionRetryCompanion(t *testing.T) {
+	dir, _ := openRetentionTestDirectory(t, t.TempDir())
+	key := retentionTestKey(3)
+	files := []string{key + ".sqlite", key + ".json.gz", key + ".counts.json", key + ".text"}
+	for _, name := range files {
+		if err := dir.WriteFile(name, []byte("data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := dir.Lstat(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts, err := dir.Lstat(files[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := searchStoreCandidate{name: files[0], info: info, modTime: info.ModTime(), files: files, counts: counts}
+	err = removeSearchCandidate(dir, c, func(dir *os.Root, name string) error {
+		if name == key+".text" {
+			return fs.ErrPermission
+		}
+		return dir.Remove(name)
+	})
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("companion error: %v", err)
+	}
+	for _, ext := range []string{".json.gz", ".counts.json", ".text"} {
+		if _, err := dir.Lstat(key + ext); err != nil {
+			t.Errorf("lost %s before retry: %v", ext, err)
+		}
+	}
+}
+
+func TestSearchStoreRetentionLegacyWorktree(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "1")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, repo, "worktree", "add", "-q", "--detach", linked)
+	retentionIndex(t, linked, cache, true)
+	version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+	counts, err := filepath.Glob(filepath.Join(version, "*.counts.json"))
+	if err != nil || len(counts) != 1 {
+		t.Fatalf("counts %v: %v", counts, err)
+	}
+	if err := os.WriteFile(counts[0], []byte(`{"symbols":5,"relations":0}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "worktree", "remove", linked)
+	retentionCommit(t, repo, 1)
+	retentionIndex(t, repo, cache, false)
+	retentionCount(t, cache, 1, 1)
+}
+
+// Only the identity should be needed to place a legacy local snapshot.
+// A reader which continues into the array will fail on the incomplete tail.
+func TestSearchStoreRetentionLegacyPrefix(t *testing.T) {
+	dir, _ := openRetentionTestDirectory(t, t.TempDir())
+	name := retentionTestKey(17) + ".json.gz"
+	file, err := dir.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := gzip.NewWriter(file)
+	if _, err := w.Write([]byte(`{"tree":"old","snapshot":{"header":{"repo_key":"local/source","repo_root":"/source"},"symbols":[`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h, _, tree, err := snapshotIdentity(t.Context(), dir, name, "local/source")
+	if err != nil || tree != "old" || h.RepoKey != "local/source" {
+		t.Fatalf("identity %v %s: %v", h, tree, err)
+	}
+}
+
+func TestSearchStoreRetentionOverflow(t *testing.T) {
+	dir, _ := openRetentionTestDirectory(t, t.TempDir())
+	var owners []snapshotConsumer
+	for i := range 64 {
+		owners = append(owners, snapshotConsumer{Group: dir.Name(), Admin: filepath.Join(dir.Name(), "worktrees", fmt.Sprint(i)), Key: fmt.Sprintf("local/review-%d", i)})
+	}
+	name := retentionTestKey(2) + ".counts.json"
+	n := 7
+	if err := publishCounts(dir, name, searchSnapshotCounts{Symbols: &n, Relations: &n, Retention: &snapshotRetention{Consumers: owners}}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := dir.Lstat(name); err != nil || info.Size() > searchSnapshotCountsMaxBytes {
+		t.Fatalf("unbounded counts %v %v", info, err)
+	}
+	if meta := readSnapshotRetention(dir, name); meta == nil || !slices.Equal(meta.Consumers, owners) {
+		t.Fatalf("incomplete ownership: %+v", meta)
+	}
+}
+
+func TestSearchStoreRetentionWarmDeadline(t *testing.T) {
+	repo, cache := retentionRepo(t), t.TempDir()
+	t.Setenv(searchStoreKeepEnv, "3")
+	t.Setenv(searchStoreEnv, "1")
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	linked := filepath.Join(t.TempDir(), "gone")
+	git(t, repo, "worktree", "add", "-q", "--detach", linked)
+	retentionCommit(t, linked, 1)
+	retentionIndex(t, linked, cache, false)
+	git(t, repo, "worktree", "remove", linked)
+	dir := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+	entries, err := filepath.Glob(filepath.Join(dir, "*.json.gz"))
+	if err != nil || len(entries) != 2 {
+		t.Fatal(entries, err)
+	}
+	entry, err := newCacheEntry(cache, "search", searchSnapshotCacheVersion(), filepath.Base(entries[0])[:64])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cached cachedSearchSnapshot
+	cached.Snapshot.Header.RepoKey = "local/" + filepath.Base(repo)
+	cached.Snapshot.Header.RepoRoot = repo
+	command := &indexReclaim{files: 256, remaining: -time.Second}
+	retainSearchSnapshot(context.WithValue(t.Context(), reclaimBudgetKey{}, command), entry, &cached, true)
+	if command.pass == nil || command.pass.left != 256 {
+		t.Fatal("an expired warm pass examined another file")
+	}
+	retentionCount(t, cache, 2, 2)
+	retentionIndex(t, repo, cache, true)
+	retentionCount(t, cache, 1, 1)
+}
+
+func TestSearchStoreRetentionCountsReuse(t *testing.T) {
+	entry := truncationTestEntry(t)
+	counts := searchSnapshotCountsEntryFor(entry)
+	var cached cachedSearchSnapshot
+	write := func() fs.FileInfo {
+		if err := writeSearchSnapshotCounts(entry, cached); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(filepath.Join(counts.root, counts.relative))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	first := write()
+	if !os.SameFile(first, write()) {
+		t.Fatal("identical counts replaced")
+	}
+	cached.Snapshot.Header.Stats.Symbols++
+	if os.SameFile(first, write()) {
+		t.Fatal("changed counts reused")
+	}
+	if got, _, ok := readSearchSnapshotCounts(entry); !ok || got != 1 {
+		t.Fatalf("symbols %d, valid %v", got, ok)
+	}
+}
+
+func TestSearchStoreRetentionScanProgress(t *testing.T) {
+	dir, _ := openRetentionTestDirectory(t, t.TempDir())
+	for i := range 300 {
+		if err := dir.WriteFile(retentionTestKey(i)+".counts.json", []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := map[string]bool{}
+	for range 12 {
+		b := newReclaimBudget()
+		b.left = 32
+		b.scan(dir, "reclaim.cursor", func(name string) bool { return strings.HasSuffix(name, ".counts.json") }, func(name string) { seen[name] = true })
+	}
+	if len(seen) != 300 {
+		t.Fatalf("repeated discovery reached %d of 300 files", len(seen))
+	}
+}
+
+func TestSearchStoreRetentionMissingLegacyCounts(t *testing.T) {
+	t.Setenv(searchStoreKeepEnv, "3")
+	t.Setenv(searchStoreEnv, "0")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	linked := filepath.Join(t.TempDir(), "legacy")
+	git(t, repo, "worktree", "add", "-q", "--detach", linked)
+	retentionCommit(t, linked, 1)
+	retentionIndex(t, linked, cache, false)
+	git(t, repo, "worktree", "remove", linked)
+	version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+	dir, err := os.OpenRoot(version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	missing := missingSearchKeys(dir)
+	if len(missing) != 1 {
+		t.Fatal(missing)
+	}
+	for key := range missing {
+		if err := dir.Remove(key + ".counts.json"); err != nil {
+			t.Fatal(err)
+		}
+		report, err := PruneCache(cache, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
+		if err != nil || report.ReclaimableFiles == 0 || report.RemovedFiles != 0 {
+			t.Fatalf("legacy report: %+v %v", report, err)
+		}
+		retentionIndex(t, repo, cache, true)
+		assertCacheFile(t, filepath.Join(version, key+".json.gz"), false)
+	}
+}
+
+// A retired publisher is not enough to remove a tree checked out by
+// another worktree which has not run its first index yet.
+func TestSearchStoreRetentionLinkedHead(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "3")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	git(t, repo, "worktree", "add", "-q", "--detach", a)
+	retentionCommit(t, a, 1)
+	retentionIndex(t, a, cache, false)
+	git(t, a, "worktree", "add", "-q", "--detach", b)
+	git(t, repo, "worktree", "remove", a)
+	retentionIndex(t, repo, cache, true)
+	retentionCount(t, cache, 2, 2)
+	retentionIndex(t, b, cache, true)
+}
+
+func TestSearchStoreRetentionBusyDirectory(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "3")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	dir, err := os.OpenRoot(filepath.Join(cache, "search", searchSnapshotCacheVersion()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	lock := tryCacheLock(dir, searchStoreRetentionLockName)
+	if lock == nil {
+		t.Fatal("could not hold publication lock")
+	}
+	defer lock.release()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, hit, err := PreindexProviderSnapshot(ctx, repo, "test", ProviderSnapshotOptions{Profile: ProfileFull}, cache)
+		if !hit && err == nil {
+			err = errors.New("expected warm hit")
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(4 * time.Second):
+		cancel()
+		<-done
+		t.Fatal("warm hit waited for directory lock")
+	}
 }

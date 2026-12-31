@@ -527,7 +527,10 @@ abandoned files older than 24 hours when they refresh the version directory's
 the `search`, `records`, `extraction` and `stats` families. An explicit
 `index` checks on every run. A live owner protects its staging file even
 when writing pauses for longer than 24 hours. Reuse of a process ID can
-delay cleanup.
+delay cleanup. For older names without a process ID, a writer in a
+different job can still hold the file open. Both automatic and manual
+cleanup defer removal when the file is in use or the operating system
+cannot establish that it is idle.
 
 `entire graph cache prune` removes key-addressed artifacts no write has touched
 for `--older-than` (`<n>h`, `<n>d` or `<n>w`, default `30d`), staging files
@@ -539,10 +542,13 @@ another process holds is skipped. `--dry-run` reports without removing;
 `--format json` prints the counts.
 
 During `index`, staging cleanup and local worktree reclamation share a
-limit of 256 file checks or 50 ms of cleanup work. Directory entries count
-toward the limit. The pass checks its deadline between filesystem operations
-and can defer work to a later run. The ordinary recency sort at publication
-is separate. A warm `index` also checks for retired worktrees.
+limit of 256 candidate checks and 50 ms of cleanup work. Staging can
+use up to 128 checks and 40 ms. The worktree pass gets the remainder.
+The scan reads names in batches, skips unrelated names such as permanent
+locks, and saves its position when it reaches the limit. It checks the
+deadline between operations. A single filesystem call can run past it.
+A warm hit checks retired consumers without waiting for a busy publisher.
+The recency sort on publication is separate.
 
 The `reclaimable_files` count reports artifacts of retired local worktrees
 and abandoned staging files over 24 hours old. Manual removal still uses

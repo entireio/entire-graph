@@ -43,7 +43,8 @@ func TestWindowsRustCommandNoWindow(t *testing.T) {
 // write may fail, but it must return and the next write must succeed.
 func TestWindowsLockedCountsReplacement(t *testing.T) {
 	entry := truncationTestEntry(t)
-	write := func() error { return writeSearchSnapshotCounts(entry, cachedSearchSnapshot{}) }
+	var cache cachedSearchSnapshot
+	write := func() error { return writeSearchSnapshotCounts(entry, cache) }
 	if err := write(); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +54,11 @@ func TestWindowsLockedCountsReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Reusing identical counts needs no replacement, even while held.
+	if err := write(); err != nil {
+		t.Fatalf("identical counts: %v", err)
+	}
+	cache.Snapshot.Header.Stats.Symbols++
 	done := make(chan error, 1)
 	go func() { done <- write() }()
 	select {
@@ -69,5 +75,8 @@ func TestWindowsLockedCountsReplacement(t *testing.T) {
 	}
 	if err := write(); err != nil {
 		t.Fatalf("retry after release: %v", err)
+	}
+	if got, _, ok := readSearchSnapshotCounts(entry); !ok || got != 1 {
+		t.Fatalf("replacement symbols %d, valid %v", got, ok)
 	}
 }

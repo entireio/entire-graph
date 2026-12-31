@@ -46,10 +46,16 @@ count. Zero or a negative number disables automatic entry eviction and
 worktree reclamation within the current version.
 
 A local index records consumers in the counts file using their Git
-administrative directories. Moving a linked worktree preserves its identity.
-A missing source path alone does not retire a shared snapshot. A private
-store for another local ID prefix shares its snapshot's slot and leaves
-with that snapshot or when its last checkout is removed.
+administrative directories. If the list exceeds the counts file limit,
+the counts file points to a same-key ownership file. Moving a linked
+worktree preserves its identity. When independent repositories share a
+snapshot, each counts it in its own window. The first claim by a new
+repository runs retention even if the store is reusable. Eviction releases that
+repository’s claim and the last claim releases the files. For older
+entries without a consumer list, Graph reads the original checkout from
+the store or snapshot. A private store for another local ID prefix
+shares its snapshot's slot and leaves with that snapshot or when its
+last checkout is removed.
 
 Eviction unlinks the store, snapshot, text, counts and other same-key
 artifacts together. Lock files stay in place. Asking for an evicted tree

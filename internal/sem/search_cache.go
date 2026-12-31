@@ -948,9 +948,12 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		}
 	}
 	var pin *completeBuildLock
-	if !cacheHit || resolveSearchStoreKeep() > 0 {
-		// A hit can also repair the store or counts. Pin this key until
-		// those writes finish, including when a sibling worktree trims.
+	if cacheHit {
+		// Maintenance must not queue behind a builder on a hit. Leave
+		// repairs to that builder if the key is already pinned.
+		pin = tryPinSearchEntry(entry, key)
+		defer pin.release()
+	} else {
 		// Publish under the same lock as cold queries. A waiter checks
 		// the complete entry again before interpreting a leftover journal.
 		lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion(), key)
@@ -959,7 +962,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		}
 		pin = lock
 		defer pin.release()
-		if !cacheHit && !options.ForceRebuild && lock != nil {
+		if !options.ForceRebuild && lock != nil {
 			if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
 				snapshot, cacheHit = cached.Snapshot, true
 			}
@@ -1025,6 +1028,25 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// start failing on, say, a full disk. The complete entry is durable and
 		// every lookup falls back to it. The failure is surfaced as a header
 		// warning instead, never dropped.
+		if pin == nil {
+			if options.IndexFilesReused != nil {
+				*options.IndexFilesReused = snapshot.Header.Stats.Files
+			}
+			return snapshot, true, nil
+		}
+		// Claim the entry before a projection publish orders this
+		// repository's window. The parent key is still pinned here.
+		// The counts file holds what this run reports. It may be missing (an entry from an
+		// earlier build) or differ: the key covers the tree, but a full-profile hit recomputes
+		// Stats.Relations from this commit's history. Best effort, like every counts write.
+		stats := snapshot.Header.Stats
+		newGroup := false
+		if symbols, relations, ok := readSearchSnapshotCounts(entry); !ok || symbols != stats.Symbols || relations != stats.Relations || strings.HasPrefix(repositoryKey, "local/") {
+			newGroup, _ = updateSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot, Tree: tree, RepoScope: options.indexScope})
+		}
+		if options.IndexFilesReused != nil {
+			*options.IndexFilesReused = stats.Files
+		}
 		repairStart := time.Now()
 		if searchStoreEnabled() {
 			pub.stats.Mode = "cache_hit"
@@ -1042,21 +1064,13 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 			}
 			snapshot = withSearchStoreUnavailable(snapshot, err)
 		}
-		// The counts file holds what this run reports. It may be missing (an entry from an
-		// earlier build) or differ: the key covers the tree, but a full-profile hit recomputes
-		// Stats.Relations from this commit's history. Best effort, like every counts write.
-		stats := snapshot.Header.Stats
-		if symbols, relations, ok := readSearchSnapshotCounts(entry); !ok || symbols != stats.Symbols || relations != stats.Relations || strings.HasPrefix(repositoryKey, "local/") {
-			_ = writeSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot, Tree: tree, RepoScope: options.indexScope})
-		}
-		if options.IndexFilesReused != nil {
-			*options.IndexFilesReused = stats.Files
-		}
 		// All repairs have landed. A retired projection needs to probe
 		// this same parent key during the warm reclamation pass.
 		pin.release()
 		if strings.HasPrefix(repositoryKey, "local/") || !searchStoreEnabled() {
-			retainSearchSnapshot(ctx, entry, &cachedSearchSnapshot{Snapshot: snapshot, RepoScope: options.indexScope}, true)
+			// A first claim publishes an entry into a new repository's
+			// window, even if its local ID prefix needs no private store.
+			retainSearchSnapshot(ctx, entry, &cachedSearchSnapshot{Snapshot: snapshot, Tree: tree, RepoScope: options.indexScope}, !newGroup)
 		}
 		return snapshot, true, nil
 	}
@@ -2405,6 +2419,7 @@ const searchSnapshotCountsMaxBytes = 4 << 10
 // and relations. It is stored beside the entry as raw JSON, so the status line reads it without
 // decoding the entry.
 type searchSnapshotCounts struct {
+	External  bool               `json:"external_retention,omitempty"`
 	Retention *snapshotRetention `json:"retention,omitempty"`
 	Symbols   *int               `json:"symbols"`
 	Relations *int               `json:"relations"`
@@ -2430,14 +2445,21 @@ func searchSnapshotCountsEntryFor(entry cacheEntry) cacheEntry {
 // without a size (on Windows a render holding the old file open can make the replacing rename
 // fail).
 func writeSearchSnapshotCounts(entry cacheEntry, cache cachedSearchSnapshot) error {
+	_, err := updateSearchSnapshotCounts(entry, cache)
+	return err
+}
+
+// Report a new repository claim separately from a change to totals or
+// another checkout joining the same common directory.
+func updateSearchSnapshotCounts(entry cacheEntry, cache cachedSearchSnapshot) (bool, error) {
 	if err := refuseTruncatedSnapshot(cache); err != nil {
-		return err
+		return false, err
 	}
 	stats := cache.Snapshot.Header.Stats
 	counts := searchSnapshotCountsEntryFor(entry)
 	directory, err := openCacheEntryDirectory(counts)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer directory.Close()
 	record := searchSnapshotCounts{Symbols: &stats.Symbols, Relations: &stats.Relations}
@@ -2445,47 +2467,64 @@ func writeSearchSnapshotCounts(entry cacheEntry, cache cachedSearchSnapshot) err
 	prior := readRetentionCounts(directory, name)
 	record.Retention = snapshotOwnership(directory, name, cache, prior)
 	if reflect.DeepEqual(prior, &record) {
-		return nil
+		return false, nil
 	}
+	if err := publishCounts(directory, name, record); err != nil {
+		return false, err
+	}
+	if prior != nil && prior.Retention != nil && record.Retention != nil {
+		for _, owner := range record.Retention.Consumers {
+			if !slices.ContainsFunc(prior.Retention.Consumers, func(old snapshotConsumer) bool { return old.Group == owner.Group }) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// Counts have a fixed read limit. Keep a complete list even when many
+// checkouts share an entry. Never turn a partial list into ownership.
+func publishCounts(dir *os.Root, name string, record searchSnapshotCounts) error {
+	record.External = false
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
 	if len(data) > searchSnapshotCountsMaxBytes {
-		// An unusually large set of consumers must not break the size
-		// reader or leave a partial set that implies exclusive ownership.
+		if len(data) > maxRetentionBytes {
+			return errors.New("cache ownership exceeds limit")
+		}
+		if err := writeCacheMetadata(dir, name[:64]+".owners.json", data); err != nil {
+			return err
+		}
+		record.External = true
 		record.Retention = nil
 		data, err = json.Marshal(record)
 		if err != nil {
 			return err
 		}
 	}
+	return writeCacheMetadata(dir, name, data)
+}
+
+func writeCacheMetadata(directory *os.Root, name string, data []byte) error {
 	temporary, temporaryName, err := createRootTemp(directory, "counts")
 	if err != nil {
 		return err
 	}
-	removeTemporary := true
-	defer func() {
-		if removeTemporary {
-			_ = directory.Remove(temporaryName)
-		}
-	}()
-	if err := temporary.Chmod(0o600); err != nil {
-		_ = temporary.Close()
+	defer directory.Remove(temporaryName)
+	if err := temporary.Chmod(0600); err != nil {
+		temporary.Close()
 		return err
 	}
 	if _, err := temporary.Write(data); err != nil {
-		_ = temporary.Close()
+		temporary.Close()
 		return err
 	}
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := directory.Rename(temporaryName, filepath.Base(counts.relative)); err != nil {
-		return err
-	}
-	removeTemporary = false
-	return nil
+	return directory.Rename(temporaryName, name)
 }
 
 // readSearchSnapshotCounts reads the counts file beside entry through the cache root, bounded at
