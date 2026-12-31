@@ -319,10 +319,8 @@ public:
 };"#,
         )],
     );
-    assert_eq!(
-        rows.contains(&("CALLS".into(), 9, 3)),
-        crate::next::selected("C++")
-    );
+    // This test calls the new linker directly, bypassing CLI dispatch.
+    assert!(rows.contains(&("CALLS".into(), 9, 3)), "{rows:?}");
 }
 
 #[test]
