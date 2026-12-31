@@ -1,4 +1,6 @@
 use super::*;
+use crate::syntax::swift_receivers::{Facts, ResultType, Value};
+
 pub(super) fn mask(block: &str) -> String {
     let no_text = re!(r#"(?s)""".*?(?:"""|$)"#)
         .replace_all(block, |c: &regex::Captures| " ".repeat(c[0].len()));
@@ -35,32 +37,26 @@ pub(super) fn variables(from: &Symbol, block: &str, idx: &Index<'_>, vars: &mut 
     }
 }
 
-pub(in crate::edges::full_calls) fn swift_annotations(
-    file: &File,
-) -> (HashMap<String, String>, HashMap<String, String>) {
+pub(in crate::edges::full_calls) fn swift_cases(file: &File) -> HashMap<String, String> {
     let text = mask(&String::from_utf8_lossy(&file.content));
-    let mut props = HashMap::new();
     let mut cases = HashMap::new();
-    for c in re!(r"(?m)^[ \t]*(?:(?:public|private|fileprivate|internal|open|package|static|class|final|lazy|weak|unowned|override|required|nonisolated|indirect)(?:\(\w+\))?\s+)+(?:let|var)\s+(\w+)\s*(?::\s*((?:\(\s*)?(?:(?:any|some)\s+)?[A-Za-z_][\w.]*(?:\s*\))?[?!]?)|=\s*([A-Z]\w*)\s*[<(])").captures_iter(&text) {
-        // Go checks the terminal segment of the complete annotation. An
-        // existential such as (any Delegate)? falls through to label matching.
-        let raw = c.get(2).or_else(|| c.get(3)).unwrap().as_str();
-        let ty = raw.trim_end_matches(['?', '!']).rsplit('.').next().unwrap();
-        if crate::unicode::capitalised(ty) {
-            props.insert(c[1].to_owned(), ty.to_owned());
-        }
-    }
     for c in re!(r"(?m)^[ \t]*(?:(?:public|private|fileprivate|internal|package|indirect)\s+)*case\s+(\w+)\s*\(\s*(?:\w+\s*:\s*)?([A-Z][\w.]*)\s*\)").captures_iter(&text){
         cases.insert(c[1].to_owned(),c[2].to_owned());
     }
-    (props, cases)
+    cases
 }
 
-fn member_of(s: &Symbol, ty: &str) -> bool {
+fn is_static_method(method: &Symbol) -> bool {
+    method
+        .signature
+        .split_whitespace()
+        .any(|word| matches!(word, "static" | "class"))
+}
+
+fn swift_owner(s: &Symbol) -> Option<&str> {
     s.qualified_name
         .strip_suffix(&s.name)
         .and_then(|v| v.strip_suffix('.'))
-        .is_some_and(|parent| parent == ty || parent == ty.rsplit('.').next().unwrap())
 }
 fn only<'a>(mut items: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
     match (items.next(), items.next()) {
@@ -70,23 +66,167 @@ fn only<'a>(mut items: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
 }
 
 impl Index<'_> {
-    fn swift_field(&self, ty: Option<&str>, name: &str) -> Option<&str> {
-        let field = only(
-            self.swift_fields
-                .get(name)?
-                .iter()
-                .copied()
-                .filter(|s| ty.is_none_or(|t| member_of(s, t))),
-        )?;
-        let raw = field
-            .signature
-            .strip_prefix(name)?
-            .trim()
-            .trim_end_matches(['?', '!']);
-        (!raw.is_empty()).then_some(raw)
+    fn swift_field_type<'a>(
+        &'a self,
+        field: &'a Symbol,
+        static_member: Option<bool>,
+    ) -> Option<(&'a Symbol, &'a str)> {
+        let facts = self.swift.get(field.file_path.as_str());
+        let Some((value, is_static)) = facts.and_then(|f| f.fields.get(&field.source_start_byte))
+        else {
+            if facts.is_some_and(|f| !f.fields_only) {
+                return None;
+            }
+            // An annotation may survive in the signature even when the
+            // receiver parse could not recover the declaration.
+            let ty = field
+                .signature
+                .strip_prefix(&field.name)?
+                .trim()
+                .trim_end_matches(['?', '!']);
+            return (!ty.is_empty()).then_some((field, ty));
+        };
+        if static_member.is_some_and(|expected| expected != *is_static) {
+            return None;
+        }
+        match value {
+            Value::Typed(ty) => Some((field, ty)),
+            Value::Factory(path, _) => {
+                // Only follow a factory on the declaring type, with one known result.
+                let (base, method) = path.rsplit_once('.')?;
+                let owner = swift_owner(field)?;
+                if base != "Self" && base != owner && Some(base) != owner.rsplit('.').next() {
+                    return None;
+                }
+                let (factory, _) = self.lookup(&field.container_id, method)?;
+                if factory.id.contains("#sig:") || !is_static_method(factory) {
+                    return None;
+                }
+                let ResultType::Single(ty) = self
+                    .swift
+                    .get(factory.file_path.as_str())?
+                    .results
+                    .get(&factory.source_start_byte)?
+                else {
+                    return None;
+                };
+                Some((factory, ty))
+            }
+            _ => None,
+        }
     }
 }
 impl Calls<'_> {
+    pub(super) fn swift_protocol_call(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        site: &Site<'_>,
+        confidence: f64,
+        labels: &[Option<String>],
+        declared: bool,
+    ) -> Option<Relation> {
+        let candidates = self
+            .named(site.method)
+            .filter(|s| s.language == "Swift" && s.kind == "method" && !s.bodyless);
+        // A declared receiver already selects a unique implementation by name.
+        // Use labels to disambiguate, or when the type comes from a scoped alias.
+        let unique = only(candidates.clone());
+        if (!declared || unique.is_none()) && labels.iter().flatten().any(|label| label != "_") {
+            let matched = candidates.filter(|s| {
+                idx.swift
+                    .get(s.file_path.as_str())
+                    .and_then(|facts| facts.parameters.get(&s.source_start_byte))
+                    .is_some_and(|params| params.can_match(labels))
+            });
+            let to = only(matched).filter(|s| s.id != from.id)?;
+            return Some(site.call(
+                from,
+                to,
+                0.66,
+                "Swift receiver call matched unique argument-label signature",
+                "signature",
+            ));
+        }
+        let to = unique?;
+        (to.id != from.id).then(|| {
+            site.call(
+                from,
+                to,
+                confidence.min(0.7),
+                "protocol-typed receiver call resolved to the unique implementing method",
+                "name_only",
+            )
+        })
+    }
+
+    fn swift_member<'s>(
+        &self,
+        ty: &str,
+        members: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Option<&'s Symbol> {
+        // Extension members have a qualified owner even when no type
+        // declaration encloses the extension's source span.
+        let named = |name| {
+            members
+                .clone()
+                .filter(move |s| swift_owner(s) == Some(name))
+        };
+        let exact = named(ty);
+        if exact.clone().next().is_some() {
+            return only(exact);
+        }
+        if let Some((module, owner)) = ty.split_once('.') {
+            let target = |s: &Symbol| {
+                self.type_imports
+                    .namespace(&s.file_path, s.source_start_byte)
+            };
+            let qualified = named(owner).filter(|s| target(s) == module);
+            if qualified.clone().next().is_some() {
+                return only(qualified);
+            }
+            // A loose source file has no target. Require an import to
+            // treat Foo as a module rather than an unrelated owner.
+            if self.type_imports.specs(&self.source.path).any(|path| {
+                path == module || path.split_once('.').is_some_and(|(root, _)| root == module)
+            }) {
+                return only(named(owner).filter(|s| target(s).is_empty()));
+            }
+        }
+        // A short annotation can omit outer types, never part of a name.
+        only(members.filter(|s| {
+            swift_owner(s)
+                .and_then(|p| p.strip_suffix(ty))
+                .is_some_and(|p| p.ends_with('.'))
+        }))
+    }
+
+    fn swift_field<'s>(&self, idx: &'s Index<'_>, ty: Option<&str>, name: &str) -> Option<&'s str> {
+        let fields = idx.swift_fields.get(name)?.iter().copied();
+        let field = if let Some(ty) = ty {
+            self.swift_member(ty, fields)
+        } else {
+            only(fields)
+        }?;
+        idx.swift_field_type(field, None).map(|(_, ty)| ty)
+    }
+
+    // Resolve the receiver before choosing a property. Inside Outer, a
+    // sibling Other.Inner must not compete with Outer.Inner for Inner.x.
+    fn swift_scoped_type<'s>(&'s self, from: &Symbol, ty: &'s str) -> &'s str {
+        let leaf = ty.rsplit('.').next().unwrap_or(ty);
+        self.named(leaf)
+            .filter(|s| s.language == "Swift" && is_type(s))
+            .map(|s| s.qualified_name.as_str())
+            .filter(|name| {
+                name.strip_suffix(ty).is_some_and(|prefix| {
+                    prefix.ends_with('.') && from.qualified_name.starts_with(prefix)
+                })
+            })
+            .max_by_key(|name| name.len())
+            .unwrap_or(ty)
+    }
+
     pub(super) fn swift_calls(
         &self,
         idx: &Index<'_>,
@@ -94,12 +234,13 @@ impl Calls<'_> {
         block: &str,
         vars: &Variables,
         calls: &mut [Site<'_>],
+        typed: &HashSet<usize>,
         emit: &mut dyn FnMut(Relation),
     ) {
         let types: HashMap<&str, &str> = vars
             .methods
             .iter()
-            .map(|(n, (ty, _))| (n.as_str(), ty.as_str()))
+            .map(|(n, (ty, _))| (n.as_str(), self.swift_scoped_type(from, ty)))
             .collect();
         let mut tails = HashSet::new();
         for c in re!(r"\b([a-z_]\w*)[!?]?\s*\.\s*([a-z_]\w*)[!?]?\s*\.\s*([A-Za-z_]\w*)\s*[({]")
@@ -108,9 +249,10 @@ impl Calls<'_> {
             let prop = c.get(2).unwrap().as_str();
             let method = c.get(3).unwrap().as_str();
             tails.insert((prop, method));
-            if block[..c.get(1).unwrap().start()]
-                .trim_end()
-                .ends_with(['.', '$', ')', ']', '!', '?'])
+            if c.get(3).is_some_and(|m| typed.contains(&m.start()))
+                || block[..c.get(1).unwrap().start()]
+                    .trim_end()
+                    .ends_with(['.', '$', ')', ']', '!', '?'])
                 || matches!(&c[1], "self" | "super")
                 || calls
                     .iter()
@@ -119,7 +261,7 @@ impl Calls<'_> {
                 continue;
             }
             let base = types.get(&c[1]).copied();
-            let Some(ty) = idx.swift_field(base, prop) else {
+            let Some(ty) = self.swift_field(idx, base, prop) else {
                 continue;
             };
             let Some(to) = self
@@ -127,10 +269,7 @@ impl Calls<'_> {
                 .and_then(|s| idx.lookup(&s.id, method))
                 .map(|p| p.0)
                 .or_else(|| {
-                    only(
-                        self.named(method)
-                            .filter(|s| s.kind == "method" && member_of(s, ty)),
-                    )
+                    self.swift_member(ty, self.named(method).filter(|s| s.kind == "method"))
                 })
             else {
                 continue;
@@ -186,7 +325,7 @@ impl Calls<'_> {
                 {
                     ty = &ty[1..ty.len() - 1];
                 } else {
-                    ty = idx.swift_field(Some(ty), hop).unwrap_or_default()
+                    ty = self.swift_field(idx, Some(ty), hop).unwrap_or_default()
                 }
             }
             if ty.contains('.') && ty.split('.').all(crate::unicode::capitalised) {
@@ -195,9 +334,10 @@ impl Calls<'_> {
         }
         for call in calls.iter_mut().filter(|c| !c.resolved) {
             if let Some(ty) = nested.get(call.receiver) {
-                if let Some(to) = only(
+                if let Some(to) = self.swift_member(
+                    ty,
                     self.named(call.method)
-                        .filter(|s| s.kind == "method" && member_of(s, ty) && s.id != from.id),
+                        .filter(|s| s.kind == "method" && s.id != from.id),
                 ) {
                     emit(call.call(
                         from,
@@ -213,7 +353,8 @@ impl Calls<'_> {
         for c in re!(r"\b(\w+)\s*[!?]?\.\s*(\w+)\s*\(").captures_iter(block) {
             let receiver = c.get(1).unwrap().as_str();
             let method = c.get(2).unwrap().as_str();
-            if block[..c.get(1).unwrap().start()].trim_end().ends_with('.')
+            if c.get(2).is_some_and(|m| typed.contains(&m.start()))
+                || block[..c.get(1).unwrap().start()].trim_end().ends_with('.')
                 || tails.contains(&(receiver, method))
                 || calls
                     .iter()
@@ -259,5 +400,371 @@ impl Calls<'_> {
                 );
             }
         }
+    }
+}
+
+impl<'a> Index<'a> {
+    fn swift_binding<'b>(
+        &self,
+        facts: &'b Facts,
+        owner: &str,
+        name: &str,
+        at: usize,
+    ) -> Option<&'b Value> {
+        let lookup = |name: &str, at| {
+            facts.binding(name, at).or_else(|| {
+                // A method can follow an alias out to a file-level initializer.
+                // Unresolved names there cannot refer to the caller's members.
+                if !owner.is_empty() && facts.type_start(at).is_none() {
+                    return Some(facts.globals.get(name).unwrap_or(&Value::Unknown));
+                }
+                // A member hides a file-level name even when its type is unknown.
+                let global = facts.globals.get(name)?;
+                self.field_declaration(owner, name)
+                    .is_none()
+                    .then_some(global)
+            })
+        };
+        let mut value = lookup(name, at)?;
+        // Follow aliases at the initializer's position. File-level aliases
+        // can point forward or form cycles, so bound the traversal.
+        for _ in 0..32 {
+            let Value::Alias(rhs, start) = value else {
+                return Some(value);
+            };
+            let Some(next) = lookup(rhs, *start) else {
+                return Some(value);
+            };
+            value = next;
+        }
+        Some(&Value::Unknown)
+    }
+
+    pub(super) fn swift_variable<'b>(
+        &'b self,
+        from: &Symbol,
+        vars: &'b Variables,
+        name: &str,
+        at: usize,
+    ) -> Option<(&'b str, Source)> {
+        let path = from.file_path.as_str();
+        // The unscoped annotation map can include declarations in sibling blocks.
+        // A lexical binding, even one of unknown type, takes precedence.
+        if let Some(value) = self
+            .swift
+            .get(path)
+            .filter(|facts| !facts.fields_only)
+            .and_then(|facts| self.swift_binding(facts, &from.container_id, name, at))
+        {
+            return match value {
+                Value::Parameter(ty) => Some((ty, Source::Parameter)),
+                Value::Typed(ty) => Some((ty, Source::Local)),
+                Value::CasePayload(case) => self
+                    .swift_cases
+                    .get(path)?
+                    .get(case)
+                    .map(|ty| (ty.as_str(), Source::Local)),
+                _ => None,
+            };
+        }
+        if let Some((ty, source)) = vars.methods.get(name) {
+            return Some((ty, *source));
+        }
+        self.swift_property(&from.container_id, name, is_static_method(from))
+            .map(|(_, ty)| (ty, Source::Property))
+    }
+
+    fn swift_property(
+        &self,
+        owner: &str,
+        name: &str,
+        static_member: bool,
+    ) -> Option<(&Symbol, &str)> {
+        let field = self.field_declaration(owner, name)?;
+        self.swift_field_type(field, Some(static_member))
+    }
+}
+
+impl Calls<'_> {
+    // Keep the declaration that supplies each type. Its imports and file,
+    // not the call site's, determine which declaration the type names.
+    fn swift_value<'a>(
+        &'a self,
+        idx: &'a Index<'a>,
+        from: &'a Symbol,
+        value: &'a Value,
+    ) -> Option<(&'a Symbol, &'a str)> {
+        let (factory, element) = match value {
+            Value::Typed(ty) | Value::Parameter(ty) => return Some((from, ty)),
+            Value::MethodResult(ty, method) => {
+                let owner = self.receiver_owner(idx, from, ty, Some(method))?;
+                let (factory, _) = idx.lookup(&owner.id, method)?;
+                (factory, None)
+            }
+            Value::Factory(name, element) => {
+                let targets = self.targets(Some(from), name, true);
+                let [target] = targets.as_slice() else {
+                    return None;
+                };
+                // A nearest namesake does not establish a return type.
+                if target.relation_scope == "file" && target.resolution == "name_only" {
+                    return None;
+                }
+                let factory = self
+                    .named(name)
+                    .find(|s| s.id == target.to_id && s.language == "Swift")?;
+                (factory, *element)
+            }
+            _ => return None,
+        };
+        if factory.id.contains("#sig:") {
+            return None;
+        }
+        let result = idx
+            .swift
+            .get(factory.file_path.as_str())?
+            .results
+            .get(&factory.source_start_byte)?;
+        match (result, element) {
+            (ResultType::Single(ty), None) => Some((factory, ty)),
+            (ResultType::Tuple(items), Some(i)) => Some((factory, items.get(i)?)),
+            _ => None,
+        }
+    }
+
+    // A local function captures the enclosing method's self.
+    pub(super) fn swift_enclosing_method<'s>(&'s self, mut from: &'s Symbol) -> &'s Symbol {
+        while from.kind == "function" && !from.container_id.is_empty() {
+            let Some(parent) = self.source.symbols.iter().find(|s| {
+                s.id == from.container_id && s.source_start_byte < from.source_start_byte
+            }) else {
+                break;
+            };
+            from = parent;
+        }
+        from
+    }
+
+    pub(super) fn swift_typed_calls(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        vars: &Variables,
+        emit: &mut dyn FnMut(Relation),
+    ) -> HashSet<usize> {
+        let mut handled = HashSet::new();
+        let Some(facts) = idx.swift.get(from.file_path.as_str()) else {
+            return handled;
+        };
+        let scope = self.swift_enclosing_method(from);
+        let enclosing = scope.container_id.as_str();
+        let is_static = is_static_method(scope);
+        let property = |name: &str| idx.swift_property(enclosing, name, is_static);
+        let binding = |name: &str, at: usize| idx.swift_binding(facts, enclosing, name, at);
+        let local = |name: &str, at: usize| match binding(name, at) {
+            Some(Value::Property(field) | Value::Alias(field, _)) => property(field),
+            Some(value) => self.swift_value(idx, from, value),
+            None => vars
+                .methods
+                .get(name)
+                .filter(|(_, s)| matches!(s, Source::Parameter))
+                .map(|(ty, _)| (from, ty.as_str()))
+                .or_else(|| property(name)),
+        };
+        for (&at, site) in facts.calls.range(offset..offset + block.len()) {
+            if site.receiver.start < offset
+                || (from.source_end_byte > from.source_start_byte
+                    && !(from.source_start_byte..from.source_end_byte).contains(&at))
+            {
+                continue;
+            }
+            let Some(name) = block.get(site.receiver.start - offset..site.receiver.end - offset)
+            else {
+                continue;
+            };
+            let Some(method) = block.get(at - offset..site.method_end - offset) else {
+                continue;
+            };
+            let position = at - offset;
+            if site
+                .function_start
+                .is_some_and(|start| start > from.source_start_byte)
+            {
+                handled.insert(position);
+                continue;
+            }
+            let (owner, protocol, confidence, reason) = if name == "Self" {
+                (
+                    enclosing,
+                    false,
+                    0.9,
+                    "Swift Self resolved to the enclosing type",
+                )
+            } else {
+                let (typed, source) = if let Some((base, prop)) = name.rsplit_once('.') {
+                    let base = base.trim();
+                    let prop = prop.trim();
+                    let field = match base {
+                        "self" => property(prop),
+                        "Self" => idx.swift_property(enclosing, prop, true),
+                        _ if crate::unicode::capitalised(base)
+                            && !crate::unicode::capitalised(prop)
+                            && binding(base, at).is_none() =>
+                        {
+                            self.nearest(idx, from, base, None)
+                                .and_then(|ty| idx.swift_property(&ty.id, prop, true))
+                        }
+                        _ => continue,
+                    };
+                    if field.is_some() {
+                        // The tail of a qualified access is not a local receiver.
+                        handled.insert(position);
+                    }
+                    (field, Source::Property)
+                } else {
+                    match binding(name, at) {
+                        Some(Value::Choice(branches)) => {
+                            // Neither branch alone determines the receiver. Different
+                            // types can still inherit the same method.
+                            let [a, b] = branches.each_ref().map(|value| match value {
+                                Value::Alias(rhs, start) => local(rhs, *start),
+                                Value::Property(field) => property(field),
+                                other => self.swift_value(idx, from, other),
+                            });
+                            let (Some(a), Some(b)) = (a, b) else {
+                                continue;
+                            };
+                            let target = |(origin, ty)| {
+                                let owner = self.receiver_owner(idx, origin, ty, Some(method))?;
+                                idx.lookup(&owner.id, method).map(|(s, _)| &s.id)
+                            };
+                            if !matches!((target(a), target(b)), (Some(x), Some(y)) if x == y) {
+                                handled.insert(position);
+                                continue;
+                            }
+                            (Some(a), Source::Local)
+                        }
+                        Some(Value::Property(field) | Value::Alias(field, _)) => {
+                            (property(field), Source::Local)
+                        }
+                        Some(value @ (Value::Factory(..) | Value::MethodResult(..))) => {
+                            (self.swift_value(idx, from, value), Source::Factory)
+                        }
+                        Some(Value::Parameter(ty)) => {
+                            (Some((from, ty.as_str())), Source::Parameter)
+                        }
+                        Some(Value::Typed(ty)) => (Some((from, ty.as_str())), Source::Local),
+                        Some(Value::Element(rhs, start)) => (
+                            local(rhs, *start).and_then(|(s, ty)| {
+                                Some((s, ty.strip_prefix('[')?.strip_suffix(']')?))
+                            }),
+                            Source::Local,
+                        ),
+                        None if !matches!(vars.methods.get(name), Some((_, Source::Parameter))) => {
+                            (property(name), Source::Property)
+                        }
+                        _ => continue,
+                    }
+                };
+                let Some((origin, ty)) = typed else { continue };
+                let Some(owner) = self.receiver_owner(idx, origin, ty, Some(method)) else {
+                    continue;
+                };
+                let (score, why) = source.receiver_call();
+                (owner.id.as_str(), owner.kind == "protocol", score, why)
+            };
+            let call = Site {
+                receiver: name.strip_prefix("self.").unwrap_or(name),
+                method,
+                arg_open: None,
+                resolved: true,
+            };
+            let resolved = idx.lookup(owner, method);
+            if protocol && resolved.is_none_or(|(s, _)| s.bodyless) {
+                let declared =
+                    name.contains('.') || idx.swift_variable(scope, vars, name, at).is_some();
+                if let Some(edge) = self.swift_protocol_call(
+                    idx,
+                    from,
+                    &call,
+                    confidence,
+                    &site.argument_labels,
+                    declared,
+                ) {
+                    if let Some(output) = self.sites {
+                        output.token(&edge, method, at);
+                    }
+                    emit(edge);
+                    handled.insert(position);
+                    continue;
+                }
+                // More than one implementation can satisfy the requirement.
+                // Keep the declaration instead of choosing an implementation.
+            }
+            let Some((target, inherited)) = resolved else {
+                continue;
+            };
+            // The name index keeps one declaration per owner. For overloads,
+            // accept only a unique match and suppress the name-only fallback.
+            let target = if target.id.contains("#sig:") {
+                handled.insert(position);
+                let mut selected = None;
+                for candidate in self
+                    .named(method)
+                    .filter(|s| s.kind == "method" && s.container_id == target.container_id)
+                {
+                    let Some(parameters) = idx
+                        .swift
+                        .get(candidate.file_path.as_str())
+                        .and_then(|file| file.parameters.get(&candidate.source_start_byte))
+                    else {
+                        selected = None;
+                        break;
+                    };
+                    if parameters.can_match(&site.argument_labels)
+                        && selected.replace(candidate).is_some()
+                    {
+                        selected = None;
+                        break;
+                    }
+                }
+                let Some(selected) = selected else { continue };
+                selected
+            } else {
+                target
+            };
+            if target.id == from.id
+                || (target.bodyless && !protocol)
+                || (name == "Self" && !is_static_method(target))
+            {
+                continue;
+            }
+            let inherited_reason;
+            let reason = if inherited {
+                inherited_reason = format!("{reason} (inherited from a base type)");
+                &inherited_reason
+            } else {
+                reason
+            };
+            let edge = call.call(
+                from,
+                target,
+                if inherited {
+                    confidence.min(0.82)
+                } else {
+                    confidence
+                },
+                reason,
+                "type_inferred",
+            );
+            if let Some(output) = self.sites {
+                output.token(&edge, method, at);
+            }
+            emit(edge);
+            handled.insert(position);
+        }
+        handled
     }
 }

@@ -1193,7 +1193,7 @@ public class Box<T> {
     // A static nested class cannot see Box's T, so its K and V are the real
     // types; `lookup` binds its own K and V only for itself.
     let mut want = control("Control.use", "T", "V");
-    want.extend(control("Nested.real", "K", "V"));
+    want.extend(control("Box.Nested.real", "K", "V"));
     want.sort();
     assert_eq!(edges, want);
 }

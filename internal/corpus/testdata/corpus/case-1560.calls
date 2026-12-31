@@ -1,2 +1,2 @@
 Java keeps the exact method inherited from the nested base class
-+ Java:Z.java:method:Z.go -> Java:Z.java:method:Inner.b exact
++ Java:Z.java:method:Z.go -> Java:Z.java:method:Outer2.Inner.b exact

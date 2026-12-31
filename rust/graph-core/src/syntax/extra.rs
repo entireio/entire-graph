@@ -367,6 +367,7 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"init_declaration" if lang == Language::Swift => return Some((Method, b"init")),
         b"deinit_declaration" if lang == Language::Swift => return Some((Method, b"deinit")),
+        b"subscript_declaration" if lang == Language::Swift => return Some((Method, b"subscript")),
         b"interface_declaration" | b"interface_definition" => Interface,
         b"struct_declaration" | b"struct_definition" if lang != Language::Zig => Struct,
         b"enum_declaration" if lang != Language::Zig => Enum,
@@ -768,10 +769,13 @@ pub(super) fn walk(
         if let (Some(facts), Some(source)) = (calls.as_deref_mut(), csharp) {
             facts.record(n, source);
         }
-        // The Go walk only enters type bodies inside field initializers. Keep
-        // the field's owner but give anonymous-class members local visibility.
+        let swift_type = lang == Language::Swift
+            && matches!(n.ty(), b"class_declaration" | b"protocol_declaration");
+        // A named type inside a Swift initializer or getter owns its body.
+        // Enter at its declaration so its members cannot leak to the outer
+        // type. Anonymous class bodies still inherit the field's owner.
         if ctx.initializer {
-            if !matches!(n.ty(), b"class_body" | b"interface_body" | b"enum_body") {
+            if !swift_type && !matches!(n.ty(), b"class_body" | b"interface_body" | b"enum_body") {
                 stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
                 continue;
             }
@@ -819,8 +823,21 @@ pub(super) fn walk(
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);
             if !names.is_empty() {
-                for name in names.into_iter().filter(|s| !s.is_empty()) {
-                    out.emit(n, Field, ctx.owner, name, 0);
+                let swift = (lang == Language::Swift && n.ty() == b"property_declaration")
+                    .then(|| n.all_children());
+                if let Some(tokens) = swift.filter(|ts| ts.iter().any(|c| c.ty() == b",")) {
+                    for binding in swift_receivers::property_bindings(&tokens) {
+                        let pattern = binding.pattern;
+                        let row =
+                            out.emit(pattern, Field, ctx.owner, trim(pattern.text(src)), ELEMENT);
+                        let line = unsafe { ts_node_start_point(pattern).row as usize + 1 };
+                        out.elements
+                            .insert(row, (pattern.start(), binding.end, line));
+                    }
+                } else {
+                    for name in names.into_iter().filter(|s| !s.is_empty()) {
+                        out.emit(n, Field, ctx.owner, name, 0);
+                    }
                 }
                 ctx.initializer = true;
                 ctx.local = true;
@@ -891,6 +908,12 @@ pub(super) fn walk(
                     kind = Method
                 }
             }
+            // Extensions contribute a scope-only owner. Protocol bodies can
+            // declare associated types and aliases, handled separately below.
+            let swift_member = swift_type
+                && !ctx.callable
+                && n.parent()
+                    .is_some_and(|body| matches!(body.ty(), b"class_body" | b"enum_class_body"));
             // Enum entries and anonymous objects also have class bodies,
             // but they do not introduce an owner row in this walk.
             let kotlin_member = lang == Language::Kotlin
@@ -901,8 +924,26 @@ pub(super) fn walk(
                         .and_then(Node::parent)
                         .is_some_and(|decl| decl.id == out.rows[owner].node.id)
                 });
+            // A Java member type must be in the declaring type's own body.
+            // Local declarations and anonymous classes can have the same
+            // context, but do not belong to that enclosing type.
+            let java_member = lang == Language::Java
+                && matches!(kind, Class | Interface | Enum | Annotation)
+                && ctx.owner.is_some_and(|owner| {
+                    n.parent()
+                        .and_then(|body| match body.ty() {
+                            b"class_body" | b"interface_body" | b"annotation_type_body" => {
+                                body.parent()
+                            }
+                            b"enum_body_declarations" => body.parent().and_then(Node::parent),
+                            _ => None,
+                        })
+                        .is_some_and(|decl| decl.id == out.rows[owner].node.id)
+                });
             let owner = if scoped
+                || swift_member
                 || kotlin_member
+                || java_member
                 || matches!(
                     n.ty(),
                     b"enum_constant"
@@ -912,7 +953,11 @@ pub(super) fn walk(
                         | b"typealias_declaration"
                         | b"delegate_declaration"
                         | b"object_declaration"
-                ) {
+                )
+                // C# has no local type declarations. The nearest type
+                // owns the declaration even across preprocessor directives.
+                || lang == Language::CSharp && matches!(kind, Class | Struct | Interface | Enum)
+            {
                 ctx.owner
             } else {
                 None
@@ -954,15 +999,16 @@ pub(super) fn walk(
             if matches!(
                 kind,
                 Class | Interface | Struct | Type | Trait | Module | Protocol
-            ) || kind == Enum
-                && matches!(
-                    lang,
-                    Language::Java
-                        | Language::Swift
-                        | Language::CSharp
-                        | Language::Kotlin
-                        | Language::Php
-                )
+            ) || lang == Language::Java && kind == Annotation
+                || kind == Enum
+                    && matches!(
+                        lang,
+                        Language::Java
+                            | Language::Swift
+                            | Language::CSharp
+                            | Language::Kotlin
+                            | Language::Php
+                    )
             {
                 ctx.owner = Some(id);
                 ctx.callable = false;
@@ -1205,6 +1251,42 @@ pub(super) fn adjust(
         Language::Cue => {
             e.signature = n.signature(src);
             e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))))
+        }
+        Language::Swift if n.ty() == b"subscript_declaration" => {
+            if let Some(body) = n.child(b"computed_property") {
+                e.signature = header(body.start()).trim_end().to_owned();
+            }
+        }
+        Language::Swift if row.kind == Kind::Field => {
+            let pattern = if let Some((start, end, line)) = element {
+                e.source_end_byte = end;
+                e.end_line = line + src[start..end].iter().filter(|&&b| b == b'\n').count();
+                if let Some(annotation) = n.sibling(true).filter(|t| t.ty() == b"type_annotation") {
+                    let Some(ty) = annotation.field(b"name") else {
+                        return e;
+                    };
+                    let ty = String::from_utf8_lossy(ty.text(src));
+                    e.signature.push(' ');
+                    e.signature.push_str(&ty);
+                    e.fingerprint = hash(&normalize(&e.signature));
+                    if annotation.end() == end {
+                        e.body_hash = hash(&ty);
+                        return e;
+                    }
+                }
+                n
+            } else if n.ty() == b"property_declaration" && n.field(b"value").is_some() {
+                let Some(pattern) = n.child(b"pattern") else {
+                    return e;
+                };
+                pattern
+            } else {
+                return e;
+            };
+            // Splitting a declaration must not change the hash of an unchanged binding.
+            let body = &src[pattern.end()..e.source_end_byte];
+            e.body_hash = hash(&normalize(&String::from_utf8_lossy(body)));
+            return e;
         }
         Language::CSharp | Language::Kotlin if row.kind == Kind::Field => {
             let decl = n.child(b"variable_declaration").unwrap_or(n);

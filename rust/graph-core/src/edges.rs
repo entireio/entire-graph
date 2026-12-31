@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) mod resolver;
 #[path = "shared/structure.rs"]
 mod structure;
+pub(crate) use structure::Index as PathIndex;
 
 macro_rules! re {
     ($pattern:literal) => {{
@@ -852,6 +853,16 @@ pub(crate) fn resolve_masked_with_sites(
         // one-line Rust impl, are scanned by their exact byte range so one
         // member's declaration is not read as a call from the other.
         let shared = shared_lines(&f.symbols);
+        // Swift can parse a receiver such as `copy` as an operator. Use the
+        // declaration spans to keep both call scans inside the caller.
+        let swift_functions = (f.language == "Swift").then(|| {
+            f.symbols
+                .iter()
+                .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
+                .filter(|s| s.source_start_byte < s.source_end_byte)
+                .map(|s| (s.source_start_byte, s.source_end_byte))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        });
         for (index, from) in f.symbols.iter().enumerate() {
             // A namespace owns declarations, but it is not executable. Keep
             // top-level expressions visible to the file and its scoped passes.
@@ -870,7 +881,12 @@ pub(crate) fn resolve_masked_with_sites(
             {
                 continue;
             }
-            let range = if (js(&f.language)
+            let swift_caller = swift_functions.as_ref().filter(|_| {
+                matches!(from.kind.as_str(), "function" | "method")
+                    && from.source_start_byte < from.source_end_byte
+                    && from.source_end_byte <= source.len()
+            });
+            let range = if (swift_caller.is_some() || js(&f.language)
                 || matches!(
                     f.language.as_str(),
                     "Julia"
@@ -938,7 +954,13 @@ pub(crate) fn resolve_masked_with_sites(
             // function or class declared in a class static block runs only
             // when called. Its header stays with the enclosing block.
             let static_block = js(&f.language) && from.kind == "block";
-            let nested: Vec<_> = if static_block
+            let nested: Vec<_> = if let Some(functions) = swift_caller {
+                functions
+                    .range(range.start + 1..range.end)
+                    .filter(|(_, end)| **end <= range.end)
+                    .map(|(&start, &end)| start - range.start..end - range.start)
+                    .collect()
+            } else if static_block
                 || matches!(f.language.as_str(), "Ruby" | "Zig")
                     && matches!(from.kind.as_str(), "task" | "test")
             {

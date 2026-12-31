@@ -8,6 +8,9 @@ generated at ABI 14 with tree-sitter-cli **0.24.7** after applying
 
 The patch preserves syntax that regressed in the grammar upgrade:
 
+- Empty tuple expressions such as `Result.success(())` parse as values.
+- Local declarations accept `nonisolated(unsafe)`.
+- A leading `*` or `%` can continue an expression across a newline.
 - Ownership operators immediately after `switch` cannot capture the switch
   body as a trailing closure.
 - Conditional directives can follow attributes before their declaration.

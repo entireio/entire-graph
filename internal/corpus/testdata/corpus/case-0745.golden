@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=12 relations=30 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=12 relations=33 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Engine.swift" Swift
 file "Use.swift" Swift
@@ -15,8 +15,11 @@ symbol Swift:Use.swift:method:P.size 6-6 "func size() -> Int" qualified "P.size"
 symbol Swift:Use.swift:method:P.viaParam 7-7 "func viaParam(e: Engine)" qualified "P.viaParam" in Swift:Use.swift:struct:P
 symbol Swift:Use.swift:method:P.viaLocal 8-8 "func viaLocal()" qualified "P.viaLocal" in Swift:Use.swift:struct:P
 symbol Swift:Use.swift:method:P.viaSelf 9-9 "func viaSelf()" qualified "P.viaSelf" in Swift:Use.swift:struct:P
+CALLS Swift:Use.swift:method:P.go -> Swift:Engine.swift:method:Engine.play type_inferred 0.8 module/symbol
+CALLS Swift:Use.swift:method:P.size -> Swift:Engine.swift:method:Data.count type_inferred 0.8 module/symbol
 CALLS Swift:Use.swift:method:P.viaLocal -> Swift:Engine.swift:method:Engine.play type_inferred 0.85 module/symbol
 CALLS Swift:Use.swift:method:P.viaParam -> Swift:Engine.swift:method:Engine.play type_inferred 0.83 module/symbol
+CALLS Swift:Use.swift:method:P.viaSelf -> Swift:Engine.swift:method:Engine.play type_inferred 0.8 module/symbol
 CONSTRUCTS Swift:Use.swift:method:P.viaLocal -> Swift:Engine.swift:class:Engine import_resolved 0.86 module/symbol
 CONTAINS Swift:Engine.swift:class:Data -> Swift:Engine.swift:method:Data.count exact 1 file/symbol
 CONTAINS Swift:Engine.swift:class:Engine -> Swift:Engine.swift:method:Engine.play exact 1 file/symbol
@@ -45,4 +48,4 @@ READS_FIELD Swift:Use.swift:method:P.viaSelf -> Swift:Use.swift:field:P.engine t
 USES_TYPE Swift:Use.swift:method:P.viaParam -> Swift:Engine.swift:class:Engine import_resolved 0.85 module/symbol
 USES_TYPE Swift:Use.swift:struct:P -> Swift:Engine.swift:class:Data import_resolved 0.85 module/symbol
 USES_TYPE Swift:Use.swift:struct:P -> Swift:Engine.swift:class:Engine import_resolved 0.85 module/symbol
-records sha256 a630e6914302f6a650d52e36bb98788d31e22c71b457d73a7385c8bcc109bac0
+records sha256 4f89fc8ec8430264eed2127c5458f3b254add2fd74c0f9bc51b86b4482f09272

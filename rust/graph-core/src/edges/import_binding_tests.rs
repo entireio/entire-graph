@@ -860,7 +860,7 @@ fn java_on_demand_static_imports_bind_through_their_classes() {
         ("Workspace", "src/acme/util/Strings.java:Strings.pad"),
         ("Two", "src/acme/util/Numbers.java:Numbers.twice"),
         ("Explicit", "src/acme/other/Pads.java:Pads.pad"),
-        ("Nested", "src/acme/util/Outer.java:Inner.deep"),
+        ("Nested", "src/acme/util/Outer.java:Outer.Inner.deep"),
     ] {
         let from = app(class);
         assert_eq!(
@@ -1191,8 +1191,46 @@ fn java_relative_nested_superclass_resolves_through_its_outer_type() {
     ]);
     assert_eq!(
         calls(&rows, "src/app/App.java:App.go"),
-        ["CALLS src/app/App.java:App.go -> src/p/Outer.java:Base.foo"]
+        ["CALLS src/app/App.java:App.go -> src/p/Outer.java:Outer.Base.foo"]
     );
+}
+
+#[test]
+fn java_static_import_ignores_a_nested_namesake_in_the_same_file() {
+    let rows = graph(&[
+        (
+            "src/p/Tools.java",
+            "package p;\npublic class Tools {\n    public static int value() { return 1; }\n}\nclass Container {\n    static class Tools {\n        public static int value() { return 2; }\n    }\n}\n",
+        ),
+        (
+            "src/u/App.java",
+            "package u;\nimport static p.Tools.value;\npublic class App {\n    public int read() { return value(); }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/u/App.java:App.read"),
+        ["CALLS src/u/App.java:App.read -> src/p/Tools.java:Tools.value"]
+    );
+}
+
+#[test]
+fn java_member_superclass_shadows_a_static_import_before_an_imported_namesake() {
+    let rows = graph(&[
+        ("src/t/Base.java", "package t;\npublic class Base {}\n"),
+        (
+            "src/t/Tools.java",
+            "package t;\npublic class Tools { public static int helper() { return 1; } }\n",
+        ),
+        (
+            "src/u/Outer.java",
+            "package u;\nimport t.Base;\nimport static t.Tools.helper;\npublic class Outer {\n    static class Base { protected int helper() { return 2; } }\n    static class Child extends Base {\n        int run() { return helper(); }\n    }\n}\n",
+        ),
+    ]);
+    let from = "src/u/Outer.java:Outer.Child.run";
+    assert!(!calls(&rows, from)
+        .iter()
+        .any(|r| r.contains("Tools.helper")));
+    assert_name_only(&rows, from);
 }
 
 fn edges_into(rows: &[String], prefix: &str) -> usize {

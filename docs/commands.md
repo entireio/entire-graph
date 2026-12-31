@@ -417,6 +417,11 @@ uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
 
+For a Swift symbol, `neighbors` warns when a search for incoming `CALLS`
+returns no results. JSON includes `W_SWIFT_CALLERS_MAY_BE_MISSING`.
+Text and agent output include the warning message. Check the source for
+unresolved calls before you remove a declaration.
+
 For OCaml, the Rust engine excludes local `let ... in` bindings from
 `def`. If one file defines a top-level `helper` and another defines only
 a local `helper`, `def helper` returns the top-level function. Its callers

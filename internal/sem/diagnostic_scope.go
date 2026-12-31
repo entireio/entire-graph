@@ -84,6 +84,7 @@ var snapshotDiagnosticPreservesInventory = map[string]bool{
 	repoIgnoreDisclosureCode:              true,
 	SearchStoreUnavailableCode:            true,
 	"W_SKIP_REPORT_UNAVAILABLE":           true,
+	"W_SWIFT_CALLERS_MAY_BE_MISSING":      true,
 	SnapshotNotCachedCode:                 true,
 	TSConfigParseCode:                     true,
 	RubySelfClassUnboundCode:              true,
