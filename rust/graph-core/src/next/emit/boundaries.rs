@@ -1,0 +1,165 @@
+//! Synthetic boundaries are appended to declarations, preserving source spans
+//! and handler IDs. Only file-based routes claim paths in the literal scan.
+use crate::model::*;
+
+#[path = "../lang/javascript/file_routes.rs"]
+mod file_routes;
+use self::file_routes::web_route;
+
+fn words(name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for piece in name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+    {
+        let mut start = 0;
+        let mut prev = None::<char>;
+        let mut chars = piece.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if c.is_uppercase()
+                && prev.is_some_and(|p| {
+                    p.is_lowercase()
+                        || p.is_numeric()
+                        || (p.is_uppercase()
+                            && chars.peek().is_some_and(|(_, next)| next.is_lowercase()))
+                })
+            {
+                out.push(piece[start..i].to_lowercase());
+                start = i;
+            }
+            prev = Some(c);
+        }
+        out.push(piece[start..].to_lowercase());
+    }
+    out
+}
+
+fn is_tool(s: &Symbol) -> bool {
+    if !matches!(
+        s.kind.as_str(),
+        "function" | "method" | "class" | "struct" | "type"
+    ) {
+        return false;
+    }
+    let name = s.name.as_str();
+    let request = s.signature.contains("CallToolRequest");
+    if !request
+        && !s
+            .qualified_name
+            .as_bytes()
+            .windows(4)
+            .any(|w| w.eq_ignore_ascii_case(b"tool"))
+    {
+        return false;
+    }
+    if (name.starts_with("Test") || name.starts_with("test"))
+        && name.as_bytes().get(4).is_some_and(u8::is_ascii_uppercase)
+        || name.starts_with("test_") && name.len() > 5
+        || ["Test", "Tests", "Spec"]
+            .iter()
+            .any(|suffix| name.len() > suffix.len() && name.ends_with(suffix))
+    {
+        return false;
+    }
+    let own = words(name);
+    if matches!(
+        own.first().map(String::as_str),
+        None | Some("is" | "has" | "looks" | "should" | "can" | "must" | "needs")
+    ) {
+        return false;
+    }
+    if request
+        && s.signature
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w == "CallToolRequest")
+    {
+        return true;
+    }
+    // A generic handler type can just be a holder or interface. Keep
+    // callable handlers and explicit SDK request signatures above.
+    if matches!(s.kind.as_str(), "class" | "struct" | "type")
+        && own
+            .last()
+            .is_some_and(|word| matches!(word.as_str(), "handler" | "handlers"))
+    {
+        return false;
+    }
+    let tool = |word: &String| matches!(word.as_str(), "tool" | "tools");
+    let action = |word: &String| {
+        matches!(
+            word.as_str(),
+            "handle"
+                | "handler"
+                | "handlers"
+                | "execute"
+                | "executor"
+                | "invoke"
+                | "dispatch"
+                | "dispatcher"
+        )
+    };
+    if own.iter().any(tool) {
+        return own.iter().any(action);
+    }
+    own.iter().all(action)
+        && words(
+            s.qualified_name
+                .strip_suffix(name)
+                .unwrap_or(&s.qualified_name),
+        )
+        .last()
+        .is_some_and(tool)
+}
+
+pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
+    let mut derived = Vec::new();
+    if let Some(name) = web_route(&file.path) {
+        let source = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+            .iter()
+            .find_map(|&method| {
+                symbols
+                    .iter()
+                    .find(|s| s.name == method || s.qualified_name == method)
+            })
+            .or_else(|| {
+                symbols
+                    .iter()
+                    .find(|s| matches!(s.kind.as_str(), "function" | "method"))
+            });
+        derived.push(Symbol {
+            id: format!("{key}:{}:{}:route:{name}", file.language, file.path),
+            kind: "route".into(),
+            signature: format!("route {name}"),
+            qualified_name: name.clone(),
+            name,
+            file_path: file.path.as_str().into(),
+            language: file.language.as_str().into(),
+            start_line: source.map_or(1, |s| s.start_line),
+            end_line: source.map_or(1, |s| s.end_line),
+            container_id: source.map(|s| s.id.as_str().into()).unwrap_or_default(),
+            source_start_byte: source.map_or(0, |s| s.source_start_byte),
+            source_end_byte: source.map_or(0, |s| s.source_end_byte),
+            body_hash: hash(&normalize(&String::from_utf8_lossy(&file.content))).into(),
+            ..Default::default()
+        });
+    }
+    for source in symbols.iter().filter(|s| is_tool(s)) {
+        derived.push(Symbol {
+            id: format!(
+                "{key}:{}:{}:tool:{}",
+                file.language, file.path, source.qualified_name
+            ),
+            kind: "tool".into(),
+            signature: format!("tool {}", source.qualified_name),
+            container_id: source.id.as_str().into(),
+            // The synthetic tool has its own signature, with no parameters.
+            parameter_names: None,
+            signature_types: None,
+            local: false,
+            bodyless: false,
+            aliases: Box::default(),
+            ..source.clone()
+        });
+    }
+    symbols.extend(derived);
+}

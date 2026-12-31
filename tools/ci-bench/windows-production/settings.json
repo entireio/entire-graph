@@ -1,6 +1,6 @@
 {
   "schema": "entire-graph.windows-ci.settings.v1",
-  "shardCount": 16,
+  "shardCount": 28,
   "defaultWeightSeconds": 0.05,
   "timeout": "30m",
   "commandLineLimit": 30000,
@@ -49,6 +49,17 @@
         {
           "file": "console_windows_test.go",
           "normalizedSourceSha256": "46719c78ca7cc25d143f15e23b05aade7bce7f9a2bf7af53227d3103213abacd"
+        }
+      ]
+    },
+    {
+      "argument": "./internal/termsafe",
+      "importPath": "github.com/entireio/entire-graph/internal/termsafe",
+      "binaryName": "termsafe.test.exe",
+      "expectedTestMainDeclarations": [
+        {
+          "file": "offline_git_test.go",
+          "normalizedSourceSha256": "e8608faf40d213786b6677ab641a5b2249017eeed5d9f7dac75033949bb7087f"
         }
       ]
     }
