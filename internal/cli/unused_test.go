@@ -458,7 +458,11 @@ class ApiError(Exception):
         codes.append(cls)
 
 
-class NotFound(ApiError):
+class ClientError(ApiError):
+    pass
+
+
+class NotFound(ClientError):
     pass
 
 
@@ -724,6 +728,18 @@ func TestUnusedReportsAbsentFiles(t *testing.T) {
 	}
 }
 
+func TestUnusedOneLineRecursion(t *testing.T) {
+	got := unusedByStatus(t, map[string]string{
+		"go.mod":  "module example.invalid/fx\n\ngo 1.22\n",
+		"main.go": "package main\n\nfunc main() {}\n\nfunc dead() { dead() }\n",
+		"a.js":    "function gone() { gone(); }\nfunction again() { return 1; } again();\nfunction brace(a = \"{\") { } brace();\n",
+		"b.py":    "def lost(): return lost()\n",
+	}, "--status", "unused")
+	if want := []string{"unused dead", "unused gone", "unused lost"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 // A selected child checkout is part of the search and is not reported absent.
 func TestUnusedSearchesSelectedCheckouts(t *testing.T) {
 	files := map[string]string{"a.py": "def helper():\n    pass\n\n\ndef other():\n    pass\n"}
@@ -775,6 +791,10 @@ func TestUnusedDoesNotSearchThroughLinks(t *testing.T) {
 	}
 	if got := mustLookup(t, repo, "unused"); !strings.Contains(got, "function helper") {
 		t.Errorf("a name behind a link was counted:\n%s", got)
+	}
+	// The files were listed, so the rule for links is what left it out.
+	if detail := unusedScanWarning(t, mustLookup(t, repo, "unused", "--json")); detail != "" {
+		t.Errorf("warning %q", detail)
 	}
 }
 

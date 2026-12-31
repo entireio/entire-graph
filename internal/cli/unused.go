@@ -398,19 +398,40 @@ func externalBases(snapshot sem.ProviderSnapshot, counts func(base string) bool)
 // a container scanning for implementations.
 func registeringBases(snapshot sem.ProviderSnapshot, symbols map[string]sem.SymbolRecord) map[string]string {
 	names := externalBases(snapshot, registeringBase)
-	hooks := map[string]bool{} // classes told of each subclass
+	// A class with __init_subclass__ is told of every class below it.
+	var told []string
 	for _, symbol := range snapshot.Symbols {
-		if symbol.Name == "__init_subclass__" {
-			hooks[symbol.ContainerID] = true
+		if symbol.Name == "__init_subclass__" && symbol.ContainerID != "" {
+			told = append(told, symbol.ContainerID)
 		}
 	}
+	children := map[string][]string{}
 	for _, relation := range snapshot.Relations {
 		switch relation.Type {
 		case "EXTENDS", "INHERITS", "IMPLEMENTS":
 			base, ok := symbols[relation.ToID]
-			if ok && names[relation.FromID] == "" && (hooks[base.ID] || registeringBase(base.Name)) {
+			if !ok {
+				continue
+			}
+			children[base.ID] = append(children[base.ID], relation.FromID)
+			if names[relation.FromID] == "" && registeringBase(base.Name) {
 				names[relation.FromID] = base.Name
 			}
+		}
+	}
+	seen := map[string]bool{}
+	for len(told) > 0 {
+		base := told[0]
+		told = told[1:]
+		if seen[base] {
+			continue
+		}
+		seen[base] = true
+		for _, child := range children[base] {
+			if names[child] == "" {
+				names[child] = symbols[base].Name
+			}
+			told = append(told, child)
 		}
 	}
 	return names

@@ -495,7 +495,11 @@ func (scan *unusedScan) ownMention(candidate *unusedCandidate, file, line string
 		}
 	}
 	if file == symbol.FilePath && !candidate.broken {
-		if name, ok := declaredAt[symbol.ID]; ok && at.line > name.line {
+		name, ok := declaredAt[symbol.ID]
+		if ok && at.line == name.line && at.column > name.column && inOneLineBody(symbol, line[name.column:at.column]) {
+			return true
+		}
+		if ok && at.line > name.line {
 			if at.line < symbol.EndLine {
 				return true
 			}
@@ -516,6 +520,31 @@ func (scan *unusedScan) ownMention(candidate *unusedCandidate, file, line string
 		}
 	}
 	return symbol.Language == "C" && cPrototype(line, at.column+len(symbol.Name))
+}
+
+// inOneLineBody reports whether text, from a definition's name up to a later
+// word on the line, ends inside the definition's body. Text with a string or a
+// comment can hold any brace, so it counts as outside.
+func inOneLineBody(symbol sem.SymbolRecord, text string) bool {
+	if len(text) > unusedHeadBytes || strings.ContainsAny(text, "\"'`#") || strings.Contains(text, "//") || strings.Contains(text, "/*") {
+		return false
+	}
+	if symbol.Language == "Python" {
+		// The rest of the line is the body.
+		return strings.Contains(text, ":")
+	}
+	depth := 0
+	for _, character := range text {
+		switch character {
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth <= 0 {
+				return false
+			}
+		}
+	}
+	return depth > 0
 }
 
 // sameDeclaration reports whether declaring other says nothing about a use of
