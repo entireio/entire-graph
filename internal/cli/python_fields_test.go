@@ -227,3 +227,24 @@ func TestPathNamesPythonFieldsLeftAside(t *testing.T) {
 		t.Errorf("path to a field:\n%s", out)
 	}
 }
+
+// A changed value in a class body is a change of the field, not of the class.
+func TestDiffReportsAPythonClassValueAsItsField(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	for _, rate := range []string{"0.1", "0.2"} {
+		write(t, repo, "bank.py", "class Account:\n    RATE = "+rate+"\n\n    def interest(self):\n        return self.RATE\n")
+		git(t, repo, "add", ".")
+		git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", rate)
+	}
+	for _, args := range [][]string{{"commit", "HEAD"}, {"diff", "--base", "HEAD~1", "--head", "HEAD"}} {
+		var out bytes.Buffer
+		if err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "fields-test", Stdout: &out}, args); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out.String())
+		}
+		if !strings.Contains(out.String(), "~ field Account.RATE body changed") || strings.Contains(out.String(), "class Account") {
+			t.Errorf("%v:\n%s", args, out.String())
+		}
+	}
+}
