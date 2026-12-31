@@ -318,3 +318,24 @@ def run(x):
         ]
     );
 }
+
+#[test]
+fn interpolation_rejects_partial_module_suffix() {
+    if !crate::next::selected("Python") {
+        return;
+    }
+    let rows = records(&[
+        (
+            "case.py",
+            r#"import statistics
+def run(x):
+    return f"{statistics.mean(x)}"
+"#,
+        ),
+        ("other/graph_statistics.py", "def mean(x): return x\n"),
+    ]);
+    assert_eq!(
+        rows,
+        ["CALLS run statistics.mean import_external 0.78 statistics.mean"]
+    );
+}

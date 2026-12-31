@@ -1784,6 +1784,12 @@ impl<'a> Calls<'a> {
                     s.id != from.id
                         && !(binding.module && s.kind == "method" && !s.container_id.is_empty())
                         && binding.matches_call(&from.file_path, &s.file_path)
+                        && (!python
+                            || self.python_interpolated_target(
+                                call.arg_open.map(|at| offset + at),
+                                binding,
+                                &s.file_path,
+                            ))
                 })
             {
                 count += 1;

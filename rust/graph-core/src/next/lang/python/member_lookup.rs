@@ -49,6 +49,29 @@ pub(super) fn python_module<'a>(from: &'a str, module: &str) -> impl Fn(&str) ->
 }
 
 impl<'a> Calls<'a> {
+    // Only the restored call heads in formatted strings need this guard.
+    // The generic suffix lookup can confuse statistics with my_statistics.
+    pub(in crate::edges::full_calls) fn python_interpolated_target(
+        &self,
+        open: Option<usize>,
+        binding: &imports::Binding<'_>,
+        path: &str,
+    ) -> bool {
+        let (Some(open), Some(scopes)) = (open, self.py.as_ref()) else {
+            return true;
+        };
+        let calls = &scopes.interpolated_calls;
+        let i = calls.partition_point(|span| span.start <= open);
+        if i == 0 || calls[i - 1].end != open + 1 || !binding.module {
+            return true;
+        }
+        binding.resolved.contains(path)
+            || binding
+                .raw
+                .iter()
+                .any(|module| python_module(&self.source.path, module)(path))
+    }
+
     pub(in crate::edges::full_calls) fn python_singleton<'s>(
         &self,
         idx: &'s Index<'_>,
