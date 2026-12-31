@@ -1,6 +1,28 @@
-stats files=1 parsed=1 symbols=18 relations=43 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=36 relations=93 partial_failures=0 completeness=ok
 languages Python=semantic
+file "models.py" Python
 file "shape.py" Python
+external external:import:enum import "enum"
+external external:import:enum.Enum import "enum.Enum"
+external external:type:Enum type "Enum"
+symbol Python:models.py:class:Owner 5-7 "class Owner"
+symbol Python:models.py:method:Owner.__init__ 6-7 "def __init__(self)" qualified "Owner.__init__" in Python:models.py:class:Owner
+symbol Python:models.py:field:Owner.name 7-7 "name" qualified "Owner.name" in Python:models.py:class:Owner
+symbol Python:models.py:class:Column 10-12 "class Column(Owner)"
+symbol Python:models.py:method:Column.__set_name__ 11-12 "def __set_name__(self, owner, name)" qualified "Column.__set_name__" in Python:models.py:class:Column
+symbol Python:models.py:class:Colour 15-16 "class Colour(Enum)"
+symbol Python:models.py:field:Colour.RED 16-16 "RED" qualified "Colour.RED" in Python:models.py:class:Colour
+symbol Python:models.py:class:Book 19-24 "class Book"
+symbol Python:models.py:field:Book.author 20-20 "author" qualified "Book.author" in Python:models.py:class:Book
+symbol Python:models.py:method:Book.__init__ 22-24 "def __init__(self)" qualified "Book.__init__" in Python:models.py:class:Book
+symbol Python:models.py:field:Book.owner 23-23 "owner" qualified "Book.owner" in Python:models.py:class:Book
+symbol Python:models.py:field:Book.__key 24-24 "__key" qualified "Book.__key" in Python:models.py:class:Book
+symbol Python:models.py:class:Novel 27-29 "class Novel(Book)"
+symbol Python:models.py:method:Novel.key 28-29 "def key(self)" qualified "Novel.key" in Python:models.py:class:Novel
+symbol Python:models.py:function:through_descriptor 32-33 "def through_descriptor(book: Book)"
+symbol Python:models.py:function:through_member 36-37 "def through_member()"
+symbol Python:models.py:function:replaced 40-42 "def replaced(novel: Novel)"
+symbol Python:models.py:function:generic 45-46 "def generic[Owner](owner: Owner)"
 symbol Python:shape.py:class:Shape 4-35 "class Shape"
 symbol Python:shape.py:field:Shape.sides 5-5 "sides" qualified "Shape.sides" in Python:shape.py:class:Shape
 symbol Python:shape.py:method:Shape.area 7-9 "def area(self)" qualified "Shape.area" in Python:shape.py:class:Shape
@@ -19,8 +41,21 @@ symbol Python:shape.py:function:either 58-60 "def either(flag)"
 symbol Python:shape.py:function:rebound 63-65 "def rebound(shape: Shape, other)"
 symbol Python:shape.py:function:element 68-69 "def element(shapes: list[Shape])"
 symbol Python:shape.py:function:shadowed 72-73 "def shadowed(Shape)"
+CALLS Python:models.py:class:Book -> Python:models.py:method:Owner.__init__ type_inferred 0.82 file/symbol
+CONSTRUCTS Python:models.py:class:Book -> Python:models.py:class:Column exact 0.92 file/symbol
+CONSTRUCTS Python:models.py:class:Colour -> Python:models.py:class:Owner exact 0.92 file/symbol
+CONSTRUCTS Python:models.py:method:Book.__init__ -> Python:models.py:class:Owner exact 0.92 file/symbol
 CONSTRUCTS Python:shape.py:function:either -> Python:shape.py:class:Other exact 0.92 file/symbol
 CONSTRUCTS Python:shape.py:function:either -> Python:shape.py:class:Shape exact 0.92 file/symbol
+CONTAINS Python:models.py:class:Book -> Python:models.py:field:Book.__key exact 1 file/symbol
+CONTAINS Python:models.py:class:Book -> Python:models.py:field:Book.author exact 1 file/symbol
+CONTAINS Python:models.py:class:Book -> Python:models.py:field:Book.owner exact 1 file/symbol
+CONTAINS Python:models.py:class:Book -> Python:models.py:method:Book.__init__ exact 1 file/symbol
+CONTAINS Python:models.py:class:Colour -> Python:models.py:field:Colour.RED exact 1 file/symbol
+CONTAINS Python:models.py:class:Column -> Python:models.py:method:Column.__set_name__ exact 1 file/symbol
+CONTAINS Python:models.py:class:Novel -> Python:models.py:method:Novel.key exact 1 file/symbol
+CONTAINS Python:models.py:class:Owner -> Python:models.py:field:Owner.name exact 1 file/symbol
+CONTAINS Python:models.py:class:Owner -> Python:models.py:method:Owner.__init__ exact 1 file/symbol
 CONTAINS Python:shape.py:class:Other -> Python:shape.py:field:Other.sides exact 1 file/symbol
 CONTAINS Python:shape.py:class:Shape -> Python:shape.py:field:Shape._area exact 1 file/symbol
 CONTAINS Python:shape.py:class:Shape -> Python:shape.py:field:Shape.sides exact 1 file/symbol
@@ -29,6 +64,24 @@ CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.area exact 
 CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.build exact 1 file/symbol
 CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.scale exact 1 file/symbol
 CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.swapped exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Book exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Colour exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Column exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Novel exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Owner exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:field:Book.__key exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:field:Book.author exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:field:Book.owner exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:field:Colour.RED exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:field:Owner.name exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:function:generic exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:function:replaced exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:function:through_descriptor exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:function:through_member exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Book.__init__ exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Column.__set_name__ exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Novel.key exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Owner.__init__ exact 1 file/symbol
 DEFINES file:shape.py -> Python:shape.py:class:Other exact 1 file/symbol
 DEFINES file:shape.py -> Python:shape.py:class:Shape exact 1 file/symbol
 DEFINES file:shape.py -> Python:shape.py:field:Other.sides exact 1 file/symbol
@@ -47,19 +100,38 @@ DEFINES file:shape.py -> Python:shape.py:method:Shape.area exact 1 file/symbol
 DEFINES file:shape.py -> Python:shape.py:method:Shape.build exact 1 file/symbol
 DEFINES file:shape.py -> Python:shape.py:method:Shape.scale exact 1 file/symbol
 DEFINES file:shape.py -> Python:shape.py:method:Shape.swapped exact 1 file/symbol
+EXTENDS Python:models.py:class:Colour -> external:type:Enum name_only 0.8 external/external
+EXTENDS Python:models.py:class:Column -> Python:models.py:class:Owner exact 0.9 file/symbol
+EXTENDS Python:models.py:class:Novel -> Python:models.py:class:Book exact 0.9 file/symbol
+IMPORTS file:models.py -> external:import:enum name_only 0.8 external/external
+IMPORTS file:models.py -> external:import:enum.Enum name_only 0.8 external/external
+INHERITS Python:models.py:class:Colour -> external:type:Enum name_only 0.8 external/external
+INHERITS Python:models.py:class:Column -> Python:models.py:class:Owner exact 0.9 file/symbol
+INHERITS Python:models.py:class:Novel -> Python:models.py:class:Book exact 0.9 file/symbol
+PARAM_TYPE Python:models.py:function:replaced -> Python:models.py:class:Novel exact 0.85 file/symbol
+PARAM_TYPE Python:models.py:function:through_descriptor -> Python:models.py:class:Book exact 0.85 file/symbol
 PARAM_TYPE Python:shape.py:function:element -> Python:shape.py:class:Shape exact 0.85 file/symbol
 PARAM_TYPE Python:shape.py:function:reads_method -> Python:shape.py:class:Shape exact 0.85 file/symbol
 PARAM_TYPE Python:shape.py:function:reads_nothing -> Python:shape.py:class:Shape exact 0.85 file/symbol
 PARAM_TYPE Python:shape.py:function:reads_property -> Python:shape.py:class:Shape exact 0.85 file/symbol
 PARAM_TYPE Python:shape.py:function:rebound -> Python:shape.py:class:Shape exact 0.85 file/symbol
+READS_FIELD Python:models.py:function:replaced -> Python:models.py:field:Book.owner type_inferred 0.83 file/symbol
+READS_FIELD Python:models.py:function:through_descriptor -> Python:models.py:field:Book.author type_inferred 0.83 file/symbol
+READS_FIELD Python:models.py:function:through_member -> Python:models.py:field:Colour.RED type_inferred 0.85 file/symbol
 READS_FIELD Python:shape.py:method:Shape.area -> Python:shape.py:field:Shape._area type_inferred 0.9 file/symbol
 READS_FIELD Python:shape.py:method:Shape.scale -> Python:shape.py:field:Shape.sides type_inferred 0.9 file/symbol
+USES_TYPE Python:models.py:function:replaced -> Python:models.py:class:Novel exact 0.85 file/symbol
+USES_TYPE Python:models.py:function:through_descriptor -> Python:models.py:class:Book exact 0.85 file/symbol
 USES_TYPE Python:shape.py:function:element -> Python:shape.py:class:Shape exact 0.85 file/symbol
 USES_TYPE Python:shape.py:function:reads_method -> Python:shape.py:class:Shape exact 0.85 file/symbol
 USES_TYPE Python:shape.py:function:reads_nothing -> Python:shape.py:class:Shape exact 0.85 file/symbol
 USES_TYPE Python:shape.py:function:reads_property -> Python:shape.py:class:Shape exact 0.85 file/symbol
 USES_TYPE Python:shape.py:function:rebound -> Python:shape.py:class:Shape exact 0.85 file/symbol
 USES_TYPE Python:shape.py:function:shadowed -> Python:shape.py:class:Shape exact 0.85 file/symbol
+WRITES_FIELD Python:models.py:function:replaced -> Python:models.py:field:Book.owner type_inferred 0.83 file/symbol
+WRITES_FIELD Python:models.py:method:Book.__init__ -> Python:models.py:field:Book.__key type_inferred 0.9 file/symbol
+WRITES_FIELD Python:models.py:method:Book.__init__ -> Python:models.py:field:Book.owner type_inferred 0.9 file/symbol
+WRITES_FIELD Python:models.py:method:Owner.__init__ -> Python:models.py:field:Owner.name type_inferred 0.9 file/symbol
 WRITES_FIELD Python:shape.py:method:Shape.__init__ -> Python:shape.py:field:Shape._area type_inferred 0.9 file/symbol
 X-ENTIRE:REFERENCES Python:shape.py:class:Shape -> Python:shape.py:method:Shape.scale exact 1 file/symbol
-records sha256 91440a7c2deb07a05831d22a5aeb51ac66e5ac15b14582de88c081f366c2e5c0
+records sha256 f55c0a8d46dbd78055a658b50e3a7985f29550ba66ed3078671d280e048f6b53

@@ -104,3 +104,21 @@ def checked(value):
         return value.owner
     return None
 
+file "private.py" 283
+class Base:
+    def __init__(self):
+        self.__key = 1
+        self.width = 2
+
+    def key(self):
+        return self.__key
+
+
+class Sub(Base):
+    def __init__(self):
+        super().__init__()
+        self.__key = 3
+
+    def sub_key(self):
+        return self.__key, self.width
+

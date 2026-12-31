@@ -15,6 +15,10 @@ const STEPS: usize = 512;
 // The deepest chain of bases, and the most classes, one lookup considers.
 const BASES: usize = 48;
 const LINE: usize = 256;
+// The evaluations one receiver may cost, those of base classes included.
+const WORK: usize = 1 << 14;
+// The most modules `import *` is followed through for one name.
+const STARS: usize = 1024;
 
 type Id = (usize, usize);
 
@@ -42,8 +46,24 @@ pub(super) struct Fields<'p, 'a> {
     globals: RefCell<HashMap<(usize, String), Option<Value>>>,
     imports: RefCell<HashMap<(usize, String), Option<usize>>>,
     lines: RefCell<HashMap<Id, Rc<Vec<Id>>>>,
+    bases: RefCell<HashMap<Id, Rc<Vec<Id>>>>,
     steps: Cell<usize>,
+    work: Cell<usize>,
+    // What is being looked up, with its place in that order.
+    open: RefCell<HashMap<Lookup, usize>>,
+    // The first place in that order that the answers since then depend on,
+    // or 0 once a bound cut one short. An answer that depends on a place
+    // before its own says nothing for another use, and is not kept.
+    cut: Cell<usize>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Lookup {
+    Global(usize, String),
+    Bases(Id),
+}
+
+const COMPLETE: usize = usize::MAX;
 
 /// Takes the Python field symbols out of each file while relations are
 /// resolved. Python fields hold no code of their own, and the passes that
@@ -182,7 +202,11 @@ impl<'p, 'a> Fields<'p, 'a> {
             globals: Default::default(),
             imports: Default::default(),
             lines: Default::default(),
+            bases: Default::default(),
             steps: Cell::new(0),
+            work: Cell::new(0),
+            open: Default::default(),
+            cut: Cell::new(COMPLETE),
         })
     }
 
@@ -226,12 +250,18 @@ impl<'p, 'a> Fields<'p, 'a> {
                 continue;
             };
             self.steps.set(STEPS);
+            self.work.set(WORK);
+            self.cut.set(COMPLETE);
             let (class, skip) = match self.eval(i, &site.receiver, None, 0) {
                 Some(Value::Class(id) | Value::Instance(id)) => (id, false),
                 Some(Value::Super(id)) => (id, true),
                 _ => continue,
             };
-            let Some((id, Member::Field { .. })) = self.member(class, name, skip) else {
+            let found = match site.class {
+                Some(at) => self.private(class, (i, at), name, skip),
+                None => self.member(class, name, skip),
+            };
+            let Some((id, Member::Field { .. })) = found else {
                 continue;
             };
             let Some(to) = self
@@ -291,7 +321,11 @@ impl<'p, 'a> Fields<'p, 'a> {
 
     // The member an attribute of `class` names, and the class that has it.
     fn member(&self, class: Id, name: &str, skip: bool) -> Option<(Id, &Member)> {
-        let line = self.line(class, 0);
+        // Outside a class, `value.__name` is no private name of any class.
+        if syntax::private(name) {
+            return None;
+        }
+        let line = self.line(class);
         let mut found = line.iter().skip(usize::from(skip)).filter_map(|&id| {
             let member = self.class(id)?.members.get(name)?;
             Some((id, member))
@@ -314,66 +348,219 @@ impl<'p, 'a> Fields<'p, 'a> {
         self.files.get(file)?.as_ref()?.classes.get(class)
     }
 
+    // A private name in the code of the class `at`: its own member, when an
+    // object of `class` is one of its objects.
+    fn private(&self, class: Id, at: Id, name: &str, skip: bool) -> Option<(Id, &Member)> {
+        let member = self.class(at)?.members.get(name)?;
+        let line = self.line(class);
+        line.iter()
+            .skip(usize::from(skip))
+            .any(|&id| id == at)
+            .then_some((at, member))
+    }
+
+    // Whether one of a class and its bases in the workspace has one of
+    // these members.
+    fn defines(&self, class: Id, names: &[&str]) -> bool {
+        self.line(class)
+            .iter()
+            .filter_map(|&id| self.class(id))
+            .any(|c| names.iter().any(|&name| c.members.contains_key(name)))
+    }
+
+    // Whether a class is an enumeration: one of its bases leads out of the
+    // workspace to one, going by its name.
+    fn enumeration(&self, class: Id) -> bool {
+        self.line(class).iter().any(|&id| {
+            let bases = self.class(id).into_iter().flat_map(|c| &c.bases).flatten();
+            bases.into_iter().any(|base| {
+                let leaf = match base {
+                    Expr::Attr(_, name) | Expr::Import(_, Some(name)) => name,
+                    Expr::Name(name) => {
+                        let bound = self.files[id.0].as_ref().and_then(|f| f.module.get(name));
+                        match bound.map(Vec::as_slice) {
+                            Some([Bound::Import(_, Some(member))]) => member,
+                            _ => name,
+                        }
+                    }
+                    _ => return false,
+                };
+                matches!(
+                    leaf.as_str(),
+                    "Enum"
+                        | "IntEnum"
+                        | "StrEnum"
+                        | "ReprEnum"
+                        | "Flag"
+                        | "IntFlag"
+                        | "Choices"
+                        | "TextChoices"
+                        | "IntegerChoices"
+                ) && self.eval(id.0, base, None, 0).is_none()
+            })
+        })
+    }
+
+    // Whether reading the class-level value of `member` through `object`
+    // gives something else than that value: a descriptor answers for
+    // itself, and a member of an enumeration is one of its objects.
+    fn answers(&self, class: Id, member: &Member, value: &Value, instance: bool) -> bool {
+        let Member::Field {
+            origin: syntax::Origin::Class,
+            annotated,
+            ..
+        } = member
+        else {
+            return false;
+        };
+        let descriptor = match value {
+            Value::Instance(id) if instance => {
+                self.defines(*id, &["__get__"])
+                    || !annotated && self.defines(*id, &["__set_name__", "bind"])
+            }
+            _ => false,
+        };
+        descriptor || !annotated && self.enumeration(class)
+    }
+
+    // Runs one lookup, and says whether its answer holds for every use.
+    fn guarded<T>(&self, key: Lookup, run: impl FnOnce() -> T) -> (T, bool) {
+        let outer = self.cut.replace(COMPLETE);
+        let place = self.open.borrow().len() + 1;
+        self.open.borrow_mut().insert(key.clone(), place);
+        let found = run();
+        self.open.borrow_mut().remove(&key);
+        let cut = self.cut.get();
+        let complete = cut >= place;
+        self.cut.set(if complete { outer } else { outer.min(cut) });
+        (found, complete)
+    }
+
+    // Whether a lookup is under way, on which the current one now depends.
+    fn under_way(&self, key: &Lookup) -> bool {
+        let place = self.open.borrow().get(key).copied();
+        if let Some(place) = place {
+            self.cut.set(self.cut.get().min(place));
+        }
+        place.is_some()
+    }
+
+    fn cut_short<T>(&self) -> Option<T> {
+        self.cut.set(0);
+        None
+    }
+
+    // The bases of a class that are in the workspace.
+    fn bases(&self, id: Id) -> Rc<Vec<Id>> {
+        if let Some(known) = self.bases.borrow().get(&id) {
+            return known.clone();
+        }
+        let key = Lookup::Bases(id);
+        if self.under_way(&key) {
+            return Default::default();
+        }
+        if self.open.borrow().len() >= BASES {
+            self.cut_short::<()>();
+            return Default::default();
+        }
+        // What one class is based on does not depend on who asks.
+        let steps = self.steps.get();
+        let (bases, complete) = self.guarded(key, || {
+            let mut bases = Vec::new();
+            for base in self.class(id).into_iter().flat_map(|c| &c.bases).flatten() {
+                self.steps.set(STEPS);
+                if let Some(Value::Class(base)) = self.eval(id.0, base, None, 0) {
+                    if base != id && !bases.contains(&base) && bases.len() < BASES {
+                        bases.push(base);
+                    }
+                }
+            }
+            Rc::new(bases)
+        });
+        self.steps.set(steps);
+        if complete {
+            self.bases.borrow_mut().insert(id, bases.clone());
+        }
+        bases
+    }
+
     // The order in which Python looks through a class and its bases. A base
-    // outside the workspace is left out. Without a consistent order, only
-    // the class itself counts.
-    fn line(&self, id: Id, depth: usize) -> Rc<Vec<Id>> {
+    // outside the workspace is left out. Without a consistent order, and
+    // for classes based on each other, only the class itself counts.
+    fn line(&self, id: Id) -> Rc<Vec<Id>> {
         if let Some(known) = self.lines.borrow().get(&id) {
             return known.clone();
         }
-        let alone = Rc::new(vec![id]);
-        // Also what a class based on itself finds.
-        self.lines.borrow_mut().insert(id, alone.clone());
-        if depth >= BASES {
-            return alone;
+        struct Visit {
+            id: Id,
+            bases: Rc<Vec<Id>>,
+            next: usize,
+            // The first class still open that this one leads back to.
+            low: usize,
         }
-        let mut bases = Vec::new();
-        for base in self.class(id).into_iter().flat_map(|c| &c.bases).flatten() {
-            self.steps.set(self.steps.get().max(STEPS));
-            if let Some(Value::Class(base)) = self.eval(id.0, base, None, 0) {
-                if base != id && !bases.contains(&base) && bases.len() < BASES {
-                    bases.push(base);
+        let visit = |id: Id, at: usize| Visit {
+            id,
+            bases: self.bases(id),
+            next: 0,
+            low: at,
+        };
+        // Answers cut short count for this lookup only.
+        let outer = self.cut.replace(COMPLETE);
+        let mut lines: HashMap<Id, Rc<Vec<Id>>> = HashMap::new();
+        let mut order = HashMap::from([(id, 0)]);
+        let mut group = vec![id];
+        let mut path = vec![visit(id, 0)];
+        while let Some(top) = path.last_mut() {
+            if let Some(&base) = top.bases.get(top.next) {
+                top.next += 1;
+                let known = self.lines.borrow().get(&base).cloned();
+                if let Some(known) = known {
+                    lines.insert(base, known);
+                } else if let Some(&at) = order.get(&base) {
+                    if !lines.contains_key(&base) {
+                        top.low = top.low.min(at);
+                    }
+                } else {
+                    let at = order.len();
+                    order.insert(base, at);
+                    group.push(base);
+                    path.push(visit(base, at));
                 }
+                continue;
             }
-        }
-        let mut queues: Vec<std::collections::VecDeque<Id>> = bases
-            .iter()
-            .map(|b| self.line(*b, depth + 1).iter().copied().collect())
-            .collect();
-        queues.push(bases.into_iter().collect());
-        let mut out = vec![id];
-        loop {
-            queues.retain(|q| !q.is_empty());
-            if queues.is_empty() || out.len() >= LINE {
-                break;
-            }
-            let next = queues.iter().filter_map(|q| q.front()).find(|head| {
-                !queues
-                    .iter()
-                    .any(|q| q.iter().skip(1).any(|other| other == *head))
-            });
-            let Some(&next) = next else {
-                return alone;
-            };
-            for q in &mut queues {
-                if q.front() == Some(&next) {
-                    q.pop_front();
+            let Some(done) = path.pop() else { break };
+            let at = order[&done.id];
+            if done.low < at {
+                if let Some(parent) = path.last_mut() {
+                    parent.low = parent.low.min(done.low);
                 }
+                continue;
             }
-            if !out.contains(&next) {
-                out.push(next);
+            let from = group.iter().rposition(|&g| g == done.id).unwrap_or(0);
+            let members = group.split_off(from);
+            if members.len() > 1 {
+                for id in members {
+                    lines.insert(id, Rc::new(vec![id]));
+                }
+            } else {
+                lines.insert(done.id, Rc::new(merge(done.id, &done.bases, &lines)));
             }
         }
-        let out = Rc::new(out);
-        self.lines.borrow_mut().insert(id, out.clone());
-        out
+        let found = lines.get(&id).cloned().unwrap_or_else(|| Rc::new(vec![id]));
+        let cut = self.cut.get();
+        if cut == COMPLETE {
+            self.lines.borrow_mut().extend(lines);
+        }
+        self.cut.set(outer.min(cut));
+        found
     }
 
     fn eval(&self, file: usize, e: &Expr, own: Option<Id>, depth: usize) -> Option<Value> {
-        if depth > DEPTH || self.steps.get() == 0 {
-            return None;
+        if depth > DEPTH || self.steps.get() == 0 || self.work.get() == 0 {
+            return self.cut_short();
         }
         self.steps.set(self.steps.get() - 1);
+        self.work.set(self.work.get() - 1);
         let next = |e: &Expr| self.eval(file, e, own, depth + 1);
         match e {
             Expr::Name(name) => self.global(file, name, depth + 1),
@@ -400,7 +587,7 @@ impl<'p, 'a> Fields<'p, 'a> {
                 let first = all.next()??;
                 all.all(|v| v.as_ref() == Some(&first)).then_some(first)
             }
-            Expr::Attr(object, name) => {
+            Expr::Attr(object, name) | Expr::Private(object, _, name) => {
                 let (class, skip, instance) = match next(object)? {
                     Value::Module(file, module) => {
                         return self.import(file, &module, Some(name), depth + 1)
@@ -411,10 +598,15 @@ impl<'p, 'a> Fields<'p, 'a> {
                     Value::Super(id) => (id, true, true),
                     Value::Function(..) => return None,
                 };
-                let (id, member) = self.member(class, name, skip)?;
+                let (id, member) = match e {
+                    Expr::Private(_, at, _) => self.private(class, (file, *at), name, skip)?,
+                    _ => self.member(class, name, skip)?,
+                };
                 let value = |e: &Option<Expr>| self.eval(id.0, e.as_ref()?, Some(class), depth + 1);
                 match member {
-                    Member::Field { value: v, .. } => value(v),
+                    Member::Field { value: v, .. } => {
+                        value(v).filter(|v| !self.answers(id, member, v, instance))
+                    }
                     Member::Property(v) if instance => value(v),
                     Member::Method(Some(result)) => {
                         Some(Value::Function(id.0, result.clone(), Some(class)))
@@ -433,10 +625,13 @@ impl<'p, 'a> Fields<'p, 'a> {
         if let Some(known) = self.globals.borrow().get(&key) {
             return known.clone();
         }
-        let facts = self.files.get(file)?.as_ref()?;
         // A name bound through itself stays unknown.
-        self.globals.borrow_mut().insert(key.clone(), None);
-        let found = match facts.module.get(name) {
+        let lookup = Lookup::Global(file, name.to_owned());
+        if self.under_way(&lookup) {
+            return None;
+        }
+        let facts = self.files.get(file)?.as_ref()?;
+        let (found, complete) = self.guarded(lookup, || match facts.module.get(name) {
             Some(bounds) => {
                 let mut all = bounds.iter().map(|bound| match bound {
                     Bound::Class(id) => Some(Value::Class((file, *id))),
@@ -449,18 +644,45 @@ impl<'p, 'a> Fields<'p, 'a> {
                 let first = all.next().flatten();
                 first.filter(|first| all.all(|v| v.as_ref() == Some(first)))
             }
-            None if name.starts_with('_') || depth > DEPTH => None,
-            None => {
-                let mut found = facts
-                    .stars
-                    .iter()
-                    .filter_map(|module| self.module(file, module))
-                    .filter_map(|to| self.global(to, name, depth + 1));
-                let first = found.next();
-                first.filter(|first| found.all(|v| v == *first))
+            None if name.starts_with('_') || facts.stars.is_empty() => None,
+            None => self.star(file, name, depth),
+        });
+        if complete {
+            self.globals.borrow_mut().insert(key, found.clone());
+        }
+        found
+    }
+
+    // A name that `import *` brings into a module: what every module that
+    // binds it, on the way there, agrees on. Modules can import each other.
+    fn star(&self, file: usize, name: &str, depth: usize) -> Option<Value> {
+        let mut seen = HashSet::from([file]);
+        let mut next = vec![file];
+        let mut found: Option<Value> = None;
+        while let Some(at) = next.pop() {
+            let Some(facts) = self.files[at].as_ref() else {
+                continue;
+            };
+            if at != file && facts.module.contains_key(name) {
+                let Some(value) = self.global(at, name, depth + 1) else {
+                    continue;
+                };
+                if found.as_ref().is_some_and(|found| *found != value) {
+                    return None;
+                }
+                found = Some(value);
+                continue;
             }
-        };
-        self.globals.borrow_mut().insert(key, found.clone());
+            for module in &facts.stars {
+                if seen.len() >= STARS {
+                    return self.cut_short();
+                }
+                if let Some(to) = self.module(at, module).filter(|to| !seen.contains(to)) {
+                    seen.insert(to);
+                    next.push(to);
+                }
+            }
+        }
         found
     }
 
@@ -486,7 +708,7 @@ impl<'p, 'a> Fields<'p, 'a> {
         depth: usize,
     ) -> Option<Value> {
         if depth > DEPTH {
-            return None;
+            return self.cut_short();
         }
         let Some(member) = member else {
             return Some(Value::Module(file, module.to_owned()));
@@ -508,6 +730,43 @@ impl<'p, 'a> Fields<'p, 'a> {
         };
         self.module(file, &inner)?;
         Some(Value::Module(file, inner))
+    }
+}
+
+// The bases' orders merged into that of `id`.
+fn merge(id: Id, bases: &[Id], lines: &HashMap<Id, Rc<Vec<Id>>>) -> Vec<Id> {
+    let line = |b: &Id| lines.get(b).map_or(&[][..], |l| l.as_slice());
+    if let [base] = bases {
+        let above = line(base).iter().copied().filter(|&b| b != id);
+        return std::iter::once(id).chain(above).take(LINE).collect();
+    }
+    let mut queues: Vec<std::collections::VecDeque<Id>> = bases
+        .iter()
+        .map(|b| line(b).iter().copied().collect())
+        .collect();
+    queues.push(bases.iter().copied().collect());
+    let mut out = vec![id];
+    loop {
+        queues.retain(|q| !q.is_empty());
+        if queues.is_empty() || out.len() >= LINE {
+            return out;
+        }
+        let next = queues.iter().filter_map(|q| q.front()).find(|head| {
+            !queues
+                .iter()
+                .any(|q| q.iter().skip(1).any(|other| other == *head))
+        });
+        let Some(&next) = next else {
+            return vec![id];
+        };
+        for q in &mut queues {
+            if q.front() == Some(&next) {
+                q.pop_front();
+            }
+        }
+        if !out.contains(&next) {
+            out.push(next);
+        }
     }
 }
 

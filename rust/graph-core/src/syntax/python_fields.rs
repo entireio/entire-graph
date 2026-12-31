@@ -31,6 +31,9 @@ pub(crate) enum Expr {
     /// The attributes a class inherits: `super()` in the class.
     Super(usize),
     Attr(Box<Expr>, String),
+    /// An attribute with a private name, `value.__name`, in the code of the
+    /// file's class with this index. Only that class can declare it.
+    Private(Box<Expr>, usize, String),
     Call(Box<Expr>),
     /// `Class[T]` as a value: the class, but never an item of a container.
     Generic(Box<Expr>),
@@ -45,6 +48,7 @@ impl Expr {
         1 + match self {
             Self::Of(e)
             | Self::Attr(e, _)
+            | Self::Private(e, ..)
             | Self::Call(e)
             | Self::Generic(e)
             | Self::Returns(e) => e.size(),
@@ -54,9 +58,6 @@ impl Expr {
     }
     fn instance(self) -> Self {
         Self::Of(Box::new(self))
-    }
-    fn attr(self, name: &str) -> Self {
-        Self::Attr(Box::new(self), name.to_owned())
     }
     fn call(self) -> Self {
         Self::Call(Box::new(self))
@@ -85,7 +86,15 @@ pub(crate) struct Site {
     /// The receiver as written, when it is a plain name or a short path.
     pub object: Range<usize>,
     pub name: Range<usize>,
+    /// For a private name, the class whose code this is.
+    pub class: Option<usize>,
     pub access: Access,
+}
+
+/// Whether Python gives each class its own attribute of this name, so that
+/// `self.__key` in a subclass is not the `__key` of its base.
+pub(crate) fn private(name: &str) -> bool {
+    name.starts_with("__") && !name.ends_with("__")
 }
 
 /// Where a class first says that it has a field. The first kind present
@@ -118,6 +127,8 @@ pub(crate) enum Member {
         explicit: bool,
         /// The class of the value, when every assignment shows one.
         value: Option<Expr>,
+        /// An annotation gives the value, not what is assigned.
+        annotated: bool,
     },
     /// A property, with the class of its value.
     Property(Option<Expr>),
@@ -212,6 +223,8 @@ struct Scope<'t> {
     // `isinstance(name, Type)` holds within the span.
     narrowed: HashMap<&'t str, Vec<(Range<usize>, Node)>>,
     outer: Vec<&'t str>,
+    // The attributes this code assigns, as written: `item.owner`.
+    assigned: HashSet<&'t str>,
 }
 
 struct Walker<'t> {
@@ -391,6 +404,7 @@ impl<'t> Walker<'t> {
                 loops: Vec::new(),
                 narrowed: HashMap::new(),
                 outer: Vec::new(),
+                assigned: HashSet::new(),
             }],
             opened: HashMap::new(),
             classes: Vec::new(),
@@ -420,8 +434,44 @@ impl<'t> Walker<'t> {
             loops: Vec::new(),
             narrowed: HashMap::new(),
             outer: Vec::new(),
+            assigned: HashSet::new(),
         });
         id
+    }
+
+    // The scope the type parameters of a class or function live in, around
+    // its own: `def f[T](x: T)` hides a `T` further out.
+    fn generic(&mut self, n: Node, parent: usize) -> usize {
+        let Some(list) = n.field(b"type_parameters") else {
+            return parent;
+        };
+        let scope = self.open(n, parent, Level::Function);
+        for parameter in parts(list) {
+            // `T: Bound`, `*Ts` and `**P` name the parameter first.
+            let mut leaf = parameter;
+            while let Some(&inner) = parts(leaf).first() {
+                leaf = inner;
+            }
+            if is_named(leaf, b"identifier") {
+                self.put(scope, self.text(leaf), n.start(), Bind::Unknown);
+            }
+        }
+        scope
+    }
+
+    // The attributes a target assigns, at any depth of a pattern.
+    fn assigns(&mut self, scope: usize, target: Node) {
+        let mut stack = vec![target];
+        while let Some(n) = stack.pop() {
+            match n.ty() {
+                b"attribute" => {
+                    let text = self.text(n);
+                    self.scopes[scope].assigned.insert(text);
+                }
+                b"identifier" | b"subscript" | b"call" => {}
+                _ => stack.extend(parts(n)),
+            }
+        }
     }
 
     fn put(&mut self, scope: usize, name: &'t str, at: usize, bind: Bind) {
@@ -482,7 +532,8 @@ impl<'t> Walker<'t> {
                         span: n.start()..n.end(),
                         ..Default::default()
                     });
-                    self.headers.push((scope, n.field(b"superclasses")));
+                    let around = self.generic(n, scope);
+                    self.headers.push((around, n.field(b"superclasses")));
                     self.put(holder, name, n.start(), Bind::Class(id));
                     if let Level::Class(owner) = self.scopes[holder].kind {
                         self.others.push((owner, name, Member::Class(id)));
@@ -490,7 +541,7 @@ impl<'t> Walker<'t> {
                     let Some(body) = n.field(b"body") else {
                         continue;
                     };
-                    let inner = self.open(n, scope, Level::Class(id));
+                    let inner = self.open(n, around, Level::Class(id));
                     if let Some(bases) = n.field(b"superclasses") {
                         stack.push((bases, scope));
                     }
@@ -500,7 +551,8 @@ impl<'t> Walker<'t> {
                 b"function_definition" => {
                     let name = n.field(b"name").map_or("", |name| self.text(name));
                     self.put(holder, name, n.start(), Bind::Function(n));
-                    let inner = self.open(n, scope, Level::Function);
+                    let around = self.generic(n, scope);
+                    let inner = self.open(n, around, Level::Function);
                     self.parameters(n, holder, inner, name);
                     if let Some(p) = n.field(b"parameters") {
                         // Defaults run outside the function.
@@ -543,12 +595,14 @@ impl<'t> Walker<'t> {
                             _ => Bind::Neutral,
                         };
                         self.targets(holder, left, n.start(), Some(bind));
+                        self.assigns(holder, left);
                         self.class_body(holder, n, left);
                     }
                 }
                 b"augmented_assignment" => {
                     if let Some(left) = n.field(b"left") {
                         self.targets(holder, left, n.start(), None);
+                        self.assigns(holder, left);
                     }
                 }
                 b"named_expression" => {
@@ -560,6 +614,7 @@ impl<'t> Walker<'t> {
                 b"for_statement" => {
                     if let Some(left) = n.field(b"left") {
                         self.targets(holder, left, n.start(), None);
+                        self.assigns(holder, left);
                         self.blocked(holder, left);
                     }
                     self.repeats(holder, n);
@@ -569,6 +624,7 @@ impl<'t> Walker<'t> {
                     // `with`, `except` and `case ... as name`.
                     for c in parts(n).into_iter().skip(1) {
                         self.targets(holder, c, n.start(), None);
+                        self.assigns(holder, c);
                         self.blocked(holder, c);
                     }
                 }
@@ -1104,7 +1160,7 @@ impl<'t> Walker<'t> {
             values.push(match bind {
                 Bind::Neutral => continue,
                 Bind::Class(id) => Expr::Class(*id),
-                Bind::Function(f) => Expr::Returns(Box::new(self.result(*f, home, depth)?)),
+                Bind::Function(f) => Expr::Returns(Box::new(self.result(*f, depth)?)),
                 Bind::Import(module, member) => Expr::Import(module.clone(), member.clone()),
                 Bind::Own(id, class) => {
                     let own = Expr::Class(*id);
@@ -1148,10 +1204,11 @@ impl<'t> Walker<'t> {
 
     // The result of calling a function, as the annotation gives it. A
     // coroutine has to be awaited first, which is not followed.
-    fn result(&self, f: Node, scope: usize, depth: usize) -> Option<Expr> {
+    fn result(&self, f: Node, depth: usize) -> Option<Expr> {
         if f.all_children().first().is_some_and(|c| c.ty() == b"async") {
             return None;
         }
+        let scope = self.scopes[*self.opened.get(&(f.id as usize))?].parent;
         self.annotation(scope, f.field(b"return_type")?, depth + 1)
     }
 
@@ -1243,7 +1300,7 @@ impl<'t> Walker<'t> {
             if !identifier(name) {
                 return None;
             }
-            found = Some(found?.attr(name));
+            found = Some(self.attribute(scope, found?, name)?);
         }
         Some(found?.instance())
     }
@@ -1266,6 +1323,46 @@ impl<'t> Walker<'t> {
         }
     }
 
+    // `object.name` in the code of `scope`.
+    fn attribute(&self, scope: usize, object: Expr, name: &str) -> Option<Expr> {
+        let (object, name) = (Box::new(object), name.to_owned());
+        if !private(&name) {
+            return Some(Expr::Attr(object, name));
+        }
+        let class = self.class_of(scope, &name)?;
+        Some(Expr::Private(object, class, name))
+    }
+
+    // The class whose private `name` the code of `scope` means.
+    fn class_of(&self, mut scope: usize, name: &str) -> Option<usize> {
+        if !private(name) {
+            return None;
+        }
+        loop {
+            match self.scopes[scope].kind {
+                Level::Class(id) => return Some(id),
+                Level::Module => return None,
+                _ => scope = self.scopes[scope].parent,
+            }
+        }
+    }
+
+    // Whether the function around `n` assigns this attribute of another
+    // object, so that the class of that object no longer says what it
+    // holds. What a method gives its own object counts for the class.
+    fn replaced(&self, mut scope: usize, n: Node) -> bool {
+        let own = n.field(b"object").is_some_and(|object| {
+            is_named(object, b"identifier") && self.source(scope, object) == Receiver::Own
+        });
+        while !own && scope != 0 {
+            if self.scopes[scope].assigned.contains(self.text(n)) {
+                return true;
+            }
+            scope = self.scopes[scope].parent;
+        }
+        false
+    }
+
     /// What an expression leads to, or None when nothing shows it.
     fn expr(&self, scope: usize, n: Node, depth: usize) -> Option<Expr> {
         if depth > EXPR_DEPTH {
@@ -1274,8 +1371,11 @@ impl<'t> Walker<'t> {
         let found = match n.ty() {
             b"identifier" => self.variable(scope, self.text(n), n.start(), depth + 1)?,
             b"attribute" => {
+                if self.replaced(scope, n) {
+                    return None;
+                }
                 let object = self.expr(scope, n.field(b"object")?, depth + 1)?;
-                object.attr(self.text(n.field(b"attribute")?))
+                self.attribute(scope, object, self.text(n.field(b"attribute")?))?
             }
             b"parenthesized_expression" => self.expr(scope, *parts(n).first()?, depth + 1)?,
             b"named_expression" => self.expr(scope, n.field(b"value")?, depth + 1)?,
@@ -1416,6 +1516,7 @@ impl<'t> Walker<'t> {
                                 source: self.source(scope, object),
                                 object: object.start()..object.end(),
                                 name: attribute.start()..attribute.end(),
+                                class: self.class_of(scope, name),
                                 access: if context == Use::Read {
                                     Access::Read
                                 } else {
@@ -1557,7 +1658,10 @@ impl<'t> Walker<'t> {
             return;
         };
         for part in middle.iter().take(EXPR_DEPTH) {
-            receiver = receiver.attr(self.text(*part));
+            let Some(next) = self.attribute(scope, receiver, self.text(*part)) else {
+                return;
+            };
+            receiver = next;
         }
         let end = middle.last().unwrap_or(first).end();
         sites.push(Site {
@@ -1565,6 +1669,7 @@ impl<'t> Walker<'t> {
             source: Receiver::Other,
             object: name.start()..end,
             name: last.start()..last.end(),
+            class: self.class_of(scope, self.text(*last)),
             access: Access::Read,
         });
     }
@@ -1621,6 +1726,11 @@ impl<'t> Walker<'t> {
             Origin::Method
         };
         let (annotation, value) = given.unwrap_or_default();
+        // `__name` in a class within the method belongs to that class.
+        let inner = self.class_of(scope, self.text(attribute));
+        if inner.is_some_and(|class| class != owner) {
+            return;
+        }
         let given = match (annotation, value.map(unwrap_parens)) {
             (Some(ty), _) => Given::Annotated(ty, scope),
             (None, Some(v)) if v.ty() == b"none" => Given::Neutral,
@@ -1650,7 +1760,7 @@ impl<'t> Walker<'t> {
                 .filter_map(|(_, bind)| {
                     Some(match bind {
                         Bind::Class(id) => Bound::Class(*id),
-                        Bind::Function(f) => Bound::Function(self.result(*f, 0, 0)),
+                        Bind::Function(f) => Bound::Function(self.result(*f, 0)),
                         Bind::Import(module, member) => {
                             Bound::Import(module.clone(), member.clone())
                         }
@@ -1676,6 +1786,9 @@ impl<'t> Walker<'t> {
         name: &str,
         member: &Member,
     ) -> bool {
+        if private(name) {
+            return false;
+        }
         let mut seen = vec![class];
         let mut next = 0;
         while let Some(&at) = seen.get(next) {
@@ -1726,10 +1839,9 @@ impl<'t> Walker<'t> {
             members[owner].insert(name.to_owned(), member);
         }
         for &(owner, name, n, kind) in &self.results {
-            let class = &self.scopes[self.opened[&(n.id as usize)]];
             let result = match kind {
                 Decoration::Unknown => None,
-                _ => self.result(n, class.parent, 0),
+                _ => self.result(n, 0),
             };
             let member = if kind == Decoration::Property {
                 Member::Property(result)
@@ -1778,6 +1890,7 @@ impl<'t> Walker<'t> {
         order.sort_by_key(|(key, (declared, ..))| (key.0, declared.name.start));
         let mut kept = Vec::new();
         for ((owner, name), (declared, values, fixed)) in order {
+            let annotated = fixed.is_some();
             let value = fixed.or_else(|| any(values.into_iter().collect::<Option<Vec<_>>>()?));
             members[owner].insert(
                 name.to_owned(),
@@ -1785,6 +1898,7 @@ impl<'t> Walker<'t> {
                     origin: declared.origin,
                     explicit: declared.origin == Origin::Class || declared.ty.is_some(),
                     value,
+                    annotated,
                 },
             );
             kept.push((owner, name, declared));

@@ -74,3 +74,51 @@ def element(shapes: list[Shape]):
 def shadowed(Shape):
     return Shape.sides
 
+file "models.py" 695
+"""Values that a class does not hand out as they are."""
+from enum import Enum
+
+
+class Owner:
+    def __init__(self):
+        self.name = ""
+
+
+class Column(Owner):
+    def __set_name__(self, owner, name):
+        pass
+
+
+class Colour(Enum):
+    RED = Owner()
+
+
+class Book:
+    author = Column()
+
+    def __init__(self):
+        self.owner = Owner()
+        self.__key = 1
+
+
+class Novel(Book):
+    def key(self):
+        return self.__key
+
+
+def through_descriptor(book: Book):
+    return book.author.name
+
+
+def through_member():
+    return Colour.RED.name
+
+
+def replaced(novel: Novel):
+    novel.owner = make()
+    return novel.owner.name
+
+
+def generic[Owner](owner: Owner):
+    return owner.name
+

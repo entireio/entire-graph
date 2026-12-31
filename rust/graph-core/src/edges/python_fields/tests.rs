@@ -404,9 +404,281 @@ fn cyclic_and_deep_bases_stay_bounded() {
     }
     code.push_str("def near(x: D9): return x.d\ndef far(x: D2999): return x.d\n");
     let rows = accesses(&[("m.py", &code)]);
+    // Classes based on each other cannot exist: neither one inherits.
+    assert_eq!(rows, set(&["B.f > B.b", "S.f > S.s", "near > D0.d"]));
+}
+
+#[test]
+fn private_names_belong_to_the_class_whose_code_it_is() {
+    let rows = accesses(&[
+        (
+            "base.py",
+            r#"class Base:
+    def __init__(self):
+        self.__key: int = 1
+        self.__conn = Conn()
+        self.__own__ = 1
+    def get(self, other: "Base", sub: "Sub"):
+        return self.__key, other.__key, sub.__key, self.__conn.host
+class Conn:
+    def __init__(self): self.host = 1
+class Sub(Base):
+    def set(self):
+        self.__key = 2
+        return self.__own__
+class Reader(Base):
+    def read(self, base: Base): return self.__key, base.__key, self.__conn.host
+class Outer:
+    def __init__(self):
+        self.__a = 1
+        def later(): return self.__a
+        class Inner:
+            def __init__(me): self.__b = me.__a = 1
+"#,
+        ),
+        (
+            "use.py",
+            "from base import Base\ndef outside(b: Base): return b.__key, b.__own__\n",
+        ),
+    ]);
     assert_eq!(
         rows,
-        set(&["B.f > A.a", "B.f > B.b", "S.f > S.s", "near > D0.d"])
+        set(&[
+            "Base.__init__ = Base.__key",
+            "Base.__init__ = Base.__conn",
+            "Base.__init__ = Base.__own__",
+            "Base.get > Base.__key",
+            "Base.get > Base.__conn",
+            "Base.get > Conn.host",
+            "Conn.__init__ = Conn.host",
+            "Sub.set = Sub.__key",
+            "Sub.set > Base.__own__",
+            "Outer.__init__ = Outer.__a",
+            "Outer.__init__.later > Outer.__a",
+            "Inner.__init__ = Inner.__a",
+            "outside > Base.__own__",
+        ])
+    );
+}
+
+#[test]
+fn descriptors_and_enum_members_are_not_what_they_were_built_from() {
+    let rows = accesses(&[
+        (
+            "orm.py",
+            r#"class Column:
+    def __init__(self): self.name = ""
+class Getter(Column):
+    def __get__(self, obj, owner): return obj
+class Named(Column):
+    def __set_name__(self, owner, name): pass
+class Bound(Column):
+    def bind(self, model, name): pass
+class Deep(Named): pass
+class Socket:
+    def __init__(self): self.name = ""
+    def bind(self, address): pass
+"#,
+        ),
+        (
+            "use.py",
+            r#"from orm import Column, Getter, Named, Bound, Deep, Socket
+import enum
+from enum import Enum as Base
+class Book:
+    plain = Column()
+    a = Getter()
+    b = Named()
+    c = Bound()
+    d = Deep()
+    held: Socket = Socket()
+    hidden: Getter = Getter()
+    def __init__(self): self.made = Bound()
+    def own(self): return self.a.name
+def plain(b: Book): return b.plain.name
+def getter(b: Book): return b.a.name
+def named(b: Book): return b.b.name
+def bound(b: Book): return b.c.name
+def deep(b: Book): return b.d.name
+def held(b: Book): return b.held.name
+def hidden(b: Book): return b.hidden.name
+def made(b: Book): return b.made.name
+def through_class(): return Book.a.name
+class Planet:
+    def __init__(self): self.mass = 1
+class Body(enum.Enum):
+    EARTH = Planet()
+    def __init__(self, planet): self.planet: Planet = planet
+class Other(Base):
+    MARS = Planet()
+class Third(Other): pass
+class Enum: pass
+class Config(Enum):
+    HOME = Planet()
+def member(): return Body.EARTH.mass
+def instance(b: Body): return b.EARTH.mass
+def value(b: Body): return b.planet.mass
+def alias(): return Other.MARS.mass, Third.MARS.mass
+def config(): return Config.HOME.mass
+"#,
+        ),
+    ]);
+    let read: BTreeSet<_> = rows.into_iter().filter(|r| r.contains('>')).collect();
+    assert_eq!(
+        read,
+        set(&[
+            "plain > Book.plain",
+            "plain > Column.name",
+            "Book.own > Book.a",
+            "getter > Book.a",
+            "named > Book.b",
+            "bound > Book.c",
+            "deep > Book.d",
+            "held > Book.held",
+            "held > Socket.name",
+            "hidden > Book.hidden",
+            "made > Book.made",
+            "made > Column.name",
+            "through_class > Book.a",
+            "through_class > Column.name",
+            "member > Body.EARTH",
+            "instance > Body.EARTH",
+            "value > Body.planet",
+            "value > Planet.mass",
+            "alias > Other.MARS",
+            "config > Config.HOME",
+            "config > Planet.mass",
+        ])
+    );
+}
+
+#[test]
+fn modules_that_import_each_other_do_not_depend_on_file_names() {
+    let account = "class Account:\n    def __init__(self): self.balance = 0\n";
+    let names = ["a", "b", "c", "d"];
+    let mut seen = Vec::new();
+    for turn in 0..names.len() {
+        let n = |i: usize| names[(i + turn) % names.len()];
+        let read = |m: &str| format!("def {m}(x: Account): return x.balance\n");
+        let files: Vec<(String, String)> = vec![
+            (
+                format!("{}.py", n(0)),
+                format!("from {} import *\n{}", n(1), read("one")),
+            ),
+            (
+                format!("{}.py", n(1)),
+                format!(
+                    "from {} import *\nfrom {} import *\n{}",
+                    n(0),
+                    n(2),
+                    read("two")
+                ),
+            ),
+            (
+                format!("{}.py", n(2)),
+                format!(
+                    "from {} import *\nfrom {} import *\n{}",
+                    n(1),
+                    n(3),
+                    read("three")
+                ),
+            ),
+            (format!("{}.py", n(3)), account.to_owned()),
+        ];
+        let mut files: Vec<_> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        files.sort_unstable();
+        seen.push(accesses(&files));
+    }
+    let wanted = set(&[
+        "Account.__init__ = Account.balance",
+        "one > Account.balance",
+        "two > Account.balance",
+        "three > Account.balance",
+    ]);
+    assert!(seen.iter().all(|rows| *rows == wanted), "{seen:?}");
+}
+
+#[test]
+fn deep_layers_of_bases_and_star_imports_stay_bounded() {
+    let mut code = String::from("class L0:\n    x = 1\nclass R0:\n    y = 1\n");
+    for i in 1..400 {
+        let j = i - 1;
+        code.push_str(&format!(
+            "class L{i}(L{j}, R{j}): pass\nclass R{i}(L{j}, R{j}): pass\n"
+        ));
+        // Reading one class's bases asks for those of the one before.
+        code.push_str(&format!("class N{i}(N{j}.K):\n    class K(N{j}.K): pass\n"));
+    }
+    code.push_str("def f(a: L399, n: N399): return a.x, n.x\n");
+    let mut files = vec![("m.py".to_owned(), code)];
+    let all: String = (0..60).map(|i| format!("from s{i} import *\n")).collect();
+    for i in 0..60 {
+        files.push((
+            format!("s{i}.py"),
+            format!("{all}def f(a: Missing{i}, b: X): return a.x, b.x\n"),
+        ));
+    }
+    let files: Vec<_> = files
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.as_str()))
+        .collect();
+    let started = std::time::Instant::now();
+    let rows = accesses(&files);
+    assert!(started.elapsed().as_secs() < 20);
+    assert!(rows.is_empty() || rows == set(&["f > L0.x"]), "{rows:?}");
+}
+
+#[test]
+fn type_parameters_and_replaced_attributes_give_nothing() {
+    let rows = accesses(&[(
+        "m.py",
+        r#"class T:
+    def __init__(self): self.v = 1
+class M:
+    def __init__(self): self.a = T()
+    def own(self):
+        self.a = T()
+        return self.a.v
+class Box[T]:
+    kept: T
+    def take(self, x: T): return x.v
+def tv[T](x: T): return x.v
+def back[T](x) -> T: ...
+def bounded[T: M, *Ts, **P](x: T): return x.v
+def result(): return back(1).v
+def plain(x: T): return x.v
+def kept(m: M): return m.a.v
+def replaced(m: M):
+    m.a = other()
+    return m.a.v
+def looped(m: M):
+    for m.a in range(3): m.a.v
+def paired(m: M):
+    m.a, n = other()
+    def inner(): return m.a.v
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&[
+            "T.__init__ = T.v",
+            "M.__init__ = M.a",
+            "M.own = M.a",
+            "M.own > M.a",
+            "M.own > T.v",
+            "plain > T.v",
+            "kept > M.a",
+            "kept > T.v",
+            "replaced = M.a",
+            "replaced > M.a",
+            "looped = M.a",
+            "looped > M.a",
+            "paired = M.a",
+            "inner > M.a",
+        ])
     );
 }
 
