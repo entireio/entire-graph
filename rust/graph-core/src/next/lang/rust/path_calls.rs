@@ -98,14 +98,22 @@ impl Calls<'_> {
                     if let Some(selected) = self.rust_selected_factory_at(at) {
                         if selected.name == name.as_str() {
                             resolved.insert(name.start(), selected.id.as_str());
-                            if selected.id != to.id {
+                            // A raw qualifier starts before this scanner's
+                            // capture. Keep the full spelling from rust_chains.
+                            if selected.id != to.id || block[..prefix.start()].ends_with("r#") {
                                 continue;
                             }
                             if !self.rust_factory_owned_by(from, at) {
                                 // When both routes claimed the outer item,
                                 // retain the original path evidence for now.
-                                // An ambiguous bare name never had that
-                                // fallback and must remain suppressed.
+                                // The bare scanner skips names such as
+                                // new and make, even with one candidate.
+                                if crate::edges::resolver::ignored_call(
+                                    name.as_str().as_bytes(),
+                                    false,
+                                ) {
+                                    continue;
+                                }
                                 let bare = self.targets(Some(from), name.as_str(), false);
                                 if !matches!(bare.as_slice(), [r] if r.resolution == "name_only" && r.to_id == to.id)
                                 {
@@ -363,7 +371,7 @@ fn both<T>() -> usize { a::measure::<[T; 1]>() + measure::<T>() + a::size() + si
 fn rustc_imported_factory_retains_module_provenance() {
     // Mirrors corpus cases 0268 and 0269. In both, rustc MIR calls the
     // associated function in the imported module, even with a namesake.
-    for duplicate in [false, true] {
+    for (duplicate, raw) in [(false, false), (true, false), (true, true)] {
         let mut files = vec![
             ("src/lib.rs", "mod target; mod caller;"),
             (
@@ -372,7 +380,11 @@ fn rustc_imported_factory_retains_module_provenance() {
             ),
             (
                 "src/caller.rs",
-                "use crate::target::Foo;\npub fn run() { let _ = Foo::build(); }",
+                if raw {
+                    "use crate::target::Foo;\npub fn run() { let _ = r#Foo::build(); }"
+                } else {
+                    "use crate::target::Foo;\npub fn run() { let _ = Foo::build(); }"
+                },
             ),
         ];
         if duplicate {
@@ -411,9 +423,15 @@ fn rustc_imported_factory_retains_module_provenance() {
             edge.to_id.contains("src/target.rs:method:Foo.build"),
             "{edge:?}"
         );
-        assert_eq!(edge.resolution, "import_resolved");
-        assert_eq!(edge.confidence, 0.86);
-        assert_eq!(edge.evidence[0].detail, "Foo::build");
+        if raw {
+            assert_eq!(edge.resolution, "type_inferred");
+            assert_eq!(edge.confidence, 0.81);
+            assert_eq!(edge.evidence[0].detail, "r#Foo::build");
+        } else {
+            assert_eq!(edge.resolution, "import_resolved");
+            assert_eq!(edge.confidence, 0.86);
+            assert_eq!(edge.evidence[0].detail, "Foo::build");
+        }
     }
 }
 
@@ -471,9 +489,14 @@ fn rustc_associated_paths_and_nested_functions() {
         impl Holder {
             pub fn make() -> Self { Self }
             pub fn local() -> Self { Self::make() }
+            pub fn new() -> Self { Self }
+            pub fn outer() { fn inner() { crate::Holder::new(); } }
         }
         pub struct Other;
-        impl Other { pub fn make() -> Self { Self } }
+        impl Other {
+            pub fn make() -> Self { Self }
+            pub fn new() -> Self { Self }
+        }
         pub struct Wrapper<T>(T);
         impl<T> Wrapper<T> { pub fn make() -> u32 { 42 } }
         fn raw() -> Holder { r#Holder::make() }
@@ -496,7 +519,9 @@ fn rustc_associated_paths_and_nested_functions() {
     crate::next::link::resolve_with_sites(
         &mut inv,
         |edge| {
-            if edge.kind == "CALLS" && edge.to_id.ends_with(".make") {
+            if edge.kind == "CALLS"
+                && (edge.to_id.ends_with(".make") || edge.to_id.ends_with(".new"))
+            {
                 calls.push(edge);
             }
         },
@@ -517,9 +542,9 @@ fn rustc_associated_paths_and_nested_functions() {
         );
     }
     assert!(
-        !calls
-            .iter()
-            .any(|c| c.from_id.ends_with(":outer") || c.to_id.ends_with("Other.make")),
+        !calls.iter().any(|c| c.from_id.ends_with(":outer")
+            || c.from_id.ends_with("Holder.outer")
+            || c.to_id.ends_with("Other.make")),
         "{calls:?}"
     );
 }
