@@ -698,7 +698,7 @@ mod replay_tests {
                 ],
                 ..Inventory::default()
             };
-            crate::next::inventory::prepare(&mut inv, 3, false, false);
+            crate::next::scheduler::prepare(&mut inv, 3, false, false);
             inv.workers = 3;
             inv
         };

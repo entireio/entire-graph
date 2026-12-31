@@ -68,7 +68,7 @@ fn populate(inv: &mut Inventory) {
     } else {
         physical.min(limit)
     };
-    next::inventory::prepare(inv, standalone_workers(cores, bytes), false, false);
+    next::scheduler::prepare(inv, standalone_workers(cores, bytes), false, false);
 }
 
 fn standalone_workers(cores: usize, available: u64) -> usize {

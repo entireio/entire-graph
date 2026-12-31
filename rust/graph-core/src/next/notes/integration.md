@@ -14,6 +14,22 @@ for call binding. Only selected readers eagerly project their source trees.
 Never combine finished graphs or reorder duplicate edges before observers
 finish.
 
+## Module boundaries
+
+The [companion entry point](../engine.rs) compiles a separate crate root.
+The [input reader](../input/mod.rs) owns Git and file classification,
+including the Blade style exception. The [scheduler](../scheduler.rs)
+only distributes extraction work. Its tasks never run Git.
+
+The crate names expose interfaces that shared sources and restricted Rust
+visibility paths use. `crate::syntax` refers to [extraction](../extract/mod.rs)
+and `crate::edges` to [workspace resolution](../link/workspace.rs).
+`crate::inventory` names the input reader. The document adapter is
+[`crate::fallback`](../extract/documents.rs) and the native header classifier
+is [`crate::c`](../lang/c_family/headers.rs). These names resolve within the
+selected crate. The [signature masking policy](../../syntax/secrets.rs)
+and its tests compile against each crate's own parser and entity types.
+
 ## Signature types
 
 [Type policies](../link/signature.rs) separate result syntax, extension

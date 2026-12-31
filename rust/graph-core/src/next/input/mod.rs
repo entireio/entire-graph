@@ -952,6 +952,34 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
     Ok(inv)
 }
 
-// Classifies in-memory files exactly as load does, without a repository.
+// Inspect the actual command, without invoking Git or contacting a remote.
+#[test]
+fn standalone_git_disables_transport_and_lazy_fetch() {
+    use std::ffi::OsStr;
 
-// The same for content that need not be UTF-8.
+    let cmd = git(Path::new("."));
+    let env: std::collections::BTreeMap<_, _> = cmd.get_envs().collect();
+    for (key, value) in [
+        ("GIT_ALLOW_PROTOCOL", ""),
+        ("GIT_NO_LAZY_FETCH", "1"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        (
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        ),
+    ] {
+        assert_eq!(
+            env.get(OsStr::new(key)),
+            Some(&Some(OsStr::new(value))),
+            "{key}"
+        );
+    }
+    let args: Vec<_> = cmd.get_args().collect();
+    for option in ["submodule.recurse=false", "core.fsmonitor=false"] {
+        assert!(
+            args.windows(2).any(|pair| pair == ["-c", option]),
+            "{option}"
+        );
+    }
+}

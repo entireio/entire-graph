@@ -3,13 +3,13 @@
 pub(crate) mod emit;
 pub(super) mod facts;
 mod intern;
-pub(crate) mod inventory;
 pub(super) mod link;
 pub(crate) mod pattern;
+pub(crate) mod scheduler;
 use crate::syntax::families;
 use std::{io, sync::LazyLock};
 
-pub(super) use inventory::populate;
+pub(super) use scheduler::populate;
 
 enum Route {
     Off,
