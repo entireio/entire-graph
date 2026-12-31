@@ -970,7 +970,7 @@ impl Calls<'_> {
         }
     }
 
-    pub(super) fn scoped_use(
+    fn raw_use(
         &self,
         from: Option<&Symbol>,
         name: &str,
@@ -981,6 +981,39 @@ impl Calls<'_> {
             .bare
             .get(id)?
             .get(name)
+    }
+
+    // Both engines attributed ambiguous nested calls to the wrapper.
+    // Keep the old name-only lookup in that case until phase 2. The
+    // child still resolves its own invocation through lexical call sites.
+    fn legacy_nested_lookup(
+        &self,
+        from: &Symbol,
+        name: &str,
+        sites: &crate::syntax::js_scopes::ScopedUse,
+    ) -> bool {
+        sites.nested_call
+            && sites.locals.is_empty()
+            && !sites.imported
+            && !self.bindings.contains_key(name)
+            && !self.nested_declaration(from, name)
+            && self.file.get(name).is_some_and(|items| {
+                items.len() > 1
+                    && items.iter().any(|s| {
+                        s.kind == "function"
+                            && from.source_start_byte < s.source_start_byte
+                            && s.source_end_byte <= from.source_end_byte
+                    })
+            })
+    }
+
+    pub(super) fn scoped_use(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+    ) -> Option<&crate::syntax::js_scopes::ScopedUse> {
+        self.raw_use(from, name)
+            .filter(|sites| !from.is_some_and(|s| self.legacy_nested_lookup(s, name, sites)))
     }
 
     fn block_only(&self, from: &Symbol, name: &str) -> bool {
@@ -1144,7 +1177,7 @@ impl Calls<'_> {
             && crate::next::selected("Svelte")
             && self.nested_declaration(s, name);
         if script || nested_script || (js(&s.language) && self.bindings.contains_key(name)) {
-            if let Some(sites) = self.scoped_use(from, name) {
+            if let Some(sites) = self.raw_use(from, name) {
                 // A bare call outside a block has no local target. A
                 // workspace name lookup must not resurrect that function.
                 if sites.locals.is_empty() && self.block_only(s, name) {

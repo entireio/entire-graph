@@ -357,6 +357,7 @@ pub(crate) struct RefCall {
 #[derive(Default)]
 pub(crate) struct ScopedUse {
     pub imported: bool,
+    pub nested_call: bool,
     pub locals: Vec<usize>,
     // Caller-relative byte offset to declaration, or None for the import.
     sites: HashMap<usize, Option<usize>>,
@@ -3566,12 +3567,15 @@ impl Scan {
                     at.source_start_byte != start
                         && !method_end.is_some_and(|end| {
                             // The assignment range may include a trailing semicolon.
-                            src.get(at.source_end_byte..end).is_some_and(|tail| {
-                                tail.iter().all(|b| b.is_ascii_whitespace() || *b == b';')
-                            })
+                            src.get(start..at.source_start_byte)
+                                .is_some_and(|prefix| prefix.trim_ascii_end().ends_with(b"="))
+                                && src.get(at.source_end_byte..end).is_some_and(|tail| {
+                                    tail.iter().all(|b| b.is_ascii_whitespace() || *b == b';')
+                                })
                         })
                 }) {
-                    // Reserve an empty use to suppress text-scan fallback.
+                    // Keep nested-only calls distinct from parameter shadows.
+                    usage.nested_call = true;
                     return;
                 }
                 let target = match binding {

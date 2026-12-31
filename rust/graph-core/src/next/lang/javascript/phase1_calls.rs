@@ -425,3 +425,79 @@ fn nested_await_is_not_an_outer_call() {
         );
     }
 }
+
+#[test]
+fn nested_ambiguous_wrapper_keeps_legacy_confidence() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src = "function outer(){\n function child(){\n  function step(){}\n  return step()\n }\n}\nfunction step(){}";
+    let rows = edges(src, "JavaScript", true);
+    for edge in [
+        "CALLS outer step name_only 0.62",
+        "DATA_FLOWS step outer name_only 0.62",
+        "CALLS child step exact 0.92",
+        "DATA_FLOWS step child exact 0.75",
+    ] {
+        assert!(rows.iter().any(|r| r == edge), "{edge}: {rows:?}");
+    }
+}
+
+#[test]
+fn mixed_owner_evidence_only_describes_direct_arguments() {
+    if !crate::next::selected("JavaScript") {
+        return;
+    }
+    let src = "function parent(x){\n function go(y){return y}\n function child(x){ return go(x.value) }\n return go(x)\n}";
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "case.js".into(),
+            id: "file:case.js".into(),
+            language: "JavaScript".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let id = |name| {
+        inv.files[0]
+            .symbols
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let (parent, child, go) = (id("parent"), id("child"), id("go"));
+    let mut rows = vec![];
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "DATA_FLOWS" && r.to_id == go {
+                let owner = if r.from_id == parent {
+                    "parent"
+                } else if r.from_id == child {
+                    "child"
+                } else {
+                    return;
+                };
+                for evidence in &r.evidence {
+                    rows.push(format!("{owner} {}", evidence.detail));
+                }
+            }
+        },
+        None,
+    );
+    rows.sort();
+    assert_eq!(rows, ["child x.value -> go()", "parent x -> go()"]);
+}
+
+#[test]
+fn enclosing_method_can_invoke_its_own_recursive_child() {
+    calls(
+        "function parent(){\n function step(n){ if(n>0) step(n-1) }\n step(1)\n}",
+        &["CALLS parent step exact 0.92"],
+    );
+}
