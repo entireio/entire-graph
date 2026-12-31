@@ -134,9 +134,13 @@ type defResponse struct {
 	// FuzzyMatchKind names the rung of the fuzzy ladder these declarations came from, empty on an
 	// exact match. See resolveFocusSymbolsOrFuzzy: `def` answers a misspelled name rather than
 	// returning nothing.
-	FuzzyMatchKind   string                 `json:"fuzzy_match_kind,omitempty"`
-	Declarations     []defDeclaration       `json:"declarations"`
-	DeclarationTotal int                    `json:"declarations_total"`
+	FuzzyMatchKind   string           `json:"fuzzy_match_kind,omitempty"`
+	Declarations     []defDeclaration `json:"declarations"`
+	DeclarationTotal int              `json:"declarations_total"`
+	// OtherFields names the first of the Python fields that share the name and
+	// were left aside for its one other definition. See python_fields.go.
+	OtherFields      []neighborEndpoint     `json:"other_fields,omitempty"`
+	OtherFieldsTotal int                    `json:"other_fields_total,omitempty"`
 	Truncated        bool                   `json:"truncated"`
 	BudgetOmitted    *defBudgetOmission     `json:"budget_omitted,omitempty"`
 	Warnings         []sem.ProviderWarning  `json:"warnings"`
@@ -534,6 +538,7 @@ func fitDefJSON(response defResponse, budget, flagBudget int) ([]byte, error) {
 	// The hints are the first thing a tight budget gives up: the answer itself
 	// matters more than what to ask next.
 	fitted.NextSteps = nil
+	fitted.OtherFields = nil
 	omission := defBudgetOmission{}
 	attempt := func() ([]byte, bool, error) {
 		total := omission.Members + omission.Declarations + omission.Warnings + omission.PartialFailures
@@ -786,6 +791,12 @@ func buildDefResponse(snapshot sem.ProviderSnapshot, flags defFlags) defResponse
 	index := newDefIndex(snapshot)
 	matches := index.resolve(flags)
 	response.FuzzyMatchKind = index.fuzzyKind
+	for _, form := range defQualifiedNameForms(strings.TrimSpace(flags.Symbol)) {
+		ref := parseSymbolRef(form, flags.File, flags.Line, flags.Kind, index.repoRoot, index.filePaths)
+		if response.OtherFields, response.OtherFieldsTotal = fieldsAside(index.symbols, ref, matches); response.OtherFieldsTotal > 0 {
+			break
+		}
+	}
 	groups := index.groupPartials(matches)
 	response.DeclarationTotal = len(groups)
 	if len(groups) > defDeclarationLimit {
@@ -1334,6 +1345,9 @@ func renderDefText(response defResponse, limit int) []byte {
 	if omitted := response.DeclarationTotal - len(response.Declarations); omitted > 0 {
 		fmt.Fprintf(&buffer, "(+%d more declaration%s named %s; narrow with --file, --line or --kind)\n",
 			omitted, pluralSuffix(omitted), response.Query)
+	}
+	if note := fieldsAsideNote(response.OtherFields, response.OtherFieldsTotal); note != "" {
+		fmt.Fprintln(&buffer, note)
 	}
 	return []byte(buffer.String())
 }

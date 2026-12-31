@@ -141,6 +141,7 @@ robustness internal/cli/preflight_test.go
 robustness internal/cli/print_result_error_test.go
 local      internal/cli/progressbar_test.go
 local      internal/cli/provider_identity_test.go
+local      internal/cli/python_fields_test.go
 search     internal/cli/query_annotation_types_test.go
 search     internal/cli/query_any_script_test.go
 search     internal/cli/query_test.go
