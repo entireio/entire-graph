@@ -206,8 +206,8 @@ pub(crate) struct Impl {
     pub of: Option<Name>,
     /// The implementing type, an index into the types.
     pub ty: usize,
-    /// Whether a type parameter may be `?Sized`, as `dyn Tr` is.
-    pub unsized_parameter: bool,
+    /// The type parameters that are `?Sized`, and so may be `dyn Tr`.
+    pub unsized_parameters: Vec<String>,
     pub methods: Vec<Member>,
 }
 
@@ -377,12 +377,10 @@ impl Places {
                 if n.all_children().iter().any(|c| c.ty() == b"!") {
                     return;
                 }
-                let body = n.field(b"body").map_or(n.end(), |b| b.start());
-                let head = &src[n.start()..body.clamp(n.start(), n.end())];
                 self.impls.push(Impl {
                     of: n.field(b"trait").and_then(|t| name(t, src, cx)),
                     ty,
-                    unsized_parameter: head.windows(6).any(|w| w == b"?Sized"),
+                    unsized_parameters: unsized_parameters(n, src),
                     methods: members(n, src),
                 });
             }
@@ -1362,6 +1360,27 @@ fn where_bounds(n: Node, src: &[u8], cx: &Context) -> Vec<(String, Vec<Name>)> {
             Some((left, bounds(p.field(b"bounds")?, src, cx)))
         })
         .collect()
+}
+
+// The type parameters a declaration bounds by `?Sized`, in the list or in the
+// `where` clause.
+fn unsized_parameters(n: Node, src: &[u8]) -> Vec<String> {
+    let open = |bounds: Option<Node>| {
+        let bounds = bounds.map(Node::children).unwrap_or_default();
+        bounds.iter().any(|b| b.ty() == b"removed_trait_bound")
+    };
+    let listed = n.field(b"type_parameters").map(Node::children);
+    let listed = listed.unwrap_or_default().into_iter().filter_map(|p| {
+        let name = parameter_name(p).filter(|_| open(p.field(b"bounds")))?;
+        text(name, src)
+    });
+    let clauses = n.children().into_iter();
+    let clauses = clauses.filter(|c| c.ty() == b"where_clause");
+    let predicates = clauses.flat_map(Node::children).filter_map(|p| {
+        let left = p.field(b"left").filter(|_| open(p.field(b"bounds")))?;
+        text(left, src)
+    });
+    listed.chain(predicates).collect()
 }
 
 // The type parameters a declaration adds to `outer`, with their bounds.

@@ -923,13 +923,18 @@ impl<'r> Resolver<'r> {
                         }
                         Val::Held(Holder::Pointer(name), held) => {
                             pointer = match &**held {
-                                Val::Type(at, _) => Some(((*name, Some(*at)), Vec::new(), false)),
+                                Val::Type(at, _) => {
+                                    Some(((*name, Some(*at)), Vec::new(), false, false))
+                                }
                                 Val::Bounds {
                                     traits,
                                     param,
                                     dynamic,
                                 } if param.is_some() || *dynamic => {
-                                    Some(((*name, None), traits.clone(), *dynamic))
+                                    let open = param
+                                        .as_ref()
+                                        .is_some_and(|p| im.unsized_parameters.contains(p));
+                                    Some(((*name, None), traits.clone(), *dynamic, open))
                                 }
                                 _ => None,
                             };
@@ -950,13 +955,13 @@ impl<'r> Resolver<'r> {
                             group.add(index, &arguments);
                         }
                     }
-                    if let Some((key, bounds, dynamic)) = pointer {
+                    if let Some((key, bounds, dynamic, unsized_parameter)) = pointer {
                         let to = out.pointers.entry(key).or_default();
                         to.push(Pointed {
                             index,
                             bounds,
                             dynamic,
-                            unsized_parameter: im.unsized_parameter,
+                            unsized_parameter,
                         });
                     }
                     if let Some(Key::Type(at)) = &key {

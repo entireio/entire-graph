@@ -4679,6 +4679,11 @@ impl<T: Tr + ?Sized> Tr for Rc<T> { fn go(&self) { (**self).go() } }
 impl<T: Tr> Tr for Arc<T> { fn go(&self) { self.as_ref().go() } }
 impl Tr for Box<dyn Tr> { fn go(&self) { (**self).go() } }
 impl<T: Other> Tr for std::pin::Pin<T> { fn go(&self) {} }
+pub trait Way<U: ?Sized> { fn way(&self); }
+impl<T, U: ?Sized /* T: ?Sized */> Way<U> for Arc<T> where T: Way<U> { fn way(&self) {} }
+impl<T> Way<u8> for Rc<T> where T: Way<u8> + ?Sized { fn way(&self) {} }
+pub fn other_open(x: Arc<dyn Way<u8>>) { x.way() }
+pub fn where_open(x: Rc<dyn Way<u8>>) { x.way() }
 pub fn generic<T: Tr>(x: Rc<T>) { x.go() }
 pub fn by_super<T: Sub>(x: Rc<T>) { x.go() }
 pub fn erased(x: Rc<dyn Tr>) { x.go() }
@@ -4715,6 +4720,11 @@ pub fn dereferenced<T: Tr>(x: Rc<T>) { (*x).go() }
     ] {
         assert_eq!(rust_targets(sources, from, "go"), expected, "{from}");
     }
+    assert_eq!(
+        rust_targets(sources, "other_open", "way"),
+        ["Arc.way", "Rc.way", "Way.way"]
+    );
+    assert_eq!(rust_targets(sources, "where_open", "way"), ["Rc.way"]);
 }
 
 #[test]
