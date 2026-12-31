@@ -41,6 +41,8 @@ pub(super) struct Declared<'a> {
     types: HashMap<&'a str, Vec<&'a Symbol>>,
     /// The path of each of those types.
     paths: HashMap<&'a str, &'a str>,
+    /// The names more than one of those paths ends in.
+    shared: HashSet<&'a str>,
     /// The bases of each type, with None for one the repository does not
     /// declare or that could not be settled.
     bases: HashMap<&'a str, Vec<Option<&'a Symbol>>>,
@@ -74,6 +76,7 @@ impl<'a> Declared<'a> {
             members: HashMap::new(),
             types: HashMap::new(),
             paths: HashMap::new(),
+            shared: HashSet::new(),
             bases: hierarchy.map(|h| h.declared_bases()).unwrap_or_default(),
             namespaces: HashSet::new(),
             aliases: HashSet::new(),
@@ -105,6 +108,13 @@ impl<'a> Declared<'a> {
                 }
             }
         }
+        let mut names = HashSet::new();
+        for path in found.types.keys() {
+            let name = path.rsplit('.').next().unwrap_or(path);
+            if !names.insert(name) {
+                found.shared.insert(name);
+            }
+        }
         found
     }
 
@@ -126,6 +136,11 @@ impl<'a> Declared<'a> {
     /// repository holds an overload in another part or in a base.
     fn sole(&self, owner: &str, to: &Symbol, overrides: impl Fn() -> bool) -> Option<bool> {
         let shape = parameters(to);
+        // `Arg` can be one type in a class and another in its base.
+        let unclear = shape.iter().flatten().any(|ty| {
+            ty.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|name| self.shared.contains(name))
+        });
         let mut known = true;
         let mut seen = HashSet::new();
         let mut inherited: Vec<Option<Vec<String>>> = Vec::new();
@@ -151,7 +166,7 @@ impl<'a> Declared<'a> {
                     continue;
                 }
                 let other = parameters(method);
-                if other.is_some() && other == shape {
+                if other.is_some() && other == shape && (own || !unclear) {
                     // The other half of a partial method, or the method
                     // this one replaces.
                     continue;
@@ -382,6 +397,8 @@ impl<'c> Calls<'c> {
                 .map(|scopes| scopes.names().map(str::to_owned).collect()),
             modules: lexical.as_ref().is_none_or(|scopes| scopes.has_modules()),
         };
+        // The functions of the file by name, in source order.
+        let functions = std::cell::OnceCell::new();
         let mut owners = Owners::new(self.source, callable);
         let mut containers = Owners::new(self.source, is_type);
         // One lookup per spelling and place it is read from, however often
@@ -398,7 +415,11 @@ impl<'c> Calls<'c> {
             let name = site.name.as_str();
             let found = match &site.target {
                 Target::Declared(at) => self
-                    .declared_value(&site.function, *at)
+                    .declared_value(
+                        functions.get_or_init(|| self.functions()),
+                        &site.function,
+                        *at,
+                    )
                     .and_then(|found| self.settled(&whole, found)),
                 Target::Module(path, import) => {
                     let local = import.as_ref().map_or("", |i| i.local.as_str());
@@ -519,16 +540,30 @@ impl<'c> Calls<'c> {
     }
 
     /// The function or method of this file whose name is written at `at`.
-    fn declared_value(&self, name: &str, at: usize) -> Option<Found<'c>> {
-        let to = self
-            .file_functions(name)
-            .filter(|s| s.source_start_byte <= at && at < s.source_end_byte)
-            .max_by_key(|s| s.source_start_byte)?;
+    fn declared_value(
+        &self,
+        functions: &HashMap<&str, Vec<&'c Symbol>>,
+        name: &str,
+        at: usize,
+    ) -> Option<Found<'c>> {
+        let named = functions.get(name)?;
+        let before = named.partition_point(|s| s.source_start_byte <= at);
+        let to = named[..before]
+            .iter()
+            .rev()
+            .find(|s| at < s.source_end_byte)?;
         Some((to, FILE))
     }
 
-    fn file_functions(&self, name: &str) -> impl Iterator<Item = &'c Symbol> + '_ {
-        self.in_file(name).filter(|s| callable(s))
+    fn functions(&self) -> HashMap<&'c str, Vec<&'c Symbol>> {
+        let mut found: HashMap<_, Vec<_>> = HashMap::new();
+        for s in self.source.symbols.iter().filter(|s| callable(s)) {
+            found.entry(s.name.as_str()).or_default().push(s);
+        }
+        for named in found.values_mut() {
+            named.sort_by_key(|s| s.source_start_byte);
+        }
+        found
     }
 
     /// The symbols of this file with that name.
@@ -826,6 +861,29 @@ impl<'c> Calls<'c> {
             .then_some((to, IMPORT))
     }
 
+    /// Whether the type `ty` of this file is what its name means at `at`:
+    /// both are in one inline module, or an import brings it from its own.
+    fn rust_sees(&self, ty: &Symbol, at: usize) -> bool {
+        let own = self.source.path.as_str();
+        let home = self.rust_inline_module(own, ty.source_start_byte);
+        if home == self.rust_inline_module(own, at) {
+            return true;
+        }
+        let Some((home, _)) = home else {
+            return false;
+        };
+        // The bindings are read by line for the whole file, so two imports
+        // of one name leave it undecided.
+        self.bindings.get(&ty.name).is_some_and(|bound| {
+            let member = bound.member.as_deref().unwrap_or(&ty.name);
+            matches!(bound.raw.as_slice(), [raw] if member == ty.name && {
+                let mut path = raw.rsplit("::").map(str::trim).peekable();
+                path.next_if(|last| *last == member);
+                path.next() == Some(home.as_str())
+            })
+        })
+    }
+
     /// `Self::method`, a method of a type this file declares, or a path the
     /// resolution of path calls follows to one function.
     fn rust_path(
@@ -854,10 +912,7 @@ impl<'c> Calls<'c> {
             let in_file: Vec<_> = self.in_file(path).filter(|s| is_type(s)).collect();
             if !in_file.is_empty() {
                 let ty = only(in_file.into_iter())?;
-                if whole.modules
-                    && self.rust_module_depth(own, ty.source_start_byte)
-                        != self.rust_module_depth(own, at)
-                {
+                if whole.modules && !self.rust_sees(ty, at) {
                     return None;
                 }
                 let to = whole.method(&[ty], name)?;

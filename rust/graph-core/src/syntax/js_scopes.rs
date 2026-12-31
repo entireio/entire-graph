@@ -926,10 +926,19 @@ impl ClassMembers {
             return;
         };
         let member = |n: Node| {
-            (n.ty() == b"member_expression"
-                && n.field(b"object").is_some_and(|o| o.ty() == b"this"))
-            .then(|| n.field(b"property").map(|p| text(src, p)))
-            .flatten()
+            n.field(b"object").filter(|o| o.ty() == b"this")?;
+            match n.ty() {
+                b"member_expression" => n.field(b"property").map(|p| text(src, p)),
+                // `this["name"] = value`
+                b"subscript_expression" => n
+                    .field(b"index")
+                    .filter(|key| {
+                        key.ty() == b"string"
+                            || key.ty() == b"template_string" && key.children().is_empty()
+                    })
+                    .map(|key| text(src, key).trim_matches(['"', '\'', '`'])),
+                _ => None,
+            }
         };
         let Some(target) = write_target(node) else {
             return;

@@ -659,8 +659,12 @@ function again() { schedule(again); }
 	if !strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "rerun with --profile full") {
 		t.Errorf("fast impact hides the profile's gap:\n%s", impact)
 	}
-	// With a caller the answer is not degenerate, and the gap remains.
 	const unread = "Uses as a value are not read in this profile; rerun with --profile full"
+	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "fast", "--depth", "all")
+	if !strings.Contains(impact, impactDegenerateMarker) || strings.Count(impact, unread) != 1 {
+		t.Errorf("fast impact at any depth hides the profile's gap:\n%s", impact)
+	}
+	// With a caller the answer is not degenerate, and the gap remains.
 	write(t, repo, "calls.py", "from use import fallback\n\ndef direct():\n    fallback()\n")
 	for name, want := range map[string]struct {
 		args []string

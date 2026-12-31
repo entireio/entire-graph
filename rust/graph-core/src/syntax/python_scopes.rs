@@ -1674,11 +1674,14 @@ impl<'a> Walker<'a> {
         self.values
             .iter()
             .filter_map(|&(scope, value)| {
-                if let Some(name) = self.self_field(value) {
+                let own = self.self_field(value).and_then(|name| {
                     let class = *classes
                         .entry(scope)
                         .or_insert_with(|| self.self_class(scope));
-                    let method = self.own_method(class?, name, &definitions)?;
+                    Some((class?, name))
+                });
+                if let Some((class, name)) = own {
+                    let method = self.own_method(class, name, &definitions)?;
                     let written = written.get_or_init(|| self.written_fields());
                     if written.contains(&(method.container_id.as_str(), name)) {
                         return None;

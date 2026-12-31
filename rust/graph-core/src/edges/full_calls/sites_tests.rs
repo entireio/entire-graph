@@ -153,6 +153,55 @@ fn own_methods_as_values() {
 }
 
 #[test]
+fn methods_replaced_by_a_quoted_name() {
+    for write in [
+        "this[\"work\"] = () => 2",
+        "this['work'] = f",
+        "[this[\"work\"]] = f",
+    ] {
+        let code = format!(
+            "class A {{ constructor(f) {{ {write} }} work() {{}} go() {{ run(this.work) }} }}"
+        );
+        values("TypeScript", &[("main.ts", &code)], "main.ts", "A.work");
+    }
+    values("TypeScript", &[("main.ts", "class A { constructor(f, k) { this[\"other\"] = f; this[k] = f } work() {} go() { run(this.@work) } }")], "main.ts", "A.work");
+}
+
+#[test]
+fn a_python_module_imported_as_self() {
+    let helpers = ("helpers.py", "def run(): pass");
+    values("Python", &[helpers, ("use.py", "import helpers as self\ndef callback(): return self.@run\nclass A:\n def go(self): return self.run\n def no(this): return self.@run")], "helpers.py", "run");
+}
+
+#[test]
+fn rust_types_of_a_sibling_module() {
+    let decoy = "mod decoy { pub struct Worker; impl Worker { pub fn id() -> u32 { 0 } } }\n";
+    let alias = "mod caller {\n use std::process as Worker;\n pub fn callback() -> fn() -> u32 { Worker::id } }\nfn out() -> fn() -> u32 { Worker::id }\n";
+    let import =
+        "mod user {\n use super::decoy::Worker;\n pub fn callback() -> fn() -> u32 { Worker::@id } }";
+    for rest in [
+        alias.to_owned(),
+        import.to_owned(),
+        import.replace("super::decoy::Worker", "super::decoy::{Worker}"),
+    ] {
+        let code = format!("{decoy}{rest}");
+        values("Rust", &[("src/lib.rs", &code)], "src/lib.rs", "Worker.id");
+    }
+}
+
+#[test]
+fn overloads_whose_parameter_types_only_share_a_name() {
+    let code = "class Base {\n static class Arg {}\n void take(Arg v) {}\n void put(Arg v) {}\n void one(Other v) {}\n}\nclass Other {}\nclass Child extends Base {\n static class Arg {}\n void take(Arg v) {}\n @Override void put(Arg v) {}\n void one(Other v) {}\n void go() { run(this::NAME); }\n}";
+    for (name, linked) in [("take", false), ("put", true), ("one", true)] {
+        let found = value_edges(
+            "Java",
+            &sources(&[("Child.java", &code.replace("NAME", name))]),
+        );
+        assert_eq!(!found.is_empty(), linked, "{name}: {found:?}");
+    }
+}
+
+#[test]
 fn python_alternatives() {
     values("Python", &[("app.py", "def work(): pass\ndef a(f): return f or @work\ndef b(f): return run(@work if f else None)\ndef c(f): return 1 if work else f or work()\ndef d(work): return work or 1")], "app.py", "work");
 }

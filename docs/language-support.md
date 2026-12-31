@@ -272,7 +272,7 @@ the fast and full profiles. The other languages need the full profile.
 | Language | Recorded |
 | --- | --- |
 | JavaScript, TypeScript | arguments, object and array members, assignments, defaults such as `{fn = work}`, returns, JSX attributes (`onClick={save}`), the branches of `a ? f : g`, both sides of `\|\|` and `??`, the right side of `&&`, `this.method` |
-| Vue | `:format="money"` and `v-bind:format="money"` for a method or setup function, and `@blur="onSave"` for a function imported by `<script setup>` |
+| Vue | `:format="money"` and `v-bind:format="money"` for a method or setup function, also under another name from `setup() { return { handle: save } }`, and `@blur="onSave"` for a function imported by `<script setup>` |
 | Svelte | `on:click={save}`, `onclick={save}` and the shorthand `{save}` |
 | Python | arguments, assignments, returns, both sides of `or`, the right side of `and`, the branches of `f if test else g`, `self.method` |
 | Java | `Type::method` and `this::method` |

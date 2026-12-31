@@ -755,6 +755,10 @@ impl<'c> Calls<'c> {
         for value in vue {
             let to = match value.target {
                 Some(to) if to.kind == "method" => Some(to),
+                // `return { handle: save }` in `setup`.
+                Some(to) if to.name != value.name => {
+                    resolve(&to.name).filter(|found| found.id == to.id)
+                }
                 _ => resolve(&value.name),
             };
             let Some(to) = to else {
@@ -853,7 +857,18 @@ impl<'c> Calls<'c> {
             let [target] = self.file.get(name)?.as_slice() else {
                 return None;
             };
-            return range.contains(&target.source_start_byte).then_some(*target);
+            // Only the module script's own facts tell of its writes.
+            let rewritten = || {
+                let mut cache = aliases.cache.borrow_mut();
+                let facts = cache
+                    .entry(format!("{}#module", file.path))
+                    .or_insert_with(|| {
+                        let script = crate::fallback::components::scope(file, range, true);
+                        Scan::module_facts(&script, self.scope_timeout, &mut Vec::new())
+                    });
+                facts.as_ref().is_none_or(|f| f.rewritten.contains(name))
+            };
+            return (range.contains(&target.source_start_byte) && !rewritten()).then_some(*target);
         }
         // A classic script can refer to a unique global in another
         // classic script. A module's private declarations cannot match.
