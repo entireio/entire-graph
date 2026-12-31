@@ -7,11 +7,18 @@ Reproduce a code example by placing the indicated files in an empty directory an
 | Family | Events | New core right | Old engine right | Both wrong | Excluded |
 |---|---:|---:|---:|---:|---:|
 | [c_family](#family-c_family) | 1,532 | 17 | 2 | 1 | 0 |
+| [dotnet](#family-dotnet) | 48 | 6 | 0 | 0 | 0 |
+| [functional](#family-functional) | 128 | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 12,624 | 17 | 2 | 0 | 0 |
+| [hcl](#family-hcl) | 44 | 1 | 0 | 0 | 0 |
 | [javascript](#family-javascript) | 74,200 | 20 | 7 | 1 | 0 |
 | [jvm](#family-jvm) | 204,920 | 31 | 3 | 3 | 0 |
 | [markup](#family-markup) | 3,536 | 10 | 1 | 1 | 0 |
+| [rattle](#family-rattle) | 28 | 1 | 0 | 0 | 0 |
 | [rust](#family-rust) | 58,812 | 23 | 7 | 0 | 0 |
+| [scala](#family-scala) | 36 | 3 | 0 | 0 | 0 |
+| [swift](#family-swift) | 140 | 10 | 0 | 0 | 0 |
+| [yaml](#family-yaml) | 8,220 | 4 | 0 | 0 | 0 |
 
 ## Family c_family
 
@@ -295,6 +302,108 @@ C++ qualified base declaration behind a namespace-opening macro.
 - **Decision** The namespace macro supplies the qualifier missing from the short symbol name.
 - **Test** `lang/c_family/phase1.rs phase1_c_family_wrapped`
 
+## Family dotnet
+
+### dotnet-banner-int
+
+**New core right** · 8 events
+
+C# single numeric literal competes with a nearer two-parameter overload.
+
+**Fixture** `phase1_dotnet_banner — corpus/case-0555, P.OneArg calls Banner(1)`
+
+- **Old** CALLS Banner(int,string) name_only 0.62.
+- **New** CALLS Banner(int) type_inferred 0.83.
+- **Reference** Roslyn 4.11.0.0 CSharpCompilation.GetSemanticModel().GetSymbolInfo(invocation) — binds P.Banner(int).
+- **Decision** Only the one-parameter method accepts this argument list.
+- **Test** `lang/dotnet/phase1.rs phase1_dotnet_banner`
+
+### dotnet-banner-mixed
+
+**New core right** · 8 events
+
+C# numeric and string literals settle a two-parameter call.
+
+**Fixture** `phase1_dotnet_banner — corpus/case-0555, P.TwoArgs calls Banner(1,"x")`
+
+- **Old** CALLS Banner(int,string) name_only 0.62.
+- **New** Same target type_inferred 0.83.
+- **Reference** Roslyn 4.11.0.0 CSharpCompilation.GetSemanticModel().GetSymbolInfo(invocation) — binds P.Banner(int,string).
+- **Decision** The declared parameter types match both literals, eliminating proximity ambiguity.
+- **Test** `lang/dotnet/phase1.rs phase1_dotnet_banner`
+
+### dotnet-nested
+
+**New core right** · 8 events
+
+C# nested class method does not enter the enclosing type’s unqualified lookup.
+
+**Fixture** `phase1_dotnet_nested — corpus/case-0706, OuterCs.A calls B()`
+
+- **Old** CALLS OuterCs.B name_only 0.62.
+- **New** Same target type_inferred 0.83.
+- **Reference** Roslyn 4.11.0.0 CSharpCompilation.GetSemanticModel().GetSymbolInfo(invocation) — binds OuterCs.B rather than Inner.B.
+- **Decision** The containing type already declares the applicable method.
+- **Test** `lang/dotnet/phase1.rs phase1_dotnet_nested`
+
+### dotnet-run-integers
+
+**New core right** · 8 events
+
+C# numeric literals settle an overloaded method call.
+
+**Fixture** `phase1_dotnet_literal — corpus/case-0740, OverC.C2 calls Run(1,2)`
+
+- **Old** CALLS Run(int,int) name_only 0.62.
+- **New** Same target type_inferred 0.83.
+- **Reference** Roslyn 4.11.0.0 CSharpCompilation.GetSemanticModel().GetSymbolInfo(invocation) — binds OverC.Run(int,int).
+- **Decision** The number and types of arguments select the method independently of proximity.
+- **Test** `lang/dotnet/phase1.rs phase1_dotnet_literal`
+
+### dotnet-run-string
+
+**New core right** · 8 events
+
+C# string literal competes with a nearby pair of integer parameters.
+
+**Fixture** `phase1_dotnet_literal — corpus/case-0740, OverC.C1 calls Run("x")`
+
+- **Old** CALLS Run(int,int) name_only 0.62.
+- **New** CALLS Run(string) type_inferred 0.83.
+- **Reference** Roslyn 4.11.0.0 CSharpCompilation.GetSemanticModel().GetSymbolInfo(invocation) — binds OverC.Run(string).
+- **Decision** The two-integer overload cannot receive the string argument.
+- **Test** `lang/dotnet/phase1.rs phase1_dotnet_literal`
+
+### dotnet-sibling
+
+**New core right** · 8 events
+
+C# same-file declarations in sibling classes do not compete with the current method owner.
+
+**Fixture** `phase1_dotnet_sibling — corpus/case-0539, Own.Go calls Pause()`
+
+- **Old** CALLS Own.Pause name_only 0.62.
+- **New** Same target type_inferred 0.83.
+- **Reference** Roslyn 4.11.0.0 CSharpCompilation.GetSemanticModel().GetSymbolInfo(invocation) — binds Own.Go to Own.Pause while V.Go separately reports CS0103.
+- **Decision** The sibling declaration does not enter the same-class candidate set.
+- **Test** `lang/dotnet/phase1.rs phase1_dotnet_sibling`
+
+## Family functional
+
+### functional-mutual-ocaml
+
+**New core right** · 128 events
+
+Each binder in a recursive OCaml group has its own body and can call its peer.
+
+**Fixture** `corpus/case-1573 and the opening recursive group in corpus/case-1572`
+
+- **Old** One even signature spans both lines. No separate odd declaration or calls between peers.
+- **New** Distinct even and odd symbols, DEFINES and reciprocal CALLS exact 0.92.
+- **Reference** OCaml 4.13.1 ocamlc -c -dtypedtree shows two Tpat_var bindings with reciprocal Texp_ident in one Tstr_value Rec. Case 1572 also has a later unrelated bool/int error at line 10, so its opening four lines were typechecked separately.
+- **Decision** A simultaneous recursive binding group shares scope while each function owns its declaration and calls.
+- **Test** `lang/functional/ocaml.rs::ocamlc_recursive_group_calls_cross_distinct_binding_spans`
+
 ## Family go
 
 ### go-first-site
@@ -562,6 +671,22 @@ A generic package call from a Go test.
 - **Reference** Go 1.27.5, go/types.Config.Check and types.Info. Uses identifies the declared function invoked inside TestLocal. The go test compiler accepts the matching test signature.
 - **Decision** The explicit invocation establishes a direct test dependency.
 - **Test** `lang/go/phase1_go.rs::generic_instantiation_in_package_and_test`
+
+## Family hcl
+
+### hcl-condition-operand
+
+**New core right** · 44 events
+
+A second traversal on the right of a Terraform comparison in a nested condition.
+
+**Fixture** `hcl_phase1_condition_operand_is_read_by_each_enclosing_block in next/lang/hcl/resources.rs`
+
+- **Old** Missing dependencies on var.minimum and var.input on the right of >= and !=.
+- **New** RESOURCE_DEPENDS_ON exact 0.85 to variable.minimum from resource, lifecycle and postcondition and to variable.input from check and assert.
+- **Reference** HashiCorp HCL v2.23.0 hclsyntax.ParseConfig and Expr.Variables on the witness and five original files return the right operand variable traversal in every condition.
+- **Decision** Each condition reads the variable inside the source span of its own block and each enclosing block. A different left operand does not hide that dependency.
+- **Test** `lang/hcl/resources.rs::hcl_phase1_condition_operand_is_read_by_each_enclosing_block`
 
 ## Family javascript
 
@@ -1804,6 +1929,22 @@ UTF-16LE root name consumed as alternating code units.
 - **Decision** Neither inventory spells the actual element correctly.
 - **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
 
+## Family rattle
+
+### rattle-local-alias
+
+**New core right** · 28 events
+
+Rattle call through an alias of a public function in a declared local module.
+
+**Fixture** `probe/rattle/alias`
+
+- **Old** IMPORTS external name_only 0.80 and full CALLS external import_external 0.78 to leaf.pick. Fast omits the call.
+- **New** IMPORTS dep.rt import_resolved 0.88 and CALLS dep::leaf import_resolved 0.86 in full and fast.
+- **Reference** AnTT 0.0.0 src-84206f3683e9863f, antt nf evaluating RattleReference.Names.Crates.add_crate then Scopes.lookup_here on the value pick. The single item returned is leaf in dep.
+- **Decision** The declared module supplies the only imported item. The local spelling pick denotes its public function.
+- **Test** `lang/rattle/reference_calls.rs::rattle_project_alias_resolves_both_the_module_and_its_function`
+
 ## Family rust
 
 ### rust-associated-filter
@@ -2225,3 +2366,247 @@ Filtering an unrelated package leaves a method on the wrong type.
 - **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR calls &lt;Parser as Default>::default and std::mem::drop, never Float methods.
 - **Decision** The remaining method is outside the named owner or the call is a bare function.
 - **Test** `lang/rust/direct_lookup.rs::rustc_workspace_namesakes_do_not_bind_variants_or_prelude_calls`
+
+## Family scala
+
+### scala-constructor
+
+**New core right** · 16 events
+
+Receiver supplied by a primary constructor.
+
+**Fixture** `phase1_scala_constructor_parameter — Service(repo: Repo) delegates save(i) to repo.save(i)`
+
+- **Old** No CALLS.
+- **New** Service.save → Repo.save (0.85).
+- **Reference** Scala 2.11.12 scalac -Xprint:typer and javap -c Service invokes interface Repo.save:(I)I.
+- **Decision** The receiver is the typed constructor parameter and targets the trait declaration.
+- **Test** `lang/scala/phase1.rs phase1_scala_constructor_parameter`
+
+### scala-default
+
+**New core right** · 16 events
+
+Receiver supplied by a defaulted primary constructor.
+
+**Fixture** `phase1_scala_constructor_parameter — Service(repo: Repo = new Repo()) delegates save(i) to repo.save(i)`
+
+- **Old** No CALLS.
+- **New** Service.save → Repo.save (0.85).
+- **Reference** Scala 2.11.12 scalac -Xprint:typer and javap -c Service invokes virtual Repo.save:(I)I.
+- **Decision** The default expression does not change the parameter type or the target declaration.
+- **Test** `lang/scala/phase1.rs phase1_scala_constructor_parameter`
+
+### scala-parameterless
+
+**New core right** · 4 events
+
+Parameterless selection on a typed parameter.
+
+**Fixture** `phase1_scala_parameterless — corpus/case-1090 Use.run(p: Point) evaluates p.norm`
+
+- **Old** No CALLS.
+- **New** Use.run → Point.norm (0.90).
+- **Reference** Scala 2.11.12 scalac -Xprint:typer and javap -c demo.Use$ invokes demo/Point.norm:()I.
+- **Decision** The parameterless def is a method invocation even without parentheses.
+- **Test** `lang/scala/phase1.rs phase1_scala_parameterless`
+
+## Family swift
+
+### swift-async
+
+**New core right** · 8 events
+
+Async overload with optional leading parameters.
+
+**Fixture** `phase1_swift_defaults — Reader.fetch supplies query:id:limit:start:`
+
+- **Old** Nearest id:limit:start: (0.62).
+- **New** query:id:limit:start: (0.83).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects line 2.
+- **Decision** Only the four-argument declaration accepts query:.
+- **Test** `lang/swift/phase1.rs phase1_swift_defaults`
+
+### swift-async-default
+
+**New core right** · 8 events
+
+Async overload with omitted trailing default.
+
+**Fixture** `phase1_swift_defaults — Reader.load supplies for:limit:`
+
+- **Old** Nearest match (0.62).
+- **New** Resolved label match (0.83).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects line 7.
+- **Decision** Only this declaration accepts for: and start: is optional.
+- **Test** `lang/swift/phase1.rs phase1_swift_defaults`
+
+### swift-instance
+
+**New core right** · 16 events
+
+Instance call and same-name static method.
+
+**Fixture** `phase1_swift_kind — Handle.read and Handle.store omit or spell create:`
+
+- **Old** Nearest static access (0.62).
+- **New** Instance access (0.83).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects line 2.
+- **Decision** The instance method accepts either form. The static method also requires a path.
+- **Test** `lang/swift/phase1.rs phase1_swift_kind`
+
+### swift-label
+
+**New core right** · 24 events
+
+First label distinguishes same-arity methods.
+
+**Fixture** `phase1_swift_labels — Queue.report calls submit(message:) and Queue.one calls save(name:)`
+
+- **Old** Nearest text: and value: (0.62).
+- **New** message: and name: (0.83).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects lines 2 and 8.
+- **Decision** The declaration closest to the call has the wrong external label.
+- **Test** `lang/swift/phase1.rs phase1_swift_labels`
+
+### swift-label-inference
+
+**New core right** · 24 events
+
+Nearest candidate also matches the label.
+
+**Fixture** `phase1_swift_labels — Queue.two calls save(value:)`
+
+- **Old** Nearest ambiguous candidate (0.62).
+- **New** Resolved label match (0.83).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects line 10.
+- **Decision** Exactly one same-arity method accepts value:.
+- **Test** `lang/swift/phase1.rs phase1_swift_labels`
+
+### swift-literal
+
+**New core right** · 8 events
+
+Dictionary as single unlabeled argument.
+
+**Fixture** `phase1_swift_literal — Service.clear passes one key-value dictionary`
+
+- **Old** Nearest three-argument issue (0.62).
+- **New** Single-argument issue (0.83).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects line 3.
+- **Decision** The colon separates dictionary key and value. The overload requiring two more arguments cannot apply.
+- **Test** `lang/swift/phase1.rs phase1_swift_literal`
+
+### swift-second-label
+
+**New core right** · 8 events
+
+Overloads distinguished by a later label.
+
+**Fixture** `phase1_swift_labels — Queue.fail calls resume(_:throwing:)`
+
+- **Old** Nearest returning: (0.62).
+- **New** throwing: (0.83).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects line 5.
+- **Decision** The second label is part of the function name.
+- **Test** `lang/swift/phase1.rs phase1_swift_labels`
+
+### swift-self
+
+**New core right** · 12 events
+
+Static Self call without a complete explicit label list.
+
+**Fixture** `phase1_swift_static_self — Negated Self.ready(1) and Self.list(1, [1]) in an extension`
+
+- **Old** No CALLS.
+- **New** Unique static methods on Option (0.92).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects lines 2 and 8.
+- **Decision** Self refers to the enclosing type even in an extension. A trailing default can be omitted.
+- **Test** `lang/swift/phase1.rs phase1_swift_static_self`
+
+### swift-self-inference
+
+**New core right** · 16 events
+
+Self call with explicit labels in an extension.
+
+**Fixture** `phase1_swift_static_self — Negated Self.check(from:to:) and Self.list(_:_:limit:)`
+
+- **Old** Label match (0.66).
+- **New** Static receiver inference (0.92).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects lines 4 and 8.
+- **Decision** The metatype identifies a unique static method. Argument labels alone understate the evidence.
+- **Test** `lang/swift/phase1.rs phase1_swift_static_self`
+
+### swift-static
+
+**New core right** · 16 events
+
+Type-qualified call and same-name instance method.
+
+**Fixture** `phase1_swift_kind — Reader.load invokes Handle.access(_:create:)`
+
+- **Old** Instance method (0.82).
+- **New** Static method (0.83).
+- **Reference** Apple Swift 6.3.3 swiftc -typecheck -dump-ast Probe.swift declref_expr selects line 3.
+- **Decision** Only the static declaration accepts the path and flag on the named type.
+- **Test** `lang/swift/phase1.rs phase1_swift_kind`
+
+## Family yaml
+
+### yaml-mapping-parent
+
+**New core right** · 1,776 events
+
+Named nested job keys belong to the jobs section.
+
+**Fixture** `corpus/case-0612`
+
+- **Old** Standalone jobs.build, no container.
+- **New** jobs.build container_id points to jobs and CONTAINS exact 1.0.
+- **Reference** PyYAML 6.0.3 compose_all and Psych 5.3.1 parse_file place the build entry inside the jobs mapping.
+- **Decision** The explicit parent follows the YAML tree.
+- **Test** `lang/yaml/extract.rs::yaml_workflow_keys_are_also_ordinary_mapping_keys_outside_workflows`
+
+### yaml-mapping-sections
+
+**New core right** · 6,128 events
+
+A non-Actions file declares top-level name or jobs mapping keys.
+
+**Fixture** `corpus/case-0003 and corpus/case-0612`
+
+- **Old** No section or DEFINES for name and jobs.
+- **New** Section per document and DEFINES exact 1.0.
+- **Reference** PyYAML 6.0.3 compose_all and Psych 5.3.1 parse_file identify the root mapping keys, including a repeated-anchor document.
+- **Decision** A reserved workflow spelling remains an ordinary YAML key outside the workflow directory.
+- **Test** `lang/yaml/extract.rs::yaml_multi_doc_mapping_keys_and_sequence_jobs_retain_sections`
+
+### yaml-multiline-needs
+
+**New core right** · 124 events
+
+A GitHub Actions needs list starts on the following line.
+
+**Fixture** `yaml_multiline_needs_edges_name_each_prerequisite`
+
+- **Old** No dependency for the indented list.
+- **New** RESOURCE_DEPENDS_ON report to core and other exact 1.0.
+- **Reference** @actions/workflow-parser 0.3.62 parseWorkflow and convertWorkflowTemplate. All 31 changed job and prerequisite pairs occur in the parsed needs lists with no schema errors.
+- **Decision** The list belongs to the needs key regardless of the opening bracket’s line.
+- **Test** `lang/yaml/workflows.rs::yaml_multiline_needs_edges_name_each_prerequisite`
+
+### yaml-sequence-parent
+
+**New core right** · 192 events
+
+An existing nested entry is contained by a jobs sequence.
+
+**Fixture** `yaml_multi_doc_mapping_keys_and_sequence_jobs_retain_sections`
+
+- **Old** No container on jobs.parameters.
+- **New** jobs.parameters records container jobs and CONTAINS exact 1.0.
+- **Reference** PyYAML 6.0.3 compose_all places parameters in a sequence item below jobs.
+- **Decision** The changed container link reflects the enclosing jobs key. Both engines use the same existing label for the nested entry.
+- **Test** `lang/yaml/extract.rs::yaml_multi_doc_mapping_keys_and_sequence_jobs_retain_sections`
