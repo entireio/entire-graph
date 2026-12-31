@@ -225,7 +225,7 @@ fn phase1_jvm_result_varargs() {
 
 #[test]
 fn phase1_jvm_annotation_element() {
-    if !crate::next::selected("Java") {
+    if !crate::next::enabled() {
         return;
     }
     let edges = relations(&[(
@@ -241,7 +241,7 @@ class Reader {
 }"#,
     )]);
     let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
-    assert!(has("CALLS", 8, 2));
+    assert_eq!(has("CALLS", 8, 2), crate::next::selected("Java"));
 }
 
 #[test]
@@ -366,7 +366,11 @@ public class $Guard {
         ),
     ]);
     let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
-    assert!(has("IMPORTS", 1, 2), "{edges:?}");
+    assert_eq!(
+        has("IMPORTS", 1, 2),
+        crate::next::use_family("Java"),
+        "{edges:?}"
+    );
 }
 
 #[test]

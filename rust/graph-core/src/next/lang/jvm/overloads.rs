@@ -346,6 +346,10 @@ impl<'a> Resolver<'_, 'a> {
     }
 
     pub(super) fn select(&self, call: &Call, candidates: &Candidates<'a>) -> Option<Selection<'a>> {
+        // The production resolver treats nested qualified results as opaque.
+        if !crate::next::use_family("Java") {
+            return self.select_with_results(call, candidates, false);
+        }
         let selected = self.select_with_results(call, candidates, true);
         if selected.is_some() || candidates.methods.len() < 2 {
             return selected;

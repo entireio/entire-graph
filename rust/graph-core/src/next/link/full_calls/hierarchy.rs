@@ -196,6 +196,7 @@ impl<'a> Index<'a> {
                 if s.kind == "method" {
                     if s.local
                         && s.language == "Java"
+                        && crate::next::use_family("Java")
                         && index.java_anonymous(s, inv.scope_timeout.as_ref(), scope_failures)
                     {
                         continue;

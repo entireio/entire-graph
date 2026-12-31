@@ -47,7 +47,7 @@ impl<'a> Declarations<'a> {
         self.owners.extend(
             file.symbols
                 .iter()
-                .filter(|s| is_type(s) || s.kind == "annotation")
+                .filter(|s| is_type(s) || crate::next::use_family("Java") && s.kind == "annotation")
                 .map(|s| (s.id.as_str(), s)),
         );
         // A file with no methods can still forward type arguments between
@@ -371,8 +371,7 @@ impl<'a> Calls<'a> {
                     .owners
                     .get(owner)
                     .is_some_and(|s| s.kind == "annotation")
-                || label.contains('$')
-                || name.contains('$')
+                || crate::next::use_family("Java") && (label.contains('$') || name.contains('$'))
                 || candidates.excluded_protected
                 || inherited
                 || candidates.methods.len() > 1
