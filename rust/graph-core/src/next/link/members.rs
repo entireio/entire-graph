@@ -1078,7 +1078,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             {
                 continue;
             }
-            let Some(from) = cursor.at(m.start()) else {
+            let Some(mut from) = cursor.at(m.start()) else {
                 if reads == Reads::Namespace {
                     self.script_file_read(before, name, m.start(), &mut seen, emit);
                 }
@@ -1118,6 +1118,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     _ => self.imported_constant(owner, name),
                 }
             } else if let Some(java) = &java {
+                from = self.java_constant_owner(from, name);
                 self.java_bare_constant(from, name, m.start(), java)
             } else {
                 let target = match reads {

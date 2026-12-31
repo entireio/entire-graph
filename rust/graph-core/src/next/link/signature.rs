@@ -1020,6 +1020,11 @@ pub(crate) fn resolve_with_sites<'a>(
                             pick(true)
                         };
                         for (to, res) in single.into_iter().chain(additional) {
+                            if res == "name_only"
+                                && modules.type_imports.java_annotation_string(s, name)
+                            {
+                                continue;
+                            }
                             // A built-in constructor such as new URL() must not bind
                             // to a same-named export in an unrelated module.
                             if reason == BODY_TYPE && !matches!(res, "exact" | "import_resolved") {

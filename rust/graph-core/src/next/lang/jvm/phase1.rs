@@ -2,12 +2,21 @@
 use super::*;
 
 fn relations(sources: &[(&str, &str)]) -> Vec<(String, usize, usize)> {
+    with_confidence(sources)
+        .into_iter()
+        .map(|(edge, _)| edge)
+        .collect()
+}
+
+type Edge = (String, usize, usize);
+
+fn with_confidence(sources: &[(&str, &str)]) -> Vec<(Edge, f64)> {
     let mut inv = Inventory {
         full: true,
         files: sources
             .iter()
             .map(|&(path, text)| File {
-                id: format!("file:{path}").into(),
+                id: format!("file:{path}"),
                 path: path.into(),
                 language: if path.ends_with(".kt") {
                     "Kotlin"
@@ -22,18 +31,21 @@ fn relations(sources: &[(&str, &str)]) -> Vec<(String, usize, usize)> {
         ..Default::default()
     };
     crate::populate(&mut inv);
-    let lines: HashMap<_, _> = inv
+    let mut lines: HashMap<_, _> = inv
         .files
         .iter()
         .flat_map(|file| &file.symbols)
         .map(|s| (s.id.clone(), s.start_line))
         .collect();
+    for (index, file) in inv.files.iter().enumerate() {
+        lines.insert(file.id.clone(), index + 1);
+    }
     let mut edges = Vec::new();
     crate::next::link::resolve_with_sites(
         &mut inv,
         |r| {
             if let (Some(&from), Some(&to)) = (lines.get(&r.from_id), lines.get(&r.to_id)) {
-                edges.push((r.kind.to_string(), from as usize, to as usize));
+                edges.push(((r.kind.to_string(), from, to), r.confidence));
             }
         },
         None,
@@ -266,10 +278,11 @@ fun overloaded() { val Fallback = pick(1); Fallback.icon() }"#,
         ),
     ]);
     let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
-    assert!(has("CALLS", 5, 3));
-    assert!(!has("CALLS", 5, 4));
-    assert!(has("CALLS", 12, 2));
-    assert!(!has("CALLS", 12, 5));
+    let typed = crate::next::selected("Kotlin");
+    assert_eq!(has("CALLS", 5, 3), typed);
+    assert_eq!(has("CALLS", 5, 4), !typed);
+    assert_eq!(has("CALLS", 12, 2), typed);
+    assert_eq!(has("CALLS", 12, 5), !typed);
     assert!(has("CALLS", 15, 5));
 }
 
@@ -299,4 +312,298 @@ class User {
     assert!(has("CALLS", 10, 5), "{edges:?}");
     assert!(has("READS_FIELD", 5, 8));
     assert!(!has("READS_FIELD", 1, 8));
+}
+
+#[test]
+fn phase1_jvm_annotation_visibility() {
+    if !crate::next::selected("Java") {
+        return;
+    }
+    let edges = relations(&[
+        (
+            "other/String.java",
+            r#"package other;
+class String {}"#,
+        ),
+        (
+            "sample/Config.java",
+            r#"package sample;
+class Config {
+    static final int CAP = 100;
+    @interface Defaults {
+        int limit() default CAP;
+        String value();
+        String[] tags();
+    }
+}"#,
+        ),
+    ]);
+    let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
+    assert!(!has("USES_TYPE", 6, 2));
+    assert!(!has("USES_TYPE", 7, 2));
+    assert!(has("READS_FIELD", 4, 3), "{edges:?}");
+}
+
+#[test]
+fn phase1_jvm_dollar_import() {
+    let edges = relations(&[
+        (
+            "app/Use.java",
+            r#"package app;
+import model.$Guard;
+import static model.$Guard.check;
+class Use {
+    int run($Guard g) { check(); return g.id(); }
+}"#,
+        ),
+        (
+            "model/$Guard.java",
+            r#"package model;
+public class $Guard {
+    public static void check() {}
+    public int id() { return 1; }
+}"#,
+        ),
+    ]);
+    let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
+    assert!(has("IMPORTS", 1, 2), "{edges:?}");
+}
+
+#[test]
+fn phase1_jvm_derived_edges() {
+    let edges = relations(&[
+        (
+            "app/AssetTest.java",
+            r#"package app;
+import model.Asset;
+public class AssetTest {
+    public void testRun() {
+        class Inner {
+            void go() {
+                Asset local = new Asset();
+                local.value = local.read();
+            }
+        }
+    }
+    public void testActual() {
+        class Inner {
+            void go() { new Asset(); }
+        }
+        new Asset();
+    }
+}"#,
+        ),
+        (
+            "model/Asset.java",
+            r#"package model;
+public class Asset {
+    public int value;
+    public int read() { return value; }
+}"#,
+        ),
+    ]);
+    let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
+    assert!(!has("TESTS", 4, 2));
+    assert!(!has("CONSTRUCTS", 4, 2));
+    assert!(has("TESTS", 12, 2));
+    assert!(has("CONSTRUCTS", 12, 2));
+    assert!(has("WRITES_FIELD", 6, 3));
+    assert!(!has("WRITES_FIELD", 4, 3));
+}
+
+#[test]
+fn phase1_jvm_cast_implementation() {
+    let edges = relations(&[(
+        "Chain.java",
+        r#"interface Task { void run(); }
+class Worker implements Task {
+    public void run() {}
+}
+class Chain {
+    static Chain of() { return null; }
+    Task task() { return null; }
+    void run(Object raw) { ((Task)raw).run(); }
+    void invoke() { Chain.of().task().run(); }
+    void take(String s) {}
+    void take(int id) {}
+    void forward(Object x) { take(x.toString()); }
+}"#,
+    )]);
+    let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
+    assert!(has("CALLS", 8, 1));
+    assert!(has("CALLS", 8, 3));
+    assert!(has("CALLS", 9, 1));
+    assert!(has("CALLS", 12, 10));
+    assert!(!has("CALLS", 12, 11));
+}
+
+#[test]
+fn phase1_jvm_nested_shadow() {
+    let edges = relations(&[(
+        "Shadow.java",
+        r#"class Shadow {
+    int value;
+    static class Pair { Shadow child; }
+    void update(Shadow obj) {
+        obj.value = 8;
+        Runnable r = new Runnable() {
+            public void run() { Pair obj = new Pair(); obj.child = new Shadow(); }
+        };
+    }
+}"#,
+    )]);
+    let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
+    assert!(has("WRITES_FIELD", 4, 2));
+    assert!(!has("WRITES_FIELD", 4, 3));
+    assert!(has("WRITES_FIELD", 7, 3));
+}
+
+#[test]
+fn phase1_jvm_inherited_object_method() {
+    let edges = relations(&[(
+        "Empty.java",
+        r#"interface Tag {
+    default Tag singleton() { return new Tag() {
+        public String toString() { return "singleton"; }
+    }; }
+}
+class Label implements Tag {
+    public String toString() {return "";}
+}
+class Use {
+    Tag t;
+    public String toString() { return t.toString(); }
+}"#,
+    )]);
+    let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
+    assert!(!has("CALLS", 11, 3));
+    assert!(!has("CALLS", 11, 7));
+}
+
+#[test]
+fn phase1_jvm_anonymous_field_receiver() {
+    let edges = relations(&[(
+        "Algo.java",
+        r#"abstract class Op { abstract int apply(); }
+class Algo extends Op {
+    static final Algo target = new Algo();
+    static final Op wrapper = new Op() {
+        int apply() { return target.apply(); }
+    };
+    final int apply() { return 7; }
+}
+class Client {
+    static final Op second = new Op() {
+        int apply() { return Algo.target.apply(); }
+    };
+}"#,
+    )]);
+    let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
+    assert!(has("CALLS", 4, 7));
+    assert!(has("CALLS", 5, 7));
+    assert!(has("CALLS", 10, 7));
+    assert!(has("CALLS", 11, 7));
+    assert!(!has("CALLS", 11, 5));
+    assert!(has("OVERRIDES", 7, 1));
+    assert!(!has("OVERRIDES", 5, 1));
+}
+
+#[test]
+fn phase1_jvm_dollar_call() {
+    let edges = relations(&[(
+        "Service.java",
+        r#"class $Service {
+    static void $run() {}
+    void work() {}
+}
+class Service {
+    void use($Service $s) {
+        $Service.$run();
+        $s.work();
+    }
+}"#,
+    )]);
+    let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
+    assert!(has("CALLS", 6, 2));
+    assert!(has("CALLS", 6, 3));
+}
+
+#[test]
+fn phase1_jvm_nested_interface() {
+    let edges = relations(&[(
+        "Sequence.java",
+        r#"interface Reader { void invoke(); }
+class Sequence {
+    Reader result() { return null; }
+    void call(Sequence seq) { seq.result().invoke(); }
+    void again(Sequence seq) {
+        Runnable nested = new Runnable() {
+            public void run() { Reader r = seq.result(); r.invoke(); }
+        };
+    }
+}
+class Leaf implements Reader {
+    public void invoke() {}
+}"#,
+    )]);
+    let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
+    assert!(has("CALLS", 4, 1));
+    assert!(has("CALLS", 7, 1));
+    assert!(has("CALLS", 7, 12));
+    assert!(!has("CALLS", 5, 12));
+    assert!(!has("CALLS", 5, 1));
+    assert!(!has("CALLS", 5, 3));
+}
+
+#[test]
+fn phase1_jvm_direct_receiver() {
+    let edges = with_confidence(&[(
+        "Outer.java",
+        r#"class Outer {
+    void call() {}
+    void site() {
+        Runnable r = new Runnable() {
+            public void run() { call(); }
+        };
+        Outer obj = new Outer();
+        obj.call();
+    }
+}"#,
+    )]);
+    assert!(edges.contains(&(("CALLS".into(), 3, 2), 0.85)), "{edges:?}");
+    assert!(edges.contains(&(("CALLS".into(), 5, 2), 0.92)), "{edges:?}");
+}
+
+#[test]
+fn phase1_jvm_result_evidence() {
+    let edges = with_confidence(&[(
+        "Pipeline.java",
+        r#"class Reader {
+    void consume() {}
+}
+class Pipeline {
+    static boolean flag() { return true; }
+    static String text() { return ""; }
+    static Reader choose(boolean flag) { return null; }
+    static String choose(String value) { return ""; }
+    static void send(String value, boolean ok) {}
+    static void send(int number, boolean ok) {}
+    void invoke() {
+        Pipeline.choose(Pipeline.flag()).consume();
+        Pipeline.send("hello", Pipeline.flag());
+    }
+}"#,
+    )]);
+    assert!(
+        edges.contains(&(("CALLS".into(), 11, 7), 0.78)),
+        "{edges:?}"
+    );
+    assert!(
+        edges.contains(&(("CALLS".into(), 11, 2), 0.78)),
+        "{edges:?}"
+    );
+    assert!(
+        edges.contains(&(("CALLS".into(), 11, 9), 0.78)),
+        "{edges:?}"
+    );
 }

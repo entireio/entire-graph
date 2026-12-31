@@ -110,6 +110,20 @@ impl<'p, 'a> Pass<'p, 'a> {
         Some((member, res))
     }
 
+    // The previous graph charged bare default constants from the enclosing
+    // class to the annotation. Keep that owner for this unresolved case.
+    // Qualified enum constants still belong to their element declaration.
+    pub(super) fn java_constant_owner(&self, from: &'a Symbol, name: &str) -> &'a Symbol {
+        if from.kind == "method" {
+            if let Some(&owner) = self.by_id.get(from.container_id.as_str()) {
+                if owner.kind == "annotation" && self.enclosing_constant(owner, name).is_some() {
+                    return owner;
+                }
+            }
+        }
+        from
+    }
+
     pub(super) fn java_bare_constant(
         &mut self,
         from: &'a Symbol,
