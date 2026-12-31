@@ -765,7 +765,9 @@ A method, property or nested class is not a field, nor is a name bound to one
 the class body, or an attribute given to another object. The signature is the
 name followed by the annotation, if there is one. When a base class in the
 same file already declares the name, `self.x = ...` in a subclass is a write
-of the base's field; a class body or an annotation declares it again.
+of the base's field; a class body or an annotation declares it again. A
+private name (`self.__key`) always belongs to the class whose code it is in, so
+a base and a subclass each have their own.
 
 In the full profile, a function or method that reads a field has a
 `READS_FIELD` edge to it, and one that assigns, augments (`+=`) or deletes it
@@ -784,13 +786,25 @@ read the field, as in the other languages. The receiver can be:
 
 Fields of base classes are found in Python's method resolution order. A
 receiver that could have two classes, is given a value of unknown type or has
-no known class gives no edge. These are not followed: elements of a list or
+no known class gives no edge. A class-level value whose class is a descriptor
+(it defines `__get__`, or an unannotated one `__set_name__` or `bind`) is not
+followed through an instance: `book.author` links to the field, while
+`book.author.name` says nothing about the class `author` was built from. The
+same holds for the value of an enum member, for an attribute that the same
+function assigns on another object, and for a type parameter (`def f[T](x:
+T)`). These are not followed either: elements of a list or
 other container, results of functions without a return annotation, constructor
 keywords (`Account(balance=1)`), `getattr` and `setattr`, and code at module
 level outside a function. When a base class in another file already has the
 name, as a field or a property, the attribute that `self.x = ...` declares in
 the subclass keeps its own symbol, while accesses lead to the base's field,
 or nowhere for a property.
+
+`query` does not rank Python fields. It finds and orders the code around them
+as it would without them, so that one-line attributes do not take the place of
+the functions that use them. `def`, `neighbors` and `impact` answer for a field
+by name, and `diff` and `commit` list it: a changed value in a class body is a
+change of the field, not of the class.
 
 `neighbors` follows calls by default. Pass `--relation
 READS_FIELD,WRITES_FIELD` to list the code that reads or changes a field.

@@ -270,6 +270,13 @@ a directory, gives an error (exit 1). A valid directory with no matching
 result or definition gives the usual miss (exit 2). Use `--in .` for the
 whole repository. Absolute paths and paths that escape the root are invalid.
 
+A name that belongs to one Python function, method or class and also to Python
+fields selects that definition in `def`, `neighbors` and `impact`. The answer
+names the fields, in JSON as `other_fields` (at most five) and
+`other_fields_total`. Use `--kind field`, `--file` or a qualified name such as
+`Option.flag_value` to select a field. In other languages such a name stays
+ambiguous.
+
 `neighbors` and `impact` accept `--symbol` more than once. Each name is
 answered as its own lookup, in order: JSON as one object per line, text under
 a `== name ==` header. `--max-context-bytes` is shared evenly, and the exit
