@@ -844,7 +844,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		response.Readers = &readers
 	}
 	response.CoChanges = impactSectionOf(cochangeEntries, limit)
-	response.Siblings = impactSectionOf(siblings, limit)
+	response.Siblings = impactSectionOrdered(siblings, limit, true)
 	// What imports the focus, such as the files that import the package a
 	// manifest's dependency record declares. Absent when nothing does.
 	if len(importEntries) > 0 {
@@ -912,6 +912,14 @@ func formatImpactEntryLocation(entry impactEntry) string {
 // records the pre-cap totals and direction breakdowns, and applies the
 // per-section entry cap.
 func impactSectionOf(entries []impactEntry, limit int) impactSection {
+	return impactSectionOrdered(entries, limit, false)
+}
+
+// impactSectionOrdered is impactSectionOf, which with fieldsLast puts Python
+// fields behind the entries that rank with them. The siblings ask for that:
+// the cap would spend its slots on the attributes at the top of a class and
+// leave its methods out.
+func impactSectionOrdered(entries []impactEntry, limit int, fieldsLast bool) impactSection {
 	sort.Slice(entries, func(left, right int) bool {
 		// Documented mentions sort behind every resolved entry, ahead of every other
 		// key: the per-section cap must spend its slots on entries that can break.
@@ -932,12 +940,12 @@ func impactSectionOf(entries []impactEntry, limit int) impactSection {
 		if leftRank, rightRank := evidenceOrder(entries[left].EvidenceState), evidenceOrder(entries[right].EvidenceState); leftRank != rightRank {
 			return leftRank < rightRank
 		}
-		// Among the members of a Python class the methods come first: the cap
-		// would spend its slots on the attributes at the top of the class.
-		leftField := pythonField(entries[left].Endpoint.Kind, entries[left].Endpoint.Language)
-		rightField := pythonField(entries[right].Endpoint.Kind, entries[right].Endpoint.Language)
-		if leftField != rightField {
-			return rightField
+		if fieldsLast {
+			leftField := pythonField(entries[left].Endpoint.Kind, entries[left].Endpoint.Language)
+			rightField := pythonField(entries[right].Endpoint.Kind, entries[right].Endpoint.Language)
+			if leftField != rightField {
+				return rightField
+			}
 		}
 		if entries[left].Endpoint.FilePath != entries[right].Endpoint.FilePath {
 			return entries[left].Endpoint.FilePath < entries[right].Endpoint.FilePath
