@@ -290,3 +290,46 @@ fn component_id_signal_calls_require_an_unshadowed_receiver() {
     assert_eq!(p.component_calls.len(), 1, "{:?}", p.component_calls);
     assert_eq!(p.component_calls[0].2, 4);
 }
+
+#[test]
+fn qt6_sibling_calls_bind_in_source_order_across_forward_and_cyclic_methods() {
+    // probe/qml/triangle and probe/qml/cycle. Qt 6 resolves each bare
+    // method to the owning Item, including calls to later declarations.
+    for (src, expected) in [
+        (
+            "function run() { step(); leaf(); }\nfunction step() { leaf(); }\nfunction leaf() {}",
+            [
+                ("Probe.run", "Probe.step", 3),
+                ("Probe.run", "Probe.leaf", 3),
+                ("Probe.step", "Probe.leaf", 4),
+            ],
+        ),
+        (
+            "function run() { step(); }\nfunction leaf() { run(); }\nfunction step() { leaf(); }",
+            [
+                ("Probe.run", "Probe.step", 3),
+                ("Probe.leaf", "Probe.run", 4),
+                ("Probe.step", "Probe.leaf", 5),
+            ],
+        ),
+    ] {
+        let src = format!("import QtQuick\nItem {{\n{src}\n}}");
+        let parsed = parse_view("Probe.qml", src.as_bytes(), true);
+        assert!(parsed.failures.is_empty());
+        let name = |at| {
+            parsed
+                .entities
+                .iter()
+                .find(|s| s.source_start_byte == at)
+                .unwrap()
+                .name
+                .as_str()
+        };
+        let actual = parsed
+            .component_calls
+            .iter()
+            .map(|&(from, to, line)| (name(from), name(to), line))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    }
+}
