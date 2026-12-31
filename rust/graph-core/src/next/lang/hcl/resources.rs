@@ -554,3 +554,65 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
         });
     }
 }
+
+#[test]
+fn hcl_phase1_condition_operand_is_read_by_each_enclosing_block() {
+    // HashiCorp hclsyntax.Expr.Variables includes the right side of each
+    // comparison, even where the first operand already has a traversal.
+    let src = br#"variable "input" {}
+variable "minimum" {}
+resource "test_resource" "example" {
+  lifecycle {
+    postcondition {
+      condition = length(self.id) >= var.minimum
+      error_message = "short"
+    }
+  }
+}
+check "example" {
+  assert {
+    condition = test_resource.example.value != var.input
+    error_message = "different"
+  }
+}
+"#;
+    let mut inv = Inventory {
+        full: true,
+        key: "repo".into(),
+        files: vec![File {
+            path: "main.tf".into(),
+            id: "repo:file:main.tf".into(),
+            language: "HCL".into(),
+            content: src.to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut reads = Vec::new();
+    resolve(&inv, &mut |r| {
+        if r.kind == "RESOURCE_DEPENDS_ON" && r.to_id.contains(":variable.") {
+            assert_eq!(r.confidence, 0.85);
+            assert_eq!(r.resolution, "exact");
+            let from = inv.files[0]
+                .symbols
+                .iter()
+                .find(|s| s.id == r.from_id)
+                .unwrap();
+            reads.push((from.qualified_name.clone(), r.evidence[0].detail.clone()));
+        }
+    });
+    reads.sort_unstable();
+    assert_eq!(
+        reads,
+        [
+            ("assert", "var.input"),
+            ("check.example", "var.input"),
+            ("lifecycle", "var.minimum"),
+            ("postcondition", "var.minimum"),
+            ("resource.test_resource.example", "var.minimum"),
+        ]
+        .map(|(from, detail)| (from.into(), detail.into()))
+    );
+}
