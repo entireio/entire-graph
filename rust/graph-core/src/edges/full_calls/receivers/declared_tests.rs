@@ -4828,3 +4828,168 @@ pub fn external() { { fn foreign() {} } foreign(); }
         "{calls:?}"
     );
 }
+
+/// The lines of `src/lib.rs` whose methods `from` calls.
+fn rust_lines(lib: &str, from: &str) -> Vec<usize> {
+    let mut found: Vec<usize> = rust_calls(&[("src/lib.rs", lib.as_bytes())])
+        .into_iter()
+        .filter(|(f, _)| f == from)
+        .filter_map(|(_, to)| to.rsplit_once(':')?.1.parse().ok())
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn rust_impl_follows_a_module_imported_under_another_name() {
+    let real = "pub struct Store;\nimpl Store { pub fn own(&self) {} }";
+    let user = "use crate::exports::api::Store;\npub fn run(x: &Store) { x.own(); }";
+    let sources: &[(&str, &[u8])] = &[
+        (
+            "src/lib.rs",
+            b"pub mod exports; pub mod other; pub mod real; pub mod user;",
+        ),
+        ("src/exports.rs", b"pub use crate::real as api;"),
+        (
+            "src/other.rs",
+            b"pub struct Store;\nimpl Store { pub fn own(&self) {} }",
+        ),
+        ("src/real.rs", real.as_bytes()),
+        ("src/user.rs", user.as_bytes()),
+    ];
+    let calls = rust_calls(sources);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|c| c.0 == "run")
+        .map(|c| &c.1)
+        .collect();
+    assert_eq!(found, ["Store.own@src/real.rs:2"]);
+}
+
+#[test]
+fn rust_impl_through_a_module_reexport_belongs_to_the_file_it_is_in() {
+    let lib = b"pub mod exports;
+pub mod other;
+impl crate::exports::api::Store { pub fn load(&self) { self.next(); } pub fn next(&self) {} }
+pub mod real { pub struct Store; }
+pub fn run(x: &real::Store) { x.load(); }
+";
+    let sources: &[(&str, &[u8])] = &[
+        ("src/lib.rs", lib),
+        ("src/exports.rs", b"pub use crate::real as api;"),
+        (
+            "src/other.rs",
+            b"pub struct Store;\npub fn wrong(x: &Store) { x.load(); }",
+        ),
+    ];
+    assert_eq!(rust_targets(sources, "Store.load", "next"), ["Store.next"]);
+    assert_eq!(rust_targets(sources, "run", "load"), ["Store.load"]);
+    assert!(rust_targets(sources, "wrong", "load").is_empty());
+}
+
+#[test]
+fn rust_argument_of_a_trait_function_without_self_is_no_receiver() {
+    let lib = "struct Seed;
+struct Product;
+trait Build { fn build(seed: &Seed) -> Self; fn used(&self); }
+impl Build for Seed { fn build(_: &Seed) -> Self { Seed }
+fn used(&self) {} }
+impl Build for Product { fn build(_: &Seed) -> Self { Product }
+fn used(&self) {} }
+fn run(seed: &Seed) -> Product { Build::build(seed) }
+fn receiver(seed: &Seed) { Build::used(seed) }
+";
+    assert_eq!(rust_lines(lib, "run"), [3, 4, 6]);
+    assert_eq!(rust_lines(lib, "receiver"), [3, 5]);
+    // `Self` under another name than `self`.
+    let lib = lib.replace("&self", "this: *const Self");
+    assert_eq!(rust_lines(&lib, "receiver"), [3, 5]);
+}
+
+#[test]
+fn rust_own_methods_of_two_instantiations_are_told_apart() {
+    let lib = "struct A;
+struct Store<T>(T);
+struct Holder<T> { item: T }
+impl Store<u8> { fn load(&self) {} }
+impl Store<u16> { fn load(&self) {} }
+impl Store<A> { fn load(&self) {} }
+impl<T> Store<Vec<T>> { fn load(&self) {} }
+fn first(h: Holder<Store<u8>>) { h.item.load(); }
+fn second(h: Holder<Store<u16>>) { h.item.load(); }
+fn named(h: Holder<Store<A>>) { h.item.load(); }
+fn unknown<T>(h: Holder<Store<T>>) { h.item.load(); }
+struct Plain;
+#[cfg(unix)]
+impl Plain { fn go(&self) {} }
+#[cfg(windows)]
+impl Plain { fn go(&self) {} }
+fn variants(h: Holder<Plain>) { h.item.go(); }
+";
+    // The one for `Vec<T>` may apply too, as its argument is not told.
+    assert!(rust_lines(lib, "first").is_empty());
+    let lib = lib.replace("impl<T> Store<Vec<T>> { fn load(&self) {} }", "");
+    assert_eq!(rust_lines(&lib, "first"), [4]);
+    assert_eq!(rust_lines(&lib, "second"), [5]);
+    assert_eq!(rust_lines(&lib, "named"), [6]);
+    assert!(rust_lines(&lib, "unknown").is_empty());
+    assert_eq!(rust_lines(&lib, "variants"), [14]);
+}
+
+#[test]
+fn rust_implementations_meet_the_arguments_of_every_bound() {
+    let lib = "trait Load { fn load(&self); }
+trait Mode<T> {}
+struct A;
+struct B;
+impl Load for A { fn load(&self) {} }
+impl Load for B { fn load(&self) {} }
+impl Mode<A> for A {}
+impl Mode<B> for B {}
+fn run<T: Load + Mode<A>>(x: T) { x.load(); }
+fn open<T: Load + Mode<U>, U>(x: T) { x.load(); }
+";
+    assert_eq!(rust_lines(lib, "run"), [1, 5]);
+    assert_eq!(rust_lines(lib, "open"), [1, 5, 6]);
+    let lib = lib
+        .replace("Mode<A>", "Mode<u8>")
+        .replace("Mode<B>", "Mode<u16>");
+    assert_eq!(rust_lines(&lib, "run"), [1, 5]);
+}
+
+#[test]
+fn rust_pointer_answers_only_its_own_methods() {
+    let lib = "use std::{pin::Pin, sync::Arc};
+trait Store { fn get_mut(&mut self); fn clone(&self); }
+struct Mem;
+impl Store for Mem { fn get_mut(&mut self) {}
+fn clone(&self) {} }
+fn boxed(mut x: Box<dyn Store>) { x.get_mut(); }
+fn shared(x: Arc<Mem>) { x.get_mut(); }
+fn pinned(x: Pin<&mut dyn Store>) { x.get_mut(); }
+fn cloned(x: Arc<dyn Store>) { x.clone(); }
+";
+    assert_eq!(rust_lines(lib, "boxed"), [2, 4]);
+    assert_eq!(rust_lines(lib, "shared"), [4]);
+    assert!(rust_lines(lib, "pinned").is_empty());
+    assert!(rust_lines(lib, "cloned").is_empty());
+}
+
+#[test]
+fn rust_nested_function_is_passed_on_only_as_an_argument() {
+    for (body, expected) in [
+        ("let _pair = (helper, 0);", 0),
+        ("let _pair = (0, helper);", 0),
+        ("let _all = [first, helper, first];", 0),
+        ("return (helper, 0);", 0),
+        ("match x { _ => (helper, 0) };", 0),
+        ("apply((helper, 0));", 0),
+        ("apply(helper, 0);", 1),
+        ("apply::<u8>(0, helper);", 1),
+        ("x.map((0, 1), helper);", 1),
+        ("(helper(), 0);", 1),
+    ] {
+        let lib = format!("fn run(x: X) {{\nfn helper() {{}}\n{body}\n}}\n");
+        assert_eq!(rust_lines(&lib, "run").len(), expected, "{body}");
+    }
+}

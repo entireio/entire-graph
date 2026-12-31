@@ -4,6 +4,34 @@ use super::*;
 use crate::edges::rust_world::{At, Call, Resolver, Through};
 use crate::syntax::rust_receivers::places::{Bare, Site};
 
+/// Whether a `(` after `before` opens the arguments of a call.
+fn argument_list(before: &str) -> bool {
+    let before = before.trim_end();
+    if before.ends_with("=>") || before.ends_with("->") {
+        return false;
+    }
+    let start = before
+        .rfind(|c: char| !c.is_alphanumeric() && c != '_')
+        .map_or(0, |i| i + 1);
+    match before.get(start..) {
+        Some("") | None => before.ends_with(['>', ')', ']', '!', '?']),
+        Some(word) => !matches!(
+            word,
+            "as" | "break"
+                | "else"
+                | "if"
+                | "in"
+                | "let"
+                | "match"
+                | "mut"
+                | "ref"
+                | "return"
+                | "while"
+                | "yield"
+        ),
+    }
+}
+
 impl<'a> Calls<'a> {
     pub(super) fn with_rust_world<R>(&self, read: impl FnOnce(&Resolver<'_>) -> R) -> R {
         read(&Resolver {
@@ -240,11 +268,26 @@ impl<'a> Calls<'a> {
         // The one function of a name outside every function of this file.
         let mut outside: HashMap<&str, Option<&Symbol>> = HashMap::new();
         let mut imported: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        // The brackets around the text read so far: whether each is the
+        // argument list of a call, not a tuple, an array or a block.
+        let mut around: Vec<bool> = Vec::new();
+        let mut read = 0;
         for word in re!(r"\b[A-Za-z_]\w*").find_iter(&masked) {
             if !named.contains(word.as_str()) {
                 continue;
             }
             let at = word.start();
+            for (i, c) in masked[read..at].bytes().enumerate() {
+                match c {
+                    b'(' => around.push(argument_list(&masked[..read + i])),
+                    b'[' | b'{' => around.push(false),
+                    b')' | b']' | b'}' => {
+                        around.pop();
+                    }
+                    _ => {}
+                }
+            }
+            read = at;
             let before = masked[..at].trim_end();
             let after = masked[word.end()..].trim_start();
             // `apply(name, x)` hands it on, to be called there.
@@ -252,7 +295,9 @@ impl<'a> Calls<'a> {
                 || after
                     .strip_prefix("::")
                     .is_some_and(|rest| rest.trim_start().starts_with('<'))
-                || before.ends_with(['(', ',']) && after.starts_with([',', ')']);
+                || around.last() == Some(&true)
+                    && before.ends_with(['(', ','])
+                    && after.starts_with([',', ')']);
             let last = inner.partition_point(|s| s.source_start_byte <= offset + at);
             if !used
                 || before.ends_with(['.', ':'])

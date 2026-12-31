@@ -73,6 +73,8 @@ pub(crate) enum Ty {
     Held(Holder, Option<(usize, Vec<String>)>, Box<Ty>),
     /// `Self`: the type at this index.
     Same(usize),
+    /// `u8`, `str` and the like, read as type arguments only.
+    Primitive(String),
     Unknown,
 }
 
@@ -181,6 +183,9 @@ pub(crate) struct Trait {
     pub end: usize,
     pub supers: Vec<Name>,
     pub methods: Vec<Member>,
+    /// Those whose first argument, though no `self`, is the implementing
+    /// type or a pointer to it: `fn set(this: *const Self)`.
+    pub given_self: HashSet<String>,
 }
 
 #[derive(Debug)]
@@ -387,6 +392,7 @@ impl Places {
                     end: n.end(),
                     supers,
                     methods: members(n, src),
+                    given_self: given_self(n, src),
                 });
             }
             b"struct_item" | b"union_item" => {
@@ -958,7 +964,10 @@ impl Places {
                             b"lifetime" | b"type_binding" | b"line_comment" | b"block_comment"
                         )
                     })
-                    .map(|a| self.read(a, src, cx, depth + 1))
+                    .map(|a| match a.ty() {
+                        b"primitive_type" => text(a, src).map_or(Ty::Unknown, Ty::Primitive),
+                        _ => self.read(a, src, cx, depth + 1),
+                    })
                     .collect();
                 self.named(path, arguments, cx)
             }
@@ -985,7 +994,7 @@ impl Places {
                         *ty = Ty::Unknown;
                     }
                 }
-                Ty::Same(_) | Ty::Unknown => {}
+                Ty::Same(_) | Ty::Primitive(_) | Ty::Unknown => {}
             }
         }
         self.types.iter_mut().for_each(|t| resolve(t, scopes));
@@ -1104,6 +1113,30 @@ fn members(n: Node, src: &[u8]) -> Vec<Member> {
             });
             Some((raw_text(c.field(b"name")?, src)?, c.end(), takes(first)))
         })
+        .collect()
+}
+
+// The functions of a trait that take `Self` first under another name than
+// `self`.
+fn given_self(n: Node, src: &[u8]) -> HashSet<String> {
+    const AROUND: &[&str] = &["Arc", "Box", "Pin", "Rc", "const", "dyn", "mut"];
+    let body = n.field(b"body").map(Node::children).unwrap_or_default();
+    body.into_iter()
+        .filter(|c| matches!(c.ty(), b"function_item" | b"function_signature_item"))
+        .filter(|c| {
+            let first = c
+                .field(b"parameters")
+                .and_then(|p| p.children().into_iter().find(|p| p.ty() == b"parameter"));
+            let Some(ty) = first.and_then(|p| p.field(b"type")) else {
+                return false;
+            };
+            let words = ty
+                .text_str(src)
+                .split(|c: char| !c.is_alphanumeric() && c != '_');
+            let mut words = words.filter(|w| !w.is_empty() && !AROUND.contains(w));
+            words.next() == Some("Self") && words.next().is_none()
+        })
+        .filter_map(|c| raw_text(c.field(b"name")?, src))
         .collect()
 }
 

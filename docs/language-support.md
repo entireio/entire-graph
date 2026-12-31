@@ -879,7 +879,9 @@ Tr`, or have a type parameter bounded by `T: Tr` or in a `where` clause. It
 can be a parameter, `self` inside the trait, a `let` with a written type, a
 field, an element of a `Vec` or slice, an unwrapped `Option`, or the result of
 a call whose return type is written. `T::make()` and `Tr::load(x)` link the
-same way, the latter only to the implementation of `x` when its type is known.
+same way. The latter links only to the implementation of `x` when its type is
+known and the function takes `Self` first, and only to those for `A` when written
+`Tr::<A>::load(x)`.
 `Tr::load` and `Type::load` name their target, so that relation is `exact` or
 `import_resolved` and a test that makes the call gets a `TESTS` relation.
 The trait's method keeps the confidence of the receiver (0.77 to 0.9); each
@@ -893,7 +895,10 @@ of the trait it implements, else the trait's default method, marked
 implemented for several arguments, give the type a method of that name, the
 call is resolved as before. So is one where Rust tries the trait's method
 first, such as its `&self` before the type's own `&mut self`. An associated
-function without `self` is no method and does not hide the trait's.
+function without `self` is no method and does not hide the trait's. When a
+type declares one method for several type arguments, as in `impl Store<u8>` and
+`impl Store<u16>`, the arguments of the value pick it, and a value whose
+arguments are not told gives no edge.
 
 With several bounds, exactly one trait of the repository among them and their
 supertraits must declare the method, and only types that implement every bound
@@ -915,8 +920,8 @@ from what they refer to, so with such an `impl` an explicit dereference,
 `(*x).go()`, gives no edge.
 
 An `impl` belongs to the type its path names, through `use`, glob imports and
-re-exports, so a type of the same name elsewhere neither takes its methods nor
-hides its calls on `self`. A glob import does not follow another module's
+re-exports of types and modules, so a type of the same name elsewhere neither
+takes its methods nor hides its calls on `self`. A glob import does not follow another module's
 private `use`.
 
 A function links to each function declared in its body that it calls or passes

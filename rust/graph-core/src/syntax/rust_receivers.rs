@@ -256,6 +256,8 @@ pub(crate) struct Facts {
 pub(crate) struct Imports {
     pub names: HashMap<String, TypeRef>,
     pub globs: Vec<(Root, Vec<String>)>,
+    /// The modules it imports, by the name it gives them.
+    pub modules: HashMap<String, (Root, Vec<String>)>,
     /// The names and the positions of `globs` a `pub use` re-exports.
     pub exported: HashSet<String>,
     pub exported_globs: HashSet<usize>,
@@ -648,8 +650,26 @@ impl Scopes<'_> {
     fn imports(&self, m: usize) -> Imports {
         let scope = &self.scopes[m];
         let mut out = Imports::default();
+        // The path of a module outside the file, or in it when that is known.
+        let place = |found: Found| match found {
+            Found::Outside(root, path) => Some((root, path)),
+            Found::Module(inner) if inner != m => {
+                let mut path = self.module.clone()?;
+                path.extend(self.path(inner));
+                Some((Root::Own, path))
+            }
+            _ => None,
+        };
         for (name, path) in &scope.uses {
             if !crate::unicode::capitalised(name) {
+                self.steps.set(0);
+                let found = path.as_ref().map(|p| self.resolve(m, p, 0, false));
+                if let Some(module) = found.and_then(place) {
+                    out.modules.insert(name.clone(), module);
+                    if scope.exported.contains(name) {
+                        out.exported.insert(name.clone());
+                    }
+                }
                 continue;
             }
             if let Some(ty) = path.as_ref().and_then(|p| self.type_at(m, p)) {
@@ -662,17 +682,7 @@ impl Scopes<'_> {
         for (i, glob) in scope.globs.iter().enumerate() {
             self.steps.set(0);
             let before = out.globs.len();
-            match self.resolve(m, glob, 0, false) {
-                Found::Outside(root, path) => out.globs.push((root, path)),
-                Found::Module(inner) if inner != m => {
-                    if let Some(file) = &self.module {
-                        let mut path = file.clone();
-                        path.extend(self.path(inner));
-                        out.globs.push((Root::Own, path));
-                    }
-                }
-                _ => {}
-            }
+            out.globs.extend(place(self.resolve(m, glob, 0, false)));
             if scope.exported_globs.contains(&i) {
                 out.exported_globs.extend(before..out.globs.len());
             }
