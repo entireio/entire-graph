@@ -994,7 +994,8 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                     .filter(|(_, end)| **end <= range.end)
                     .map(|(&start, &end)| start - range.start..end - range.start)
                     .collect()
-            } else if rules.java_receivers && from.kind == "method" {
+            } else if rules.java_receivers && matches!(from.kind.as_str(), "method" | "annotation")
+            {
                 java_methods::nested(from, &f.symbols[index + 1..], &range)
             } else if static_block || task {
                 f.symbols

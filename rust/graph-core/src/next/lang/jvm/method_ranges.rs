@@ -62,3 +62,7 @@ fn java_anonymous_implementation_keeps_its_own_calls() {
     pairs.sort_unstable();
     assert_eq!(pairs, [(5, 4), (8, 3), (11, 2)]);
 }
+
+#[cfg(test)]
+#[path = "phase1.rs"]
+mod phase1;

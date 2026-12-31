@@ -345,6 +345,39 @@ impl<'a> Resolver<'_, 'a> {
     }
 
     pub(super) fn select(&self, call: &Call, candidates: &Candidates<'a>) -> Option<Selection<'a>> {
+        let selected = self.select_with_results(call, candidates, true);
+        if selected.is_some() || candidates.methods.len() < 2 {
+            return selected;
+        }
+        // Phase 1 preserves two unresolved overload cases. Retry with the
+        // previous opaque argument only when the qualified result prevented
+        // selection. A successful typed choice always takes precedence.
+        let retry = match call.arguments.as_ref() {
+            [Argument::QualifiedResult(_), _, ..] => {
+                let first = candidates.methods[0];
+                let head = self.method(first)?.types.first()?;
+                candidates.methods.iter().any(|m| {
+                    m.container_id != first.container_id
+                        && self
+                            .method(m)
+                            .is_some_and(|d| !d.spread && d.types.first() == Some(head))
+                })
+            }
+            [Argument::Unknown, _, .., Argument::QualifiedResult(_)] => candidates
+                .methods
+                .iter()
+                .all(|m| self.method(m).is_some_and(|d| d.spread)),
+            _ => false,
+        };
+        retry.then(|| self.select_with_results(call, candidates, false))?
+    }
+
+    fn select_with_results(
+        &self,
+        call: &Call,
+        candidates: &Candidates<'a>,
+        use_results: bool,
+    ) -> Option<Selection<'a>> {
         let count = call.arguments.len();
         let mut choices = Vec::new();
         for &method in &candidates.methods {
@@ -368,7 +401,10 @@ impl<'a> Resolver<'_, 'a> {
         let types: Vec<_> = call
             .arguments
             .iter()
-            .map(|a| self.argument_type(a))
+            .map(|a| match a {
+                Argument::QualifiedResult(_) if !use_results => None,
+                _ => self.argument_type(a),
+            })
             .collect();
         let used_factory = call.arguments.iter().zip(&types).any(|(arg, ty)| {
             matches!(arg, Argument::Factory(..) | Argument::QualifiedResult(_)) && ty.is_some()
