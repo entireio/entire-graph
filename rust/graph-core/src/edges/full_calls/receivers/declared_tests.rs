@@ -4369,6 +4369,40 @@ pub fn namesake<T: Shape + outside::Clone>(x: T) { x.len(); }
 }
 
 #[test]
+fn rust_range_takes_a_slice_and_not_an_element() {
+    let lib = b"
+pub trait Tr { fn len(&self) -> usize; }
+pub struct Own;
+impl Own { pub fn get(&self, r: std::ops::Range<usize>) -> Box<dyn Tr> { todo!() } }
+pub fn one(v: Vec<Box<dyn Tr>>) { v.get(0).unwrap().len(); }
+pub fn slice(v: Vec<Box<dyn Tr>>) { v.get(1..).unwrap().len(); }
+pub fn whole(v: &Vec<Box<dyn Tr>>) { v.get(..).unwrap().len(); }
+pub fn wrapped(v: Vec<Box<dyn Tr>>) { v.get_mut((0..2)).unwrap().len(); }
+pub fn index(v: Vec<Box<dyn Tr>>) { v[(0..2)].len(); }
+pub fn element(v: Vec<Box<dyn Tr>>) { v.get(1..).unwrap()[0].len(); }
+pub fn first(v: Vec<Box<dyn Tr>>) { v.get(1..).unwrap().first().unwrap().len(); }
+pub fn bound(v: Vec<Box<dyn Tr>>) { if let Some(s) = v.get(..2) { s.len(); } }
+pub fn round(v: Vec<Box<dyn Tr>>) { for x in v.get(..2).unwrap() { x.len(); } }
+pub fn own(o: Own) { o.get(0..2).len(); }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for (from, expected) in [
+        ("one", &["Tr.len"][..]),
+        ("slice", &[]),
+        ("whole", &[]),
+        ("wrapped", &[]),
+        ("index", &[]),
+        ("element", &["Tr.len"]),
+        ("first", &["Tr.len"]),
+        ("bound", &[]),
+        ("round", &["Tr.len"]),
+        ("own", &["Tr.len"]),
+    ] {
+        assert_eq!(rust_targets(sources, from, "len"), expected, "{from}");
+    }
+}
+
+#[test]
 fn rust_macro_tokens_that_bind_the_name_hide_the_outer_value() {
     for (tokens, expected) in [
         ("x.load()", 1),

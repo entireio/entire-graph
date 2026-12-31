@@ -880,8 +880,8 @@ can be a parameter, `self` inside the trait, a `let` with a written type, a
 field, an element of a `Vec` or slice, an unwrapped `Option`, or the result of
 a call whose return type is written. `T::make()` and `Tr::load(x)` link the
 same way. The latter links only to the implementation of `x` when its type is
-known and the function takes `Self` first, and only to those for `A` when written
-`Tr::<A>::load(x)`.
+known and the function takes `Self` first. Written `Tr::<A>::load(x)`, it links
+only to those for `A`.
 `Tr::load` and `Type::load` name their target, so that relation is `exact` or
 `import_resolved` and a test that makes the call gets a `TESTS` relation.
 The trait's method keeps the confidence of the receiver (0.77 to 0.9); each
@@ -915,14 +915,14 @@ gives no edge.
 
 `Box`, `Rc`, `Arc` and `Pin` are read through to the type they hold, unless an
 `impl` for the pointer, such as `impl Tr for Arc<Foo>` or `impl<T: Tr> Tr for
-Arc<T>`, gives the method. Rust takes that one first. References are not kept apart
-from what they refer to, so with such an `impl` an explicit dereference,
-`(*x).go()`, gives no edge.
+Arc<T>`, gives the method. Rust takes that one first. References are not
+kept apart from what they refer to, so with such an `impl` an explicit
+dereference, `(*x).go()`, gives no edge.
 
 An `impl` belongs to the type its path names, through `use`, glob imports and
 re-exports of types and modules, so a type of the same name elsewhere neither
-takes its methods nor hides its calls on `self`. A glob import does not follow another module's
-private `use`.
+takes its methods nor hides its calls on `self`. A glob import does not follow
+another module's private `use`.
 
 A function links to each function declared in its body that it calls or passes
 on as an argument. Calls in the inner function belong to that one alone. A

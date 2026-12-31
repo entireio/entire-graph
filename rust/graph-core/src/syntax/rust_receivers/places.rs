@@ -78,6 +78,17 @@ pub(crate) enum Ty {
     Unknown,
 }
 
+/// Whether an index or an argument is written as a range.
+fn is_range(mut n: Node) -> bool {
+    while n.ty() == b"parenthesized_expression" {
+        let Some(inner) = n.children().into_iter().next() else {
+            return false;
+        };
+        n = inner;
+    }
+    n.ty() == b"range_expression"
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
     Field(String),
@@ -87,6 +98,8 @@ pub(crate) enum Step {
     Unwrap,
     /// The result of a method.
     Call(String),
+    /// The same, called with a range: of `get`, a slice and not an element.
+    Slice(String),
     /// The result of the function a path names in a type: `Type::name(..)`.
     Path(String),
     /// `*`. References are not kept in types, so it may be one of those
@@ -753,7 +766,7 @@ impl Places {
                         return None;
                     };
                     // A range takes a slice, not an element.
-                    if index.ty() != b"range_expression" {
+                    if !is_range(*index) {
                         steps.push(Step::Element);
                     }
                     *base
@@ -765,7 +778,12 @@ impl Places {
                     }
                     match callee.ty() {
                         b"field_expression" => {
-                            steps.push(Step::Call(raw_text(callee.field(b"field")?, src)?));
+                            let name = raw_text(callee.field(b"field")?, src)?;
+                            let arguments = n.field(b"arguments").map(|a| a.children());
+                            steps.push(match arguments.as_deref() {
+                                Some([index]) if is_range(*index) => Step::Slice(name),
+                                _ => Step::Call(name),
+                            });
                             callee.field(b"value")?
                         }
                         b"scoped_identifier" => {

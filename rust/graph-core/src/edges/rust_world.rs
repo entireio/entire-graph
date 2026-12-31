@@ -1502,6 +1502,17 @@ impl<'r> Resolver<'r> {
             let path = matches!(step, Step::Path(_));
             return Some((self.returned(ty, name, path)?, true));
         }
+        if let Step::Slice(name) = step {
+            // Of the methods of a sequence, these two take a range or an index.
+            let mut held = &ty;
+            while let Val::Held(Holder::Pointer(_), inner) = held {
+                held = inner;
+            }
+            if matches!(held, Val::Held(Holder::Many, _)) && matches!(&**name, "get" | "get_mut") {
+                return Some((Val::Held(Holder::Maybe, Box::new(held.clone())), true));
+            }
+            return Some((self.returned(ty, name, false)?, true));
+        }
         while let Val::Held(Holder::Pointer(_), held) = ty {
             ty = *held;
         }
