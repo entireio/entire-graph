@@ -105,3 +105,88 @@ fn cue_repeated_child_names_belong_to_their_declared_fields() {
         );
     }
 }
+
+#[test]
+fn phase1_data_cue_definition_and_conjunction_have_distinct_paths() {
+    if !crate::next::selected("CUE") {
+        return;
+    }
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            id: "file:ledger.cue".into(),
+            path: "ledger.cue".into(),
+            content: b"package fixtures\n#Ledger: {total: int, tags?: [...string]}\nledger: #Ledger & {total: 0}\nlimits: {max: 3}\n".to_vec(),
+            language: "CUE".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let fields = &inv.files[0].symbols;
+    for child in [
+        "#Ledger.total",
+        "#Ledger.tags?",
+        "ledger.total",
+        "limits.max",
+    ] {
+        let owner = child.split_once('.').unwrap().0;
+        let parent = fields.iter().find(|s| s.name == owner).unwrap();
+        let symbol = fields.iter().find(|s| s.qualified_name == child).unwrap();
+        assert_eq!(symbol.container_id, parent.id);
+        assert!(symbol.id.ends_with(child), "{}", symbol.id);
+    }
+}
+
+#[test]
+fn phase1_data_sql_trigger_body_and_next_statement() {
+    if !crate::next::selected("SQL") {
+        return;
+    }
+    let mut inv = crate::model::Inventory {
+        full: true,
+        files: vec![crate::model::File {
+            id: "file:s.sql".into(),
+            path: "s.sql".into(),
+            content: b"CREATE TABLE users (id INT);
+CREATE TABLE stats (cnt INT);
+CREATE TRIGGER trg_after AFTER INSERT ON users
+FOR EACH ROW
+BEGIN
+  UPDATE stats SET cnt = cnt + 1;
+END;
+CREATE TABLE after_t (id INT);
+"
+            .to_vec(),
+            language: "SQL".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = &inv.files[0].symbols;
+    let symbol = |name| symbols.iter().find(|s| s.name == name).unwrap();
+    let trigger = symbol("trg_after");
+    assert_eq!(trigger.kind, "trigger");
+    assert_eq!((trigger.start_line, trigger.end_line), (3, 7));
+    assert_eq!(symbol("after_t").start_line, 8);
+    let id = trigger.id.clone();
+    let mut expected = vec![symbol("users").id.clone(), symbol("stats").id.clone()];
+    let mut actual = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "USES_TYPE" && r.from_id == id {
+                assert_eq!(r.resolution, "name_only");
+                assert_eq!(r.confidence, 0.80);
+                actual.push(r.to_id.clone());
+            }
+        },
+        None,
+    );
+    expected.sort();
+    actual.sort();
+    assert_eq!(actual, expected);
+}

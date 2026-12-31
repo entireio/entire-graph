@@ -7,6 +7,7 @@ Reproduce a code example by placing the indicated files in an empty directory an
 | Family | Events | New core right | Old engine right | Both wrong | Excluded |
 |---|---:|---:|---:|---:|---:|
 | [c_family](#family-c_family) | 1,532 | 17 | 2 | 1 | 0 |
+| [data](#family-data) | 2,024 | 7 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 48 | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 128 | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 12,624 | 17 | 2 | 0 | 0 |
@@ -302,6 +303,106 @@ C++ qualified base declaration behind a namespace-opening macro.
 - **Reference** Apple Clang 21.0.0 -fsyntax-only -Xclang -ast-dump -std=c++17 identifies the public base lib::Arg&lt;int>. Compiled real headers also confirm namespace-wrapped base identities.
 - **Decision** The namespace macro supplies the qualifier missing from the short symbol name.
 - **Test** `lang/c_family/phase1.rs phase1_c_family_wrapped`
+
+## Family data
+
+### data-cue-conjunction
+
+**New core right** · 624 events
+
+An instance refines the fields of a definition by conjunction.
+
+**Fixture** `next/lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths — langmatrix/cue, ledger: #Ledger & {total: 0}`
+
+- **Old** Bare total in qualified names and definition or containment endpoints.
+- **New** ledger.total with the same parent and qualified symbol identity.
+- **Reference**  CUE v0.14.2, cue eval -e ledger.total yields 0 while #Ledger.total is the separate int constraint.
+- **Decision** Keep the enclosing field path on the symbol and all its references. A signature suffix cannot substitute for a field path.
+- **Test** `lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths`
+
+### data-cue-definition
+
+**New core right** · 1,248 events
+
+Definition members belong to the defining CUE field.
+
+**Fixture** `next/lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths — langmatrix/cue, #Ledger: {total: int}`
+
+- **Old** Bare total in qualified names and definition or containment endpoints.
+- **New** #Ledger.total with the same parent and qualified symbol identity.
+- **Reference**  CUE v0.14.2, cue eval -e "#Ledger.total" yields int. Evaluating total at package scope reports reference not found.
+- **Decision** Keep the enclosing field path on the symbol and all its references. A signature suffix cannot substitute for a field path.
+- **Test** `lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths`
+
+### data-cue-optional
+
+**New core right** · 48 events
+
+An optional declaration retains its enclosing definition.
+
+**Fixture** `next/lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths — tags?: [...string] in #Ledger`
+
+- **Old** Bare tags? in qualified names and definition or containment endpoints.
+- **New** #Ledger.tags? with the same parent and qualified symbol identity.
+- **Reference**  CUE v0.14.2, cue eval -a -e "#Ledger" places the optional tags? constraint inside the definition. The question mark denotes optionality in a declaration.
+- **Decision** Keep the enclosing field path on the symbol and all its references. A signature suffix cannot substitute for a field path.
+- **Test** `lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths`
+
+### data-cue-plain
+
+**New core right** · 48 events
+
+A literal struct scopes its nested declarations.
+
+**Fixture** `next/lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths — limits: {max: 3}`
+
+- **Old** Bare max in qualified names and definition or containment endpoints.
+- **New** limits.max with the same parent and qualified symbol identity.
+- **Reference**  CUE v0.14.2, cue eval -e limits.max yields 3.
+- **Decision** Keep the enclosing field path on the symbol and all its references. A signature suffix cannot substitute for a field path.
+- **Test** `lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths`
+
+### data-sql-effects
+
+**New core right** · 8 events
+
+The SQL trigger references its subject and writes a second table.
+
+**Fixture** `next/lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement — corpus/case-1109, ON users and UPDATE stats`
+
+- **Old** No trigger table relations.
+- **New** USES_TYPE name_only 0.80 to users and stats in full mode.
+- **Reference**  SQLite 3.51.0 reports tbl_name users. INSERT INTO stats VALUES(0) followed by INSERT INTO users VALUES(1) changes stats.cnt to 1.
+- **Decision** Both dependencies are active when the trigger fires.
+- **Test** `lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement`
+
+### data-sql-following
+
+**New core right** · 24 events
+
+A table follows the end of the trigger.
+
+**Fixture** `next/lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement — corpus/case-1109, CREATE TABLE after_t after END`
+
+- **Old** No following table.
+- **New** after_t line 8 with DEFINES.
+- **Reference**  SQLite 3.51.0 sqlite_schema includes after_t after executing the entire script.
+- **Decision** The parser must resume at the next statement.
+- **Test** `lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement`
+
+### data-sql-trigger
+
+**New core right** · 24 events
+
+A SQL trigger body contains a statement terminator.
+
+**Fixture** `next/lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement — corpus/case-1109, AFTER INSERT ON users with a BEGIN … END body`
+
+- **Old** No trigger or definition.
+- **New** trg_after lines 3–7 with DEFINES.
+- **Reference**  SQLite 3.51.0 executes the fixture in memory and sqlite_schema reports trigger trg_after on users.
+- **Decision** A semicolon inside the trigger does not end its definition.
+- **Test** `lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement`
 
 ## Family dotnet
 
