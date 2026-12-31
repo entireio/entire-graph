@@ -8,6 +8,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func terminalInputFD(fd uintptr) bool {
+	var mode uint32
+	return windows.GetConsoleMode(windows.Handle(fd), &mode) == nil
+}
+
 // Windows stdin pipes can be synchronous. Interrupt the pending read without
 // closing the caller's handle. Join the cancellation callback before returning
 // so it cannot cancel a subsequent use of stdin.

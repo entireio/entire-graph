@@ -9,8 +9,10 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -434,6 +436,66 @@ func TestTaskInputBoundsAndLiteralText(t *testing.T) {
 	for _, value := range []string{"", " \t\n", strings.Repeat("x", maxTaskInputBytes+1)} {
 		if _, err := readTaskInput(t.Context(), "-", strings.NewReader(value)); err == nil {
 			t.Errorf("accepted invalid input of length %d", len(value))
+		}
+	}
+}
+
+// A regressed read on the idle terminal cannot observe context cancellation
+// in the JSON handlers. Keep the reader in a killable process.
+func TestPipedCommandsRejectTerminalInput(t *testing.T) {
+	const child = "ENTIRE_GRAPH_TEST_TERMINAL_INPUT"
+	if os.Getenv(child) == "" {
+		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+			t.Skip("requires a Unix pseudo-terminal")
+		}
+		// The controller alone does not support terminal attributes on
+		// every system. Give the command the slave and keep its peer open.
+		const withTerminal = `
+import os, pty, sys
+controller, terminal = pty.openpty()
+os.dup2(terminal, 0)
+os.set_inheritable(controller, True)
+os.execv(sys.argv[1], sys.argv[1:])
+`
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "python3", "-c", withTerminal, os.Args[0], "-test.run=^TestPipedCommandsRejectTerminalInput$")
+		cmd.Env = append(os.Environ(), child+"=1")
+		cmd.WaitDelay = time.Second
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("terminal input: %v (%v)\n%s", err, ctx.Err(), output)
+		}
+		return
+	}
+	repo := t.TempDir()
+	for _, args := range [][]string{
+		{"statusline"}, {"hook", claudeSubagentStartHook}, {"explain"},
+		{"query", "--query-file", "-"}, {"context", "--task-file", "-"},
+	} {
+		var out bytes.Buffer
+		opts := Options{Env: EntireEnv{RepoRoot: repo}, Stdin: os.Stdin, Stdout: &out}
+		err := Run(t.Context(), opts, args)
+		if err == nil || !strings.Contains(err.Error(), "stdin") || out.Len() != 0 {
+			t.Errorf("%v: want input instructions and empty stdout, got %v, %q", args, err, out.String())
+		}
+	}
+}
+
+func TestRedirectedStdinIsNotTerminal(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	for _, f := range []*os.File{null, r} {
+		if terminalInput(f) {
+			t.Errorf("redirected %s treated as a terminal", f.Name())
 		}
 	}
 }

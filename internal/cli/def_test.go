@@ -503,3 +503,37 @@ func TestDefMergesPartialsSeparatedByANamesake(t *testing.T) {
 		t.Errorf("namesake was merged or displaced: %#v", namesake)
 	}
 }
+
+func TestDefSurvivesInvalidIgnorePattern(t *testing.T) {
+	for _, name := range []string{".gitignore", "sub/.gitignore"} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			gitForTest(t, repo, "init", "-q")
+			write(t, repo, "sub/data.go", "package data\nfunc VisibleEntry() {}\n")
+			gitForTest(t, repo, "add", "sub/data.go")
+			gitForTest(t, repo, "commit", "-qm", "Add visible source")
+			write(t, repo, name, "first.go\n[\xff\nlast.go\n")
+			for _, state := range []string{"uncommitted", "committed"} {
+				if state == "committed" {
+					gitForTest(t, repo, "add", "-f", name)
+					gitForTest(t, repo, "commit", "-qm", "Keep malformed rule between valid patterns")
+				}
+				for _, mode := range []string{"default", "worktree"} {
+					t.Run(state+"/"+mode, func(t *testing.T) {
+						args := []string{"def", "VisibleEntry", "--repo", repo, "--cache-dir", t.TempDir()}
+						if mode == "worktree" {
+							args = append(args, "--worktree")
+						}
+						var out bytes.Buffer
+						if err := Run(t.Context(), Options{Stdout: &out}, args); err != nil {
+							t.Fatal(err)
+						}
+						if !strings.Contains(out.String(), "sub/data.go:2") || !strings.Contains(out.String(), "VisibleEntry") {
+							t.Fatalf("missing unaffected declaration: %s", out.String())
+						}
+					})
+				}
+			}
+		})
+	}
+}

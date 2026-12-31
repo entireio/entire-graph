@@ -28,6 +28,30 @@ type ignoreMatcher struct {
 	nested          map[string][]nestedIgnoreLevel
 	rules           []ignoreRule
 	parsedRuleCount int
+	badPatterns     *ignorePatternFailures
+}
+
+// Retain the first location and a count per matcher. A file can contain
+// hundreds of thousands of bad lines. Never retain the compiler error,
+// which includes the raw, possibly non-UTF-8 pattern.
+type ignorePatternFailures struct {
+	file  string
+	line  int
+	count int
+}
+
+func (m ignoreMatcher) hasBadPatterns() bool {
+	if m.badPatterns != nil {
+		return true
+	}
+	for _, levels := range m.nested {
+		for _, level := range levels {
+			if level.matcher.badPatterns != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type ignoreRule struct {
@@ -1015,6 +1039,9 @@ func parseBuiltinSecretIgnoreRules() []ignoreRule {
 		// produce; a panic here would mean the block above stopped being a string.
 		panic("sem: built-in credential-store ignore rules failed to parse: " + err.Error())
 	}
+	if matcher.badPatterns != nil {
+		panic("sem: invalid built-in credential-store ignore pattern")
+	}
 	for index := range matcher.rules {
 		rule := &matcher.rules[index]
 		rule.expression = regexp.MustCompile("(?i)" + rule.expression.String())
@@ -1548,8 +1575,13 @@ func (m *ignoreMatcher) loadReaderWithBudget(
 			if requireUTF8 && (!utf8.Valid(line) || bytes.IndexByte(line, 0) >= 0) {
 				return fmt.Errorf("ignore file line %d is not valid UTF-8 text", lineNumber)
 			}
-			rule, ok := parseIgnoreRule(string(line), includeMode, origin)
-			if ok {
+			rule, err := parseIgnoreRule(string(line), includeMode, origin)
+			if err != nil {
+				if m.badPatterns == nil {
+					m.badPatterns = &ignorePatternFailures{file: origin.label, line: lineNumber}
+				}
+				m.badPatterns.count++
+			} else if rule.expression != nil {
 				if m.parsedRuleCount >= maxIgnoreParsedRules {
 					return fmt.Errorf("ignore inputs exceed %d parsed rules: %w",
 						maxIgnoreParsedRules, errIgnoreRuleAllowance)
@@ -1726,7 +1758,8 @@ func trimIgnoreRule(line string) string {
 	return trimmed
 }
 
-func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignoreRule, bool) {
+// Blank lines and comments return a zero rule without an error.
+func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignoreRule, error) {
 	line = strings.TrimRight(line, "\r")
 	composed := origin.gitInvisible && !isASCII(line)
 	if composed {
@@ -1734,7 +1767,7 @@ func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignore
 	}
 	line = trimIgnoreRule(line)
 	if line == "" || strings.HasPrefix(line, "#") {
-		return ignoreRule{}, false
+		return ignoreRule{}, nil
 	}
 	if strings.HasPrefix(line, `\#`) {
 		line = line[1:]
@@ -1744,7 +1777,7 @@ func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignore
 		negated = true
 		line = trimIgnoreRule(line[1:])
 		if line == "" {
-			return ignoreRule{}, false
+			return ignoreRule{}, nil
 		}
 	}
 	// Ignore syntax uses forward slashes on every platform. Preserve escapes.
@@ -1755,9 +1788,13 @@ func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignore
 	line = strings.TrimRight(line, "/")
 	line = path.Clean(line)
 	if line == "." {
-		return ignoreRule{}, false
+		return ignoreRule{}, nil
 	}
 
+	expression, err := regexp.Compile(globPatternExpression(line))
+	if err != nil {
+		return ignoreRule{}, err
+	}
 	basenameOnly := !anchored && !strings.Contains(line, "/")
 	ignore := !negated
 	if includeMode {
@@ -1771,8 +1808,8 @@ func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignore
 		composed:     composed,
 		pattern:      line,
 		origin:       origin,
-		expression:   regexp.MustCompile(globPatternExpression(line)),
-	}, true
+		expression:   expression,
+	}, nil
 }
 
 // scopeCheckoutRules accounts for the ancestors the scoped walk never

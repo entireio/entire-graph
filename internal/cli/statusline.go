@@ -125,6 +125,9 @@ func runStatusline(ctx context.Context, opts Options, args []string) error {
 	if len(rest) != 0 {
 		return unexpectedArgumentsError("statusline", opts.Version, rest)
 	}
+	if terminalInput(opts.Stdin) {
+		return fmt.Errorf("statusline: pipe the status JSON to stdin")
+	}
 	cacheDir := resolveCacheDir(cacheFlag, opts.Env.PluginDataDir)
 	lines, cacheDir := renderStatusline(ctx, opts, cacheDir)
 	if len(lines) != 0 && opts.Stdout != nil {
