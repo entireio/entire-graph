@@ -677,6 +677,14 @@ impl<'t> Walker<'t> {
                 self.put(at, name, 0, Bind::Unknown);
             }
         }
+        // Only the builtin `isinstance` says what a name is, and all that
+        // binds the name is known only now.
+        for scope in 0..self.scopes.len() {
+            if self.binding(scope, "isinstance").is_some() {
+                let holder = self.holder(scope);
+                self.scopes[holder].narrowed.clear();
+            }
+        }
     }
 
     // Only the outermost loops count, and they never overlap.

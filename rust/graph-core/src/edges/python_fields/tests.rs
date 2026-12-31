@@ -646,6 +646,41 @@ fn a_star_import_with_an_unknown_binding_hides_the_others() {
 }
 
 #[test]
+fn only_the_builtin_isinstance_says_what_a_name_is() {
+    let guard = "if not isinstance(x, A): return\n    return x.v\n";
+    let class = "class A:\n    def __init__(self): self.v = 1\n";
+    let wanted = set(&["A.__init__ = A.v"]);
+    for code in [
+        "def f(x, isinstance):\n    if isinstance(x, A): return x.v\n".to_owned(),
+        "def f(x, isinstance): return x.v if isinstance(x, A) else 0\n".to_owned(),
+        "def f(x, isinstance): return isinstance(x, A) and x.v\n".to_owned(),
+        "def f(x, isinstance):\n    assert isinstance(x, A)\n    return x.v\n".to_owned(),
+        format!("def f(x, isinstance):\n    {guard}"),
+        // Bound after the check, a local name is still local.
+        "def f(x):\n    if isinstance(x, A): return x.v\n    isinstance = 1\n".to_owned(),
+        "def f(x):\n    def isinstance(a, b): pass\n    if isinstance(x, A): return x.v\n"
+            .to_owned(),
+        "def f(x):\n    from checks import isinstance\n    if isinstance(x, A): return x.v\n"
+            .to_owned(),
+        "def outer(isinstance):\n    def f(x):\n        if isinstance(x, A): return x.v\n"
+            .to_owned(),
+        "def f(x): return [x.v if isinstance(x, A) else 0 for isinstance in all]\n".to_owned(),
+        format!("def f(x):\n    {guard}def isinstance(a, b): pass\n"),
+        format!("from checks import isinstance\ndef f(x):\n    {guard}"),
+    ] {
+        assert_eq!(
+            accesses(&[("m.py", &format!("{class}{code}"))]),
+            wanted,
+            "{code}"
+        );
+    }
+    // A name of a class body is not visible in its methods.
+    let code = format!("{class}class B:\n    isinstance = 1\n    def f(self, x):\n        if isinstance(x, A): return x.v\n");
+    let rows = accesses(&[("m.py", &code)]);
+    assert!(rows.contains("B.f > A.v"), "{rows:?}");
+}
+
+#[test]
 fn deep_layers_of_bases_and_star_imports_stay_bounded() {
     let mut code = String::from("class L0:\n    x = 1\nclass R0:\n    y = 1\n");
     for i in 1..400 {
