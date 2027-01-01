@@ -5,14 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/entireio/cli/cmd/entire/cli/osroot"
 )
 
 func TestUserSetting(t *testing.T) {
 	dir := t.TempDir()
-	// Entire caches this directory handle. Windows requires closing it before TempDir cleanup.
-	t.Cleanup(func() { osroot.Forget(dir) })
 	t.Setenv("ENTIRE_CONFIG_DIR", dir)
 	t.Setenv("ENTIRE_GRAPH_LOG", "")
 	path := filepath.Join(dir, "settings.json")
@@ -77,5 +73,56 @@ func TestPluginDataDir(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", root)
 	if got := pluginDataDir(""); got != filepath.Join(root, "entire", "plugins", "data", "graph") {
 		t.Fatal(got)
+	}
+}
+
+func TestConfigurePreservesSettingsOnError(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ENTIRE_CONFIG_DIR", dir)
+	path := filepath.Join(dir, settingsFile)
+	for _, original := range []string{`{"x":1,"x":2}`, `{"graph":{"log":false,"log":true}}`, `{"graph":null}`, `{"graph":`} {
+		if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Configure(t.Context(), true); err == nil {
+			t.Errorf("accepted %s", original)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != original {
+			t.Fatalf("settings changed: %s %v", got, err)
+		}
+	}
+}
+
+func TestSettingsReadDoesNotCreateFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("ENTIRE_CONFIG_DIR", dir)
+	t.Setenv("ENTIRE_GRAPH_LOG", "")
+	if cfg, err := Load(t.Context(), ""); err != nil || cfg.Enabled {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("unexpected config directory: %v", err)
+	}
+	t.Setenv("ENTIRE_CONFIG_DIR", "relative")
+	if _, err := Configure(t.Context(), true); err == nil {
+		t.Fatal("accepted relative config override")
+	}
+}
+
+func TestConfigureConcurrent(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ENTIRE_CONFIG_DIR", dir)
+	t.Setenv("ENTIRE_GRAPH_LOG", "")
+	errs := make(chan error, 10)
+	for i := range 10 {
+		go func() { _, err := Configure(t.Context(), i%2 == 0); errs <- err }()
+	}
+	for range 10 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if cfg, err := Load(t.Context(), ""); err != nil || cfg.Source != "global" {
+		t.Fatalf("%+v %v", cfg, err)
 	}
 }

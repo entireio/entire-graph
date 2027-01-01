@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 )
 
@@ -22,6 +23,11 @@ func TestWindowsPipeOwner(t *testing.T) {
 	}
 	if checkPipeOwner(other) == nil || checkPipeOwner(nil) == nil {
 		t.Fatal("accepted a foreign or absent owner")
+	}
+	for _, err := range []error{checkPipeOwner(other), windows.ERROR_ACCESS_DENIED, winio.ErrTimeout} {
+		if !stale(err) {
+			t.Fatalf("did not skip unavailable slot: %v", err)
+		}
 	}
 	if stale(os.ErrNotExist) {
 		t.Fatal("Windows pipes do not leave stale sockets")

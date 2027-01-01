@@ -53,3 +53,21 @@ func TestPrivateRuntimeSocket(t *testing.T) {
 		t.Fatalf("runtime socket: %s %v", addr, err)
 	}
 }
+
+func TestSettingsRejectSymlink(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ENTIRE_CONFIG_DIR", dir)
+	t.Setenv("ENTIRE_GRAPH_LOG", "")
+	if err := os.WriteFile(dir+"/target", []byte(`{"graph":{"log":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", dir+"/settings.json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(t.Context(), ""); err == nil {
+		t.Fatal("read symlinked settings")
+	}
+	if _, err := Configure(t.Context(), false); err == nil {
+		t.Fatal("updated symlinked settings")
+	}
+}

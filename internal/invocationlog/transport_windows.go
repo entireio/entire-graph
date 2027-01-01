@@ -2,6 +2,7 @@ package invocationlog
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net"
 	"os/exec"
@@ -51,13 +52,15 @@ func dial(addr string) (net.Conn, error) {
 	return c, nil
 }
 
+var errForeignPipe = errors.New("graph pipe belongs to another user")
+
 func checkPipeOwner(owner *windows.SID) error {
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return err
 	}
 	if owner == nil || !owner.Equals(u.User.Sid) {
-		return fmt.Errorf("graph pipe belongs to another user")
+		return errForeignPipe
 	}
 	return nil
 }
@@ -65,4 +68,8 @@ func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
 }
 
-func stale(error) bool { return false }
+// An occupied slot can reject the open, stay busy, or allow a connection
+// but fail the owner check. No event is sent before dial verifies the SID.
+func stale(err error) bool {
+	return errors.Is(err, errForeignPipe) || errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, winio.ErrTimeout)
+}

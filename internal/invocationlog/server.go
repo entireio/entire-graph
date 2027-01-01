@@ -159,18 +159,22 @@ func serve(dir, addr string, ready io.Writer, open DirectoryOpener, idle time.Du
 	}
 }
 
-// A killed Unix writer may leave a socket. Skip refused endpoints rather
-// than unlinking a socket that a competing restart might already own.
+// Leave stale Unix sockets and unavailable Windows pipes untouched. A
+// competing writer may own the next slot. Bound the total wait for busy pipes.
 func locate(dir string) (string, net.Conn, error) {
 	base, err := endpoint(dir)
 	if err != nil {
 		return "", nil, err
 	}
+	deadline := time.Now().Add(3 * time.Second)
 	for slot := 0; slot < 1024; slot++ {
 		// Never reuse a live pre-OTLP writer during upgrades or rollbacks.
 		addr := fmt.Sprintf("%s-otlp-%d", base, slot)
 		c, err := dial(addr)
 		if stale(err) {
+			if time.Now().After(deadline) {
+				return "", nil, fmt.Errorf("locating local graph writer: %w", err)
+			}
 			continue
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -178,7 +182,7 @@ func locate(dir string) (string, net.Conn, error) {
 		}
 		return addr, c, nil
 	}
-	return "", nil, errors.New("too many stale graph writer sockets")
+	return "", nil, errors.New("too many unavailable graph writer endpoints")
 }
 
 func connect(dir string) (net.Conn, error) {
