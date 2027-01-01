@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/entireio/cli/cmd/entire/cli/osroot"
+
 	"github.com/entireio/entire-graph/internal/sem"
 	scippb "github.com/scip-code/scip/bindings/go/scip"
 	"google.golang.org/protobuf/proto"
@@ -1798,6 +1800,8 @@ func TestSnapshotRecordCacheSpoolsToDisk(t *testing.T) {
 
 func TestConfigureInvocationLogging(t *testing.T) {
 	cfg := t.TempDir()
+	// Entire caches this directory handle. Windows requires closing it before TempDir cleanup.
+	t.Cleanup(func() { osroot.Forget(cfg) })
 	t.Setenv("ENTIRE_CONFIG_DIR", cfg)
 	t.Setenv("ENTIRE_GRAPH_LOG", "")
 	opts := Options{Env: EntireEnv{PluginDataDir: t.TempDir()}}

@@ -5,10 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/entireio/cli/cmd/entire/cli/osroot"
 )
 
 func TestUserSetting(t *testing.T) {
 	dir := t.TempDir()
+	// Entire caches this directory handle. Windows requires closing it before TempDir cleanup.
+	t.Cleanup(func() { osroot.Forget(dir) })
 	t.Setenv("ENTIRE_CONFIG_DIR", dir)
 	t.Setenv("ENTIRE_GRAPH_LOG", "")
 	path := filepath.Join(dir, "settings.json")
