@@ -520,9 +520,10 @@ Relation vocabulary:
   shadows an unqualified read within its scope. Only tests and fixtures
   can use a declaration found solely in test or fixture files, including
   `*_test.sql` and `*_spec.sql`. Reads prefer production declarations.
-  An `ALTER TABLE` in a test or fixture can add a constraint only to a
-  table declared in a test or fixture.
-  A foreign key must reference a table, even when a view has the same name.
+  For both inline and `ALTER TABLE` foreign keys, the constraint's file
+  determines where to look up both tables. Tests and fixtures use only
+  test and fixture tables. Production constraints use only production
+  tables. A view cannot be a foreign key target.
   In full-profile TypeScript snapshots, the Rust engine uses `signature`
   evidence for callable annotations and `body` evidence for references
   inside the callable, including local annotations, casts, type arguments

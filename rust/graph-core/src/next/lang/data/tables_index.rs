@@ -86,8 +86,7 @@ impl<'a> Tables<'a> {
         {
             let fold =
                 |parts: &[String]| Some(parts.iter().map(|p| p.to_ascii_lowercase()).collect());
-            index.sqlite.tables = index.standard.tables.map_keys(fold);
-            index.sqlite.queries = index.standard.queries.as_ref().map(|q| q.map_keys(fold));
+            index.sqlite = index.standard.map_keys(fold);
         }
         // Trigger subjects use short, case-insensitive names even in
         // generic migrations. Only the trigger header uses this lookup.
@@ -107,9 +106,9 @@ impl<'a> Tables<'a> {
     fn lookup(&self, file: &File, parts: &[String], kind: &str) -> Option<Target<'a>> {
         if sqlite_source(file) {
             let folded: Vec<_> = parts.iter().map(|p| p.to_ascii_lowercase()).collect();
-            self.sqlite.for_site(kind).get(&folded, &file.path)
+            self.sqlite.lookup(&folded, &file.path, kind)
         } else {
-            self.standard.for_site(kind).get(parts, &file.path)
+            self.standard.lookup(parts, &file.path, kind)
         }
     }
 
@@ -145,13 +144,7 @@ impl<'a> Tables<'a> {
                 return;
             };
             let (from, path) = if let Some(alter) = site.alter {
-                let owner = if sqlite_source(f) {
-                    let folded: Vec<_> = alter.iter().map(|p| p.to_ascii_lowercase()).collect();
-                    self.sqlite.tables.altered(&folded, &f.path)
-                } else {
-                    self.standard.tables.altered(&alter, &f.path)
-                };
-                let Some(owner) = owner else {
+                let Some(owner) = self.lookup(f, &alter, "sql_foreign_key") else {
                     return;
                 };
                 (owner.id, owner.file_path)
@@ -228,6 +221,44 @@ CREATE VIEW summary AS SELECT id FROM "OrDerS";"#
             assert!(edge.from_id.ends_with(":summary") && edge.to_id.ends_with(":Orders"));
         }
     }
+}
+
+#[test]
+fn sqlite_folds_both_constraint_names_inside_the_fixture_schema() {
+    let mut inv = Inventory {
+        full: true,
+        ..Default::default()
+    };
+    for path in ["schema.sql", "fixtures/schema.sqlite.sql"] {
+        let mut sql =
+            "CREATE TABLE parent (id int); CREATE TABLE logs (id int PRIMARY KEY);".to_owned();
+        if path.starts_with("fixtures/") {
+            sql.push_str(r#" ALTER TABLE "PaRent" ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES "LoGs"(id);"#);
+        }
+        inv.files.push(File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: "SQL".into(),
+            content: sql.into_bytes(),
+            ..Default::default()
+        });
+    }
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut edges = Vec::new();
+    let tables = Tables::new(&inv);
+    for file in &inv.files {
+        tables
+            .resolve(file, &mut |r| edges.push(r))
+            .expect("SQL references");
+    }
+    assert_eq!(edges.len(), 1, "{edges:?}");
+    assert!(edges[0]
+        .from_id
+        .ends_with("fixtures/schema.sqlite.sql:table:parent"));
+    assert!(edges[0]
+        .to_id
+        .ends_with("fixtures/schema.sqlite.sql:table:logs"));
 }
 
 #[test]

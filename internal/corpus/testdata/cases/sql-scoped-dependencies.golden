@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=8 relations=14 partial_failures=1 completeness=degraded
+stats files=8 parsed=8 symbols=10 relations=19 partial_failures=1 completeness=degraded
 languages SQL=semantic
 failure E_PARSE_ERROR "read.sql"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"WITH ready(id) AS (VALUES (1)) SELECT * FROM ready;\"; error ERROR at line 1 column 20 near \"VALUES\"; error ERROR at line 1 column 28 near \"1))\""
 file "db/accounts_test.sql" SQL
@@ -13,22 +13,29 @@ symbol SQL:db/accounts_test.sql:table:expected 1-1 "CREATE TABLE expected (id in
 symbol SQL:db/accounts_test.sql:view:listed 1-1 "CREATE VIEW listed AS SELECT * FROM expected"
 symbol SQL:fixtures/demo.sql:table:logs 1-1 "CREATE TABLE logs (id int PRIMARY KEY)"
 symbol SQL:fixtures/demo.sql:table:parent 1-1 "CREATE TABLE parent (id int)"
+symbol SQL:fixtures/demo.sql:table:inline_child 2-2 "CREATE TABLE inline_child (id int REFERENCES logs(id))"
 symbol SQL:schema.sql:table:logs 1-1 "CREATE TABLE logs (id int PRIMARY KEY)"
 symbol SQL:schema.sql:table:parent 1-1 "CREATE TABLE parent (id int)"
 symbol SQL:schema.sql:view:ready 1-1 "CREATE VIEW ready AS SELECT 3 AS id"
 symbol SQL:schema.sql:table:history 2-2 "CREATE TABLE history (id int)"
+symbol SQL:schema.sql:table:inline_child 4-4 "CREATE TABLE inline_child (id int REFERENCES logs(id))"
 DEFINES file:db/accounts_test.sql -> SQL:db/accounts_test.sql:table:expected exact 1 file/symbol
 DEFINES file:db/accounts_test.sql -> SQL:db/accounts_test.sql:view:listed exact 1 file/symbol
+DEFINES file:fixtures/demo.sql -> SQL:fixtures/demo.sql:table:inline_child exact 1 file/symbol
 DEFINES file:fixtures/demo.sql -> SQL:fixtures/demo.sql:table:logs exact 1 file/symbol
 DEFINES file:fixtures/demo.sql -> SQL:fixtures/demo.sql:table:parent exact 1 file/symbol
 DEFINES file:schema.sql -> SQL:schema.sql:table:history exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:inline_child exact 1 file/symbol
 DEFINES file:schema.sql -> SQL:schema.sql:table:logs exact 1 file/symbol
 DEFINES file:schema.sql -> SQL:schema.sql:table:parent exact 1 file/symbol
 DEFINES file:schema.sql -> SQL:schema.sql:view:ready exact 1 file/symbol
 USES_TYPE SQL:db/accounts_test.sql:view:listed -> SQL:db/accounts_test.sql:table:expected name_only 0.8 file/symbol
-USES_TYPE SQL:fixtures/demo.sql:table:parent -> SQL:schema.sql:table:logs name_only 0.8 workspace/symbol
+USES_TYPE SQL:fixtures/demo.sql:table:inline_child -> SQL:fixtures/demo.sql:table:logs name_only 0.8 file/symbol
+USES_TYPE SQL:fixtures/demo.sql:table:parent -> SQL:fixtures/demo.sql:table:logs name_only 0.8 file/symbol
 USES_TYPE SQL:schema.sql:table:history -> SQL:schema.sql:table:logs name_only 0.8 file/symbol
+USES_TYPE SQL:schema.sql:table:inline_child -> SQL:schema.sql:table:logs name_only 0.8 file/symbol
 USES_TYPE file:db/list_test.sql -> SQL:db/accounts_test.sql:view:listed name_only 0.8 module/symbol
+USES_TYPE file:fixtures/demo.sql -> SQL:schema.sql:table:logs name_only 0.8 workspace/symbol
 USES_TYPE file:ordinary.sql -> SQL:schema.sql:table:parent name_only 0.8 module/symbol
 USES_TYPE file:ordinary.sql -> SQL:schema.sql:view:ready name_only 0.8 module/symbol
-records sha256 86201365d17033ab668e0102edcee5b9e8588a1d32ebc6655079cf83600dbd55
+records sha256 8b10c515267a877a87028ba37f9260b7fa12f00ebea0cb5886cf79c52e346333

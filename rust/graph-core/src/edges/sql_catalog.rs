@@ -137,9 +137,9 @@ impl<'a> Index<'a> {
             .flatten()
     }
 
-    /// A fixture can read the production schema, but cannot add constraints
-    /// to it. Resolve the altered table only among declarations on its side.
-    pub fn altered(&self, name: &[String], path: &str) -> Option<Target<'a>> {
+    // A constraint belongs to one schema. Neither endpoint can be
+    // supplied by the other, even when its name is unique there.
+    fn constraint(&self, name: &[String], path: &str) -> Option<Target<'a>> {
         let group = if test_file(path) {
             &self.tests
         } else {
@@ -189,8 +189,8 @@ fn names(definitions: Definitions<'_>) -> Names<'_> {
 /// the table namespace. Most inventories need just one index.
 #[derive(Default)]
 pub struct Catalog<'a> {
-    pub tables: Index<'a>,
-    pub queries: Option<Index<'a>>,
+    tables: Index<'a>,
+    queries: Option<Index<'a>>,
 }
 
 impl<'a> Catalog<'a> {
@@ -217,11 +217,18 @@ impl<'a> Catalog<'a> {
         self.queries.as_ref().unwrap_or(&self.tables)
     }
 
-    pub fn for_site(&self, kind: &str) -> &Index<'a> {
-        if kind == "sql_read" {
-            self.reads()
-        } else {
-            &self.tables
+    pub fn lookup(&self, name: &[String], path: &str, kind: &str) -> Option<Target<'a>> {
+        match kind {
+            "sql_foreign_key" => self.tables.constraint(name, path),
+            "sql_read" => self.reads().get(name, path),
+            _ => self.tables.get(name, path),
+        }
+    }
+
+    pub fn map_keys(&self, key: impl Fn(&[String]) -> Option<Vec<String>>) -> Self {
+        Self {
+            tables: self.tables.map_keys(&key),
+            queries: self.queries.as_ref().map(|queries| queries.map_keys(key)),
         }
     }
 }

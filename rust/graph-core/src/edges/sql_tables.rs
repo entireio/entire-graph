@@ -84,11 +84,11 @@ impl<'a> Tables<'a> {
         let mut edges = Vec::<Relation>::new();
         let mut seen = HashMap::new();
         crate::syntax::sql_tables::references(f, |site| {
-            let Some(target) = self.0.for_site(site.kind).get(&site.table, &f.path) else {
+            let Some(target) = self.0.lookup(&site.table, &f.path, site.kind) else {
                 return;
             };
             let (from, path) = if let Some(alter) = site.alter {
-                let Some(owner) = self.0.tables.altered(&alter, &f.path) else {
+                let Some(owner) = self.0.lookup(&alter, &f.path, "sql_foreign_key") else {
                     return;
                 };
                 (owner.id, owner.file_path)
@@ -103,8 +103,7 @@ impl<'a> Tables<'a> {
                         s.kind != "table"
                             || self
                                 .0
-                                .tables
-                                .get(&declaration(s, f).key(), &f.path)
+                                .lookup(&declaration(s, f).key(), &f.path, site.kind)
                                 .is_some_and(|t| t.id == target.id)
                     })
                 {
@@ -218,12 +217,41 @@ mod tests {
             for (owner, source) in [(path, path), ("schema.sql", "production.sql")] {
                 assert!(
                     edges.iter().any(|edge| edge.from_id.contains(owner)
-                        && edge.to_id.contains("schema.sql")
+                        && edge.to_id.contains(owner)
+                        && edge.to_id.ends_with(":logs")
                         && edge.evidence.len() == 1
                         && edge.evidence[0].file_path == source),
                     "{edges:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn foreign_keys_never_cross_between_fixture_and_production_schemas() {
+        let logs = "CREATE TABLE logs (id int PRIMARY KEY);";
+        let children = "CREATE TABLE inline_child (id int REFERENCES logs(id));
+            CREATE TABLE altered (id int);
+            ALTER TABLE altered ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES logs(id);";
+        for (source, other) in [
+            ("fixtures/child.sql", "schema.sql"),
+            ("schema.sql", "tests/child.sql"),
+        ] {
+            let same = if source == "schema.sql" {
+                "db/logs.sql"
+            } else {
+                "tests/logs.sql"
+            };
+            assert!(dependencies(true, &[(source, children), (other, logs)]).is_empty());
+            let edges = dependencies(true, &[(source, children), (other, logs), (same, logs)]);
+            assert_eq!(edges.len(), 2, "{edges:?}");
+            assert!(edges
+                .iter()
+                .all(|e| e.from_id.contains(source) && e.to_id.contains(same)));
+            let ambiguous = format!("{children} {logs}");
+            assert!(
+                dependencies(true, &[(source, &ambiguous), (same, logs), (other, logs)]).is_empty()
+            );
         }
     }
 
@@ -577,6 +605,8 @@ mod catalog_tests {
                 .get(&["app".into(), "audit".into()], path)
                 .is_some_and(|s| s.file_path == "db/tables.sql"));
         }
-        assert!(catalog.tables.get(&["live".into()], "report.sql").is_none());
+        assert!(catalog
+            .lookup(&["live".into()], "report.sql", "sql_foreign_key")
+            .is_none());
     }
 }
