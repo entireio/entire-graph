@@ -5,7 +5,9 @@
 //! receiver whose class nothing shows gives no edge, and neither does a
 //! name that the class or a base defines as a method or property.
 use super::*;
-use crate::syntax::python_fields::{self as syntax, Access, Bound, Expr, Member, Receiver};
+use crate::syntax::python_fields::{
+    self as syntax, Access, Bound, Expr, Member, Metaclass, Receiver,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -605,6 +607,50 @@ impl<'p, 'a> Fields<'p, 'a> {
         found
     }
 
+    fn complete_bases(&self, id: Id, line: &[Id], expected: usize) -> bool {
+        let bases = self.bases(id);
+        bases.len() == expected && bases.iter().all(|id| line.contains(id))
+    }
+
+    // Only type.__call__ is known to delegate to the class allocator.
+    // An explicit __new__ call bypasses this check.
+    fn constructor(&self, class: Id, depth: usize) -> Option<Value> {
+        let line = self.line(class);
+        for &id in line.iter() {
+            let current = self.class(id)?;
+            if !self.complete_bases(id, &line, current.bases.len()) {
+                return None;
+            }
+            let expr = match &current.metaclass {
+                Metaclass::Inherited => continue,
+                Metaclass::Unknown => return None,
+                Metaclass::Explicit(expr) => expr,
+            };
+            let Value::Class(meta) = self.eval(id.0, expr, None, depth + 1)? else {
+                return None;
+            };
+            self.default_metaclass_call(meta)?;
+        }
+        self.allocator(class, false)
+    }
+
+    fn default_metaclass_call(&self, meta: Id) -> Option<()> {
+        let line = self.line(meta);
+        let mut rooted = false;
+        for &id in line.iter() {
+            let current = self.class(id)?;
+            if current.members.contains_key("__call__") || current.members.contains_key("__new__") {
+                return None;
+            }
+            let builtin = current.bases.contains(&Some(Expr::BuiltinType));
+            rooted |= builtin;
+            if !self.complete_bases(id, &line, current.bases.len() - usize::from(builtin)) {
+                return None;
+            }
+        }
+        rooted.then_some(())
+    }
+
     // Calling a class and looking up its __new__ must agree on the
     // allocator. An opaque override or missing base can hide the result.
     fn allocator(&self, class: Id, skip: bool) -> Option<Value> {
@@ -622,8 +668,7 @@ impl<'p, 'a> Fields<'p, 'a> {
                     };
                 }
             }
-            let bases = self.bases(id);
-            if bases.len() != current.bases.len() || !bases.iter().all(|id| line.contains(id)) {
+            if !self.complete_bases(id, &line, current.bases.len()) {
                 return None;
             }
         }
@@ -638,6 +683,7 @@ impl<'p, 'a> Fields<'p, 'a> {
         self.work.set(self.work.get() - 1);
         let next = |e: &Expr| self.eval(file, e, own, depth + 1);
         match e {
+            Expr::BuiltinType => None,
             Expr::Name(name) => self.global(file, name, depth + 1),
             Expr::Captured(name, count, stars) => {
                 self.module_value(file, name, *count, *stars, depth + 1)
@@ -657,7 +703,7 @@ impl<'p, 'a> Fields<'p, 'a> {
             Expr::Returns(result) => Some(Value::Function(file, (**result).clone(), own)),
             Expr::Call(function) | Expr::New(function, _) => {
                 let callable = match next(function)? {
-                    Value::Class(class) => match self.allocator(class, false)? {
+                    Value::Class(class) => match self.constructor(class, depth)? {
                         Value::Allocator => return Some(Value::Instance(class)),
                         method => method,
                     },
@@ -785,23 +831,11 @@ impl<'p, 'a> Fields<'p, 'a> {
             return self.cut_short();
         }
         let facts = self.files[file].as_ref()?;
-        let mut bounds = facts
-            .module
-            .get(name)
-            .map_or(&[][..], Vec::as_slice)
-            .get(..count)?;
-        let mut start = 0;
-        if !bounds.is_empty() && !facts.stars.is_empty() {
-            // A conditional assignment does not establish the final binding.
-            let last = bounds.last()?;
-            if !last.direct {
-                return None;
-            }
-            start = last.preceding_stars;
-            bounds = std::slice::from_ref(last);
-        }
-        if start < stars {
-            if let Some(value) = self.star(file, name, start..stars, depth).ok()? {
+        let bindings = facts.module.get(name).map_or(&[][..], Vec::as_slice);
+        let (bounds, pending) =
+            syntax::ModuleBinding::visible(bindings, count, stars, !facts.stars.is_empty())?;
+        if !pending.is_empty() {
+            if let Some(value) = self.star(file, name, pending, depth).ok()? {
                 return Some(value);
             }
         }

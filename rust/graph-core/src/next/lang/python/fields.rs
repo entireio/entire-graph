@@ -26,6 +26,8 @@ pub(crate) enum Expr {
     Import(String, Option<String>),
     /// The class object of the file's class with this index.
     Class(usize),
+    /// The builtin root of a metaclass hierarchy.
+    BuiltinType,
     /// An instance of the class an annotation names.
     Of(Box<Expr>),
     /// An instance of the class the annotated method runs on, `-> Self`.
@@ -230,11 +232,20 @@ impl Member {
     }
 }
 
+#[derive(serde::Serialize, Debug, Default)]
+pub(crate) enum Metaclass {
+    #[default]
+    Inherited,
+    Explicit(Expr),
+    Unknown,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Class {
     pub name: String,
     pub span: Range<usize>,
     pub bases: Vec<Option<Expr>>,
+    pub metaclass: Metaclass,
     pub members: HashMap<String, Member>,
     pub fields: Vec<(String, Declared)>,
     /// An in-place operator can replace an inherited value without declaring a field.
@@ -256,6 +267,27 @@ pub(crate) struct ModuleBinding {
     pub value: Bound,
     pub preceding_stars: usize,
     pub direct: bool,
+}
+
+impl ModuleBinding {
+    /// Return the explicit candidates and the wildcard imports that can
+    /// still replace them at this point in the module.
+    pub(crate) fn visible(
+        bindings: &[Self],
+        count: usize,
+        stars: usize,
+        ordered: bool,
+    ) -> Option<(&[Self], Range<usize>)> {
+        let bounds = bindings.get(..count)?;
+        if ordered && !bounds.is_empty() {
+            let last = bounds.last()?;
+            // A conditional assignment cannot establish the final binding.
+            return last
+                .direct
+                .then_some((std::slice::from_ref(last), last.preceding_stars..stars));
+        }
+        Some((bounds, 0..stars))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -2019,6 +2051,23 @@ impl<'t> Walker<'t> {
         source
     }
 
+    // A wildcard after this header cannot shadow a free builtin here.
+    fn header_builtin(&self, scope: usize, node: Node) -> Option<&str> {
+        let node = unwrap_parens(node);
+        if !self.stars.is_empty() && node.ty() == b"identifier" {
+            let name = self.text(node);
+            if self.binding(scope, name).is_none()
+                && matches!(
+                    self.module_name(scope, name, node.start()),
+                    Expr::Captured(_, 0, 0)
+                )
+            {
+                return Some(name);
+            }
+        }
+        self.builtin(scope, node, 0)
+    }
+
     fn bases(&self, id: usize) -> impl Iterator<Item = Node> + '_ {
         let (scope, class) = self.headers[id];
         class
@@ -2028,7 +2077,7 @@ impl<'t> Walker<'t> {
             .into_iter()
             .filter(move |b| {
                 !matches!(b.ty(), b"keyword_argument" | b"dictionary_splat")
-                    && self.builtin(scope, *b, 0) != Some("object")
+                    && self.header_builtin(scope, *b) != Some("object")
             })
     }
 
@@ -2454,6 +2503,57 @@ impl<'t> Walker<'t> {
         out
     }
 
+    fn metaclass(&self, id: usize) -> Metaclass {
+        let (scope, class) = self.headers[id];
+        let mut meta = Metaclass::Inherited;
+        for arg in class.field(b"superclasses").map(parts).unwrap_or_default() {
+            if arg.ty() == b"dictionary_splat" {
+                return Metaclass::Unknown;
+            }
+            if arg.ty() == b"keyword_argument"
+                && arg
+                    .field(b"name")
+                    .is_some_and(|name| self.text(name) == "metaclass")
+            {
+                let Some(value) = arg.field(b"value") else {
+                    return Metaclass::Unknown;
+                };
+                if self.header_builtin(scope, value) != Some("type") {
+                    meta = match self.expr(scope, value, 0) {
+                        Some(expr) => Metaclass::Explicit(expr),
+                        None => Metaclass::Unknown,
+                    };
+                }
+            }
+        }
+        meta
+    }
+
+    // Before workspace linking, a wildcard might still replace the base.
+    // A later wildcard cannot change a class header already evaluated.
+    fn local_base(
+        &self,
+        module: &HashMap<String, Vec<ModuleBinding>>,
+        base: &Expr,
+    ) -> Option<usize> {
+        let (name, count, stars) = match base {
+            Expr::Generic(inner) => return self.local_base(module, inner),
+            Expr::Class(id) => return Some(*id),
+            Expr::Name(name) => (name, module.get(name)?.len(), self.stars.len()),
+            Expr::Captured(name, count, stars) => (name, *count, *stars),
+            _ => return None,
+        };
+        let (bounds, pending) =
+            ModuleBinding::visible(module.get(name)?, count, stars, !self.stars.is_empty())?;
+        match bounds {
+            [ModuleBinding {
+                value: Bound::Class(id),
+                ..
+            }] if pending.is_empty() => Some(*id),
+            _ => None,
+        }
+    }
+
     // Whether a class of this file that `class` is based on has the
     // attribute `member` sets, `name`.
     fn inherited(
@@ -2472,22 +2572,8 @@ impl<'t> Walker<'t> {
         while let Some(&at) = seen.get(next) {
             next += 1;
             for base in self.classes[at].bases.iter().flatten() {
-                let base = match base {
-                    Expr::Generic(inner) => inner,
-                    other => other,
-                };
-                let id = match base {
-                    Expr::Class(id) => *id,
-                    Expr::Name(name) => match module.get(name).map(Vec::as_slice) {
-                        Some(
-                            [ModuleBinding {
-                                value: Bound::Class(id),
-                                ..
-                            }],
-                        ) => *id,
-                        _ => continue,
-                    },
-                    _ => continue,
+                let Some(id) = self.local_base(module, base) else {
+                    continue;
                 };
                 if seen.len() >= BINDS || seen.contains(&id) {
                     continue;
@@ -2508,7 +2594,17 @@ impl<'t> Walker<'t> {
     fn finish(&mut self, module: &HashMap<String, Vec<ModuleBinding>>) {
         for id in 0..self.classes.len() {
             let (scope, _) = self.headers[id];
-            self.classes[id].bases = self.bases(id).map(|b| self.expr(scope, b, 0)).collect();
+            self.classes[id].metaclass = self.metaclass(id);
+            self.classes[id].bases = self
+                .bases(id)
+                .map(|b| {
+                    if self.header_builtin(scope, b) == Some("type") {
+                        Some(Expr::BuiltinType)
+                    } else {
+                        self.expr(scope, b, 0)
+                    }
+                })
+                .collect();
         }
         let mut members: Vec<HashMap<String, Member>> = Vec::new();
         members.resize_with(self.classes.len(), HashMap::new);

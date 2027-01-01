@@ -2418,3 +2418,87 @@ fn only_proven_absence_allows_fallback_past_a_wildcard() {
     }
     assert!(accesses(&[first, read]).is_empty());
 }
+
+#[test]
+fn class_calls_require_a_known_metaclass_call_path() {
+    let files = [
+        (
+            "extra.py",
+            "__all__ = ['Meta', 'type']\nfrom meta import Plain as Meta, Redirect as type\n",
+        ),
+        (
+            "meta.py",
+            r#"class Other: balance = 22
+class Redirect(type):
+    def __call__(cls): return Other()
+class Indirect(Redirect): pass
+class Plain(type): pass
+"#,
+        ),
+        (
+            "use.py",
+            r#"from meta import Redirect as Meta, Indirect, Plain
+class Account(metaclass=Meta): balance = 11
+class Child(Account): pass
+class Proxy(metaclass=Indirect): balance = 33
+class Unknown(metaclass=external): balance = 44
+class Dynamic(**options): balance = 55
+class Ordinary(metaclass=Plain):
+    balance = 66
+    def __call__(self): return Account()
+class Default(metaclass=type): balance = 77
+def delayed():
+    class Local(metaclass=type): balance = 88
+    return Local().balance
+from extra import *
+def read(): return Account().balance
+def write(): Child().balance = 1
+def proxy(): return Proxy().balance
+def unknown(): return Unknown().balance
+def dynamic(): return Dynamic().balance
+def typed(a: Account): return a.balance
+def allocated(): return Account.__new__(Account).balance
+def ordinary(): return Ordinary().balance
+def default(): return Default().balance
+"#,
+        ),
+    ];
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "typed > Account.balance",
+            "allocated > Account.balance",
+            "ordinary > Ordinary.balance",
+            "default > Default.balance",
+        ])
+    );
+}
+
+#[test]
+fn inherited_declarations_use_the_binding_at_the_class_header() {
+    let files = [
+        ("extra.py", "__all__ = ['Base']\nclass Base: pass\n"),
+        (
+            "use.py",
+            r#"class Base:
+    def __init__(self): self.x = 1
+class Child(Base):
+    def __init__(self): self.x = 2
+    def read(self): return self.x
+from extra import *
+class Later(Base):
+    def __init__(self): self.x = 3
+"#,
+        ),
+    ];
+    assert_eq!(fields(&inventory(&files)), set(&["2:Base.x", "8:Later.x"]));
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "Base.__init__ = Base.x",
+            "Child.__init__ = Base.x",
+            "Child.read > Base.x",
+            "Later.__init__ = Later.x",
+        ])
+    );
+}

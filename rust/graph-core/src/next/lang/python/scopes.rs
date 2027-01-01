@@ -514,7 +514,13 @@ pub(super) fn field_stamp(fields: &super::python_fields::Facts) -> Option<[u8; 3
         let members = class.members.iter().collect::<BTreeMap<_, _>>();
         record(
             &mut hash,
-            (&class.name, &class.bases, members, &class.updates),
+            (
+                &class.name,
+                &class.bases,
+                &class.metaclass,
+                members,
+                &class.updates,
+            ),
         )?;
     }
     Some(hash.finalize().into())
