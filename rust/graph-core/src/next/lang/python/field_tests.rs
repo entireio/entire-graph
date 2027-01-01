@@ -643,7 +643,6 @@ def config(): return Config.HOME.mass
             "made > Book.made",
             "made > Column.name",
             "through_class > Book.a",
-            "through_class > Column.name",
             "member > Body.EARTH",
             "instance > Body.EARTH",
             "value > Body.planet",
@@ -2510,6 +2509,47 @@ class Later(Base):
             "Child.__init__ = Child.y",
             "Child.read > Base.x",
             "Later.__init__ = Later.x",
+        ])
+    );
+}
+
+#[test]
+fn class_lookup_does_not_follow_the_stored_descriptor() {
+    let rows = accesses(&[(
+        "model.py",
+        r#"class Other: name = 22
+class Descriptor:
+    name = 11
+    def __get__(self, obj, owner): return Other()
+class Derived(Descriptor): pass
+class Plain:
+    name = 33
+    def __set_name__(self, owner, name): pass
+    def bind(self): pass
+class C:
+    value = Descriptor()
+    annotated: Derived = Derived()
+    plain = Plain()
+    def __init__(self): self.stored = Descriptor()
+class Child(C): pass
+def read(): return C.value.name
+def inherited(): return Child.annotated.name
+def write(): Child.value.name = 0
+def stored(c: C): return c.stored.name
+def ordinary(): return C.plain.name
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&[
+            "C.__init__ = C.stored",
+            "read > C.value",
+            "inherited > C.annotated",
+            "write > C.value",
+            "stored > C.stored",
+            "stored > Descriptor.name",
+            "ordinary > C.plain",
+            "ordinary > Plain.name",
         ])
     );
 }

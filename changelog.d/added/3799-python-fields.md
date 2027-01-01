@@ -10,6 +10,8 @@ the object it allocated for `cls`, field links keep the constructed class.
 If a metaclass can intercept construction, a call alone does not establish
 the field owner. If a decorator can replace a class, the class keeps its field
 declarations but accesses through the decorated name have no field link.
+When a class or instance reads a descriptor, field links stop at the
+descriptor if its getter can return a different object.
 An unknown method decorator leaves the receiver and result uncertain.
 Explicit parameter types use the scope where the function is defined,
 even when a local variable reuses a type name. A replacement property

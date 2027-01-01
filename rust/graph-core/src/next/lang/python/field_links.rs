@@ -465,9 +465,11 @@ impl<'p, 'a> Fields<'p, 'a> {
             return false;
         };
         let descriptor = match value {
-            Value::Instance(id) if instance => {
+            Value::Instance(id) => {
+                // Class lookup calls __get__(None, owner). Naming and binding
+                // hooks alone only suggest replacement on instance access.
                 self.defines(*id, &["__get__"])
-                    || !annotated && self.defines(*id, &["__set_name__", "bind"])
+                    || instance && !annotated && self.defines(*id, &["__set_name__", "bind"])
             }
             _ => false,
         };
