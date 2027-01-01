@@ -40,7 +40,22 @@ func Run(ctx context.Context, run func(context.Context) error) error {
 // Bound creates a per-process deadline. Call stop on every exit, after Wait
 // for a started command. Earlier cancellation belongs to the caller.
 func Bound(ctx context.Context, program string, limit time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeoutCause(ctx, limit, &timeoutError{filepath.Base(program), limit})
+	child, cancel := context.WithTimeoutCause(ctx, limit, &timeoutError{filepath.Base(program), limit})
+	return child, func() {
+		// Wait may observe a late exit before the watcher calls Cancel.
+		// Stop the timer first so cleanup sees the final cause before
+		// the caller can fall back. Normal cancellation has no timeout.
+		cancel()
+		propagateTimeout(child)
+	}
+}
+
+func propagateTimeout(ctx context.Context) {
+	if cause, ok := context.Cause(ctx).(*timeoutError); ok {
+		if abort, ok := ctx.Value(scopeKey{}).(context.CancelCauseFunc); ok {
+			abort(cause)
+		}
+	}
 }
 
 // Guard must run before Start. WaitDelay alone does not limit a live child.
@@ -48,11 +63,7 @@ func Guard(ctx context.Context, cmd *exec.Cmd) {
 	cmd.WaitDelay = time.Second
 	kill := cmd.Cancel
 	cmd.Cancel = func() error {
-		if cause, ok := context.Cause(ctx).(*timeoutError); ok {
-			if abort, ok := ctx.Value(scopeKey{}).(context.CancelCauseFunc); ok {
-				abort(cause)
-			}
-		}
+		propagateTimeout(ctx)
 		return kill()
 	}
 }
