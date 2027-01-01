@@ -68,13 +68,14 @@ entire graph impact --repo . --symbol NAME [--file path] [--depth N|all] [--form
 
 **When:** before changing behavior of a specific function/type — "you're changing ordering: here is every place results are ordered, limited, or consumed downstream" — one command instead of chaining neighbors + edges + git log.
 
-### 🧭 file / path / entry-points — *whole-graph lookups*
-Three direct answers that would otherwise take a chain of `neighbors` calls. All read the working tree by default (`--head` for the committed tree) and take `--format text|json`.
+### 🧭 file / path / entry-points / unused — *whole-graph lookups*
+Four direct answers that would otherwise take a chain of `neighbors` calls. All read the working tree by default (`--head` for the committed tree) and take `--format text|json`.
 
 ```sh
 entire graph file --repo . internal/cli/root.go          # what it defines and imports, who imports it
 entire graph path --repo . --from A --to B               # shortest recorded call chain (reverse shown if only B reaches A)
 entire graph entry-points --repo . [--kind route,main,job,tool]
+entire graph unused --repo . [--in DIR] [--status all]   # definitions nothing uses; check each before deleting
 ```
 
 `entire graph neighbors --symbol A --symbol B` answers several symbols in one call, as does `entire graph impact --symbol A --symbol B`, and JSON answers from `def`, `neighbors`, `impact` and these lookups carry `next_steps`.

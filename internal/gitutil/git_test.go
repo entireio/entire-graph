@@ -21,6 +21,41 @@ import (
 	"time"
 )
 
+func TestWorktreeHeads(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run(format, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			bare := filepath.Join(root, "bare")
+			git(t, root, "init", "--bare", "--object-format="+format, bare)
+			git(t, bare, "config", "user.name", "Test")
+			git(t, bare, "config", "user.email", "test@example.invalid")
+			unborn := filepath.Join(root, "unborn")
+			git(t, bare, "worktree", "add", "--orphan", "-b", "empty", unborn)
+			if _, err := WorktreeHeads(t.Context(), unborn); err == nil || err.Error() != "no worktree HEAD" {
+				t.Fatalf("unborn checkout: %v", err)
+			}
+			want := map[string]string{}
+			for i, name := range []string{"first", "second checkout"} {
+				dir := filepath.Join(root, name)
+				git(t, bare, "worktree", "add", "--orphan", "-b", fmt.Sprintf("topic%d", i), dir)
+				if err := os.WriteFile(filepath.Join(dir, "note"), []byte(name), 0600); err != nil {
+					t.Fatal(err)
+				}
+				git(t, dir, "add", "note")
+				git(t, dir, "commit", "-qm", "step")
+				want[dir] = gitOutput(t, dir, "rev-parse", "HEAD^{tree}")
+			}
+			got, err := WorktreeHeads(t.Context(), bare)
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("heads %v, want %v: %v", got, want, err)
+			}
+		})
+	}
+}
+
 func TestFindCommitWithCheckpointIgnoresOtherWorktreeHEAD(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init")

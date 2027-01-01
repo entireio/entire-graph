@@ -1,0 +1,1 @@
+cases/svelte-module-script-values fast,full relation X-ENTIRE:REFERENCES Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:handler # The module script assigns another function to the name before the use.

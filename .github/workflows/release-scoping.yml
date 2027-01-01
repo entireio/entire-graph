@@ -8,9 +8,9 @@ name: release scoping
 # (tools/releasescoping). Every part of that chain fails safe, by keying on
 # the binary again, so nothing else notices a regression in it.
 #
-# The workflows here do not install mise, so the last step runs the test the
-# way `mise run test:release-scoping` (mise.toml) runs it locally, as
-# merge-base-compare.yml does for its comparison; keep the two in step.
+# Build each revision once. Keep both restamps on the runner with their
+# release. The final job reuses the base runner's compiled test driver and
+# runs the same ordered cache checks as mise run test:release-scoping.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -52,9 +52,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  release-scoping:
+  build:
     if: ${{ !github.event.pull_request.draft }}
-    name: release scoping
+    name: scope build (${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, python, typescript, core]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -62,8 +66,23 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
         with:
           go-version-file: go.mod
+          cache: false
+      # Match setup-go's go-version-file key and cache paths. Restore
+      # only, so a miss never schedules four competing post-job saves.
+      - name: Locate Go caches
+        id: paths
+        run: |
+          echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.paths.outputs.modules }}
+            ${{ steps.paths.outputs.build }}
+          key: setup-go-Linux-x64-ubuntu24-go-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod') }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -71,9 +90,74 @@ jobs:
       # which ships PyYAML (Ubuntu's python3-yaml); fail here if it does not.
       - name: Require PyYAML
         run: /usr/bin/python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
-      - name: Release builds keep what a revision bump does not cover
+      - name: Build and check the release archives
+        shell: bash
         env:
+          VARIANT: ${{ matrix.variant }}
           ENTIRE_GRAPH_RELEASE_SCOPING: "1"
           ENTIRE_GRAPH_RELEASE_SCOPING_PYTHON: /usr/bin/python3
           ENTIRE_GRAPH_RELEASE_SCOPING_DIR: ${{ runner.temp }}/release-scoping
-        run: go test -count=1 -v -timeout 120m ./tools/releasescoping
+        run: |
+          set -euo pipefail
+          driver="$RUNNER_TEMP/scoping.test"
+          go test -c -o "$driver" ./tools/releasescoping
+          # Overlap independent Go packages with the native build. List
+          # imports before the embed overlay exists. Only release.sh can
+          # build the host with the matching revision and staged companion.
+          (
+            go list -deps -f '{{if and .Module (not .Module.Main)}}{{.ImportPath}}{{end}}' ./cmd/entire-graph > "$RUNNER_TEMP/deps"
+            mapfile -t deps < "$RUNNER_TEMP/deps"
+            nice -n 15 go build -p 2 -trimpath -tags graph_release "${deps[@]}" ./internal/sem/grammars/... ./internal/sem/zsh
+          ) &
+          warm=$!
+          cd tools/releasescoping
+          status=0
+          "$driver" -test.v -test.paniconexit0 -test.timeout=120m -scoping="$VARIANT" | tee "$RUNNER_TEMP/build.log" || status=$?
+          wait "$warm"
+          if (( status != 0 )); then exit "$status"; fi
+          grep -q '^--- PASS: TestReleaseBuildsInvalidateOnlyWhatARevisionCovers (' "$RUNNER_TEMP/build.log"
+          cd "$ENTIRE_GRAPH_RELEASE_SCOPING_DIR/bundle"
+          if [[ "$VARIANT" == base ]]; then
+            cp "$driver" scoping.test
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scope-${{ matrix.variant }}
+          path: ${{ runner.temp }}/release-scoping/bundle
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 1
+
+  release-scoping:
+    name: release scoping
+    needs: build
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Require every release build
+        if: ${{ cancelled() || needs.build.result != 'success' }}
+        run: exit 1
+      # The pinned downloader verifies the archive digest. Keep one
+      # directory per variant so no upload can fill another's missing pair.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: scope-*
+          digest-mismatch: error
+          merge-multiple: false
+          path: ${{ runner.temp }}/release-scoping
+      - name: Release builds keep what a revision bump does not cover
+        shell: bash
+        env:
+          ENTIRE_GRAPH_RELEASE_SCOPING: "1"
+          ENTIRE_GRAPH_RELEASE_SCOPING_DIR: ${{ runner.temp }}/release-scoping
+        run: |
+          set -euo pipefail
+          cd "$ENTIRE_GRAPH_RELEASE_SCOPING_DIR"
+          for variant in base python typescript core; do
+            test -d "scope-$variant"
+          done
+          [[ -f scope-base/scoping.test && -s scope-base/scoping.test && ! -L scope-base/scoping.test ]]
+          chmod 700 scope-base/scoping.test
+          scope-base/scoping.test -test.v -test.paniconexit0 -test.timeout=120m -scoping=verify | tee result.log
+          grep -q '^--- PASS: TestReleaseBuildsInvalidateOnlyWhatARevisionCovers (' result.log

@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Svelte=semantic
+file "Form.svelte" Svelte
+symbol Svelte:Form.svelte:component:Form 1-15 "Svelte component Form"
+symbol Svelte:Form.svelte:function:handler 2-2 "handler = () =>" in Svelte:Form.svelte:component:Form
+symbol Svelte:Form.svelte:function:kept 4-4 "function kept()" in Svelte:Form.svelte:component:Form
+symbol Svelte:Form.svelte:function:late 5-5 "function late()" in Svelte:Form.svelte:component:Form
+CONTAINS Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:handler exact 1 file/symbol
+CONTAINS Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:kept exact 1 file/symbol
+CONTAINS Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:late exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:component:Form exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:function:handler exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:function:kept exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:function:late exact 1 file/symbol
+X-ENTIRE:REFERENCES Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:kept exact 1 file/symbol
+records sha256 829f8c3f575c00c0631bc764bf13d38edf71fe7936755a16e5e4a0911a5e05e7

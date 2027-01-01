@@ -85,6 +85,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_SWIFT_CALLERS_MAY_BE_MISSING` | `snapshot` | The Swift caller list is empty. Check the source for calls that Graph could not resolve. |
 | `W_UNDECODED_SOURCE` | `file` | The file is neither UTF-8 nor a decodable encoding and was parsed as is; ASCII identifiers survive, other text may not. |
 | `W_UNSUPPORTED_FILE` | `file` | A changed file has no parser or no content (such as a submodule), so `diff` does not analyse its changes. |
+| `W_UNUSED_SCAN_INCOMPLETE` | `snapshot` | `unused` could not search some files for names, so a definition it lists as unused may be named there. |
 | `W_VALUE_REFERENCES_UNMODELLED` | `snapshot` | Caller lists for a Go function or method leave out value references (assigned, passed or stored); check the suggested `grep` hits. |
 | `W_WALK_MOUNT_SKIPPED` | `snapshot` | A directory that is a mount point was not read, so source under it is absent. |
 | `W_WALK_UNREADABLE_DIRECTORY` | `snapshot` | The filesystem walk could not read some directories, so source under them is missing. |

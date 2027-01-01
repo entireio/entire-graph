@@ -1,0 +1,40 @@
+stats files=3 parsed=3 symbols=10 relations=24 partial_failures=0 completeness=ok
+languages JavaScript=semantic Svelte=semantic
+file "Form.svelte" Svelte
+file "Quoted.svelte" Svelte
+file "handlers.js" JavaScript
+symbol Svelte:Form.svelte:component:Form 1-13 "Svelte component Form"
+symbol Svelte:Form.svelte:function:save 4-4 "function save()" in Svelte:Form.svelte:component:Form
+symbol Svelte:Form.svelte:function:shown 5-5 "function shown()" in Svelte:Form.svelte:component:Form
+symbol Svelte:Form.svelte:function:handler 6-6 "handler = () =>" in Svelte:Form.svelte:component:Form
+symbol Svelte:Quoted.svelte:component:Quoted 1-14 "Svelte component Quoted"
+symbol Svelte:Quoted.svelte:function:save 3-3 "function save()" in Svelte:Quoted.svelte:component:Quoted
+symbol Svelte:Quoted.svelte:function:text 4-4 "function text()" in Svelte:Quoted.svelte:component:Quoted
+symbol Svelte:Quoted.svelte:function:local 5-5 "function local()" in Svelte:Quoted.svelte:component:Quoted
+symbol Svelte:Quoted.svelte:function:replaced 7-7 "replaced = () =>" in Svelte:Quoted.svelte:component:Quoted
+symbol JavaScript:handlers.js:function:onSave 1-1 "function onSave()"
+CONTAINS Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:handler exact 1 file/symbol
+CONTAINS Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:save exact 1 file/symbol
+CONTAINS Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:shown exact 1 file/symbol
+CONTAINS Svelte:Quoted.svelte:component:Quoted -> Svelte:Quoted.svelte:function:local exact 1 file/symbol
+CONTAINS Svelte:Quoted.svelte:component:Quoted -> Svelte:Quoted.svelte:function:replaced exact 1 file/symbol
+CONTAINS Svelte:Quoted.svelte:component:Quoted -> Svelte:Quoted.svelte:function:save exact 1 file/symbol
+CONTAINS Svelte:Quoted.svelte:component:Quoted -> Svelte:Quoted.svelte:function:text exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:component:Form exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:function:handler exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:function:save exact 1 file/symbol
+DEFINES file:Form.svelte -> Svelte:Form.svelte:function:shown exact 1 file/symbol
+DEFINES file:Quoted.svelte -> Svelte:Quoted.svelte:component:Quoted exact 1 file/symbol
+DEFINES file:Quoted.svelte -> Svelte:Quoted.svelte:function:local exact 1 file/symbol
+DEFINES file:Quoted.svelte -> Svelte:Quoted.svelte:function:replaced exact 1 file/symbol
+DEFINES file:Quoted.svelte -> Svelte:Quoted.svelte:function:save exact 1 file/symbol
+DEFINES file:Quoted.svelte -> Svelte:Quoted.svelte:function:text exact 1 file/symbol
+DEFINES file:handlers.js -> JavaScript:handlers.js:function:onSave exact 1 file/symbol
+IMPORTS file:Form.svelte -> file:handlers.js import_resolved 0.95 module/file
+IMPORTS file:Quoted.svelte -> file:handlers.js import_resolved 0.95 module/file
+X-ENTIRE:REFERENCES Svelte:Form.svelte:component:Form -> JavaScript:handlers.js:function:onSave import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:save exact 1 file/symbol
+X-ENTIRE:REFERENCES Svelte:Form.svelte:component:Form -> Svelte:Form.svelte:function:shown exact 1 file/symbol
+X-ENTIRE:REFERENCES Svelte:Quoted.svelte:component:Quoted -> JavaScript:handlers.js:function:onSave import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Svelte:Quoted.svelte:component:Quoted -> Svelte:Quoted.svelte:function:save exact 1 file/symbol
+records sha256 cec25cfdd1934b482925120faa9f0ec06f4a87a1de4a3305da7d720308cd7d08
