@@ -1142,12 +1142,12 @@ case "$SUITE" in
     rustup component add rustfmt
     cargo fmt --manifest-path "$manifest" -- --check
     "${suite[@]}" --lib
-    "${suite[@]}" --doc
     python3 -I scripts/merge-base-compare_test.py
     ;;
   binary)
     "${suite[@]}" --bins
     bash scripts/test-selected-families.sh
+    "${suite[@]}" --doc
     ;;
   integration)
     "${suite[@]}" --test '*' --examples
@@ -1252,6 +1252,7 @@ python3 -B tools/phase1/gate.py --public-only --shard "$SHARD" \
         for source, name, command in (
             (self.text, "rust-targets", '"${suite[@]}" --lib'),
             (self.text, "rust-targets", '"${suite[@]}" --bins'),
+            (self.text, "rust-targets", '"${suite[@]}" --doc'),
             (self.text, "rust-targets", '"${suite[@]}" --test'),
             (parity, "build", "python3 -B -m unittest"),
             (parity, "replay", "python3 -B tools/phase1/compare.py"),

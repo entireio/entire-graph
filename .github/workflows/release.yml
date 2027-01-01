@@ -13,6 +13,7 @@ on:
       - scripts/release-glibc-test.sh
       - scripts/check-action-pins.py
       - scripts/check-action-pins-test.py
+      - scripts/release-workflow-test.py
       - scripts/graph-core.py
       - rust/graph-core/Cargo.*
       - rust/graph-core/build.rs
@@ -20,6 +21,7 @@ on:
       - scripts/changelog-section.sh
       - NOTICES
   push:
+    branches: [main]
     tags:
       - "v*"
 
@@ -35,7 +37,11 @@ env:
 # A tag push and a nightly's explicit dispatch can both build the same release.
 # Serialize them by release version so an existing draft is completed in place.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && 'pr-release' || 'release' }}-${{ github.ref_name }}
+  # Main pushes each need a run, even if another push is already pending.
+  group: >-
+    ${{ github.event_name == 'pull_request' && format('pr-release-{0}', github.ref_name) ||
+        github.ref_type == 'tag' && format('release-{0}', github.ref_name) ||
+        format('branch-release-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -60,35 +66,29 @@ jobs:
           /usr/bin/python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
           /usr/bin/python3 scripts/check-action-pins-test.py
           /usr/bin/python3 scripts/check-action-pins.py .github/workflows/release.yml
+      - name: Check release events and targets
+        run: /usr/bin/python3 scripts/release-workflow-test.py
 
   build:
     if: ${{ !github.event.pull_request.draft }}
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})
-    strategy:
+    strategy: &release-strategy
       fail-fast: false
       matrix:
+        goos: ${{ fromJSON(github.event_name == 'pull_request' && '["linux"]' || '["linux","darwin","windows"]') }}
+        goarch: &linux-arches [amd64, arm64]
+        exclude:
+          - goos: windows
+            goarch: arm64
+        # Only Linux is present on every event. An include for another OS
+        # would add it back on pull requests. Pin the oldest supported glibc.
         include:
-          # The runner's own glibc would set the archive's minimum. Build
-          # Linux in the oldest supported container instead, pinned by digest
-          # because its contents reach the shipped binaries.
-          - runner: ubuntu-24.04
-            goos: linux
-            goarch: amd64
+          - goos: linux
             container: rockylinux:8@sha256:bb506c7fb739275cb4af329f8ff21c558af43b4398bf1bb3d93ae417dac92732
-          - runner: ubuntu-24.04-arm
-            goos: linux
-            goarch: arm64
-            container: rockylinux:8@sha256:bb506c7fb739275cb4af329f8ff21c558af43b4398bf1bb3d93ae417dac92732
-          - runner: macos-15-intel
-            goos: darwin
-            goarch: amd64
-          - runner: macos-15
-            goos: darwin
-            goarch: arm64
-          - runner: windows-2025
-            goos: windows
-            goarch: amd64
-    runs-on: ${{ matrix.runner }}
+    runs-on: &native-runner >-
+      ${{ matrix.goos == 'windows' && 'windows-2025' ||
+          matrix.goos == 'darwin' && (matrix.goarch == 'arm64' && 'macos-15' || 'macos-15-intel') ||
+          matrix.goarch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     container: ${{ matrix.container }}
     outputs:
       # Every leg computes the same value from the ref.
@@ -235,26 +235,8 @@ jobs:
   smoke:
     name: smoke (${{ matrix.goos }}/${{ matrix.goarch }})
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            goos: linux
-            goarch: amd64
-          - runner: ubuntu-24.04-arm
-            goos: linux
-            goarch: arm64
-          - runner: macos-15-intel
-            goos: darwin
-            goarch: amd64
-          - runner: macos-15
-            goos: darwin
-            goarch: arm64
-          - runner: windows-2025
-            goos: windows
-            goarch: amd64
-    runs-on: ${{ matrix.runner }}
+    strategy: *release-strategy
+    runs-on: *native-runner
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -289,7 +271,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        goarch: [amd64, arm64]
+        goarch: *linux-arches
         image:
           - rockylinux:8-minimal
           - rockylinux:9-minimal

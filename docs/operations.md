@@ -901,9 +901,14 @@ one of the following keys.
 If both signing variables are set and both tools are available, cosign takes
 precedence and the script writes only the `.sig` file.
 
-The script does not publish artifacts. The GitHub `release` workflow builds and
-verifies five platform archives. A manual workflow run on a branch only validates
-them; pushing a `v*` tag also publishes the GitHub release and `checksums.txt`.
+The script does not publish artifacts. On non-draft pull requests that touch
+[release inputs](../.github/workflows/release.yml), the `release` workflow
+builds and verifies both Linux archives, including fresh-runner smoke tests
+and distribution checks. Native macOS and Windows tests still run in `test`.
+
+Pushes to `main`, pushes of `v*` tags and manual runs verify all five archives.
+Only tag runs publish the release and `checksums.txt`. This includes manual
+dispatches on a tag, as used by the nightly workflow.
 
 Release notes come from the tag's `CHANGELOG.md` section when one exists, and
 fall back to auto-generated commit notes otherwise, which is the path nightly

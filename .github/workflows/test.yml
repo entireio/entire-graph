@@ -99,8 +99,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Keep all release targets. The binary suite also runs with complete and
-  # partial family selection, using the same target directory on that runner.
+  # Run doctests with the binary suite, which already builds the library
+  # without cfg(test). The library unit tests alone build a different artifact.
   rust-targets:
     strategy:
       fail-fast: false
@@ -128,12 +128,12 @@ jobs:
               rustup component add rustfmt
               cargo fmt --manifest-path "$manifest" -- --check
               "${suite[@]}" --lib
-              "${suite[@]}" --doc
               python3 -I scripts/merge-base-compare_test.py
               ;;
             binary)
               "${suite[@]}" --bins
               bash scripts/test-selected-families.sh
+              "${suite[@]}" --doc
               ;;
             integration)
               "${suite[@]}" --test '*' --examples
