@@ -23,7 +23,7 @@ PACKAGE_SCHEMA = "entire-graph.windows-ci.package-inventory.v1"
 PREPARE_SCHEMA = "entire-graph.windows-ci.prepare-metadata.v1"
 ROOT_PREFIXES = ("Test", "Example", "Fuzz")
 TARGET_ENVIRONMENT = targets.DEFAULT.environment
-TESTMAIN_SCHEMA = "entire-graph.windows-ci.testmain-inventory.v1"
+SOURCE_SCHEMA = "entire-graph.windows-ci.source-inventory.v1"
 
 
 def write_text(path: Path, value: str) -> None:
@@ -321,9 +321,40 @@ def prepare(args: argparse.Namespace) -> None:
         "cgoEnabled": "1",
         "packages": package_rows,
     }
-    # Reuse one existing syntax-helper invocation for all non-heavy files.
-    others = {item["ImportPath"]: {k: item.get(k) for k in ("Dir", "TestGoFiles", "XTestGoFiles")}
-              for item in package_objects if item["ImportPath"] not in configured_heavy}
+
+    def test_files(item):
+        return {key: item.get(key) for key in ("Dir", "TestGoFiles", "XTestGoFiles")}
+
+    heavy, others = {}, {}
+    for item in package_objects:
+        name = item["ImportPath"]
+        group = heavy if name in configured_heavy else others
+        group[name] = test_files(item)
+    source_process, source_seconds = run_command(
+        [go, "run", str(repository / "tools/ci-bench/windows-production/inventory_testmain.go")],
+        cwd=repository,
+        environment=environment,
+        stdout_path=logs / "source-inventory.json",
+        stderr_path=logs / "source-inventory.stderr.log",
+        stdin_text=json.dumps({"HeavyPackages": heavy, "OtherPackages": others}),
+    )
+    operations.append({
+        "phase": "source-inventory",
+        "exitCode": source_process.returncode,
+        "durationSeconds": round(source_seconds, 6),
+    })
+    require_success(source_process, "inventory target test sources")
+    sources = json.loads(source_process.stdout)
+    if not isinstance(sources, dict) or sources.get("schema") != SOURCE_SCHEMA:
+        raise ValueError("malformed source inventory")
+    declarations = sources.get("declarations")
+    if not isinstance(declarations, dict) or declarations.keys() != heavy.keys():
+        raise ValueError("heavy source inventory differs from go list")
+    roots = sources.get("otherRoots")
+    if not isinstance(roots, dict) or roots.keys() != others.keys():
+        raise ValueError("non-heavy source inventory differs from go list")
+    package_inventory["otherRoots"] = roots
+    write_json(output / "package-inventory.json", package_inventory)
 
     inventory_paths: list[Path] = []
     for configured in settings["heavyPackages"]:
@@ -357,50 +388,14 @@ def prepare(args: argparse.Namespace) -> None:
         package_relative = repository_relative_directory(
             repository, str(package_directory), expected_import
         )
-        testmain_process, testmain_seconds = run_command(
-            [
-                go,
-                "run",
-                str(repository / "tools/ci-bench/windows-production/inventory_testmain.go"),
-            ],
-            cwd=repository,
-            environment=environment,
-            stdout_path=logs / f"{binary_name}.testmain.json",
-            stderr_path=logs / f"{binary_name}.testmain.stderr.log",
-            stdin_text=json.dumps(dict(package_item, OtherPackages=others)) if not inventory_paths
-            else package_process.stdout,
-        )
-        operations.append(
-            {
-                "phase": "testmain-inventory",
-                "package": expected_import,
-                "exitCode": testmain_process.returncode,
-                "durationSeconds": round(testmain_seconds, 6),
-            }
-        )
-        require_success(testmain_process, f"inventory TestMain declarations for {package_argument}")
-        try:
-            testmain_inventory = json.loads(testmain_process.stdout)
-        except json.JSONDecodeError as error:
-            raise ValueError(f"invalid TestMain inventory for {expected_import}: {error}") from error
-        if (
-            not isinstance(testmain_inventory, dict)
-            or testmain_inventory.get("schema") != TESTMAIN_SCHEMA
-            or not isinstance(testmain_inventory.get("declarations"), list)
-        ):
-            raise ValueError(f"malformed TestMain inventory for {expected_import}")
-        test_main_declarations = testmain_inventory["declarations"]
+        if test_files(package_item) != heavy[expected_import]:
+            raise ValueError(f"target test files differ from source inventory for {expected_import}")
+        test_main_declarations = declarations[expected_import]
         if test_main_declarations != configured["expectedTestMainDeclarations"]:
             raise RuntimeError(
                 f"TestMain declaration drift for {expected_import}: "
                 f"actual={test_main_declarations!r}, expected={configured['expectedTestMainDeclarations']!r}"
             )
-        if not inventory_paths:
-            roots = testmain_inventory.get("otherRoots", {})
-            if not isinstance(roots, dict) or roots.keys() != others.keys():
-                raise ValueError("non-heavy source inventory differs from go list")
-            package_inventory["otherRoots"] = roots
-            write_json(output / "package-inventory.json", package_inventory)
         binary_path = (binaries / binary_name).resolve()
         compile_process, compile_seconds = run_command(
             [go, "test", "-vet=off", "-c", "-o", str(binary_path), package_argument],

@@ -80,6 +80,8 @@ class FakePrepareCommands:
         self.listing = "TestA\nExampleB\nFuzzC\nBenchmarkD\n"
         self.listing_stderr = ""
         self.test_mains = []
+        self.heavy_files = ["a_test.go"]
+        self.source_calls = 0
         self.other_roots = {"example/other": ["TestNative"]}
         self.environment = workspace.go_environment()
         self.packages = ["example/heavy", "example/other"]
@@ -107,12 +109,17 @@ class FakePrepareCommands:
             ]
             return done("\n".join(json.dumps(row) for row in rows))
         if arguments[1:3] == ["list", "-json"]:
-            return done(json.dumps({"ImportPath": "example/heavy", "Dir": str(self.w.repository / "heavy")}))
+            return done(json.dumps({"ImportPath": "example/heavy", "Dir": str(self.w.repository / "heavy"),
+                                    "TestGoFiles": self.heavy_files}))
         if arguments[1] == "run":
-            other = json.loads(stdin_text)["OtherPackages"]
-            if other["example/other"]["TestGoFiles"] != ["a_test.go"]:
+            self.source_calls += 1
+            data = json.loads(stdin_text)
+            if self.source_calls != 1 or set(data["HeavyPackages"]) != {"example/heavy"}:
+                raise AssertionError("expected one source inventory for all packages")
+            if data["OtherPackages"]["example/other"]["TestGoFiles"] != ["a_test.go"]:
                 raise AssertionError("non-heavy input differs from go list")
-            return done(json.dumps({"schema": prepare.TESTMAIN_SCHEMA, "declarations": self.test_mains,
+            return done(json.dumps({"schema": prepare.SOURCE_SCHEMA,
+                                    "declarations": {"example/heavy": self.test_mains},
                                     "otherRoots": self.other_roots}))
         if arguments[1] == "test" and "-c" in arguments:
             Path(arguments[arguments.index("-o") + 1]).write_bytes(b"compiled test binary")
@@ -204,6 +211,9 @@ class PrepareGuaranteeTests(unittest.TestCase):
             with self.subTest(target=target.name), self.assertRaisesRegex(error, pattern):
                 self.run_prepare(target, **keywords)
 
+    def test_per_package_test_files_must_match_the_source_inventory(self):
+        self.refused(ValueError, "target test files differ", adjust=lambda fake: setattr(fake, "heavy_files", []))
+
     def test_missing_non_heavy_package_is_refused(self):
         self.refused(ValueError, "source inventory differs", adjust=lambda fake: setattr(fake, "other_roots", {}))
 
@@ -253,6 +263,7 @@ class FakeShardProcesses:
         self.w = workspace
         self.head = SHA
         self.listing = b"TestA\nTestB\nBenchmarkC\n"
+        self.list_code = 0
         self.list_stderr = b""
         self.test_code = 0
         self.environment = workspace.go_environment()

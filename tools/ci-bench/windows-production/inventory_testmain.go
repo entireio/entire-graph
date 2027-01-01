@@ -1,9 +1,7 @@
 //go:build ignore
 
-// The first invocation also inventories non-heavy roots from the target's
-// existing package list, without building or launching any test executable.
-// inventory_testmain reads one `go list -json` package from stdin and reports
-// every top-level TestMain declaration selected for that exact target. The
+// Read target-selected go list inputs once. Report TestMain declarations
+// for compiled shards and runnable roots for the remaining packages. The
 // declaration slice is normalized to LF before hashing so Git checkout line-
 // ending policy cannot change the identity of otherwise identical Go source.
 package main
@@ -27,10 +25,10 @@ import (
 	"unicode/utf8"
 )
 
-const outputSchema = "entire-graph.windows-ci.testmain-inventory.v1"
+const outputSchema = "entire-graph.windows-ci.source-inventory.v1"
 
 type inventoryInput struct {
-	packageInput
+	HeavyPackages map[string]packageInput
 	OtherPackages map[string]packageInput
 }
 
@@ -46,9 +44,9 @@ type declaration struct {
 }
 
 type output struct {
-	OtherRoots   map[string][]string `json:"otherRoots,omitempty"`
-	Schema       string              `json:"schema"`
-	Declarations []declaration       `json:"declarations"`
+	OtherRoots   map[string][]string      `json:"otherRoots"`
+	Schema       string                   `json:"schema"`
+	Declarations map[string][]declaration `json:"declarations"`
 }
 
 func normalizedDeclarationHash(source []byte) string {
@@ -157,6 +155,33 @@ func otherRoots(pkg packageInput) ([]string, error) {
 	return roots, nil
 }
 
+func testMainDeclarations(input packageInput) ([]declaration, error) {
+	if input.Dir == "" || !filepath.IsAbs(input.Dir) {
+		return nil, fmt.Errorf("go-list package directory is not absolute: %q", input.Dir)
+	}
+	selected := append(append([]string(nil), input.TestGoFiles...), input.XTestGoFiles...)
+	seen := make(map[string]bool, len(selected))
+	declarations := make([]declaration, 0)
+	for _, name := range selected {
+		if seen[name] {
+			return nil, fmt.Errorf("go-list selected test file %q more than once", name)
+		}
+		seen[name] = true
+		found, err := inspectFile(input.Dir, name)
+		if err != nil {
+			return nil, err
+		}
+		declarations = append(declarations, found...)
+	}
+	sort.Slice(declarations, func(i, j int) bool {
+		if declarations[i].File != declarations[j].File {
+			return declarations[i].File < declarations[j].File
+		}
+		return declarations[i].NormalizedSourceSHA256 < declarations[j].NormalizedSourceSHA256
+	})
+	return declarations, nil
+}
+
 func run(reader io.Reader, writer io.Writer) error {
 	decoder := json.NewDecoder(reader)
 	var input inventoryInput
@@ -170,29 +195,14 @@ func run(reader io.Reader, writer io.Writer) error {
 		}
 		return fmt.Errorf("decode trailing go-list input: %w", err)
 	}
-	if input.Dir == "" || !filepath.IsAbs(input.Dir) {
-		return fmt.Errorf("go-list package directory is not absolute: %q", input.Dir)
-	}
-	selected := append(append([]string(nil), input.TestGoFiles...), input.XTestGoFiles...)
-	seen := make(map[string]bool, len(selected))
-	declarations := make([]declaration, 0)
-	for _, name := range selected {
-		if seen[name] {
-			return fmt.Errorf("go-list selected test file %q more than once", name)
-		}
-		seen[name] = true
-		found, err := inspectFile(input.Dir, name)
+	declarations := make(map[string][]declaration)
+	for path, pkg := range input.HeavyPackages {
+		found, err := testMainDeclarations(pkg)
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", path, err)
 		}
-		declarations = append(declarations, found...)
+		declarations[path] = found
 	}
-	sort.Slice(declarations, func(i, j int) bool {
-		if declarations[i].File != declarations[j].File {
-			return declarations[i].File < declarations[j].File
-		}
-		return declarations[i].NormalizedSourceSHA256 < declarations[j].NormalizedSourceSHA256
-	})
 	others := make(map[string][]string)
 	for path, pkg := range input.OtherPackages {
 		roots, err := otherRoots(pkg)

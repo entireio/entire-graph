@@ -127,11 +127,12 @@ def verify_prepare_operation_exits(
             ("go-version", None): 1,
             ("go-environment", None): 1,
             ("go-list-all", None): 1,
+            ("source-inventory", None): 1,
             ("worktree-clean-after", None): 1,
         }
     )
     for package in heavy_packages:
-        for phase in ("go-list-package", "testmain-inventory", "compile", "list"):
+        for phase in ("go-list-package", "compile", "list"):
             expected[(phase, package)] += 1
     if actual != expected:
         failures.append("prepare operation phase/package set differs from the required schema")

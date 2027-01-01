@@ -14,12 +14,13 @@ class TestMainInventoryTests(unittest.TestCase):
     def run_helper(self, directory: Path, source: bytes, others=None):
         file_name = "lifecycle_windows_test.go"
         (directory / file_name).write_bytes(source)
-        payload = {
+        package = {
             "Dir": str(directory.resolve()),
             "TestGoFiles": [file_name],
             "XTestGoFiles": [],
-            "OtherPackages": others,
         }
+        payload = {"HeavyPackages": {"heavy": package, "second": {"Dir": package["Dir"]}},
+                   "OtherPackages": others or {}}
         completed = subprocess.run(
             ["go", "run", str(HELPER)],
             input=json.dumps(payload),
@@ -30,7 +31,9 @@ class TestMainInventoryTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        return json.loads(completed.stdout)
+        result = json.loads(completed.stdout)
+        self.assertEqual(result["declarations"]["second"], [])
+        return result
 
     def test_other_packages_include_only_runnable_roots(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -83,7 +86,7 @@ func Example_value() {
             crlf = self.run_helper(Path(second), source.replace("\n", "\r\n").encode("utf-8"))
         self.assertEqual(lf, crlf)
         self.assertEqual(
-            lf["declarations"],
+            lf["declarations"]["heavy"],
             [
                 {
                     "file": "lifecycle_windows_test.go",

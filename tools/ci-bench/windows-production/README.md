@@ -331,8 +331,11 @@ requires a clean tracked worktree and an unchanged commit.
 
 The target identity is fixed to the native target with `CGO_ENABLED=1` through
 every inventory, plan, runner record, and verification boundary.
-`inventory_testmain.go` parses only the target-selected `TestGoFiles` and
-`XTestGoFiles`; settings pin each top-level `TestMain` declaration by filename
+One invocation of `inventory_testmain.go` reads the target-selected
+`TestGoFiles` and `XTestGoFiles` for all packages. It reports runnable roots
+for non-heavy packages and lifecycle declarations for heavy packages. Each
+heavy package listing must match the files used for this inventory.
+Settings pin each top-level `TestMain` declaration by filename
 and the SHA-256 of its exact AST source range after LF normalization. That
 makes lifecycle-hook drift fail closed while remaining stable across LF and
 CRLF checkouts. All targets pin the terminal package’s offline setup.
