@@ -29,6 +29,7 @@ type DeclarationSyntax struct {
 	Public, Private, Static, Override    bool
 	Ambient, Expression, Metaclass, Test bool
 	Interface, EnumConstant, EnumAlias   bool
+	ClassInitialization                  bool
 }
 
 // RustModule keeps the alternatives of a conditional path on its own
@@ -691,6 +692,10 @@ func (r *syntaxReader) annotation(n *sitter.Node) string {
 func (r *syntaxReader) modifiers(n *sitter.Node, d *DeclarationSyntax) {
 	for child := range syntaxChildren(n) {
 		switch child.Type() {
+		case "class_body":
+			if r.language == "JavaScript" || r.language == "TypeScript" {
+				d.ClassInitialization = classInitialization(child)
+			}
 		case "modifiers", "attribute_list":
 			r.modifiers(child, d)
 		case "modifier", "accessibility_modifier", "storage_class_specifier", "visibility_modifier", "public", "private", "protected", "static", "override_modifier":
@@ -716,6 +721,49 @@ func (r *syntaxReader) modifiers(n *sitter.Node, d *DeclarationSyntax) {
 			}
 		}
 	}
+}
+
+// Only direct members run as part of defining this class. Computed keys
+// are evaluated even on instance members, but their initializers are not.
+func classInitialization(body *sitter.Node) bool {
+	for member := range syntaxChildren(body) {
+		switch member.Type() {
+		case "class_static_block":
+			return true
+		case "field_definition", "public_field_definition", "method_definition":
+			static := false
+			for child := range syntaxChildren(member) {
+				switch child.Type() {
+				case "static":
+					static = true
+				case "computed_property_name":
+					if mayRunCode(child.NamedChild(0)) {
+						return true
+					}
+				}
+			}
+			if static && mayRunCode(member.ChildByFieldName("value")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Creating a function defers its body. Be conservative about other values:
+// even reading a property can invoke a getter.
+func mayRunCode(value *sitter.Node) bool {
+	for value != nil {
+		switch value.Type() {
+		case "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression":
+			value = value.NamedChild(0)
+		case "number", "string", "true", "false", "null", "regex", "arrow_function", "function_expression", "generator_function":
+			return false
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 func (r *syntaxReader) bases(list *sitter.Node, d *DeclarationSyntax) {

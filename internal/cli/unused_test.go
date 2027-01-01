@@ -176,6 +176,38 @@ class Empty:
 			"pkg/api.py":     "def public():\n    pass\n\n\ndef _private():\n    pass\n",
 			"pkg/_impl.py":   "def inner():\n    pass\n",
 		}, []string{"exported public", "unused _private", "unused inner"}},
+		"class initialization": {map[string]string{
+			"package.json": `{"type":"module"}`,
+			"start.js":     `import "./activate.js";`,
+			"activate.js": `function recordEvent(key) { console.log(key); }
+class BootTask { static { recordEvent("block ran"); } }
+class InitTask { static result = recordEvent("field ran"); }
+class LazyTask { result = recordEvent("instance ran"); }
+class PrivateTask { static #handle = new Map(); }
+class KeyTask { [recordEvent("key ran")] = 0; }
+class Callback { static handler = () => recordEvent("later"); }
+class Constant { static count = 1; }
+class Misleading { static = recordEvent("instance field named static"); }
+`,
+			"typed.ts": `abstract class TypedTask { private static readonly value: number = register(); }
+class TypedBlock {
+  static { registry.ready = true; }
+  static dormant() { register(); }
+}
+class TypedLazy { private value: number = register(); }
+class TypedOnly { static value: number; }
+class Delayed {
+  static laterMethod() { register(); }
+}
+class Wrapped { static callback = (() => register()) as () => void; }
+class GetterRead { static value = registry.current; }
+`,
+		}, []string{
+			"implicit BootTask", "implicit GetterRead", "implicit InitTask", "implicit KeyTask",
+			"implicit PrivateTask", "implicit TypedBlock", "implicit TypedTask",
+			"unused Callback", "unused Constant", "unused Delayed", "unused LazyTask", "unused Misleading",
+			"unused TypedBlock.dormant", "unused TypedLazy", "unused TypedOnly", "unused Wrapped",
+		}},
 		"typescript": {map[string]string{
 			"a.ts": `export function shared() {}
 function dead() {

@@ -147,6 +147,9 @@ func (candidate *unusedCandidate) implicitUse() string {
 		return "declares something defined elsewhere"
 	}
 	if symbol.Language == "JavaScript" || symbol.Language == "TypeScript" {
+		if d.ClassInitialization {
+			return "evaluates code when the class is defined"
+		}
 		if symbol.Kind != "method" && d.Expression {
 			return "part of an expression that uses it"
 		}

@@ -315,6 +315,11 @@ Each definition without a recorded use gets one status:
 | `mentioned` | No recorded use, but the name is written elsewhere. The answer gives the first place in an indexed file, or a `reason` when the name is only in a file outside the index or only a fragment of it, such as `"visit_"`, is written out. Often another symbol of the same name, sometimes a call the graph missed. |
 | `implicit` | No recorded use, but something may call it without naming it: a decorator or attribute, an override, a trait implementation, a base type that may register or call it, a member of an object literal, a name a language or common library calls by convention, such as `toString`, or, in C, an attribute or macro in the declaration. |
 
+JavaScript and TypeScript classes can run code when a module loads. A static
+block, a static field initializer that may run code, or a computed member name
+that may run code makes the class `implicit`. Instance field values wait until
+construction, and method bodies wait until called.
+
 `--status exported,mentioned` picks statuses and `--status all` lists every
 one. The default answer counts what it leaves out. In JSON, `by_status` has
 all counts, `mention` the place, and `reason` why a definition is `implicit`
