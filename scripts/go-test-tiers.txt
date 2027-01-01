@@ -335,6 +335,10 @@ local      internal/groundtruth/groundtruth_test.go
 local      internal/groundtruth/offline_git_test.go
 local      internal/identity/identity_test.go
 local      internal/identity/offline_git_test.go
+local      internal/invocationlog/config_test.go
+local      internal/invocationlog/server_test.go
+local      internal/invocationlog/transport_unix_test.go
+local      internal/invocationlog/transport_windows_test.go
 local      internal/membudget/budget_test.go
 local      internal/membudget/offline_git_test.go
 local      internal/membudget/peers_unix_test.go

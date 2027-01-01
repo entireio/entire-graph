@@ -198,7 +198,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		return unexpectedArgumentsError("query", opts.Version, rest)
 	}
 	if flags.QueryFile != "" {
-		flags.Query, err = readTaskInput(ctx, flags.QueryFile, opts.Stdin)
+		flags.Query, err = opts.readTaskInput(ctx, flags.QueryFile)
 		if err != nil {
 			return fmt.Errorf("reading --query-file: %w", err)
 		}

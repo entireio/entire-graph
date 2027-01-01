@@ -1795,3 +1795,69 @@ func TestSnapshotRecordCacheSpoolsToDisk(t *testing.T) {
 		t.Fatalf("a failed spool replaced the blocking file: %v %v", info, err)
 	}
 }
+
+func TestConfigureInvocationLogging(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("ENTIRE_CONFIG_DIR", cfg)
+	t.Setenv("ENTIRE_GRAPH_LOG", "")
+	opts := Options{Env: EntireEnv{PluginDataDir: t.TempDir()}}
+	for _, arg := range []string{"--log", "--log=", "--log=yes", "--unknown"} {
+		if err := Run(t.Context(), opts, []string{"configure", arg}); err == nil {
+			t.Fatalf("accepted %q", arg)
+		}
+	}
+	if err := checkPreflight("dev", "configure --log=true"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg, "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("preflight or invalid flags wrote settings: %v", err)
+	}
+	for _, arg := range []string{"true", "false"} {
+		if err := Run(t.Context(), opts, []string{"configure", "--log=" + arg}); err != nil {
+			t.Fatal(err)
+		}
+		text, err := runDoctorForTest(t, opts, "--json")
+		if err != nil {
+			t.Fatalf("doctor: %v: %s", err, text)
+		}
+		var report struct {
+			Logging struct {
+				Enabled           bool
+				Source, Directory string
+			}
+		}
+		if err = json.Unmarshal([]byte(text), &report); err != nil {
+			t.Fatal(err)
+		}
+		got := report.Logging
+		if got.Source != "global" || got.Enabled != (arg == "true") || got.Directory != filepath.Join(opts.Env.PluginDataDir, "log") {
+			t.Fatalf("unexpected report %+v", got)
+		}
+	}
+}
+
+func TestEmbeddedDoctorInvalidSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ENTIRE_GRAPH_LOG", "")
+	t.Setenv("ENTIRE_CONFIG_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"graph":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, warnings bytes.Buffer
+	opts := Options{Env: EntireEnv{PluginDataDir: t.TempDir()}, Stdout: &out, Stderr: &warnings}
+	if err := Run(t.Context(), opts, []string{"doctor", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Logging struct {
+			Enabled bool
+			Source  string
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Logging.Enabled || report.Logging.Source != "invalid" || !strings.Contains(warnings.String(), "invocation logging disabled") {
+		t.Fatalf("logging=%+v stderr=%s", report.Logging, warnings.String())
+	}
+}

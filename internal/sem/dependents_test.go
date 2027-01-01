@@ -640,6 +640,14 @@ func TestAddDependentCountsBudgetExpiredWarnsAndKeepsResult(t *testing.T) {
 	}
 }
 
+func TestDependentScanMissingParserFacts(t *testing.T) {
+	for _, code := range []string{"E_PARSE_CRASH", "E_PARSE_MEMORY", "E_PARSE_BUDGET", "E_PARSE_WORKER", "E_BINARY"} {
+		if got := dependentsEvidenceState([]ProviderWarning{{Code: code, FilePath: "input.ts"}}); got != EvidenceRequiresVerification {
+			t.Errorf("%s left dependent evidence at %q", code, got)
+		}
+	}
+}
+
 // TestAddDependentCountsCleanScanIsPartialNotConfirmed pins the OTHER half of the same
 // contract: a scan that completes with no warnings at all is still a token-level heuristic (it
 // can miss a caller reached through an alias, reflection, or a generated binding), so it must

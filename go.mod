@@ -6,6 +6,7 @@ require (
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.4.1
 	charm.land/lipgloss/v2 v2.1.1
+	github.com/Microsoft/go-winio v0.6.4
 	github.com/entireio/cli v0.14.2-nightly.202612240615.360fff117.0.20261227223257-8e398088de98
 	github.com/klauspost/compress v1.21.0
 	github.com/pelletier/go-toml/v2 v2.4.3

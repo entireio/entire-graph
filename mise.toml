@@ -52,6 +52,10 @@ depends = ["test:tier diff-risk"]
 description = "Run robustness, resource limit and benchmark command tests"
 depends = ["test:tier robustness"]
 
+[tasks."test:settings"]
+description = "Verify concurrent settings updates against the pinned Entire CLI"
+run = "python3 -B scripts/test-settings-interop.py"
+
 [tasks."test:tiers"]
 description = "Check Go test file assignments and tier selection"
 env = { GIT_TERMINAL_PROMPT = "0" }
@@ -211,7 +215,7 @@ depends = ["check:shared", "test:local"]
 
 [tasks."check:full"]
 description = "Run the same checks with the full Go suite and both supplemental CI steps"
-depends = ["check:shared", "test", "test:race:guard", "test:nojsonv2"]
+depends = ["check:shared", "test", "test:race:guard", "test:nojsonv2", "test:settings"]
 
 [tasks."build:rust"]
 description = "Build the native graph companion"
