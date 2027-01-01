@@ -6166,3 +6166,74 @@ fn invalid(x: Item) { x.factory(); }";
     assert_eq!(rust_lines(lib, "path"), [6]);
     assert!(rust_lines(lib, "invalid").is_empty());
 }
+
+#[test]
+fn rust_qualified_trait_arguments_share_the_receiver_bindings() {
+    let lib = "struct Store<T>(T);
+trait Pick<T> { fn pick(&self); }
+impl<T> Pick<T> for Store<T> { fn pick(&self) {} }
+impl Pick<u8> for Store<u16> { fn pick(&self) {} }
+fn specialized(x:&Store<u16>) { Pick::<u8>::pick(x); }
+fn same(x:&Store<u8>) { Pick::<u8>::pick(x); }
+fn wrong(x:&Store<u16>) { Pick::<u32>::pick(x); }
+trait Pair<A,B> { fn pair(&self); }
+impl<T> Pair<T,Option<T>> for Store<T> { fn pair(&self) {} }
+fn nested(x:&Store<u8>) { Pair::<u8,Option<u8>>::pair(x); }
+fn inconsistent(x:&Store<u8>) { Pair::<u8,Option<u16>>::pair(x); }
+trait Index<const N:usize> { fn index(&self); }
+struct Buffer<const N:usize>;
+impl<const N:usize> Index<N> for Buffer<N> { fn index(&self) {} }
+fn known(x:&Buffer<4>) { Index::<0x4>::index(x); }
+fn distinct(x:&Buffer<4>) { Index::<5>::index(x); }";
+    for (caller, expected) in [
+        ("specialized", &[2, 4][..]),
+        ("same", &[2, 3]),
+        ("wrong", &[2]),
+        ("nested", &[8, 9]),
+        ("inconsistent", &[8]),
+        ("known", &[12, 14]),
+        ("distinct", &[12]),
+    ] {
+        assert_eq!(rust_lines(lib, caller), expected, "{caller}");
+    }
+}
+
+#[test]
+fn rust_trait_bindings_apply_to_local_requirements() {
+    let lib = "trait Mark<T> {}
+struct Key;
+impl Mark<u8> for Key {}
+struct Store<T>(T);
+trait Read<U> { fn read(&self); }
+impl<T: Mark<U>,U> Read<U> for Store<T> { fn read(&self) {} }
+fn valid(x:&Store<Key>) { Read::<u8>::read(x); }
+fn wrong(x:&Store<Key>) { Read::<u16>::read(x); }
+trait Take<T> {}
+impl<T> Take<T> for Store<T> {}
+struct Holder<T>(T);
+impl<T:Take<u8>> Holder<T> { fn open(&self) {} }
+fn same(x:&Holder<Store<u8>>) { x.open(); }
+fn other(x:&Holder<Store<u16>>) { x.open(); }";
+    assert_eq!(rust_lines(lib, "valid"), [5, 6]);
+    assert_eq!(rust_lines(lib, "wrong"), [5]);
+    assert_eq!(rust_lines(lib, "same"), [12]);
+    assert!(rust_lines(lib, "other").is_empty());
+}
+
+#[test]
+fn rust_braced_return_macros_keep_the_actual_method_body() {
+    let lib = "macro_rules! cfg_enabled { ($item:item) => { $item }; }
+macro_rules! result { () => { u8 }; }
+struct Item;
+cfg_enabled! {
+    impl Item {
+        fn get(&self) -> result!{} { 1 }
+        fn make() -> result! /* gap */ {} { 2 }
+        fn other(&self) -> result!() { 3 }
+    }
+}
+fn valid(x:Item) { x.get(); x.other(); Item::make(); }
+fn invalid(x:Item) { x.make(); }";
+    assert_eq!(rust_lines(lib, "valid"), [6, 7, 8]);
+    assert!(rust_lines(lib, "invalid").is_empty());
+}

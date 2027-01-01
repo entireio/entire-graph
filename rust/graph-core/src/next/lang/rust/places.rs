@@ -821,7 +821,15 @@ impl Places {
                         _ if *depth == 0 && receiver.is_none() && opens(node, b'(', src) => {
                             receiver = Some(macro_receiver(node).unwrap_or_default());
                         }
-                        _ if *depth == 0 && opens(node, b'{', src) => {
+                        // A braced macro in the return type is not the body.
+                        _ if *depth == 0
+                            && opens(node, b'{', src)
+                            && !tokens[..i]
+                                .iter()
+                                .rev()
+                                .find(|t| !matches!(t.ty(), b"line_comment" | b"block_comment"))
+                                .is_some_and(|t| t.ty() == b"!") =>
+                        {
                             if let Some(takes) = receiver {
                                 self.macro_receivers.insert(node.end(), takes);
                             }

@@ -1,0 +1,2 @@
+cases/rust-trait-shared-bindings full relation CALLS Rust:src/lib.rs:function:generic -> "Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82#2" # Read<Option<u16>> on Store<u16> uses the generic implementation. This implementation requires Option<u8>.
+cases/rust-trait-shared-bindings full relation CALLS Rust:src/lib.rs:function:matching -> "Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7#2" # Pick<u8> on Store<u8> uses the generic implementation. This implementation requires Store<u16>.

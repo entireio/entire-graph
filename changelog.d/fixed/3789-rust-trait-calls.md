@@ -34,5 +34,7 @@ use the complete argument and smart pointer types, including const bounds.
 Dot calls skip associated functions without a receiver, including defaults
 on smart pointers. Qualified calls retain the named trait and pointer type.
 Methods in conditional items need a self parameter for dot calls.
+Trait arguments and receiver types must agree on each implementation
+parameter. A macro in a return type no longer hides a method.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.

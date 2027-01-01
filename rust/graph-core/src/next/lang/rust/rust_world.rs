@@ -200,8 +200,17 @@ const STANDARD_METHODS: &[&str] = &[
 struct Bound {
     name: String,
     at: Option<At>,
-    /// Its type arguments, where they are types without parameters.
+    /// Ordered argument patterns, including references to impl parameters.
     arguments: Vec<Option<Key>>,
+}
+
+// One environment per candidate. A trait argument gives a structural
+// identity. Receiver slots also carry the full value needed for bounds
+// and return type substitution.
+#[derive(Default, Clone)]
+struct Bindings {
+    arguments: HashMap<String, Key>,
+    values: HashMap<String, Val>,
 }
 
 impl Bound {
@@ -210,16 +219,17 @@ impl Bound {
     }
 
     fn agrees(&self, arguments: &[Option<Key>]) -> bool {
-        self.fit(arguments) == Fit::Yes
+        self.fit(arguments, &mut Bindings::default()) == Fit::Yes
     }
 
-    fn fit(&self, arguments: &[Option<Key>]) -> Fit {
-        let mut bindings = HashMap::new();
+    fn fit(&self, arguments: &[Option<Key>], bindings: &mut Bindings) -> Fit {
         self.arguments
             .iter()
             .zip(arguments)
             .map(|(a, b)| match (a, b) {
-                (Some(a), Some(b)) => a.fit(b, &mut bindings),
+                // An open caller parameter requests all its specializations.
+                (Some(Key::Parameter(..)), _) => Fit::Yes,
+                (Some(a), Some(b)) => a.fit(b, &mut bindings.arguments),
                 _ => Fit::Yes,
             })
             .min()
@@ -385,17 +395,16 @@ impl Key {
         }
     }
 
-    fn fit<'a>(&'a self, other: &Self, bindings: &mut HashMap<usize, &'a Key>) -> Fit {
+    fn fit(&self, other: &Self, bindings: &mut HashMap<String, Key>) -> Fit {
         match (self, other) {
-            (_, Self::Parameter(slot, _)) => match bindings.get(slot) {
-                Some(prev) if *prev != self => Fit::No,
-                Some(_) => Fit::Yes,
+            (Self::Parameter(..), _) => Fit::Unknown,
+            (_, Self::Parameter(_, name)) => match bindings.get(name) {
+                Some(prev) => self.fit(prev, &mut HashMap::new()),
                 None => {
-                    bindings.insert(*slot, self);
+                    bindings.insert(name.clone(), self.clone());
                     Fit::Yes
                 }
             },
-            (Self::Parameter(..), _) => Fit::Unknown,
             (Self::Foreign(a), Self::Foreign(b)) => foreign_fit(a, b),
             (Self::Composite(x, a), Self::Composite(y, b)) if x == y && a.len() == b.len() => a
                 .iter()
@@ -555,23 +564,69 @@ struct Traits {
 fn rust_dot_eligibility_requires_positive_receiver_evidence() {
     let mut traits = Traits::default();
     let method = (0, 0);
-    assert!(!traits.has_receiver(method));
-    for (takes, eligible) in [
-        (Takes::None, false),
-        (Takes::Value, true),
-        (Takes::Shared, true),
-        (Takes::Mut, true),
-        (Takes::Pointer, true),
+    assert_eq!(traits.receiver(method), None);
+    for takes in [
+        Takes::None,
+        Takes::Value,
+        Takes::Shared,
+        Takes::Mut,
+        Takes::Pointer,
     ] {
         traits.takes.insert(method, takes);
-        assert_eq!(traits.has_receiver(method), eligible, "{takes:?}");
+        assert_eq!(traits.receiver(method), Some(takes != Takes::None));
+    }
+}
+
+#[test]
+fn rust_dot_eligibility_leaves_missing_impl_facts_to_the_name_pass() {
+    // The declaration scan found a method in another file, but that file
+    // supplied no receiver facts. Model the post-parse state deterministically.
+    let inv = Inventory::default();
+    let registry = modules::RustRegistry::new(&inv);
+    let ty = (0, 0);
+    let method = (1, 0);
+    for (takes, expected) in [
+        (None, Call::Undecided),
+        (Some(Takes::None), Call::Nothing),
+        (
+            Some(Takes::Shared),
+            Member::Own(method).call(Through::Parameter),
+        ),
+    ] {
+        let world = World::default();
+        let mut traits = Traits::default();
+        traits
+            .given
+            .entry(ty)
+            .or_default()
+            .entry("go".into())
+            .or_default()
+            .of_traits
+            .push(method);
+        if let Some(takes) = takes {
+            traits.takes.insert(method, takes);
+        }
+        world.traits.get_or_init(|| traits);
+        let resolver = Resolver {
+            inv: &inv,
+            registry: &registry,
+            world: &world,
+            facts: &|_| None,
+        };
+        assert_eq!(
+            resolver
+                .value_method(ty, &[], "go")
+                .call(Through::Parameter),
+            expected
+        );
     }
 }
 
 impl Traits {
-    // A symbol alone does not establish that dot syntax is valid.
-    fn has_receiver(&self, method: At) -> bool {
-        self.takes.get(&method).is_some_and(|t| *t != Takes::None)
+    // None means there is no parameter evidence. Only Some(false)
+    // establishes that the function is receiverless.
+    fn receiver(&self, method: At) -> Option<bool> {
+        self.takes.get(&method).map(|t| *t != Takes::None)
     }
 
     fn take(&mut self, written: &[Declared], methods: &HashMap<String, At>) {
@@ -998,13 +1053,10 @@ impl<'r> Resolver<'r> {
                 *shape,
                 items
                     .iter()
-                    .map(|item| match item.as_ref()? {
-                        Argument::Parameter(i, name) => Some(Key::Parameter(*i, name.clone())),
-                        item => self.argument_key(file, item),
-                    })
+                    .map(|item| self.argument_key(file, item.as_ref()?))
                     .collect(),
             )),
-            Argument::Parameter(..) => None,
+            Argument::Parameter(i, name) => Some(Key::Parameter(*i, name.clone())),
             Argument::Primitive(name) => Some(Key::Foreign(name.clone())),
             Argument::Literal(value) => Some(Key::Literal(value.clone())),
             Argument::Named(name) => {
@@ -1222,19 +1274,7 @@ impl<'r> Resolver<'r> {
                     out.by_symbol.insert(at, out.all.len());
                     out.all.push(Trait {
                         inputs: t.inputs.clone(),
-                        supers: t
-                            .supers
-                            .iter()
-                            .map(|s| {
-                                let mut bound = self.bound(i, s);
-                                for (arg, slot) in s.arguments.iter().zip(&mut bound.arguments) {
-                                    if let Some(Argument::Parameter(index, name)) = arg {
-                                        *slot = Some(Key::Parameter(*index, name.clone()));
-                                    }
-                                }
-                                bound
-                            })
-                            .collect(),
+                        supers: t.supers.iter().map(|s| self.bound(i, s)).collect(),
                         methods,
                         inherent: HashMap::new(),
                         impls: Vec::new(),
@@ -1409,22 +1449,22 @@ impl<'r> Resolver<'r> {
 
     /// Bind parameters once for the whole pattern, including nested holders.
     fn matches_arguments(&self, pattern: &[Val], actual: &[Val], budget: &mut usize) -> Fit {
-        self.match_args(pattern, actual, &mut HashMap::new(), budget)
+        self.match_args(pattern, actual, &mut Bindings::default(), budget)
     }
 
     fn match_args(
         &self,
         pattern: &[Val],
         actual: &[Val],
-        bindings: &mut HashMap<String, Val>,
+        bindings: &mut Bindings,
         budget: &mut usize,
     ) -> Fit {
         // A bound on T can mention N even in Store<T, N>. Bind all
         // positions before testing the first one.
-        if bindings.is_empty() && pattern.len() > 1 {
+        if bindings.values.is_empty() && pattern.len() > 1 {
             let mut left = *budget;
             for (p, v) in pattern.iter().zip(actual) {
-                collect_bindings(p, v, bindings, &mut left);
+                collect_bindings(p, v, &mut bindings.values, &mut left);
             }
         }
         let mut fit = Fit::Yes;
@@ -1443,7 +1483,7 @@ impl<'r> Resolver<'r> {
         &self,
         expected: &Val,
         value: &Val,
-        bindings: &mut HashMap<String, Val>,
+        bindings: &mut Bindings,
         budget: &mut usize,
     ) -> Fit {
         if *budget == 0 {
@@ -1460,7 +1500,16 @@ impl<'r> Resolver<'r> {
                 },
                 _,
             ) => {
-                if let Some(prev) = bindings.get(p) {
+                if let Some(key) = bindings.arguments.get(p) {
+                    let Some(actual) = value.argument_key() else {
+                        return Fit::Unknown;
+                    };
+                    let fit = actual.fit(key, &mut HashMap::new());
+                    if fit != Fit::Yes {
+                        return fit;
+                    }
+                }
+                if let Some(prev) = bindings.values.get(p) {
                     if prev.has_unknown() || value.has_unknown() {
                         return Fit::Unknown;
                     }
@@ -1475,15 +1524,22 @@ impl<'r> Resolver<'r> {
                         return Fit::No;
                     }
                 } else {
-                    bindings.insert(p.clone(), value.clone());
+                    bindings.values.insert(p.clone(), value.clone());
                 }
                 if traits.is_empty() {
                     return self.meets(value, traits, *allows_unsized, budget);
                 }
-                let required = traits
-                    .iter()
-                    .map(|b| b.specialize(|_, name| bindings.get(name).and_then(Val::argument_key)))
-                    .collect::<Option<Vec<_>>>();
+                let required =
+                    traits
+                        .iter()
+                        .map(|b| {
+                            b.specialize(|_, name| {
+                                bindings.arguments.get(name).cloned().or_else(|| {
+                                    bindings.values.get(name).and_then(Val::argument_key)
+                                })
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>();
                 required.map_or(Fit::Unknown, |bounds| {
                     self.meets(value, &bounds, *allows_unsized, budget)
                 })
@@ -1520,6 +1576,24 @@ impl<'r> Resolver<'r> {
         }
     }
 
+    // Bind the trait first so even a bound on the first receiver slot
+    // can use a later parameter, or one supplied only by the trait.
+    fn impl_fit(
+        &self,
+        bound: &Bound,
+        arguments: &[Option<Key>],
+        pattern: &Val,
+        value: &Val,
+        budget: &mut usize,
+    ) -> Fit {
+        let mut bindings = Bindings::default();
+        let fit = bound.fit(arguments, &mut bindings);
+        if fit == Fit::No {
+            return fit;
+        }
+        fit.min(self.match_value(pattern, value, &mut bindings, budget))
+    }
+
     /// A missing local bound rules out an impl even if a different bound
     /// is external. Any one matching implementation proves a local bound.
     fn meets(
@@ -1549,10 +1623,6 @@ impl<'r> Resolver<'r> {
             };
         }
         let traits = self.traits();
-        let args = match value {
-            Val::Type(_, args) | Val::Foreign(_, args) => args.as_ref(),
-            _ => &[][..],
-        };
         let mut fit = Fit::Yes;
         for bound in required.iter().filter(|b| !b.external_marker()) {
             let Some(&t) = bound.at.and_then(|at| traits.by_symbol.get(&at)) else {
@@ -1572,17 +1642,9 @@ impl<'r> Resolver<'r> {
                     return Fit::Unknown;
                 }
                 *budget -= 1;
-                let fit = bound.fit(arguments);
-                if fit != Fit::No {
-                    found = found.max(fit.min(self.match_value(
-                        pattern,
-                        value,
-                        &mut HashMap::new(),
-                        budget,
-                    )));
-                    if found == Fit::Yes {
-                        break;
-                    }
+                found = found.max(self.impl_fit(bound, arguments, pattern, value, budget));
+                if found == Fit::Yes {
+                    break;
                 }
             }
             if found == Fit::Yes {
@@ -1602,17 +1664,9 @@ impl<'r> Resolver<'r> {
                 }
                 *budget -= 1;
                 let im = &traits.impls[i];
-                let fit = bound.fit(&im.arguments);
-                if fit != Fit::No {
-                    let receiver = if matches!(value, Val::Foreign(..)) {
-                        self.match_value(&im.receiver, value, &mut HashMap::new(), budget)
-                    } else {
-                        self.matches_arguments(&im.on, args, budget)
-                    };
-                    found = found.max(fit.min(receiver));
-                    if found == Fit::Yes {
-                        break;
-                    }
+                found = found.max(self.impl_fit(bound, &im.arguments, &im.receiver, value, budget));
+                if found == Fit::Yes {
+                    break;
                 }
             }
             fit = fit.min(found);
@@ -1652,7 +1706,7 @@ impl<'r> Resolver<'r> {
     fn select_method(&self, ty: At, arguments: &[Val], name: &str, dot: bool) -> Option<Member> {
         let traits = self.traits();
         let given = traits.given.get(&ty).and_then(|g| g.get(name));
-        let takes = |m: At| traits.takes.get(&m).copied().unwrap_or_default();
+        let takes = |m: At| traits.takes.get(&m).copied();
         let mut budget = MAX_TRAITS;
         let mut applies = |i: usize| {
             budget = budget.checked_sub(1)?;
@@ -1661,7 +1715,7 @@ impl<'r> Resolver<'r> {
         let mut uncertain = false;
         let mut own = None;
         for &m in given.into_iter().flat_map(|g| &g.own) {
-            if dot && !traits.has_receiver(m) {
+            if dot && !traits.receiver(m)? {
                 continue;
             }
             let fit = applies(*traits.owner.get(&m)?)?;
@@ -1674,7 +1728,7 @@ impl<'r> Resolver<'r> {
             }
         }
         if let Some((m, Fit::Yes)) = own {
-            if !dot || takes(m) == Takes::Pointer {
+            if !dot || takes(m) == Some(Takes::Pointer) {
                 return Some(Member::Own(m));
             }
         }
@@ -1685,8 +1739,10 @@ impl<'r> Resolver<'r> {
             return Some(Member::Uncertain);
         }
         let relevant = |m| {
-            !dot || traits.has_receiver(m)
-                && own.is_none_or(|(o, fit)| fit != Fit::Yes || takes(m) < takes(o))
+            Some(
+                !dot || traits.receiver(m)?
+                    && own.is_none_or(|(o, fit)| fit != Fit::Yes || takes(m) < takes(o)),
+            )
         };
         let mut other = None;
         let mut proven = None;
@@ -1707,7 +1763,7 @@ impl<'r> Resolver<'r> {
         };
         for &m in given.into_iter().flat_map(|g| &g.of_traits) {
             let owner = traits.owner.get(&m).copied();
-            if relevant(m) && consider(owner, Member::Own(m))? {
+            if relevant(m)? && consider(owner, Member::Own(m))? {
                 return Some(Member::Several);
             }
         }
@@ -1719,7 +1775,7 @@ impl<'r> Resolver<'r> {
             };
             if !im.methods.contains_key(name)
                 && !self.symbol(m).bodyless
-                && relevant(m)
+                && relevant(m)?
                 && consider(Some(i), Member::Inherited(m))?
             {
                 return Some(Member::Several);
@@ -1776,7 +1832,7 @@ impl<'r> Resolver<'r> {
             // An associated function neither wins a dot call nor competes
             // with a method on this pointer or a later dereference.
             let given = if let Some(&m) = im.methods.get(name) {
-                if !traits.has_receiver(m) {
+                if traits.receiver(m) != Some(true) {
                     continue;
                 }
                 Member::Own(m)
@@ -1785,7 +1841,7 @@ impl<'r> Resolver<'r> {
                 let Some(&m) = traits.all[t].methods.get(name) else {
                     continue;
                 };
-                if !traits.has_receiver(m) || self.symbol(m).bodyless {
+                if traits.receiver(m) != Some(true) || self.symbol(m).bodyless {
                     continue;
                 }
                 Member::Inherited(m)
@@ -1793,7 +1849,7 @@ impl<'r> Resolver<'r> {
             let Val::Held(_, pattern) = &*im.receiver else {
                 continue;
             };
-            match self.match_value(pattern, held, &mut HashMap::new(), &mut budget) {
+            match self.match_value(pattern, held, &mut Bindings::default(), &mut budget) {
                 Fit::Yes if found.is_none() => found = Some(given),
                 Fit::No => {}
                 _ => return Some(Member::Several),
@@ -1911,7 +1967,8 @@ impl<'r> Resolver<'r> {
         let traits = self.traits();
         let position = |b: &Bound| traits.by_symbol.get(&b.at?).copied();
         // A receiverless function participates in T::f, never in x.f().
-        let applicable = |method: At| access == Access::Path || traits.has_receiver(method);
+        let applicable =
+            |method: At| access == Access::Path || traits.receiver(method) == Some(true);
         let mut object_method = None;
         if dynamic {
             let inherent = bounds.iter().find_map(position);
@@ -2000,7 +2057,7 @@ impl<'r> Resolver<'r> {
 
     // All bounds must hold for one and the same receiver. A generic impl
     // can also be witnessed by a specialization of a required trait.
-    fn satisfies(&self, candidate: &Impl, required: &[Bound]) -> bool {
+    fn satisfies(&self, candidate: &Impl, required: &[Bound], bindings: &Bindings) -> bool {
         if required.is_empty() {
             return true;
         }
@@ -2032,7 +2089,8 @@ impl<'r> Resolver<'r> {
                 // against the same proposed receiver.
                 let partial = specialize_receiver(receiver, &witness.receiver, &mut budget);
                 let common = specialize_receiver(&witness.receiver, &partial, &mut budget);
-                if self.match_value(receiver, &common, &mut HashMap::new(), &mut budget) == Fit::Yes
+                if self.match_value(receiver, &common, &mut bindings.clone(), &mut budget)
+                    == Fit::Yes
                     && self.meets(&common, required, false, &mut budget) == Fit::Yes
                 {
                     return true;
@@ -2131,28 +2189,35 @@ impl<'r> Resolver<'r> {
             let Some(&method) = im.methods.get(name) else {
                 continue;
             };
-            if traits.has_receiver(reach.method) != traits.has_receiver(method)
-                || !reach.asked.iter().any(|b| b.agrees(&im.arguments))
-                || (!specializations.is_empty()
-                    && !specializations.iter().any(|b| b.agrees(&im.arguments)))
-            {
+            if traits.receiver(reach.method) != traits.receiver(method) {
                 continue;
             }
+            let Some(mut bindings) = reach.asked.iter().find_map(|bound| {
+                let mut env = Bindings::default();
+                if bound.fit(&im.arguments, &mut env) != Fit::Yes {
+                    return None;
+                }
+                if specializations.is_empty() {
+                    return Some(env);
+                }
+                specializations.iter().find_map(|actual| {
+                    let mut trial = env.clone();
+                    (actual.fit(&im.arguments, &mut trial) == Fit::Yes).then_some(trial)
+                })
+            }) else {
+                continue;
+            };
             if let Some(value) = concrete {
                 if budget == 0 {
                     return Vec::new();
                 }
                 budget -= 1;
-                let fit = match value {
-                    Val::Type(_, args) => self.matches_arguments(&im.on, args, &mut budget),
-                    _ => self.match_value(&im.receiver, value, &mut HashMap::new(), &mut budget),
-                };
-                if fit < Fit::External
+                if self.match_value(&im.receiver, value, &mut bindings, &mut budget) != Fit::Yes
                     || self.meets(value, &constraints, false, &mut budget) != Fit::Yes
                 {
                     continue;
                 }
-            } else if !self.satisfies(im, &constraints) {
+            } else if !self.satisfies(im, &constraints, &bindings) {
                 continue;
             }
             found.push(method);
@@ -2522,7 +2587,7 @@ impl<'r> Resolver<'r> {
                 };
                 // Bind from the whole impl pattern, including nested and
                 // reordered parameters, exactly as for method selection.
-                let mut given = HashMap::new();
+                let mut given = Bindings::default();
                 if let Some(&i) = traits.owner.get(&method) {
                     let mut budget = MAX_TRAITS;
                     if self.match_args(&traits.impls[i].on, arguments, &mut given, &mut budget)
@@ -2531,7 +2596,7 @@ impl<'r> Resolver<'r> {
                         return None;
                     }
                 }
-                (method, given)
+                (method, given.values)
             }
             Val::Bounds {
                 traits,
