@@ -6333,3 +6333,81 @@ fn split<T,U,X: Fetch<Option<T>> + Mark<U>>(x:X) { x.fetch(); }";
     assert_eq!(rust_lines(lib, "same"), [1, 5]);
     assert_eq!(rust_lines(lib, "split"), [1, 5, 6]);
 }
+
+#[test]
+fn rust_nominal_defaults_inside_trait_arguments() {
+    let lib = "mod types {
+    pub struct Tag;
+    pub struct Wrap<T = Tag, U = Option<T>, const N: usize = 4>(pub T, pub U);
+    pub struct Outer<T = Wrap>(pub T);
+}
+use types::{Wrap,Outer};
+struct Tag;
+struct Small;
+struct Other;
+struct Wide;
+trait Fetch<T = Option<Outer>> { fn fetch(&self); }
+impl Fetch for Small { fn fetch(&self) {} }
+impl Fetch<Option<Outer<Wrap<Tag>>>> for Other { fn fetch(&self) {} }
+impl Fetch<Option<Outer<Wrap<Tag,Option<Tag>,5>>>> for Wide { fn fetch(&self) {} }
+fn implicit(x:&dyn Fetch) { x.fetch(); }
+fn explicit(x:&dyn Fetch<Option<Outer<Wrap<types::Tag,Option<types::Tag>,4>>>>) { x.fetch(); }
+fn local(x:&dyn Fetch<Option<Outer<Wrap<Tag,Option<Tag>,4>>>>) { x.fetch(); }
+fn wide(x:&dyn Fetch<Option<Outer<Wrap<Tag,Option<Tag>,5>>>>) { x.fetch(); }
+fn named(x:&Small) { Fetch::<Option<Outer<Wrap>>>::fetch(x); }
+fn opaque(x:&dyn Fetch<Option<Outer<Wrap<Missing>>>>) { x.fetch(); }";
+    for (caller, line) in [
+        ("implicit", 12),
+        ("explicit", 12),
+        ("local", 13),
+        ("wide", 14),
+        ("named", 12),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [11, line], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "opaque"), [11]);
+}
+
+#[test]
+fn rust_self_defaults_follow_the_candidate_through_nested_arguments() {
+    let lib = "struct Wrap<T = u8>(T);
+trait Join<T = Option<Self>, U = (T,Self)>: Sized { fn join(&self); }
+impl<T> Join for Wrap<T> { fn join(&self) {} }
+struct B;
+impl Join<Option<B>,(Option<B>,B)> for B { fn join(&self) {} }
+struct C;
+impl Join<Option<B>,(Option<B>,B)> for C { fn join(&self) {} }
+fn defaulted<X:Join>(x:X) { x.join(); }
+fn explicit<X>(x:X) where X:Join<Option<X>,(Option<X>,X)> { x.join(); }
+fn concrete<X:Join<Option<B>,(Option<B>,B)>>(x:X) { x.join(); }
+fn named(x:&Wrap<u8>) { Join::<Option<Wrap>>::join(x); }
+fn wrong(x:&Wrap<u16>) { Join::<Option<Wrap>>::join(x); }
+trait Child: Join {}
+impl Child for B {}
+fn child<X:Child>(x:X) { x.join(); }";
+    assert_eq!(rust_lines(lib, "defaulted"), [2, 3, 5]);
+    assert_eq!(rust_lines(lib, "explicit"), [2, 3, 5]);
+    assert_eq!(rust_lines(lib, "concrete"), [2, 5, 7]);
+    assert_eq!(rust_lines(lib, "named"), [2, 3]);
+    assert_eq!(rust_lines(lib, "wrong"), [2]);
+    assert_eq!(rust_lines(lib, "child"), [2, 5]);
+}
+
+#[test]
+fn rust_recursive_nominal_defaults_leave_the_specialization_unknown() {
+    let lib = "struct A<T=B>(T);
+struct B<T=A>(T);
+trait Read<T=A> { fn read(&self); }
+struct Item;
+impl Read for Item { fn read(&self) {} }
+fn cyclic(x:&dyn Read) { x.read(); }
+fn nested(x:&dyn Read<B>) { x.read(); }
+struct Done<T=Done<u8>>(T);
+impl Read<Done> for Item { fn read(&self) {} }
+fn finite(x:&dyn Read<Done<Done<u8>>>) { x.read(); }
+fn inferred(x:&Item) { Read::read(x); }";
+    assert_eq!(rust_lines(lib, "cyclic"), [3]);
+    assert_eq!(rust_lines(lib, "nested"), [3]);
+    assert_eq!(rust_lines(lib, "finite"), [3, 9]);
+    assert_eq!(rust_lines(lib, "inferred"), [3, 9]);
+}

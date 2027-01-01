@@ -36,6 +36,7 @@ pub(crate) struct Name {
 /// A type argument of a trait.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Argument {
+    SelfType,
     Inferred,
     Named(Name),
     Composite(Shape, Vec<Option<Argument>>),
@@ -223,7 +224,6 @@ pub(crate) struct Trait {
     /// Where the declaration ends.
     pub end: usize,
     pub supers: Vec<Name>,
-    pub defaults: Vec<Option<Argument>>,
     pub methods: Vec<Member>,
     /// The explicit first parameter, including receivers like self: Arc<Self>.
     pub first_types: HashMap<String, Ty>,
@@ -273,6 +273,8 @@ pub(crate) struct Places {
     types: Vec<Ty>,
     locals: Vec<Local>,
     declarations: Vec<Declaration>,
+    /// Trait and nominal defaults in argument syntax, keyed by declaration end.
+    pub argument_defaults: HashMap<usize, Vec<Option<Argument>>>,
     /// By name, each with a function item among them after `finish`.
     nested: HashMap<String, Nested>,
     /// Name, offset and whether the site calls the function directly.
@@ -583,10 +585,12 @@ impl Places {
                     dynamic: false,
                 });
                 cx.around.own = Some(ty);
+                if !defaults.is_empty() {
+                    self.argument_defaults.insert(n.end(), defaults);
+                }
                 self.traits.push(Trait {
                     end: n.end(),
                     supers,
-                    defaults,
                     methods: members(n, src),
                     first_types: first_types(self, n, src, cx),
                     inputs: method_inputs(n, src, cx),
@@ -603,6 +607,15 @@ impl Places {
                     slots.push((name.to_owned(), default));
                 })
                 .into();
+                // Receiver values also need the full Ty (for fields and
+                // projections). Argument keys retain declaration slot indices.
+                if slots.iter().any(|(_, default)| default.is_some()) {
+                    let arguments = slots
+                        .iter()
+                        .map(|(_, node)| trait_argument((*node)?, src, &inner, 0))
+                        .collect();
+                    self.argument_defaults.insert(n.end(), arguments);
+                }
                 let (params, defaults) = slots
                     .into_iter()
                     .map(|(name, default)| {
@@ -1374,11 +1387,10 @@ impl Places {
             }
         }
         self.types.iter_mut().for_each(|t| resolve(t, scopes));
-        self.traits.sort_by_key(|t| t.end);
+        for default in self.argument_defaults.values_mut().flatten().flatten() {
+            default.resolve(scopes);
+        }
         for t in &mut self.traits {
-            for default in t.defaults.iter_mut().flatten() {
-                default.resolve(scopes);
-            }
             t.supers.iter_mut().for_each(|s| s.resolve(scopes));
             t.first_types
                 .values_mut()
@@ -1870,7 +1882,7 @@ fn trait_argument(a: Node, src: &[u8], cx: &Context, depth: u32) -> Option<Argum
             if path[0] == "_" {
                 Some(Argument::Inferred)
             } else if path[0] == "Self" {
-                None
+                (path.len() == 1).then_some(Argument::SelfType)
             } else if let Some(i) = cx.around.generics.iter().position(|g| g.name == path[0]) {
                 (path.len() == 1).then(|| Argument::Parameter(i, path[0].clone()))
             } else {
@@ -2000,7 +2012,25 @@ fn bounds(n: Node, src: &[u8], cx: &Context) -> Vec<Name> {
 }
 
 fn generic(name: String, list: Option<Node>, src: &[u8], cx: &Context) -> Generic {
-    let traits = list.map(|b| bounds(b, src, cx)).unwrap_or_default();
+    // In T: Merge<T>, the explicit argument is the bounded receiver,
+    // just like the implicit argument of Merge<Rhs = Self>.
+    fn bind_receiver(arg: &mut Argument, receiver: &str) {
+        match arg {
+            Argument::Parameter(_, name) if name == receiver => *arg = Argument::SelfType,
+            Argument::Composite(_, parts) => {
+                for part in parts.iter_mut().flatten() {
+                    bind_receiver(part, receiver);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut traits = list.map(|b| bounds(b, src, cx)).unwrap_or_default();
+    for bound in &mut traits {
+        for arg in bound.arguments.iter_mut().flatten() {
+            bind_receiver(arg, &name);
+        }
+    }
     let allows_unsized = list.is_some_and(|b| {
         b.children().into_iter().any(|bound| {
             bound.ty() == b"removed_trait_bound"

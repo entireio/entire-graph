@@ -38,5 +38,7 @@ Trait arguments and receiver types must agree on each implementation
 parameter. A macro in a return type no longer hides a method.
 Trait calls respect default arguments and repeated nested parameters.
 A unique implementation remains visible with an external trait bound.
+Nested type defaults and defaults referring to Self select the same
+implementations as their explicit spellings.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.

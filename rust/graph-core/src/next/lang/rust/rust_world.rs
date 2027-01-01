@@ -195,6 +195,14 @@ const STANDARD_METHODS: &[&str] = &[
     "zip",
 ];
 
+// Track declaration slots, not just type names. A default may refer to
+// the same type with that slot supplied explicitly.
+#[derive(Default)]
+struct Expansion {
+    active: Vec<(At, usize)>,
+    parts: usize,
+}
+
 /// A trait a bound names, and its declaration in this repository, if any.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Bound {
@@ -243,6 +251,30 @@ impl Bindings {
 impl Bound {
     fn external_marker(&self) -> bool {
         self.at.is_none() && MARKERS.contains(&self.name.as_str())
+    }
+
+    // Self is relative to the candidate, including when it occurs inside
+    // a default. Substitute before indexing an impl and before comparing
+    // a bound with that impl. Unresolved positions never become wildcards.
+    fn on_receiver(&self, pattern: &Val) -> std::borrow::Cow<'_, Bound> {
+        if !self
+            .arguments
+            .iter()
+            .flatten()
+            .any(|k| k.contains(&Key::SelfType))
+        {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let receiver = pattern.structural_key(true);
+        let mut bound = self.clone();
+        let mut left = MAX_PARTS;
+        let bindings = receiver.map(|key| HashMap::from([(Key::SelfType, key)]));
+        for arg in &mut bound.arguments {
+            if let Some(key) = arg.as_ref().filter(|k| k.contains(&Key::SelfType)) {
+                *arg = bindings.as_ref().and_then(|b| key.resolved(b, &mut left));
+            }
+        }
+        std::borrow::Cow::Owned(bound)
     }
 
     fn agrees(&self, arguments: &[Option<Key>]) -> bool {
@@ -313,6 +345,10 @@ impl Val {
     // Only the outer name is an index key. An argument compared with
     // a written bound must keep every type and const slot.
     fn argument_key(&self) -> Option<Key> {
+        self.structural_key(false)
+    }
+
+    fn structural_key(&self, pattern: bool) -> Option<Key> {
         let application = |base: Key, args: &[Val]| {
             if args.is_empty() {
                 return base;
@@ -320,7 +356,7 @@ impl Val {
             Key::Composite(
                 Shape::Application,
                 std::iter::once(Some(base))
-                    .chain(args.iter().map(Val::argument_key))
+                    .chain(args.iter().map(|a| a.structural_key(pattern)))
                     .collect(),
             )
         };
@@ -342,15 +378,19 @@ impl Val {
             application(Key::Foreign(path), args)
         };
         Some(match self {
+            Val::Bounds {
+                param: Some(name), ..
+            } if pattern => Key::Impl(name.clone()),
             Val::Type(at, args) => application(Key::Type(*at), args),
             Val::Foreign(name, args) => application(Key::Foreign(name.clone()), args),
             Val::Primitive(name, _) => Key::Foreign(name.clone()),
             Val::Literal(n) => Key::Literal(n.clone()),
             Val::Held(h, inner) => wrapper(*h, std::slice::from_ref(inner)),
             Val::Composite(Shape::Wrapper(h), args) => wrapper(*h, args),
-            Val::Composite(shape, items) => {
-                Key::Composite(*shape, items.iter().map(Val::argument_key).collect())
-            }
+            Val::Composite(shape, items) => Key::Composite(
+                *shape,
+                items.iter().map(|a| a.structural_key(pattern)).collect(),
+            ),
             _ => return None,
         })
     }
@@ -404,6 +444,7 @@ impl Val {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Key {
+    SelfType,
     Type(At),
     Composite(Shape, Vec<Option<Key>>),
     Parameter(usize, String),
@@ -418,7 +459,7 @@ enum Key {
 impl Key {
     fn indexable(&self) -> bool {
         match self {
-            Self::Parameter(..) | Self::Impl(_) | Self::Inferred => false,
+            Self::SelfType | Self::Parameter(..) | Self::Impl(_) | Self::Inferred => false,
             Self::Composite(_, parts) => parts
                 .iter()
                 .all(|p| p.as_ref().is_some_and(Self::indexable)),
@@ -432,7 +473,7 @@ impl Key {
     fn resolved(&self, bindings: &HashMap<Key, Key>, left: &mut usize) -> Option<Key> {
         *left = left.checked_sub(1)?;
         match self {
-            Self::Impl(_) | Self::Parameter(..) if bindings.contains_key(self) => {
+            Self::SelfType | Self::Impl(_) | Self::Parameter(..) if bindings.contains_key(self) => {
                 bindings.get(self)?.resolved(bindings, left)
             }
             Self::Composite(shape, parts) => {
@@ -455,7 +496,14 @@ impl Key {
 
     fn fit(&self, other: &Self, bindings: &mut HashMap<Key, Key>) -> Fit {
         match (self, other) {
-            (Self::Inferred, _) | (_, Self::Inferred) => Fit::Yes,
+            (Self::Inferred, key) | (key, Self::Inferred) => {
+                let mut left = MAX_PARTS;
+                if key.resolved(bindings, &mut left).is_some() {
+                    Fit::Yes
+                } else {
+                    Fit::Unknown
+                }
+            }
             (value, var @ (Self::Impl(_) | Self::Parameter(..)))
             | (var @ (Self::Impl(_) | Self::Parameter(..)), value) => {
                 let mut left = MAX_PARTS;
@@ -1121,19 +1169,27 @@ impl<'r> Resolver<'r> {
         file == from || place.is_none_or(|(k, module)| k == krate && module.starts_with(path))
     }
 
-    fn argument_key(&self, file: u32, a: &Argument) -> Option<Key> {
-        match a {
-            Argument::Composite(shape, items) => Some(Key::Composite(
+    fn argument_key(&self, file: u32, a: &Argument, expansion: &mut Expansion) -> Option<Key> {
+        let (base, args) = match a {
+            Argument::Composite(Shape::Application, items) => {
+                let (first, args) = items.split_first()?;
+                (first.as_ref()?, args)
+            }
+            _ => (a, &[][..]),
+        };
+        let mut key = match base {
+            Argument::Composite(shape, items) => Key::Composite(
                 *shape,
                 items
                     .iter()
-                    .map(|item| self.argument_key(file, item.as_ref()?))
+                    .map(|item| self.argument_key(file, item.as_ref()?, expansion))
                     .collect(),
-            )),
-            Argument::Inferred => Some(Key::Inferred),
-            Argument::Parameter(i, name) => Some(Key::Parameter(*i, name.clone())),
-            Argument::Primitive(name) => Some(Key::Foreign(name.clone())),
-            Argument::Literal(value) => Some(Key::Literal(value.clone())),
+            ),
+            Argument::SelfType => Key::SelfType,
+            Argument::Inferred => Key::Inferred,
+            Argument::Parameter(i, name) => Key::Parameter(*i, name.clone()),
+            Argument::Primitive(name) => Key::Foreign(name.clone()),
+            Argument::Literal(value) => Key::Literal(value.clone()),
             Argument::Named(name) => {
                 match name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty)) {
                     Some(at)
@@ -1142,13 +1198,27 @@ impl<'r> Resolver<'r> {
                             "struct" | "enum" | "union" | "type"
                         ) =>
                     {
-                        Some(Key::Type(at))
+                        Key::Type(at)
                     }
-                    Some(_) => None,
-                    None => foreign_type(name).map(Key::Foreign),
+                    Some(_) => return None,
+                    None => Key::Foreign(foreign_type(name)?),
                 }
             }
+        };
+        // Resolve the head of an application only after reading its
+        // explicit slots. Wrap<u16> must never first become Wrap<u8>.
+        let mut arguments: Vec<_> = args
+            .iter()
+            .map(|a| self.argument_key(file, a.as_ref()?, expansion))
+            .collect();
+        if let Key::Type(at) = key {
+            self.complete_arguments(at, &mut arguments, false, expansion);
         }
+        if !arguments.is_empty() {
+            arguments.insert(0, Some(key));
+            key = Key::Composite(Shape::Application, arguments);
+        }
+        Some(key)
     }
 
     fn bound(&self, file: u32, name: &Name, infer: bool) -> Bound {
@@ -1166,13 +1236,14 @@ impl<'r> Resolver<'r> {
             None => !name.plain,
             _ => false,
         };
+        let mut expansion = Expansion::default();
         let mut arguments: Vec<_> = name
             .arguments
             .iter()
-            .map(|a| self.argument_key(file, a.as_ref()?))
+            .map(|a| self.argument_key(file, a.as_ref()?, &mut expansion))
             .collect();
         if let Some(at) = at {
-            self.trait_defaults(at, &mut arguments, infer);
+            self.complete_arguments(at, &mut arguments, infer, &mut expansion);
         }
         Bound {
             name: if at.is_none() && other {
@@ -1185,27 +1256,44 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    fn trait_defaults(&self, at: At, arguments: &mut Vec<Option<Key>>, infer: bool) {
+    fn complete_arguments(
+        &self,
+        at: At,
+        arguments: &mut Vec<Option<Key>>,
+        infer: bool,
+        expansion: &mut Expansion,
+    ) {
         let Some(facts) = (self.facts)(self.path(at.0)) else {
             return;
         };
         let end = self.symbol(at).source_end_byte;
-        let traits = &facts.places.traits;
-        let Ok(i) = traits.binary_search_by_key(&end, |t| t.end) else {
+        let Some(defaults) = facts.places.argument_defaults.get(&end) else {
             return;
         };
-        let mut left = MAX_PARTS;
-        for default in traits[i].defaults.iter().skip(arguments.len()) {
-            // Tr::method can infer even a defaulted trait parameter.
+        for default in defaults.iter().skip(arguments.len()) {
             if infer {
                 arguments.push(Some(Key::Inferred));
                 continue;
             }
-            let mut key = default.as_ref().and_then(|a| self.argument_key(at.0, a));
+            let slot = (at, arguments.len());
+            if expansion.active.len() >= MAX_BINDINGS as usize
+                || expansion.active.contains(&slot)
+                || expansion.parts >= MAX_PARTS
+            {
+                arguments.push(None);
+                return;
+            }
+            expansion.active.push(slot);
+            let mut key = default
+                .as_ref()
+                .and_then(|a| self.argument_key(at.0, a, expansion));
+            expansion.active.pop();
             let earlier = |i: usize, _: &str| arguments.get(i).cloned().flatten();
+            let mut left = MAX_PARTS - expansion.parts;
             if fill_argument(&mut key, Some(&earlier), &mut left).is_none() {
                 key = None;
             }
+            expansion.parts = MAX_PARTS - left;
             arguments.push(key);
         }
     }
@@ -1390,11 +1478,12 @@ impl<'r> Resolver<'r> {
             }
             for (i, facts, ends) in files {
                 for im in &facts.places.impls {
+                    let ty = self.value(i, &facts, im.ty);
                     let mut arguments = Vec::new();
                     let of = im.of.as_ref().map(|name| {
                         let bound = self.bound(i, name, false);
                         let at = bound.at.and_then(|at| out.by_symbol.get(&at).copied());
-                        arguments = bound.arguments;
+                        arguments = bound.on_receiver(&ty).into_owned().arguments;
                         let mut left = MAX_PARTS;
                         for arg in &mut arguments {
                             if fill_argument(
@@ -1411,7 +1500,6 @@ impl<'r> Resolver<'r> {
                     });
                     let methods = members(&im.methods, &ends);
                     out.take(&im.methods, &methods);
-                    let ty = self.value(i, &facts, im.ty);
                     // A name the file neither declares nor imports by name,
                     // as in one that `include!`s the declaration, or one of
                     // this crate no module leads to: the type its methods
@@ -1697,7 +1785,7 @@ impl<'r> Resolver<'r> {
         budget: &mut usize,
     ) -> Fit {
         let mut bindings = Bindings::default();
-        let fit = bound.fit(arguments, &mut bindings);
+        let fit = bound.on_receiver(pattern).fit(arguments, &mut bindings);
         if fit == Fit::No {
             return fit;
         }
@@ -2195,7 +2283,10 @@ impl<'r> Resolver<'r> {
                 }
                 budget -= 1;
                 let witness = &traits.impls[i];
-                if !bound.agrees(&witness.arguments) {
+                if !bound
+                    .on_receiver(&witness.receiver)
+                    .agrees(&witness.arguments)
+                {
                     continue;
                 }
                 // Each pattern can fix slots left open by the other. Use
@@ -2310,7 +2401,7 @@ impl<'r> Resolver<'r> {
             }
             let Some(mut bindings) = reach.asked.iter().find_map(|bound| {
                 let mut env = Bindings::default();
-                let fit = bound.fit(&im.arguments, &mut env);
+                let fit = bound.on_receiver(&im.receiver).fit(&im.arguments, &mut env);
                 uncertain |= fit == Fit::Unknown;
                 if fit != Fit::Yes {
                     return None;
@@ -2320,7 +2411,11 @@ impl<'r> Resolver<'r> {
                 }
                 specializations.iter().find_map(|actual| {
                     let mut trial = env.clone();
-                    (actual.fit(&im.arguments, &mut trial) == Fit::Yes).then_some(trial)
+                    (actual
+                        .on_receiver(&im.receiver)
+                        .fit(&im.arguments, &mut trial)
+                        == Fit::Yes)
+                        .then_some(trial)
                 })
             }) else {
                 continue;

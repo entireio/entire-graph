@@ -1,0 +1,24 @@
+fixture-archive v1
+file "src/lib.rs" 1025
+pub struct Wrap<T = u8>(pub T);
+pub trait Read<T> { fn read(&self) -> u8; }
+pub struct A;
+pub struct B;
+pub struct C;
+impl Read<Wrap> for A { fn read(&self) -> u8 { 1 } }
+impl Read<Wrap<u8>> for B { fn read(&self) -> u8 { 2 } }
+impl Read<Wrap<u16>> for C { fn read(&self) -> u8 { 3 } }
+pub fn implicit(x: &dyn Read<Wrap>) -> u8 { x.read() }
+pub fn explicit(x: &dyn Read<Wrap<u8>>) -> u8 { x.read() }
+pub fn wide(x: &dyn Read<Wrap<u16>>) -> u8 { x.read() }
+
+pub trait Merge<Rhs = Self> { fn merge(&self, rhs: &Rhs) -> u8; }
+impl Merge for A { fn merge(&self, _: &Self) -> u8 { 4 } }
+impl Merge<B> for B { fn merge(&self, _: &B) -> u8 { 5 } }
+impl Merge<A> for C { fn merge(&self, _: &A) -> u8 { 6 } }
+pub fn same<T: Merge>(x: &T) -> u8 { x.merge(x) }
+pub fn named(x: &A) -> u8 { Merge::merge(x,x) }
+pub fn specific(x: &dyn Merge<A>, a: &A) -> u8 { x.merge(a) }
+pub struct Holder<T>(pub T);
+impl<T: Merge> Holder<T> { pub fn run(&self) -> u8 { self.0.merge(&self.0) } }
+pub fn bounded<T: Merge>(x: &Holder<T>) -> u8 { x.run() }
