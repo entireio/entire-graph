@@ -151,11 +151,11 @@ func (e *SignalError) Unwrap() error { return e.Err }
 // runUnderSignals, split out so it is testable without going through real
 // command dispatch.
 func Execute(version string, args []string) error {
-	return ExecuteRecorded(version, args, invocationlog.Config{}, nil)
+	return executeRecorded(version, args, invocationlog.Config{}, nil)
 }
 
-// ExecuteRecorded leaves final diagnostics and the actual exit status to main.
-func ExecuteRecorded(version string, args []string, cfg invocationlog.Config, rec *invocationlog.Recorder) error {
+// executeRecorded leaves final diagnostics and the actual exit status to RunProcess.
+func executeRecorded(version string, args []string, cfg invocationlog.Config, rec *invocationlog.Recorder) error {
 	// The stamped version decides whether the caches are keyed as a release's.
 	sem.SetBuildVersion(version)
 	// Use the same output policy for both spellings of command help.

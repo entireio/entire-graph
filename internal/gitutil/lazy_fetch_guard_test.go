@@ -552,6 +552,7 @@ func scanProcessLaunches(t *testing.T, root string, report func(string, ...any))
 	t.Helper()
 	// Launches that are not provider Git subprocesses, each reviewed:
 	allowedLaunchers := map[string]string{
+		"internal/invocationlog/server.go:connectOnce":                        "re-executes os.Executable with only the fixed local writer command, no user arguments or Git",
 		"internal/sem/rust_engine.go:rustCommand":                             "local parser companion with fixed stdin-only modes, no Git arguments or inherited environment",
 		"internal/gitutil/git.go:newCmd":                                      "the guarded constructor",
 		"internal/gitutil/git.go:newGitCmdWithCallerLocale":                   "the guarded caller-locale constructor",

@@ -182,6 +182,16 @@ func locate(dir string) (string, net.Conn, error) {
 }
 
 func connect(dir string) (net.Conn, error) {
+	conn, err := connectOnce(dir)
+	// Another writer may have won the bind and exited before our child
+	// closed its readiness pipe. Rediscover the endpoint once in that case.
+	if errors.Is(err, os.ErrNotExist) || stale(err) {
+		return connectOnce(dir)
+	}
+	return conn, err
+}
+
+func connectOnce(dir string) (net.Conn, error) {
 	addr, conn, err := locate(dir)
 	if err != nil || conn != nil {
 		return conn, err
@@ -191,6 +201,11 @@ func connect(dir string) (net.Conn, error) {
 		return nil, err
 	}
 	cmd := exec.Command(exe, WriterCommand)
+	// Do not hold an invoking worktree open for the lifetime of the writer.
+	// Pass the resolved location and opt-in through unchanged even if the
+	// settings file changes between this call and the writer's startup.
+	cmd.Dir = filepath.VolumeName(dir) + string(filepath.Separator)
+	cmd.Env = append(os.Environ(), "ENTIRE_GRAPH_LOG=1", "ENTIRE_PLUGIN_DATA_DIR="+filepath.Dir(dir))
 	detach(cmd)
 	ready, err := cmd.StdoutPipe()
 	if err != nil {
@@ -212,6 +227,10 @@ func connect(dir string) (net.Conn, error) {
 }
 
 func RunWriter(c Config, open DirectoryOpener) error {
+	return runWriter(c, open, idleTimeout)
+}
+
+func runWriter(c Config, open DirectoryOpener, idle time.Duration) error {
 	if !c.Enabled {
 		return errors.New("logging disabled")
 	}
@@ -222,5 +241,5 @@ func RunWriter(c Config, open DirectoryOpener) error {
 	if conn != nil {
 		return conn.Close()
 	}
-	return serve(c.Directory, addr, os.Stdout, open, idleTimeout)
+	return serve(c.Directory, addr, os.Stdout, open, idle)
 }

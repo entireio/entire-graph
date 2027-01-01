@@ -108,10 +108,7 @@ the answer is on stdout. Exit 2 means nothing matched exactly: pick one of the p
 candidates or rephrase. Exit 3 means a name has several definitions: rerun with
 --file, --line or --kind to pick one. Only another non-zero status is a failed query.
 
-Only change logging at the user's request. Local logs can contain secrets.
-The command entire graph configure --log=true enables logging across repositories
-for this user. Use --log=false to disable it. ENTIRE_GRAPH_LOG=1 or 0 overrides
-the setting for one process. Logging defaults to off.
+Only use entire graph configure --log=true or --log=false at the user’s request.
 
 If a Graph or Brain query fails, report the failure and fall back to direct source
 inspection FOR THAT QUERY ONLY. One failure does not retire the tool: ask the next

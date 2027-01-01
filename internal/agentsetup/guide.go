@@ -101,10 +101,7 @@ const commonGuide = verificationGuide + fallbackGuide
 const graphCommonGuide = graphVerificationGuide + graphExitStatusGuide + graphLoggingGuide + fallbackGuide
 
 const graphLoggingGuide = `
-Only change logging at the user's request. Local logs can contain secrets.
-The command entire graph configure --log=true enables logging across repositories
-for this user. Use --log=false to disable it. ENTIRE_GRAPH_LOG=1 or 0 overrides
-the setting for one process. Logging defaults to off.
+Only use entire graph configure --log=true or --log=false at the user’s request.
 `
 
 // graphExitStatusGuide is SHIPPED text, and it sits directly above the fallback rule on

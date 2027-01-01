@@ -44,16 +44,22 @@ func dial(addr string) (net.Conn, error) {
 		c.Close()
 		return nil, err
 	}
-	u, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
+	if err := checkPipeOwner(owner); err != nil {
 		c.Close()
 		return nil, err
 	}
-	if !owner.Equals(u.User.Sid) {
-		c.Close()
-		return nil, fmt.Errorf("graph pipe belongs to another user")
-	}
 	return c, nil
+}
+
+func checkPipeOwner(owner *windows.SID) error {
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	if owner == nil || !owner.Equals(u.User.Sid) {
+		return fmt.Errorf("graph pipe belongs to another user")
+	}
+	return nil
 }
 func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}

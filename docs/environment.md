@@ -29,7 +29,7 @@ for impact evidence. `snapshot-query` reads a saved compact snapshot directly.
 `ENTIRE_GRAPH_LOG=1` enables [local invocation logging](operations.md#invocation-logging)
 for one Graph process. `ENTIRE_GRAPH_LOG=0` disables it. Both override the
 user setting written by `entire graph configure --log=true` or `--log=false`.
-Logging defaults to off. Other nonempty values fail the command.
+Logging defaults to off. Graph warns and ignores other nonempty values.
 Logs under `$ENTIRE_PLUGIN_DATA_DIR/log` may contain secrets and source code.
 
 ## Repository and cache

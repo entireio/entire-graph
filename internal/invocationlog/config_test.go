@@ -33,6 +33,9 @@ func TestUserSetting(t *testing.T) {
 			t.Fatalf("configure: %q %v", got, err)
 		}
 		check(v, "global")
+		t.Setenv("ENTIRE_GRAPH_LOG", "invalid")
+		check(v, "global")
+		t.Setenv("ENTIRE_GRAPH_LOG", "")
 		b, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -57,5 +60,22 @@ func TestUserSetting(t *testing.T) {
 		if _, err := Load(t.Context(), dir); err == nil {
 			t.Fatalf("accepted %s", s)
 		}
+	}
+}
+
+func TestPluginDataDir(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ENTIRE_PLUGIN_DIR", root)
+	if got := pluginDataDir("hosts-data"); got != "hosts-data" {
+		t.Fatal(got)
+	}
+	if got := pluginDataDir(""); got != filepath.Join(root, "data", "graph") {
+		t.Fatal(got)
+	}
+	t.Setenv("ENTIRE_PLUGIN_DIR", "")
+	t.Setenv("LOCALAPPDATA", root)
+	t.Setenv("XDG_DATA_HOME", root)
+	if got := pluginDataDir(""); got != filepath.Join(root, "entire", "plugins", "data", "graph") {
+		t.Fatal(got)
 	}
 }

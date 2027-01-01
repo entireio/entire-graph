@@ -20,27 +20,41 @@ type Config struct {
 	Directory string `json:"directory"`
 }
 
-func Load(ctx context.Context, data string) (Config, error) {
-	c := Config{Source: "default"}
-	if data == "" {
+// The host supplies ENTIRE_PLUGIN_DATA_DIR. Direct execution follows Entire's
+// pluginParentDir and userdirs.DataHomeUnder without importing the CLI root.
+func pluginDataDir(data string) string {
+	if data != "" {
+		return data
+	}
+	parent := os.Getenv("ENTIRE_PLUGIN_DIR")
+	if parent == "" {
 		data = os.Getenv("XDG_DATA_HOME")
 		if runtime.GOOS == "windows" {
 			data = os.Getenv("LOCALAPPDATA")
 		}
-		if !filepath.IsAbs(data) {
+		if data == "" {
 			home, err := os.UserHomeDir()
-			if err == nil {
+			if err != nil {
+				return ""
+			}
+			if runtime.GOOS == "windows" {
+				data = filepath.Join(home, "AppData", "Local")
+			} else {
 				data = filepath.Join(home, ".local", "share")
 			}
 		}
-		data = filepath.Join(data, "entire", "plugins", "data", "graph")
+		parent = filepath.Join(data, "entire", "plugins")
 	}
-	c.Directory = filepath.Join(data, "log")
+	return filepath.Join(parent, "data", "graph")
+}
+
+func Load(ctx context.Context, data string) (Config, error) {
+	c := Config{Source: "default", Directory: filepath.Join(pluginDataDir(data), "log")}
 	switch os.Getenv("ENTIRE_GRAPH_LOG") {
 	case "0", "1":
 		c.Source = "environment"
 		c.Enabled = os.Getenv("ENTIRE_GRAPH_LOG") == "1"
-	case "":
+	default:
 		us, err := usersettings.Load(ctx)
 		if err != nil {
 			return c, err
@@ -64,8 +78,6 @@ func Load(ctx context.Context, data string) (Config, error) {
 				}
 			}
 		}
-	default:
-		return c, errors.New("ENTIRE_GRAPH_LOG must be 0 or 1")
 	}
 	if c.Enabled && (!filepath.IsAbs(c.Directory) || strings.HasPrefix(filepath.ToSlash(c.Directory), "//")) {
 		return c, errors.New("logging needs a local absolute plugin data directory")

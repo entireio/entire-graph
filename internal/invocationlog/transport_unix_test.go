@@ -5,6 +5,7 @@ package invocationlog
 import (
 	"net"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -38,4 +39,17 @@ func TestLocateSkipsStaleSocket(t *testing.T) {
 		t.Fatalf("locate replacement: %s, %v, %v", got, conn, err)
 	}
 	conn.Close()
+}
+
+func TestPrivateRuntimeSocket(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "gr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	t.Setenv("XDG_RUNTIME_DIR", root)
+	addr, err := endpoint("log")
+	if err != nil || !strings.HasPrefix(addr, root+"/") {
+		t.Fatalf("runtime socket: %s %v", addr, err)
+	}
 }

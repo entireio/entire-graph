@@ -3,6 +3,7 @@ package invocationlog
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 func testDirectory(base string, parts ...string) (*os.Root, error) {
@@ -354,5 +357,82 @@ func TestWriterStaysAliveWithIdleClient(t *testing.T) {
 	time.Sleep(650 * time.Millisecond)
 	if err := exchange(conn, line); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Re-execute the test binary as the real detached writer. A short idle period
+// releases the open journal before Windows removes the temporary directory.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == WriterCommand {
+		cfg, err := Load(context.Background(), os.Getenv("ENTIRE_PLUGIN_DATA_DIR"))
+		cwd, cwdErr := os.Getwd()
+		if err != nil || cwdErr != nil || filepath.Dir(cwd) != cwd || runWriter(cfg, testDirectory, 500*time.Millisecond) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(testenv.OfflineGit(m.Run))
+}
+
+func TestConcurrentWriterStartup(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "log")
+	cfg := Config{Enabled: true, Directory: dir}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range 2 {
+		wg.Go(func() {
+			<-start
+			rec, err := Start(cfg, "dev", "", []string{"version"})
+			if err == nil {
+				err = rec.Finish(0)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	// Dialing to probe liveness resets the idle timer. Instead wait until the
+	// endpoint can be bound by a replacement.
+	addr, err := endpoint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(10 * time.Second)
+	for {
+		l, err := listen(addr + "-otlp-0")
+		if err == nil {
+			l.Close()
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatalf("writer did not release endpoint: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	paths, err := filepath.Glob(filepath.Join(dir, "*", "*.otlp.jsonl"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("writer segments: %v %v", paths, err)
+	}
+	seen := map[string][]string{}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range bytes.Split(bytes.TrimSuffix(b, []byte("\n")), []byte("\n")) {
+			rec, attrs := readRecord(t, line)
+			id := attrs["invocation_id"].Text
+			seen[id] = append(seen[id], rec.Name)
+		}
+	}
+	if len(seen) != 2 {
+		t.Fatalf("got %d calls", len(seen))
+	}
+	for _, names := range seen {
+		if len(names) != 2 || names[0] != "graph.request" || names[1] != "graph.complete" {
+			t.Fatalf("events: %v", names)
+		}
 	}
 }

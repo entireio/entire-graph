@@ -997,6 +997,11 @@ paths, build logs and code. There is no automatic upload, deletion or size cap.
 Manage retention separately from cache pruning.
 
 Files live under `$ENTIRE_PLUGIN_DATA_DIR/log/YYYY-MM-DD/HH.otlp.jsonl` in UTC.
+When invoked directly without a plugin data directory, Graph uses
+`$ENTIRE_PLUGIN_DIR/data/graph` or Entire's default plugin data location.
+That defaults to `~/.local/share/entire/plugins/data/graph` on Unix
+(under `$XDG_DATA_HOME` when set) and `%LOCALAPPDATA%\entire\plugins\data\graph`
+on Windows (under `%USERPROFILE%\AppData\Local` when unset).
 A restarted writer uses a fresh `HH-<id>.otlp.jsonl` segment if that hour
 exists. Older plain `.jsonl` segments are left untouched. Select only
 `*.otlp.jsonl` when importing into an OTLP Logs reader.
@@ -1033,8 +1038,13 @@ and sequence. Deduplicate by that pair if the acknowledgment was lost.
   means the invocation is in progress or interrupted.
 
 A local helper starts on demand and exits after five idle minutes. It
-acknowledges each write before the command proceeds. A logging failure
-fails the command. A malformed global setting fails closed too. If storage is unavailable, use
+acknowledges each write before the command proceeds. Graph warns and ignores
+an invalid environment override, keeping the user setting. If the settings
+file is unreadable or malformed, Graph warns on stderr and continues with
+logging off. Doctor reports `logging_source=invalid`. With logging enabled,
+a failed write stops delivery of unrecorded output. A failed completion write
+is reported on stderr and changes a successful exit to 1 while preserving an
+existing nonzero status. If storage is unavailable, use
 `ENTIRE_GRAPH_LOG=0 entire graph configure --log=false` to turn logging off.
 A process kill can leave an incomplete last line. Writes do not wait for
 physical disk synchronization and do not protect against power loss.
