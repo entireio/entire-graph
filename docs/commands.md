@@ -618,7 +618,10 @@ ones, production code before tests, and resolved relations before guessed ones;
 `total` still counts every match. A `--max-context-bytes` cut ends with
 `!output-truncated: N of M lines dropped`. `neighbors` reports a limited list
 with `incoming_total` / `outgoing_total` in JSON and "showing N of M callers"
-in text. A call site with further calls to the same callee lists their lines
+in text. When callers are listed without `X-ENTIRE:REFERENCES`, uses of the
+symbol as a value appear beside them as `value_references` and
+`value_references_total` in JSON and "Used as a value (N)" in text. A call site
+with further calls to the same callee lists their lines
 (`additional_lines`, and "+2 more call sites at lines 8, 10" in text).
 
 `evidence_state` never claims more than the graph's completeness allows. When

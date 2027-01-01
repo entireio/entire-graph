@@ -1,0 +1,4 @@
+cases/script-value-binding-scope fast,full relation X-ENTIRE:REFERENCES Vue:Panel.vue:method:setup -> TypeScript:actions.ts:function:switched # The export is reassigned before the component consumes it.
+cases/script-value-binding-scope fast,full relation X-ENTIRE:REFERENCES Vue:Panel.vue:method:setup -> TypeScript:actions.ts:function:choose # Two overload signatures prevent a unique imported callback.
+cases/script-value-binding-scope fast,full relation X-ENTIRE:REFERENCES Vue:Panel.vue:method:setup -> Vue:Panel.vue:function:multi # The local overload set has no unique callback target.
+cases/script-value-binding-scope fast,full relation X-ENTIRE:REFERENCES TypeScript:actions.ts:function:nested -> "TypeScript:actions.ts:function:stable#sig:298bf2c0b86d53aa" # The nested overload set shadows the single exported function.

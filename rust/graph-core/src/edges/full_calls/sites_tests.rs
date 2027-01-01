@@ -97,6 +97,167 @@ fn callbacks_and_shadowed_arguments() {
     check("Python", &[("app.py", "def work(x): return x\ndef run(xs): return map(@work, xs), sorted(xs, key=@work)\ndef skip(work): return map(work, [])")], "X-ENTIRE:REFERENCES", "app.py", "work");
 }
 
+/// `target` of `path` is used as a value exactly where `@` marks it.
+fn values(language: &str, files: &[(&str, &str)], path: &str, target: &str) {
+    check(language, files, "X-ENTIRE:REFERENCES", path, target);
+}
+
+#[test]
+fn jsx_and_alternative_values() {
+    let api = ("api.ts", "export function work() {}");
+    values("TypeScript", &[api, ("main.tsx", "import {work} from './api';\nconst A = (p) => <B on={@work} a={p.x || @work} b={p.x && @work} c={p.x ? @work : @work} />;\nconst S = ({work}) => <B on={work} a={work()} />;\nconst T = (p) => <B a={work ? 1 : 2} b={work && p} c={work()} />;")], "api.ts", "work");
+    values("JavaScript", &[("main.js", "function work() {}\nfunction use({fn = @work}) { return fn }\nfunction skip({work}) { return work || 1 }")], "main.js", "work");
+    values(
+        "JavaScript",
+        &[(
+            "main.js",
+            "let work = () => 1;\nwork = () => 2;\nfunction use() { return <B on={work} /> }",
+        )],
+        "main.js",
+        "work",
+    );
+}
+
+#[test]
+fn own_methods_as_values() {
+    values("TypeScript", &[("main.ts", "class A {\n work() {}\n constructor() { this.work = this.work.bind(this); on(() => run(this.@work)) }\n go() { run(this.@work); this.work(); run(this.work()); run(function () { run(this.work) }) }\n static s() { run(this.work) }\n}\nconst o = { work() {}, go() { run(this.work) } };")], "main.ts", "A.work");
+    values(
+        "JavaScript",
+        &[(
+            "main.js",
+            "class A { work() {} set(f) { this.work = f } go() { run(this.work) } }",
+        )],
+        "main.js",
+        "A.work",
+    );
+    values(
+        "JavaScript",
+        &[(
+            "main.js",
+            "class A { get work() { return 1 } go() { run(this.work) } }",
+        )],
+        "main.js",
+        "A.work",
+    );
+    values(
+        "JavaScript",
+        &[(
+            "main.js",
+            "class A { constructor() {} go() { run(this.constructor) } }",
+        )],
+        "main.js",
+        "A.constructor",
+    );
+}
+
+#[test]
+fn literal_class_keys_hide_only_the_matching_method() {
+    for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
+        for field in [
+            r#"["work"] = 0;"#,
+            "'work' = 0;",
+            "[`work`] = () => 1;",
+            r#"[/* key */ ("w\u006frk")] = 0;"#,
+            r#"get ['w\x6frk']() { return 0; }"#,
+        ] {
+            let code = format!("class A {{ work() {{}} {field} go() {{ run(this.work) }} }}");
+            assert!(
+                value_edges(language, &sources(&[(path, &code)])).is_empty(),
+                "{language}: {code}"
+            );
+        }
+        values(language, &[(path, "class A { static ['work'] = 0; [work] = 1; [`wo${part}`] = 2; work() {} go() { run(this.@work) } }")], path, "A.work");
+        values(
+            language,
+            &[(
+                path,
+                "class A { static work() {} static ['work'] = 0; static go() { run(this.work) } }",
+            )],
+            path,
+            "A.work",
+        );
+    }
+}
+
+#[test]
+fn escaped_keys_hide_methods_in_declarations_and_writes() {
+    for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
+        for key in [
+            r#""\work""#,
+            r"'w\ork'",
+            r"`\w\x6fr\u{6b}`",
+            "'wo\\\nrk'",
+            "\"wo\\\r\nrk\"",
+            "`wo\\\rrk`",
+            "'wo\\\u{2028}rk'",
+            "`wo\\\u{2029}rk`",
+        ] {
+            let code = format!(
+                "class A {{
+                    work() {{}} [{key}] = 0;
+                    go() {{ run(this.work) }}
+                }}
+                class B {{
+                    work() {{}} constructor() {{ this[{key}] = 0; }}
+                    go() {{ run(this.work) }}
+                }}"
+            );
+            let mut inv = inventory(language, &sources(&[(path, &code)]));
+            assert!(inv.failures.is_empty(), "{language}: {key:?}");
+            assert!(resolved_values(&mut inv).is_empty(), "{language}: {key:?}");
+        }
+        let code = r#"class A {
+            work() {} static ['\work'] = 0; ["\\work"] = 0; ['\worx'] = 0;
+            test() {} ['\test'] = 0;
+            go() { run(this.work, this.test) }
+        }"#;
+        assert_eq!(
+            value_edges(language, &sources(&[(path, code)])),
+            [
+                ("A.go".into(), "A.test".into(), 1.0),
+                ("A.go".into(), "A.work".into(), 1.0),
+            ]
+        );
+    }
+}
+
+#[test]
+fn quoted_svelte_values_require_one_unshadowed_name() {
+    let code = r#"<script>
+        function save() {}
+        function close() {}
+        function text() {}
+        function local() {}
+    </script>
+    <Child callback="{save}" other = '{ close }' label="prefix{text}" suffix="{text}!"
+           pair="{text}{save}" spaced=" {text}" plain="text" call="{text()}" />
+    <Child let:item = "{local}"><Cell callback="{local}" /></Child>
+    {#each items as local}<Child callback="{local}" />{/each}"#;
+    assert_eq!(
+        value_edges("Svelte", &sources(&[("Form.svelte", code)])),
+        [
+            ("Form".into(), "close".into(), 1.0),
+            ("Form".into(), "save".into(), 1.0),
+        ]
+    );
+}
+
+#[test]
+fn methods_replaced_by_a_quoted_name() {
+    for write in [
+        "this[\"work\"] = () => 2",
+        "this['work'] = f",
+        "[this[\"work\"]] = f",
+        "this[`work`] = f",
+    ] {
+        let code = format!(
+            "class A {{ constructor(f) {{ {write} }} work() {{}} go() {{ run(this.work) }} }}"
+        );
+        values("TypeScript", &[("main.ts", &code)], "main.ts", "A.work");
+    }
+    values("TypeScript", &[("main.ts", "class A { constructor(f, k) { this[\"other\"] = f; this[k] = f } work() {} go() { run(this.@work) } }")], "main.ts", "A.work");
+}
+
 #[test]
 fn alias_callback_and_await() {
     let files = [("api.ts", "export function work() {}"), ("main.ts", "import {work as task} from './api';\nasync function run() { queue(task); await @task(); await @task(); }")];
@@ -217,4 +378,117 @@ fn interface_sites_keep_each_native_dispatch_target() {
     for ty in ["Dog.owner", "Cat.owner"] {
         check("TypeScript", &[("app.ts", code)], "CALLS", "app.ts", ty);
     }
+}
+
+#[test]
+fn names_that_no_longer_mean_the_method() {
+    for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
+        for write in [
+            "[this.work] = x",
+            "({ a: this.work } = x)",
+            "[...this.work] = x",
+            "[this.work = 1] = x",
+        ] {
+            let code = format!(
+                "class A {{ work() {{}} constructor() {{ {write}; }} f() {{ run(this.work) }} }}"
+            );
+            values(language, &[(path, &code)], path, "A.work");
+        }
+    }
+}
+
+#[test]
+fn a_static_field_reads_the_static_method() {
+    for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
+        values(language, &[(path, "class A { static work() {} static cb = this.@work; static c = x ? this.@work : 1; static d = () => run(this.@work); static { run(this.@work); on(() => run(this.@work)); on(function () { run(this.work) }) } e = this.work; f = () => run(this.work); static o = { m() { run(this.work) } } }")], path, "A.work");
+        values(language, &[(path, "class A { work() {} static cb = this.work; static d = () => run(this.work); static { run(this.work) } e = this.@work; f = () => run(this.@work); [run(this.work)] = 1; [run(this.work)]() {} }")], path, "A.work");
+        // With both, each use names the one of its own kind.
+        let files = sources(&[(path, "class A {\n work() {}\n static work() {}\n static cb = this.work;\n static { run(this.work) }\n}\nclass B {\n work() {}\n static work() {}\n cb = this.work;\n}")]);
+        let mut inv = inventory(language, &files);
+        let mut lines: Vec<_> = Vec::new();
+        let symbols: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (s.id.clone(), s.start_line))
+            .collect();
+        crate::resolve_base_relations(&mut inv, |edge: Relation| {
+            if edge.kind == "X-ENTIRE:REFERENCES" {
+                lines.push(symbols.get(&edge.to_id).copied());
+            }
+        });
+        lines.sort_unstable();
+        lines.dedup();
+        assert_eq!(lines, [Some(3), Some(8)], "{language}");
+    }
+    // A decorator runs outside the class. The `@` here is the source's own.
+    let code =
+        "class A { work() {} @on(this.work) m() {} @on(this.work) n = 1; go() { run(this.work) } }";
+    assert_eq!(
+        value_edges("TypeScript", &sources(&[("main.ts", code)])),
+        [("A.go".to_owned(), "A.work".to_owned(), 1.0)]
+    );
+}
+
+/// Every value reference as (from, to, confidence).
+fn value_edges(language: &str, files: &[(String, String)]) -> Vec<(String, String, f64)> {
+    resolved_values(&mut inventory(language, files))
+}
+
+fn inventory(language: &str, files: &[(String, String)]) -> Inventory {
+    let mut inv = Inventory {
+        full: true,
+        files: files
+            .iter()
+            .map(|(path, code)| File {
+                id: format!("file:{path}"),
+                path: path.clone(),
+                language: language.into(),
+                content: code.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    inv
+}
+
+fn resolved_values(inv: &mut Inventory) -> Vec<(String, String, f64)> {
+    let mut rows = Vec::new();
+    crate::resolve_base_relations(inv, |edge: Relation| {
+        if edge.kind == "X-ENTIRE:REFERENCES" {
+            let short = |id: &str| id.rsplit(':').next().unwrap_or(id).to_owned();
+            rows.push((short(&edge.from_id), short(&edge.to_id), edge.confidence));
+        }
+    });
+    rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    rows
+}
+
+fn sources(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let own = |s: &str| s.to_owned();
+    files.iter().map(|(p, c)| (own(p), own(c))).collect()
+}
+
+#[test]
+fn overloaded_methods_are_not_callback_targets() {
+    let code = "class Menu {
+        open(x: string): void;
+        open(x: number): void;
+        open(x: string | number) {}
+        close() {}
+        draw() { return <Item show={this.open} hide={this.@close}/>; }
+    }";
+    values(
+        "TypeScript",
+        &[("menu.tsx", code)],
+        "menu.tsx",
+        "Menu.close",
+    );
+    values(
+        "TypeScript",
+        &[("menu.tsx", &code.replace('@', ""))],
+        "menu.tsx",
+        "Menu.open",
+    );
 }

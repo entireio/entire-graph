@@ -1,0 +1,48 @@
+stats files=3 parsed=3 symbols=15 relations=27 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic Vue=semantic
+file "Menu.tsx" TypeScript
+file "Panel.jsx" JavaScript
+file "Price.vue" Vue
+symbol TypeScript:Menu.tsx:class:Menu 1-7 "class Menu"
+symbol TypeScript:Menu.tsx:method:Menu.open#sig:c7dd6e0d40845580 2-2 "open(x: string): void" qualified "Menu.open" in TypeScript:Menu.tsx:class:Menu
+symbol TypeScript:Menu.tsx:method:Menu.open#sig:e59da71aada9526d 3-3 "open(x: number): void" qualified "Menu.open" in TypeScript:Menu.tsx:class:Menu
+symbol TypeScript:Menu.tsx:method:Menu.open 4-4 "open(x: string | number)" qualified "Menu.open" in TypeScript:Menu.tsx:class:Menu
+symbol TypeScript:Menu.tsx:method:Menu.close 5-5 "close()" qualified "Menu.close" in TypeScript:Menu.tsx:class:Menu
+symbol TypeScript:Menu.tsx:method:Menu.draw 6-6 "draw()" qualified "Menu.draw" in TypeScript:Menu.tsx:class:Menu
+symbol JavaScript:Panel.jsx:function:publish 1-1 "function publish()"
+symbol JavaScript:Panel.jsx:function:pause 2-2 "function pause()"
+symbol JavaScript:Panel.jsx:function:Panel 3-5 "function Panel({action = publish, enabled})"
+symbol JavaScript:Panel.jsx:function:Direct 6-6 "function Direct()"
+symbol JavaScript:Panel.jsx:function:Shadow 7-7 "function Shadow(publish)"
+symbol JavaScript:Panel.jsx:function:Bare 8-8 "function Bare()"
+symbol Vue:Price.vue:document:Price 1-6 "html document Price"
+symbol Vue:Price.vue:component:Price 1-6 "Vue component Price"
+symbol Vue:Price.vue:function:display 4-4 "function display(value)" in Vue:Price.vue:component:Price
+CALLS JavaScript:Panel.jsx:function:Direct -> JavaScript:Panel.jsx:function:publish exact 0.92 file/symbol
+CONTAINS TypeScript:Menu.tsx:class:Menu -> TypeScript:Menu.tsx:method:Menu.close exact 1 file/symbol
+CONTAINS TypeScript:Menu.tsx:class:Menu -> TypeScript:Menu.tsx:method:Menu.draw exact 1 file/symbol
+CONTAINS TypeScript:Menu.tsx:class:Menu -> TypeScript:Menu.tsx:method:Menu.open exact 1 file/symbol
+CONTAINS TypeScript:Menu.tsx:class:Menu -> TypeScript:Menu.tsx:method:Menu.open#sig:c7dd6e0d40845580 exact 1 file/symbol
+CONTAINS TypeScript:Menu.tsx:class:Menu -> TypeScript:Menu.tsx:method:Menu.open#sig:e59da71aada9526d exact 1 file/symbol
+CONTAINS Vue:Price.vue:component:Price -> Vue:Price.vue:function:display exact 1 file/symbol
+DEFINES file:Menu.tsx -> TypeScript:Menu.tsx:class:Menu exact 1 file/symbol
+DEFINES file:Menu.tsx -> TypeScript:Menu.tsx:method:Menu.close exact 1 file/symbol
+DEFINES file:Menu.tsx -> TypeScript:Menu.tsx:method:Menu.draw exact 1 file/symbol
+DEFINES file:Menu.tsx -> TypeScript:Menu.tsx:method:Menu.open exact 1 file/symbol
+DEFINES file:Menu.tsx -> TypeScript:Menu.tsx:method:Menu.open#sig:c7dd6e0d40845580 exact 1 file/symbol
+DEFINES file:Menu.tsx -> TypeScript:Menu.tsx:method:Menu.open#sig:e59da71aada9526d exact 1 file/symbol
+DEFINES file:Panel.jsx -> JavaScript:Panel.jsx:function:Bare exact 1 file/symbol
+DEFINES file:Panel.jsx -> JavaScript:Panel.jsx:function:Direct exact 1 file/symbol
+DEFINES file:Panel.jsx -> JavaScript:Panel.jsx:function:Panel exact 1 file/symbol
+DEFINES file:Panel.jsx -> JavaScript:Panel.jsx:function:Shadow exact 1 file/symbol
+DEFINES file:Panel.jsx -> JavaScript:Panel.jsx:function:pause exact 1 file/symbol
+DEFINES file:Panel.jsx -> JavaScript:Panel.jsx:function:publish exact 1 file/symbol
+DEFINES file:Price.vue -> Vue:Price.vue:component:Price exact 1 file/symbol
+DEFINES file:Price.vue -> Vue:Price.vue:document:Price exact 1 file/symbol
+DEFINES file:Price.vue -> Vue:Price.vue:function:display exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:Panel.jsx:function:Bare -> JavaScript:Panel.jsx:function:publish exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:Panel.jsx:function:Panel -> JavaScript:Panel.jsx:function:pause exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:Panel.jsx:function:Panel -> JavaScript:Panel.jsx:function:publish exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:Menu.tsx:method:Menu.draw -> TypeScript:Menu.tsx:method:Menu.close exact 1 file/symbol
+X-ENTIRE:REFERENCES Vue:Price.vue:component:Price -> Vue:Price.vue:function:display exact 1 file/symbol
+records sha256 7bd67a53c7fc692fa99347ac28497f4e8a0a099dec64ef9ae96611289f134714

@@ -110,6 +110,9 @@ func symbolResolvesExactly(snapshot sem.ProviderSnapshot, symbol, file string, l
 var (
 	impactCallTypes  = []string{"CALLS", "CONSTRUCTS", "ASYNC_CALLS"}
 	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS", "READS_FIELD", sem.ContractReference, sem.ProofReference, sem.GhostUse}
+	// Value users need their own test markers because the caller walk
+	// never visits sources reached only by the terminal reference hop.
+	valueUseHop = sem.FocusHop{Types: []string{valueReferenceRelation}, In: true, Terminal: true, SourceTests: true}
 	// testScopeHop reads the outgoing TESTS edges of the symbols the previous
 	// hop reached, so a caller that is test code only by scope (a Rust
 	// #[cfg(test)] module) is classified as a test. See markTestScopedEndpoints.
@@ -126,11 +129,15 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 	if slices.Contains(types, "CALLS") && !slices.Contains(types, "CONSTRUCTS") {
 		types = append(types, "CONSTRUCTS")
 	}
+	hops := []sem.FocusHop{{Types: types, In: flags.Direction != "out", Out: flags.Direction != "in"}, testScopeHop}
+	if flags.countsValueReferences() {
+		hops = append([]sem.FocusHop{valueUseHop}, hops...)
+	}
 	file, kind := focusSelectors(repo, flags.File, flags.Kind)
 	return lookupFocus{
 		focus: sem.SnapshotFocus{
 			Names: []string{flags.Symbol},
-			Hops:  []sem.FocusHop{{Types: types, In: flags.Direction != "out", Out: flags.Direction != "in"}, testScopeHop},
+			Hops:  hops,
 			File:  file,
 			Kind:  kind,
 		},
@@ -161,7 +168,7 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},
 		// A function value ends a path without adding its users to the caller walk.
-		{Types: []string{"X-ENTIRE:REFERENCES"}, In: true, Terminal: true},
+		valueUseHop,
 		// What imports the focus: the importers of a dependency record.
 		{Types: []string{"IMPORTS"}, In: true, Terminal: true},
 		// Blood service needers and providers.
