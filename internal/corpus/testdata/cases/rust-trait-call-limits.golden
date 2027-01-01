@@ -1,0 +1,293 @@
+stats files=4 parsed=4 symbols=64 relations=218 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/elsewhere.rs" Rust
+file "src/lib.rs" Rust
+file "src/wide.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/elsewhere.rs:trait:Store 1-3 "pub trait Store"
+symbol Rust:src/elsewhere.rs:method:Store.load 2-2 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/elsewhere.rs:trait:Store
+symbol Rust:src/elsewhere.rs:struct:Far 5-5 "pub struct Far"
+symbol Rust:src/elsewhere.rs:method:Far.load 8-10 "fn load(&self) -> u8" qualified "Far.load" in Rust:src/elsewhere.rs:struct:Far
+symbol Rust:src/lib.rs:trait:Store 4-10 "pub trait Store"
+symbol Rust:src/lib.rs:method:Store.load 5-5 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:trait:Store
+symbol Rust:src/lib.rs:method:Store.clone 7-9 "fn clone(&self) -> u8" qualified "Store.clone" in Rust:src/lib.rs:trait:Store
+symbol Rust:src/lib.rs:struct:Mem 12-12 "pub struct Mem"
+symbol Rust:src/lib.rs:method:Mem.load 15-17 "fn load(&self) -> u8" qualified "Mem.load" in Rust:src/lib.rs:struct:Mem
+symbol Rust:src/lib.rs:function:own_trait 20-22 "pub fn own_trait(s: &dyn Store) -> u8"
+symbol Rust:src/lib.rs:function:imported_trait 24-26 "pub fn imported_trait(s: &dyn elsewhere::Store) -> u8"
+symbol Rust:src/lib.rs:struct:Both 28-28 "pub struct Both"
+symbol Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e 31-33 "pub fn load(&self) -> u8" qualified "Both.load" in Rust:src/lib.rs:struct:Both
+symbol Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 37-39 "fn load(&self) -> u8" qualified "Both.load" in Rust:src/lib.rs:struct:Both
+symbol Rust:src/lib.rs:function:inherent_first 42-44 "pub fn inherent_first(b: &Both) -> u8"
+symbol Rust:src/lib.rs:function:external_trait 46-48 "pub fn external_trait(s: &dyn outside::Store) -> u8"
+symbol Rust:src/lib.rs:function:external_only 50-52 "pub fn external_only<T: std::fmt::Display>(s: T) -> String"
+symbol Rust:src/lib.rs:function:standard_name 54-56 "pub fn standard_name<T: Store + Clone>(s: T) -> T"
+symbol Rust:src/lib.rs:function:beside_external 58-60 "pub fn beside_external<T: Store + Clone>(s: T) -> u8"
+symbol Rust:src/lib.rs:trait:Other 62-64 "pub trait Other"
+symbol Rust:src/lib.rs:method:Other.load 63-63 "fn load(&self) -> u8" qualified "Other.load" in Rust:src/lib.rs:trait:Other
+symbol Rust:src/lib.rs:function:two_traits 66-68 "pub fn two_traits<T: Store + Other>(s: T) -> u8"
+symbol Rust:src/lib.rs:trait:Extra 70-72 "pub trait Extra"
+symbol Rust:src/lib.rs:method:Extra.extra 71-71 "fn extra(&self) -> u8" qualified "Extra.extra" in Rust:src/lib.rs:trait:Extra
+symbol Rust:src/lib.rs:method:T.extra 75-77 "fn extra(&self) -> u8" qualified "T.extra"
+symbol Rust:src/lib.rs:struct:Plain 80-80 "pub struct Plain"
+symbol Rust:src/lib.rs:method:Plain.extra 83-85 "pub fn extra(&self) -> u8" qualified "Plain.extra" in Rust:src/lib.rs:struct:Plain
+symbol Rust:src/lib.rs:function:blanket_beside_own 88-90 "pub fn blanket_beside_own(p: &Plain) -> u8"
+symbol Rust:src/lib.rs:struct:T 92-92 "pub struct T"
+symbol Rust:src/lib.rs:method:T.load 95-97 "pub fn load(&self) -> u8" qualified "T.load" in Rust:src/lib.rs:struct:T
+symbol Rust:src/lib.rs:function:parameter_named_as_type 100-102 "pub fn parameter_named_as_type<T: Store>(t: T) -> u8"
+symbol Rust:src/lib.rs:function:type_itself 104-106 "pub fn type_itself(t: T) -> u8"
+symbol Rust:src/lib.rs:function:outer 108-113 "pub fn outer<T: Store>(t: T) -> u8"
+symbol Rust:src/lib.rs:function:inner 109-111 "fn inner<T: Other>(t: T) -> u8" in Rust:src/lib.rs:function:outer
+symbol Rust:src/lib.rs:trait:First 115-117 "pub trait First: Second"
+symbol Rust:src/lib.rs:method:First.first 116-116 "fn first(&self)" qualified "First.first" in Rust:src/lib.rs:trait:First
+symbol Rust:src/lib.rs:trait:Second 119-121 "pub trait Second: First"
+symbol Rust:src/lib.rs:method:Second.second 120-120 "fn second(&self)" qualified "Second.second" in Rust:src/lib.rs:trait:Second
+symbol Rust:src/lib.rs:function:cyclic 123-125 "pub fn cyclic(x: &dyn First)"
+symbol Rust:src/wide.rs:trait:Wide 1-3 "pub trait Wide"
+symbol Rust:src/wide.rs:method:Wide.go 2-2 "fn go(&self) -> u8" qualified "Wide.go" in Rust:src/wide.rs:trait:Wide
+symbol Rust:src/wide.rs:struct:W0 5-5 "pub struct W0"
+symbol Rust:src/wide.rs:method:W0.go 8-10 "fn go(&self) -> u8" qualified "W0.go" in Rust:src/wide.rs:struct:W0
+symbol Rust:src/wide.rs:struct:W1 13-13 "pub struct W1"
+symbol Rust:src/wide.rs:method:W1.go 16-18 "fn go(&self) -> u8" qualified "W1.go" in Rust:src/wide.rs:struct:W1
+symbol Rust:src/wide.rs:struct:W2 21-21 "pub struct W2"
+symbol Rust:src/wide.rs:method:W2.go 24-26 "fn go(&self) -> u8" qualified "W2.go" in Rust:src/wide.rs:struct:W2
+symbol Rust:src/wide.rs:struct:W3 29-29 "pub struct W3"
+symbol Rust:src/wide.rs:method:W3.go 32-34 "fn go(&self) -> u8" qualified "W3.go" in Rust:src/wide.rs:struct:W3
+symbol Rust:src/wide.rs:struct:W4 37-37 "pub struct W4"
+symbol Rust:src/wide.rs:method:W4.go 40-42 "fn go(&self) -> u8" qualified "W4.go" in Rust:src/wide.rs:struct:W4
+symbol Rust:src/wide.rs:struct:W5 45-45 "pub struct W5"
+symbol Rust:src/wide.rs:method:W5.go 48-50 "fn go(&self) -> u8" qualified "W5.go" in Rust:src/wide.rs:struct:W5
+symbol Rust:src/wide.rs:struct:W6 53-53 "pub struct W6"
+symbol Rust:src/wide.rs:method:W6.go 56-58 "fn go(&self) -> u8" qualified "W6.go" in Rust:src/wide.rs:struct:W6
+symbol Rust:src/wide.rs:struct:W7 61-61 "pub struct W7"
+symbol Rust:src/wide.rs:method:W7.go 64-66 "fn go(&self) -> u8" qualified "W7.go" in Rust:src/wide.rs:struct:W7
+symbol Rust:src/wide.rs:struct:W8 69-69 "pub struct W8"
+symbol Rust:src/wide.rs:method:W8.go 72-74 "fn go(&self) -> u8" qualified "W8.go" in Rust:src/wide.rs:struct:W8
+symbol Rust:src/wide.rs:function:capped 77-79 "pub fn capped(w: &dyn Wide) -> u8"
+CALLS Rust:src/lib.rs:function:beside_external -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:beside_external -> Rust:src/lib.rs:method:Mem.load type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:beside_external -> Rust:src/lib.rs:method:Store.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:blanket_beside_own -> Rust:src/lib.rs:method:Plain.extra type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:cyclic -> Rust:src/lib.rs:method:Second.second type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:imported_trait -> Rust:src/elsewhere.rs:method:Far.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:imported_trait -> Rust:src/elsewhere.rs:method:Store.load type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:function:inherent_first -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:method:Other.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Mem.load type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Store.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:method:Mem.load type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:method:Store.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/lib.rs:method:Mem.load type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/lib.rs:method:Store.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:type_itself -> Rust:src/lib.rs:method:T.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:method:T.extra -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:T.extra -> Rust:src/lib.rs:method:Mem.load type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:T.extra -> Rust:src/lib.rs:method:Store.load type_inferred 0.9 file/symbol
+CALLS Rust:src/wide.rs:function:capped -> Rust:src/wide.rs:method:Wide.go type_inferred 0.83 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/elsewhere.rs:struct:Far -> Rust:src/elsewhere.rs:method:Far.load exact 1 file/symbol
+CONTAINS Rust:src/elsewhere.rs:trait:Store -> Rust:src/elsewhere.rs:method:Store.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:function:inner exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Both -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Both -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Mem -> Rust:src/lib.rs:method:Mem.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Plain -> Rust:src/lib.rs:method:Plain.extra exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:T -> Rust:src/lib.rs:method:T.extra exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:T -> Rust:src/lib.rs:method:T.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Extra -> Rust:src/lib.rs:method:Extra.extra exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:First -> Rust:src/lib.rs:method:First.first exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Other -> Rust:src/lib.rs:method:Other.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Second -> Rust:src/lib.rs:method:Second.second exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Store -> Rust:src/lib.rs:method:Store.clone exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Store -> Rust:src/lib.rs:method:Store.load exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:struct:W0 -> Rust:src/wide.rs:method:W0.go exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:struct:W1 -> Rust:src/wide.rs:method:W1.go exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:struct:W2 -> Rust:src/wide.rs:method:W2.go exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:struct:W3 -> Rust:src/wide.rs:method:W3.go exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:struct:W4 -> Rust:src/wide.rs:method:W4.go exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:struct:W5 -> Rust:src/wide.rs:method:W5.go exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:struct:W6 -> Rust:src/wide.rs:method:W6.go exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:struct:W7 -> Rust:src/wide.rs:method:W7.go exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:struct:W8 -> Rust:src/wide.rs:method:W8.go exact 1 file/symbol
+CONTAINS Rust:src/wide.rs:trait:Wide -> Rust:src/wide.rs:method:Wide.go exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/elsewhere.rs -> Rust:src/elsewhere.rs:method:Far.load exact 1 file/symbol
+DEFINES file:src/elsewhere.rs -> Rust:src/elsewhere.rs:method:Store.load exact 1 file/symbol
+DEFINES file:src/elsewhere.rs -> Rust:src/elsewhere.rs:struct:Far exact 1 file/symbol
+DEFINES file:src/elsewhere.rs -> Rust:src/elsewhere.rs:trait:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:beside_external exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:blanket_beside_own exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:cyclic exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:external_only exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:external_trait exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:imported_trait exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:inherent_first exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:inner exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:outer exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:own_trait exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:parameter_named_as_type exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:standard_name exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:two_traits exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:type_itself exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Extra.extra exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:First.first exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Mem.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Other.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Plain.extra exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Second.second exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.clone exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:T.extra exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:T.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Both exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Mem exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Plain exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:T exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Extra exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:First exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Second exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Store exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:function:capped exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:W0.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:W1.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:W2.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:W3.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:W4.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:W5.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:W6.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:W7.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:W8.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:method:Wide.go exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:struct:W0 exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:struct:W1 exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:struct:W2 exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:struct:W3 exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:struct:W4 exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:struct:W5 exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:struct:W6 exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:struct:W7 exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:struct:W8 exact 1 file/symbol
+DEFINES file:src/wide.rs -> Rust:src/wide.rs:trait:Wide exact 1 file/symbol
+EXTENDS Rust:src/lib.rs:trait:First -> Rust:src/lib.rs:trait:Second exact 0.85 file/symbol
+EXTENDS Rust:src/lib.rs:trait:Second -> Rust:src/lib.rs:trait:First exact 0.85 file/symbol
+IMPLEMENTS Rust:src/elsewhere.rs:struct:Far -> Rust:src/elsewhere.rs:trait:Store exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Both -> Rust:src/lib.rs:trait:Store exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Mem -> Rust:src/lib.rs:trait:Store exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:T -> Rust:src/lib.rs:trait:Extra exact 0.9 file/symbol
+IMPLEMENTS Rust:src/wide.rs:struct:W0 -> Rust:src/wide.rs:trait:Wide exact 0.9 file/symbol
+IMPLEMENTS Rust:src/wide.rs:struct:W1 -> Rust:src/wide.rs:trait:Wide exact 0.9 file/symbol
+IMPLEMENTS Rust:src/wide.rs:struct:W2 -> Rust:src/wide.rs:trait:Wide exact 0.9 file/symbol
+IMPLEMENTS Rust:src/wide.rs:struct:W3 -> Rust:src/wide.rs:trait:Wide exact 0.9 file/symbol
+IMPLEMENTS Rust:src/wide.rs:struct:W4 -> Rust:src/wide.rs:trait:Wide exact 0.9 file/symbol
+IMPLEMENTS Rust:src/wide.rs:struct:W5 -> Rust:src/wide.rs:trait:Wide exact 0.9 file/symbol
+IMPLEMENTS Rust:src/wide.rs:struct:W6 -> Rust:src/wide.rs:trait:Wide exact 0.9 file/symbol
+IMPLEMENTS Rust:src/wide.rs:struct:W7 -> Rust:src/wide.rs:trait:Wide exact 0.9 file/symbol
+IMPLEMENTS Rust:src/wide.rs:struct:W8 -> Rust:src/wide.rs:trait:Wide exact 0.9 file/symbol
+INHERITS Rust:src/lib.rs:trait:First -> Rust:src/lib.rs:trait:Second exact 0.85 file/symbol
+INHERITS Rust:src/lib.rs:trait:Second -> Rust:src/lib.rs:trait:First exact 0.85 file/symbol
+OVERRIDES Rust:src/elsewhere.rs:method:Far.load -> Rust:src/elsewhere.rs:method:Store.load exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e -> Rust:src/lib.rs:method:Store.load exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Mem.load -> Rust:src/lib.rs:method:Store.load exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:T.extra -> Rust:src/lib.rs:method:Extra.extra exact 0.85 module/symbol
+OVERRIDES Rust:src/wide.rs:method:W0.go -> Rust:src/wide.rs:method:Wide.go exact 0.85 module/symbol
+OVERRIDES Rust:src/wide.rs:method:W1.go -> Rust:src/wide.rs:method:Wide.go exact 0.85 module/symbol
+OVERRIDES Rust:src/wide.rs:method:W2.go -> Rust:src/wide.rs:method:Wide.go exact 0.85 module/symbol
+OVERRIDES Rust:src/wide.rs:method:W3.go -> Rust:src/wide.rs:method:Wide.go exact 0.85 module/symbol
+OVERRIDES Rust:src/wide.rs:method:W4.go -> Rust:src/wide.rs:method:Wide.go exact 0.85 module/symbol
+OVERRIDES Rust:src/wide.rs:method:W5.go -> Rust:src/wide.rs:method:Wide.go exact 0.85 module/symbol
+OVERRIDES Rust:src/wide.rs:method:W6.go -> Rust:src/wide.rs:method:Wide.go exact 0.85 module/symbol
+OVERRIDES Rust:src/wide.rs:method:W7.go -> Rust:src/wide.rs:method:Wide.go exact 0.85 module/symbol
+OVERRIDES Rust:src/wide.rs:method:W8.go -> Rust:src/wide.rs:method:Wide.go exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:blanket_beside_own -> Rust:src/lib.rs:struct:Plain exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:cyclic -> Rust:src/lib.rs:trait:First exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:external_trait -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:imported_trait -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:inherent_first -> Rust:src/lib.rs:struct:Both exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:type_itself -> Rust:src/lib.rs:struct:T exact 0.85 file/symbol
+PARAM_TYPE Rust:src/wide.rs:function:capped -> Rust:src/wide.rs:trait:Wide exact 0.85 file/symbol
+SIMILAR_TO Rust:src/elsewhere.rs:method:Far.load -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e pattern 0.94 workspace/symbol
+SIMILAR_TO Rust:src/elsewhere.rs:method:Far.load -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/elsewhere.rs:method:Far.load -> Rust:src/lib.rs:method:Mem.load pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/elsewhere.rs:method:Far.load -> Rust:src/lib.rs:method:T.load pattern 0.94 workspace/symbol
+SIMILAR_TO Rust:src/elsewhere.rs:method:Store.load -> Rust:src/lib.rs:method:Other.load pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/elsewhere.rs:method:Store.load -> Rust:src/lib.rs:method:Store.load pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 pattern 0.94 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e -> Rust:src/lib.rs:method:Mem.load pattern 0.94 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e -> Rust:src/lib.rs:method:T.load pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:Mem.load pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:T.load pattern 0.94 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Mem.load -> Rust:src/lib.rs:method:T.load pattern 0.94 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Other.load -> Rust:src/lib.rs:method:Store.load pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W0.go -> Rust:src/wide.rs:method:W1.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W0.go -> Rust:src/wide.rs:method:W2.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W0.go -> Rust:src/wide.rs:method:W3.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W0.go -> Rust:src/wide.rs:method:W4.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W0.go -> Rust:src/wide.rs:method:W5.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W0.go -> Rust:src/wide.rs:method:W6.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W0.go -> Rust:src/wide.rs:method:W7.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W0.go -> Rust:src/wide.rs:method:W8.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W1.go -> Rust:src/wide.rs:method:W2.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W1.go -> Rust:src/wide.rs:method:W3.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W1.go -> Rust:src/wide.rs:method:W4.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W1.go -> Rust:src/wide.rs:method:W5.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W1.go -> Rust:src/wide.rs:method:W6.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W1.go -> Rust:src/wide.rs:method:W7.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W1.go -> Rust:src/wide.rs:method:W8.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W2.go -> Rust:src/wide.rs:method:W3.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W2.go -> Rust:src/wide.rs:method:W4.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W2.go -> Rust:src/wide.rs:method:W5.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W2.go -> Rust:src/wide.rs:method:W6.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W2.go -> Rust:src/wide.rs:method:W7.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W2.go -> Rust:src/wide.rs:method:W8.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W3.go -> Rust:src/wide.rs:method:W4.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W3.go -> Rust:src/wide.rs:method:W5.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W3.go -> Rust:src/wide.rs:method:W6.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W3.go -> Rust:src/wide.rs:method:W7.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W3.go -> Rust:src/wide.rs:method:W8.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W4.go -> Rust:src/wide.rs:method:W5.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W4.go -> Rust:src/wide.rs:method:W6.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W4.go -> Rust:src/wide.rs:method:W7.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W4.go -> Rust:src/wide.rs:method:W8.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W5.go -> Rust:src/wide.rs:method:W6.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W5.go -> Rust:src/wide.rs:method:W7.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W5.go -> Rust:src/wide.rs:method:W8.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W6.go -> Rust:src/wide.rs:method:W7.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W6.go -> Rust:src/wide.rs:method:W8.go pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/wide.rs:method:W7.go -> Rust:src/wide.rs:method:W8.go pattern 1 workspace/symbol
+USES_TYPE Rust:src/lib.rs:function:beside_external -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:blanket_beside_own -> Rust:src/lib.rs:struct:Plain exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:cyclic -> Rust:src/lib.rs:trait:First exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:external_trait -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:imported_trait -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:inherent_first -> Rust:src/lib.rs:struct:Both exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:trait:Other exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:standard_name -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:two_traits -> Rust:src/lib.rs:trait:Other exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:two_traits -> Rust:src/lib.rs:trait:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:type_itself -> Rust:src/lib.rs:struct:T exact 0.85 file/symbol
+USES_TYPE Rust:src/wide.rs:function:capped -> Rust:src/wide.rs:trait:Wide exact 0.85 file/symbol
+records sha256 5387391cb36c1565fc7c7783182ff4b00b84db58032b446714231072277dd808

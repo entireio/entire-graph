@@ -64,7 +64,7 @@ CALLS Rust:crates/app/src/lib.rs:function:cross -> Rust:crates/foo-bar/src/lib.r
 CALLS Rust:crates/app/src/lib.rs:function:inmacro -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
 CALLS Rust:crates/app/src/lib.rs:function:scoped -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
 CALLS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:function:scoped exact 0.92 file/symbol
-CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/lib.rs:method:Cache.get type_inferred 0.77 file/symbol
+CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/lib.rs:method:Cache.get type_inferred 0.85 file/symbol
 CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/worker.rs:function:gen name_only 0.68 workspace/symbol
 CALLS Rust:crates/app/src/lib.rs:method:Cache.two -> Rust:crates/app/src/lib.rs:method:Cache.get type_inferred 0.9 file/symbol
 CALLS Rust:crates/app/src/parser.rs:function:parse -> Rust:crates/app/src/parser/lex.rs:function:scan import_resolved 0.86 module/symbol
@@ -136,4 +136,4 @@ TESTS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:functi
 TESTS Rust:crates/app/src/lib.rs:function:t -> file:crates/app/src/lib.rs exact 1 module/file
 TESTS Rust:crates/app/tests/int.rs:function:it -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.8 module/symbol
 USES_TYPE Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:struct:Frame exact 0.85 file/symbol
-records sha256 144838c63b460567aa61ac11fea5c4b8632ff3bfec55317fd97fab56955b8061
+records sha256 59841a3d2f31e0186fee845f8c2e93571b68c2a9fa2a90176506778a844ae82b

@@ -35,7 +35,7 @@ symbol Rust:tests/it.rs:function:it 3-3 "fn it()"
 CALLS Rust:src/lib.rs:function:t -> Rust:src/lib.rs:function:top exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:function:compute exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:function:open exact 0.92 file/symbol
-CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:method:Cache.get type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:method:Cache.get type_inferred 0.85 file/symbol
 CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:method:Frame.from#sig:6edefe39fc9071d9 name_only 0.62 file/symbol
 CALLS Rust:src/lib.rs:function:top -> Rust:src/parser/lex.rs:function:scan import_resolved 0.86 module/symbol
 CALLS Rust:src/lib.rs:function:top -> Rust:src/worker.rs:function:run import_resolved 0.86 module/symbol
@@ -80,4 +80,4 @@ TESTS Rust:src/lib.rs:function:t -> Rust:src/lib.rs:function:top exact 0.92 file
 TESTS Rust:src/lib.rs:function:t -> file:src/lib.rs exact 1 module/file
 TESTS Rust:tests/it.rs:function:it -> Rust:src/lib.rs:function:top import_resolved 0.8 module/symbol
 TESTS Rust:tests/it.rs:function:it -> Rust:src/worker.rs:function:run import_resolved 0.8 module/symbol
-records sha256 35213fdd4bd1e2d78f7a053d6dfab3bda8b75dc4eab36f714a0e2e7f2ca12d08
+records sha256 9a97b7edb971b14eb51c2a376898ffeeaf69fd5aa44f5c01cfcab0258c36d23f

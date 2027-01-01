@@ -1,0 +1,73 @@
+stats files=1 parsed=1 symbols=18 relations=49 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+external external:import:std::collections::hash_map::HashMap as Map import "std::collections::hash_map::HashMap as Map"
+external external:import:std::sync::Arc import "std::sync::Arc"
+symbol Rust:src/lib.rs:struct:Item 2-2 "pub struct Item"
+symbol Rust:src/lib.rs:trait:Read 3-3 "pub trait Read"
+symbol Rust:src/lib.rs:method:Read.go 3-3 "fn go(self: Arc<Self>) -> u8" qualified "Read.go" in Rust:src/lib.rs:trait:Read
+symbol Rust:src/lib.rs:trait:Other 4-4 "pub trait Other"
+symbol Rust:src/lib.rs:method:Other.go 4-4 "fn go(self) -> u8" qualified "Other.go" in Rust:src/lib.rs:trait:Other
+symbol Rust:src/lib.rs:method:Item.go 5-5 "fn go(self: Arc<Self>) -> u8" qualified "Item.go" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Arc.go#sig:4216e107b3eaf512 6-6 "fn go(self) -> u8" qualified "Arc.go"
+symbol Rust:src/lib.rs:method:Arc.go#sig:da12100a9787f865 7-7 "fn go(self: Arc<Self>) -> u8" qualified "Arc.go"
+symbol Rust:src/lib.rs:function:inner 8-8 "pub fn inner(x: Arc<Item>) -> u8"
+symbol Rust:src/lib.rs:function:outer 9-9 "pub fn outer(x: Arc<Item>) -> u8"
+symbol Rust:src/lib.rs:function:nested 10-10 "pub fn nested(x: Arc<Arc<Item>>) -> u8"
+symbol Rust:src/lib.rs:struct:Store 13-13 "pub struct Store<T>"
+symbol Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 14-14 "pub fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 15-15 "pub fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 16-16 "pub fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:fmt 17-17 "pub fn fmt(x: &Store<std::fmt::Error>) -> u8"
+symbol Rust:src/lib.rs:function:io 18-18 "pub fn io(x: &Store<std::io::Error>) -> u8"
+symbol Rust:src/lib.rs:function:map 19-19 "pub fn map(x: &Store<std::collections::HashMap<u8, u8>>) -> u8"
+CALLS Rust:src/lib.rs:function:fmt -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:method:Item.go type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:method:Read.go exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:io -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:map -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Arc.go#sig:da12100a9787f865 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Read.go exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Arc.go#sig:4216e107b3eaf512 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Other.go exact 0.92 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.go exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Other -> Rust:src/lib.rs:method:Other.go exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Read -> Rust:src/lib.rs:method:Read.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:fmt exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:inner exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:io exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:map exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:nested exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:outer exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Arc.go#sig:4216e107b3eaf512 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Arc.go#sig:da12100a9787f865 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Other.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Read.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Item exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Read exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:trait:Read exact 0.9 file/symbol
+IMPORTS file:src/lib.rs -> external:import:std::collections::hash_map::HashMap as Map name_only 0.8 external/external
+IMPORTS file:src/lib.rs -> external:import:std::sync::Arc name_only 0.8 external/external
+OVERRIDES Rust:src/lib.rs:method:Item.go -> Rust:src/lib.rs:method:Read.go exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:fmt -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:io -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:map -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:fmt -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:io -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:map -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+records sha256 ba237d061621159e14218e5bbb3951446e705c989d66de8c42188228ed6d31c8

@@ -1,0 +1,69 @@
+stats files=1 parsed=1 symbols=19 relations=46 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Item 1-1 "struct Item"
+symbol Rust:src/lib.rs:method:Item.go 3-3 "fn go(&self) -> u8" qualified "Item.go" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Item.reset 4-4 "fn reset(&self) -> u8" qualified "Item.reset" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:trait:Act 6-9 "trait Act"
+symbol Rust:src/lib.rs:method:Act.go 7-7 "fn go() -> u8" qualified "Act.go" in Rust:src/lib.rs:trait:Act
+symbol Rust:src/lib.rs:method:Act.reset 8-8 "fn reset() -> u8" qualified "Act.reset" in Rust:src/lib.rs:trait:Act
+symbol Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1 10-10 "fn go() -> u8" qualified "Box.go"
+symbol Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1#2 11-11 "fn go() -> u8" qualified "Box.go"
+symbol Rust:src/lib.rs:function:borrowed 12-12 "fn borrowed(x: Box<&Item>) -> u8"
+symbol Rust:src/lib.rs:function:provided 13-13 "fn provided(x: Box<&Item>) -> u8"
+symbol Rust:src/lib.rs:function:owned 14-14 "fn owned(x: Box<Item>) -> u8"
+symbol Rust:src/lib.rs:function:associated 15-15 "fn associated() -> u8"
+symbol Rust:src/lib.rs:function:defaulted 16-16 "fn defaulted() -> u8"
+symbol Rust:src/lib.rs:trait:Run 17-17 "trait Run"
+symbol Rust:src/lib.rs:method:Run.go 17-17 "fn go(&self) -> u8" qualified "Run.go" in Rust:src/lib.rs:trait:Run
+symbol Rust:src/lib.rs:method:Box.go#sig:414c65911c31d8ae 18-18 "fn go(&self) -> u8" qualified "Box.go"
+symbol Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1#3 19-19 "fn go() -> u8" qualified "Box.go"
+symbol Rust:src/lib.rs:function:competing 20-20 "fn competing(x: Box<&&Item>) -> u8"
+symbol Rust:src/lib.rs:function:through_bound 21-21 "fn through_bound<T: Act>() -> u8"
+CALLS Rust:src/lib.rs:function:associated -> Rust:src/lib.rs:method:Act.go exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:associated -> Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:method:Item.go type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:competing -> Rust:src/lib.rs:method:Box.go#sig:414c65911c31d8ae type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:defaulted -> Rust:src/lib.rs:method:Act.reset exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:owned -> Rust:src/lib.rs:method:Item.go type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:provided -> Rust:src/lib.rs:method:Item.reset type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:through_bound -> Rust:src/lib.rs:method:Act.go type_inferred 0.82 file/symbol
+CALLS Rust:src/lib.rs:function:through_bound -> Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:through_bound -> Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1#2 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:through_bound -> Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1#3 type_inferred 0.7 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.go exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.reset exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Act -> Rust:src/lib.rs:method:Act.go exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Act -> Rust:src/lib.rs:method:Act.reset exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Run -> Rust:src/lib.rs:method:Run.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:associated exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:borrowed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:competing exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:defaulted exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:owned exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:provided exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:through_bound exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Act.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Act.reset exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Box.go#sig:414c65911c31d8ae exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1#3 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.reset exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Run.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Item exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Act exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Run exact 1 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:competing -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:owned -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:provided -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1 -> Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1#2 pattern 0.83 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1 -> Rust:src/lib.rs:method:Box.go#sig:b947e782bbf864d1#3 pattern 0.86 workspace/symbol
+USES_TYPE Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:competing -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:owned -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:provided -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:through_bound -> Rust:src/lib.rs:trait:Act exact 0.85 file/symbol
+records sha256 e901c85ac05562dd223b9d94906d3b1288801bab8ee4c24ca08e46abc48b1857

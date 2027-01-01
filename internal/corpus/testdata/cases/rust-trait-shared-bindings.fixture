@@ -1,0 +1,26 @@
+fixture-archive v1
+file "src/lib.rs" 977
+struct Store<T>(T);
+trait Pick<T> { fn pick(&self) -> u8; }
+impl<T> Pick<T> for Store<T> { fn pick(&self) -> u8 { 1 } }
+impl Pick<u8> for Store<u16> { fn pick(&self) -> u8 { 2 } }
+fn matching(x: &Store<u8>) -> u8 { Pick::<u8>::pick(x) }
+fn specialized(x: &Store<u16>) -> u8 { Pick::<u8>::pick(x) }
+trait Read<T> { fn read(&self) -> u8; }
+impl<T> Read<Option<T>> for Store<T> { fn read(&self) -> u8 { 3 } }
+impl Read<Option<u8>> for Store<u16> { fn read(&self) -> u8 { 4 } }
+fn nested(x: &Store<u16>) -> u8 { Read::<Option<u8>>::read(x) }
+fn generic(x: &Store<u16>) -> u8 { Read::<Option<u16>>::read(x) }
+macro_rules! cfg_enabled { ($item:item) => { $item }; }
+macro_rules! result { () => { u8 }; }
+struct Item;
+cfg_enabled! {
+    impl Item {
+        fn get(&self) -> result!{} { 5 }
+        fn call(&self) -> result!() { 6 }
+        fn make() -> result!{} { 7 }
+    }
+}
+fn braces(x: Item) -> u8 { x.get() }
+fn parens(x: Item) -> u8 { x.call() }
+fn path() -> u8 { Item::make() }

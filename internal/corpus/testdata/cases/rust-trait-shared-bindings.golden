@@ -1,0 +1,78 @@
+stats files=1 parsed=1 symbols=20 relations=54 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Store 1-1 "struct Store<T>"
+symbol Rust:src/lib.rs:trait:Pick 2-2 "trait Pick<T>"
+symbol Rust:src/lib.rs:method:Pick.pick 2-2 "fn pick(&self) -> u8" qualified "Pick.pick" in Rust:src/lib.rs:trait:Pick
+symbol Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7 3-3 "fn pick(&self) -> u8" qualified "Store.pick" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7#2 4-4 "fn pick(&self) -> u8" qualified "Store.pick" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:matching 5-5 "fn matching(x: &Store<u8>) -> u8"
+symbol Rust:src/lib.rs:function:specialized 6-6 "fn specialized(x: &Store<u16>) -> u8"
+symbol Rust:src/lib.rs:trait:Read 7-7 "trait Read<T>"
+symbol Rust:src/lib.rs:method:Read.read 7-7 "fn read(&self) -> u8" qualified "Read.read" in Rust:src/lib.rs:trait:Read
+symbol Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82 8-8 "fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82#2 9-9 "fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:nested 10-10 "fn nested(x: &Store<u16>) -> u8"
+symbol Rust:src/lib.rs:function:generic 11-11 "fn generic(x: &Store<u16>) -> u8"
+symbol Rust:src/lib.rs:struct:Item 14-14 "struct Item"
+symbol Rust:src/lib.rs:method:Item.get 17-17 "fn get(&self) -> result!{}" qualified "Item.get" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Item.call 18-18 "fn call(&self) -> result!()" qualified "Item.call" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Item.make 19-19 "fn make() -> result!{}" qualified "Item.make" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:function:braces 22-22 "fn braces(x: Item) -> u8"
+symbol Rust:src/lib.rs:function:parens 23-23 "fn parens(x: Item) -> u8"
+symbol Rust:src/lib.rs:function:path 24-24 "fn path() -> u8"
+CALLS Rust:src/lib.rs:function:braces -> Rust:src/lib.rs:method:Item.get type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:generic -> Rust:src/lib.rs:method:Read.read exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:generic -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:matching -> Rust:src/lib.rs:method:Pick.pick exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:matching -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Read.read exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82#2 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:parens -> Rust:src/lib.rs:method:Item.call type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:path -> Rust:src/lib.rs:method:Item.make exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:specialized -> Rust:src/lib.rs:method:Pick.pick exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:specialized -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7#2 type_inferred 0.7 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.call exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.get exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.make exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Pick -> Rust:src/lib.rs:method:Pick.pick exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Read -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:braces exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:generic exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:matching exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:nested exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:parens exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:path exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:specialized exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.call exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.get exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.make exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Pick.pick exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Item exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Pick exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Read exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Pick exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7 -> Rust:src/lib.rs:method:Pick.pick exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:braces -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:generic -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:matching -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:parens -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:specialized -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:braces -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:generic -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:matching -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:parens -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:specialized -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+records sha256 bda2a841eae47cffb3a14155deaaa0eb8583cfc9dcc4e1b55d265e4d348961b0

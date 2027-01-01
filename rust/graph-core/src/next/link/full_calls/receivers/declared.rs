@@ -14,7 +14,7 @@ mod chains;
 mod python_classes;
 #[path = "../../../lang/javascript/member_lookup.rs"]
 mod script_exports;
-pub(super) use chains::pointer_method;
+pub(in crate::edges) use chains::pointer_method;
 #[path = "../../../lang/dotnet/declared_calls.rs"]
 mod dotnet_declared;
 #[path = "../../../lang/jvm/declared_calls.rs"]
@@ -133,6 +133,7 @@ impl<'a> Calls<'a> {
         block: &str,
         offset: usize,
         vars: &mut Variables,
+        decided: &HashSet<usize>,
         emit: &mut dyn FnMut(Relation),
     ) {
         let lang = from.language.as_str();
@@ -145,28 +146,25 @@ impl<'a> Calls<'a> {
         } else {
             from.container_id.as_str()
         };
-        let mut send_target = |to: &Symbol, (name, at): (&str, usize), detail: &str| {
-            let to = self.definition(to);
-            if to.id == from.id {
-                return;
-            }
-            let mut r = resolved_call(
-                from,
-                to,
-                0.81,
-                "method call resolved from declared receiver type",
-                scope(from, to),
-                "type_inferred",
-            );
-            evidence(&mut r, from, "call_site", detail);
-            if let Some(output) = self.sites {
-                output.token(&r, name, offset + at);
-            }
-            emit(r);
-        };
+        let reason = "method call resolved from declared receiver type";
+        let mut send_target =
+            |to: &Symbol, (name, at): (&str, usize), detail: &str, reason: &str| {
+                let to = self.definition(to);
+                if to.id == from.id {
+                    return;
+                }
+                let mut r = resolved_call(from, to, 0.81, reason, scope(from, to), "type_inferred");
+                evidence(&mut r, from, "call_site", detail);
+                if let Some(output) = self.sites {
+                    output.token(&r, name, offset + at);
+                }
+                emit(r);
+            };
         let mut send = |container: &str, site: (&str, usize), detail: &str| {
             if let Some((to, _)) = idx.lookup(container, site.0) {
-                send_target(to, site, detail);
+                send_target(to, site, detail, reason);
+            } else if let Some(to) = self.rust_default_method(from, container, site.0) {
+                send_target(to, site, detail, &format!("{reason}{INHERITED}"));
             }
         };
         if matches!(lang, "Java" | "C++" | "Rust") {
@@ -185,7 +183,10 @@ impl<'a> Calls<'a> {
                 };
                 // A suffix of a longer chain is not a bare receiver.
                 let prefix = block[..c_whole.start()].trim_end();
-                if prefix.ends_with('.') || lang != "Java" && prefix.ends_with("->") {
+                if decided.contains(&c_group3.start())
+                    || prefix.ends_with('.')
+                    || lang != "Java" && prefix.ends_with("->")
+                {
                     continue;
                 }
                 let parent = if matches!(&c[1], "this" | "self") {
@@ -223,7 +224,11 @@ impl<'a> Calls<'a> {
             }
         }
         if lang == "Rust" {
-            self.rust_declared(idx, from, block, offset, &mut send_target);
+            self.rust_declared(idx, from, block, offset, &mut |to, site, detail| {
+                if !decided.contains(&site.1) {
+                    send_target(to, site, detail, reason)
+                }
+            });
             return;
         }
         match lang {

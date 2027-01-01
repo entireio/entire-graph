@@ -1,0 +1,86 @@
+stats files=1 parsed=1 symbols=18 relations=64 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:trait:Merge 1-1 "pub trait Merge<Rhs = Self>"
+symbol Rust:src/lib.rs:method:Merge.merge 1-1 "fn merge(&self, rhs: &Rhs) -> u8" qualified "Merge.merge" in Rust:src/lib.rs:trait:Merge
+symbol Rust:src/lib.rs:struct:Host 2-2 "pub struct Host"
+symbol Rust:src/lib.rs:struct:Peer 3-3 "pub struct Peer"
+symbol Rust:src/lib.rs:struct:Other 4-4 "pub struct Other"
+symbol Rust:src/lib.rs:method:Peer.merge 5-5 "fn merge(&self, _: &Self) -> u8" qualified "Peer.merge" in Rust:src/lib.rs:struct:Peer
+symbol Rust:src/lib.rs:method:Other.merge 6-6 "fn merge(&self, _: &Host) -> u8" qualified "Other.merge" in Rust:src/lib.rs:struct:Other
+symbol Rust:src/lib.rs:method:Host.dynamic 8-8 "pub fn dynamic(&self, x: &dyn Merge<Self>) -> u8" qualified "Host.dynamic" in Rust:src/lib.rs:struct:Host
+symbol Rust:src/lib.rs:method:Host.generic 9-9 "pub fn generic<T: Merge<Self>>(&self, x: &T) -> u8" qualified "Host.generic" in Rust:src/lib.rs:struct:Host
+symbol Rust:src/lib.rs:method:Host.constrained 10-10 "pub fn constrained<T>(&self, x: &T) -> u8 where T: Merge<Self>" qualified "Host.constrained" in Rust:src/lib.rs:struct:Host
+symbol Rust:src/lib.rs:method:Host.path 11-11 "pub fn path(&self, x: &Other) -> u8" qualified "Host.path" in Rust:src/lib.rs:struct:Host
+symbol Rust:src/lib.rs:method:Host.opaque 12-12 "pub fn opaque(&self, x: &impl Merge<Self>) -> u8" qualified "Host.opaque" in Rust:src/lib.rs:struct:Host
+symbol Rust:src/lib.rs:method:Host.defaulted 13-13 "pub fn defaulted<T: Merge>(&self, x: &T) -> u8" qualified "Host.defaulted" in Rust:src/lib.rs:struct:Host
+symbol Rust:src/lib.rs:trait:Check 15-15 "pub trait Check<T>"
+symbol Rust:src/lib.rs:method:Check.check 15-15 "fn check(&self) -> u8" qualified "Check.check" in Rust:src/lib.rs:trait:Check
+symbol Rust:src/lib.rs:method:Peer.check#sig:49f494b98e7579c0 16-16 "fn check(&self) -> u8" qualified "Peer.check" in Rust:src/lib.rs:struct:Peer
+symbol Rust:src/lib.rs:method:Peer.check#sig:49f494b98e7579c0#2 17-17 "fn check(&self) -> u8" qualified "Peer.check" in Rust:src/lib.rs:struct:Peer
+symbol Rust:src/lib.rs:method:Host.competing 19-19 "pub fn competing(&self, x: &dyn Check<Self>) -> u8" qualified "Host.competing" in Rust:src/lib.rs:struct:Host
+CALLS Rust:src/lib.rs:method:Host.competing -> Rust:src/lib.rs:method:Check.check type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:method:Host.competing -> Rust:src/lib.rs:method:Peer.check#sig:49f494b98e7579c0#2 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Host.constrained -> Rust:src/lib.rs:method:Merge.merge type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:method:Host.constrained -> Rust:src/lib.rs:method:Other.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Host.defaulted -> Rust:src/lib.rs:method:Merge.merge type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:method:Host.defaulted -> Rust:src/lib.rs:method:Peer.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Host.dynamic -> Rust:src/lib.rs:method:Merge.merge type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:method:Host.dynamic -> Rust:src/lib.rs:method:Other.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Host.generic -> Rust:src/lib.rs:method:Merge.merge type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:method:Host.generic -> Rust:src/lib.rs:method:Other.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Host.opaque -> Rust:src/lib.rs:method:Merge.merge type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:method:Host.opaque -> Rust:src/lib.rs:method:Other.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Host.path -> Rust:src/lib.rs:method:Merge.merge exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:method:Host.path -> Rust:src/lib.rs:method:Other.merge type_inferred 0.7 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Host -> Rust:src/lib.rs:method:Host.competing exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Host -> Rust:src/lib.rs:method:Host.constrained exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Host -> Rust:src/lib.rs:method:Host.defaulted exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Host -> Rust:src/lib.rs:method:Host.dynamic exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Host -> Rust:src/lib.rs:method:Host.generic exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Host -> Rust:src/lib.rs:method:Host.opaque exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Host -> Rust:src/lib.rs:method:Host.path exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Other -> Rust:src/lib.rs:method:Other.merge exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Peer -> Rust:src/lib.rs:method:Peer.check#sig:49f494b98e7579c0 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Peer -> Rust:src/lib.rs:method:Peer.check#sig:49f494b98e7579c0#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Peer -> Rust:src/lib.rs:method:Peer.merge exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Check -> Rust:src/lib.rs:method:Check.check exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Merge -> Rust:src/lib.rs:method:Merge.merge exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Check.check exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Host.competing exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Host.constrained exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Host.defaulted exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Host.dynamic exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Host.generic exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Host.opaque exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Host.path exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Merge.merge exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Other.merge exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Peer.check#sig:49f494b98e7579c0 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Peer.check#sig:49f494b98e7579c0#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Peer.merge exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Host exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Peer exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Check exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Merge exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Other -> Rust:src/lib.rs:trait:Merge exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Peer -> Rust:src/lib.rs:trait:Check exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Peer -> Rust:src/lib.rs:trait:Merge exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Other.merge -> Rust:src/lib.rs:method:Merge.merge exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Peer.check#sig:49f494b98e7579c0 -> Rust:src/lib.rs:method:Check.check exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Peer.merge -> Rust:src/lib.rs:method:Merge.merge exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:method:Host.competing -> Rust:src/lib.rs:trait:Check exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:method:Host.dynamic -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:method:Host.opaque -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:method:Host.path -> Rust:src/lib.rs:struct:Other exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:method:Other.merge -> Rust:src/lib.rs:struct:Host exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Host.competing -> Rust:src/lib.rs:trait:Check exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Host.constrained -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Host.defaulted -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Host.dynamic -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Host.generic -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Host.opaque -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Host.path -> Rust:src/lib.rs:struct:Other exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Other.merge -> Rust:src/lib.rs:struct:Host exact 0.85 file/symbol
+records sha256 0eb148f6ec99c25490686238f95ad9b22a3b515de1fd5be28acdbb592345aeb5
