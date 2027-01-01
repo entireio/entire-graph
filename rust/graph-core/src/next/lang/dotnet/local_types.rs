@@ -6,6 +6,10 @@ pub(super) struct LocalFacts {
     /// Declarations including loop variables, retained until the walk ends.
     typed: Vec<Typed>,
     writes: Vec<Write>,
+    // Only the repeated part of a loop can carry a write back to an earlier read.
+    repeated: Vec<Range<usize>>,
+    // Method name -> enclosing type start and declaration start.
+    methods: HashMap<String, Vec<(usize, usize)>>,
     // Only plain assignments directly in the declaring block replace
     // the reaching value. Other writes may run conditionally.
     direct: HashMap<usize, usize>,
@@ -28,10 +32,10 @@ struct Write {
 }
 
 impl Write {
-    fn unknown(at: usize, name: String) -> Self {
+    fn unknown(at: usize, after: usize, name: String) -> Self {
         Self {
             at,
-            after: at,
+            after,
             name,
             made: None,
         }
@@ -69,6 +73,8 @@ struct Typed {
     /// The type it names, with the number of its type arguments.
     ty: Option<String>,
     unknown_initial: bool,
+    /// Bare initializer call: method name, argument count and call site.
+    factory: Option<(String, usize, usize)>,
     /// The type it constructs its first value with, as in `new X()`.
     made: Option<String>,
     chain: Option<Chain>,
@@ -130,6 +136,8 @@ impl Scopes {
         self.csharp.locals = csharp_locals(self);
         self.csharp.typed = Vec::new();
         self.csharp.writes = Vec::new();
+        self.csharp.repeated = Vec::new();
+        self.csharp.methods = HashMap::new();
         self.csharp.direct = HashMap::new();
         self.csharp.type_parameters = HashMap::new();
     }
@@ -202,6 +210,21 @@ fn constructed_chain(mut node: Node, source: &str) -> Option<Chain> {
 // to a plain name.
 pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     let name = |n: Node| csharp_name(n, source).unwrap_or_default().to_owned();
+    // The initializer of a for loop and the collection of a foreach
+    // execute once. Conditions, updates and bodies can execute again.
+    let repeat = match n.ty() {
+        b"while_statement" | b"do_statement" => Some(n.start()),
+        b"for_statement" => n
+            .all_children()
+            .into_iter()
+            .find(|c| c.ty() == b";")
+            .map(|c| c.end()),
+        b"foreach_statement" => n.field(b"body").map(|body| body.start()),
+        _ => None,
+    };
+    if let Some(start) = repeat {
+        out.csharp.repeated.push(start..n.end());
+    }
     let local = match n.ty() {
         b"compilation_unit" => {
             if let Some(last) = n
@@ -243,12 +266,31 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
             return;
         }
         b"argument_list" => {
+            // A ref/out passes a location. The callee cannot replace its
+            // value until all arguments (including nested calls) have run.
+            for arg in n.children().into_iter().filter(|a| a.ty() == b"argument") {
+                let parts = arg.all_children();
+                if parts.iter().any(|c| matches!(c.ty(), b"ref" | b"out")) {
+                    // Only the expression, never a named argument's label.
+                    if let Some(target) = arg.children().into_iter().rfind(|c| c.ty() != b"comment")
+                    {
+                        csharp_targets(target, n.end(), out, source);
+                    }
+                }
+            }
             if let Some(count) = argument_count(n) {
                 out.csharp.arguments.insert(n.start(), count);
             }
             return;
         }
         b"method_declaration" => {
+            if let Some(id) = n.field(b"name") {
+                out.csharp
+                    .methods
+                    .entry(name(id))
+                    .or_default()
+                    .push((block.start, n.start()));
+            }
             if let Some(ty) = n
                 .field(b"returns")
                 .or_else(|| n.field(b"type"))
@@ -276,31 +318,19 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                         });
                     }
                 } else {
-                    csharp_targets(left, out, source);
-                }
-            }
-            return;
-        }
-        b"argument" => {
-            let passed = n.all_children();
-            if passed.iter().any(|c| matches!(c.ty(), b"ref" | b"out")) {
-                // The one before a colon names the parameter.
-                if let Some(to) = passed.iter().rfind(|c| c.ty() == b"identifier") {
-                    out.csharp
-                        .writes
-                        .push(Write::unknown(to.start(), name(*to)));
+                    csharp_targets(left, n.end(), out, source);
                 }
             }
             return;
         }
         // `ref r`, through which anything can be written.
-        b"ref_expression" => return csharp_targets(n, out, source),
+        b"ref_expression" => return csharp_targets(n, n.end(), out, source),
         _ => return,
     };
     // `foreach ((a, b) in ...)` has no type of its own.
     if n.ty() == b"foreach_statement" {
         if let Some(left) = n.field(b"left").filter(|l| l.ty() != b"identifier") {
-            return csharp_targets(left, out, source);
+            return csharp_targets(left, left.end(), out, source);
         }
     }
     let Some(ty) = n.field(b"type") else { return };
@@ -313,6 +343,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
             ty: named.clone(),
             made: None,
             unknown_initial: false,
+            factory: None,
             chain: None,
             element: element.clone(),
             each,
@@ -367,6 +398,17 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                     unknown_initial: made.is_none()
                         && value.is_some_and(|v| v.ty() != b"null_literal"),
                     made,
+                    factory: value
+                        .filter(|v| implicit && v.ty() == b"invocation_expression")
+                        .and_then(|v| {
+                            let function =
+                                v.field(b"function").filter(|f| f.ty() == b"identifier")?;
+                            Some((
+                                name(function),
+                                argument_count(v.field(b"arguments")?)?,
+                                v.start(),
+                            ))
+                        }),
                     chain: value
                         .filter(|_| implicit)
                         .and_then(|v| constructed_chain(v, source)),
@@ -383,13 +425,15 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
 
 // The names a deconstruction such as `(a, (b, _)) = ...` writes, each with
 // a value of its own.
-fn csharp_targets(n: Node, out: &mut Scopes, source: &str) {
+fn csharp_targets(n: Node, after: usize, out: &mut Scopes, source: &str) {
     let mut pending = vec![n];
     while let Some(n) = pending.pop() {
         match n.ty() {
             b"identifier" => {
                 let name = csharp_name(n, source).unwrap_or_default().to_owned();
-                out.csharp.writes.push(Write::unknown(n.start(), name));
+                out.csharp
+                    .writes
+                    .push(Write::unknown(n.start(), after, name));
             }
             b"tuple_expression"
             | b"tuple_pattern"
@@ -412,8 +456,42 @@ fn csharp_made(value: Node, source: &str) -> (Option<String>, Option<String>) {
         .map_or((None, None), |ty| csharp_held(ty, source))
 }
 
+// Infer var from the declaration that an unqualified call can reach.
+// A local hides the method, and overloads must agree on the result.
+fn factory_result<'a>(
+    out: &'a Scopes,
+    (name, count, at): &(String, usize, usize),
+) -> Option<&'a str> {
+    let methods = out.csharp.methods.get(name)?;
+    if out.declares_local(name, *at) {
+        return None;
+    }
+    let owner = out.enclosing(*at).next()?;
+    let mut found = None;
+    for &(container, start) in methods {
+        if container != owner.span.start {
+            continue;
+        }
+        let (least, most) = out.parameter_counts(start)?;
+        if !(least..=most).contains(count) {
+            continue;
+        }
+        let result = out.method_result(start)?;
+        if found.is_some_and(|ty| ty != result)
+            || out
+                .csharp
+                .type_parameters
+                .get(result)
+                .is_some_and(|ranges| ranges.iter().any(|r| r.contains(&start)))
+        {
+            return None;
+        }
+        found = Some(result);
+    }
+    found
+}
+
 // Bind writes by lexical declaration before splitting the visible range.
-// A later write must never change the receiver at an earlier call.
 fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
     let mut names: HashMap<&str, Vec<Range<usize>>> = HashMap::new();
     for (span, name) in &out.decls {
@@ -442,10 +520,21 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
             _ => None,
         }
     };
-    let mut writes: HashMap<usize, Vec<&Write>> = HashMap::new();
+    let repeated = Spans::new(out.csharp.repeated.iter().cloned());
+    let mut writes: HashMap<usize, Vec<(usize, &Write)>> = HashMap::new();
     for w in &out.csharp.writes {
         if let Some(i) = read(&w.name, w.at) {
-            writes.entry(i).or_default().push(w);
+            // A write can also reach the next iteration of every enclosing
+            // loop that does not recreate this local. Merge at the outermost
+            // such entry, preserving the narrower value before the loop.
+            let local = &out.csharp.typed[i];
+            let after = repeated
+                .around(w.at)
+                .map(|j| &out.csharp.repeated[j])
+                .filter(|r| local.span.start < r.start && r.end <= local.span.end)
+                .last()
+                .map_or(w.after, |r| r.start);
+            writes.entry(i).or_default().push((after, w));
         }
     }
     let types: HashSet<_> = out
@@ -471,6 +560,7 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
             held.and_then(|h| h.element.as_deref())
         } else {
             t.ty.as_deref()
+                .or_else(|| factory_result(out, t.factory.as_ref()?))
         };
         let mut emit = |span: Range<usize>, made: Option<&str>, chain: Option<Chain>| {
             if span.is_empty() {
@@ -509,8 +599,8 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
             .or(t.unknown_initial.then_some(None));
         let mut chain = t.chain.clone();
         if let Some(changes) = writes.get_mut(&i) {
-            changes.sort_by_key(|w| w.after);
-            for w in changes {
+            changes.sort_by_key(|&(after, _)| after);
+            for &(after, w) in changes.iter() {
                 let next = w.made.as_deref();
                 let direct = out.csharp.direct.get(&w.at) == Some(&t.span.start);
                 let merged = if direct || value.is_none() || value == Some(next) {
@@ -520,11 +610,11 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
                 };
                 if value != Some(merged) || chain.is_some() {
                     emit(
-                        span.start..w.after.min(span.end),
+                        span.start..after.min(span.end),
                         value.flatten(),
                         chain.take(),
                     );
-                    span.start = w.after;
+                    span.start = after;
                     value = Some(merged);
                 }
             }

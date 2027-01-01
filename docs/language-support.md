@@ -929,8 +929,15 @@ blocks that inference because its enumerator can yield a different type.
 A straight-line assignment in the declaring block takes effect after its
 right-hand side. For example, after `Base x = new Base(); x = new Fast();`,
 `x.Run()` uses `Fast`. Earlier calls keep their earlier receiver. Conflicting
-conditional writes, tuple writes and `ref` or `out` arguments fall back to
-the declared type. An unknown local still hides a field of the same name.
+conditional writes fall back to the declared type. Inside a loop this
+includes values from earlier iterations, except for locals declared anew
+on each pass. Tuple writes take effect after the right-hand side and
+`ref` or `out` writes after all arguments have been evaluated.
+
+For `var r = create();`, methods on the enclosing type in the same file
+that accept the argument count must agree on the return type. A local
+that hides the method blocks this inference. An unknown local still
+hides a field of the same name.
 Top-level locals stay within the file's top-level statements.
 
 For `var b = new Builder().Step.Add(1);`, the graph follows the field and
