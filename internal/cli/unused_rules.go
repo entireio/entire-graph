@@ -147,10 +147,7 @@ func (candidate *unusedCandidate) implicitUse() string {
 		return "declares something defined elsewhere"
 	}
 	if d.DefinitionRunsCode {
-		if candidate.callable {
-			return "evaluates code when the method is defined"
-		}
-		return "evaluates code when the class is defined"
+		return "may run code when the " + symbol.Kind + " is defined"
 	}
 	if symbol.Language == "JavaScript" || symbol.Language == "TypeScript" {
 		if symbol.Kind != "method" && d.Expression {

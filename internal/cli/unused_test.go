@@ -207,6 +207,73 @@ class Constants:
 			"implicit Envelope", "implicit Envelope.Payload", "implicit Startup",
 			"unused Constants", "unused Deferred", "unused Waiting",
 		}},
+		"python function headers": {map[string]string{
+			"entry.py": "import activate\n",
+			"activate.py": `events = []
+
+def startup(token=events.append("loaded")):
+    pass
+
+async def warm(*, cache: int = load()):
+    pass
+
+@lru_cache(maxsize=load())
+def decorated():
+    pass
+
+@wraps(lambda: load())
+def delayed():
+    pass
+
+def capture(fn=lambda value=load(): value):
+    pass
+
+def annotated(value: schema()) -> int:
+    pass
+
+def result() -> schema():
+    pass
+
+def postpone(limit: int = 1, /, *, fn=lambda: load()):
+    load()
+
+def outer():
+    def inner(token=load()):
+        pass
+
+class Waiting:
+    def run(self):
+        def later(token=load()):
+            pass
+`,
+		}, []string{
+			"implicit annotated", "implicit capture", "implicit decorated", "implicit result", "implicit startup", "implicit warm",
+			"unused Waiting", "unused delayed", "unused outer", "unused postpone",
+		}},
+		"python conservative expressions": {map[string]string{
+			"types.py": `class Signed:
+    floor = -1
+
+class Choice:
+    shade = Color.RED
+
+class Typed:
+    values: list[int] = []
+
+class Derived(pkg.Base):
+    pass
+
+class Reader:
+    def read(self) -> list[str]:
+        pass
+
+def combine(value: int | None):
+    pass
+`,
+		}, []string{
+			"implicit Choice", "implicit Derived", "implicit Reader", "implicit Reader.read",
+			"implicit Signed", "implicit Typed", "implicit combine",
+		}},
 		"python package": {map[string]string{
 			"pyproject.toml": "[build-system]\nrequires = []\n",
 			"pkg/api.py":     "def public():\n    pass\n\n\ndef _private():\n    pass\n",

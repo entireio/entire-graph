@@ -320,10 +320,19 @@ block, a static field initializer that may run code, or a computed member name
 that may run code makes the class `implicit`. Instance field values wait until
 construction, and method bodies wait until called.
 
-Python runs a class body when it defines the class. A call in an assignment,
-a nested class or a method default can therefore make the class `implicit`.
-A method with an effectful default is also `implicit`. Calls inside method
-and lambda bodies wait until those functions run.
+Python evaluates defaults when it defines a function, even at module level.
+For example, importing a module runs `load()` in `def start(x=load()): ...`,
+so the function is `implicit`. Python also runs class bodies at definition
+time. A call in a class assignment, a nested class or a method default can
+make the enclosing class `implicit` too. Function and lambda bodies are
+deferred, but their defaults are checked. Decorator arguments are checked
+even for familiar decorators such as `@lru_cache(maxsize=load())`.
+
+The check is conservative. It treats operations it cannot prove inert as
+potentially executable, including negative literals (`-1`), attribute reads
+(`Color.RED`), dotted bases (`pkg.Base`) and annotations such as `list[str]`
+or `int | None`, even when annotations are deferred. These can make an
+otherwise unused definition `implicit`.
 
 `--status exported,mentioned` picks statuses and `--status all` lists every
 one. The default answer counts what it leaves out. In JSON, `by_status` has

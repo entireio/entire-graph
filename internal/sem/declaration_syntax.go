@@ -144,6 +144,7 @@ type syntaxReader struct {
 
 type syntaxScope struct {
 	pythonDefinition                     *DeclarationSyntax
+	pythonDecoratorRunsCode              bool
 	ambient, test, exported, exportNames bool
 	trait, directive                     string
 	annotations                          []string
@@ -272,12 +273,14 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 			d.EnumAlias = kind == "type_definition" && typ.Type() == "enum_specifier"
 		}
 		r.modifiers(n, &d)
-		if r.language == "Python" && (kind == "class_definition" || kind == "function_definition" && scope.pythonDefinition != nil) {
-			// A method header or nested class runs in the enclosing class.
-			// Retain both definitions without rescanning nested suites.
+		if r.language == "Python" && (kind == "class_definition" || kind == "function_definition") {
+			// Every function evaluates its defaults when defined. Within a
+			// class, a method header or nested class also affects its owner.
 			if outer := scope.pythonDefinition; outer != nil {
 				defer func() { outer.DefinitionRunsCode = outer.DefinitionRunsCode || d.DefinitionRunsCode }()
 			}
+			d.DefinitionRunsCode = scope.pythonDecoratorRunsCode
+			scope.pythonDecoratorRunsCode = false
 			scope.pythonDefinition = &d
 		}
 		key := r.text(name)
@@ -345,6 +348,9 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 			}
 		case "decorator":
 			pending.annotations = append(pending.annotations, r.annotation(child))
+			if r.language == "Python" && !pending.pythonDecoratorRunsCode {
+				pending.pythonDecoratorRunsCode = r.pythonDecoratorArguments(child, depth+1)
+			}
 			continue
 		case "expression_statement":
 			// A C macro before a definition parses as a call missing its semicolon.
@@ -740,6 +746,33 @@ func (r *syntaxReader) modifiers(n *sitter.Node, d *DeclarationSyntax) {
 			}
 		}
 	}
+}
+
+// Even a decorator treated as a plain annotation can evaluate its arguments.
+// Check the values with the same body boundaries as function defaults.
+func (r *syntaxReader) pythonDecoratorArguments(decorator *sitter.Node, depth int) bool {
+	call := decorator.NamedChild(0)
+	if call == nil || call.Type() != "call" {
+		return false
+	}
+	args := call.ChildByFieldName("arguments")
+	if args == nil || args.Type() != "argument_list" {
+		return true
+	}
+	var effects DeclarationSyntax
+	for arg := range syntaxChildren(args) {
+		if !arg.IsNamed() || arg.Type() == "comment" {
+			continue
+		}
+		if arg.Type() != "keyword_argument" && pythonMayRunCode(arg.Type()) {
+			return true
+		}
+		r.walk(arg, syntaxScope{pythonDefinition: &effects}, depth+3)
+		if effects.DefinitionRunsCode {
+			return true
+		}
+	}
+	return false
 }
 
 // The walk checks the children of these containers separately. Treat other
