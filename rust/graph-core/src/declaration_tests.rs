@@ -313,7 +313,7 @@ fn python_module_constant_declarations() {
         ("X = f()", ""),
         ("A, B = 1, 2", ""),
         ("Mixed_Name = 1", ""),
-        ("class C:\n    X = 1", "class:C"),
+        ("class C:\n    X = 1", "class:C field:C.X"),
         ("def f():\n    X = 1", "function:f"),
     ] {
         declarations("Python", "mod.py", source, expected);
@@ -322,7 +322,9 @@ fn python_module_constant_declarations() {
 
 #[test]
 fn python_evaluated_class_expressions_exclude_method_bodies() {
-    let inv = fixture("Python", "worker.py", "from helpers import decorate\ndef register(cls): pass\ndef build(): pass\ndef meta(): pass\ndef inside(): pass\n@register\n@decorate()\nclass Worker:\n    x: meta() = build()\n    def run(self):\n        return inside()\n");
+    let mut inv = fixture("Python", "worker.py", "from helpers import decorate\ndef register(cls): pass\ndef build(): pass\ndef meta(): pass\ndef inside(): pass\n@register\n@decorate()\nclass Worker:\n    x: meta() = build()\n    def run(self):\n        return inside()\n");
+    // Relations are resolved without the field symbols, see `resolve_runtime`.
+    let inv = edges::python_fields::Detached::new(&mut inv);
     assert_eq!(
         relations(&inv, &["CALLS"]),
         [
@@ -966,6 +968,8 @@ fn python_decorator_survives_unrecoverable_parse_error() {
 fn python_recovers_class_calls_around_unrelated_errors() {
     let mut inv = parse_fixture("Python", "worker.py", "def register(cls): pass\ndef base(): pass\ndef build(): pass\ndef inside(): pass\n@register\nclass Worker(base()):\n    field = build()\n    def run(self):\n        return inside()\n\ndef broken(:\n    return 1\n");
     assert!(inv.failures.iter().any(|f| f.code == "E_PARSE_ERROR"));
+    // Relations are resolved without the field symbols, see `resolve_runtime`.
+    let mut inv = edges::python_fields::Detached::new(&mut inv);
     for full in [false, true] {
         inv.full = full;
         assert_eq!(

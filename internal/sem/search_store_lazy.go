@@ -508,13 +508,13 @@ func (g *lazySearchGraph) tests(anchors []SymbolRecord, files []FileRecord) {
 			g.err = err
 			return
 		}
-		const query = "SELECT file_path, name, kind FROM symbols WHERE file_path IN (SELECT value FROM json_each(?))"
+		const query = "SELECT id, file_path, name, kind FROM symbols WHERE file_path IN (SELECT value FROM json_each(?))"
 		err = scanSearchStoreRows(g.ctx, g.store.db, query, func(scan rowScanner) error {
-			var path, name, kind string
-			if err := scan(&path, &name, &kind); err != nil {
+			var id, path, name, kind string
+			if err := scan(&id, &path, &name, &kind); err != nil {
 				return err
 			}
-			if searchExcludedKind(kind) {
+			if kind == "annotation" || searchExcludedID(id) {
 				return nil
 			}
 			count++

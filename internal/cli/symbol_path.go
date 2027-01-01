@@ -50,13 +50,14 @@ type pathStep struct {
 }
 
 type pathResponse struct {
-	From        string             `json:"from"`
-	To          string             `json:"to"`
-	FromMatches []neighborEndpoint `json:"from_matches"`
-	ToMatches   []neighborEndpoint `json:"to_matches"`
-	Relations   []string           `json:"relations"`
-	MaxDepth    int                `json:"max_depth"`
-	Found       bool               `json:"found"`
+	From               string             `json:"from"`
+	To                 string             `json:"to"`
+	FromMatches        []neighborEndpoint `json:"from_matches"`
+	ToMatches          []neighborEndpoint `json:"to_matches"`
+	fromAside, toAside fieldsLeftAside
+	Relations          []string `json:"relations"`
+	MaxDepth           int      `json:"max_depth"`
+	Found              bool     `json:"found"`
 	// Direction is "forward" for a path from --from to --to, "reverse" when
 	// only --to reaches --from (the steps then run from --to), and
 	// "undirected" under --undirected.
@@ -76,6 +77,24 @@ type pathResponse struct {
 	Warnings        []sem.ProviderWarning   `json:"warnings,omitempty"`
 	Completeness    *sem.CompletenessReport `json:"completeness,omitempty"`
 	NextSteps       []nextStep              `json:"next_steps,omitempty"`
+}
+
+// writeJSON gives the fields omitted at each end distinct JSON names.
+// Text and JSON both read the selection made by buildPathResponse.
+func (r pathResponse) writeJSON(out io.Writer) error {
+	return writeLookupJSON(out, struct {
+		pathResponse
+		FromOtherFields      []neighborEndpoint `json:"from_other_fields,omitempty"`
+		FromOtherFieldsTotal int                `json:"from_other_fields_total,omitempty"`
+		ToOtherFields        []neighborEndpoint `json:"to_other_fields,omitempty"`
+		ToOtherFieldsTotal   int                `json:"to_other_fields_total,omitempty"`
+	}{
+		pathResponse:         r,
+		FromOtherFields:      r.fromAside.OtherFields,
+		FromOtherFieldsTotal: r.fromAside.OtherFieldsTotal,
+		ToOtherFields:        r.toAside.OtherFields,
+		ToOtherFieldsTotal:   r.toAside.OtherFieldsTotal,
+	})
 }
 
 func parsePathFlags(args []string) (pathFlags, error) {
@@ -168,7 +187,7 @@ func runPath(ctx context.Context, opts Options, args []string) error {
 		})
 	}
 	if flags.Format == "json" {
-		err = writeLookupJSON(opts.Stdout, response)
+		err = response.writeJSON(opts.Stdout)
 	} else {
 		err = writePathText(termsafe.NewWriter(opts.Stdout), response)
 	}
@@ -234,15 +253,19 @@ type pathEdge struct {
 func buildPathResponse(snapshot sem.ProviderSnapshot, flags pathFlags, read lineReader) pathResponse {
 	endpoints := graphEndpoints(snapshot)
 	filePaths := snapshotFilePaths(snapshot)
-	resolve := func(selector string) []sem.SymbolRecord {
-		return resolveFocusSymbols(snapshot.Symbols, parseSymbolRef(selector, "", 0, "", snapshot.Header.RepoRoot, filePaths))
+	resolve := func(selector string) ([]sem.SymbolRecord, fieldsLeftAside) {
+		ref := parseSymbolRef(selector, "", 0, "", snapshot.Header.RepoRoot, filePaths)
+		matches := resolveFocusSymbols(snapshot.Symbols, ref)
+		return matches, fieldsAside(snapshot.Symbols, ref, matches)
 	}
 	response := pathResponse{
 		From: flags.From, To: flags.To, Relations: flags.Relations, MaxDepth: flags.MaxDepth,
 		FromMatches: []neighborEndpoint{}, ToMatches: []neighborEndpoint{}, Steps: []pathStep{},
 		PartialFailures: append([]sem.PartialFailure{}, snapshot.Header.PartialFailures...),
 	}
-	from, to := resolve(flags.From), resolve(flags.To)
+	from, fromAside := resolve(flags.From)
+	to, toAside := resolve(flags.To)
+	response.fromAside, response.toAside = fromAside, toAside
 	for _, symbol := range from {
 		response.FromMatches = append(response.FromMatches, endpointForSymbol(symbol))
 	}
@@ -426,6 +449,14 @@ func writePathText(out io.Writer, response pathResponse) error {
 		}
 		write("No symbol named %s. Find the name with `entire graph query` or `entire graph def`.\n", missing)
 		return err
+	}
+	for _, end := range []struct {
+		name  string
+		aside fieldsLeftAside
+	}{{"From", response.fromAside}, {"To", response.toAside}} {
+		if end.aside.OtherFieldsTotal > 0 {
+			write("%s: also %s; use a qualified name to select %s.\n", end.name, end.aside.list(), end.aside.pronoun())
+		}
 	}
 	if !response.Found {
 		write("No recorded path from %s to %s within %d hops over %s.\n", response.From, response.To, response.MaxDepth, strings.Join(response.Relations, ","))

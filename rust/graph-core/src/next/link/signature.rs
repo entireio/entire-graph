@@ -676,6 +676,11 @@ pub(crate) fn prepare(file: &mut File) {
     if file.symbols.len() < WIDTH || matches!(file.language.as_str(), "Pascal" | "Blood") {
         return;
     }
+    // Python field declarations leave the symbol vector during binding.
+    // Its remaining ordinals differ, so scan those declarations directly.
+    if file.language == "Python" && file.symbols.iter().any(|s| s.kind == "field") {
+        return;
+    }
     file.signature_jobs = Some(
         file.symbols
             .chunks(WIDTH)
