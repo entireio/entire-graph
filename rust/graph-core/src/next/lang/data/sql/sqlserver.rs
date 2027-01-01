@@ -78,7 +78,6 @@ fn routines(view: &mut SqlView) {
         code,
         batches,
         declarations,
-        ..
     } = view;
     for cap in PROCEDURE.captures_iter(code) {
         let Some(head) = cap.get(0) else {
@@ -324,4 +323,32 @@ fn quoted_column_alias_does_not_hide_the_body() {
         }
         assert_eq!(sites, expected, "{body}");
     }
+}
+
+#[test]
+fn nested_blocks_without_semicolons_do_not_invalidate_a_procedure() {
+    // The grammar needs a semicolon after the nested block and after its last
+    // statement, and cannot read a block within that one. SQL Server can.
+    for body in [
+        "BEGIN SELECT 1; END SELECT 2;",
+        "SELECT 1; BEGIN SELECT 2 END;",
+        "BEGIN BEGIN SELECT 1; END; END;",
+    ] {
+        assert_symbols(
+            &format!("CREATE PROC p AS BEGIN {body} END;"),
+            &["function p"],
+        );
+    }
+}
+
+// The grammar also accepts `@name` in these places, so this pins the projected
+// text. No published record is known to depend on it.
+#[test]
+fn parameters_in_a_body_become_plain_names() {
+    let sql = "CREATE PROC p @Id INT AS BEGIN SELECT * FROM @rows WHERE id = @Id; END;";
+    let p = super::prepare(sql.as_bytes());
+    assert_eq!(
+        String::from_utf8_lossy(&p.masked).trim(),
+        "SELECT * FROM _rows WHERE id = _Id;"
+    );
 }

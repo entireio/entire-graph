@@ -3,9 +3,13 @@
 use super::*;
 use crate::next::pattern::{bytes, Regex};
 
-pub(super) const RULES: SqlRules = SqlRules {
+pub(super) const BASE: BaseRules = BaseRules {
     inline_data,
     routines,
+    calls: shared::calls,
+};
+
+pub(super) const RULES: SqlRules = SqlRules {
     clauses,
     ..SqlRules::DEFAULT
 };
@@ -25,7 +29,7 @@ pub(super) fn inline_data(src: &[u8], masked: &mut [u8]) {
 
 // Functions and policies can contain bodies which are not SQL. Recover their
 // declarations from the original text and hide them from the grammar.
-fn routines(view: &mut SqlView) {
+fn routines(view: &mut BaseView) {
     static DDL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?is)\bcreate\s+(?:(?:or\s+replace\s+)?(?:function|procedure)\s+(?:if\s+not\s+exists\s+)?([^;(]+)\([^;]*?\bas\s+(?:\$[a-z0-9_]*\$.*?\$[a-z0-9_]*\$|'[^']+'(?:\s*,\s*'[^']+')?)(?:\s+(?:language|set|immutable|stable|volatile|strict|called|returns|leakproof|not|external|security|parallel|cost|rows|window|support|transform)\b[^;]*)?|policy\s+("[^"]+"|[^\s;]+)(?:[^;']|'(?:[^']|'')*')*);"#,
@@ -394,4 +398,25 @@ fn merge_keeps_its_source_when_index_methods_are_hidden() {
         &["table dst"],
     );
     assert_invalid("MERGE INTO dst USING src ON WHEN MATCHED THEN DELETE;");
+}
+
+#[test]
+fn copy_rows_do_not_hide_later_table_references() {
+    let inv = inventory(
+        "CREATE TABLE a (id text);\nCOPY a FROM stdin;\nit's\n\\.\nCREATE VIEW v AS SELECT * FROM a;",
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut sites = Vec::new();
+    assert!(tables::references(&inv.files[0], |s| sites.push((s.table.join("."), s.line))).is_ok());
+    assert_eq!(sites, [("a".to_owned(), 5)]);
+}
+
+// Pins current behaviour for a malformed block. The inner DO stays visible
+// while the body is checked, so the body is invalid and hidden as a whole.
+#[test]
+fn do_block_does_not_project_another() {
+    assert_symbols(
+        "DO $a$ BEGIN CREATE TABLE t (id int) DO $$ x $$; END $a$;",
+        &[],
+    );
 }

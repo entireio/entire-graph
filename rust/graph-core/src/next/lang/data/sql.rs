@@ -18,12 +18,11 @@ mod sqlite;
 mod sqlserver;
 #[path = "tables.rs"]
 pub(crate) mod tables;
-use dialects::{SqlDialect, SqlRules, SqlView};
+use dialects::{BaseRules, BaseView, SqlDialect, SqlRules, SqlView};
 use shared::*;
 
 pub(super) fn calls(src: &str) -> String {
-    let dialect = SqlDialect::Generic.pipeline().base;
-    (dialect.rules().calls)(src)
+    (SqlDialect::Generic.pipeline().base.calls)(src)
 }
 
 pub(super) struct Prepared {
@@ -38,8 +37,7 @@ pub(super) fn prepare(src: &[u8]) -> Prepared {
 }
 
 fn prepared(src: &[u8], dialect: SqlDialect, in_do_block: bool) -> Prepared {
-    let pipeline = dialect.pipeline();
-    let base = pipeline.base.rules();
+    let base = dialect.pipeline().base;
     let mut raw = src.to_vec();
     (base.inline_data)(src, &mut raw);
     let mut masked = scan(&raw, Mask::Comments);
@@ -52,12 +50,9 @@ fn prepared(src: &[u8], dialect: SqlDialect, in_do_block: bool) -> Prepared {
             tree: None,
         };
     }
-    (base.routines)(&mut SqlView {
+    (base.routines)(&mut BaseView {
         dialect,
-        src,
         masked: &mut masked,
-        code: Vec::new(),
-        batches: Vec::new(),
         declarations: &mut result,
         in_do_block,
     });
@@ -110,13 +105,11 @@ fn prepared(src: &[u8], dialect: SqlDialect, in_do_block: bool) -> Prepared {
 fn guess(dialect: SqlDialect, src: &[u8], masked: &mut [u8], declarations: &mut Vec<Entity>) {
     let code = scan(masked, Mask::Literals);
     let mut view = SqlView {
-        dialect,
         src,
         masked,
         code,
         batches: Vec::new(),
         declarations,
-        in_do_block: false,
     };
     for guess in dialect.pipeline().guesses {
         let rules = guess.rules();
