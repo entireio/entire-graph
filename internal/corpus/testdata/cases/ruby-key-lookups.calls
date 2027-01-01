@@ -1,0 +1,9 @@
+The receiver at the call distinguishes an HTTP client from a hash, environment or cache
+- HTTP_CALLS Ruby:rb/env.rb:method:Env.url -> external:route:DATABASE_URL
+- HTTP_CALLS Ruby:rb/env.rb:method:Env.cached -> external:route:/users
++ HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/inbox
++ HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/submit
+- HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/token
+- HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/default
+- HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/key
+- HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:payload

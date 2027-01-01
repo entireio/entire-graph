@@ -1,0 +1,405 @@
+//! String literals of a file that begin like a SQL statement, with the parts
+//! the source leaves open marked and with what the string is used for.
+use super::statement::HOLE;
+use super::*;
+
+/// What the code around a string says it is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Use {
+    Unknown,
+    /// Handed to a query call, or named after SQL.
+    Query,
+    /// Handed to a call named after a verb, such as `update`.
+    Verb,
+    /// A message, a label, documentation or an expected text.
+    Prose,
+}
+
+struct Literal {
+    pub text: String,
+    /// The source offset of each byte of `text`.
+    offsets: Vec<u32>,
+    pub used: Use,
+}
+
+impl Literal {
+    pub(super) fn source_offset(&self, at: usize) -> usize {
+        self.offsets.get(at).map_or(0, |&o| o as usize)
+    }
+}
+
+const VERBS: [&[u8]; 11] = [
+    b"create",
+    b"select",
+    b"insert",
+    b"update",
+    b"delete",
+    b"with",
+    b"merge",
+    b"replace",
+    b"truncate",
+    b"explain",
+    b"begin",
+];
+
+fn word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn verb_at(src: &[u8], at: usize) -> bool {
+    VERBS.iter().any(|v| {
+        src.get(at..at + v.len())
+            .is_some_and(|w| w.eq_ignore_ascii_case(v))
+            && !src.get(at + v.len()).copied().is_some_and(word)
+    })
+}
+
+fn begins(text: &[u8]) -> bool {
+    let mut i = 0;
+    loop {
+        let Some(rest) = text.get(i..) else {
+            return false;
+        };
+        match rest.first() {
+            Some(b) if b.is_ascii_whitespace() || *b == b'(' => i += 1,
+            Some(b'-') if rest.starts_with(b"--") => {
+                let Some(end) = rest.iter().position(|&b| b == b'\n') else {
+                    return false;
+                };
+                i += end;
+            }
+            Some(b'/') if rest.starts_with(b"/*") => {
+                let Some(end) = rest[2..].windows(2).position(|w| w == b"*/") else {
+                    return false;
+                };
+                i += end + 4;
+            }
+            _ => return verb_at(text, i),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Text {
+    bytes: Vec<u8>,
+    offsets: Vec<u32>,
+}
+
+impl Text {
+    fn push(&mut self, byte: u8, at: usize) {
+        self.bytes.push(byte);
+        self.offsets.push(at as u32);
+    }
+    fn hole(&mut self, at: usize) {
+        self.push(HOLE as u8, at);
+    }
+    fn literal(self, used: Use) -> Option<Literal> {
+        begins(&self.bytes).then_some(())?;
+        Some(Literal {
+            text: String::from_utf8(self.bytes).ok()?,
+            offsets: self.offsets,
+            used,
+        })
+    }
+}
+
+fn bounds(node: Node, src: &[u8]) -> Option<std::ops::Range<usize>> {
+    let text = node.text(src);
+    if node.ty() != b"string" {
+        return None;
+    }
+    let open = match text.first()? {
+        b'%' if matches!(text.get(1), Some(b'q' | b'Q')) => 3,
+        b'%' => 2,
+        _ => 1,
+    };
+    (text.len() > open).then(|| open..text.len() - 1)
+}
+
+pub(super) fn plain(node: Node, src: &[u8]) -> Option<&str> {
+    let span = bounds(node, src)?;
+    if node.children().iter().any(|n| n.ty() != b"string_content") {
+        return None;
+    }
+    std::str::from_utf8(&node.text(src)[span]).ok()
+}
+
+fn append(node: Node, src: &[u8], span: std::ops::Range<usize>, raw: bool, out: &mut Text) {
+    let text = node.text(src);
+    let base = node.start();
+    let holes: Vec<_> = node
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"interpolation")
+        .collect();
+    let mut holes = holes.iter().peekable();
+    let mut i = span.start;
+    while i < span.end {
+        if let Some(n) = holes.peek().filter(|n| n.start() == base + i) {
+            out.hole(base + i);
+            i = n.end() - base;
+            holes.next();
+            continue;
+        }
+        let b = text[i];
+        if b == b'\\' && !raw {
+            let next = text.get(i + 1).copied().unwrap_or(0);
+            let value = match next {
+                b'n' => Some(b'\n'),
+                b't' | b'r' => Some(b' '),
+                b'\n' | b'\r' => None,
+                b'\\' | b'\'' | b'"' | b'`' | b'$' | b'#' | b'/' | b' ' => Some(next),
+                _ => Some(b'\\'),
+            };
+            if let Some(value) = value {
+                out.push(value, base + i);
+            } else {
+                // A continued line keeps the next token separate.
+                out.push(b' ', base + i);
+            }
+            i += 2;
+        } else {
+            out.push(b, base + i);
+            i += 1;
+        }
+    }
+}
+
+fn operator(node: Node, src: &[u8], op: &[u8]) -> bool {
+    matches!(node.ty(), b"binary") && node.field(b"operator").is_some_and(|o| o.text(src) == op)
+}
+
+/// The operands of a `+` chain, or the pieces of adjacent literals, in order.
+fn operands(node: Node, src: &[u8]) -> Vec<Node> {
+    let mut out = Vec::new();
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        if operator(n, src, b"+") {
+            stack.extend(n.field(b"right"));
+            stack.extend(n.field(b"left"));
+        } else if matches!(n.ty(), b"chained_string" | b"parenthesized_statements") {
+            stack.extend(n.children().into_iter().rev().filter(|c| !comment(*c)));
+        } else {
+            out.push(n);
+        }
+    }
+    out
+}
+
+fn comment(node: Node) -> bool {
+    matches!(node.ty(), b"comment" | b"line_comment" | b"block_comment")
+}
+
+/// Decide whether the argument carries a query or a message.
+fn called(name: &str, outer: Use) -> Use {
+    match name {
+        // These hand the text on to whatever takes their result.
+        "format" | "sprintf" | "strip" | "stripmargin" | "stripindent" | "trim" | "trimspace"
+        | "dedent" | "cleandoc" | "squish" | "text" | "join" | "concat" | "to_string"
+        | "to_owned" | "string" | "into" | "replace" | "formatted" | "freeze" | "tostring" => {
+            return outer
+        }
+
+        "_" | "t" | "tr" | "gettext" | "i18n" | "translate" | "describe" | "it" | "test"
+        | "context" | "info" | "infof" | "infow" | "debug" | "debugf" | "debugw" | "warn"
+        | "warnf" | "warning" | "trace" | "tracef" | "fatal" | "fatalf" | "critical" | "notice"
+        | "puts" | "panic" | "panicf" | "fail" | "echo" | "fprintf" | "fprintln" | "fprint"
+        | "writeline" | "tobe" | "toequal" | "tostrictequal" | "tocontain" | "equal" | "equals"
+        | "require" | "skip" | "todo" | "help" | "alert" | "abort" | "raise" | "contains"
+        | "deprecated" => return Use::Prose,
+
+        _ => {}
+    }
+    if name.ends_with("error") || name.ends_with("exception") || name.ends_with("errorf") {
+        return Use::Prose;
+    }
+    if ["quer", "exec", "sql", "prepare", "statement", "stmt"]
+        .iter()
+        .any(|part| name.contains(part))
+        || name == "raw"
+    {
+        return Use::Query;
+    }
+    if matches!(name, "select" | "insert" | "update" | "delete") {
+        return Use::Verb;
+    }
+    if name.starts_with("print")
+        || name.starts_with("assert")
+        || name.starts_with("log") && !name.starts_with("logi")
+        || name.starts_with("loginfo")
+        || name.starts_with("expect")
+    {
+        return Use::Prose;
+    }
+    Use::Unknown
+}
+
+/// What a variable, key or parameter of this name holds.
+fn named(name: &str, outer: Use) -> Use {
+    if [
+        "message",
+        "msg",
+        "error",
+        "label",
+        "title",
+        "help",
+        "usage",
+        "description",
+        "summary",
+        "example",
+        "comment",
+        "placeholder",
+        "tooltip",
+        "__doc__",
+        "short",
+        "reason",
+    ]
+    .iter()
+    .any(|part| name.ends_with(part))
+        || name == "long"
+        || name == "desc"
+    {
+        Use::Prose
+    } else if ["sql", "query", "queries", "stmt", "statement", "dml"]
+        .iter()
+        .any(|part| name.contains(part))
+    {
+        Use::Query
+    } else {
+        outer
+    }
+}
+
+pub(super) fn context(node: Node, src: &[u8], outer: Use) -> Use {
+    match node.ty() {
+        b"call" => node.field(b"method").map_or(outer, |m| {
+            called(&m.text_str(src).to_ascii_lowercase(), outer)
+        }),
+        b"assignment" => node.field(b"left").map_or(outer, |n| {
+            named(&n.text_str(src).to_ascii_lowercase(), outer)
+        }),
+        b"pair" => node.field(b"key").map_or(outer, |n| {
+            named(&n.text_str(src).to_ascii_lowercase(), outer)
+        }),
+        b"binary"
+            if node
+                .field(b"operator")
+                .is_some_and(|o| matches!(o.text(src), b"==" | b"===" | b"!=" | b"=~")) =>
+        {
+            Use::Prose
+        }
+        b"argument_list" | b"array" | b"hash" | b"binary" | b"parenthesized_statements" => outer,
+        _ => Use::Unknown,
+    }
+}
+
+fn record(out: Text, used: Use, created: &mut HashSet<String>, links: &mut Vec<Site>) {
+    let Some(literal) = out.literal(used) else {
+        return;
+    };
+    let Some(sql) = statement::read(&literal.text) else {
+        return;
+    };
+    let accepted = match literal.used {
+        Use::Query => true,
+        Use::Unknown => sql.strong,
+        Use::Verb => {
+            let mut letters = literal.text.trim_start().chars();
+            sql.strong
+                || !(letters.next().is_some_and(char::is_uppercase)
+                    && letters.next().is_some_and(char::is_lowercase))
+        }
+        Use::Prose => false,
+    };
+    if !accepted {
+        return;
+    }
+    created.extend(sql.created.into_iter().filter_map(|mut parts| parts.pop()));
+    for site in sql.sites {
+        links.push(Site {
+            table: site.table,
+            kind: if site.write { "sql_write" } else { "sql_read" },
+            at: literal.source_offset(site.offset),
+        });
+    }
+}
+
+// Consume each concatenation once. Preserve holes and the original byte of
+// each table name, even when a dynamic value precedes it.
+pub(super) fn expression(
+    node: Node,
+    src: &[u8],
+    used: Use,
+    stack: &mut Vec<(Node, Use)>,
+    created: &mut HashSet<String>,
+    links: &mut Vec<Site>,
+) -> bool {
+    if !matches!(node.ty(), b"string" | b"chained_string") && !operator(node, src, b"+") {
+        return false;
+    }
+    let mut out = Text::default();
+    let mut nested = Vec::new();
+    for part in operands(node, src) {
+        if let Some(span) = bounds(part, src) {
+            if used != Use::Prose {
+                let text = part.text(src);
+                append(
+                    part,
+                    src,
+                    span,
+                    text.starts_with(b"'") || text.starts_with(b"%q"),
+                    &mut out,
+                );
+            }
+            nested.extend(
+                part.children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"interpolation")
+                    .map(|n| (n, Use::Unknown)),
+            );
+        } else {
+            out.hole(part.start());
+            nested.push((part, used));
+        }
+    }
+    stack.extend(nested.into_iter().rev());
+    if used != Use::Prose {
+        record(out, used, created, links);
+    }
+    true
+}
+
+pub(super) fn heredoc(
+    open: Node,
+    body: Node,
+    src: &[u8],
+    used: Use,
+    created: &mut HashSet<String>,
+    links: &mut Vec<Site>,
+) {
+    if used == Use::Prose {
+        return;
+    }
+    let label = open.text(src);
+    let used = if used == Use::Unknown && label.windows(3).any(|w| w.eq_ignore_ascii_case(b"sql")) {
+        Use::Query
+    } else {
+        used
+    };
+    let Some(end) = body
+        .children()
+        .into_iter()
+        .find(|c| c.ty() == b"heredoc_end")
+    else {
+        return;
+    };
+    let mut out = Text::default();
+    append(
+        body,
+        src,
+        0..end.start() - body.start(),
+        label.contains(&b'\''),
+        &mut out,
+    );
+    record(out, used, created, links);
+}

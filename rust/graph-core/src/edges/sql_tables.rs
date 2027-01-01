@@ -38,7 +38,7 @@ fn catalog(inv: &Inventory) -> Catalog<'_> {
 }
 
 /// A dependency on the row type a table or view defines.
-fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation {
+pub(crate) fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation {
     Relation {
         record_type: "relation",
         from_id: from.into(),
@@ -64,6 +64,10 @@ fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation
 pub(super) struct Tables<'a>(Catalog<'a>);
 
 impl<'a> Tables<'a> {
+    pub(super) fn catalog(&self) -> &Catalog<'a> {
+        &self.0
+    }
+
     pub(super) fn new(inv: &'a Inventory) -> Self {
         Self(catalog(inv))
     }
@@ -140,6 +144,10 @@ mod tests {
     use super::*;
 
     fn dependencies(full: bool, sources: &[(&str, &str)]) -> Vec<Relation> {
+        links(full, sources, "USES_TYPE")
+    }
+
+    fn links(full: bool, sources: &[(&str, &str)], kind: &str) -> Vec<Relation> {
         let mut inv = Inventory {
             full,
             key: "local/sql".into(),
@@ -149,7 +157,7 @@ mod tests {
             let mut f = File {
                 id: format!("file:{path}"),
                 path: path.into(),
-                language: "SQL".into(),
+                language: if path.ends_with(".rb") { "Ruby" } else { "SQL" }.into(),
                 content: src.as_bytes().to_vec(),
                 ..Default::default()
             };
@@ -162,7 +170,7 @@ mod tests {
         let failures = resolve_masked(
             &inv,
             &mut |r| {
-                if r.kind == "USES_TYPE" {
+                if r.kind == kind {
                     edges.push(r)
                 }
             },
@@ -171,6 +179,96 @@ mod tests {
         );
         assert!(failures.is_empty(), "{failures:?}");
         edges
+    }
+
+    #[test]
+    fn ruby_query_owners_and_literal_mappings() {
+        let sources = [
+            ("schema.sql", "CREATE TABLE users(id int); CREATE TABLE orders(id int); CREATE VIEW active AS SELECT * FROM users;"),
+            ("a.rb", "class Usr < ApplicationRecord\n  self.table_name = \"users\"\n  def all\n    connection.execute(<<~SQL)\n      SELECT * FROM orders\n      WHERE id = #{id}\n    SQL\n  end\n  def one; find_by_sql(\"SELECT * FROM active\"); end\n  def bad; find_by_sql(\"SELECT * FROM #{t}\"); end\n  def said; puts \"SELECT * FROM users\"; end\nend\n"),
+        ];
+        let mut rows: Vec<_> = dependencies(true, &sources)
+            .into_iter()
+            .filter(|r| r.from_id.contains(":Ruby:"))
+            .map(|r| {
+                format!(
+                    "{} -> {}",
+                    r.from_id.split(":a.rb:").last().unwrap(),
+                    r.to_id.split(":schema.sql:").last().unwrap()
+                )
+            })
+            .collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                "class:Usr -> table:users",
+                "method:Usr.all -> table:orders",
+                "method:Usr.one -> view:active"
+            ]
+        );
+        assert!(dependencies(false, &sources).is_empty());
+    }
+
+    #[test]
+    fn ruby_queries_keep_evidence_and_exclude_shadowed_or_test_tables() {
+        let rows = dependencies(
+            true,
+            &[
+                ("schema.sql", "CREATE TABLE entries(id int);"),
+                ("schema_test.sql", "CREATE TABLE sample(id int);"),
+                (
+                    "read.rb",
+                    r#"class Reader
+  def run
+    db.execute(%q{SELECT * FROM entries})
+    db.execute("UPDATE entries SET id = 4")
+    db.execute("SELECT * FROM sample")
+    db.execute("WITH entries AS (SELECT 1) SELECT * FROM entries")
+    db.execute("SELECT * FROM entries#{suffix}")
+    logger.info("SELECT * FROM entries")
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].evidence.len(), 2);
+    }
+
+    #[test]
+    fn ruby_fetch_uses_the_receiver_at_the_call() {
+        let rows = links(
+            true,
+            &[(
+                "consumer.rb",
+                r#"class Consumer
+  def show(client, cache)
+    alias_client = client
+    alias_client.fetch("/jobs")
+    cache.fetch("https://cache.invalid/key")
+    ENV.fetch("/env")
+    {}.fetch("/hash")
+    list.each { |client| client.fetch("/shadow") }
+    client.fetch("/real")
+    client = Hash.new
+    client.fetch("/changed")
+    HTTP.post("/save", ENV.fetch("TOKEN"))
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/jobs",
+                "external:route:/real",
+                "external:route:/save"
+            ]
+        );
     }
 
     #[test]
@@ -566,6 +664,67 @@ mod catalog_tests {
         crate::populate(&mut inv);
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
         inv
+    }
+
+    #[test]
+    fn literal_sites_resolve_in_query_order() {
+        let mut inv = schema();
+        for _ in 0..2 {
+            let catalog = catalog(&inv);
+            for (text, expected) in [
+                (
+                    "SELECT * FROM app.audit AS app -- report",
+                    "table:app.audit",
+                ),
+                ("SELECT * FROM [App].[Audit] AS [App]", "table:app.audit"),
+                ("SELECT * FROM app.live", "view:app.live"),
+                ("SELECT * FROM live", "view:app.live"),
+                ("SELECT * FROM audit", ""),
+                ("SELECT * FROM jobs", ""),
+                ("SELECT * FROM wrong.live", ""),
+                ("SELECT * FROM app.{}", ""),
+                ("SELECT * FROM app.live app, app.audit", "view:app.live"),
+                ("WITH live AS (SELECT 1) SELECT * FROM live", ""),
+                (
+                    "WITH RECURSIVE q AS (SELECT * FROM live), live AS (SELECT 1) SELECT * FROM q",
+                    "",
+                ),
+            ] {
+                let sql = crate::sql_statement::read(text).unwrap_or_else(|| panic!("{text}"));
+                let mut found = Vec::new();
+                for site in sql.sites {
+                    if let Some(target) = catalog.reads().get(&site.table, "src/read.sql") {
+                        let edge = uses(
+                            "file:src/read.sql",
+                            "src/read.sql",
+                            target,
+                            site.table.len() > 1,
+                        );
+                        assert_eq!(edge.kind, "USES_TYPE");
+                        assert!(edge.to_id.contains(":db/tables.sql:"), "{edge:?}");
+                        assert_eq!(edge.relation_scope, "workspace");
+                        assert_eq!(
+                            edge.resolution,
+                            if site.table.len() > 1 {
+                                "exact"
+                            } else {
+                                "name_only"
+                            }
+                        );
+                        found.push(
+                            target
+                                .id
+                                .rsplit_once("tables.sql:")
+                                .expect("target ID")
+                                .1
+                                .to_owned(),
+                        );
+                    }
+                }
+                assert_eq!(found.join(" "), expected, "{text}");
+            }
+            inv.files.reverse();
+        }
     }
 
     #[test]

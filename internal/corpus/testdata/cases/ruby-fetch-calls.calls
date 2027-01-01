@@ -1,0 +1,8 @@
+Ruby requests keep their paths, including those containing fetch or combined with a key lookup
++ HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:/users
+- HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL
++ HTTP_CALLS Ruby:app.rb:method:Api.items -> external:route:/api/fetch/items
++ HTTP_CALLS Ruby:app.rb:method:Api.both -> external:route:/api/fetch/items/
++ HTTP_CALLS Ruby:app.rb:method:Api.remote -> external:route:/v1/jobs
+- HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached
++ HTTP_CALLS Ruby:app.rb:method:Api.listed -> external:route:/v2/items

@@ -24,6 +24,8 @@ mod go_nodes;
 #[path = "../lang/javascript/primary.rs"]
 mod javascript_nodes;
 pub(crate) mod receiver_code;
+#[path = "../../shared/ruby_links.rs"]
+pub(crate) mod ruby_links;
 #[path = "../lang/swift/receiver_facts.rs"]
 pub(crate) mod swift_receivers;
 pub(crate) use extra::ocaml_top_level;

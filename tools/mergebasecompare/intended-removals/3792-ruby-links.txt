@@ -1,0 +1,9 @@
+cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request
+cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.both -> "external:route:/api/fetch/items/\" + ENV.fetch(\"X" # the route ends before the concatenated lookup and remains as /api/fetch/items/
+cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached # cache lookup
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/default # environment variable lookup
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/key # client was reassigned to a hash
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/token # cache lookup with a URL key
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:payload # cache lookup nested in the request body
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/env.rb:method:Env.cached -> external:route:/users # cache lookup
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/env.rb:method:Env.url -> external:route:DATABASE_URL # environment variable lookup

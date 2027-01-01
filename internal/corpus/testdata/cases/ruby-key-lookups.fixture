@@ -1,0 +1,24 @@
+fixture-archive v1
+file "rb/env.rb" 113
+class Env
+  def url
+    ENV.fetch("DATABASE_URL")
+  end
+
+  def cached(cache)
+    cache.fetch("/users")
+  end
+end
+
+file "rb/consumer.rb" 256
+class Consumer
+  def load(client, cache)
+    conn = client
+    conn.fetch("/inbox")
+    cache.fetch("https://cache.invalid/token")
+    ENV.fetch("/default")
+    client = {}
+    client.fetch("/key")
+    HTTP.post("/submit", cache.fetch("payload"))
+  end
+end

@@ -590,6 +590,27 @@ callback. The resolver omits the `CALLS` edge to the module's `descend`.
 In the full profile, passing a parameter `x` this way can still produce
 an incorrect `DATA_FLOWS` edge to that method.
 
+## Ruby SQL and HTTP dependencies
+
+In the full profile, a Ruby method that reads a SQL table or view in a
+literal query gets a `USES_TYPE` edge to that declaration. Writes use the
+same relation. The enclosing class owns a literal `self.table_name` mapping.
+For example, `self.table_name = "orders"` links the class to `orders`, and
+a method containing `db.execute("SELECT * FROM items WHERE id = #{id}")`
+links that method to `items`. The evidence distinguishes `orm_table`,
+`sql_read` and `sql_write`.
+
+The reader follows quoted strings, heredocs and concatenations. A value
+can vary while the table stays known. A dynamic table name, a name hidden
+by a common table expression or an ambiguous declaration gets no link.
+Production queries and mappings cannot use test-only declarations.
+
+Ruby `fetch` needs a client receiver and a path or URL for `HTTP_CALLS`.
+The resolver recognizes client names, constructors and local aliases.
+A key passed to an environment, hash or cache lookup can itself look like
+a URL. That lookup creates no request. In a request such as
+`HTTP.get(ENV.fetch("HOST") + "/items")`, the path is `/items`.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including

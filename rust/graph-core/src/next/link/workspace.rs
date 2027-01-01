@@ -67,7 +67,7 @@ mod solidity;
 #[path = "specialists.rs"]
 mod specialists;
 #[path = "../lang/data/tables_index.rs"]
-mod sql_tables;
+pub(crate) mod sql_tables;
 #[path = "../lang/swift/imports.rs"]
 mod swift_exposure;
 #[path = "templates.rs"]
@@ -336,6 +336,11 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     let mut failures = modules.js_maps.failures.clone();
     if inv.full {
         let tables = sql_tables::Tables::new(inv);
+        for f in inv.files.iter().filter(|f| !f.skip && f.language == "Ruby") {
+            if let Err(failure) = crate::syntax::ruby_links::resolve(f, tables.catalog(), emit) {
+                failures.push(failure);
+            }
+        }
         for f in inv
             .files
             .iter()

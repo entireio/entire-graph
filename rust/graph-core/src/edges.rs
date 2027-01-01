@@ -41,7 +41,7 @@ pub(crate) mod signature;
 mod solidity;
 mod specialists;
 pub mod sql_catalog;
-mod sql_tables;
+pub(crate) mod sql_tables;
 mod swift_exposure;
 mod templates;
 pub(crate) mod test_calls;
@@ -295,6 +295,11 @@ pub(crate) fn resolve_masked_with_sites(
     let mut failures = modules.js_maps.failures.clone();
     if inv.full {
         let tables = sql_tables::Tables::new(inv);
+        for f in inv.files.iter().filter(|f| !f.skip && f.language == "Ruby") {
+            if let Err(failure) = crate::syntax::ruby_links::resolve(f, tables.catalog(), emit) {
+                failures.push(failure);
+            }
+        }
         for f in inv.files.iter().filter(|f| !f.skip && f.language == "SQL") {
             if let Err(failure) = tables.resolve(f, emit) {
                 failures.push(failure);

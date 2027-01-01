@@ -1,0 +1,15 @@
+Ruby literal mappings, heredocs, reads and writes use the declared row type in scope
++ USES_TYPE Ruby:rb/usr.rb:class:Usr -> SQL:db/schema.sql:table:users
++ USES_TYPE Ruby:rb/usr.rb:method:Usr.all -> SQL:db/schema.sql:table:orders
++ USES_TYPE Ruby:rb/queries.rb:method:Reads.list -> SQL:db/schema.sql:view:active
++ USES_TYPE Ruby:rb/queries.rb:method:Reads.list -> SQL:db/schema.sql:table:app.audit
++ USES_TYPE Ruby:rb/queries.rb:method:Reads.list -> SQL:db/schema.sql:table:orders
+- USES_TYPE Ruby:rb/queries.rb:method:Reads.hidden -> SQL:db/schema.sql:view:active
+- USES_TYPE Ruby:rb/queries.rb:method:Reads.hidden -> SQL:db/mock_test.sql:table:mock_only
+- USES_TYPE Ruby:rb/queries.rb:method:Reads.hidden -> SQL:db/mock_test.sql:view:mock_view
+- USES_TYPE Ruby:rb/queries.rb:method:Reads.hidden -> SQL:db/schema.sql:table:a.dup
+- USES_TYPE Ruby:rb/queries.rb:method:Reads.hidden -> SQL:db/schema.sql:table:b.dup
+- USES_TYPE Ruby:rb/queries.rb:method:Reads.hidden -> SQL:db/schema.sql:table:orders
+- USES_TYPE Ruby:rb/queries.rb:method:Reads.hidden -> SQL:db/schema.sql:table:users
+- USES_TYPE Ruby:rb/queries.rb:class:Dynamic -> SQL:db/schema.sql:table:users
+- USES_TYPE Ruby:rb/queries.rb:class:Sample -> SQL:db/mock_test.sql:table:mock_only

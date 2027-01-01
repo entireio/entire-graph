@@ -8,7 +8,7 @@ mod declaration_tests;
 mod dialect_tests;
 mod dotnet;
 mod edges;
-// The binary has its own symbol and relation types. Share only the SQL name index.
+// The binary has its own symbol and relation types. Share the SQL name index and statement reader.
 #[doc(hidden)]
 pub use edges::sql_catalog;
 mod encoding;
@@ -30,6 +30,9 @@ mod pascal;
 mod provider;
 mod raw;
 mod similarity;
+#[doc(hidden)]
+#[path = "syntax/system_links/statement.rs"]
+pub mod sql_statement;
 mod stream;
 mod symbols;
 mod syntax;

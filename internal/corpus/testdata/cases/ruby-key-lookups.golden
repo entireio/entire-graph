@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "rb/consumer.rb" Ruby
+file "rb/env.rb" Ruby
+external external:route:/inbox route "/inbox"
+external external:route:/submit route "/submit"
+symbol Ruby:rb/consumer.rb:class:Consumer 1-11 "class Consumer"
+symbol Ruby:rb/consumer.rb:method:Consumer.load 2-10 "def load(client, cache)" qualified "Consumer.load" in Ruby:rb/consumer.rb:class:Consumer
+symbol Ruby:rb/env.rb:class:Env 1-9 "class Env"
+symbol Ruby:rb/env.rb:method:Env.url 2-4 "def url" qualified "Env.url" in Ruby:rb/env.rb:class:Env
+symbol Ruby:rb/env.rb:method:Env.cached 6-8 "def cached(cache)" qualified "Env.cached" in Ruby:rb/env.rb:class:Env
+CONTAINS Ruby:rb/consumer.rb:class:Consumer -> Ruby:rb/consumer.rb:method:Consumer.load exact 1 file/symbol
+CONTAINS Ruby:rb/env.rb:class:Env -> Ruby:rb/env.rb:method:Env.cached exact 1 file/symbol
+CONTAINS Ruby:rb/env.rb:class:Env -> Ruby:rb/env.rb:method:Env.url exact 1 file/symbol
+DEFINES file:rb/consumer.rb -> Ruby:rb/consumer.rb:class:Consumer exact 1 file/symbol
+DEFINES file:rb/consumer.rb -> Ruby:rb/consumer.rb:method:Consumer.load exact 1 file/symbol
+DEFINES file:rb/env.rb -> Ruby:rb/env.rb:class:Env exact 1 file/symbol
+DEFINES file:rb/env.rb -> Ruby:rb/env.rb:method:Env.cached exact 1 file/symbol
+DEFINES file:rb/env.rb -> Ruby:rb/env.rb:method:Env.url exact 1 file/symbol
+HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/inbox pattern 0.7 external/route
+HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/submit pattern 0.7 external/route
+records sha256 717c7bdef287e26f1700c58d27053eb83c2d83f9308259751c71e4a751d9b9cd

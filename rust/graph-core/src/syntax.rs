@@ -14,6 +14,8 @@ pub(crate) mod change;
 pub(crate) mod dialect;
 mod extra;
 pub(crate) mod receiver_code;
+#[path = "shared/ruby_links.rs"]
+pub(crate) mod ruby_links;
 pub(crate) mod swift_receivers;
 pub(crate) use extra::ocaml_top_level;
 mod flow;
