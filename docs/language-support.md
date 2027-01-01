@@ -263,11 +263,20 @@ edges and route evidence.
 
 In the full profile, `Tool::clean` and `this::clean` link to a single declared
 method through `X-ENTIRE:REFERENCES`. A direct call still produces `CALLS`.
-The lookup follows imports, packages and nested types. A shadowed type name
-or a known overload, including one in a base type, prevents the link.
-An unresolved base may supply an unseen overload, so confidence is at most
-0.75. Constructors, `super::method`, variable receivers and methods declared
-only in a base type are outside this lookup.
+The lookup follows imports, packages and nested types. A member type in
+the nearest enclosing class takes precedence over a top-level type with the
+same name. A field or variable hiding the receiver name prevents the link,
+as does a known overload in the type or one of its bases.
+
+If a surrounding class extends or implements a type the repository cannot
+resolve, an inherited field or nested type could hide `Tool`. The lookup
+then omits `Tool::clean` even in the full profile. A missing link does not
+establish that the method is unused. A reference through `this` to a method
+declared in the class can still link, with confidence at most 0.75 because
+the unresolved base may supply an overload.
+
+Constructors, `super::method`, variable receivers and methods declared only
+in a base type are outside this lookup.
 
 ## Functions used as values in JavaScript and TypeScript
 

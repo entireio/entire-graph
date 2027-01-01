@@ -923,3 +923,40 @@ fn java_inherited_parameter_identity() {
         );
     }
 }
+
+#[test]
+fn java_method_reference_uses_nearest_member_type() {
+    let code = r#"class Tool { static void work() {} }
+class Use {
+    static class Tool { static void work() {} }
+    Runnable outer() { return Tool::work; }
+    class Child {
+        Runnable inheritedScope() { return Tool::work; }
+    }
+    class Inner {
+        class Tool { static void work() {} }
+        Runnable inner() { return Tool::work; }
+    }
+}
+class Peer { Runnable top() { return Tool::work; } }"#;
+    let mut targets: Vec<_> = value_edges("Java", &sources(&[("Use.java", code)]))
+        .into_iter()
+        .map(|(from, to, _)| (from, to))
+        .collect();
+    targets.sort();
+    assert_eq!(
+        targets,
+        [
+            ("Peer.top".to_owned(), "Tool.work".to_owned()),
+            (
+                "Use.Child.inheritedScope".to_owned(),
+                "Use.Tool.work".to_owned()
+            ),
+            (
+                "Use.Inner.inner".to_owned(),
+                "Use.Inner.Tool.work".to_owned()
+            ),
+            ("Use.outer".to_owned(), "Use.Tool.work".to_owned()),
+        ]
+    );
+}

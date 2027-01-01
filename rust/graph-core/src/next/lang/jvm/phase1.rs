@@ -752,3 +752,29 @@ class UnknownBase extends External {
     refs.sort_unstable();
     assert_eq!(refs, [(5, 3), (9, 5)]);
 }
+
+#[test]
+fn java_reference_sites_choose_nearest_member_type() {
+    let mut refs: Vec<_> = relations(&[(
+        "Use.java",
+        r#"class Tool { static void work() {} }
+class Use {
+    static class Tool { static void work() {} }
+    Runnable outer() { return Tool::work; }
+    class Child {
+        Runnable inheritedScope() { return Tool::work; }
+    }
+    class Inner {
+        class Tool { static void work() {} }
+        Runnable inner() { return Tool::work; }
+    }
+}
+class Peer { Runnable top() { return Tool::work; } }"#,
+    )])
+    .into_iter()
+    .filter(|(kind, _, _)| kind == "X-ENTIRE:REFERENCES")
+    .map(|(_, from, to)| (from, to))
+    .collect();
+    refs.sort_unstable();
+    assert_eq!(refs, [(4, 3), (6, 3), (10, 9), (13, 1)]);
+}

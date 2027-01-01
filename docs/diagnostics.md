@@ -71,6 +71,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_HEAD_WORKTREE_DIFFERS` | `file` | A `--head` answer shows the committed version of a file that differs in the working tree. |
 | `W_INDEX_POLICY_CHANGED` | `snapshot` | An ignore or include policy file changed in the compared range, so unchanged files may have entered or left the graph. |
 | `W_INVENTORY_MENTIONS_UNMODELLED` | `snapshot` | A JavaScript, TypeScript or Vue symbol is mentioned in a source without full call coverage, so callers there may be missing. |
+| `W_JAVA_METHOD_REFERENCES_NOT_READ` | `snapshot` | This profile omits Java method references. Run again with `--profile full`. |
 | `W_MERGED_BRANCH_FALLBACK` | `snapshot` | The head was already merged into the base, so it was compared with its merge base against the merge's first parent. |
 | `W_MERGE_BASE_COMPARISON` | `snapshot` | `A...B` or `--merge-base` compared the head with the merge base, not the base's tip. |
 | `W_MOVE_AMBIGUOUS` | `snapshot` | A moved entity had several equally similar destinations, so it is reported as a removal and an addition. |
@@ -86,7 +87,6 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_UNDECODED_SOURCE` | `file` | The file is neither UTF-8 nor a decodable encoding and was parsed as is; ASCII identifiers survive, other text may not. |
 | `W_UNSUPPORTED_FILE` | `file` | A changed file has no parser or no content (such as a submodule), so `diff` does not analyse its changes. |
 | `W_UNUSED_SCAN_INCOMPLETE` | `snapshot` | `unused` could not search some files for names, so a definition it lists as unused may be named there. |
-| `W_JAVA_METHOD_REFERENCES_NOT_READ` | `snapshot` | This profile omits Java method references. Run again with `--profile full`. |
 | `W_VALUE_REFERENCES_UNMODELLED` | `snapshot` | Caller lists for a Go function or method leave out value references (assigned, passed or stored); check the suggested `grep` hits. |
 | `W_WALK_MOUNT_SKIPPED` | `snapshot` | A directory that is a mount point was not read, so source under it is absent. |
 | `W_WALK_UNREADABLE_DIRECTORY` | `snapshot` | The filesystem walk could not read some directories, so source under them is missing. |

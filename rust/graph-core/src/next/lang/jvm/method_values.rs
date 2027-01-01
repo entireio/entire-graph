@@ -336,13 +336,11 @@ struct Whole<'a> {
 }
 
 impl<'a> Whole<'a> {
-    /// The type `container` and the ones around it.
-    fn around(&self, mut container: &'a str) -> HashSet<&'a str> {
-        let mut found = HashSet::new();
-        while !container.is_empty() && found.insert(container) {
-            container = self.outer.get(container).copied().unwrap_or_default();
-        }
-        found
+    /// Visit lexical owners from the innermost type outwards.
+    fn around(&self, container: &'a str) -> impl Iterator<Item = &'a str> + '_ {
+        let mut seen = HashSet::new();
+        std::iter::successors(Some(container), |id| self.outer.get(id).copied())
+            .take_while(move |id| !id.is_empty() && seen.insert(*id))
     }
 
     /// The one method of that name the types declare themselves.
@@ -530,7 +528,7 @@ impl<'c> Calls<'c> {
     /// Java: whether a base of a type around the use declares a type or a
     /// field `name`, which is in scope before an import and the package.
     fn inherits_name(&self, whole: &Whole<'c>, container: &'c str, name: &str) -> bool {
-        let mut pending: Vec<_> = whole.around(container).into_iter().collect();
+        let mut pending: Vec<_> = whole.around(container).collect();
         let mut seen = HashSet::new();
         while let Some(id) = pending.pop() {
             if seen.len() > 64 {
@@ -577,14 +575,19 @@ impl<'c> Calls<'c> {
     ) -> Option<Found<'c>> {
         let own = self.source.path.as_str();
         let head = path.split('.').next()?;
-        let surrounding = whole.around(container);
-        let in_file: Vec<_> = self
-            .in_file(head)
-            .filter(|s| {
-                is_type(s)
-                    && (s.container_id.is_empty() || surrounding.contains(s.container_id.as_str()))
+        // A member type hides more distant member types and top-level
+        // declarations. Require uniqueness only in the nearest scope.
+        let scope = whole
+            .around(container)
+            .find(|id| {
+                self.in_file(head)
+                    .any(|s| is_type(s) && s.container_id == *id)
             })
-            .collect();
+            .unwrap_or_default();
+        let mut in_file = self
+            .in_file(head)
+            .filter(|s| is_type(s) && s.container_id == scope)
+            .peekable();
         if self.inherits_name(whole, container, head) {
             return None;
         }
@@ -612,8 +615,8 @@ impl<'c> Calls<'c> {
             .filter(|s| s.rsplit_once('.').is_some_and(|(_, leaf)| leaf == head));
         let mut parts = path.split('.');
         parts.next();
-        let mut ty = if !in_file.is_empty() {
-            only(in_file.into_iter())?
+        let mut ty = if in_file.peek().is_some() {
+            only(in_file)?
         } else if let Some(class) = imports.next() {
             if imports.any(|other| other != class) {
                 return None;
