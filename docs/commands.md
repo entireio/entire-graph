@@ -127,6 +127,11 @@ read the entire file or pipe as one task, including embedded newlines.
 They reject blank input and tasks over 1 MiB before or after decoding.
 An interrupt cancels a task even while its stdin pipe is still open.
 
+When a command needs stdin and finds a terminal, it explains how to supply
+input and exits before reading. This also applies to `statusline` and
+`hook claude-subagent-start`, which expect JSON on stdin. Pipe the input or
+redirect a file, even when stdout goes to another command.
+
 All three commands accept UTF-8 and byte-order-marked UTF-16. They decode
 marked input for task ranking and diagnostic lookup.
 
@@ -162,7 +167,8 @@ memory controller unchanged. Invalid values exit 1.
 The limit applies to CLI commands that start the memory controller, including
 indexing, graph lookups, exports, diffs, risk and stats. Help and version
 remain available even with a very small limit. The CLI samples its resident
-memory plus that of active Rust companions on Linux and macOS with cgo.
+memory plus that of active Rust companions and their parser processes on
+Linux and macOS with cgo.
 Shared pages can count in more than one process. Where resident size is
 unavailable the host uses Go-managed memory and unreadable children are
 excluded. Git processes are outside the budget.

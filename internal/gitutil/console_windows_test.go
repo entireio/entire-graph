@@ -202,19 +202,22 @@ func startConsoleProbes(t *testing.T, reportDir string) {
 		return consoleProbeEnv + "=" + filepath.Join(reportDir, launch)
 	}
 
-	plain := newCmd(ctx, dir, "git", "ls-files", "-z")
+	plain, plainStop := newCmd(ctx, dir, "git", "ls-files", "-z")
+	defer plainStop()
 	plain.Env = append(plain.Env, reportTo("plain-run"))
 	if err := plain.Run(); err != nil {
 		t.Fatalf("run console probe: %v", err)
 	}
 
-	callerLocale := newGitCmdWithCallerLocale(ctx, dir, "grep", "-e", "console-probe")
+	callerLocale, callerLocaleStop := newGitCmdWithCallerLocale(ctx, dir, "grep", "-e", "console-probe")
+	defer callerLocaleStop()
 	callerLocale.Env = append(callerLocale.Env, reportTo("caller-locale"))
 	if err := callerLocale.Run(); err != nil {
 		t.Fatalf("run console probe with the caller's locale: %v", err)
 	}
 
-	pathOutput := newCmd(ctx, dir, "git", "ls-files", "-z")
+	pathOutput, pathOutputStop := newCmd(ctx, dir, "git", "ls-files", "-z")
+	defer pathOutputStop()
 	pathOutput.Env = append(pathOutput.Env, reportTo("path-output"))
 	if err := visitBoundedNULPaths(pathOutput, func(string) bool { return true }); err != nil {
 		t.Fatalf("run console probe through the path-output launcher: %v", err)

@@ -132,6 +132,39 @@ accept repeatable `--ignore-file` and `--include-file` overrides, in that
 order. Relative flag paths resolve under `--repo`. A missing explicit file
 is an error. Use an include file to reopen paths inside an excluded directory.
 
+### Skipped walk inputs
+
+The working-tree walk skips named pipes, devices and directories in place of
+ignore files or manifests such as `go.mod` and `package.json`. It also skips
+links in place of repository ignore files. If a nested `.gitignore` could
+block file discovery, the provider switches to its bounded filesystem walk
+before asking Git to list untracked files. A symlink in place of a nested
+`.gitignore` on Unix does not require this fallback. The safety check still
+visits excluded directories, but special inputs found only there do not
+produce skipped-input warnings.
+
+When a pattern fails to compile, the remaining rules in that file still
+apply. The warning names the file and up to eight affected line numbers,
+then counts additional failures. This includes rules in `.git/info/exclude`
+and in files excluded from indexing. Skipped inputs and invalid patterns
+degrade completeness in lookups and snapshot summaries. If the filesystem
+walk cannot read a regular nested policy, it omits that subtree because its
+exclusions are unknown. Encoding requirements for Graph rules and the
+existing file and rule limits still apply.
+
+### Subprocess deadlines
+
+Git probes and single-object reads have 15 seconds. Listings, tree searches,
+attribute checks, history and diff scans, persistent batch readers and
+analysis engine processes have 15 minutes. For a streaming scan the limit
+includes time spent consuming its output. Engine and hook probes have 10
+seconds. An isolated benchmark worker has 30 minutes. An earlier caller
+deadline still applies.
+
+If a process reaches its deadline, the host stops it and fails the request
+with the program name and time limit. It closes streaming pipes on
+cancellation and allows up to one second for inherited output pipes to close.
+
 ### What a cache entry is keyed on
 
 A search-snapshot entry is a function of: the cache format version, the
@@ -397,14 +430,57 @@ named pipe or character device such as `/dev/null`, `--output` sends records
 directly to the checked destination. The writer never renames or removes
 the sink. A failed stream can leave the reader with a partial result.
 
-A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
-a snapshot that carries one is never stored, whether built by `index`, a
-lookup, a query or `snapshot`; `snapshot`, `symbols` and `edges` say so on
-stderr. `index` still succeeds, reports the timeout, and adds the run
-warning `W_SNAPSHOT_NOT_CACHED`; the next run parses the tree again instead
-of replaying the timeout. Before a timeout is reported, a file that ran out
-of time while other files were parsing is parsed once more on its own, for
-at most eight files per run. A cache entry that is present but cannot be
+### Parser limits and partial indexes
+
+Each parsing thread reuses a child process for native grammar calls. The
+child receives source bytes and returns an immutable syntax tree. A crash
+discards the active file's partial declarations. The next file gets a new
+worker. If the provider itself dies, the command reports its exit status.
+On Windows, workers share the provider's console when it has one, including
+a windowless console. A detached provider starts workers without a window.
+
+The native allocator limits live allocations, including tree transfer
+storage, to 128 MiB plus 1 KiB per input byte, capped at 512 MiB.
+This allows large, dense source trees while bounding amplification on
+small inputs. The worker sends each tree in 64 KiB chunks so it does
+not hold a second complete copy. The receiver accepts at most 256 MiB. A process
+limit also covers scanner allocations outside that allocator. Linux caps
+address space at 768 MiB and Windows caps committed memory at 768 MiB.
+macOS checks for resident memory above 640 MiB
+every 10 ms while parsing. This sampled guard can overshoot between checks.
+A watchdog checks deadlines every 10 ms even when a scanner stops responding.
+Each file has five seconds of native parsing per extraction attempt, shared
+across masks, recovery and projections. A primary timeout under concurrent
+extraction can be retried once alone, for up to eight files in input order.
+When a later scan exhausts the remaining time, the provider keeps the
+available declarations, including cached ones, and reports `E_PARSE_TIMEOUT`.
+Separate relation-phase scans have deadlines of at most five seconds each.
+
+Shared extensions are classified before a binary skip, so a disk image
+with a `.vhd` suffix stays outside the inventory. For a binary `.inc` file
+within the input limit, the Pascal classifier reads up to 1,024 tokens
+even when whitespace or comments extend past the first 1,024 bytes.
+Oversized files still use only the captured prefix. The reader checks raw
+transport streams for at least three consecutive 188-byte packets with
+sync bytes, adaptation or payload flags and evidence of non-text data.
+After decoding, a NUL or at least four non-text control bytes making up
+more than 5% of the input indicates binary content. These files retain
+inventory records with `E_BINARY`. Whitespace and escape bytes are allowed.
+Unmarked two-byte code units with a consistent zero high byte and printable
+Latin-1 characters or whitespace retain their usual encoding diagnostics
+when at least one character is ASCII. If complete, clean UTF-8 lines
+account for more than half the bytes, the file is treated as text with
+localized damage so declarations on unaffected lines remain available.
+
+A file-level timeout, crash or memory limit leaves a path-specific diagnostic
+in the cached result. The affected language reports `status: degraded` in
+`completeness.health.languages`. Repository health can still be `unsafe`
+when many files failed. Edit the source or run `index --force` to retry.
+An unavailable worker prevents publication and produces
+`W_SNAPSHOT_NOT_CACHED` on index. A file read error alone does not prevent
+caching. Truncated runs remain ineligible for caching.
+
+A cache entry that is present but cannot be
 read is rebuilt, and the rebuilt answer carries the run warning
 `W_CACHE_ENTRY_REBUILT`, which `index` names in its text summary and lookups
 print after the answer.

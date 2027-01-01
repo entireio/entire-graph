@@ -9,6 +9,67 @@ use crate::model::Diagnostic;
 pub(crate) const UNSUPPORTED: &str = "E_UNSUPPORTED_ENCODING";
 pub(crate) const UNDECODED: &str = "W_UNDECODED_SOURCE";
 
+// Check the wire format before single-byte decoding can expand a packet.
+// Require repeated sync and adaptation/payload flags plus non-text bytes.
+fn transport_stream(data: &[u8]) -> bool {
+    data.len() >= 3 * 188
+        && data
+            .chunks_exact(188)
+            .all(|packet| packet[0] == 0x47 && packet[3] & 0x30 != 0)
+        && (std::str::from_utf8(data).is_err()
+            || data
+                .iter()
+                .any(|&b| matches!(b, 0..=8 | 14..=26 | 28..=31 | 127)))
+}
+
+/// Test the decoded source, so zero bytes in a wide encoding do not
+/// count. Keep the same content policy as the host's pre-dispatch check.
+pub(crate) fn binary(data: &[u8]) -> bool {
+    if transport_stream(data) {
+        return true;
+    }
+    let control = |b: &u8| matches!(*b, 0..=8 | 14..=26 | 28..=31 | 127);
+    if data.contains(&0) {
+        // An unmarked wide Latin-1 stream is text. Leave its decoding
+        // and diagnostics unchanged.
+        let low = usize::from(data[0] == 0);
+        if data.len() % 2 == 0
+            && data.chunks_exact(2).any(|pair| pair[low].is_ascii())
+            && data.chunks_exact(2).all(|pair| {
+                pair[1 - low] == 0 && matches!(pair[low], 9..=13 | 32..=126 | 160..=255)
+            })
+        {
+            return false;
+        }
+    } else {
+        let controls = data.iter().copied().filter(control).count();
+        if controls < 4 || controls <= data.len() / 20 {
+            return false;
+        }
+    }
+    // Local damage can leave declarations intact on other lines.
+    let clean: usize = data
+        .split_inclusive(|&b| b == b'\n')
+        .filter(|line| {
+            line.ends_with(b"\n") && std::str::from_utf8(line).is_ok() && !line.iter().any(control)
+        })
+        .map(|line| line.len())
+        .sum();
+    clean <= data.len() / 2
+}
+
+pub(crate) fn binary_failure(path: &str, language: &str) -> Diagnostic {
+    Diagnostic {
+        code: "E_BINARY".into(),
+        severity: "warning".into(),
+        file_path: path.into(),
+        language: language.into(),
+        effect_scope: "file".into(),
+        effect_on_semantic_completeness: "file record emitted but symbol parsing skipped".into(),
+        detail: "binary content detected before parsing".into(),
+    }
+}
+
 /// Why a source could not be decoded. A byte-order mark declares the
 /// encoding, so a source it misdescribes (`marked`) is not parsed at all.
 /// Unmarked text in some other encoding (Shift-JIS, GBK, a stray byte) is
@@ -54,7 +115,7 @@ pub(crate) fn decode(data: &[u8]) -> Result<Option<Vec<u8>>, Undecodable> {
             .map(Some)
             .map_err(marked);
     }
-    if std::str::from_utf8(data).is_ok() {
+    if transport_stream(data) || std::str::from_utf8(data).is_ok() {
         return Ok(None);
     }
     let (mut multibyte, mut invalid) = (0, 0);
@@ -360,4 +421,29 @@ mod tests {
             .detail
             .contains("unpaired surrogate"));
     }
+}
+
+#[test]
+fn wide_text_keeps_its_encoding_warning() {
+    for data in [b"a\0\xe9\0c\0", b"\0a\0\xe9\0c"] {
+        assert!(!binary(data));
+        assert!(matches!(
+            decode(data),
+            Err(Undecodable { marked: false, .. })
+        ));
+    }
+    assert!(binary(b"\0a\0\x81\0c"));
+    assert!(binary(b"\0\xff\0\xff"));
+}
+
+#[test]
+fn transport_packets_keep_their_wire_boundaries() {
+    let mut packet = [0xff; 188];
+    packet[..4].copy_from_slice(&[0x47, 0x1f, 0xff, 0x10]);
+    let bytes = packet.repeat(7);
+    assert!(binary(&bytes));
+    assert!(matches!(decode(&bytes), Ok(None)));
+    let mut line = [b' '; 188];
+    line[0] = b'G';
+    assert!(!binary(&line.repeat(7)));
 }

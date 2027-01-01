@@ -9,10 +9,7 @@ import (
 	"github.com/entireio/entire-graph/internal/sem"
 )
 
-// isTerminal reports whether w is an interactive terminal. It is dependency-free
-// (no golang.org/x/term): a character device is a TTY, a pipe/file/bytes.Buffer
-// is not. Used to decide whether to draw a live progress bar and whether to
-// render a human summary instead of JSON.
+// isTerminal checks the underlying descriptor before selecting interactive output.
 func isTerminal(w io.Writer) bool {
 	f, ok := unwrapWriter(w).(*os.File)
 	return ok && isTerminalFile(f)
@@ -32,29 +29,11 @@ func unwrapWriter(w io.Writer) io.Writer {
 
 // isTerminalReader is isTerminal for an input: whether r is an interactive terminal.
 func isTerminalReader(r io.Reader) bool {
+	if stream, ok := r.(deadlineStdin); ok {
+		r = stream.deadlineReader
+	}
 	f, ok := r.(*os.File)
 	return ok && isTerminalFile(f)
-}
-
-// isTerminalFile is the character-device check isTerminal and isTerminalReader share.
-func isTerminalFile(f *os.File) bool {
-	if f == nil {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	if info.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	// /dev/null is a character device too, so the mode bit alone would call a
-	// redirect to it "interactive" and pick text output for a caller that asked
-	// for none. Name-check it rather than take a terminal dependency.
-	if name := f.Name(); name == os.DevNull {
-		return false
-	}
-	return true
 }
 
 // progressBar renders indexing progress as a single self-overwriting line on a

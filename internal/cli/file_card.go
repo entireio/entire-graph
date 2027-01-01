@@ -44,21 +44,22 @@ type fileCardImport struct {
 }
 
 type fileCardResponse struct {
-	Query           string                `json:"query"`
-	Found           bool                  `json:"found"`
-	Path            string                `json:"path,omitempty"`
-	Language        string                `json:"language,omitempty"`
-	Bytes           int                   `json:"bytes,omitempty"`
-	Symbols         []fileCardSymbol      `json:"symbols"`
-	SymbolsTotal    int                   `json:"symbols_total"`
-	Imports         []fileCardImport      `json:"imports"`
-	ImportsTotal    int                   `json:"imports_total"`
-	ImportedBy      []neighborEndpoint    `json:"imported_by"`
-	ImportedByTotal int                   `json:"imported_by_total"`
-	Candidates      []string              `json:"candidates,omitempty"`
-	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
-	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
-	NextSteps       []nextStep            `json:"next_steps,omitempty"`
+	Query           string                  `json:"query"`
+	Found           bool                    `json:"found"`
+	Path            string                  `json:"path,omitempty"`
+	Language        string                  `json:"language,omitempty"`
+	Bytes           int                     `json:"bytes,omitempty"`
+	Symbols         []fileCardSymbol        `json:"symbols"`
+	SymbolsTotal    int                     `json:"symbols_total"`
+	Imports         []fileCardImport        `json:"imports"`
+	ImportsTotal    int                     `json:"imports_total"`
+	ImportedBy      []neighborEndpoint      `json:"imported_by"`
+	ImportedByTotal int                     `json:"imported_by_total"`
+	Candidates      []string                `json:"candidates,omitempty"`
+	PartialFailures []sem.PartialFailure    `json:"partial_failures"`
+	Warnings        []sem.ProviderWarning   `json:"warnings,omitempty"`
+	Completeness    *sem.CompletenessReport `json:"completeness,omitempty"`
+	NextSteps       []nextStep              `json:"next_steps,omitempty"`
 }
 
 func parseFileCardFlags(args []string) (fileCardFlags, error) {
@@ -111,6 +112,7 @@ func runFileCard(ctx context.Context, opts Options, args []string) error {
 	var outcome error
 	for position, query := range flags.Paths {
 		response := buildFileCard(snapshot, endpoints, query, flags.Limit)
+		response.Completeness = walkCompleteness(snapshot)
 		response.Warnings = lookupWarnings(snapshot)
 		if response.Found {
 			response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return []string{response.Path} })
@@ -276,6 +278,7 @@ func fileCardNextSteps(response fileCardResponse, flags graphLookupFlags) []next
 }
 
 func writeFileCardText(out io.Writer, response fileCardResponse) {
+	defer appendLookupWarnings(out, response.Warnings)
 	if !response.Found {
 		fmt.Fprintf(out, "No indexed file %s.\n", response.Query)
 		if len(response.Candidates) > 0 {
@@ -335,7 +338,6 @@ func writeFileCardText(out io.Writer, response fileCardResponse) {
 	for _, failure := range response.PartialFailures {
 		fmt.Fprintf(out, "\nPartial: %s %s\n", failure.Code, failure.Detail)
 	}
-	appendLookupWarnings(out, response.Warnings)
 }
 
 func writeTruncationLine(out io.Writer, shown, total int) {
@@ -351,7 +353,7 @@ func appendLookupWarnings(out io.Writer, warnings []sem.ProviderWarning) {
 	var shown []sem.ProviderWarning
 	for _, warning := range warnings {
 		// W_WORKTREE_SNAPSHOT only restates the default view the answer read.
-		if sem.IsRunWarning(warning.Code) || (warning.FilePath == "" && warning.Code != "W_WORKTREE_SNAPSHOT") {
+		if sem.IsRunWarning(warning.Code) || sem.IsWalkInputWarning(warning.Code) || (warning.FilePath == "" && warning.Code != "W_WORKTREE_SNAPSHOT") {
 			shown = append(shown, warning)
 		}
 	}

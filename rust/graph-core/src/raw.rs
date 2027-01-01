@@ -1,6 +1,6 @@
 //! Persistent change-analysis worker. One request at a time per pipe.
 //! Each field (path, language, source) starts with its u32 little-endian
-//! byte length. Source bytes go directly to the grammar, including NULs,
+//! byte length. The worker checks for binary content
 //! once a UTF-16, UTF-32 or Windows-1252 source is decoded (see encoding.rs).
 //! A response is one private JSON record, flushed before the next request.
 use crate::model::{Diagnostic, Entity, File, Parsed};
@@ -128,45 +128,68 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             content,
             ..Default::default()
         };
-        let unclassified = (file.language == "Apex"
-            && crate::syntax::apex::unrelated_class(&file.path, &file.content))
-            || (file.language == "Pascal"
-                && crate::pascal::unrelated_include(&file.path, &file.content))
-            || crate::fallback::scripts::unclassified(&file.path, &file.language, &file.content);
-        // Raw changes always need the full grammar, including C/C++.
-        let mut tree = None;
-        let mut parsed = match file.language.as_str() {
-            _ if unclassified => Default::default(),
-            _ if undecodable.is_some() => Parsed {
-                failures: undecodable.take().into_iter().collect(),
-                ..Default::default()
-            },
-            // The host sends a sniffed header language; the grammar can still
-            // find Objective-C in a header it sent as C.
-            "C" | "C++" => crate::syntax::c_family::parse_refined(&mut file),
-            _ => crate::parse_keeping(&file, Some(&mut tree)),
-        };
-        if !unclassified {
-            parsed.warnings.extend(undecoded);
+        if undecodable.is_none() && crate::encoding::binary(&file.content) {
+            undecoded = None;
+            undecodable = Some(crate::encoding::binary_failure(&file.path, &file.language));
         }
-        combine_diagnostics(&mut parsed);
-        let change = (!unclassified)
-            .then(|| {
-                crate::syntax::change::keys(
+        let (unclassified, parsed, change) = crate::syntax::isolation::guard(|| {
+            let skip = undecodable.is_some();
+            let unclassified = (file.language == "Apex"
+                && crate::syntax::apex::unrelated_class(&file.path, &file.content))
+                || (file.language == "Pascal"
+                    && crate::pascal::unrelated_include(&file.path, &file.content))
+                || crate::fallback::scripts::unclassified(
                     &file.path,
                     &file.language,
                     &file.content,
-                    &parsed.entities,
-                    tree.take(),
-                )
-            })
-            .flatten()
-            .map(|mut change| {
-                if let Some(original) = &decoded_from {
-                    change.mark_encoding(original);
-                }
-                change
-            });
+                );
+            // Raw changes always need the full grammar, including C/C++.
+            let mut tree = None;
+            let mut parsed = match file.language.as_str() {
+                _ if unclassified => Default::default(),
+                _ if undecodable.is_some() => Parsed {
+                    failures: undecodable.take().into_iter().collect(),
+                    ..Default::default()
+                },
+                // The host sends a sniffed header language; the grammar can still
+                // find Objective-C in a header it sent as C.
+                "C" | "C++" => crate::syntax::c_family::parse_refined(&mut file),
+                _ => crate::parse_keeping(&file, Some(&mut tree)),
+            };
+            if !unclassified {
+                parsed.warnings.extend(undecoded);
+            }
+            combine_diagnostics(&mut parsed);
+            let change = (!unclassified && !skip)
+                .then(|| {
+                    crate::syntax::change::keys(
+                        &file.path,
+                        &file.language,
+                        &file.content,
+                        &parsed.entities,
+                        tree.take(),
+                    )
+                })
+                .flatten()
+                .map(|mut change| {
+                    if let Some(original) = &decoded_from {
+                        change.mark_encoding(original);
+                    }
+                    change
+                });
+            (unclassified, parsed, change)
+        })
+        .unwrap_or_else(|(code, detail)| {
+            let failure = crate::worker_failure(&file.path, &file.language, code, detail);
+            (
+                false,
+                Parsed {
+                    failures: vec![failure],
+                    ..Default::default()
+                },
+                None,
+            )
+        });
         sequence += 1;
         serde_json::to_writer(
             &mut output,

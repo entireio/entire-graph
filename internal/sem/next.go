@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/entireio/entire-graph/internal/commandlimit"
 	"github.com/entireio/entire-graph/internal/identity"
 )
 
@@ -111,7 +112,7 @@ func routedRustEnginePath(ctx context.Context) (string, error) {
 // Require the same compiled registry before exchanging source or publishing
 // records. Cache key derivation alone must never start a subprocess.
 func verifyFamilyRegistry(ctx context.Context, path string) error {
-	ctx, cancel := context.WithTimeout(ctx, rustEngineProbeTimeout)
+	ctx, cancel := commandlimit.Bound(ctx, path, rustEngineProbeTimeout)
 	defer cancel()
 	var output bytes.Buffer
 	cmd := rustCommand(ctx, path, "--next-families-v1")

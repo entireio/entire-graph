@@ -400,20 +400,9 @@ func partialFailuresTruncated(failures []PartialFailure) bool {
 	return false
 }
 
-// runDependentFailureCodes are partial failures caused by the run that built a
-// snapshot rather than by the bytes it read. A parse budget is a clock: on
-// macOS Tree-sitter measures it in the CPU time of the whole process, so files
-// parsed side by side spend each other's budget, and a loaded machine does the
-// same to wall time elsewhere. The same tree can parse cleanly on the next run.
-var runDependentFailureCodes = map[string]bool{
-	"E_PARSE_TIMEOUT": true,
-}
-
-// snapshotRunDependent reports whether a snapshot carries a failure from
-// runDependentFailureCodes. Like a truncation, such a result is never persisted
-// as the answer for a tree: the cache key holds the tree and options only, so a
-// stored timeout would be replayed as a hit until --force while the files it
-// lost parse cleanly. Every cache writer enforces this.
+// A completed per-file parse failure belongs to the cached answer, including
+// its diagnostic. A worker that could not start or an
+// unscoped timeout says nothing about the tree. Never publish that run.
 func snapshotRunDependent(summary *SnapshotSummary) bool {
 	if summary == nil {
 		return false
@@ -423,7 +412,12 @@ func snapshotRunDependent(summary *SnapshotSummary) bool {
 
 func partialFailuresRunDependent(failures []PartialFailure) bool {
 	for _, failure := range failures {
-		if runDependentFailureCodes[failure.Code] {
+		switch failure.Code {
+		case "E_PARSE_TIMEOUT", "E_PARSE_BUDGET", "E_PARSE_MEMORY", "E_PARSE_CRASH":
+			if failure.FilePath == "" || failure.EffectScope == EffectScopeSnapshot {
+				return true
+			}
+		case "E_PARSE_WORKER":
 			return true
 		}
 	}
@@ -2375,6 +2369,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		Completeness: CompletenessReport{Languages: completenessLangs, Relations: relationsByType},
 	}
 	summary.Completeness.Health = calculateGraphHealth(files, failures, summary.Stats)
+	degradeForIgnorePolicy(&summary.Completeness, summary.Warnings)
 	summary.Stats.CompletenessLevel = summary.Completeness.Health.Status
 	// Progress callbacks and the last external record can cancel as well.
 	// Never publish a success summary for a canceled snapshot.
@@ -14693,6 +14688,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			return openedSource{}, err
 		}
 		ignores.nested = vendorRules.byDir
+		ignores.badPatterns = append(ignores.badPatterns, vendorRules.base.badPatterns...)
 		var skipped []SkippedPath
 		// The caller's --ignore-file and --include-file rules can spare a
 		// vendored path as well as the committed .gitignore files can.
@@ -14709,7 +14705,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		}
 		paths = filterIgnoredPaths(paths, ignores, ledger)
 		paths, capWarnings := capSourceFiles(paths, options.maxFiles)
-		warnings := capWarnings
+		warnings := ignores.withPolicyWarnings(capWarnings)
 		treePathPrefix, err := gitutil.RepoPrefix(ctx, repo)
 		if err != nil {
 			return openedSource{}, err
@@ -14892,7 +14888,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 	// An incomplete `.git` pointer sweep changes what the listing MEANS — the
 	// exclusions below it are wider than a complete sweep's — so it is reported
 	// beside the file-limit warning rather than inferred from a short listing.
-	warnings = append(warnings, sweepWarnings...)
+	warnings = ignores.withPolicyWarnings(append(warnings, sweepWarnings...))
 	// One os.Root for the lifetime of this source makes the repository boundary
 	// structural. Joining a path onto repo and checking the result with os.Lstat
 	// bounds only the final component: an intermediate symlinked directory is
@@ -14977,11 +14973,15 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			registry.note(path, info.Size())
 			return "", false
 		}
-		file, err := root.Open(name)
+		file, err := openRootBoundedRegularFile(root, name)
 		if err != nil {
 			return readFallback(pinned, repo, path, maxReadBytes, func(size int64) { registry.note(path, size) })
 		}
 		defer file.Close()
+		opened, err := file.Stat()
+		if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+			return "", false
+		}
 		content, err := io.ReadAll(file)
 		if err != nil {
 			return "", false
@@ -14997,11 +14997,15 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return "", false
 		}
-		file, err := root.Open(name)
+		file, err := openRootBoundedRegularFile(root, name)
 		if err != nil {
 			return readPrefixFallback(pinned, repo, path, limit)
 		}
 		defer file.Close()
+		opened, err := file.Stat()
+		if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+			return "", false
+		}
 		return readFilePrefix(file, limit)
 	}
 	closeSource := root.Close
@@ -17383,6 +17387,10 @@ func (r *sameVolumePathResolver) open(path string) (*os.File, string, error) {
 // When requireRegularLeaf is set, reject a link or special file at the final
 // component before following the link or opening the file.
 func (r *sameVolumePathResolver) openWithLeafPolicy(path string, requireRegularLeaf bool) (*os.File, string, error) {
+	return r.openChecked(path, requireRegularLeaf, false)
+}
+
+func (r *sameVolumePathResolver) openChecked(path string, requireRegularLeaf, regularTarget bool) (*os.File, string, error) {
 	if !filepath.IsAbs(path) {
 		path = trimTrailingPathSeparators(r.baseAbs) + string(filepath.Separator) + path
 	}
@@ -17423,6 +17431,9 @@ func (r *sameVolumePathResolver) openWithLeafPolicy(path string, requireRegularL
 			return nil, "", os.ErrInvalid
 		}
 		if !pathMayRedirect(info) {
+			if regularTarget && len(components) == 0 && !info.Mode().IsRegular() {
+				return nil, "", errNotRegular
+			}
 			resolved = append(resolved, component)
 			continue
 		}
@@ -20929,6 +20940,22 @@ var errGitWorktreePreflight = errors.New("Git worktree preflight declined subpro
 // before either traversal begins.
 var errGitWorktreeFallbackUnsafe = errors.New("filesystem worktree fallback cannot safely traverse the refused path")
 
+// Check policy and resolver inputs during the existing held-root traversal.
+// Git opens .gitignore itself during --exclude-standard, before any source
+// reader can check the listing. A special entry requires the confined walk.
+func walkInput(name string) (policy, manifest bool) {
+	if strings.EqualFold(name, ".gitignore") || strings.EqualFold(name, graphIgnoreFileName) {
+		return true, false
+	}
+	switch name {
+	case "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts",
+		"build.gradle", "build.gradle.kts", "pubspec.yaml", "project.godot",
+		"Directory.Build.props", "Directory.Build.targets", "artisan":
+		return false, true
+	}
+	return false, slices.Contains(manifestImportFiles, name)
+}
+
 // gitWorktreePreflightBudget reuses the filesystem fallback's supported-tree
 // ceilings. The preflight has to finish the entire traversal before Git starts;
 // reaching any ceiling is therefore a decline, never a partial success. The
@@ -20936,6 +20963,7 @@ var errGitWorktreeFallbackUnsafe = errors.New("filesystem worktree fallback cann
 // rooted opens, but keep an explicit step count so that relationship is not an
 // implicit invariant of sweepDirectoryRoot.Open.
 type gitWorktreePreflightBudget struct {
+	inputs *[]ProviderWarning
 	worktreeWalkBudget
 	traversalSteps int
 	// The filesystem fallback can reuse sizes inspected during this
@@ -20972,6 +21000,10 @@ func gitWorktreeSafeBeforeListing(ctx context.Context, repo string) ([]string, e
 }
 
 func preflightWorktree(ctx context.Context, repo string, empty map[string]bool) ([]string, error) {
+	return preflightWorktreeInputs(ctx, repo, empty, nil)
+}
+
+func preflightWorktreeInputs(ctx context.Context, repo string, empty map[string]bool, inputs *[]ProviderWarning) ([]string, error) {
 	repoAbs, err := filepath.Abs(repo)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w: resolve selected root: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
@@ -20986,11 +21018,15 @@ func preflightWorktree(ctx context.Context, repo string, empty map[string]bool) 
 	}
 	defer root.Close()
 
-	budget := gitWorktreePreflightBudget{emptyFiles: empty}
+	budget := gitWorktreePreflightBudget{emptyFiles: empty, inputs: inputs}
 	if !budget.admitDirectory("") {
 		return nil, fmt.Errorf("%w: %w: selected root exceeds the directory ceiling", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe)
 	}
-	return gitWorktreeSafeBeforeListingFromDirectories(ctx, root, anchor, &budget, []string{""})
+	mounts, err := gitWorktreeSafeBeforeListingFromDirectories(ctx, root, anchor, &budget, []string{""})
+	if inputs != nil {
+		sort.Slice(*inputs, func(i, j int) bool { return (*inputs)[i].FilePath < (*inputs)[j].FilePath })
+	}
+	return mounts, err
 }
 
 // EnsureWorktreeSafeForFilesystemTraversal verifies that a subsequent bounded,
@@ -21090,6 +21126,23 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 					continue
 				}
 				entryType := entry.Type()
+				if policy, manifest := walkInput(name); policy || manifest {
+					special := entryType != 0
+					if !special {
+						info, err := entry.Info()
+						special = err != nil || !info.Mode().IsRegular()
+					}
+					if special {
+						if budget.inputs != nil {
+							*budget.inputs = append(*budget.inputs, skippedInput(child, manifest))
+						}
+						// Git skips a POSIX link at this name. A pipe can block
+						// even an ignored-path listing before we see the first path.
+						if strings.EqualFold(name, ".gitignore") && entryType&fs.ModeSymlink == 0 && fallbackReason == nil {
+							fallbackReason = fmt.Errorf("%w: cannot use Git excludes at %q", errGitWorktreePreflight, child)
+						}
+					}
+				}
 				if entryType&fs.ModeSymlink != 0 {
 					if runtime.GOOS == "windows" {
 						if fallbackReason == nil {
@@ -21440,7 +21493,17 @@ func worktreeSourceListingWithLister(
 	// A mount point inside the worktree is always reported with a non-nil
 	// decline, so Git never enumerates a tree that contains one; the fallback
 	// below repeats the preflight and prunes the mount points it finds.
-	if _, err := gitWorktreeSafeBeforeListing(ctx, repo); err != nil {
+	var inputs []ProviderWarning
+	_, preflightErr := preflightWorktreeInputs(ctx, repo, nil, &inputs)
+	if preflightErr == nil {
+		for _, w := range ignores.skipped {
+			if w.FilePath == ".git/info/exclude" || path.Base(w.FilePath) == ".gitignore" {
+				preflightErr = fmt.Errorf("%w: cannot use Git excludes at %q", errGitWorktreePreflight, w.FilePath)
+				break
+			}
+		}
+	}
+	if err := preflightErr; err != nil {
 		if errors.Is(err, errGitWorktreeFallbackUnsafe) {
 			return nil, nil, nil, err
 		}
@@ -21536,6 +21599,7 @@ func worktreeSourceListingWithLister(
 	// Do not re-read nested files after the initial enumeration.
 	effective.rules = listedIgnores.rules
 	effective.nested = vendorRules.byDir
+	effective.skipped = vendorRules.base.skipped
 	// Every `gitdir:` pointer this listing can reach is resolved before any
 	// verdict is asked, so the answer cannot depend on listing order.
 	// One lstat per listed path. Git lists index entries for files staged as
@@ -21651,6 +21715,38 @@ func worktreeSourceListingWithLister(
 	}
 	sort.Strings(paths)
 	warnings := append(gitDirs.sweepWarnings(), gitDirs.sweepUnreadableDirWarning()...)
+	// The safety sweep must visit even excluded directories. Only report
+	// inputs under directories the listing could actually use.
+	if len(inputs) == 0 {
+		return paths, warnings, nil, nil
+	}
+	untracked := nestedIgnoreStack{base: ignores, gitBase: ignores.gitApplied()}
+	inputVisible := func(file string) bool {
+		dir := path.Dir(file)
+		if dir == "." {
+			return true
+		}
+		if gitDirs.excluded(dir) || vendoredScanPath(file, vendorRules, dirTracked) {
+			return false
+		}
+		if dirTracked(dir) {
+			return !listedIgnores.Ignored(dir, true)
+		}
+		// For untracked directories replay the walk's ancestor rules
+		// from the files already read for this listing.
+		untracked.levels = untracked.levels[:0]
+		for i := range dir {
+			if dir[i] == '/' {
+				untracked.levels = append(untracked.levels, vendorRules.byDir[dir[:i]]...)
+			}
+		}
+		return !untracked.Ignored(dir, true)
+	}
+	for _, w := range inputs {
+		if inputVisible(w.FilePath) {
+			warnings = append(warnings, w)
+		}
+	}
 	return paths, warnings, nil, nil
 }
 
@@ -22171,6 +22267,17 @@ func visitWalkWorktreeFilesWithRawLimit(
 		if frame.rel != "" {
 			rel = frame.rel + "/" + rel
 		}
+		// Report special inputs only in directories the walk reached.
+		if !entry.Type().IsRegular() {
+			if policy, manifest := walkInput(entry.Name()); policy || manifest {
+				if (frame.rel == "" || !stack.Ignored(frame.rel, true)) && !gitDirs.excluded(rel) && !vendoredScanPath(rel, stack, dirTracked) {
+					stack.warnings = append(stack.warnings, skippedInput(rel, manifest))
+				}
+				if !entry.IsDir() {
+					continue
+				}
+			}
+		}
 		// Check the no-follow rule before IsDir. Go's Windows compatibility
 		// mode can report a mount-point reparse as ModeSymlink; regardless of
 		// any accompanying directory attribute, the fallback must not enter it.
@@ -22243,6 +22350,7 @@ func visitWalkWorktreeFilesWithRawLimit(
 	warnings := append(gitDirs.sweepWarnings(), gitDirs.unreadableWalkWarning()...)
 	warnings = append(warnings, gitDirs.skippedMountWarning()...)
 	warnings = append(warnings, gitDirs.unreadableIgnorePolicyWarning()...)
+	warnings = append(warnings, stack.warnings...)
 	warnings = append(warnings, gitDirs.sweepUnreadableDirWarning()...)
 	for _, rel := range paths {
 		if !visit(rel) {
@@ -22328,6 +22436,10 @@ func worktreeVendorIgnoreRules(repo string, base ignoreMatcher, listed []string)
 	defer root.Close()
 	for _, candidate := range candidates {
 		content, present, err := readWorktreeNestedIgnore(root, repo, candidate)
+		if skippableInput(err) {
+			rules.base.skipped = append(rules.base.skipped, skippedInput(candidate, false))
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -31647,6 +31759,7 @@ func directTypeBodyLines(lines []string, symbol SymbolRecord, fileSymbols []Symb
 var intentionalSkipFailureCodes = map[string]bool{
 	"E_FILE_TOO_LARGE": true,
 	"E_MINIFIED":       true,
+	"E_BINARY":         true,
 	"E_TEMPLATE":       true,
 }
 

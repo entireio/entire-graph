@@ -93,9 +93,7 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
     let mut parser = Parser::new(unsafe { tree_sitter_python() });
     // Tree-sitter interprets zero as unlimited, even for an expired budget.
     if let Some(micros) = timeout_us {
-        unsafe {
-            super::ts_parser_set_timeout_micros(parser.0, micros.max(1));
-        }
+        parser.micros = micros.max(1);
     }
     let tree = parser.parse(source.as_bytes())?;
     let tree = super::reparse::recover(

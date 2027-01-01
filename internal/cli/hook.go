@@ -19,14 +19,16 @@ const claudeSubagentStartHook = "claude-subagent-start"
 // maxHookEventBytes bounds the event read. A SubagentStart event is a few hundred bytes.
 const maxHookEventBytes = 1 << 20
 
-// runHook dispatches `entire graph hook <name>`. Only a wrong hook NAME is an error: that is a
-// misconfiguration a user should see. Everything that happens while serving a known hook fails
+// runHook checks the hook name and input before serving an event. Event handling fails
 // open, because a hook that errors or hangs degrades every subagent the user starts.
 func runHook(opts Options, args []string) error {
 	if len(args) != 1 || args[0] != claudeSubagentStartHook {
 		return fmt.Errorf("usage: entire graph hook %s (reads the hook event JSON on stdin)", claudeSubagentStartHook)
 	}
-	writeClaudeSubagentStart(opts.Stdin, opts.Stdout)
+	if isTerminalReader(opts.Stdin) {
+		return fmt.Errorf("hook %s: pipe the event JSON to stdin", claudeSubagentStartHook)
+	}
+	writeClaudeSubagentStart(opts.recorder.Input(opts.Stdin), opts.Stdout)
 	return nil
 }
 

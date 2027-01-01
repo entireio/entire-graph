@@ -1060,9 +1060,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	// An empty commit can move HEAD without changing the validated tree.
 	snapshot.Header.Commit = commit
 	if partialFailuresRunDependent(snapshot.Header.PartialFailures) {
-		// The durable artifact `index` promises is this tree's answer, and a
-		// parse timeout is not part of it. Report the snapshot as built, leave
-		// any earlier entry in place, and say why nothing was stored.
+		// Keep any earlier entry intact on a transient host failure.
 		return damage.annotate(withSnapshotNotCached(snapshot)), false, nil
 	}
 	serializeStart := time.Now()
@@ -1673,6 +1671,7 @@ func deriveSearchView(ctx context.Context, sc sourceContext, providerVersion str
 		Relations: relationsByType,
 		Health:    calculateGraphHealth(selective.Files, failures, selective.Header.Stats),
 	}
+	degradeForIgnorePolicy(&selective.Header.Completeness, selective.Header.Warnings)
 	selective.Header.Stats.CompletenessLevel = selective.Header.Completeness.Health.Status
 	selective.Header.TotalsInSummary = false
 	return selective, nil
@@ -2314,7 +2313,7 @@ func withSnapshotNotCached(snapshot ProviderSnapshot) ProviderSnapshot {
 	snapshot.Header.Warnings = append(warnings, ProviderWarning{
 		Code:                 SnapshotNotCachedCode,
 		Severity:             "warning",
-		EffectOnCompleteness: "none beyond the partial failures listed: a parse timeout depends on the run, not the tree, so this snapshot was not stored and the next run parses the tree again",
+		EffectOnCompleteness: "none beyond the partial failures listed: a transient failure prevented caching this snapshot",
 		EffectScope:          DiagnosticEffectScope(SnapshotNotCachedCode, ""),
 	})
 	return snapshot
@@ -2322,10 +2321,10 @@ func withSnapshotNotCached(snapshot ProviderSnapshot) ProviderSnapshot {
 
 // ErrRunDependentSnapshotNotCacheable is returned when a caller tries to persist
 // a snapshot carrying a failure of the run rather than of the tree
-// (snapshotRunDependent, today E_PARSE_TIMEOUT). Stored, it would be served as
+// (snapshotRunDependent). Stored, it would be served as
 // this tree's answer until --force, while the file it lost parses cleanly on
 // the next run. It is refused in the same writers as a truncation.
-var ErrRunDependentSnapshotNotCacheable = errors.New("refusing to cache a snapshot with a run-dependent failure (E_PARSE_TIMEOUT)")
+var ErrRunDependentSnapshotNotCacheable = errors.New("refusing to cache a snapshot with a run-dependent failure")
 
 // readSearchSnapshotPreferringStore answers from the sqlite sidecar when the
 // store is enabled (ENTIRE_GRAPH_SEARCH_STORE, on unless set to 0) and the sidecar matches the
