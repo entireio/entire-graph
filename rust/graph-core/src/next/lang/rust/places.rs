@@ -103,28 +103,52 @@ pub(crate) enum Ty {
     Unknown,
 }
 
-/// Whether an index or an argument is written as a range.
-fn is_range(mut n: Node) -> bool {
-    while n.ty() == b"parenthesized_expression" {
-        let Some(inner) = n.children().into_iter().next() else {
-            return false;
-        };
-        n = inner;
+/// A position selects an element. A range selects a slice. Resolve
+/// names after the nearest binding at each use is known.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Index {
+    Position,
+    Range,
+    Name(String, usize),
+    Unknown,
+}
+
+impl Index {
+    fn read(mut n: Node, src: &[u8]) -> Self {
+        while n.ty() == b"parenthesized_expression" {
+            let Some(inner) = n.children().into_iter().next() else {
+                return Self::Unknown;
+            };
+            n = inner;
+        }
+        match n.ty() {
+            b"integer_literal" => Self::Position,
+            b"range_expression" => Self::Range,
+            b"identifier" => text(n, src).map_or(Self::Unknown, |name| Self::Name(name, n.start())),
+            b"type_cast_expression"
+                if n.field(b"type").is_some_and(|t| {
+                    t.ty() == b"primitive_type" && text(t, src).as_deref() == Some("usize")
+                }) =>
+            {
+                Self::Position
+            }
+            _ => Self::Unknown,
+        }
     }
-    n.ty() == b"range_expression"
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
     Field(String),
-    /// Indexing, or one round of a loop.
+    /// One round of a loop, including non-indexable collections.
     Element,
+    Index(usize),
     /// `?`, or the value a `Some(x)` or `Ok(x)` pattern binds.
     Unwrap,
     /// The result of a method.
     Call(String),
-    /// The same, called with a range: of `get`, a slice and not an element.
-    Slice(String),
+    /// A possible slice or element lookup by method.
+    Get(String, usize),
     /// The result of the function a path names in a type: `Type::name(..)`.
     Path(String),
     /// `*`. References are not kept in types, so it may be one of those
@@ -140,6 +164,8 @@ enum Root {
     Returned(usize),
     /// An index into `Places::locals`.
     Local(usize),
+    /// A literal used as an index, via a local binding.
+    Index(Index),
     /// An index into `Places::types`.
     Type(usize),
 }
@@ -275,6 +301,8 @@ pub(crate) struct Places {
     pub macro_receivers: HashMap<usize, Takes>,
     types: Vec<Ty>,
     locals: Vec<Local>,
+    /// Subscripts and their enclosing function until name resolution.
+    indices: Vec<(Index, Option<usize>)>,
     declarations: Vec<Declaration>,
     /// Trait and nominal defaults in argument syntax, keyed by declaration end.
     pub argument_defaults: HashMap<usize, Vec<Option<Argument>>>,
@@ -369,7 +397,7 @@ impl Places {
             Root::Type(ty) => Some(Origin::Type(ty)),
             Root::Local(at) => self.locals.get(at)?.value.as_ref().map(Origin::Value),
             Root::Returned(index) => Some(Origin::Returned(index)),
-            Root::Name(..) | Root::Factory(..) => None,
+            Root::Index(_) | Root::Name(..) | Root::Factory(..) => None,
         }
     }
 
@@ -1122,6 +1150,17 @@ impl Places {
         (ty != Ty::Unknown).then(|| (self.declared(ty), None))
     }
 
+    fn subscript(&mut self, n: Node, src: &[u8], cx: &Context) -> usize {
+        let i = self.indices.len();
+        self.indices
+            .push((Index::read(n, src), cx.function.as_ref().map(|f| f.start)));
+        i
+    }
+
+    pub(crate) fn index(&self, i: usize) -> &Index {
+        &self.indices[i].0
+    }
+
     // The value an expression gives, when it starts at a name, at `self`,
     // at a cast or at an associated function.
     fn value(&mut self, mut n: Node, src: &[u8], cx: &Context) -> Option<Value> {
@@ -1154,10 +1193,7 @@ impl Places {
                     let [base, index] = parts.as_slice() else {
                         return None;
                     };
-                    // A range takes a slice, not an element.
-                    if !is_range(*index) {
-                        steps.push(Step::Element);
-                    }
+                    steps.push(Step::Index(self.subscript(*index, src, cx)));
                     *base
                 }
                 b"call_expression" => {
@@ -1170,7 +1206,9 @@ impl Places {
                             let name = raw_text(callee.field(b"field")?, src)?;
                             let arguments = n.field(b"arguments").map(|a| a.children());
                             steps.push(match arguments.as_deref() {
-                                Some([index]) if is_range(*index) => Step::Slice(name),
+                                Some([index]) if matches!(name.as_str(), "get" | "get_mut") => {
+                                    Step::Get(name, self.subscript(*index, src, cx))
+                                }
                                 _ => Step::Call(name),
                             });
                             callee.field(b"value")?
@@ -1196,6 +1234,9 @@ impl Places {
                     let root = match n.ty() {
                         b"identifier" => Root::Name(text(n, src)?, n.start()),
                         b"self" => Root::Type(cx.around.own?),
+                        b"integer_literal" | b"range_expression" if steps.is_empty() => {
+                            Root::Index(Index::read(n, src))
+                        }
                         b"type_cast_expression" => {
                             let ty = self.read(n.field(b"type")?, src, cx, 0);
                             Root::Type(self.add(ty))
@@ -1421,10 +1462,26 @@ impl Places {
                 }
                 Ty::Composite(_, items) => items.iter_mut().for_each(|item| resolve(item, scopes)),
                 Ty::Bounds { traits, .. } => traits.iter_mut().for_each(|t| t.resolve(scopes)),
-                Ty::Held(_, wrapper, held) => {
-                    let standard = wrapper
-                        .take()
-                        .is_none_or(|(scope, path)| scopes.standard(scope, &path));
+                Ty::Held(holder, wrapper, held) => {
+                    let standard = wrapper.take().is_none_or(|(scope, path)| {
+                        if !scopes.standard(scope, &path) {
+                            return false;
+                        }
+                        // A foreign collection with a familiar spelling
+                        // need not iterate over its first type argument.
+                        if let Holder::Many(expected) = holder {
+                            return match scopes.type_at(scope, &path) {
+                                Some(TypeRef::Elsewhere {
+                                    name,
+                                    module: (super::Root::Crate(root), _),
+                                    ..
+                                }) => name == *expected && STANDARD_CRATES.contains(&root.as_str()),
+                                None => path.len() == 1 && *expected == "Vec",
+                                _ => false,
+                            };
+                        }
+                        true
+                    });
                     held.iter_mut().for_each(|a| resolve(a, scopes));
                     if !standard {
                         *ty = Ty::Unknown;
@@ -1486,6 +1543,30 @@ impl Places {
                     l.span.contains(&at) && l.function == function
                 })
         };
+        // Follow names at their point of use. An arbitrary expression,
+        // even when it is not written as a range, need not be a position.
+        for (index, function) in &mut self.indices {
+            for _ in 0..MAX_STEPS {
+                let Index::Name(name, at) = index else { break };
+                let Some(i) = find(name, *at, *function) else {
+                    break;
+                };
+                let Some(value) = &self.locals[i].value else {
+                    break;
+                };
+                if !value.steps.is_empty() {
+                    break;
+                }
+                *index = match &value.root {
+                    Root::Type(t) if matches!(&self.types[*t], Ty::Primitive(p) if p == "usize") => {
+                        Index::Position
+                    }
+                    Root::Index(i) => i.clone(),
+                    Root::Name(name, at) => Index::Name(name.clone(), *at),
+                    _ => Index::Unknown,
+                };
+            }
+        }
         let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {
             Root::Name(name, at) => find(name, *at, function)

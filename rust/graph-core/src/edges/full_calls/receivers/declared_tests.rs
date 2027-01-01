@@ -6494,3 +6494,142 @@ fn result(x:&Host<u16>) { x.view().check(); }";
     assert_eq!(rust_lines(lib, "field"), [1, 5]);
     assert_eq!(rust_lines(lib, "result"), [1, 6, 8]);
 }
+
+fn check_collection_calls(sources: &[(&str, &str)], expected: &[(&str, &str)]) {
+    let sources: Vec<_> = sources
+        .iter()
+        .map(|&(path, src)| (path, src.as_bytes()))
+        .collect();
+    let edges = rust_calls(&sources);
+    let found: Vec<_> = edges
+        .iter()
+        .map(|(from, to)| {
+            (
+                from.as_str(),
+                to.split_once('@').map_or(to.as_str(), |(name, _)| name),
+            )
+        })
+        .collect();
+    let mut expected = expected.to_vec();
+    expected.sort();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn rust_loop_variables_have_the_element_type() {
+    check_collection_calls(
+        &[
+            ("Cargo.toml", "[package]\nname = \"a\"\n"),
+            (
+                "src/lib.rs",
+                "pub struct Order;\nimpl Order { pub fn settle(&self) {} }\n\
+                 pub struct Shop { xs: Vec<Order> }\n\
+                 impl Shop { fn field(&self) { for x in &self.xs { x.settle(); } } }\n\
+                 pub fn slice(xs: &[Order]) { for x in xs.iter() { x.settle(); } }\n\
+                 pub fn first(xs: Vec<Order>) { xs[0].settle(); }\n\
+                 pub fn part(xs: Vec<Order>) { xs[1..].settle(); }\n\
+                 pub fn hidden(xs: &[Order], y: impl Fn()) { for x in xs { let x = y(); x.settle(); } }\n\
+                 pub fn counted(xs: &[Order]) { for x in xs.iter().enumerate() { x.settle(); } }\n\
+                 pub fn generic<Order>(xs: Vec<Order>) { for x in xs { x.settle(); } }\n",
+            ),
+        ],
+        &[
+            ("Shop.field", "Order.settle"),
+            ("slice", "Order.settle"),
+            ("first", "Order.settle"),
+        ],
+    );
+}
+
+#[test]
+fn rust_loop_trait_that_gives_its_collection_iter_can_yield_anything() {
+    check_collection_calls(
+        &[
+            ("src/lib.rs", "pub struct Item;\n\
+                 impl Item { pub fn ping(&self) {} }\n\
+                 pub struct Other;\n\
+                 pub trait Iter { fn iter(self) -> std::option::IntoIter<Other>; }\n\
+                 impl Iter for Vec<Item> { fn iter(self) -> std::option::IntoIter<Other> { Some(Other).into_iter() } }\n\
+                 pub struct Shelf;\n\
+                 impl Shelf { pub fn iter_mut(&self) {} }\n\
+                 pub fn run(items: Vec<Item>) { for item in items.iter() { item.ping(); } }\n\
+                 pub fn plain(items: Vec<Item>) { for item in &items { item.ping(); } }\n\
+                 pub fn other(mut items: Vec<Item>) { for item in items.iter_mut() { item.ping(); } }\n"),
+        ],
+        &[
+            ("other", "Item.ping"),
+            ("plain", "Item.ping"),
+        ],
+    );
+}
+
+#[test]
+fn rust_loop_trait_that_gives_every_type_iter_can_yield_anything() {
+    for every in [
+        "<T> Iter for T",
+        "<Coll: Seq> Iter for Coll",
+        "<T> Iter for &T",
+    ] {
+        let code = "pub struct Item;\n\
+                 impl Item { pub fn ping(&self) {} }\n\
+                 pub struct Other;\n\
+                 pub trait Iter { fn iter(self) -> std::option::IntoIter<Other>; }\n\
+                 impl<T> Iter for T { fn iter(self) -> std::option::IntoIter<Other> { Some(Other).into_iter() } }\n\
+                 pub struct Shelf;\n\
+                 impl Shelf { pub fn iter_mut(&self) {} }\n\
+                 pub fn run(items: Vec<Item>) { for item in items.iter() { item.ping(); } }\n\
+                 pub fn plain(items: Vec<Item>) { for item in &items { item.ping(); } }\n\
+                 pub fn other(mut items: Vec<Item>) { for item in items.iter_mut() { item.ping(); } }\n"
+            .replace("<T> Iter for T", every);
+        check_collection_calls(
+            &[("src/lib.rs", &code)],
+            &[("other", "Item.ping"), ("plain", "Item.ping")],
+        );
+    }
+    // A type of two letters from another crate is no type parameter.
+    check_collection_calls(
+        &[(
+            "src/lib.rs",
+            "use far::Io;\npub struct Item;\nimpl Item { pub fn ping(&self) {} }\n\
+             pub trait Iter { fn iter(self); }\nimpl Iter for Io { fn iter(self) {} }\n\
+             pub fn run(items: Vec<Item>) { for item in items.iter() { item.ping(); } }\n",
+        )],
+        &[("run", "Item.ping")],
+    );
+}
+
+#[test]
+fn rust_loop_element_requires_a_position_even_when_the_index_is_a_name() {
+    let lib = "
+pub struct Item;
+impl Item { pub fn ping(&self) {} }
+pub trait Batch { fn ping(&self); }
+impl Batch for [Item] { fn ping(&self) {} }
+pub fn typed(items: &[Item], n: usize) { items[(n)].ping(); }
+pub fn literal(items: &[Item]) { let n = 1; let i = n; items[i].ping(); }
+pub fn range(items: &[Item], n: std::ops::Range<usize>) { items[n].ping(); }
+pub fn shadow(items: &[Item], n: usize) { let n = 0..2; items[n].ping(); }
+pub fn missing(items: &[Item]) { items[unknown()].ping(); }
+pub fn part(items: &[Item]) { let r = 0..2; items[r][0].ping(); }
+";
+    check_collection_calls(
+        &[("src/lib.rs", lib)],
+        &[
+            ("typed", "Item.ping"),
+            ("literal", "Item.ping"),
+            ("part", "Item.ping"),
+        ],
+    );
+}
+
+#[test]
+fn rust_loop_named_subscripts_distinguish_slices_and_elements_in_get() {
+    let lib = "trait Item { fn ping(&self); }
+fn position(xs: Vec<Box<dyn Item>>, i: usize) { xs.get(i).unwrap().ping(); }
+fn range(xs: Vec<Box<dyn Item>>, i: std::ops::Range<usize>) { xs.get(i).unwrap().ping(); }
+fn part(mut xs: Vec<Box<dyn Item>>) { let i = 0..2; xs.get_mut(i).unwrap()[0].ping(); }";
+    check_collection_calls(
+        &[("src/lib.rs", lib)],
+        &[("position", "Item.ping"), ("part", "Item.ping")],
+    );
+}

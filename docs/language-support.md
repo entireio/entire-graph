@@ -914,6 +914,19 @@ repository defines nowhere, are not known to be expressions: calls in them are
 resolved as before the tree read them. Call chains outside every macro are
 read as before.
 
+## Rust calls on collection elements
+
+In the full profile, a `for` binding can take its type from an array, slice,
+`Vec`, `VecDeque`, `HashSet`, `BTreeSet`, `BinaryHeap` or `LinkedList`. A written
+parameter, field or local type can supply the element even when the collection
+changes. Indexing by position also identifies an element of a vector, deque,
+array or slice. A range selects a slice. An index whose type is unknown
+does not establish an element.
+
+The nearest binding wins. An unknown shadowing value gives no target.
+An explicit `iter`, `iter_mut` or `into_iter` call gives no standard element
+when an applicable trait method could change what it yields.
+
 ## Rust calls through traits
 
 In the full profile, a Rust method call on a value known only by a trait of

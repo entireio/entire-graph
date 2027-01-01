@@ -7,7 +7,7 @@ use super::*;
 #[path = "included.rs"]
 mod included;
 use crate::syntax::rust_receivers::places::{
-    Argument, Holder, Member as Declared, Name, Origin, Shape, Site, Step, Takes, Ty, Value,
+    Argument, Holder, Index, Member as Declared, Name, Origin, Shape, Site, Step, Takes, Ty, Value,
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use included::Included;
@@ -671,6 +671,8 @@ struct Traits {
     /// Pointer implementations indexed by wrapper and nominal pointee
     /// when present. The complete pattern decides applicability.
     pointers: HashMap<(&'static str, Option<At>), Vec<usize>>,
+    /// Repository methods that can change what a standard collection yields.
+    iterators: HashMap<String, Vec<Rc<Val>>>,
     /// The `impl` of each method.
     owner: HashMap<At, usize>,
     /// The trait of each method a trait declares, by symbol id.
@@ -1503,6 +1505,28 @@ impl<'r> Resolver<'r> {
                     });
                     let methods = members(&im.methods, &ends);
                     out.take(&im.methods, &methods);
+                    // Keep non-nominal impls before the nominal index filters
+                    // them out. A default method can also supply the iterator.
+                    if let Some(trait_id) = of.as_ref().filter(|_| {
+                        !matches!(&*ty, Val::Type(..) | Val::Foreign(..) | Val::Primitive(..))
+                    }) {
+                        let defaults = trait_id
+                            .as_ref()
+                            .ok()
+                            .into_iter()
+                            .flat_map(|&t| &out.all[t].methods)
+                            .filter(|(name, _)| !methods.contains_key(*name));
+                        for (name, &method) in methods.iter().chain(defaults) {
+                            if matches!(name.as_str(), "iter" | "iter_mut" | "into_iter")
+                                && out.receiver(method) != Some(false)
+                            {
+                                out.iterators
+                                    .entry(name.clone())
+                                    .or_default()
+                                    .push(ty.clone());
+                            }
+                        }
+                    }
                     // A name the file neither declares nor imports by name,
                     // as in one that `include!`s the declaration, or one of
                     // this crate no module leads to: the type its methods
@@ -2692,10 +2716,20 @@ impl<'r> Resolver<'r> {
                 }
                 continue;
             }
+            if let Step::Index(i) = step {
+                match facts.places.index(*i) {
+                    Index::Range => continue,
+                    Index::Position => (),
+                    _ => return None,
+                }
+            }
             ty = ty.unborrow();
-            let element = matches!(ty, Val::Composite(Shape::Array | Shape::Slice, _))
+            // Indexing and for bindings give the element itself. Unlike
+            // arbitrary method results they need no separate chain lookup.
+            let element = matches!(step, Step::Element | Step::Index(_))
+                || matches!(ty, Val::Composite(Shape::Array | Shape::Slice, _))
                 || through == Through::Element && matches!(ty, Val::Held(Holder::Maybe(_), _));
-            let (next, result) = self.step(ty, step)?;
+            let (next, result) = self.step(facts, ty, step)?;
             ty = next;
             through = if element {
                 Through::Element
@@ -2709,12 +2743,12 @@ impl<'r> Resolver<'r> {
     }
 
     // One step from a value, and whether more than a field was read.
-    fn step(&self, mut ty: Val, step: &Step) -> Option<(Val, bool)> {
+    fn step(&self, facts: &Facts, mut ty: Val, step: &Step) -> Option<(Val, bool)> {
         if let Step::Call(name) | Step::Path(name) = step {
             let path = matches!(step, Step::Path(_));
             return Some((self.returned(ty, name, path)?, true));
         }
-        if let Step::Slice(name) = step {
+        if let Step::Get(name, i) = step {
             // Of the methods of a sequence, these two take a range or an index.
             let mut held = &ty;
             while let Val::Held(Holder::Pointer(_), inner) = held {
@@ -2722,13 +2756,22 @@ impl<'r> Resolver<'r> {
             }
             if matches!(
                 held,
-                Val::Held(Holder::Many(_), _) | Val::Composite(Shape::Array | Shape::Slice, _)
-            ) && matches!(&**name, "get" | "get_mut")
-            {
-                return Some((
-                    Val::Held(Holder::Maybe("Option"), Box::new(held.clone())),
-                    true,
-                ));
+                Val::Held(Holder::Many("Vec" | "[]"), _)
+                    | Val::Composite(
+                        Shape::Array | Shape::Slice | Shape::Wrapper(Holder::Many("Vec")),
+                        _
+                    )
+            ) {
+                match facts.places.index(*i) {
+                    Index::Range => {
+                        return Some((
+                            Val::Held(Holder::Maybe("Option"), Box::new(held.clone())),
+                            true,
+                        ))
+                    }
+                    Index::Position => (),
+                    _ => return None,
+                }
             }
             return Some((self.returned(ty, name, false)?, true));
         }
@@ -2745,7 +2788,8 @@ impl<'r> Resolver<'r> {
                 let field = self.value(at.0, &facts, field);
                 Some((substitute(&field, &given).within_limit(), false))
             }
-            (Step::Element, Val::Held(Holder::Many(_), held))
+            (Step::Index(_), Val::Held(Holder::Many("[]" | "Vec" | "VecDeque"), held))
+            | (Step::Element, Val::Held(Holder::Many(_), held))
             | (Step::Unwrap, Val::Held(Holder::Maybe(_), held)) => Some((*held, true)),
             _ => None,
         }
@@ -2783,6 +2827,32 @@ impl<'r> Resolver<'r> {
             ty = held.unborrow();
         }
         let traits = self.traits();
+        // A trait method can win before the standard iterator (including
+        // before autoderef to a slice). Compare the whole collection type,
+        // with its arguments, before projecting it to its element.
+        if matches!(
+            ty,
+            Val::Held(Holder::Many(_), _)
+                | Val::Composite(
+                    Shape::Array | Shape::Slice | Shape::Wrapper(Holder::Many(_)),
+                    _
+                )
+        ) {
+            if let Some(patterns) = traits.iterators.get(name) {
+                let mut budget = MAX_TRAITS;
+                for pattern in patterns {
+                    let mut target = &**pattern;
+                    while let Val::Composite(Shape::Reference { .. }, inner) = target {
+                        target = inner.first()?;
+                    }
+                    if self.match_value(target, &ty, &mut Bindings::default(), &mut budget)
+                        != Fit::No
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
         let ty = ty.projection();
         let (method, given) = match &ty {
             Val::Held(holder, held) => {
