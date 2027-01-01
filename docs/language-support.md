@@ -926,18 +926,24 @@ For `var`, the graph reads the element type of an array or a known generic
 collection such as `List<Order>`. A repository declaration of `List<T>`
 blocks that inference because its enumerator can yield a different type.
 
-A local that only holds instances of `new Fast()` calls methods on `Fast`,
-even when declared as an interface or base class. A conflicting assignment,
-tuple write or escape through `ref` or `out` brings lookup back to the
-declared type. A member call on a new object can return a different type.
-The graph keeps the constructed type for such a chain only when the final
-method has a matching declared return type.
+A straight-line assignment in the declaring block takes effect after its
+right-hand side. For example, after `Base x = new Base(); x = new Fast();`,
+`x.Run()` uses `Fast`. Earlier calls keep their earlier receiver. Conflicting
+conditional writes, tuple writes and `ref` or `out` arguments fall back to
+the declared type. An unknown local still hides a field of the same name.
+Top-level locals stay within the file's top-level statements.
+
+For `var b = new Builder().Step.Add(1);`, the graph follows the field and
+method on their respective owners. It keeps `Builder` only if the chain
+returns that type. An unrelated `Add` cannot supply the return type.
 
 Lookup distinguishes `Policy` from `Policy<T>`, including inherited members.
 When only one overload accepts the number of arguments at a call site, the
 graph selects it. Optional parameters and `params` arrays count toward the
-accepted range. Otherwise the first overload remains the fallback. This
-rule does not compare argument types.
+accepted range. For interface dispatch the implementation must match
+the selected declaration's parameter count, including omitted arguments
+with defaults. Ties fall back to the first overload. This rule does not
+compare argument types.
 
 ## C# calls without a receiver
 

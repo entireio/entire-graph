@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=14 relations=28 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=14 relations=30 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -16,6 +16,8 @@ symbol C#:A.cs:field:U.agents 7-7 "agents Dictionary<string, Agent>" qualified "
 symbol C#:A.cs:method:U.A 8-8 "public void A()" qualified "U.A" in C#:A.cs:class:U
 symbol C#:A.cs:method:U.B 9-9 "public void B()" qualified "U.B" in C#:A.cs:class:U
 symbol C#:A.cs:method:U.C 10-10 "public void C()" qualified "U.C" in C#:A.cs:class:U
+CALLS C#:A.cs:method:U.A -> C#:A.cs:method:Agent.Refresh type_inferred 0.85 file/symbol
+CALLS C#:A.cs:method:U.B -> C#:A.cs:method:Agent.Refresh type_inferred 0.85 file/symbol
 CONTAINS C#:A.cs:class:Agent -> C#:A.cs:field:Agent.look exact 1 file/symbol
 CONTAINS C#:A.cs:class:Agent -> C#:A.cs:method:Agent.Refresh exact 1 file/symbol
 CONTAINS C#:A.cs:class:Look -> C#:A.cs:method:Look.Animate exact 1 file/symbol
@@ -44,4 +46,4 @@ IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 ex
 SIMILAR_TO C#:A.cs:method:Other.Animate -> C#:A.cs:method:Other.Refresh pattern 1 workspace/symbol
 USES_TYPE C#:A.cs:class:Agent -> C#:A.cs:class:Look import_resolved 0.85 module/symbol
 USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:Agent import_resolved 0.85 module/symbol
-records sha256 72becbbc15f51af3709f3e251e4c5a04956b658738a5dc9026425e3dd49c94fe
+records sha256 7a7514728919f6f88bd6a2f25cc199276da62959c0e1f6c13d97ce74b6ce1000

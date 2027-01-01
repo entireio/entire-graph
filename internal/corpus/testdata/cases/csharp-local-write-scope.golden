@@ -1,0 +1,233 @@
+stats files=2 parsed=2 symbols=55 relations=173 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Flow.cs" C#
+file "Program.cs" C#
+symbol C#:Flow.cs:class:Parent 2-2 "class Parent"
+symbol C#:Flow.cs:method:Parent.Run 2-2 "public virtual void Run()" qualified "Parent.Run" in C#:Flow.cs:class:Parent
+symbol C#:Flow.cs:class:Child 3-3 "sealed class Child : Parent"
+symbol C#:Flow.cs:method:Child.Run 3-3 "public override void Run()" qualified "Child.Run" in C#:Flow.cs:class:Child
+symbol C#:Flow.cs:class:Route 4-4 "class Route"
+symbol C#:Flow.cs:method:Route.Trace 4-4 "public void Trace()" qualified "Route.Trace" in C#:Flow.cs:class:Route
+symbol C#:Flow.cs:class:Other 5-5 "class Other"
+symbol C#:Flow.cs:method:Other.Trace 5-5 "public void Trace()" qualified "Other.Trace" in C#:Flow.cs:class:Other
+symbol C#:Flow.cs:class:Link 6-10 "class Link"
+symbol C#:Flow.cs:method:Link.Finish 8-8 "public Other Finish()" qualified "Link.Finish" in C#:Flow.cs:class:Link
+symbol C#:Flow.cs:method:Link.Again 9-9 "public Chain Again(int n)" qualified "Link.Again" in C#:Flow.cs:class:Link
+symbol C#:Flow.cs:class:Chain 11-11 "class Chain"
+symbol C#:Flow.cs:field:Chain.Step 11-11 "Step Link" qualified "Chain.Step" in C#:Flow.cs:class:Chain
+symbol C#:Flow.cs:method:Chain.Trace 11-11 "public void Trace()" qualified "Chain.Trace" in C#:Flow.cs:class:Chain
+symbol C#:Flow.cs:class:Unrelated 12-12 "class Unrelated"
+symbol C#:Flow.cs:method:Unrelated.Finish 12-12 "public Chain Finish()" qualified "Unrelated.Finish" in C#:Flow.cs:class:Unrelated
+symbol C#:Flow.cs:class:Maker 13-13 "class Maker"
+symbol C#:Flow.cs:method:Maker.Again 13-13 "public Maker Again()" qualified "Maker.Again" in C#:Flow.cs:class:Maker
+symbol C#:Flow.cs:method:Maker.Start 13-13 "public virtual void Start()" qualified "Maker.Start" in C#:Flow.cs:class:Maker
+symbol C#:Flow.cs:class:Replacement 14-14 "class Replacement : Maker"
+symbol C#:Flow.cs:method:Replacement.Start 14-14 "public override void Start()" qualified "Replacement.Start" in C#:Flow.cs:class:Replacement
+symbol C#:Flow.cs:interface:ITask 15-15 "interface ITask"
+symbol C#:Flow.cs:method:ITask.Send 15-15 "void Send(int count = 1)" qualified "ITask.Send" in C#:Flow.cs:interface:ITask
+symbol C#:Flow.cs:class:Task 16-20 "class Task : ITask"
+symbol C#:Flow.cs:method:Task.Send#sig:72b7574a922ac531 18-18 "public void Send(int count)" qualified "Task.Send" in C#:Flow.cs:class:Task
+symbol C#:Flow.cs:method:Task.Send#sig:c2cfd28911400cea 19-19 "public void Send()" qualified "Task.Send" in C#:Flow.cs:class:Task
+symbol C#:Flow.cs:class:Use 21-47 "class Use"
+symbol C#:Flow.cs:field:Use.Route 23-23 "Route Route" qualified "Use.Route" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:field:Use.item 24-24 "item Route" qualified "Use.item" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.FieldName 25-25 "void FieldName(Route value)" qualified "Use.FieldName" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Named 26-26 "void Named()" qualified "Use.Named" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Unknown 27-27 "void Unknown(dynamic value)" qualified "Use.Unknown" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Separate 28-31 "void Separate(dynamic value)" qualified "Use.Separate" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Overwrite 32-32 "void Overwrite()" qualified "Use.Overwrite" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Initial 33-33 "void Initial(Parent p)" qualified "Use.Initial" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Before 34-34 "void Before()" qualified "Use.Before" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Conditional 35-35 "void Conditional(bool b)" qualified "Use.Conditional" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.ChainResult 36-36 "void ChainResult()" qualified "Use.ChainResult" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.FieldChain 37-37 "void FieldChain()" qualified "Use.FieldChain" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Kept 38-38 "void Kept()" qualified "Use.Kept" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Changed 39-39 "void Changed()" qualified "Use.Changed" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Replace 40-40 "static void Replace(out Maker value)" qualified "Use.Replace" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Written 41-41 "void Written()" qualified "Use.Written" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Change 42-42 "static void Change(ref Maker value)" qualified "Use.Change" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.ByRef 43-43 "void ByRef()" qualified "Use.ByRef" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Tuple 44-44 "void Tuple()" qualified "Use.Tuple" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Built 45-45 "void Built()" qualified "Use.Built" in C#:Flow.cs:class:Use
+symbol C#:Flow.cs:method:Use.Optional 46-46 "void Optional(ITask task)" qualified "Use.Optional" in C#:Flow.cs:class:Use
+symbol C#:Program.cs:class:Local 3-3 "class Local"
+symbol C#:Program.cs:method:Local.Save 3-3 "public void Save()" qualified "Local.Save" in C#:Program.cs:class:Local
+symbol C#:Program.cs:class:Stored 4-4 "class Stored"
+symbol C#:Program.cs:method:Stored.Save 4-4 "public void Save()" qualified "Stored.Save" in C#:Program.cs:class:Stored
+symbol C#:Program.cs:class:Handler 5-9 "class Handler"
+symbol C#:Program.cs:field:Handler.service 7-7 "service Stored" qualified "Handler.service" in C#:Program.cs:class:Handler
+symbol C#:Program.cs:method:Handler.Invoke 8-8 "public void Invoke()" qualified "Handler.Invoke" in C#:Program.cs:class:Handler
+CALLS C#:Flow.cs:method:Use.Before -> C#:Flow.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.Built -> C#:Flow.cs:method:Task.Send#sig:72b7574a922ac531 type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.ByRef -> C#:Flow.cs:method:Maker.Again type_inferred 0.8 file/symbol
+CALLS C#:Flow.cs:method:Use.ByRef -> C#:Flow.cs:method:Use.Change exact 0.92 file/symbol
+CALLS C#:Flow.cs:method:Use.Changed -> C#:Flow.cs:method:Maker.Again type_inferred 0.8 file/symbol
+CALLS C#:Flow.cs:method:Use.Changed -> C#:Flow.cs:method:Replacement.Start type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.Conditional -> C#:Flow.cs:method:Parent.Run type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.FieldChain -> C#:Flow.cs:method:Chain.Trace type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.FieldName -> C#:Flow.cs:method:Route.Trace type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.Initial -> C#:Flow.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.Kept -> C#:Flow.cs:method:Maker.Again type_inferred 0.8 file/symbol
+CALLS C#:Flow.cs:method:Use.Kept -> C#:Flow.cs:method:Maker.Start type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.Named -> C#:Flow.cs:method:Route.Trace type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.Optional -> C#:Flow.cs:method:ITask.Send type_inferred 0.83 file/symbol
+CALLS C#:Flow.cs:method:Use.Optional -> C#:Flow.cs:method:Task.Send#sig:72b7574a922ac531 type_inferred 0.7 file/symbol
+CALLS C#:Flow.cs:method:Use.Overwrite -> C#:Flow.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Flow.cs:method:Use.Tuple -> C#:Flow.cs:method:Maker.Again type_inferred 0.8 file/symbol
+CALLS C#:Flow.cs:method:Use.Written -> C#:Flow.cs:method:Maker.Again type_inferred 0.8 file/symbol
+CALLS C#:Flow.cs:method:Use.Written -> C#:Flow.cs:method:Use.Replace exact 0.92 file/symbol
+CALLS C#:Program.cs:method:Handler.Invoke -> C#:Program.cs:method:Stored.Save type_inferred 0.8 file/symbol
+CONSTRUCTS C#:Flow.cs:field:Chain.Step -> C#:Flow.cs:class:Link import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:field:Use.item -> C#:Flow.cs:class:Route import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Link.Again -> C#:Flow.cs:class:Chain import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Link.Finish -> C#:Flow.cs:class:Other import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Unrelated.Finish -> C#:Flow.cs:class:Chain import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Before -> C#:Flow.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Before -> C#:Flow.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Built -> C#:Flow.cs:class:Task import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.ByRef -> C#:Flow.cs:class:Maker import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.ChainResult -> C#:Flow.cs:class:Chain import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Changed -> C#:Flow.cs:class:Maker import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Changed -> C#:Flow.cs:class:Replacement import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Change -> C#:Flow.cs:class:Replacement import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Conditional -> C#:Flow.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Conditional -> C#:Flow.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.FieldChain -> C#:Flow.cs:class:Chain import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Initial -> C#:Flow.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Kept -> C#:Flow.cs:class:Maker import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Named -> C#:Flow.cs:class:Route import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Overwrite -> C#:Flow.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Overwrite -> C#:Flow.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Replace -> C#:Flow.cs:class:Replacement import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Separate -> C#:Flow.cs:class:Route import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Tuple -> C#:Flow.cs:class:Maker import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Tuple -> C#:Flow.cs:class:Replacement import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Flow.cs:method:Use.Written -> C#:Flow.cs:class:Maker import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Program.cs:field:Handler.service -> C#:Program.cs:class:Stored exact 0.92 file/symbol
+CONSTRUCTS file:Program.cs -> C#:Program.cs:class:Local exact 0.8 file/symbol
+CONTAINS C#:Flow.cs:class:Chain -> C#:Flow.cs:field:Chain.Step exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Chain -> C#:Flow.cs:method:Chain.Trace exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Child -> C#:Flow.cs:method:Child.Run exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Link -> C#:Flow.cs:method:Link.Again exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Link -> C#:Flow.cs:method:Link.Finish exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Maker -> C#:Flow.cs:method:Maker.Again exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Maker -> C#:Flow.cs:method:Maker.Start exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Other -> C#:Flow.cs:method:Other.Trace exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Parent -> C#:Flow.cs:method:Parent.Run exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Replacement -> C#:Flow.cs:method:Replacement.Start exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Route -> C#:Flow.cs:method:Route.Trace exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Task -> C#:Flow.cs:method:Task.Send#sig:72b7574a922ac531 exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Task -> C#:Flow.cs:method:Task.Send#sig:c2cfd28911400cea exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Unrelated -> C#:Flow.cs:method:Unrelated.Finish exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:field:Use.Route exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:field:Use.item exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Before exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Built exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.ByRef exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.ChainResult exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Change exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Changed exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Conditional exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.FieldChain exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.FieldName exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Initial exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Kept exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Named exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Optional exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Overwrite exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Replace exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Separate exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Tuple exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Unknown exact 1 file/symbol
+CONTAINS C#:Flow.cs:class:Use -> C#:Flow.cs:method:Use.Written exact 1 file/symbol
+CONTAINS C#:Flow.cs:interface:ITask -> C#:Flow.cs:method:ITask.Send exact 1 file/symbol
+CONTAINS C#:Program.cs:class:Handler -> C#:Program.cs:field:Handler.service exact 1 file/symbol
+CONTAINS C#:Program.cs:class:Handler -> C#:Program.cs:method:Handler.Invoke exact 1 file/symbol
+CONTAINS C#:Program.cs:class:Local -> C#:Program.cs:method:Local.Save exact 1 file/symbol
+CONTAINS C#:Program.cs:class:Stored -> C#:Program.cs:method:Stored.Save exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Chain exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Child exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Link exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Maker exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Other exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Parent exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Replacement exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Route exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Task exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Unrelated exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:class:Use exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:field:Chain.Step exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:field:Use.Route exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:field:Use.item exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:interface:ITask exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Chain.Trace exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Child.Run exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:ITask.Send exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Link.Again exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Link.Finish exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Maker.Again exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Maker.Start exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Other.Trace exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Parent.Run exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Replacement.Start exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Route.Trace exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Task.Send#sig:72b7574a922ac531 exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Task.Send#sig:c2cfd28911400cea exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Unrelated.Finish exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Before exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Built exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.ByRef exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.ChainResult exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Change exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Changed exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Conditional exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.FieldChain exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.FieldName exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Initial exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Kept exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Named exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Optional exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Overwrite exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Replace exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Separate exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Tuple exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Unknown exact 1 file/symbol
+DEFINES file:Flow.cs -> C#:Flow.cs:method:Use.Written exact 1 file/symbol
+DEFINES file:Program.cs -> C#:Program.cs:class:Handler exact 1 file/symbol
+DEFINES file:Program.cs -> C#:Program.cs:class:Local exact 1 file/symbol
+DEFINES file:Program.cs -> C#:Program.cs:class:Stored exact 1 file/symbol
+DEFINES file:Program.cs -> C#:Program.cs:field:Handler.service exact 1 file/symbol
+DEFINES file:Program.cs -> C#:Program.cs:method:Handler.Invoke exact 1 file/symbol
+DEFINES file:Program.cs -> C#:Program.cs:method:Local.Save exact 1 file/symbol
+DEFINES file:Program.cs -> C#:Program.cs:method:Stored.Save exact 1 file/symbol
+EXTENDS C#:Flow.cs:class:Child -> C#:Flow.cs:class:Parent exact 0.7 file/symbol
+EXTENDS C#:Flow.cs:class:Replacement -> C#:Flow.cs:class:Maker exact 0.7 file/symbol
+IMPLEMENTS C#:Flow.cs:class:Task -> C#:Flow.cs:interface:ITask exact 0.7 file/symbol
+INHERITS C#:Flow.cs:class:Child -> C#:Flow.cs:class:Parent exact 0.7 file/symbol
+INHERITS C#:Flow.cs:class:Replacement -> C#:Flow.cs:class:Maker exact 0.7 file/symbol
+OVERRIDES C#:Flow.cs:method:Child.Run -> C#:Flow.cs:method:Parent.Run exact 0.85 module/symbol
+OVERRIDES C#:Flow.cs:method:Replacement.Start -> C#:Flow.cs:method:Maker.Start exact 0.85 module/symbol
+OVERRIDES C#:Flow.cs:method:Task.Send#sig:72b7574a922ac531 -> C#:Flow.cs:method:ITask.Send exact 0.85 module/symbol
+PARAM_TYPE C#:Flow.cs:method:Use.Change -> C#:Flow.cs:class:Maker import_resolved 0.85 module/symbol
+PARAM_TYPE C#:Flow.cs:method:Use.FieldName -> C#:Flow.cs:class:Route import_resolved 0.85 module/symbol
+PARAM_TYPE C#:Flow.cs:method:Use.Initial -> C#:Flow.cs:class:Parent import_resolved 0.85 module/symbol
+PARAM_TYPE C#:Flow.cs:method:Use.Optional -> C#:Flow.cs:interface:ITask import_resolved 0.85 module/symbol
+PARAM_TYPE C#:Flow.cs:method:Use.Replace -> C#:Flow.cs:class:Maker import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Flow.cs:method:Link.Again -> C#:Flow.cs:class:Chain import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Flow.cs:method:Link.Finish -> C#:Flow.cs:class:Other import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Flow.cs:method:Maker.Again -> C#:Flow.cs:class:Maker import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Flow.cs:method:Unrelated.Finish -> C#:Flow.cs:class:Chain import_resolved 0.85 module/symbol
+SIMILAR_TO C#:Flow.cs:method:Maker.Again -> C#:Flow.cs:method:Maker.Start pattern 1 workspace/symbol
+USES_TYPE C#:Flow.cs:class:Chain -> C#:Flow.cs:class:Link import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:class:Use -> C#:Flow.cs:class:Route import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:method:Link.Again -> C#:Flow.cs:class:Chain import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:method:Link.Finish -> C#:Flow.cs:class:Other import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:method:Maker.Again -> C#:Flow.cs:class:Maker import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:method:Unrelated.Finish -> C#:Flow.cs:class:Chain import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:method:Use.Change -> C#:Flow.cs:class:Maker import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:method:Use.FieldName -> C#:Flow.cs:class:Route import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:method:Use.Initial -> C#:Flow.cs:class:Parent import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:method:Use.Optional -> C#:Flow.cs:interface:ITask import_resolved 0.85 module/symbol
+USES_TYPE C#:Flow.cs:method:Use.Replace -> C#:Flow.cs:class:Maker import_resolved 0.85 module/symbol
+USES_TYPE C#:Program.cs:class:Handler -> C#:Program.cs:class:Stored exact 0.85 file/symbol
+records sha256 94634a78e60153ffa19e441f8959ed528cdc1d7afbc08a6d69ad21c6b3dbc8eb

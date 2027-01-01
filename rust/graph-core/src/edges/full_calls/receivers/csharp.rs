@@ -995,6 +995,30 @@ impl<'a> Calls<'a> {
         }
     }
 
+    // Optional arguments are supplied by the selected interface declaration.
+    // An implementation need not repeat its defaults (or its params modifier).
+    pub(super) fn csharp_implementation(
+        &self,
+        method: &'a Symbol,
+        declaration: &Symbol,
+    ) -> &'a Symbol {
+        let arity = |s: &Symbol| {
+            self.lexical(&s.file_path)?
+                .parameter_arity(s.source_start_byte)
+        };
+        let Some(count) = arity(declaration) else {
+            return method;
+        };
+        self.named(&method.name)
+            .find(|s| {
+                s.kind == "method"
+                    && s.container_id == method.container_id
+                    && self.csharp_declaring(s) == self.csharp_declaring(method)
+                    && arity(s) == Some(count)
+            })
+            .unwrap_or(method)
+    }
+
     /// Whether the type that declares `method` implements `interface`, not
     /// only a namesake with another number of type parameters.
     pub(super) fn csharp_implements(&self, method: &Symbol, interface: &str) -> bool {
@@ -1011,9 +1035,36 @@ impl<'a> Calls<'a> {
         }
     }
 
+    // Follow each member from its receiver. Look up a field or return type
+    // in the file that declares it, then compare the resolved types.
+    fn csharp_chain_result(
+        &self,
+        idx: &Index<'a>,
+        from: &Symbol,
+        class: &str,
+        steps: &[(String, Option<usize>)],
+    ) -> Option<bool> {
+        let first = self.receiver_owner(idx, from, class, None)?;
+        let mut owner = first;
+        for (name, count) in steps {
+            owner = if let Some(count) = count {
+                let (method, _) = self.csharp_method(idx, &owner.id, name)?;
+                let method = self.csharp_overload(method, Some(*count));
+                let scopes = self.lexical(&method.file_path)?;
+                let result = scopes.method_result(method.source_start_byte)?;
+                self.receiver_owner(idx, method, result, None)?
+            } else {
+                let field = idx.field_declaration(&owner.id, name)?;
+                self.receiver_owner(idx, field, extensions::field_type(field)?, None)?
+            };
+        }
+        Some(first.id == owner.id)
+    }
+
     pub(super) fn csharp_locals(
         &self,
-        idx: &Index<'_>,
+        idx: &Index<'a>,
+        from: &Symbol,
         scopes: &Scopes,
         body: std::ops::Range<usize>,
         vars: &mut Variables,
@@ -1023,12 +1074,8 @@ impl<'a> Calls<'a> {
             // A collection the repository declares can yield anything.
             let collection = local.collection.as_deref();
             let ours = collection.is_some_and(|c| self.csharp_declares(c));
-            let chain_type = local.chain.as_ref().and_then(|(class, member)| {
-                let name = class.split('`').next()?;
-                idx.returns
-                    .values()
-                    .filter_map(|names| names.get(member.as_str()))
-                    .any(|types| types.iter().any(|ty| ty == name))
+            let chain_type = local.chain.as_ref().and_then(|(class, steps)| {
+                self.csharp_chain_result(idx, from, class, steps)?
                     .then_some(class)
             });
             let entries = vars.shadows.entry(local.name.clone()).or_default();

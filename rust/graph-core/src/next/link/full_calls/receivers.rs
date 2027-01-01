@@ -582,7 +582,13 @@ impl<'a> Calls<'a> {
             .then(|| self.lexical(&from.file_path))
             .flatten();
         if let Some(scopes) = &csharp {
-            self.csharp_locals(idx, scopes, offset..offset + stripped.len(), &mut vars);
+            self.csharp_locals(
+                idx,
+                from,
+                scopes,
+                offset..offset + stripped.len(),
+                &mut vars,
+            );
         }
         let argument_count = |open: usize| csharp.as_ref()?.argument_count(offset + open);
         // After typed_members, which types trailing lambda parameters from
@@ -1451,7 +1457,22 @@ impl<'a> Calls<'a> {
                 self.csharp_method(idx, container, call.method)
                     .map(|(method, up)| {
                         let count = call.arg_open.and_then(argument_count);
-                        (self.csharp_overload(method, count), up)
+                        // Even with a known concrete receiver the call binds
+                        // to the declared signature before virtual dispatch.
+                        let declaration = call
+                            .arg_open
+                            .filter(|p| !this_dotted.contains(p) && !dotted.contains(p))
+                            .and_then(|p| csharp.as_ref()?.declared_receiver(name, offset + p))
+                            .and_then(|ty| self.receiver_owner(idx, from, ty, Some(call.method)))
+                            .and_then(|owner| self.csharp_method(idx, &owner.id, call.method));
+                        let target = match declaration {
+                            Some((declared, _)) => self.csharp_implementation(
+                                method,
+                                self.csharp_overload(declared, count),
+                            ),
+                            None => self.csharp_overload(method, count),
+                        };
+                        (target, up)
                     })
             } else {
                 idx.lookup(container, call.method)
@@ -1575,8 +1596,7 @@ impl<'a> Calls<'a> {
                 for to in idx.implementations(container, call.method, Some(method)) {
                     let other = from.language == "C#" && !self.csharp_implements(to, container);
                     let to = if from.language == "C#" {
-                        let count = call.arg_open.and_then(argument_count);
-                        self.csharp_overload(to, count)
+                        self.csharp_implementation(to, method)
                     } else {
                         to
                     };
