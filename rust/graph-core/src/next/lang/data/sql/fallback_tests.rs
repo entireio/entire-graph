@@ -297,6 +297,7 @@ fn a_strict_grammar_reads_a_command_to_its_end() {
             "BACKUP MASTER KEY TO FILE = 'a';",
             "BACKUP MASTER KEY TO FILE = 'a' ENCRYPTION BY PASSWORD = 'b';",
         ),
+        (SqlDialect::Oracle, "@ @plan\n", "@@plan\n@plan b\n"),
         (
             SqlDialect::PostgreSql,
             "\\ \\set a b\nSELECT 1;",
