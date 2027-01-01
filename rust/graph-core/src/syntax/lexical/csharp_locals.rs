@@ -13,7 +13,7 @@ pub(super) struct LocalFacts {
     methods: HashMap<String, Vec<(usize, usize)>>,
     // Only plain assignments directly in the declaring block replace
     // the reaching value. Other writes may run conditionally.
-    direct: HashMap<usize, usize>,
+    direct: HashMap<usize, Range<usize>>,
     type_parameters: HashMap<String, Vec<Range<usize>>>,
     globals: Option<(Range<usize>, usize)>,
     results: HashMap<usize, String>,
@@ -36,6 +36,7 @@ struct Callbacks {
     // the name is called, escapes, or has no further uses in its scope.
     references: HashMap<String, Vec<usize>>,
     targets: HashSet<usize>,
+    assignments: Vec<(String, usize, usize)>,
     calls: HashMap<usize, Execution>,
     blocks: HashMap<usize, usize>,
     functions: HashSet<usize>,
@@ -376,7 +377,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                     .filter(|c| c.ty() == b"assignment_expression")
                 {
                     if expr.all_children().iter().any(|c| c.ty() == b"=") {
-                        out.csharp.direct.insert(expr.start(), n.start());
+                        out.csharp.direct.insert(expr.start(), n.start()..n.end());
                     }
                 }
             }
@@ -431,6 +432,11 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                     if n.all_children().iter().any(|c| c.ty() == b"=") {
                         callbacks.targets.insert(left.start());
                         callbacks.bind(left, right, source);
+                        // Null also replaces a delegate, even though it cannot
+                        // contribute a receiver type.
+                        callbacks
+                            .assignments
+                            .push((name(left), left.start(), n.end()));
                     }
                     if right.ty() != b"null_literal" {
                         let made = csharp_made(right, source).0;
@@ -633,8 +639,45 @@ fn merge_write<'a>(
     }
 }
 
+// A later direct assignment can replace the value, but it cannot revoke
+// a writer that has escaped. Keep both facts across every call boundary.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct ReceiverState<'a> {
+    value: Option<Option<&'a str>>,
+    escaped: Option<Option<&'a str>>,
+}
+
+#[derive(Clone, Copy)]
+struct Effect<'a> {
+    after: usize,
+    made: Option<&'a str>,
+    direct: bool,
+    escapes: bool,
+}
+
+impl<'a> ReceiverState<'a> {
+    fn apply(&mut self, effect: Effect<'a>) {
+        if effect.escapes {
+            self.escaped = Some(merge_write(self.escaped, effect.made, false));
+        }
+        self.value = Some(merge_write(self.value, effect.made, effect.direct));
+        if let Some(later) = self.escaped {
+            self.value = Some(merge_write(self.value, later, false));
+        }
+    }
+
+    fn join(&mut self, other: Self) {
+        if let Some(value) = other.value {
+            self.value = Some(merge_write(self.value, value, false));
+        }
+        if let Some(escaped) = other.escaped {
+            self.escaped = Some(merge_write(self.escaped, escaped, false));
+        }
+    }
+}
+
 // Bind writes by lexical declaration before splitting the visible range.
-fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
+fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
     let mut names: HashMap<&str, Vec<Range<usize>>> = HashMap::new();
     for (span, name) in &out.decls {
         names.entry(name).or_default().push(span.clone());
@@ -676,96 +719,155 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
         .iter()
         .map(|c| (c.span.start, c.span.end))
         .collect();
-    // A straight-line reassignment ends the lifetime of a delegate copy.
-    // Keep conditional replacements as alternatives, just like receiver writes.
-    let mut replacements: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
-    for w in &out.csharp.writes {
-        if let Some(i) = read(&w.name, w.at) {
-            if out.csharp.direct.get(&w.at) == Some(&out.csharp.typed[i].span.start) {
-                replacements.entry(i).or_default().push((w.at, w.after));
-            }
+    let repeated = Spans::new(out.csharp.repeated.iter().cloned());
+    let mut replacements: HashMap<usize, Vec<_>> = HashMap::new();
+    for (name, at, after) in &callbacks.assignments {
+        if let (Some(i), Some(block)) = (read(name, *at), out.csharp.direct.get(at)) {
+            replacements
+                .entry(i)
+                .or_default()
+                .push((*at, *after, block));
         }
     }
+    // A copy can reach a use either directly or around a loop back edge.
+    // A replacement must be on that path: one in a conditional sibling
+    // block is only an alternative. A new local starts empty on each pass.
+    let reaches = |i: usize, target: usize, pos: usize, sites: Option<&[Vec<Execution>]>| {
+        let owner = bodies.around(target).next();
+        let killed = |from, to, point| {
+            replacements
+                .get(&i)
+                .into_iter()
+                .flatten()
+                .any(|&(at, after, block)| {
+                    at != target
+                        && from <= at
+                        && after <= to
+                        && block.contains(&point)
+                        && bodies.around(at).next() == bodies.around(point).next()
+                })
+        };
+        let same_frame = |pos| {
+            if target < pos && !killed(target, pos, target) && !killed(target, pos, pos) {
+                return true;
+            }
+            repeated.around(pos).any(|j| {
+                let r = &out.csharp.repeated[j];
+                out.csharp.typed[i].span.start < r.start
+                    && r.contains(&target)
+                    && !killed(target, r.end, target)
+                    && !killed(r.start, pos, pos)
+            })
+        };
+        if bodies.around(pos).next() == owner {
+            if same_frame(pos) {
+                return true;
+            }
+            // An outer delegate may also survive a return and re-entry.
+            let Some(j) = owner else { return false };
+            let body = &callbacks.bodies[j];
+            if out.csharp.typed[i].span.start >= body.start
+                || killed(target, body.end, target)
+                || killed(body.start, pos, pos)
+            {
+                return false;
+            }
+            return sites.is_none_or(|uses| {
+                uses[j].len() > 1
+                    || uses[j].iter().any(|site| {
+                        site.escapes
+                            || repeated.around(site.at).next().is_some()
+                            || bodies.around(site.at).next().is_some()
+                    })
+            });
+        }
+        // Check a captured delegate at the calls that can enter its
+        // reader, including replacements before or inside that reader.
+        let Some(uses) = sites else { return true };
+        let mut pending = vec![pos];
+        let mut seen = HashSet::new();
+        while let Some(at) = pending.pop() {
+            let frame = bodies.around(at).next();
+            if frame == owner {
+                if same_frame(at) {
+                    return true;
+                }
+                continue;
+            }
+            let Some(j) = frame else { return true };
+            if killed(callbacks.bodies[j].start, at, at) || !seen.insert(j) {
+                continue;
+            }
+            for site in &uses[j] {
+                if site.escapes {
+                    return true;
+                }
+                pending.push(site.at);
+            }
+        }
+        false
+    };
     // Only a local copy can postpone an effect
     // until a later, known call. A field, event, initializer or return can
     // expose the delegate to callers we cannot see.
-    let uses: Vec<_> = callbacks
-        .bodies
-        .iter()
-        .map(|body| {
-            let mut pending = vec![body.start];
-            let mut seen = HashSet::new();
-            let mut sites = Vec::new();
-            while let Some(at) = pending.pop() {
-                if !seen.insert(at) {
-                    continue;
-                }
-                if let Some(&site) = callbacks.calls.get(&at) {
-                    sites.push(site);
-                    continue;
-                }
-                if let Some((name, target)) = callbacks.bindings.get(&at) {
-                    let scope = around(name, *target);
-                    let local = read(name, *target).filter(|&i| {
-                        let t = &out.csharp.typed[i];
-                        t.local && !types.contains(&(t.span.start, t.span.end))
-                    });
-                    if local.is_some() || callbacks.functions.contains(&at) {
-                        let end = local.and_then(|i| replacements.get(&i)).and_then(|writes| {
-                            writes
-                                .iter()
-                                .find(|(start, _)| start > target)
-                                .map(|&(_, end)| end)
-                        });
-                        for &pos in callbacks.references.get(name).into_iter().flatten() {
-                            if callbacks.targets.contains(&pos) || around(name, pos) != scope {
-                                continue;
-                            }
-                            // A deferred reference can precede its binding in source.
-                            if local.is_some()
-                                && bodies.around(pos).next() == bodies.around(*target).next()
-                                && (pos < *target || end.is_some_and(|end| pos >= end))
-                            {
-                                continue;
-                            }
-                            pending.push(pos);
-                        }
+    let collect_uses = |sites: Option<&[Vec<Execution>]>| -> Vec<Vec<Execution>> {
+        callbacks
+            .bodies
+            .iter()
+            .map(|body| {
+                let mut pending = vec![body.start];
+                let mut seen = HashSet::new();
+                let mut found = Vec::new();
+                while let Some(at) = pending.pop() {
+                    if !seen.insert(at) {
                         continue;
                     }
+                    if let Some(&site) = callbacks.calls.get(&at) {
+                        found.push(site);
+                        continue;
+                    }
+                    if let Some((name, target)) = callbacks.bindings.get(&at) {
+                        let scope = around(name, *target);
+                        let local = read(name, *target).filter(|&i| {
+                            let t = &out.csharp.typed[i];
+                            t.local && !types.contains(&(t.span.start, t.span.end))
+                        });
+                        if local.is_some() || callbacks.functions.contains(&at) {
+                            for &pos in callbacks.references.get(name).into_iter().flatten() {
+                                if callbacks.targets.contains(&pos) || around(name, pos) != scope {
+                                    continue;
+                                }
+                                if local.is_some_and(|i| !reaches(i, *target, pos, sites)) {
+                                    continue;
+                                }
+                                pending.push(pos);
+                            }
+                            continue;
+                        }
+                    }
+                    // Use the end of an anonymous body so its own write is not
+                    // mistaken for an invocation inside that same callback.
+                    found.push(Execution {
+                        at,
+                        after: if at == body.start { body.end } else { at },
+                        escapes: true,
+                    });
                 }
-                // Use the end of an anonymous body so its own write is not
-                // mistaken for an invocation inside that same callback.
-                sites.push(Execution {
-                    at,
-                    after: if at == body.start { body.end } else { at },
-                    escapes: true,
-                });
-            }
-            sites
+                found
+            })
+            .collect()
+    };
+    // Resolve possible callers before pruning deferred references. The
+    // first pass is a conservative upper bound, even for cycles.
+    let candidates = collect_uses(None);
+    let uses = collect_uses(Some(&candidates));
+    // The invocation belongs to the body containing the call, not to
+    // the inline lambda being passed or stored there.
+    let parent_of = |i: usize, j: usize, site: Execution| {
+        bodies.around(site.after.saturating_sub(1)).find(|&p| {
+            (p != j || site.at != callbacks.bodies[j].start)
+                && out.csharp.typed[i].span.start < callbacks.bodies[p].start
         })
-        .collect();
-    // Follow calls out through enclosing callbacks. Merely declaring a
-    // callback (even one that calls another writer) does not run it.
-    let executions = |i: usize, body: usize| {
-        let mut pending = vec![(body, false)];
-        let mut seen = HashSet::new();
-        let mut sites = Vec::new();
-        while let Some((j, escaped)) = pending.pop() {
-            if !seen.insert((j, escaped)) {
-                continue;
-            }
-            for mut site in uses[j].iter().copied() {
-                site.escapes |= escaped;
-                let parent = bodies.around(site.after.saturating_sub(1)).find(|&p| {
-                    p != j && out.csharp.typed[i].span.start < callbacks.bodies[p].start
-                });
-                if let Some(parent) = parent {
-                    pending.push((parent, site.escapes));
-                }
-                sites.push((parent, site));
-            }
-        }
-        sites
     };
     let mut captures: HashMap<usize, HashSet<usize>> = HashMap::new();
     for (name, positions) in &callbacks.references {
@@ -777,42 +879,68 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
             }
         }
     }
-    let repeated = Spans::new(out.csharp.repeated.iter().cloned());
-    let mut writes: HashMap<usize, Vec<(usize, &Write, bool)>> = HashMap::new();
-    let mut inside: HashMap<(usize, usize), Vec<(usize, &Write)>> = HashMap::new();
+    // Index effects in their execution frame. None is the declaring
+    // scope. A write reaches callers only through an invocation or escape.
+    let mut effects: HashMap<(usize, Option<usize>), Vec<Effect>> = HashMap::new();
     for w in &out.csharp.writes {
-        if let Some(i) = read(&w.name, w.at) {
-            // A write can also reach the next iteration of every enclosing
-            // loop that does not recreate this local. Merge at the outermost
-            // such entry, preserving the narrower value before the loop.
-            let local = &out.csharp.typed[i];
-            let reaching = |at, end, start| {
-                repeated
-                    .around(at)
-                    .map(|j| &out.csharp.repeated[j])
-                    .filter(|r| start < r.start && r.end <= local.span.end)
-                    .last()
-                    .map_or(end, |r| r.start)
+        let Some(i) = read(&w.name, w.at) else {
+            continue;
+        };
+        let local = &out.csharp.typed[i];
+        let mut record = |frame: Option<usize>, at, end, escapes, own| {
+            let start = frame.map_or(local.span.start, |j| callbacks.bodies[j].start);
+            let block = match frame {
+                Some(_) => callbacks.blocks.get(&start).copied(),
+                None => Some(start),
             };
-            if let Some(body) = captured_by(i, w.at) {
-                // A captured write has two visibility intervals. Reads in
-                // this body see it after its RHS, callers after invocation.
-                let after = reaching(w.at, w.after, callbacks.bodies[body].start);
-                inside.entry((i, body)).or_default().push((after, w));
-                for (parent, site) in executions(i, body) {
-                    if let Some(j) = parent {
-                        let after = reaching(site.after - 1, site.after, callbacks.bodies[j].start);
-                        inside.entry((i, j)).or_default().push((after, w));
-                    } else {
-                        let after = reaching(site.after - 1, site.after, local.span.start);
-                        writes.entry(i).or_default().push((after, w, site.escapes));
-                    }
+            // Merge loop-carried values at the outermost header that
+            // does not recreate this local or re-enter this callback.
+            let after = repeated
+                .around(at)
+                .map(|j| &out.csharp.repeated[j])
+                .filter(|r| start < r.start && r.end <= local.span.end)
+                .last()
+                .map_or(end, |r| r.start);
+            let direct = own
+                && after == end
+                && out
+                    .csharp
+                    .direct
+                    .get(&w.at)
+                    .is_some_and(|b| Some(b.start) == block);
+            effects.entry((i, frame)).or_default().push(Effect {
+                after,
+                made: w.made.as_deref(),
+                direct,
+                escapes,
+            });
+        };
+        let frame = captured_by(i, w.at);
+        record(frame, w.at, w.after, false, true);
+        let mut pending: Vec<_> = frame.into_iter().map(|j| (j, false)).collect();
+        let mut seen = HashSet::new();
+        while let Some((j, escaped)) = pending.pop() {
+            if !seen.insert((j, escaped)) {
+                continue;
+            }
+            for &site in &uses[j] {
+                let parent = parent_of(i, j, site);
+                let escapes = escaped || site.escapes;
+                record(
+                    parent,
+                    site.after.saturating_sub(1),
+                    site.after,
+                    escapes,
+                    false,
+                );
+                if let Some(p) = parent {
+                    pending.push((p, escapes));
                 }
-            } else {
-                let after = reaching(w.at, w.after, local.span.start);
-                writes.entry(i).or_default().push((after, w, false));
             }
         }
+    }
+    for changes in effects.values_mut() {
+        changes.sort_by_key(|e| e.after);
     }
     let mut locals = Vec::new();
     for (i, t) in out.csharp.typed.iter().enumerate() {
@@ -864,88 +992,111 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
         };
         // None means no non-null value yet. Some(None) means the value
         // is unknown, so a conditional construction cannot refine it.
-        let mut value = t
-            .made
-            .as_deref()
-            .map(Some)
-            .or(t.unknown_initial.then_some(None));
-        let mut chain = t.chain.clone();
-        let initial = value;
-        let mut transitions = Vec::new();
-        let mut escaped = None;
-        if let Some(changes) = writes.get_mut(&i) {
-            changes.sort_by_key(|&(after, _, _)| after);
-            for &(after, w, escapes) in changes.iter() {
-                let next = w.made.as_deref();
-                if escapes {
-                    escaped = Some(merge_write(escaped, next, false));
-                }
-                let direct = out.csharp.direct.get(&w.at) == Some(&t.span.start);
-                let mut merged = merge_write(value, next, direct);
-                if let Some(later) = escaped {
-                    merged = merge_write(Some(merged), later, false);
-                }
-                if value != Some(merged) || chain.is_some() {
+        let initial = ReceiverState {
+            value: t
+                .made
+                .as_deref()
+                .map(Some)
+                .or(t.unknown_initial.then_some(None)),
+            escaped: None,
+        };
+        let changes = |frame| effects.get(&(i, frame)).map_or(&[][..], Vec::as_slice);
+        let mut emit_frame = |mut range: Range<usize>,
+                              frame,
+                              mut state: ReceiverState<'a>,
+                              mut chain: Option<Chain>| {
+            for &effect in changes(frame) {
+                let before = state.value;
+                state.apply(effect);
+                if before != state.value || chain.is_some() {
                     emit(
-                        span.start..after.min(span.end),
-                        value.flatten(),
+                        range.start..effect.after.min(range.end),
+                        before.flatten(),
                         chain.take(),
                     );
-                    transitions.push((after, merged));
-                    span.start = after;
-                    value = Some(merged);
+                    range.start = effect.after;
+                }
+            }
+            emit(range, state.value.flatten(), chain);
+        };
+        emit_frame(span, None, initial, t.chain.clone());
+        let Some(readers) = captures.get(&i) else {
+            continue;
+        };
+
+        // Trace backwards to include callers that do not themselves
+        // mention this local. Then feed entries forward only from the
+        // declaring scope. Cycles terminate as differing values join to
+        // unknown and escaped writers can only accumulate.
+        let mut calls: HashMap<_, Vec<_>> = HashMap::new();
+        let mut pending: Vec<_> = readers.iter().map(|&j| (j, None)).collect();
+        let mut seen = HashSet::new();
+        while let Some((j, escaped)) = pending.pop() {
+            if !seen.insert((j, escaped)) {
+                continue;
+            }
+            for &site in &uses[j] {
+                let parent = parent_of(i, j, site);
+                let target = escaped.unwrap_or(j);
+                let later = escaped.is_some() || site.escapes;
+                calls.entry(parent).or_default().push((
+                    target,
+                    Execution {
+                        escapes: later,
+                        ..site
+                    },
+                ));
+                if let Some(p) = parent {
+                    pending.push((p, None));
+                    // An escaped reader can still run after its caller
+                    // returns. Include the continuation of every caller.
+                    if later {
+                        pending.push((p, Some(target)));
+                    }
                 }
             }
         }
-        emit(span, value.flatten(), chain);
-        // A read in a callback can see a write after its definition,
-        // including one made by a previous invocation. Shadow only this
-        // body when the intervening writes can change its receiver.
-        if let Some(bodies) = captures.get(&i) {
-            for &j in bodies {
-                let body = &callbacks.bodies[j];
-                let mut from = body.start;
-                let mut to = body.end;
-                let mut called = false;
-                for (parent, site) in executions(i, j) {
-                    if parent.is_some() {
-                        continue;
-                    }
-                    called = true;
-                    from = from.min(site.at);
-                    to = to.max(if site.escapes { t.span.end } else { site.after });
+        let mut entries = HashMap::from([(None, initial)]);
+        let mut queue = vec![None];
+        while let Some(frame) = queue.pop() {
+            for &(j, site) in calls.get(&frame).into_iter().flatten() {
+                let mut entry = entries[&frame];
+                let events = changes(frame);
+                // Argument evaluation precedes entry. The invocation's
+                // own effects take place after it.
+                let split = events.partition_point(|e| e.after < site.after);
+                for &event in &events[..split] {
+                    entry.apply(event);
                 }
-                if !called {
-                    to = t.span.end;
-                }
-                // The last call's own writes occur after its entry. A
-                // previous invocation can still affect the next entry.
-                let start = transitions.partition_point(|&(after, _)| after < from);
-                let uncertain = transitions.get(start).is_some_and(|&(after, _)| after < to);
-                let mut entry = if uncertain {
-                    Some(None)
-                } else {
-                    transitions[..start].last().map(|&(_, ty)| ty).or(initial)
-                };
-                let mut cursor = uncertain.then_some(body.start);
-                if let Some(changes) = inside.get_mut(&(i, j)) {
-                    changes.sort_by_key(|&(after, _)| after);
-                    for &(after, w) in changes.iter() {
-                        let direct = callbacks
-                            .blocks
-                            .get(&body.start)
-                            .is_some_and(|block| out.csharp.direct.get(&w.at) == Some(block));
-                        let next = merge_write(entry, w.made.as_deref(), direct);
-                        if let Some(prev) = cursor.replace(after) {
-                            emit(prev..after, entry.flatten(), None);
-                        }
-                        entry = Some(next);
+                if site.escapes {
+                    let mut later = entry;
+                    for &event in &events[split..] {
+                        later.apply(event);
+                        entry.join(later);
                     }
                 }
-                if let Some(prev) = cursor {
-                    emit(prev..body.end, entry.flatten(), None);
+                let previous = entries.get(&Some(j)).copied();
+                let next = entries.entry(Some(j)).or_default();
+                next.join(entry);
+                if previous != Some(*next) {
+                    queue.push(Some(j));
                 }
             }
+        }
+        for &j in readers {
+            let entry = entries.get(&Some(j)).copied().unwrap_or_else(|| {
+                // No reachable invocation. Retain a stable construction
+                // when no execution can have changed the local.
+                if changes(None).is_empty() {
+                    initial
+                } else {
+                    ReceiverState {
+                        value: Some(None),
+                        escaped: None,
+                    }
+                }
+            });
+            emit_frame(callbacks.bodies[j].clone(), Some(j), entry, t.chain.clone());
         }
     }
     locals.sort_by_key(|l| (l.span.start, std::cmp::Reverse(l.span.end)));

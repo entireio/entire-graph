@@ -939,9 +939,12 @@ to another local, leaves the outer receiver unchanged. Calls through
 either local apply captured writes after argument evaluation. A callback
 stored in a field, property, event or collection may run at any later
 point. If a captured value can change before or between calls, the
-receiver falls back to its declared type. A straight-line assignment
-inside the callback determines subsequent reads in that body. Locals
-created inside the callback start fresh on each call.
+receiver falls back to its declared type. A nested callback sees the
+receiver at each invocation, including assignments in its caller. A
+straight-line assignment replaces the earlier value, but a stored writer
+can still change it. Delegate copies can reach the next loop iteration
+unless replaced or declared anew. Locals created inside a callback start
+fresh on each call.
 
 For `var r = create();`, methods on the enclosing type in the same file
 that accept the argument count must agree on the return type. A local

@@ -5,6 +5,6 @@ arguments before applying `ref` and `out` writes and accounts for assignments
 from earlier loop iterations. Interface defaults count when selecting an
 implementation. Declaring a callback preserves the outer receiver. Calls
 through delegate copies apply captured writes after argument evaluation.
-Callbacks stored in fields, properties or events can run later. Inside a
-callback, a straight-line assignment determines the receiver of the next
-call. C# revision 8 refreshes cached graphs with these targets.
+Delegates can carry over to the next loop iteration. Nested callbacks see
+assignments in their callers, and stored writers can run again after a
+reassignment. C# revision 9 refreshes cached graphs with these targets.

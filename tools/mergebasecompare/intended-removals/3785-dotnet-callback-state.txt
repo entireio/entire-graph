@@ -1,0 +1,11 @@
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.FreshDelegate" -> "C#:Callbacks.cs:method:Base.Run" # Each pass creates a fresh local before trying to invoke it.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.LateStore" -> "C#:Callbacks.cs:method:Base.Run" # The writer escapes only after the read on Child.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.NestedBefore" -> "C#:Callbacks.cs:method:Base.Run" # The nested read precedes the assignment in its caller.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Once" -> "C#:Callbacks.cs:method:Base.Run" # The writer is bound at the end of the only invocation.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.ReplaceInside" -> "C#:Callbacks.cs:method:Base.Run" # The callback replaces the writer before invoking the delegate.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.ReplaceOutside" -> "C#:Callbacks.cs:method:Base.Run" # The caller replaces the writer before entering the callback.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.ResetFirst" -> "C#:Callbacks.cs:method:Base.Run" # Each invocation uses a fresh no-op delegate.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.ResetLast" -> "C#:Callbacks.cs:method:Base.Run" # Clearing the delegate prevents it reaching the next iteration.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.StoredInside" -> "C#:Callbacks.cs:method:Child.Run" # Fire runs the stored writer after the callback assigns Child.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.StoredOutside" -> "C#:Callbacks.cs:method:Child.Run" # The outer writer is still available to Fire after the callback assigns Child.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.StoredSibling" -> "C#:Callbacks.cs:method:Child.Run" # Fire in the second callback invokes the writer stored by the first.

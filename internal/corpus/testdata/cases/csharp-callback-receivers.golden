@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=54 relations=245 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=77 relations=369 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Callbacks.cs" C#
 external external:import:System import "System"
@@ -13,7 +13,7 @@ symbol C#:Callbacks.cs:class:First 7-7 "class First : IJob"
 symbol C#:Callbacks.cs:method:First.Start 7-7 "public void Start()" qualified "First.Start" in C#:Callbacks.cs:class:First
 symbol C#:Callbacks.cs:class:Next 8-8 "class Next : IJob"
 symbol C#:Callbacks.cs:method:Next.Start 8-8 "public void Start()" qualified "Next.Start" in C#:Callbacks.cs:class:Next
-symbol C#:Callbacks.cs:class:Work 9-55 "class Work"
+symbol C#:Callbacks.cs:class:Work 9-78 "class Work"
 symbol C#:Callbacks.cs:method:Work.Uncalled 11-11 "void Uncalled(Base other)" qualified "Work.Uncalled" in C#:Callbacks.cs:class:Work
 symbol C#:Callbacks.cs:method:Work.Called 12-12 "void Called(Base other)" qualified "Work.Called" in C#:Callbacks.cs:class:Work
 symbol C#:Callbacks.cs:method:Work.Immediate 13-13 "void Immediate()" qualified "Work.Immediate" in C#:Callbacks.cs:class:Work
@@ -57,6 +57,30 @@ symbol C#:Callbacks.cs:method:Work.Returned 51-51 "void Returned()" qualified "W
 symbol C#:Callbacks.cs:method:Work.ReadFirst 52-52 "void ReadFirst()" qualified "Work.ReadFirst" in C#:Callbacks.cs:class:Work
 symbol C#:Callbacks.cs:method:Work.Twice 53-53 "void Twice()" qualified "Work.Twice" in C#:Callbacks.cs:class:Work
 symbol C#:Callbacks.cs:method:Work.StoredRead 54-54 "void StoredRead()" qualified "Work.StoredRead" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.Carry 55-55 "void Carry()" qualified "Work.Carry" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.AfterLoop 56-56 "void AfterLoop()" qualified "Work.AfterLoop" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.CarryCopy 57-57 "void CarryCopy(int remaining)" qualified "Work.CarryCopy" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.FreshDelegate 58-58 "void FreshDelegate(int remaining)" qualified "Work.FreshDelegate" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.ResetFirst 59-59 "void ResetFirst(int remaining)" qualified "Work.ResetFirst" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.ResetLast 60-60 "void ResetLast(int remaining)" qualified "Work.ResetLast" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.MayReset 61-61 "void MayReset(int remaining, bool again)" qualified "Work.MayReset" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.NestedAfter 62-62 "void NestedAfter()" qualified "Work.NestedAfter" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.NestedBefore 63-63 "void NestedBefore()" qualified "Work.NestedBefore" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.NestedReset 64-64 "void NestedReset()" qualified "Work.NestedReset" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.NestedCalls 65-65 "void NestedCalls()" qualified "Work.NestedCalls" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.Deep 66-66 "void Deep()" qualified "Work.Deep" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.StoredInside 67-67 "void StoredInside()" qualified "Work.StoredInside" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.StoredOutside 68-68 "void StoredOutside()" qualified "Work.StoredOutside" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.StoredSibling 69-69 "void StoredSibling()" qualified "Work.StoredSibling" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.LocalReset 70-70 "void LocalReset()" qualified "Work.LocalReset" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.LateStore 71-71 "void LateStore()" qualified "Work.LateStore" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.DelayedRead 72-72 "void DelayedRead()" qualified "Work.DelayedRead" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.ReplaceInside 73-73 "void ReplaceInside()" qualified "Work.ReplaceInside" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.ReplaceOutside 74-74 "void ReplaceOutside()" qualified "Work.ReplaceOutside" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.Reenter 75-75 "void Reenter()" qualified "Work.Reenter" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.Once 76-76 "void Once()" qualified "Work.Once" in C#:Callbacks.cs:class:Work
+symbol C#:Callbacks.cs:method:Work.Recursive 77-77 "void Recursive()" qualified "Work.Recursive" in C#:Callbacks.cs:class:Work
+CALLS C#:Callbacks.cs:method:Work.AfterLoop -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.After -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.After -> C#:Callbacks.cs:method:Work.Invoke exact 0.92 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Again -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
@@ -73,13 +97,19 @@ CALLS C#:Callbacks.cs:method:Work.Arguments -> C#:Callbacks.cs:method:Work.Invok
 CALLS C#:Callbacks.cs:method:Work.Array -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Assign -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Called -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.CarryCopy -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.Carry -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Conditional -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.Deep -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Deferred -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.DelayedRead -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.DelayedRead -> C#:Callbacks.cs:method:Work.Fire exact 0.92 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Event -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Event -> C#:Callbacks.cs:method:Work.Fire type_inferred 0.83 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Field -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Field -> C#:Callbacks.cs:method:Work.Fire exact 0.92 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Forward -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.FreshDelegate -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Fresh -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Immediate -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Initializer -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
@@ -88,25 +118,47 @@ CALLS C#:Callbacks.cs:method:Work.Inline -> C#:Callbacks.cs:method:Base.Run type
 CALLS C#:Callbacks.cs:method:Work.Interface -> C#:Callbacks.cs:method:First.Start type_inferred 0.7 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Interface -> C#:Callbacks.cs:method:IJob.Start type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Interface -> C#:Callbacks.cs:method:Next.Start type_inferred 0.7 file/symbol
+CALLS C#:Callbacks.cs:method:Work.LateStore -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.LocalAlias -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.LocalReset -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.LocalWrite -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Local -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.MayReset -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.NestedAfter -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.NestedAlias -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.NestedBefore -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.NestedCalls -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.NestedReset -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Nested -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.Once -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Outer -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Property -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Property -> C#:Callbacks.cs:method:Work.Fire type_inferred 0.83 file/symbol
 CALLS C#:Callbacks.cs:method:Work.ReadFirst -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Reassign -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.Recursive -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.Reenter -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Repeated -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.ReplaceInside -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.ReplaceOutside -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Replace -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.ResetFirst -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.ResetLast -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Returned -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Stable -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.StoredInside -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.StoredInside -> C#:Callbacks.cs:method:Work.Fire exact 0.92 file/symbol
+CALLS C#:Callbacks.cs:method:Work.StoredOutside -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.StoredOutside -> C#:Callbacks.cs:method:Work.Fire exact 0.92 file/symbol
 CALLS C#:Callbacks.cs:method:Work.StoredRead -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.StoredSibling -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Callbacks.cs:method:Work.StoredSibling -> C#:Callbacks.cs:method:Work.Fire exact 0.92 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Subscribe -> C#:Callbacks.cs:method:Base.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Subscribe -> C#:Callbacks.cs:method:Work.Fire exact 0.92 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Twice -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
 CALLS C#:Callbacks.cs:method:Work.Uncalled -> C#:Callbacks.cs:method:Child.Run type_inferred 0.85 file/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.AfterLoop -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.AfterLoop -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.After -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.After -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Again -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
@@ -129,16 +181,26 @@ CONSTRUCTS C#:Callbacks.cs:method:Work.Array -> C#:Callbacks.cs:class:Base impor
 CONSTRUCTS C#:Callbacks.cs:method:Work.Array -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Assign -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Called -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.CarryCopy -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.CarryCopy -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Carry -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Carry -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Conditional -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Conditional -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Deep -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Deep -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Deferred -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Deferred -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.DelayedRead -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.DelayedRead -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Event -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Event -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Field -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Field -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Forward -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Forward -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.FreshDelegate -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.FreshDelegate -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Fresh -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Fresh -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Immediate -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
@@ -149,16 +211,32 @@ CONSTRUCTS C#:Callbacks.cs:method:Work.Inline -> C#:Callbacks.cs:class:Base impo
 CONSTRUCTS C#:Callbacks.cs:method:Work.Inline -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Interface -> C#:Callbacks.cs:class:First import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Interface -> C#:Callbacks.cs:class:Next import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.LateStore -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.LateStore -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.LocalAlias -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.LocalAlias -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.LocalReset -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.LocalReset -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.LocalWrite -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.LocalWrite -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Local -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Local -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.MayReset -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.MayReset -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.NestedAfter -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.NestedAfter -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.NestedAlias -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.NestedAlias -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.NestedBefore -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.NestedBefore -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.NestedCalls -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.NestedCalls -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.NestedReset -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.NestedReset -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Nested -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Nested -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Once -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Once -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Outer -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Outer -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Property -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
@@ -167,15 +245,33 @@ CONSTRUCTS C#:Callbacks.cs:method:Work.ReadFirst -> C#:Callbacks.cs:class:Base i
 CONSTRUCTS C#:Callbacks.cs:method:Work.ReadFirst -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Reassign -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Reassign -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Recursive -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Recursive -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Reenter -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.Reenter -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Repeated -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Repeated -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.ReplaceInside -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.ReplaceInside -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.ReplaceOutside -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.ReplaceOutside -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Replace -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Replace -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.ResetFirst -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.ResetFirst -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.ResetLast -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.ResetLast -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Returned -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Returned -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Stable -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.StoredInside -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.StoredInside -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.StoredOutside -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.StoredOutside -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.StoredRead -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.StoredRead -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.StoredSibling -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Callbacks.cs:method:Work.StoredSibling -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Subscribe -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Subscribe -> C#:Callbacks.cs:class:Child import_resolved 0.86 module/symbol
 CONSTRUCTS C#:Callbacks.cs:method:Work.Twice -> C#:Callbacks.cs:class:Base import_resolved 0.86 module/symbol
@@ -188,6 +284,7 @@ CONTAINS C#:Callbacks.cs:class:Next -> C#:Callbacks.cs:method:Next.Start exact 1
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:field:Work.Handler exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:field:Work.saved exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.After exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.AfterLoop exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Again exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Alias exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.AliasArgument exact 1 file/symbol
@@ -199,32 +296,54 @@ CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Arguments exa
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Array exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Assign exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Called exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Carry exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.CarryCopy exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Conditional exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Deep exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Deferred exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.DelayedRead exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Event exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Field exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Fire exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Forward exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Fresh exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.FreshDelegate exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Immediate exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Initializer exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Inline exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Interface exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Invoke exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.LateStore exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Local exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.LocalAlias exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.LocalReset exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.LocalWrite exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.MayReset exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Nested exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.NestedAfter exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.NestedAlias exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.NestedBefore exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.NestedCalls exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.NestedReset exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Once exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Outer exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Property exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.ReadFirst exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Reassign exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Recursive exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Reenter exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Repeated exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Replace exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.ReplaceInside exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.ReplaceOutside exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.ResetFirst exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.ResetLast exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Returned exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Stable exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.StoredInside exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.StoredOutside exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.StoredRead exact 1 file/symbol
+CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.StoredSibling exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Subscribe exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Twice exact 1 file/symbol
 CONTAINS C#:Callbacks.cs:class:Work -> C#:Callbacks.cs:method:Work.Uncalled exact 1 file/symbol
@@ -243,6 +362,7 @@ DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:First.Start exact 1 file/sym
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:IJob.Start exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Next.Start exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.After exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.AfterLoop exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Again exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Alias exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.AliasArgument exact 1 file/symbol
@@ -254,32 +374,54 @@ DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Arguments exact 1 file/
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Array exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Assign exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Called exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Carry exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.CarryCopy exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Conditional exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Deep exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Deferred exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.DelayedRead exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Event exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Field exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Fire exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Forward exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Fresh exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.FreshDelegate exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Immediate exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Initializer exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Inline exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Interface exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Invoke exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.LateStore exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Local exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.LocalAlias exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.LocalReset exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.LocalWrite exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.MayReset exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Nested exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.NestedAfter exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.NestedAlias exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.NestedBefore exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.NestedCalls exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.NestedReset exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Once exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Outer exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Property exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.ReadFirst exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Reassign exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Recursive exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Reenter exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Repeated exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Replace exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.ReplaceInside exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.ReplaceOutside exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.ResetFirst exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.ResetLast exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Returned exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Stable exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.StoredInside exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.StoredOutside exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.StoredRead exact 1 file/symbol
+DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.StoredSibling exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Subscribe exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Twice exact 1 file/symbol
 DEFINES file:Callbacks.cs -> C#:Callbacks.cs:method:Work.Uncalled exact 1 file/symbol
@@ -296,10 +438,15 @@ PARAM_TYPE C#:Callbacks.cs:method:Work.Called -> C#:Callbacks.cs:class:Base impo
 PARAM_TYPE C#:Callbacks.cs:method:Work.Event -> C#:Callbacks.cs:class:Work import_resolved 0.85 module/symbol
 PARAM_TYPE C#:Callbacks.cs:method:Work.Property -> C#:Callbacks.cs:class:Work import_resolved 0.85 module/symbol
 PARAM_TYPE C#:Callbacks.cs:method:Work.Uncalled -> C#:Callbacks.cs:class:Base import_resolved 0.85 module/symbol
+SIMILAR_TO C#:Callbacks.cs:method:Work.AfterLoop -> C#:Callbacks.cs:method:Work.Carry pattern 0.89 workspace/symbol
 SIMILAR_TO C#:Callbacks.cs:method:Work.Deferred -> C#:Callbacks.cs:method:Work.Immediate pattern 0.88 workspace/symbol
+SIMILAR_TO C#:Callbacks.cs:method:Work.LateStore -> C#:Callbacks.cs:method:Work.StoredOutside pattern 0.88 workspace/symbol
+SIMILAR_TO C#:Callbacks.cs:method:Work.NestedAfter -> C#:Callbacks.cs:method:Work.NestedBefore pattern 0.91 workspace/symbol
+SIMILAR_TO C#:Callbacks.cs:method:Work.Once -> C#:Callbacks.cs:method:Work.Reenter pattern 0.89 workspace/symbol
+SIMILAR_TO C#:Callbacks.cs:method:Work.ResetFirst -> C#:Callbacks.cs:method:Work.ResetLast pattern 0.83 workspace/symbol
 USES_TYPE C#:Callbacks.cs:method:Work.Called -> C#:Callbacks.cs:class:Base import_resolved 0.85 module/symbol
 USES_TYPE C#:Callbacks.cs:method:Work.Event -> C#:Callbacks.cs:class:Work import_resolved 0.85 module/symbol
 USES_TYPE C#:Callbacks.cs:method:Work.Property -> C#:Callbacks.cs:class:Work import_resolved 0.85 module/symbol
 USES_TYPE C#:Callbacks.cs:method:Work.Uncalled -> C#:Callbacks.cs:class:Base import_resolved 0.85 module/symbol
 WRITES_FIELD C#:Callbacks.cs:method:Work.Property -> C#:Callbacks.cs:field:Work.Handler type_inferred 0.83 file/symbol
-records sha256 5167c0b9a5aedc60f70f29b3303029fb30c20288b806695d8077c4523bf0bd08
+records sha256 f074b603285d2c48e4580f6cacabba437d189962192af2a2524bd217d3996d10
