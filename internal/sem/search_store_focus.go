@@ -142,7 +142,12 @@ func LoadFocusedProviderSnapshot(ctx context.Context, repo, providerVersion stri
 		}
 		disableCache = true
 	}
-	return loadProviderLookup(ctx, repo, providerVersion, options, cacheDir, disableCache, focus)
+	snapshot, focused, hit, err := loadProviderLookup(ctx, repo, providerVersion, options, cacheDir, disableCache, focus)
+	header := &snapshot.Header
+	if degradeForIgnorePolicy(&header.Completeness, header.Warnings) {
+		header.Stats.CompletenessLevel = header.Completeness.Health.Status
+	}
+	return snapshot, focused, hit, err
 }
 
 func loadProviderLookup(ctx context.Context, repo, providerVersion string,

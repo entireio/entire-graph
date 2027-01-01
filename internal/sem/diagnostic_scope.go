@@ -97,6 +97,7 @@ var snapshotDiagnosticPreservesInventory = map[string]bool{
 	"W_VALUE_REFERENCES_UNMODELLED":       true,
 	"W_WALK_MOUNT_SKIPPED":                false,
 	"W_WALK_UNREADABLE_DIRECTORY":         false,
+	ManifestWarningCode:                   false,
 	"W_WALK_UNREADABLE_IGNORE_POLICY":     false,
 	"W_WORKTREE_SNAPSHOT":                 true,
 }

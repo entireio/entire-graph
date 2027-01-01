@@ -1671,6 +1671,7 @@ func deriveSearchView(ctx context.Context, sc sourceContext, providerVersion str
 		Relations: relationsByType,
 		Health:    calculateGraphHealth(selective.Files, failures, selective.Header.Stats),
 	}
+	degradeForIgnorePolicy(&selective.Header.Completeness, selective.Header.Warnings)
 	selective.Header.Stats.CompletenessLevel = selective.Header.Completeness.Health.Status
 	selective.Header.TotalsInSummary = false
 	return selective, nil

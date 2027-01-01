@@ -91,36 +91,24 @@ func (launch *pathOutputLaunch) start(cmd *exec.Cmd) (pathOutputJob, error) {
 	}
 	childAttrs := pathOutputChildSysProcAttr(launch.originalProcAttr, launch.creationParent.process)
 	cmd.SysProcAttr = &childAttrs
-	// The job's handle is already valid (createPathOutputJob ran inside
-	// preparePathOutputCommand, before this method was ever called), so it can
-	// be captured here and installed as cmd.Cancel BEFORE Start. That matters
-	// because os/exec's context-cancellation watchdog is armed INSIDE Start
-	// when cmd is built with CommandContext, and every streaming caller in
-	// this package blocks reading cmd's stdout pipe before it ever calls
-	// Wait — so WaitDelay's own forced pipe-close, which runs only once Wait
-	// executes, never gets a chance to fire. Without this, a canceled context
-	// killed only cmd.Process (the default Cancel) while a descendant Git
-	// spawned inside this job kept the pipe's write end open, and the blocked
-	// reader hung until whatever later, explicit stopPathOutputCommand call
-	// happened to run — which never happens on this exact path, since nothing
-	// is reading to notice the cancellation in the first place.
+	// Install containment before Start arms the context watcher. Kill the
+	// entire job to release inherited handles, then run the existing chain
+	// even on success: it reports deadlines and closes the reader's pipes.
 	job := launch.job
-	cmd.Cancel = func() error {
-		jobErr := job.terminate()
-		if jobErr == nil {
-			// Returning nil tells os/exec that cancellation succeeded. If the
-			// launcher already exited 0, Wait will then still return the context
-			// error instead of accepting the deliberately truncated output.
-			return nil
+	if cancel := cmd.Cancel; cancel != nil {
+		cmd.Cancel = func() error {
+			jobErr := job.terminate()
+			cancelErr := cancel()
+			// A successful job kill counts as cancellation even if the
+			// launcher already exited. Wait must reject truncated output.
+			if jobErr == nil {
+				return nil
+			}
+			if errors.Is(cancelErr, os.ErrProcessDone) {
+				return jobErr
+			}
+			return errors.Join(jobErr, cancelErr)
 		}
-		if cmd.Process == nil {
-			return jobErr
-		}
-		killErr := cmd.Process.Kill()
-		if killErr == nil || errors.Is(killErr, os.ErrProcessDone) {
-			return jobErr
-		}
-		return errors.Join(jobErr, killErr)
 	}
 	startErr := cmd.Start()
 	cmd.SysProcAttr = launch.originalProcAttr
