@@ -1,0 +1,214 @@
+stats files=3 parsed=3 symbols=41 relations=162 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/lib.rs" Rust
+file "src/store.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:import:std::sync::Arc import "std::sync::Arc"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/lib.rs:function:by_dyn 7-9 "pub fn by_dyn(s: &dyn Store) -> u8"
+symbol Rust:src/lib.rs:function:by_box 11-13 "pub fn by_box(s: Box<dyn Store>) -> u8"
+symbol Rust:src/lib.rs:function:by_arc 15-17 "pub fn by_arc(s: Arc<dyn Store + Send + Sync>) -> u8"
+symbol Rust:src/lib.rs:function:by_impl_ref 19-21 "pub fn by_impl_ref(s: &impl Store) -> u8"
+symbol Rust:src/lib.rs:function:by_impl 23-25 "pub fn by_impl(s: impl Store) -> u8"
+symbol Rust:src/lib.rs:function:by_bound 27-29 "pub fn by_bound<T: Store>(s: T) -> u8"
+symbol Rust:src/lib.rs:function:by_where 31-36 "pub fn by_where<T>(s: &T) -> u8 where T: Store + ?Sized,"
+symbol Rust:src/lib.rs:function:by_path 38-40 "pub fn by_path<T: Store>() -> T"
+symbol Rust:src/lib.rs:function:by_local 42-45 "pub fn by_local() -> u8"
+symbol Rust:src/lib.rs:function:by_elements 47-49 "pub fn by_elements(all: Vec<Box<dyn Store>>) -> u8"
+symbol Rust:src/lib.rs:function:made 51-53 "pub fn made() -> Box<dyn Store>"
+symbol Rust:src/lib.rs:function:by_result 55-57 "pub fn by_result() -> u8"
+symbol Rust:src/lib.rs:struct:Held 59-61 "pub struct Held"
+symbol Rust:src/lib.rs:field:Held.inner 60-60 "inner Box<dyn Store>" qualified "Held.inner" in Rust:src/lib.rs:struct:Held
+symbol Rust:src/lib.rs:method:Held.run 64-66 "pub fn run(&self) -> u8" qualified "Held.run" in Rust:src/lib.rs:struct:Held
+symbol Rust:src/lib.rs:struct:Generic 69-71 "pub struct Generic<S: Store>"
+symbol Rust:src/lib.rs:field:Generic.inner 70-70 "inner S" qualified "Generic.inner" in Rust:src/lib.rs:struct:Generic
+symbol Rust:src/lib.rs:method:Generic.run 74-76 "pub fn run(&self) -> u8" qualified "Generic.run" in Rust:src/lib.rs:struct:Generic
+symbol Rust:src/lib.rs:function:by_supertrait 79-81 "pub fn by_supertrait(s: &dyn Store) -> u8"
+symbol Rust:src/lib.rs:function:by_trait_path 83-85 "pub fn by_trait_path(s: &dyn Store) -> u8"
+symbol Rust:src/lib.rs:function:known_by_trait_path 87-89 "pub fn known_by_trait_path(s: &Mem) -> u8"
+symbol Rust:src/lib.rs:function:known_default 91-93 "pub fn known_default(s: &Mem) -> u8"
+symbol Rust:src/lib.rs:function:known 95-97 "pub fn known(s: &Mem) -> u8"
+symbol Rust:src/store.rs:trait:Named 1-3 "pub trait Named"
+symbol Rust:src/store.rs:method:Named.label 2-2 "fn label(&self) -> u8" qualified "Named.label" in Rust:src/store.rs:trait:Named
+symbol Rust:src/store.rs:trait:Store 5-15 "pub trait Store: Named"
+symbol Rust:src/store.rs:method:Store.make 6-8 "fn make() -> Self where Self: Sized" qualified "Store.make" in Rust:src/store.rs:trait:Store
+symbol Rust:src/store.rs:method:Store.load 10-10 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/store.rs:trait:Store
+symbol Rust:src/store.rs:method:Store.twice 12-14 "fn twice(&self) -> u8" qualified "Store.twice" in Rust:src/store.rs:trait:Store
+symbol Rust:src/store.rs:struct:Mem 17-17 "pub struct Mem"
+symbol Rust:src/store.rs:method:Mem.label 20-22 "fn label(&self) -> u8" qualified "Mem.label" in Rust:src/store.rs:struct:Mem
+symbol Rust:src/store.rs:method:Mem.make 26-28 "fn make() -> Self" qualified "Mem.make" in Rust:src/store.rs:struct:Mem
+symbol Rust:src/store.rs:method:Mem.load 30-32 "fn load(&self) -> u8" qualified "Mem.load" in Rust:src/store.rs:struct:Mem
+symbol Rust:src/store.rs:struct:Disk 35-35 "pub struct Disk"
+symbol Rust:src/store.rs:method:Disk.label 38-40 "fn label(&self) -> u8" qualified "Disk.label" in Rust:src/store.rs:struct:Disk
+symbol Rust:src/store.rs:method:Disk.make 44-46 "fn make() -> Self" qualified "Disk.make" in Rust:src/store.rs:struct:Disk
+symbol Rust:src/store.rs:method:Disk.load 48-50 "fn load(&self) -> u8" qualified "Disk.load" in Rust:src/store.rs:struct:Disk
+CALLS Rust:src/lib.rs:function:by_arc -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_arc -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_arc -> Rust:src/store.rs:method:Store.load type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:function:by_bound -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_bound -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_bound -> Rust:src/store.rs:method:Store.load type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:function:by_box -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_box -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_box -> Rust:src/store.rs:method:Store.load type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:function:by_dyn -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_dyn -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_dyn -> Rust:src/store.rs:method:Store.load type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:function:by_elements -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_elements -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_elements -> Rust:src/store.rs:method:Store.load type_inferred 0.77 module/symbol
+CALLS Rust:src/lib.rs:function:by_impl_ref -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_impl_ref -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_impl_ref -> Rust:src/store.rs:method:Store.load type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:function:by_impl -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_impl -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_impl -> Rust:src/store.rs:method:Store.load type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:function:by_local -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_local -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_local -> Rust:src/store.rs:method:Store.load type_inferred 0.85 module/symbol
+CALLS Rust:src/lib.rs:function:by_path -> Rust:src/store.rs:method:Disk.make type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_path -> Rust:src/store.rs:method:Mem.make type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_path -> Rust:src/store.rs:method:Store.make type_inferred 0.82 module/symbol
+CALLS Rust:src/lib.rs:function:by_result -> Rust:src/lib.rs:function:made exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:by_result -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_result -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_result -> Rust:src/store.rs:method:Store.load type_inferred 0.78 module/symbol
+CALLS Rust:src/lib.rs:function:by_supertrait -> Rust:src/store.rs:method:Disk.label type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_supertrait -> Rust:src/store.rs:method:Mem.label type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_supertrait -> Rust:src/store.rs:method:Named.label type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:method:Store.load import_resolved 0.86 module/symbol
+CALLS Rust:src/lib.rs:function:by_where -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_where -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:by_where -> Rust:src/store.rs:method:Store.load type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:method:Store.load import_resolved 0.86 module/symbol
+CALLS Rust:src/lib.rs:function:known_default -> Rust:src/store.rs:method:Store.twice type_inferred 0.82 module/symbol
+CALLS Rust:src/lib.rs:function:known -> Rust:src/store.rs:method:Mem.load type_inferred 0.83 module/symbol
+CALLS Rust:src/lib.rs:method:Generic.run -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:method:Generic.run -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:method:Generic.run -> Rust:src/store.rs:method:Store.load type_inferred 0.81 module/symbol
+CALLS Rust:src/lib.rs:method:Held.run -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:method:Held.run -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 module/symbol
+CALLS Rust:src/lib.rs:method:Held.run -> Rust:src/store.rs:method:Store.load type_inferred 0.81 module/symbol
+CALLS Rust:src/store.rs:method:Store.twice -> Rust:src/store.rs:method:Disk.label type_inferred 0.7 file/symbol
+CALLS Rust:src/store.rs:method:Store.twice -> Rust:src/store.rs:method:Disk.load type_inferred 0.7 file/symbol
+CALLS Rust:src/store.rs:method:Store.twice -> Rust:src/store.rs:method:Mem.label type_inferred 0.7 file/symbol
+CALLS Rust:src/store.rs:method:Store.twice -> Rust:src/store.rs:method:Mem.load type_inferred 0.7 file/symbol
+CALLS Rust:src/store.rs:method:Store.twice -> Rust:src/store.rs:method:Named.label type_inferred 0.9 file/symbol
+CALLS Rust:src/store.rs:method:Store.twice -> Rust:src/store.rs:method:Store.load type_inferred 0.9 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/lib.rs:struct:Generic -> Rust:src/lib.rs:field:Generic.inner exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Generic -> Rust:src/lib.rs:method:Generic.run exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Held -> Rust:src/lib.rs:field:Held.inner exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Held -> Rust:src/lib.rs:method:Held.run exact 1 file/symbol
+CONTAINS Rust:src/store.rs:struct:Disk -> Rust:src/store.rs:method:Disk.label exact 1 file/symbol
+CONTAINS Rust:src/store.rs:struct:Disk -> Rust:src/store.rs:method:Disk.load exact 1 file/symbol
+CONTAINS Rust:src/store.rs:struct:Disk -> Rust:src/store.rs:method:Disk.make exact 1 file/symbol
+CONTAINS Rust:src/store.rs:struct:Mem -> Rust:src/store.rs:method:Mem.label exact 1 file/symbol
+CONTAINS Rust:src/store.rs:struct:Mem -> Rust:src/store.rs:method:Mem.load exact 1 file/symbol
+CONTAINS Rust:src/store.rs:struct:Mem -> Rust:src/store.rs:method:Mem.make exact 1 file/symbol
+CONTAINS Rust:src/store.rs:trait:Named -> Rust:src/store.rs:method:Named.label exact 1 file/symbol
+CONTAINS Rust:src/store.rs:trait:Store -> Rust:src/store.rs:method:Store.load exact 1 file/symbol
+CONTAINS Rust:src/store.rs:trait:Store -> Rust:src/store.rs:method:Store.make exact 1 file/symbol
+CONTAINS Rust:src/store.rs:trait:Store -> Rust:src/store.rs:method:Store.twice exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Generic.inner exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Held.inner exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_arc exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_bound exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_box exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_dyn exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_elements exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_impl exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_impl_ref exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_local exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_path exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_result exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_supertrait exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_trait_path exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_where exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:known exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:known_by_trait_path exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:known_default exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:made exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Generic.run exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Held.run exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Generic exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Held exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Disk.label exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Disk.load exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Disk.make exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Mem.label exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Mem.load exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Mem.make exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Named.label exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Store.load exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Store.make exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:method:Store.twice exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:struct:Disk exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:struct:Mem exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:trait:Named exact 1 file/symbol
+DEFINES file:src/store.rs -> Rust:src/store.rs:trait:Store exact 1 file/symbol
+EXTENDS Rust:src/store.rs:trait:Store -> Rust:src/store.rs:trait:Named exact 0.85 file/symbol
+IMPLEMENTS Rust:src/store.rs:struct:Disk -> Rust:src/store.rs:trait:Named exact 0.9 file/symbol
+IMPLEMENTS Rust:src/store.rs:struct:Disk -> Rust:src/store.rs:trait:Store exact 0.9 file/symbol
+IMPLEMENTS Rust:src/store.rs:struct:Mem -> Rust:src/store.rs:trait:Named exact 0.9 file/symbol
+IMPLEMENTS Rust:src/store.rs:struct:Mem -> Rust:src/store.rs:trait:Store exact 0.9 file/symbol
+IMPORTS file:src/lib.rs -> external:import:std::sync::Arc name_only 0.8 external/external
+IMPORTS file:src/lib.rs -> file:src/store.rs import_resolved 0.88 module/file
+INHERITS Rust:src/store.rs:trait:Store -> Rust:src/store.rs:trait:Named exact 0.85 file/symbol
+OVERRIDES Rust:src/store.rs:method:Disk.label -> Rust:src/store.rs:method:Named.label exact 0.85 module/symbol
+OVERRIDES Rust:src/store.rs:method:Disk.load -> Rust:src/store.rs:method:Store.load exact 0.85 module/symbol
+OVERRIDES Rust:src/store.rs:method:Disk.make -> Rust:src/store.rs:method:Store.make exact 0.85 module/symbol
+OVERRIDES Rust:src/store.rs:method:Mem.label -> Rust:src/store.rs:method:Named.label exact 0.85 module/symbol
+OVERRIDES Rust:src/store.rs:method:Mem.load -> Rust:src/store.rs:method:Store.load exact 0.85 module/symbol
+OVERRIDES Rust:src/store.rs:method:Mem.make -> Rust:src/store.rs:method:Store.make exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:by_arc -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:by_box -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:by_dyn -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:by_elements -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:by_impl_ref -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:by_impl -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:by_supertrait -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:struct:Mem import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:known_default -> Rust:src/store.rs:struct:Mem import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:known -> Rust:src/store.rs:struct:Mem import_resolved 0.85 module/symbol
+READS_FIELD Rust:src/lib.rs:method:Generic.run -> Rust:src/lib.rs:field:Generic.inner type_inferred 0.9 file/symbol
+READS_FIELD Rust:src/lib.rs:method:Held.run -> Rust:src/lib.rs:field:Held.inner type_inferred 0.9 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:function:made -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Generic.run -> Rust:src/lib.rs:method:Held.run pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/store.rs:method:Disk.label -> Rust:src/store.rs:method:Mem.label pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/store.rs:method:Disk.load -> Rust:src/store.rs:method:Mem.load pattern 1 workspace/symbol
+USES_TYPE Rust:src/lib.rs:function:by_arc -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_bound -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_box -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_dyn -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_elements -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_impl_ref -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_impl -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_path -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_supertrait -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_trait_path -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:by_where -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:known_by_trait_path -> Rust:src/store.rs:struct:Mem import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:known_default -> Rust:src/store.rs:struct:Mem import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:known -> Rust:src/store.rs:struct:Mem import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:function:made -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:struct:Held -> Rust:src/store.rs:trait:Store import_resolved 0.85 module/symbol
+records sha256 6573551380c80f7a241df35f990bd95d6fa12ff4a07ee2afb78026a32d7dd4dd

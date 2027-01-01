@@ -1,0 +1,105 @@
+stats files=1 parsed=1 symbols=26 relations=75 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:function:left 1-4 "pub fn left(n: u8) -> u8"
+symbol Rust:src/lib.rs:function:walk#sig:25374e658a94dd61 2-2 "fn walk(n: u8) -> u8" in Rust:src/lib.rs:function:left
+symbol Rust:src/lib.rs:function:right 5-8 "pub fn right(n: u8) -> u8"
+symbol Rust:src/lib.rs:function:walk#sig:25374e658a94dd61#2 6-6 "fn walk(n: u8) -> u8" in Rust:src/lib.rs:function:right
+symbol Rust:src/lib.rs:struct:Item 9-9 "pub struct Item"
+symbol Rust:src/lib.rs:trait:Take 10-10 "pub trait Take<T>"
+symbol Rust:src/lib.rs:method:Take.take 10-10 "fn take(&self, value: T) -> u8" qualified "Take.take" in Rust:src/lib.rs:trait:Take
+symbol Rust:src/lib.rs:method:Item.take#sig:e20fd9f76fd7858b 11-11 "fn take(&self, _: Vec<u8>) -> u8" qualified "Item.take" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Item.take#sig:fb0039e608d0afbf 12-12 "fn take(&self, _: String) -> u8" qualified "Item.take" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:function:vector 13-13 "pub fn vector<T: Take<Vec<u8>> + Take<String>>(x: T, v: Vec<u8>) -> u8"
+symbol Rust:src/lib.rs:function:string 14-14 "pub fn string<T: Take<Vec<u8>> + Take<String>>(x: T, s: String) -> u8"
+symbol Rust:src/lib.rs:trait:Pick 15-15 "pub trait Pick<T>"
+symbol Rust:src/lib.rs:struct:Store 17-17 "pub struct Store<T, const N: usize>"
+symbol Rust:src/lib.rs:trait:Read 18-18 "pub trait Read"
+symbol Rust:src/lib.rs:method:Read.read 18-18 "fn read(&self) -> u8" qualified "Read.read" in Rust:src/lib.rs:trait:Read
+symbol Rust:src/lib.rs:method:Store.load 19-19 "pub fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.read 20-20 "fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:inherent 21-21 "pub fn inherent(x: &Store<Item,4>) -> u8"
+symbol Rust:src/lib.rs:function:qualified 22-22 "pub fn qualified(x: &Store<Item,4>) -> u8"
+symbol Rust:src/lib.rs:trait:Act 23-23 "pub trait Act"
+symbol Rust:src/lib.rs:method:Act.go 23-23 "fn go(&self) -> u8" qualified "Act.go" in Rust:src/lib.rs:trait:Act
+symbol Rust:src/lib.rs:method:Item.go 24-24 "pub fn go(&self) -> u8" qualified "Item.go" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Box.go 25-25 "fn go(&self) -> u8" qualified "Box.go"
+symbol Rust:src/lib.rs:function:borrowed 26-26 "pub fn borrowed(x: Box<&Item>) -> u8"
+symbol Rust:src/lib.rs:function:plain 27-27 "pub fn plain(x: Box<Item>) -> u8"
+symbol Rust:src/lib.rs:function:explicit 28-28 "pub fn explicit(x: Box<&Item>) -> u8"
+CALLS Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:method:Box.go type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:method:Item.go type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:inherent -> Rust:src/lib.rs:method:Store.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:left -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61 exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:method:Item.go type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:method:Read.read exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:method:Store.read type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:right -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61#2 exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:string -> Rust:src/lib.rs:method:Item.take#sig:fb0039e608d0afbf type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:string -> Rust:src/lib.rs:method:Take.take type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:vector -> Rust:src/lib.rs:method:Item.take#sig:e20fd9f76fd7858b type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:vector -> Rust:src/lib.rs:method:Take.take type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:walk#sig:25374e658a94dd61#2 -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61#2 exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:walk#sig:25374e658a94dd61 -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61 exact 0.92 file/symbol
+CONTAINS Rust:src/lib.rs:function:left -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:function:right -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.go exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.take#sig:e20fd9f76fd7858b exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.take#sig:fb0039e608d0afbf exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Act -> Rust:src/lib.rs:method:Act.go exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Read -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Take -> Rust:src/lib.rs:method:Take.take exact 1 file/symbol
+DATA_FLOWS Rust:src/lib.rs:function:left -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61 exact 0.7 file/symbol
+DATA_FLOWS Rust:src/lib.rs:function:right -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61#2 exact 0.7 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:borrowed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:explicit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:inherent exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:left exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:plain exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:qualified exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:right exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:string exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:vector exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Act.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Box.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.take#sig:e20fd9f76fd7858b exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.take#sig:fb0039e608d0afbf exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Take.take exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Item exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Act exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Pick exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Take exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:trait:Pick exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:trait:Take exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Read exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Item.take#sig:e20fd9f76fd7858b -> Rust:src/lib.rs:method:Take.take exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Store.read -> Rust:src/lib.rs:method:Read.read exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:inherent -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:inherent -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+SIMILAR_TO Rust:src/lib.rs:function:left -> Rust:src/lib.rs:function:right pattern 0.86 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:function:walk#sig:25374e658a94dd61 -> Rust:src/lib.rs:function:walk#sig:25374e658a94dd61#2 pattern 1 workspace/symbol
+USES_TYPE Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:inherent -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:inherent -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:string -> Rust:src/lib.rs:trait:Take exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:vector -> Rust:src/lib.rs:trait:Take exact 0.85 file/symbol
+records sha256 9a78f61f91ceb78df76ecc3e5f7e722a94106dd3e4321c71d9d6e841e9978ed3

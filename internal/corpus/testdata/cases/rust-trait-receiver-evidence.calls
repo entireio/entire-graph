@@ -1,0 +1,10 @@
+A method in a conditional item needs a self parameter for dot syntax. Paths can call associated functions.
++ Rust:src/lib.rs:function:dot -> Rust:src/lib.rs:method:Item.go#sig:414c65911c31d8ae
+- Rust:src/lib.rs:function:dot -> Rust:src/lib.rs:method:Item.go#sig:b947e782bbf864d1
+- Rust:src/lib.rs:function:dot -> Rust:src/lib.rs:method:Hit.go
+- Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:method:Item.go#sig:414c65911c31d8ae
++ Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:method:Item.go#sig:b947e782bbf864d1
+- Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:method:Hit.go
++ Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:method:Item.other
++ Rust:src/lib.rs:function:positive -> Rust:src/lib.rs:method:Item.real
+- Rust:src/lib.rs:function:invalid -> Rust:src/lib.rs:method:Item.other

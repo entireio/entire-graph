@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Default)]
-pub(super) struct Registry {
+pub(in crate::edges) struct Registry {
     crates: HashSet<String>,
     roots: Vec<(String, String)>,
     default_crate: String,

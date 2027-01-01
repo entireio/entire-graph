@@ -1,0 +1,20 @@
+fixture-archive v1
+file "src/lib.rs" 727
+pub struct Store<T = u8>(pub T);
+
+impl Store { pub fn read(&self) -> u8 { 1 } }
+impl Store<u16> { pub fn read(&self) -> u8 { 2 } }
+impl<T> Store<Vec<T>> { pub fn read(&self) -> u8 { 3 } }
+impl<T: Clone> Store<T> { pub fn dup(&self) -> T { self.0.clone() } }
+
+pub trait Save { fn save(&self) -> u8 { 4 } }
+impl<T> Save for Store<T> {}
+
+pub fn omitted(s: &Store) -> u8 { s.read() }
+pub fn explicit(s: &Store<u8>) -> u8 { s.read() }
+pub fn wide(s: &Store<u16>) -> u8 { s.read() }
+pub fn nested(s: &Store<Vec<u8>>) -> u8 { s.read() }
+pub fn outside(s: &Store<u32>) -> u32 { s.dup() }
+pub fn borrowed<'a>(s: &Store<&'a str>) -> &'a str { s.dup() }
+pub fn source() -> Store<u32> { Store(0) }
+pub fn result() -> u8 { source().save() }

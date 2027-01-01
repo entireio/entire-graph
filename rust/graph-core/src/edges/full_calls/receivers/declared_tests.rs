@@ -363,7 +363,7 @@ impl Job {
 fn unknown(){ missing().hit(); }
 struct Outer { job: Leaf }
 struct Leaf { worker: Wrong }
-fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
+fn chain(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
 "#,
         )],
         &[
@@ -374,6 +374,8 @@ fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
             ("Job.local", "Worker.hit"),
             ("Job.shadow", "Wrong.hit"),
             ("Job.reverse", "Worker.hit"),
+            // The type of a field of a field, not the parameter's namesake.
+            ("chain", "Wrong.hit"),
         ],
     );
 }
@@ -462,7 +464,7 @@ impl Baz {
 }
 trait Shape {
  fn new() -> Self;
- fn draw_unknown(&self){ Self::new().hit(); }
+ fn draw(&self){ Self::new().hit(); }
  fn hit(&self){}
 }
 fn reference(){ (&Baz::new()).hit(); }
@@ -494,6 +496,8 @@ fn generic_unknown(){ Maker::get::<Baz>().hit(); }
             ("Foo.self_closure", "Foo.hit"),
             ("Foo.clone", "Foo.hit"),
             ("Foo.nested_unknown.inner", "Baz.hit"),
+            // The trait's own `Self`, whichever type that is.
+            ("Shape.draw", "Shape.hit"),
             ("reference", "Baz.hit"),
             ("parenthesized", "Baz.hit"),
             ("imported", "Item.hit"),
@@ -1030,6 +1034,7 @@ pub fn debug_asserted() {
     };
     enum Answer {
         Known(&'static str),
+        Trait(&'static [&'static str]),
         Outside,
         // What each form resolved before the tree read it, chained then
         // let-bound.
@@ -1037,6 +1042,7 @@ pub fn debug_asserted() {
     }
     use Answer::*;
     const FOO_BAR: &str = "Foo.bar@src/pointers.rs:23";
+    const FOOISH: &[&str] = &["Foo.bar2@src/unknown.rs:28", "Fooish.bar2@src/unknown.rs:2"];
     for (row, method, answer) in [
         // A reference and the smart pointers a method call derefs.
         ("shared", "bar", Known(FOO_BAR)),
@@ -1055,24 +1061,12 @@ pub fn debug_asserted() {
         ("primitive", "len", Outside),
         // A type parameter, though a struct `T` declares `poke`.
         ("param", "poke", Outside),
-        // `impl Trait`, `dyn Trait`, an alias, another generic type and a
-        // function the owner does not declare.
-        (
-            "hidden",
-            "bar2",
-            Unknown(
-                &["Fooish.bar2@src/unknown.rs:2"],
-                &["Foo.bar2@src/unknown.rs:24"],
-            ),
-        ),
-        (
-            "dynamic",
-            "bar2",
-            Unknown(
-                &["Fooish.bar2@src/unknown.rs:2"],
-                &["Foo.bar2@src/unknown.rs:24"],
-            ),
-        ),
+        // `impl Trait` and `dyn Trait`: the trait's method and the one that
+        // implements it, not the inherent one the type behind it has.
+        ("hidden", "bar2", Trait(FOOISH)),
+        ("dynamic", "bar2", Trait(FOOISH)),
+        // An alias, another generic type and a function the owner does not
+        // declare.
         (
             "aliased",
             "bar",
@@ -1094,6 +1088,10 @@ pub fn debug_asserted() {
         match answer {
             Known(target) => {
                 assert_eq!(chain, [target], "{row}_chain");
+                assert_eq!(bound, chain, "{row}_let");
+            }
+            Trait(targets) => {
+                assert_eq!(chain, targets, "{row}_chain");
                 assert_eq!(bound, chain, "{row}_let");
             }
             Outside => {
@@ -4161,7 +4159,10 @@ fn rust_chain_facts_are_parsed_once_per_run() {
         calls_from(&edges, "user0").contains(&"Error.go@parsecount/src/error.rs:2".to_owned()),
         "{edges:?}"
     );
-    let parses = super::declared::RUST_FACT_PARSES.lock().unwrap().clone();
+    let parses = crate::edges::rust_world::RUST_FACT_PARSES
+        .lock()
+        .unwrap()
+        .clone();
     let mut counts = HashMap::new();
     for path in parses.iter().filter(|p| p.starts_with("parsecount/")) {
         *counts.entry(path.as_str()).or_insert(0) += 1;
@@ -4215,4 +4216,2281 @@ fn rust_chain_facts_that_cannot_be_parsed_in_time_report_it_and_resolve_as_befor
             .contains("Rust method calls on a struct literal or an associated call's result"),
         "{failure:?}"
     );
+}
+
+/// The methods called `name` that `from` calls, by qualified name.
+fn rust_targets(sources: &[(&str, &[u8])], from: &str, name: &str) -> Vec<String> {
+    let mut found: Vec<String> = rust_calls(sources)
+        .into_iter()
+        .filter(|(f, _)| f == from)
+        .filter_map(|(_, to)| Some(to.split_once('@')?.0.to_owned()))
+        .filter(|to| to.rsplit('.').next() == Some(name))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn rust_several_bounds_name_one_trait_or_none() {
+    let lib = b"
+pub trait Base { fn base(&self); fn next(&self); }
+pub trait Store: Base { fn load(&self); }
+pub trait Close: Base { fn close(&self); }
+pub trait Rival { fn load(&self); }
+pub struct Mem;
+impl Base for Mem { fn base(&self) {} fn next(&self) {} }
+impl Store for Mem { fn load(&self) {} }
+impl Close for Mem { fn close(&self) {} }
+pub struct Tape;
+impl Base for Tape { fn base(&self) {} fn next(&self) {} }
+impl Store for Tape { fn load(&self) {} }
+pub fn shared_supertrait<T: Store + Close>(x: T) { x.base(); }
+pub fn only_types_of_every_bound<T: Store + Close>(x: T) { x.load(); }
+pub fn rivals<T: Store + Rival>(x: T) { x.load(); }
+pub fn outside_name<T: Store + Iterator>(x: T) { x.next(); }
+pub fn marker_beside<T: Store + Send + 'static>(x: T) { x.next(); }
+pub fn defaulted<T: Store = Mem>(x: T) { x.load(); }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for (from, name, expected) in [
+        ("shared_supertrait", "base", &["Base.base", "Mem.base"][..]),
+        (
+            "only_types_of_every_bound",
+            "load",
+            &["Mem.load", "Store.load"],
+        ),
+        ("rivals", "load", &[]),
+        ("outside_name", "next", &[]),
+        (
+            "marker_beside",
+            "next",
+            &["Base.next", "Mem.next", "Tape.next"],
+        ),
+        (
+            "defaulted",
+            "load",
+            &["Mem.load", "Store.load", "Tape.load"],
+        ),
+    ] {
+        assert_eq!(rust_targets(sources, from, name), expected, "{from}");
+    }
+}
+
+#[test]
+fn rust_trait_implemented_too_often_keeps_only_its_own_method() {
+    let source = |count: usize| {
+        let mut text = String::from("pub trait T { fn go(&self); }\n");
+        for i in 0..count {
+            text.push_str(&format!(
+                "pub struct S{i};\nimpl T for S{i} {{ fn go(&self) {{}} }}\n"
+            ));
+        }
+        text + "pub fn run(x: &dyn T) { x.go(); }\n"
+    };
+    let targets = |count| {
+        let text = source(count);
+        rust_targets(&[("src/lib.rs", text.as_bytes())], "run", "go").len()
+    };
+    assert_eq!(targets(8), 9);
+    assert_eq!(targets(9), 1);
+}
+
+#[test]
+fn rust_impl_belongs_to_the_type_its_path_names() {
+    let sources: &[(&str, &[u8])] = &[
+        ("src/lib.rs", b"pub mod a; pub mod b; pub mod c; pub mod d;"),
+        ("src/a.rs", b"pub struct Calls;"),
+        (
+            "src/c.rs",
+            b"pub struct Calls;\nimpl Calls { pub fn other(&self) {} }",
+        ),
+        (
+            "src/b.rs",
+            b"use crate::a::Calls;
+impl Calls { pub fn go(&self) { self.mine(); self.other(); } fn mine(&self) {} }
+pub fn by_parameter(x: &Calls) { x.go(); }",
+        ),
+        // Re-exported under another name.
+        (
+            "src/d.rs",
+            b"pub use crate::a::Calls as Renamed;\npub fn by_alias(x: &Renamed) { x.go(); }",
+        ),
+    ];
+    assert_eq!(rust_targets(sources, "Calls.go", "mine"), ["Calls.mine"]);
+    assert!(rust_targets(sources, "Calls.go", "other").is_empty());
+    assert_eq!(rust_targets(sources, "by_parameter", "go"), ["Calls.go"]);
+    assert_eq!(rust_targets(sources, "by_alias", "go"), ["Calls.go"]);
+}
+
+#[test]
+fn rust_nested_function_makes_its_own_trait_calls() {
+    let lib = b"
+pub trait Store { fn load(&self); }
+pub trait Other { fn load(&self); }
+pub struct T;
+impl T { pub fn load(&self) {} }
+pub fn outer<T: Store>(t: T) {
+    fn inner<T: Other>(t: T) { t.load(); }
+    t.load();
+}
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    assert_eq!(rust_targets(sources, "outer", "load"), ["Store.load"]);
+    assert_eq!(rust_targets(sources, "inner", "load"), ["Other.load"]);
+}
+
+#[test]
+fn rust_outside_supertrait_blocks_only_the_names_it_supplies() {
+    let lib = b"
+use std::fmt::Debug;
+use outside::prelude::*;
+pub trait Shape: Debug {
+    fn len(&self) -> usize;
+    fn fmt(&self);
+    fn is_empty(&self) -> bool { self.fmt(); self.len() == 0 }
+}
+pub fn debug<T: Shape>(x: T) { x.len(); x.fmt(); }
+pub fn prelude<T: Shape + Clone>(x: T) { x.len(); }
+pub fn unknown<T: Shape + outside::Weird>(x: T) { x.len(); }
+pub fn namesake<T: Shape + outside::Clone>(x: T) { x.len(); }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for (from, name, expected) in [
+        ("Shape.is_empty", "len", &["Shape.len"][..]),
+        ("Shape.is_empty", "fmt", &["Shape.fmt"]),
+        ("debug", "len", &["Shape.len"]),
+        ("debug", "fmt", &[]),
+        ("prelude", "len", &["Shape.len"]),
+        ("unknown", "len", &[]),
+        ("namesake", "len", &[]),
+    ] {
+        assert_eq!(rust_targets(sources, from, name), expected, "{from} {name}");
+    }
+}
+
+#[test]
+fn rust_range_takes_a_slice_and_not_an_element() {
+    let lib = b"
+pub trait Tr { fn len(&self) -> usize; }
+pub struct Own;
+impl Own { pub fn get(&self, r: std::ops::Range<usize>) -> Box<dyn Tr> { todo!() } }
+pub fn one(v: Vec<Box<dyn Tr>>) { v.get(0).unwrap().len(); }
+pub fn slice(v: Vec<Box<dyn Tr>>) { v.get(1..).unwrap().len(); }
+pub fn whole(v: &Vec<Box<dyn Tr>>) { v.get(..).unwrap().len(); }
+pub fn wrapped(v: Vec<Box<dyn Tr>>) { v.get_mut((0..2)).unwrap().len(); }
+pub fn index(v: Vec<Box<dyn Tr>>) { v[(0..2)].len(); }
+pub fn element(v: Vec<Box<dyn Tr>>) { v.get(1..).unwrap()[0].len(); }
+pub fn first(v: Vec<Box<dyn Tr>>) { v.get(1..).unwrap().first().unwrap().len(); }
+pub fn bound(v: Vec<Box<dyn Tr>>) { if let Some(s) = v.get(..2) { s.len(); } }
+pub fn round(v: Vec<Box<dyn Tr>>) { for x in v.get(..2).unwrap() { x.len(); } }
+pub fn own(o: Own) { o.get(0..2).len(); }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for (from, expected) in [
+        ("one", &["Tr.len"][..]),
+        ("slice", &[]),
+        ("whole", &[]),
+        ("wrapped", &[]),
+        ("index", &[]),
+        ("element", &["Tr.len"]),
+        ("first", &["Tr.len"]),
+        ("bound", &[]),
+        ("round", &["Tr.len"]),
+        ("own", &["Tr.len"]),
+    ] {
+        assert_eq!(rust_targets(sources, from, "len"), expected, "{from}");
+    }
+}
+
+#[test]
+fn rust_macro_tokens_that_bind_the_name_hide_the_outer_value() {
+    for (tokens, expected) in [
+        ("x.load()", 1),
+        ("v.iter().any(|y| x.load())", 1),
+        ("a | b == x.load()", 1),
+        ("match v { 1 | 2 => x.load(), _ => false }", 1),
+        ("match v { y if x.load() => true, _ => false }", 1),
+        ("v.iter().any(|x| x.load())", 0),
+        ("v.iter().any(|(i, x)| x.load())", 0),
+        ("v.iter().any(move |x: &Item| x.load())", 0),
+        ("match v { Some(x) => x.load(), None => false }", 0),
+        ("match v { None => false, Item { x, .. } => x.load() }", 0),
+        ("matches!(v, Some(x) if x.load())", 0),
+        ("{ let Some(x) = v else { return }; x.load() }", 0),
+        ("{ for x in v { x.load(); } true }", 0),
+        ("{ fn f(x: Item) { x.load(); } true }", 0),
+    ] {
+        let lib = format!(
+            "pub trait Store {{ fn load(&self) -> bool; }}
+pub fn run(x: &dyn Store, v: Items) {{ assert!({tokens}); }}"
+        );
+        let found = rust_targets(&[("src/lib.rs", lib.as_bytes())], "run", "load");
+        assert_eq!(found.len(), expected, "{tokens}");
+    }
+}
+
+#[test]
+fn rust_unplaced_trait_leaves_the_call_to_the_name() {
+    // No crate root leads to these files, so the glob import names nothing.
+    let sources: &[(&str, &[u8])] = &[
+        ("shared/num.rs", b"pub trait Cast { fn as_cast(n: u8) -> Self; }\npub trait Float: Cast {}\n"),
+        ("shared/alg.rs", b"use super::num::*;\nuse super::other::*;\npub fn fast<F: Float>(n: u8) -> F {\n    F::as_cast(n)\n}\n"),
+    ];
+    assert_eq!(rust_targets(sources, "fast", "as_cast"), ["Cast.as_cast"]);
+}
+
+#[test]
+fn rust_function_calls_the_functions_nested_in_it() {
+    let lib = b"
+use std::fmt;
+pub fn helper(x: u8) {}
+pub fn called() {
+    fn helper(x: u8) {}
+    helper(1);
+}
+pub fn turbofish() {
+    fn helper<T>(x: T) {}
+    helper::<u8>(1);
+}
+pub fn passed(v: Vec<u8>) {
+    fn helper(x: u8) {}
+    v.into_iter().for_each(helper);
+}
+pub fn only_declared(helper: u8) {
+    fn helper(x: u8) { helper(x) }
+}
+pub fn another(x: Other) {
+    fn helper(x: u8) {}
+    x.helper(1);
+    other::helper(1);
+}
+pub fn beside_a_module() -> fmt::Result {
+    fn fmt(x: u8) {}
+    fmt::write(1)
+}
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let called = |from: &str| calls.iter().filter(|(f, _)| f == from).count();
+    for (from, expected) in [
+        ("called", 1),
+        ("turbofish", 1),
+        ("passed", 1),
+        ("only_declared", 0),
+        ("another", 0),
+        ("beside_a_module", 0),
+    ] {
+        assert_eq!(called(from), expected, "{from}: {calls:?}");
+    }
+}
+
+#[test]
+fn rust_hostile_traits_and_types_stay_bounded() {
+    let mut text = String::new();
+    // Supertraits in a circle.
+    for i in 0..40 {
+        let next = (i + 1) % 40;
+        text.push_str(&format!("pub trait C{i}: C{next} {{ fn c{i}(&self); }}\n"));
+    }
+    text.push_str("pub fn circle(x: &dyn C0) { x.c39(); x.missing(); }\n");
+    // More supertraits than are followed.
+    text.push_str("pub trait D0 { fn deep(&self); }\n");
+    for i in 1..1000 {
+        text.push_str(&format!("pub trait D{i}: D{} {{}}\n", i - 1));
+    }
+    text.push_str("pub fn near(x: &dyn D9) { x.deep(); }\n");
+    text.push_str("pub fn far(x: &dyn D999) { x.deep(); }\n");
+    // A type that doubles at each call.
+    text.push_str("pub struct P<A, B> { a: A, b: B }\nimpl<A, B> P<A, B> {\n");
+    text.push_str("pub fn dup(self) -> P<P<A, B>, P<A, B>> { todo!() }\npub fn go(&self) {}\n}\n");
+    text.push_str("pub fn grow(p: P<u8, u8>) {\n");
+    for _ in 0..40 {
+        text.push_str("let p = p.dup().dup().dup().dup().dup().dup();\n");
+    }
+    text.push_str("p.go();\n}\n");
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", text.as_bytes())];
+    assert_eq!(rust_targets(sources, "circle", "c39"), ["C39.c39"]);
+    assert_eq!(rust_targets(sources, "near", "deep"), ["D0.deep"]);
+    assert!(rust_targets(sources, "far", "deep").is_empty());
+}
+
+#[test]
+fn rust_nested_functions_are_called_only_where_their_name_is_theirs() {
+    let lib = b"
+pub fn helper(x: u8) {}
+pub fn closure() {
+    fn helper(x: u8) {}
+    let helper = |x: u8| {};
+    helper(1);
+}
+pub fn before_the_let() {
+    fn helper(x: u8) {}
+    helper(1);
+    let helper = |x: u8| {};
+}
+pub fn after_an_inner_let() {
+    fn helper(x: u8) {}
+    { let helper = |x: u8| {}; helper(1); }
+    if true {
+        helper(1);
+    }
+}
+pub fn in_an_inner_block(helper: fn(u8)) {
+    {
+        fn helper(x: u8) {}
+        helper(1);
+    }
+}
+pub fn parameter(helper: fn(u8)) {
+    { fn helper(x: u8) {} }
+    helper(1);
+}
+pub fn outside_the_block() {
+    { fn helper(x: u8) {} }
+    helper(1);
+}
+pub fn arm(o: Option<fn(u8)>) {
+    fn helper(x: u8) {}
+    match o { Some(helper) => helper(1), None => {} }
+}
+pub fn guard(o: Option<u8>) {
+    fn helper(x: u8) -> bool { true }
+    match o { _ if helper(1) => {}, _ => {} }
+}
+pub fn if_let(o: Option<fn(u8)>) {
+    fn helper(x: u8) {}
+    if let Some(helper) = o { helper(1) }
+}
+pub fn if_let_else(o: Option<fn(u8)>) {
+    fn helper(x: u8) {}
+    if let Some(helper) = o {} else { helper(1) }
+}
+pub fn looped(o: Vec<(u8, fn(u8))>) {
+    fn helper(x: u8) {}
+    for (i, helper) in o { helper(1) }
+}
+pub fn closure_parameter() {
+    fn helper(x: u8) {}
+    let f = |a: u8, helper: fn(u8)| helper(a);
+}
+pub fn imported() {
+    fn helper(x: u8) {}
+    { use crate::other::helper; helper(1); }
+}
+pub fn macro_tokens() {
+    fn helper(x: u8) {}
+    assert!({ let helper = |x: u8| true; helper(1) });
+}
+pub fn read_macro() {
+    fn helper(x: u8) -> bool { true }
+    assert!(helper(1));
+}
+pub fn two_blocks() {
+    fn helper(x: u8) {}
+    {
+        fn helper(x: u16) {}
+        helper(2);
+    }
+    helper(1);
+}
+pub fn selected() {
+    async fn helper(x: u8) {}
+    tokio::select!(_ = helper(1) => {}, other = foo() => {});
+}
+pub fn foreign_items() {
+    extern \"C\" { fn helper(x: u8); }
+    helper(1);
+}
+pub fn variants() {
+    #[cfg(unix)]
+    fn helper(x: u8) {}
+    #[cfg(windows)]
+    fn helper(x: u8) {}
+    helper(1);
+}
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    for (from, lines) in [
+        ("closure", &[][..]),
+        ("before_the_let", &["9"]),
+        ("after_an_inner_let", &["14"]),
+        ("in_an_inner_block", &["22"]),
+        ("parameter", &[]),
+        ("outside_the_block", &["2"]),
+        ("arm", &[]),
+        ("guard", &["39"]),
+        ("if_let", &[]),
+        ("if_let_else", &["47"]),
+        ("looped", &[]),
+        ("closure_parameter", &[]),
+        ("imported", &[]),
+        ("macro_tokens", &[]),
+        ("read_macro", &["67"]),
+        ("two_blocks", &["71", "73"]),
+        ("selected", &["79"]),
+        ("foreign_items", &["83"]),
+        ("variants", &[]),
+    ] {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        let mut found: Vec<&str> = of
+            .filter_map(|(_, to)| Some(to.rsplit_once(':')?.1))
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, lines, "{from}: {calls:?}");
+    }
+}
+
+#[test]
+fn rust_dereferenced_pointer_with_its_own_method_is_left_open() {
+    let lib = b"
+use std::sync::Arc;
+pub trait Tr { fn go(&self); }
+pub struct Foo;
+pub struct Bar;
+impl Tr for Foo { fn go(&self) {} }
+impl Tr for Arc<Foo> { fn go(&self) {} }
+impl Tr for Bar { fn go(&self) {} }
+pub fn plain(x: Arc<Foo>) { x.go() }
+pub fn dereferenced(x: Arc<Foo>) { (*x).go() }
+pub fn borrowed(x: Arc<Foo>) { let y = &*x; y.go() }
+pub fn other(x: Arc<Bar>) { (*x).go() }
+pub fn path(x: Arc<Foo>) { Tr::go(&x) }
+pub fn path_dereferenced(x: Arc<Foo>) { Tr::go(&*x) }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    assert_eq!(rust_targets(sources, "plain", "go"), ["Arc.go"]);
+    assert!(rust_targets(sources, "dereferenced", "go").is_empty());
+    assert!(rust_targets(sources, "borrowed", "go").is_empty());
+    assert_eq!(rust_targets(sources, "other", "go"), ["Bar.go"]);
+    assert_eq!(rust_targets(sources, "path", "go"), ["Arc.go", "Tr.go"]);
+    assert_eq!(rust_targets(sources, "path_dereferenced", "go"), ["Tr.go"]);
+}
+
+#[test]
+fn rust_pointer_with_its_own_method_comes_before_the_bounds_it_holds() {
+    let lib = b"
+use std::rc::Rc;
+use std::sync::Arc;
+pub trait Tr { fn go(&self); }
+pub trait Sub: Tr { fn sub(&self); }
+pub trait Other { fn other(&self); }
+pub struct Foo;
+impl Tr for Foo { fn go(&self) {} }
+impl<T: Tr + ?Sized> Tr for Rc<T> { fn go(&self) { (**self).go() } }
+impl<T: Tr> Tr for Arc<T> { fn go(&self) { self.as_ref().go() } }
+impl Tr for Box<dyn Tr> { fn go(&self) { (**self).go() } }
+impl<T: Other> Tr for std::pin::Pin<T> { fn go(&self) {} }
+pub fn generic<T: Tr>(x: Rc<T>) { x.go() }
+pub fn by_super<T: Sub>(x: Rc<T>) { x.go() }
+pub fn erased(x: Rc<dyn Tr>) { x.go() }
+pub fn cloned<T: Tr>(x: Rc<T>) { x.clone().go() }
+pub fn sized<T: Tr>(x: Arc<T>) { x.go() }
+pub fn not_sized(x: Arc<dyn Tr>) { x.go() }
+pub fn boxed(x: Box<dyn Tr>) { x.go() }
+pub fn sent(x: Box<dyn Tr + Send>) { x.go() }
+pub fn boxed_generic<T: Tr>(x: Box<T>) { x.go() }
+pub fn unmet<T: Tr>(x: std::pin::Pin<T>) { x.go() }
+pub fn dereferenced<T: Tr>(x: Rc<T>) { (*x).go() }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    let all = &["Arc.go", "Box.go", "Foo.go", "Pin.go", "Rc.go", "Tr.go"][..];
+    let without = |own: &str| -> Vec<&str> {
+        let others = all.iter().filter(|name| **name != own);
+        others.copied().collect()
+    };
+    for (from, expected) in [
+        ("generic", vec!["Rc.go"]),
+        ("by_super", vec!["Rc.go"]),
+        ("erased", vec!["Rc.go"]),
+        ("cloned", vec!["Rc.go"]),
+        ("sized", vec!["Arc.go"]),
+        ("not_sized", all.to_vec()),
+        ("boxed", vec!["Box.go"]),
+        ("sent", all.to_vec()),
+        ("boxed_generic", all.to_vec()),
+        ("unmet", all.to_vec()),
+        ("dereferenced", all.to_vec()),
+        ("Rc.go", without("Rc.go")),
+        ("Arc.go", without("Arc.go")),
+        ("Box.go", without("Box.go")),
+    ] {
+        assert_eq!(rust_targets(sources, from, "go"), expected, "{from}");
+    }
+
+    let lib = "use std::rc::Rc;
+trait Act<U: ?Sized> { fn act(&self); }
+impl<T: Act<U> /* ?Sized */, U: ?Sized> Act<U> for Rc<T> { fn act(&self) {} }
+fn run(x: Rc<dyn Act<str>>) { x.act(); }";
+    assert_eq!(rust_lines(lib, "run"), [2, 3]);
+    let relaxed = lib.replace("for Rc<T>", "for Rc<T> where T: ? Sized");
+    assert_eq!(rust_lines(&relaxed, "run"), [3]);
+}
+
+#[test]
+fn rust_receivers_decide_between_an_own_method_and_a_traits() {
+    let lib = b"
+pub trait Tr { fn run(&self); fn stop(&self); fn wait(&self) {} fn both(&self); fn poll(self: Pin<&mut Self>) {} }
+pub struct Foo;
+impl Foo {
+    pub fn run(&mut self) {}
+    pub fn stop() {}
+    pub fn wait() {}
+    pub fn both(&self) {}
+    pub fn poll(&mut self) {}
+}
+impl Tr for Foo { fn run(&self) {} fn stop(&self) {} fn both(&self) {} }
+pub fn run(mut x: Foo) { x.run() }
+pub fn stop(x: Foo) { x.stop() }
+pub fn wait(x: Foo) { x.wait() }
+pub fn both(x: Foo) { x.both() }
+pub fn poll(mut x: Foo) { x.poll() }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let called = |from: &str| -> Vec<&str> {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        of.map(|(_, to)| to.as_str()).collect()
+    };
+    // `&self` of the trait comes before `&mut self`, unless `x` is a `&mut`.
+    assert!(called("run").is_empty(), "{calls:?}");
+    assert_eq!(called("stop"), ["Foo.stop@src/lib.rs:11"]);
+    assert_eq!(called("wait"), ["Tr.wait@src/lib.rs:2"]);
+    assert_eq!(called("both"), ["Foo.both@src/lib.rs:8"]);
+    assert_eq!(called("poll"), ["Foo.poll@src/lib.rs:9"]);
+}
+
+#[test]
+fn rust_path_calls_on_a_type_past_the_cap_name_the_trait_alone() {
+    let targets = |n: usize| {
+        let mut text =
+            String::from("pub trait Conv<T> { fn conv(&self, t: T); }\npub struct Foo;\n");
+        for i in 0..n {
+            text.push_str(&format!(
+                "pub struct A{i};\nimpl Conv<A{i}> for Foo {{ fn conv(&self, t: A{i}) {{}} }}\n"
+            ));
+        }
+        text.push_str("pub fn user(x: &Foo) { Conv::conv(x, todo!()) }\n");
+        let calls = rust_calls(&[("src/lib.rs", text.as_bytes())]);
+        calls.iter().filter(|(from, _)| from == "user").count()
+    };
+    assert_eq!(targets(8), 9);
+    assert_eq!(targets(9), 1);
+}
+
+#[test]
+fn rust_files_the_owners_pass_cannot_parse_are_reported_once() {
+    let big = "Foo::new().bar();\n".repeat(4000);
+    let file = |path: &str, text: String| File {
+        path: path.into(),
+        language: "Rust".into(),
+        content: text.into_bytes(),
+        ..Default::default()
+    };
+    for full in [true, false] {
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            full,
+            files: vec![
+                file("src/a.rs", "pub struct Foo;\n".into()),
+                file("src/b.rs", "pub struct Foo;\n".into()),
+                file(
+                    "src/lib.rs",
+                    format!(
+                        "mod a; mod b;\nimpl crate::a::Foo {{ pub fn bar(&self) {{}} }}\npub fn user() {{\n{big}}}\n"
+                    ),
+                ),
+            ],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        inv.scope_timeout = Some((1, "1us".into()));
+        let rust = crate::symbols::structural(&mut inv, &mut |_| {});
+        let failures = crate::edges::resolve_masked_with_sites(
+            &inv,
+            &mut |_| {},
+            &Default::default(),
+            &Default::default(),
+            None,
+            rust,
+        );
+        let of = failures.iter().filter(|f| f.file_path == "src/lib.rs");
+        let codes: Vec<_> = of.map(|f| f.code.as_str()).collect();
+        assert_eq!(codes, ["E_PARSE_TIMEOUT"], "full: {full}, {failures:?}");
+    }
+}
+
+#[test]
+fn rust_method_result_is_not_that_of_an_associated_function() {
+    let lib = b"
+pub trait A { fn hit(&self); }
+pub trait B { fn hit(&self); }
+pub struct InA;
+impl A for InA { fn hit(&self) {} }
+pub struct InB;
+impl B for InB { fn hit(&self) {} }
+pub trait Get { fn get(&self) -> Box<dyn B>; }
+pub struct Foo;
+impl Foo { pub fn get() -> Box<dyn A> { todo!() } }
+impl Get for Foo { fn get(&self) -> Box<dyn B> { todo!() } }
+pub fn method(x: &Foo) { x.get().hit(); }
+pub fn bound(x: &Foo) { let y = x.get(); y.hit(); }
+pub fn path() { Foo::get().hit(); }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for (from, expected) in [
+        ("method", ["B.hit", "InB.hit"]),
+        ("bound", ["B.hit", "InB.hit"]),
+        ("path", ["A.hit", "InA.hit"]),
+    ] {
+        assert_eq!(rust_targets(sources, from, "hit"), expected, "{from}");
+    }
+}
+
+#[test]
+fn rust_trait_path_arguments_pick_the_implementation() {
+    let lib = b"
+pub struct A;
+pub struct B;
+pub trait Handler<T> { fn handle(&self, t: T); }
+pub trait Sub: Handler<A> {}
+pub struct Foo;
+impl Handler<A> for Foo { fn handle(&self, t: A) {} }
+impl Handler<B> for Foo { fn handle(&self, t: B) {} }
+impl Handler<u8> for Foo { fn handle(&self, t: u8) {} }
+impl Sub for Foo {}
+pub fn named(foo: Foo) { Handler::<A>::handle(&foo, A); }
+pub fn primitive(foo: Foo) { Handler::<u8>::handle(&foo, 1); }
+pub fn module_path(foo: Foo) { crate::Handler::<B>::handle(&foo, B); }
+pub fn supertrait(foo: Foo) { Sub::handle(&foo, A); }
+pub fn unknown_value() { Handler::<B>::handle(make(), B); }
+pub fn inferred(foo: Foo) { Handler::<_>::handle(&foo, A); }
+pub fn unwritten(foo: Foo) { Handler::handle(&foo, A); }
+pub fn parameter<T>(foo: Foo, t: T) { Handler::<T>::handle(&foo, t); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    for (from, lines) in [
+        ("named", &["4", "7"][..]),
+        ("primitive", &["4", "9"]),
+        ("module_path", &["4", "8"]),
+        ("supertrait", &["4", "7"]),
+        ("unknown_value", &["4", "8"]),
+        ("inferred", &["4", "7", "8", "9"]),
+        ("unwritten", &["4", "7", "8", "9"]),
+        ("parameter", &["4", "7", "8", "9"]),
+    ] {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        let mut found: Vec<&str> = of
+            .filter(|(_, to)| to.contains(".handle"))
+            .filter_map(|(_, to)| Some(to.rsplit_once(':')?.1))
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, lines, "{from}: {calls:?}");
+    }
+}
+
+#[test]
+fn rust_import_beside_a_nested_namesake_keeps_its_call() {
+    let sources: &[(&str, &[u8])] = &[
+        ("src/util.rs", b"pub fn helper() {}\npub fn original() {}"),
+        (
+            "src/lib.rs",
+            b"pub mod util;
+use crate::util::helper;
+use crate::util::original as renamed;
+use outside::foreign;
+pub fn both() { { fn helper() {} helper(); } helper(); }
+pub fn imported() { { fn helper() {} } helper(); }
+pub fn nested() { { fn helper() {} helper(); } }
+pub fn alias() { { fn renamed() {} } renamed(); }
+pub fn external() { { fn foreign() {} } foreign(); }
+",
+        ),
+    ];
+    let calls = rust_calls(sources);
+    let of = |from: &str| {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        let mut found: Vec<&str> = of.map(|(_, to)| to.as_str()).collect();
+        found.sort_unstable();
+        found
+    };
+    assert_eq!(of("imported"), ["helper@src/util.rs:1"]);
+    assert_eq!(of("alias"), ["original@src/util.rs:2"]);
+    assert_eq!(of("both").len(), 2, "{calls:?}");
+    assert!(of("both").contains(&"helper@src/util.rs:1"), "{calls:?}");
+    assert_eq!(of("nested").len(), 1, "{calls:?}");
+    assert!(!of("nested").contains(&"helper@src/util.rs:1"), "{calls:?}");
+    assert!(
+        of("external").iter().all(|to| to.contains("outside")),
+        "{calls:?}"
+    );
+}
+
+/// The lines of `src/lib.rs` whose methods `from` calls.
+fn rust_lines(lib: &str, from: &str) -> Vec<usize> {
+    let mut found: Vec<usize> = rust_calls(&[("src/lib.rs", lib.as_bytes())])
+        .into_iter()
+        .filter(|(f, _)| f == from)
+        .filter_map(|(_, to)| to.rsplit_once(':')?.1.parse().ok())
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn rust_impl_follows_a_module_imported_under_another_name() {
+    let real = "pub struct Store;\nimpl Store { pub fn own(&self) {} }";
+    let user = "use crate::exports::api::Store;\npub fn run(x: &Store) { x.own(); }";
+    let sources: &[(&str, &[u8])] = &[
+        (
+            "src/lib.rs",
+            b"pub mod exports; pub mod other; pub mod real; pub mod user;",
+        ),
+        ("src/exports.rs", b"pub use crate::real as api;"),
+        (
+            "src/other.rs",
+            b"pub struct Store;\nimpl Store { pub fn own(&self) {} }",
+        ),
+        ("src/real.rs", real.as_bytes()),
+        ("src/user.rs", user.as_bytes()),
+    ];
+    let calls = rust_calls(sources);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|c| c.0 == "run")
+        .map(|c| &c.1)
+        .collect();
+    assert_eq!(found, ["Store.own@src/real.rs:2"]);
+}
+
+#[test]
+fn rust_impl_through_a_module_reexport_belongs_to_the_file_it_is_in() {
+    let lib = b"pub mod exports;
+pub mod other;
+impl crate::exports::api::Store { pub fn load(&self) { self.next(); } pub fn next(&self) {} }
+pub mod real { pub struct Store; }
+pub fn run(x: &real::Store) { x.load(); }
+";
+    let sources: &[(&str, &[u8])] = &[
+        ("src/lib.rs", lib),
+        ("src/exports.rs", b"pub use crate::real as api;"),
+        (
+            "src/other.rs",
+            b"pub struct Store;\npub fn wrong(x: &Store) { x.load(); }",
+        ),
+    ];
+    assert_eq!(rust_targets(sources, "Store.load", "next"), ["Store.next"]);
+    assert_eq!(rust_targets(sources, "run", "load"), ["Store.load"]);
+    assert!(rust_targets(sources, "wrong", "load").is_empty());
+}
+
+#[test]
+fn rust_argument_of_a_trait_function_without_self_is_no_receiver() {
+    let lib = "struct Seed;
+struct Product;
+trait Build { fn build(seed: &Seed) -> Self; fn used(&self); }
+impl Build for Seed { fn build(_: &Seed) -> Self { Seed }
+fn used(&self) {} }
+impl Build for Product { fn build(_: &Seed) -> Self { Product }
+fn used(&self) {} }
+fn run(seed: &Seed) -> Product { Build::build(seed) }
+fn receiver(seed: &Seed) { Build::used(seed) }
+";
+    assert_eq!(rust_lines(lib, "run"), [3, 4, 6]);
+    assert_eq!(rust_lines(lib, "receiver"), [3, 5]);
+    // `Self` under another name than `self`.
+    let lib = lib.replace("&self", "this: *const Self");
+    assert_eq!(rust_lines(&lib, "receiver"), [3, 5]);
+}
+
+#[test]
+fn rust_own_methods_of_two_instantiations_are_told_apart() {
+    let lib = "struct A;
+struct Store<T>(T);
+struct Holder<T> { item: T }
+impl Store<u8> { fn load(&self) {} }
+impl Store<u16> { fn load(&self) {} }
+impl Store<A> { fn load(&self) {} }
+impl<T> Store<Vec<T>> { fn load(&self) {} }
+fn first(h: Holder<Store<u8>>) { h.item.load(); }
+fn second(h: Holder<Store<u16>>) { h.item.load(); }
+fn named(h: Holder<Store<A>>) { h.item.load(); }
+fn unknown<T>(h: Holder<Store<T>>) { h.item.load(); }
+struct Plain;
+#[cfg(unix)]
+impl Plain { fn go(&self) {} }
+#[cfg(windows)]
+impl Plain { fn go(&self) {} }
+fn variants(h: Holder<Plain>) { h.item.go(); }
+fn vector(h: Holder<Store<Vec<u8>>>) { h.item.load(); }
+fn other(h: Holder<Store<Option<u8>>>) { h.item.load(); }
+";
+    assert_eq!(rust_lines(lib, "first"), [4]);
+    assert_eq!(rust_lines(lib, "second"), [5]);
+    assert_eq!(rust_lines(lib, "named"), [6]);
+    assert_eq!(rust_lines(lib, "vector"), [7]);
+    assert!(rust_lines(lib, "other").is_empty());
+    assert!(rust_lines(lib, "unknown").is_empty());
+    assert_eq!(rust_lines(lib, "variants"), [14]);
+}
+
+#[test]
+fn rust_nested_arguments_share_bindings_and_check_every_constraint() {
+    let lib = "struct Pair<T,U>(T,U);
+#[derive(Clone)] struct Good;
+struct Bad;
+trait Allowed {}
+impl Allowed for Good {}
+impl<T: Clone + Allowed> Pair<Vec<T>,T> { fn read(&self) {} }
+fn same(x: &Pair<Vec<Good>,Good>) { x.read(); }
+fn different(x: &Pair<Vec<Good>,Bad>) { x.read(); }
+fn denied(x: &Pair<Vec<Bad>,Bad>) { x.read(); }
+fn wrong_holder(x: &Pair<std::collections::VecDeque<Good>,Good>) { x.read(); }
+";
+    assert_eq!(rust_lines(lib, "same"), [6]);
+    for caller in ["different", "denied", "wrong_holder"] {
+        assert!(rust_lines(lib, caller).is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_generic_defaults_and_external_bounds_keep_unique_targets() {
+    let lib = "struct Store<T = u8>(T);
+trait Save { fn save(&self) {} fn make() {} }
+impl<T> Save for Store<T> {}
+impl Store { fn byte(&self) {} }
+impl<T> Store<T> { fn load(&self) {} }
+impl<T: Clone> Store<T> { fn dup(&self) {} }
+fn omitted(x: &Store) { x.load(); }
+fn explicit(x: &Store<u8>) { x.byte(); }
+fn wrong(x: &Store<u16>) { x.byte(); }
+fn outside(x: &Store<u32>) { x.dup(); }
+fn borrowed(x: &Store<&str>) { x.dup(); }
+fn source() -> Store<u32> { loop {} }
+fn result() { source().save(); }
+fn path() { Store::make(); }
+";
+    assert_eq!(rust_lines(lib, "omitted"), [5]);
+    assert_eq!(rust_lines(lib, "explicit"), [4]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert_eq!(rust_lines(lib, "outside"), [6]);
+    assert_eq!(rust_lines(lib, "borrowed"), [6]);
+    assert_eq!(rust_lines(lib, "result"), [2, 12]);
+    assert_eq!(rust_lines(lib, "path"), [2]);
+}
+
+#[test]
+fn rust_an_external_bound_cannot_decide_between_methods() {
+    let lib = "struct Store<T>(T);
+trait Save { fn save(&self) {} }
+impl<T> Save for Store<T> {}
+impl<T: Remote> Store<T> { fn save(&self) {} }
+fn unknown(x: &Store<u32>) { x.save(); }
+";
+    assert!(rust_lines(lib, "unknown").is_empty());
+    let lib = "struct Store<T>(T);
+trait Save { fn save(&self) {} }
+impl<T> Save for Store<T> {}
+fn make() -> Store<u32> { loop {} }
+fn shadow(make: fn() -> u8) { make().save(); }
+";
+    assert!(!rust_lines(lib, "shadow").contains(&2));
+}
+
+#[test]
+fn rust_implementations_meet_the_arguments_of_every_bound() {
+    let lib = "trait Load { fn load(&self); }
+trait Mode<T> {}
+struct A;
+struct B;
+impl Load for A { fn load(&self) {} }
+impl Load for B { fn load(&self) {} }
+impl Mode<A> for A {}
+impl Mode<B> for B {}
+fn run<T: Load + Mode<A>>(x: T) { x.load(); }
+fn open<T: Load + Mode<U>, U>(x: T) { x.load(); }
+";
+    assert_eq!(rust_lines(lib, "run"), [1, 5]);
+    assert_eq!(rust_lines(lib, "open"), [1, 5, 6]);
+    let lib = lib
+        .replace("Mode<A>", "Mode<u8>")
+        .replace("Mode<B>", "Mode<u16>");
+    assert_eq!(rust_lines(&lib, "run"), [1, 5]);
+}
+
+#[test]
+fn rust_pointer_answers_only_its_own_methods() {
+    let lib = "use std::{pin::Pin, sync::Arc};
+trait Store { fn get_mut(&mut self); fn clone(&self); }
+struct Mem;
+impl Store for Mem { fn get_mut(&mut self) {}
+fn clone(&self) {} }
+fn boxed(mut x: Box<dyn Store>) { x.get_mut(); }
+fn shared(x: Arc<Mem>) { x.get_mut(); }
+fn pinned(x: Pin<&mut dyn Store>) { x.get_mut(); }
+fn cloned(x: Arc<dyn Store>) { x.clone(); }
+";
+    assert_eq!(rust_lines(lib, "boxed"), [2, 4]);
+    assert_eq!(rust_lines(lib, "shared"), [4]);
+    assert!(rust_lines(lib, "pinned").is_empty());
+    assert!(rust_lines(lib, "cloned").is_empty());
+}
+
+#[test]
+fn rust_nested_function_is_passed_on_only_as_an_argument() {
+    for (body, expected) in [
+        ("let _pair = (helper, 0);", 0),
+        ("let _pair = (0, helper);", 0),
+        ("let _all = [first, helper, first];", 0),
+        ("return (helper, 0);", 0),
+        ("match x { _ => (helper, 0) };", 0),
+        ("apply((helper, 0));", 0),
+        ("apply(helper, 0);", 1),
+        ("apply::<u8>(0, helper);", 1),
+        ("x.map((0, 1), helper);", 1),
+        ("(helper(), 0);", 1),
+    ] {
+        let lib = format!("fn run(x: X) {{\nfn helper() {{}}\n{body}\n}}\n");
+        assert_eq!(rust_lines(&lib, "run").len(), expected, "{body}");
+    }
+}
+
+#[test]
+fn rust_supertrait_arguments_follow_each_path() {
+    let lib = "struct A;
+struct B;
+trait Base<T> { fn hit(&self); }
+trait Mid<X, Y> where Self: Base<Y> {}
+trait Sub<T>: Mid<A, T> {}
+struct Item;
+impl Base<A> for Item { fn hit(&self) {} }
+impl Base<B> for Item { fn hit(&self) {} }
+impl Mid<A, B> for Item {}
+impl Sub<B> for Item {}
+fn object(x: &dyn Sub<B>) { x.hit(); }
+fn bounded<T: Sub<B>>(x: &T) { x.hit(); }";
+    assert_eq!(rust_lines(lib, "object"), [3, 8]);
+    assert_eq!(rust_lines(lib, "bounded"), [3, 8]);
+}
+
+#[test]
+fn rust_inherent_object_methods_require_the_same_auto_traits() {
+    let lib = "trait Tr { fn hit(&self); }
+struct Value;
+impl Tr for Value { fn hit(&self) {} }
+impl dyn Tr + Send {
+    fn hit(&self) {}
+    fn own(&self) {}
+}
+fn plain(x: &dyn Tr) { x.hit(); }
+fn send(x: &(dyn Tr + Send + 'static)) { x.own(); }";
+    assert_eq!(rust_lines(lib, "plain"), [1, 3]);
+    assert_eq!(rust_lines(lib, "send"), [6]);
+    assert!(rust_lines(&lib.replace("x.own()", "x.hit()"), "send").is_empty());
+}
+
+#[test]
+fn rust_dot_requires_a_receiver_and_every_bound() {
+    let lib = "trait Source { fn get(&self); }
+trait Factory { fn get(); }
+trait Seal {}
+struct Value;
+impl Source for Value { fn get(&self) {} }
+impl Factory for Value { fn get() {} }
+fn dotted<T: Source + Factory>(x: T) { x.get() }
+fn sealed<T: Source + Seal>(x: T) { x.get() }
+fn named<T: Factory>() { T::get() }
+fn ambiguous<T: Source + Factory>() { T::get() }";
+    assert_eq!(rust_lines(lib, "dotted"), [1, 5]);
+    assert_eq!(rust_lines(lib, "sealed"), [1]);
+    assert_eq!(rust_lines(lib, "named"), [2, 6]);
+    assert!(rust_lines(lib, "ambiguous").is_empty());
+}
+
+#[test]
+fn rust_nested_direct_calls_belong_to_their_innermost_function() {
+    let lib = "fn destination() {}
+fn entry() {
+    fn/*local*/first() { second() }
+    fn
+    second() { destination() }
+    first()
+}";
+    assert_eq!(rust_lines(lib, "entry"), [3]);
+    assert_eq!(rust_lines(lib, "first"), [4]);
+    assert_eq!(rust_lines(lib, "second"), [1]);
+}
+
+#[test]
+fn rust_method_argument_selects_one_of_two_required_specializations() {
+    let lib = "struct A;
+struct B;
+struct One;
+struct Both;
+trait Handle<T> { fn turn(&self, t: T); fn read(&self); }
+impl Handle<A> for One { fn turn(&self, _: A) {} fn read(&self) {} }
+impl Handle<A> for Both { fn turn(&self, _: A) {} fn read(&self) {} }
+impl Handle<B> for Both { fn turn(&self, _: B) {} fn read(&self) {} }
+fn by_unit<T: Handle<A> + Handle<B>>(x: T) { x.turn(A); }
+fn by_local<T: Handle<A> + Handle<B>>(x: T, a: B) { x.turn(a); }
+fn unclear<T: Handle<A> + Handle<B>>(x: T) { x.read(); }";
+    assert_eq!(rust_lines(lib, "by_unit"), [5, 7]);
+    assert_eq!(rust_lines(lib, "by_local"), [5, 8]);
+    assert!(rust_lines(lib, "unclear").is_empty());
+}
+
+#[test]
+fn rust_defaults_use_preceding_arguments_on_both_sides() {
+    let lib = "struct Pair<T,U=T,V=Vec<U>>(T,U,V);
+impl Pair<u8,u8,Vec<u8>> { fn same(&self) {} }
+impl Pair<u16> { fn other(&self) {} }
+fn omitted(p: &Pair<u8>) { p.same(); }
+fn explicit(p: &Pair<u16,u16,Vec<u16>>) { p.other(); }
+fn different(p: &Pair<u8,u16>) { p.same(); }
+fn wrong(p: &Pair<u16,u16,Vec<u8>>) { p.other(); }
+struct Wrap<T,U=Pair<T>>(U,T);
+fn nested(w: &Wrap<u8>) { w.0.same(); }";
+    assert_eq!(rust_lines(lib, "omitted"), [2]);
+    assert_eq!(rust_lines(lib, "explicit"), [3]);
+    assert_eq!(rust_lines(lib, "nested"), [2]);
+    assert!(rust_lines(lib, "different").is_empty());
+    assert!(rust_lines(lib, "wrong").is_empty());
+}
+
+#[test]
+fn rust_qualified_calls_check_the_instantiated_receiver() {
+    let lib = "struct Cell<T,U=T>(T,U);
+trait Read { fn read(&self); }
+impl Read for Cell<u8> { fn read(&self) {} }
+impl Read for Cell<u16> { fn read(&self) {} }
+fn small(c: &Cell<u8,u8>) { Read::read(c); }
+fn large(c: &Cell<u16>) { Read::read(c); }
+fn unknown<T>(c: &Cell<T>) { Read::read(c); }
+fn wrong(c: &Cell<u8,u16>) { Read::read(c); }";
+    assert_eq!(rust_lines(lib, "small"), [2, 3]);
+    assert_eq!(rust_lines(lib, "large"), [2, 4]);
+    assert_eq!(rust_lines(lib, "unknown"), [2]);
+    assert_eq!(rust_lines(lib, "wrong"), [2]);
+}
+
+#[test]
+fn rust_local_bounds_match_collection_and_blanket_patterns() {
+    let lib = "trait Allowed {}
+impl Allowed for Vec<u8> {}
+trait Ready {}
+impl<T: Allowed> Ready for T {}
+struct Sample<T>(T);
+impl<T: Allowed> Sample<T> { fn read(&self) {} }
+impl<T: Ready> Sample<T> { fn show(&self) {} }
+fn good(x: &Sample<Vec<u8>>) { x.read(); x.show(); }
+fn wrong(x: &Sample<Vec<u16>>) { x.read(); x.show(); }
+fn other(x: &Sample<Option<u8>>) { x.read(); x.show(); }
+trait Any {}
+impl<T> Any for T {}
+impl<T: Any> Sample<T> { fn all(&self) {} }
+fn scalar(x: &Sample<u8>) { x.all(); }";
+    assert_eq!(rust_lines(lib, "good"), [6, 7]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert!(rust_lines(lib, "other").is_empty());
+    assert_eq!(rust_lines(lib, "scalar"), [13]);
+}
+
+#[test]
+fn rust_field_arguments_keep_primitives_in_nested_types() {
+    let lib = "struct Parcel<T>(T);
+impl Parcel<u16> { fn fetch(&self) {} }
+impl<T> Parcel<Vec<T>> { fn fetch(&self) {} }
+impl Parcel<u8> { fn fetch(&self) {} }
+struct Two<T> { item: Parcel<T> }
+fn byte(x: Two<u8>) { x.item.fetch(); }
+fn wide(x: Two<u16>) { x.item.fetch(); }
+fn vector(x: Two<Vec<u8>>) { x.item.fetch(); }
+fn unknown<T>(x: Two<T>) { x.item.fetch(); }
+fn wrong(x: Two<u32>) { x.item.fetch(); }";
+    assert_eq!(rust_lines(lib, "byte"), [4]);
+    assert_eq!(rust_lines(lib, "wide"), [2]);
+    assert_eq!(rust_lines(lib, "vector"), [3]);
+    assert!(rust_lines(lib, "unknown").is_empty());
+    assert!(rust_lines(lib, "wrong").is_empty());
+}
+
+#[test]
+fn rust_const_parameters_keep_type_defaults_in_position() {
+    let lib = "struct Slots<const N: usize,T=u8,U=u16>([T; N],U);
+impl Slots<3,u8,u16> { fn pick(&self) {} }
+impl Slots<4,u8,u16> { fn pick(&self) {} }
+fn three(x: &Slots<3>) { x.pick(); }
+fn four(x: &Slots<4,u8>) { x.pick(); }
+fn other(x: &Slots<5>) { x.pick(); }
+fn wrong(x: &Slots<3,u16>) { x.pick(); }
+struct Row<T,const N: usize,U=Vec<T>>(T,[U;N]);
+impl<const N: usize> Row<u16,N,Vec<u16>> { fn hit(&self) {} }
+fn nested(x: &Row<u16,3>) { x.hit(); }
+fn mismatch(x: &Row<u16,3,Vec<u8>>) { x.hit(); }";
+    assert_eq!(rust_lines(lib, "three"), [2]);
+    assert_eq!(rust_lines(lib, "four"), [3]);
+    assert!(rust_lines(lib, "other").is_empty());
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert_eq!(rust_lines(lib, "nested"), [9]);
+    assert!(rust_lines(lib, "mismatch").is_empty());
+}
+
+#[test]
+fn rust_bounded_primitives_retain_their_methods_and_identity() {
+    let lib = "trait Read { fn read(&self); }
+impl Read for u8 { fn read(&self) {} }
+impl Read for u16 { fn read(&self) {} }
+struct Field<T: Read=u8> { value: T }
+impl<T: Read> Field<T> { fn get(&self) -> &T { &self.value } }
+fn field(x: &Field) { x.value.read(); }
+fn result(x: &Field<u16>) { x.get().read(); }
+struct Pair<A,B>(A,B);
+impl<X: Read,Y> Pair<Y,Vec<X>> { fn last(&self) -> &X { &self.1[0] } }
+fn nested(x: &Pair<u8,Vec<u16>>) { x.last().read(); }
+struct Holder<T: Read> { item: Pair<T,T> }
+impl Pair<u8,u8> { fn pick(&self) {} }
+impl Pair<u16,u16> { fn pick(&self) {} }
+fn scalar(x: Holder<u16>) { x.item.pick(); }";
+    assert_eq!(rust_lines(lib, "field"), [1, 2]);
+    assert_eq!(rust_lines(lib, "result"), [1, 3, 5]);
+    assert_eq!(rust_lines(lib, "nested"), [1, 3, 9]);
+    assert_eq!(rust_lines(lib, "scalar"), [13]);
+}
+
+#[test]
+fn rust_unsized_allowance_belongs_to_each_pattern_parameter() {
+    let lib = "trait Read {}
+struct Wrap<T: ?Sized>(Box<T>);
+impl<T: ?Sized> Wrap<T> { fn hit(&self) {} }
+impl<T> Wrap<T> { fn sized(&self) {} }
+fn object(x: &Wrap<dyn Read>) { x.hit(); x.sized(); }
+struct Pair<A: ?Sized,B: ?Sized>(Box<A>,Box<B>);
+impl<X,Y> Pair<Y,X> where X: ?Sized + Read { fn tail(&self) {} }
+fn good(x: &Pair<u8,dyn Read>) { x.tail(); }
+fn bad(x: &Pair<dyn Read,dyn Read>) { x.tail(); }
+fn generic<T: ?Sized>(x: &Wrap<T>) { x.hit(); x.sized(); }";
+    assert_eq!(rust_lines(lib, "object"), [3]);
+    assert_eq!(rust_lines(lib, "good"), [7]);
+    assert!(rust_lines(lib, "bad").is_empty());
+    assert_eq!(rust_lines(lib, "generic"), [3]);
+}
+
+#[test]
+fn rust_intersected_bounds_need_one_receiver_specialization() {
+    let lib = "struct Store<T>(T);
+trait Load { fn load(&self); }
+impl Load for Store<u8> { fn load(&self) {} }
+impl Load for Store<u16> { fn load(&self) {} }
+trait Allowed {}
+impl Allowed for Store<u16> {}
+trait Other {}
+impl Other for Store<u8> {}
+fn selected<T: Load + Allowed>(x: T) { x.load(); }
+fn both<T: Load>(x: T) { x.load(); }
+trait Save { fn save(&self); }
+impl<T> Save for Store<T> { fn save(&self) {} }
+fn wide<T: Allowed + Save>(x: T) { x.save(); }
+fn incompatible<T: Other + Save + Allowed>(x: T) { x.save(); }
+trait Mark {}
+impl<T: Allowed> Mark for T {}
+fn blanket<T: Load + Mark>(x: T) { x.load(); }";
+    assert_eq!(rust_lines(lib, "selected"), [2, 4]);
+    assert_eq!(rust_lines(lib, "both"), [2, 3, 4]);
+    assert_eq!(rust_lines(lib, "wide"), [11, 12]);
+    assert_eq!(rust_lines(lib, "incompatible"), [11]);
+    assert_eq!(rust_lines(lib, "blanket"), [2, 4]);
+}
+
+#[test]
+fn rust_partial_patterns_can_supply_different_receiver_arguments() {
+    let lib = "struct Grid<A,B>(A,B);
+trait Pick { fn pick(&self); }
+impl<T> Pick for Grid<T, u8> { fn pick(&self) {} }
+impl<T> Pick for Grid<T, u16> { fn pick(&self) {} }
+trait Allowed {}
+impl<X> Allowed for Grid<u32, X> {}
+trait Equal {}
+impl<X> Equal for Grid<X, X> {}
+fn common<T: Pick + Allowed>(x: T) { x.pick(); }
+fn diagonal<T: Equal + Pick>(x: T) { x.pick(); }
+fn disjoint<T: Equal + Pick + Allowed>(x: T) { x.pick(); }";
+    assert_eq!(rust_lines(lib, "common"), [2, 3, 4]);
+    assert_eq!(rust_lines(lib, "diagonal"), [2, 3, 4]);
+    assert_eq!(rust_lines(lib, "disjoint"), [2]);
+}
+
+#[test]
+fn rust_const_argument_values_select_the_same_specialization_across_spellings() {
+    let lib = "struct Buffer<const N: usize>;
+impl Buffer<4> { fn hit(&self) {} }
+impl Buffer<0x5usize> { fn hit(&self) {} }
+fn hex(x: &Buffer<0x4>) { x.hit(); }
+fn octal(x: &Buffer<0o4usize>) { x.hit(); }
+fn binary(x: &Buffer<0b1_00>) { x.hit(); }
+fn decimal(x: &Buffer<0_4_usize>) { x.hit(); }
+fn other(x: &Buffer<5>) { x.hit(); }
+fn different(x: &Buffer<0x6>) { x.hit(); }
+struct Letter<const C: char>;
+impl Letter<'A'> { fn upper(&self) {} }
+fn escape(x: &Letter<'\\x41'>) { x.upper(); }
+fn unicode(x: &Letter<'\\u{41}'>) { x.upper(); }
+fn lower(x: &Letter<'a'>) { x.upper(); }";
+    for caller in ["hex", "octal", "binary", "decimal"] {
+        assert_eq!(rust_lines(lib, caller), [2], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "other"), [3]);
+    assert!(rust_lines(lib, "different").is_empty());
+    assert_eq!(rust_lines(lib, "escape"), [11]);
+    assert_eq!(rust_lines(lib, "unicode"), [11]);
+    assert!(rust_lines(lib, "lower").is_empty());
+}
+
+#[test]
+fn rust_foreign_type_arguments_use_import_paths_and_distinguish_namesakes() {
+    let lib = "use std::string::String as Text;
+use std::string as words;
+use std::io::Error as Io;
+use std::fmt::{Error as Format};
+struct Store<T>(T);
+impl Store<Text> { fn read(&self) {} }
+impl Store<Io> { fn read(&self) {} }
+impl Store<Format> { fn read(&self) {} }
+fn plain(x: &Store<String>) { x.read(); }
+fn qualified(x: &Store<std::string::String>) { x.read(); }
+fn module(x: &Store<words::String>) { x.read(); }
+fn io(x: &Store<std::io::Error>) { x.read(); }
+fn fmt(x: &Store<std::fmt::Error>) { x.read(); }
+fn wrong(x: &Store<std::ffi::CString>) { x.read(); }
+mod local { pub struct String; }
+fn local(x: &Store<local::String>) { x.read(); }";
+    for caller in ["plain", "qualified", "module"] {
+        assert_eq!(rust_lines(lib, caller), [6], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "io"), [7]);
+    assert_eq!(rust_lines(lib, "fmt"), [8]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert!(rust_lines(lib, "local").is_empty());
+}
+
+#[test]
+fn rust_argument_identity_also_controls_trait_bounds_and_repeated_parameters() {
+    let lib = "use std::string::String as Text;
+struct Buffer<const N: usize = 0x04>;
+struct Pair<A,B>(A,B);
+impl<T> Pair<T,T> { fn same(&self) {} }
+fn equal(x: &Pair<Buffer,Buffer<0b100>>) { x.same(); }
+fn unequal(x: &Pair<Buffer,Buffer<5>>) { x.same(); }
+fn renamed(x: &Pair<Vec<Text>,Vec<String>>) { x.same(); }
+trait Read<const N: usize> { fn read(&self); }
+struct Item;
+impl Read<4> for Item { fn read(&self) {} }
+impl Read<5> for Item { fn read(&self) {} }
+fn bounded<T: Read<0x4>>(x: T) { x.read(); }
+trait Accept<T> { fn take(&self); }
+impl Accept<Text> for Item { fn take(&self) {} }
+impl Accept<std::ffi::CString> for Item { fn take(&self) {} }
+fn accept<T: Accept<String>>(x: T) { x.take(); }";
+    assert_eq!(rust_lines(lib, "equal"), [4]);
+    assert!(rust_lines(lib, "unequal").is_empty());
+    assert_eq!(rust_lines(lib, "renamed"), [4]);
+    assert_eq!(rust_lines(lib, "bounded"), [8, 10]);
+    assert_eq!(rust_lines(lib, "accept"), [13, 14]);
+}
+
+#[test]
+fn rust_imported_containers_keep_their_inner_argument_identity() {
+    let lib = "use std::vec::Vec as List;
+use std::string::String as Text;
+use std::collections::BTreeMap as Table;
+struct Store<T>(T);
+impl Store<List<Text>> { fn fetch(&self) {} }
+impl Store<Table<u8,Text>> { fn fetch(&self) {} }
+impl Store<Table<u16,Text>> { fn fetch(&self) {} }
+fn list(x: &Store<Vec<String>>) { x.fetch(); }
+fn map(x: &Store<std::collections::BTreeMap<u16,String>>) { x.fetch(); }
+fn wrong(x: &Store<Table<u8,u16>>) { x.fetch(); }
+struct Tag<const N: usize>;
+impl Tag<3> { fn pick(&self) {} }
+impl Tag<4> { fn pick(&self) {} }
+fn braced(x: &Tag<{0b100}>) { x.pick(); }";
+    assert_eq!(rust_lines(lib, "list"), [5]);
+    assert_eq!(rust_lines(lib, "map"), [7]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert_eq!(rust_lines(lib, "braced"), [13]);
+}
+
+#[test]
+fn rust_qualified_dispatch_matches_the_declared_pointer_layers() {
+    let lib = "use std::sync::Arc;
+struct Item;
+trait Read { fn go(self: Arc<Self>); }
+trait Other { fn go(self); }
+impl Read for Item { fn go(self: Arc<Self>) {} }
+impl Other for Arc<Item> { fn go(self) {} }
+fn inner(x: Arc<Item>) { Read::go(x); }
+fn outer(x: Arc<Item>) { Other::go(x); }
+fn wrong(x: Box<Item>) { Read::go(x); }";
+    assert_eq!(rust_lines(lib, "inner"), [3, 5]);
+    assert_eq!(rust_lines(lib, "outer"), [4, 6]);
+    assert_eq!(rust_lines(lib, "wrong"), [3]);
+    let nested = format!(
+        "{lib}\nimpl Read for Arc<Item> {{ fn go(self: Arc<Self>) {{}} }}
+fn nested(x: Arc<Arc<Item>>) {{ Read::go(x); }}"
+    );
+    assert_eq!(rust_lines(&nested, "inner"), [3, 5]);
+    assert_eq!(rust_lines(&nested, "outer"), [4, 6]);
+    assert_eq!(rust_lines(&nested, "nested"), [3, 10]);
+}
+
+#[test]
+fn rust_qualified_receivers_keep_wrappers_belonging_to_self() {
+    let lib = "use std::rc::Rc as Shared;
+use std::pin::Pin;
+struct Item;
+trait ByBox { fn call(self: Box<Self>); }
+trait ByRc { fn call(self: Shared<Self>); }
+trait Pinned { fn call(self: Pin<Box<Self>>); }
+trait Borrow { fn call(&self); }
+impl ByBox for Item { fn call(self: Box<Self>) {} }
+impl ByRc for Item { fn call(self: Shared<Self>) {} }
+impl Pinned for Item { fn call(self: Pin<Box<Self>>) {} }
+impl Borrow for Box<Item> { fn call(&self) {} }
+impl Borrow for Shared<Item> { fn call(&self) {} }
+fn boxed(x: Box<Item>) { ByBox::call(x); }
+fn counted(x: Shared<Item>) { ByRc::call(x); }
+fn pinned(x: Pin<Box<Item>>) { Pinned::call(x); }
+fn borrowed(x: &Shared<Item>) { Borrow::call(x); }
+fn wrong(x: Pin<Shared<Item>>) { Pinned::call(x); }";
+    assert_eq!(rust_lines(lib, "boxed"), [4, 8]);
+    assert_eq!(rust_lines(lib, "counted"), [5, 9]);
+    assert_eq!(rust_lines(lib, "pinned"), [6, 10]);
+    assert_eq!(rust_lines(lib, "borrowed"), [7, 12]);
+    assert_eq!(rust_lines(lib, "wrong"), [6]);
+}
+
+#[test]
+fn rust_standard_reexports_agree_in_bounds_and_nested_receivers() {
+    let lib = "use core::fmt::Error as Format;
+use std::collections::hash_map::HashMap as Map;
+struct Store<T>(T);
+impl Store<Vec<Format>> { fn read(&self) {} }
+impl Store<Vec<std::io::Error>> { fn read(&self) {} }
+impl Store<Map<u8, Format>> { fn read(&self) {} }
+fn fmt(x: &Store<Vec<std::fmt::Error>>) { x.read(); }
+fn io(x: &Store<Vec<std::io::Error>>) { x.read(); }
+fn map(x: &Store<std::collections::HashMap<u8,std::fmt::Error>>) { x.read(); }
+fn wrong(x: &Store<std::collections::BTreeMap<u8,Format>>) { x.read(); }
+trait Read<T> { fn get(&self); }
+struct Item;
+impl Read<Format> for Item { fn get(&self) {} }
+impl Read<std::io::Error> for Item { fn get(&self) {} }
+fn bounded<T: Read<std::fmt::Error>>(x: T) { x.get(); }
+struct Pair<A,B>(A,B);
+impl<T> Pair<T,T> { fn same(&self) {} }
+fn repeated(x: &Pair<core::time::Duration,std::time::Duration>) { x.same(); }";
+    assert_eq!(rust_lines(lib, "fmt"), [4]);
+    assert_eq!(rust_lines(lib, "io"), [5]);
+    assert_eq!(rust_lines(lib, "map"), [6]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert_eq!(rust_lines(lib, "bounded"), [11, 13]);
+    assert_eq!(rust_lines(lib, "repeated"), [17]);
+}
+
+#[test]
+fn rust_external_namesakes_need_evidence_for_an_alias() {
+    let lib = "use left::Token as First;
+struct Store<T>(T);
+impl Store<First> { fn read(&self) {} }
+impl Store<right::Token> { fn read(&self) {} }
+fn left_token(x: &Store<left::Token>) { x.read(); }
+fn right_token(x: &Store<right::Token>) { x.read(); }
+fn unproven(x: &Store<left::inner::Token>) { x.read(); }
+trait Fallback { fn get(&self); }
+impl<T> Fallback for Store<T> { fn get(&self) {} }
+impl Store<First> { fn get(&self) {} }
+fn possible_alias(x: &Store<right::Alias>) { x.get(); }";
+    assert_eq!(rust_lines(lib, "left_token"), [3]);
+    assert_eq!(rust_lines(lib, "right_token"), [4]);
+    assert!(rust_lines(lib, "unproven").is_empty());
+    assert!(rust_lines(lib, "possible_alias").is_empty());
+}
+
+#[test]
+fn rust_distinct_external_types_select_only_the_matching_trait_impl() {
+    let lib = "struct Store<T>(T);
+trait Read { fn read(&self); }
+impl Read for Store<left::Token> { fn read(&self) {} }
+impl Read for Store<right::Token> { fn read(&self) {} }
+fn left_token(x: &Store<left::Token>) { x.read(); }
+fn right_token(x: &Store<right::Token>) { x.read(); }
+fn qualified(x: &Store<right::Token>) { Read::read(x); }
+fn unproven(x: &Store<left::inner::Token>) { x.read(); }";
+    assert_eq!(rust_lines(lib, "left_token"), [3]);
+    assert_eq!(rust_lines(lib, "right_token"), [4]);
+    assert_eq!(rust_lines(lib, "qualified"), [2, 4]);
+    assert!(rust_lines(lib, "unproven").is_empty());
+}
+
+#[test]
+fn rust_unverified_bound_paths_cannot_select_a_competing_method() {
+    let lib = "struct Item;
+struct Store<T>(T);
+trait Allowed<A> {}
+impl Allowed<left::Token> for Item {}
+trait Fallback { fn read(&self); }
+impl<T> Fallback for Store<T> { fn read(&self) {} }
+impl<T: Allowed<right::Alias>> Store<T> { fn read(&self) {} }
+fn alias(x: &Store<Item>) { x.read(); }
+trait Mark {}
+impl Mark for left::Token {}
+impl<T: Mark> Store<T> { fn get(&self) {} }
+trait Other { fn get(&self); }
+impl<T> Other for Store<T> { fn get(&self) {} }
+fn possible(x: &Store<right::Alias>) { x.get(); }
+fn exact(x: &Store<left::Token>) { x.get(); }";
+    assert!(rust_lines(lib, "alias").is_empty());
+    assert!(rust_lines(lib, "possible").is_empty());
+    assert_eq!(rust_lines(lib, "exact"), [11]);
+}
+
+#[test]
+fn rust_nominal_defaults_are_independent_of_fields() {
+    let lib = "enum Choice<T = u8, U = T> { Left(T), Right(U) }
+impl Choice<u8,u8> { fn pick(&self) {} }
+impl Choice<u16,u16> { fn pick(&self) {} }
+fn omitted(x: &Choice) { x.pick(); }
+fn dependent(x: &Choice<u16>) { x.pick(); }
+fn explicit(x: &Choice<u16,u16>) { x.pick(); }
+fn wrong(x: &Choice<u8,u16>) { x.pick(); }
+enum Slots<'a, const N: usize = 3, T = u8, U = T> { Data(&'a [T;N], U) }
+impl Slots<'_,3,u8,u8> { fn read(&self) {} }
+impl Slots<'_,4,u16,u16> { fn read(&self) {} }
+fn first(x: &Slots<'_>) { x.read(); }
+fn second(x: &Slots<'_,4,u16>) { x.read(); }
+struct Empty<const N: usize = 2>;
+impl Empty<2> { fn read(&self) {} }
+fn empty(x: &Empty) { x.read(); }
+union Word<T: Copy = u16> { value: T }
+impl Word<u16> { fn read(&self) {} }
+fn union_value(x: &Word) { x.read(); }";
+    for (caller, line) in [
+        ("omitted", 2),
+        ("dependent", 3),
+        ("explicit", 3),
+        ("first", 9),
+        ("second", 10),
+        ("empty", 14),
+        ("union_value", 17),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [line], "{caller}");
+    }
+    assert!(rust_lines(lib, "wrong").is_empty());
+}
+
+#[test]
+fn rust_named_trait_dispatch_obeys_the_actual_receiver_bounds() {
+    let lib = "trait A { fn hit(&self); }
+trait B { fn hit(&self); }
+struct Both;
+struct OnlyA;
+impl A for Both { fn hit(&self) {} }
+impl B for Both { fn hit(&self) {} }
+impl A for OnlyA { fn hit(&self) {} }
+fn named<T: A+B>(x: &T) { A::hit(x); }
+fn other<T: A+B>(x: &T) { B::hit(x); }
+fn opaque(x: &(impl A+B)) { A::hit(x); }
+fn unrestricted(x: &impl A) { A::hit(x); }
+trait Sub: A+B {}
+impl Sub for Both {}
+fn object(x: &dyn Sub) { A::hit(x); }
+trait Make { fn make(x: &OnlyA) -> Self; }
+impl Make for Both { fn make(_: &OnlyA) -> Self { Both } }
+fn constructor(x: &OnlyA) -> Both { Make::make(x) }";
+    for caller in ["named", "opaque", "object"] {
+        assert_eq!(rust_lines(lib, caller), [1, 5], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "other"), [2, 6]);
+    assert_eq!(rust_lines(lib, "unrestricted"), [1, 5, 7]);
+    assert_eq!(rust_lines(lib, "constructor"), [15, 16]);
+}
+
+#[test]
+fn rust_qualified_calls_filter_specialized_supertraits_after_peeling_pointers() {
+    let lib = "use std::sync::Arc;
+trait Base<T> { fn hit(self: Arc<Arc<Self>>); }
+trait Sub<T>: Base<T> {}
+struct Both;
+struct Other;
+impl Base<u8> for Both { fn hit(self: Arc<Arc<Self>>) {} }
+impl Base<u16> for Both { fn hit(self: Arc<Arc<Self>>) {} }
+impl Base<u8> for Other { fn hit(self: Arc<Arc<Self>>) {} }
+impl Sub<u8> for Both {}
+fn inferred<T: Sub<u8>>(x: Arc<Arc<T>>) { Base::hit(x); }
+fn explicit<T: Sub<u8>>(x: Arc<Arc<T>>) { Base::<u8>::hit(x); }
+fn multiple<T: Base<u8> + Base<u16>>(x: Arc<Arc<T>>) { Base::<u16>::hit(x); }";
+    assert_eq!(rust_lines(lib, "inferred"), [2, 6]);
+    assert_eq!(rust_lines(lib, "explicit"), [2, 6]);
+    assert_eq!(rust_lines(lib, "multiple"), [2, 7]);
+}
+
+#[test]
+fn rust_qualified_dispatch_caps_only_the_filtered_implementations() {
+    let mut lib = String::from("trait A { fn hit(&self); }\ntrait B {}\n");
+    for i in 0..10 {
+        lib.push_str(&format!(
+            "struct S{i}; impl A for S{i} {{ fn hit(&self) {{}} }}\n"
+        ));
+    }
+    lib.push_str(
+        "impl B for S9 {}
+fn bounded<T: A+B>(x: &T) { A::hit(x); }
+fn all<T: A>(x: &T) { A::hit(x); }",
+    );
+    assert_eq!(rust_lines(&lib, "bounded"), [1, 12]);
+    assert_eq!(rust_lines(&lib, "all"), [1]);
+}
+
+#[test]
+fn rust_tuple_commas_and_arity_distinguish_inherent_implementations() {
+    let lib = "struct Store<T>(T);
+impl Store<(u8,)> { fn hit(&self) {} }
+impl Store<u8> { fn hit(&self) {} }
+impl Store<()> { fn hit(&self) {} }
+impl Store<(u8,u16)> { fn hit(&self) {} }
+impl Store<((u8,),)> { fn hit(&self) {} }
+impl Store<((),)> { fn hit(&self) {} }
+fn scalar(x: &Store<((u8 /* , */))>) { x.hit(); }
+fn single(x: &Store<((u8) /* element */, )>) { x.hit(); }
+fn grouped(x: &Store<((u8,))>) { x.hit(); }
+fn unit(x: &Store<(())>) { x.hit(); }
+fn pair(x: &Store<(u8,u16,)>) { x.hit(); }
+fn nested(x: &Store<((u8,),)>) { x.hit(); }
+fn one_unit(x: &Store<((),)>) { x.hit(); }
+fn order(x: &Store<(u16,u8)>) { x.hit(); }
+fn extra(x: &Store<(u8,u16,u32)>) { x.hit(); }
+fn unknown(x: &Store<(Missing,)>) { x.hit(); }";
+    for (caller, line) in [
+        ("scalar", 3),
+        ("single", 2),
+        ("grouped", 2),
+        ("unit", 4),
+        ("pair", 5),
+        ("nested", 6),
+        ("one_unit", 7),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [line], "{caller}");
+    }
+    for caller in ["order", "extra", "unknown"] {
+        assert!(rust_lines(lib, caller).is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_tuple_arguments_survive_substitution_and_trait_selection() {
+    let lib = "struct Store<T>(T);
+trait Read { fn get(&self); }
+impl Read for Store<u8> { fn get(&self) {} }
+impl Read for Store<(u8,)> { fn get(&self) {} }
+impl Read for Store<(u16,)> { fn get(&self) {} }
+struct Wrap<T,U=(T,)>(Store<U>,T);
+fn defaulted(x: &Wrap<u8>) { x.0.get(); }
+fn explicit(x: &Store<(u16,)>) { Read::get(x); }
+fn scalar(x: &Store<(u8)>) { Read::get(x); }
+impl<T> Store<(T,T)> { fn same(&self) {} }
+fn equal(x: &Store<((u8,),(u8,))>) { x.same(); }
+fn unequal(x: &Store<((u8,),u8)>) { x.same(); }
+fn unknown(x: &Store<((Missing,),(Missing,))>) { x.same(); }
+trait Allowed {}
+impl Allowed for (u8,) {}
+impl<T: Allowed> Store<T> { fn checked(&self) {} }
+fn allowed(x: &Store<(u8,)>) { x.checked(); }
+fn denied(x: &Store<u8>) { x.checked(); }";
+    assert_eq!(rust_lines(lib, "defaulted"), [4]);
+    assert_eq!(rust_lines(lib, "explicit"), [2, 5]);
+    assert_eq!(rust_lines(lib, "scalar"), [2, 3]);
+    assert_eq!(rust_lines(lib, "equal"), [10]);
+    assert_eq!(rust_lines(lib, "allowed"), [16]);
+    for caller in ["unequal", "unknown", "denied"] {
+        assert!(rust_lines(lib, caller).is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_tuple_trait_arguments_keep_their_shape() {
+    let lib = "trait Pick<T> { fn pick(&self); }
+struct Item;
+impl Pick<u8> for Item { fn pick(&self) {} }
+impl Pick<(u8,)> for Item { fn pick(&self) {} }
+impl Pick<()> for Item { fn pick(&self) {} }
+impl Pick<(u8,u16)> for Item { fn pick(&self) {} }
+fn scalar<T: Pick<((u8))>>(x: T) { x.pick(); }
+fn single<T: Pick<((u8,))>>(x: T) { x.pick(); }
+fn unit(x: &Item) { Pick::<()>::pick(x); }
+fn pair(x: &Item) { Pick::<(u8,u16,)>::pick(x); }
+fn unknown(x: &Item) { Pick::<(Missing,)>::pick(x); }";
+    for (caller, line) in [("scalar", 3), ("single", 4), ("unit", 5), ("pair", 6)] {
+        assert_eq!(rust_lines(lib, caller), [1, line], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "unknown"), [1]);
+}
+
+#[test]
+fn rust_arrays_match_elements_and_lengths_without_collapsing_slices() {
+    let lib = "struct Store<T: ?Sized>(T);
+trait Read { fn load(&self); }
+impl Read for Store<[u8;4]> { fn load(&self) {} }
+impl Read for Store<[u8;5]> { fn load(&self) {} }
+impl Read for Store<[u8]> { fn load(&self) {} }
+impl Read for Store<[u16;5]> { fn load(&self) {} }
+fn four(x: &Store<[u8;0b1_00usize]>) { Read::load(x); }
+fn five(x: &Store<[u8;{5}]>) { Read::load(x); }
+fn slice(x: &Store<[u8]>) { Read::load(x); }
+fn other(x: &Store<[u16;5]>) { Read::load(x); }
+fn unknown(x: &Store<[u8;MISSING]>) { Read::load(x); }
+fn wrong(x: &Store<[u8;6]>) { Read::load(x); }
+struct Wrap<const N: usize, T=[u8; N]>(Store<T>);
+fn defaulted(x: &Wrap<5>) { x.0.load(); }
+impl<const N: usize> Store<([u8;N],[u16;N])> { fn same(&self) {} }
+fn equal(x: &Store<([u8;0x04],[u16;4])>) { x.same(); }
+fn unequal(x: &Store<([u8;5],[u16;4])>) { x.same(); }
+fn unclear(x: &Store<([u8;A],[u16;B])>) { x.same(); }";
+    for (caller, line) in [("four", 3), ("five", 4), ("slice", 5), ("other", 6)] {
+        assert_eq!(rust_lines(lib, caller), [2, line], "{caller}");
+    }
+    for caller in ["unknown", "wrong"] {
+        assert_eq!(rust_lines(lib, caller), [2], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "defaulted"), [4]);
+    assert_eq!(rust_lines(lib, "equal"), [15]);
+    for caller in ["unequal", "unclear"] {
+        assert!(rust_lines(lib, caller).is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_array_shapes_in_trait_arguments_and_inherent_impls() {
+    let lib = "struct Item;
+trait Pick<T: ?Sized> { fn pick(&self); }
+impl Pick<[u8;4]> for Item { fn pick(&self) {} }
+impl Pick<[u8;5]> for Item { fn pick(&self) {} }
+impl Pick<[u8]> for Item { fn pick(&self) {} }
+fn array(x: &Item) { Pick::<[u8;5usize]>::pick(x); }
+fn slice<T: Pick<[u8]>>(x: T) { x.pick(); }
+fn unknown(x: &Item) { Pick::<[u8;MISSING]>::pick(x); }
+struct Store<T>(T);
+impl Store<[u8;5]> { fn hit(&self) {} }
+impl Store<[u8;4]> { fn hit(&self) {} }
+impl Store<&[u8;4]> { fn hit(&self) {} }
+impl Store<&mut [u8;4]> { fn hit(&self) {} }
+impl Store<Result<[u8;4],u8>> { fn hit(&self) {} }
+impl Store<Result<[u8;4],u16>> { fn hit(&self) {} }
+fn four(x: &Store<[u8;4]>) { x.hit(); }
+fn borrowed(x: &Store<&[u8;4]>) { x.hit(); }
+fn mutable(x: &Store<&mut [u8;4]>) { x.hit(); }
+fn wrapped(x: &Store<Result<[u8;4],u16>>) { x.hit(); }
+fn opaque(x: &Store<[u8;MISSING]>) { x.hit(); }";
+    assert_eq!(rust_lines(lib, "array"), [2, 4]);
+    assert_eq!(rust_lines(lib, "slice"), [2, 5]);
+    assert_eq!(rust_lines(lib, "unknown"), [2]);
+    for (caller, line) in [
+        ("four", 11),
+        ("borrowed", 12),
+        ("mutable", 13),
+        ("wrapped", 15),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [line], "{caller}");
+    }
+    assert!(rust_lines(lib, "opaque").is_empty());
+}
+
+#[test]
+fn rust_nested_recursion_uses_the_direct_recursion_reason() {
+    let lib = "fn outer() {
+    fn inner() { inner(); }
+    fn typed<T>() { typed::<T>(); }
+    fn hidden(hidden: fn()) { hidden(); }
+    inner();
+    typed::<u8>();
+}";
+    let calls = rust_call_records(&[("src/lib.rs", lib.as_bytes())]);
+    for f in ["inner", "typed"] {
+        let reasons: Vec<_> = calls
+            .iter()
+            .filter(|(from, _, _, _)| from == f)
+            .map(|(_, _, _, reason)| reason.as_str())
+            .collect();
+        assert_eq!(
+            reasons,
+            ["direct recursion: call expression resolved to the caller itself"],
+            "{calls:?}"
+        );
+    }
+    assert_eq!(rust_lines(lib, "outer"), [2, 3]);
+    assert!(rust_lines(lib, "hidden").is_empty());
+}
+
+#[test]
+fn rust_array_elements_keep_their_methods_through_wrappers() {
+    let lib = "struct Item;
+impl Item { fn hit(&self) {} }
+fn direct(a: &[Item; 3]) { a[0].hit(); }
+fn nested(a: Option<&[Item; 3]>) { a.unwrap()[0].hit(); }
+fn first(a: Result<[Item; 3], u8>) { a.unwrap().first().unwrap().hit(); }
+fn refs(a: [&Item; 3]) { a[1].hit(); }
+fn boxed(a: Box<&Item>) { a.hit(); }";
+    for caller in ["direct", "nested", "first", "refs", "boxed"] {
+        assert_eq!(rust_lines(lib, caller), [2], "{caller}");
+    }
+}
+
+#[test]
+fn rust_const_array_patterns_bind_lengths_in_trait_arguments() {
+    let lib = "struct Item;
+trait Pick<T> { fn pick(&self); }
+impl<const N: usize> Pick<[u8;N]> for Item { fn pick(&self) {} }
+impl Pick<[u16;4]> for Item { fn pick(&self) {} }
+impl<const N: usize> Pick<([u8;N],[u16;N])> for Item { fn pick(&self) {} }
+impl Pick<Option<[u8;4]>> for Item { fn pick(&self) {} }
+impl Pick<Option<[u8;5]>> for Item { fn pick(&self) {} }
+fn generic(x: &Item) { Pick::<[u8;4]>::pick(x); }
+fn repeated(x: &Item) { Pick::<([u8;4],[u16;4])>::pick(x); }
+fn unequal(x: &Item) { Pick::<([u8;4],[u16;5])>::pick(x); }
+fn wrapped(x: &Item) { Pick::<Option<[u8;5]>>::pick(x); }
+fn unknown(x: &Item) { Pick::<[u16;MISSING]>::pick(x); }";
+    for (caller, line) in [("generic", 3), ("repeated", 5), ("wrapped", 7)] {
+        assert_eq!(rust_lines(lib, caller), [2, line], "{caller}");
+    }
+    for caller in ["unequal", "unknown"] {
+        assert_eq!(rust_lines(lib, caller), [2], "{caller}");
+    }
+}
+
+#[test]
+fn rust_supertrait_lengths_substitute_inside_arrays() {
+    let lib = "trait Pick<T> { fn pick(&self); }
+trait Read<const N: usize>: Pick<[u8;N]> {}
+struct Item;
+impl Pick<[u8;4]> for Item { fn pick(&self) {} }
+impl Pick<[u8;5]> for Item { fn pick(&self) {} }
+impl Read<5> for Item {}
+fn bounded<T: Read<5>>(x: T) { x.pick(); }";
+    assert_eq!(rust_lines(lib, "bounded"), [1, 5]);
+}
+
+#[test]
+fn rust_scoped_recursion_keeps_namesakes_and_ignores_callbacks() {
+    let lib = "fn walk() {}
+fn left() {
+    fn walk() { walk(); }
+    walk();
+}
+fn right() {
+    fn walk() { walk(); }
+    walk();
+}
+fn callback() {
+    fn accept(_: fn()) {}
+    fn walk() { accept(walk); }
+    walk();
+}
+fn shadow() {
+    fn walk(walk: fn()) { walk(); }
+}";
+    assert_eq!(rust_lines(lib, "left"), [3]);
+    assert_eq!(rust_lines(lib, "right"), [7]);
+    assert_eq!(rust_lines(lib, "callback"), [12]);
+    assert_eq!(rust_lines(lib, "walk"), [3, 7, 11]);
+}
+
+#[test]
+fn rust_structural_arguments_select_only_the_proven_trait_method() {
+    let lib = "struct Item;
+trait Take<T> { fn take(&self, v: T); }
+impl Take<Vec<u8>> for Item { fn take(&self, _: Vec<u8>) {} }
+impl Take<Vec<u16>> for Item { fn take(&self, _: Vec<u16>) {} }
+impl Take<String> for Item { fn take(&self, _: String) {} }
+fn bytes<T: Take<Vec<u8>>+Take<String>>(x:T, v:Vec<u8>) { x.take(v); }
+fn wide<T: Take<Vec<u8>>+Take<Vec<u16>>>(x:T, v:Vec<u16>) { x.take(v); }
+fn string<T: Take<Vec<u8>>+Take<String>>(x:T, s:String) { x.take(s); }
+fn unknown<T: Take<Vec<u8>>+Take<String>>(x:T, s:Missing) { x.take(s); }
+impl Take<([u8;4],)> for Item { fn take(&self, _: ([u8;4],)) {} }
+fn tuple<T: Take<([u8;4],)>+Take<String>>(x:T, v:([u8;0x04],)) { x.take(v); }
+struct Wrap<T>(T);
+impl Take<Wrap<Vec<u8>>> for Item { fn take(&self, _: Wrap<Vec<u8>>) {} }
+fn nested<T: Take<Wrap<Vec<u8>>>+Take<String>>(x:T, v:Wrap<Vec<u8>>) { x.take(v); }";
+    for (caller, line) in [
+        ("bytes", 3),
+        ("wide", 4),
+        ("string", 5),
+        ("tuple", 10),
+        ("nested", 13),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [2, line], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "unknown"), [2]);
+}
+
+#[test]
+fn rust_receiver_slots_instantiate_array_bounds_before_lookup() {
+    let lib = "trait Pick<T> {}
+struct Item;
+impl Pick<[u8;4]> for Item {}
+struct Store<T,const N:usize>(T);
+trait Read { fn read(&self); }
+impl<T,const N:usize> Store<T,N> where T: Pick<[u8;N]> { fn load(&self) {} }
+impl<T:Pick<[u8;N]>,const N:usize> Read for Store<T,N> { fn read(&self) {} }
+fn valid(x:&Store<Item,4>) { x.load(); Read::read(x); }
+fn wrong(x:&Store<Item,5>) { x.load(); Read::read(x); }
+fn unknown(x:&Store<Item,MISSING>) { x.load(); Read::read(x); }
+struct Other<const N:usize,T>(T);
+impl<const N:usize,T:Pick<[u8;N]>> Other<N,T> { fn open(&self) {} }
+fn reordered(x:&Other<0x4,Item>) { x.open(); }
+fn mismatch(x:&Other<5,Item>) { x.open(); }";
+    assert_eq!(rust_lines(lib, "valid"), [5, 6, 7]);
+    assert_eq!(rust_lines(lib, "wrong"), [5]);
+    assert_eq!(rust_lines(lib, "unknown"), [5]);
+    assert_eq!(rust_lines(lib, "reordered"), [12]);
+    assert!(rust_lines(lib, "mismatch").is_empty());
+}
+
+#[test]
+fn rust_pointer_methods_match_the_whole_layer_before_dereferencing() {
+    let lib = "struct Item;
+trait Act { fn go(&self); }
+impl Item { fn go(&self) {} }
+impl Act for Box<&Item> { fn go(&self) {} }
+impl Act for Box<&mut Item> { fn go(&self) {} }
+impl Act for Box<Box<&Item>> { fn go(&self) {} }
+impl Act for Box<[u8;4]> { fn go(&self) {} }
+fn borrowed(x:Box<&Item>) { x.go(); }
+fn mutable(x:Box<&mut Item>) { x.go(); }
+fn nested(x:Box<Box<&Item>>) { x.go(); }
+fn array(x:Box<[u8;4]>) { x.go(); }
+fn plain(x:Box<Item>) { x.go(); }
+fn explicit(x:Box<&Item>) { (*x).go(); }
+fn inner(x:Box<Box<&Item>>) { (*x).go(); }";
+    for (caller, line) in [
+        ("borrowed", 4),
+        ("mutable", 5),
+        ("nested", 6),
+        ("array", 7),
+        ("plain", 3),
+        ("explicit", 3),
+        ("inner", 4),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [line], "{caller}");
+    }
+}
+
+#[test]
+fn rust_pointer_dot_calls_skip_associated_functions_before_matching() {
+    let lib = "struct Item;
+impl Item { fn go(&self) {} }
+trait Act { fn go(); fn stop() {} }
+impl Act for Box<&Item> { fn go() {} }
+impl Act for Box<Box<&Item>> { fn go() {} }
+trait Run { fn go(&self) {} }
+impl Run for Box<Box<&Item>> {}
+fn borrowed(x:Box<&Item>) { x.go(); }
+fn defaulted(x:Box<&Item>) { x.stop(); }
+fn nested(x:Box<Box<&Item>>) { x.go(); }
+fn explicit(x:Box<Box<&Item>>) { (*x).go(); }
+fn path() { <Box<&Item> as Act>::go(); }
+fn provided() { <Box<&Item> as Act>::stop(); }
+fn bounded<T: Act>() { T::go(); }";
+    assert_eq!(rust_lines(lib, "borrowed"), [2]);
+    assert!(rust_lines(lib, "defaulted").is_empty());
+    assert_eq!(rust_lines(lib, "nested"), [6]);
+    assert_eq!(rust_lines(lib, "explicit"), [2]);
+    assert_eq!(rust_lines(lib, "path"), [3, 4]);
+    assert_eq!(rust_lines(lib, "provided"), [3]);
+    assert_eq!(rust_lines(lib, "bounded"), [3, 4, 5]);
+}
+
+#[test]
+fn rust_pointer_associated_functions_do_not_hide_method_results() {
+    let lib = "struct Item;
+struct Next;
+impl Next { fn done(&self) {} }
+impl Item { fn get(&self) -> Next { Next } }
+trait Factory { fn get() -> Item { Item } }
+impl Factory for Box<&mut Item> {}
+fn chain(x:Box<&mut Item>) { x.get().done(); }
+fn missing(x:Box<&mut Item>) { x.done(); }";
+    assert_eq!(rust_lines(lib, "chain"), [3, 4]);
+    assert!(rust_lines(lib, "missing").is_empty());
+}
+
+#[test]
+fn rust_macro_methods_need_a_receiver_for_dot_calls() {
+    let lib = "macro_rules! cfg_enabled { ($($i:item)*) => { $($i)* }; }
+struct Item;
+cfg_enabled! {
+    impl Item {
+        fn make() {}
+        fn with_arg(x: self::Item) {}
+        fn shared(&self) {}
+        fn owned(self) {}
+        fn typed(self: Box<Self>) {}
+        fn generic<'a,T: Fn()>(&'a mut self, f: T) {}
+    }
+}
+impl Item {
+    cfg_enabled! {
+        fn reset() {}
+        fn clear(&mut self) {}
+    }
+}
+fn missing(x: Item) { x.make(); x.with_arg(Item); x.reset(); }
+fn valid(mut x: Item) { x.shared(); x.clear(); x.generic(|| {}); x.owned(); }
+fn boxed(x: Box<Item>) { x.typed(); }
+fn paths() { Item::make(); Item::with_arg(Item); Item::reset(); }";
+    assert!(rust_lines(lib, "missing").is_empty());
+    assert_eq!(rust_lines(lib, "valid"), [7, 8, 10, 16]);
+    assert_eq!(rust_lines(lib, "boxed"), [9]);
+    assert_eq!(rust_lines(lib, "paths"), [5, 6, 15]);
+}
+
+#[test]
+fn rust_macro_methods_only_read_the_parameter_group() {
+    let lib = "macro_rules! cfg_enabled { ($item:item) => { $item }; }
+macro_rules! result { ($ignore:tt) => { u8 }; }
+struct Item;
+cfg_enabled! {
+    impl Item {
+        fn factory() -> result!(self) { 1 }
+        fn /* receiver */ supported(&self) -> u8 { 2 }
+    }
+}
+fn actual(x: Item) { x.supported(); }
+fn path() { Item::factory(); }
+fn invalid(x: Item) { x.factory(); }";
+    assert_eq!(rust_lines(lib, "actual"), [7]);
+    assert_eq!(rust_lines(lib, "path"), [6]);
+    assert!(rust_lines(lib, "invalid").is_empty());
+}
+
+#[test]
+fn rust_qualified_trait_arguments_share_the_receiver_bindings() {
+    let lib = "struct Store<T>(T);
+trait Pick<T> { fn pick(&self); }
+impl<T> Pick<T> for Store<T> { fn pick(&self) {} }
+impl Pick<u8> for Store<u16> { fn pick(&self) {} }
+fn specialized(x:&Store<u16>) { Pick::<u8>::pick(x); }
+fn same(x:&Store<u8>) { Pick::<u8>::pick(x); }
+fn wrong(x:&Store<u16>) { Pick::<u32>::pick(x); }
+trait Pair<A,B> { fn pair(&self); }
+impl<T> Pair<T,Option<T>> for Store<T> { fn pair(&self) {} }
+fn nested(x:&Store<u8>) { Pair::<u8,Option<u8>>::pair(x); }
+fn inconsistent(x:&Store<u8>) { Pair::<u8,Option<u16>>::pair(x); }
+trait Index<const N:usize> { fn index(&self); }
+struct Buffer<const N:usize>;
+impl<const N:usize> Index<N> for Buffer<N> { fn index(&self) {} }
+fn known(x:&Buffer<4>) { Index::<0x4>::index(x); }
+fn distinct(x:&Buffer<4>) { Index::<5>::index(x); }";
+    for (caller, expected) in [
+        ("specialized", &[2, 4][..]),
+        ("same", &[2, 3]),
+        ("wrong", &[2]),
+        ("nested", &[8, 9]),
+        ("inconsistent", &[8]),
+        ("known", &[12, 14]),
+        ("distinct", &[12]),
+    ] {
+        assert_eq!(rust_lines(lib, caller), expected, "{caller}");
+    }
+}
+
+#[test]
+fn rust_trait_bindings_apply_to_local_requirements() {
+    let lib = "trait Mark<T> {}
+struct Key;
+impl Mark<u8> for Key {}
+struct Store<T>(T);
+trait Read<U> { fn read(&self); }
+impl<T: Mark<U>,U> Read<U> for Store<T> { fn read(&self) {} }
+fn valid(x:&Store<Key>) { Read::<u8>::read(x); }
+fn wrong(x:&Store<Key>) { Read::<u16>::read(x); }
+trait Take<T> {}
+impl<T> Take<T> for Store<T> {}
+struct Holder<T>(T);
+impl<T:Take<u8>> Holder<T> { fn open(&self) {} }
+fn same(x:&Holder<Store<u8>>) { x.open(); }
+fn other(x:&Holder<Store<u16>>) { x.open(); }";
+    assert_eq!(rust_lines(lib, "valid"), [5, 6]);
+    assert_eq!(rust_lines(lib, "wrong"), [5]);
+    assert_eq!(rust_lines(lib, "same"), [12]);
+    assert!(rust_lines(lib, "other").is_empty());
+}
+
+#[test]
+fn rust_braced_return_macros_keep_the_actual_method_body() {
+    let lib = "macro_rules! cfg_enabled { ($item:item) => { $item }; }
+macro_rules! result { () => { u8 }; }
+struct Item;
+cfg_enabled! {
+    impl Item {
+        fn get(&self) -> result!{} { 1 }
+        fn make() -> result! /* gap */ {} { 2 }
+        fn other(&self) -> result!() { 3 }
+    }
+}
+fn valid(x:Item) { x.get(); x.other(); Item::make(); }
+fn invalid(x:Item) { x.make(); }";
+    assert_eq!(rust_lines(lib, "valid"), [6, 7, 8]);
+    assert!(rust_lines(lib, "invalid").is_empty());
+}
+
+#[test]
+fn rust_trait_defaults_apply_in_the_declaration_scope() {
+    let lib = "mod def {
+    pub struct Tag;
+    pub trait Pick<A = Tag, B = Option<A>, const N: usize = 4> { fn pick(&self); }
+}
+use def::Pick;
+struct Tag;
+struct A;
+struct B;
+struct C;
+impl Pick for A { fn pick(&self) {} }
+impl Pick<Tag> for B { fn pick(&self) {} }
+impl Pick<Tag, Option<Tag>, 5> for C { fn pick(&self) {} }
+fn implicit(x:&dyn Pick) { x.pick(); }
+fn explicit(x:&dyn Pick<def::Tag, Option<def::Tag>, 4>) { x.pick(); }
+fn local<X: Pick<Tag>>(x:X) { x.pick(); }
+fn other(x:&dyn Pick<Tag, Option<Tag>, 5>) { x.pick(); }
+fn infer(x:&C) { Pick::pick(x); }
+fn selected(x:&B) { Pick::<Tag>::pick(x); }
+trait Child: Pick<Tag> {}
+impl Child for B {}
+fn child(x:&dyn Child) { x.pick(); }";
+    for (caller, expected) in [
+        ("implicit", 10),
+        ("explicit", 10),
+        ("local", 11),
+        ("other", 12),
+        ("infer", 12),
+        ("selected", 11),
+        ("child", 11),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [3, expected], "{caller}");
+    }
+}
+
+#[test]
+fn rust_nested_caller_parameters_share_one_substitution() {
+    let lib = "trait Fetch<A,B> { fn fetch(&self); }
+struct Store<T>(T);
+impl<T> Fetch<T,Option<T>> for Store<T> { fn fetch(&self) {} }
+impl Fetch<u8,Option<u16>> for Store<u16> { fn fetch(&self) {} }
+struct Local;
+impl Fetch<u16,Option<u16>> for Local { fn fetch(&self) {} }
+fn repeated<T,X:Fetch<T,Option<T>>>(x:&X) { x.fetch(); }
+fn split<U,V,X:Fetch<U,Option<V>>>(x:&X) { x.fetch(); }
+fn fixed<X:Fetch<u8,Option<u16>>>(x:&X) { x.fetch(); }
+fn nested<T,X:Fetch<u16,Option<T>>>(x:&X) { x.fetch(); }
+fn concrete(x:&Store<u16>) { Fetch::<u8,Option<u16>>::fetch(x); }
+fn opaque(x:&Store<u16>) { Fetch::<Missing,Option<u16>>::fetch(x); }
+fn unknown(x:&Store<u16>) { Fetch::<u16,Option<Missing>>::fetch(x); }";
+    assert_eq!(rust_lines(lib, "repeated"), [1, 3, 6]);
+    assert_eq!(rust_lines(lib, "split"), [1, 3, 4, 6]);
+    assert_eq!(rust_lines(lib, "fixed"), [1, 4]);
+    assert_eq!(rust_lines(lib, "nested"), [1, 3, 6]);
+    assert_eq!(rust_lines(lib, "concrete"), [1, 4]);
+    assert_eq!(rust_lines(lib, "opaque"), [1]);
+    assert_eq!(rust_lines(lib, "unknown"), [1]);
+}
+
+#[test]
+fn rust_external_obligations_do_not_decide_between_implementations() {
+    let lib = "trait Read { fn read(&self); }
+struct Store<T>(T);
+trait Local {}
+impl Local for u8 {}
+impl<T: Clone + Local> Read for Store<T> { fn read(&self) {} }
+fn valid(x:&Store<u8>) { Read::read(x); }
+fn wrong(x:&Store<u16>) { Read::read(x); }
+trait Pick<T> { fn pick(&self, v:T); }
+impl<T: Clone> Pick<u8> for Store<T> { fn pick(&self, _:u8) {} }
+impl<T: Default> Pick<u16> for Store<T> { fn pick(&self, _:u16) {} }
+fn inferred(x:&Store<u8>) { Pick::pick(x,1u8); }
+fn exact(x:&Store<u8>) { Pick::<u16>::pick(x,1); }";
+    assert_eq!(rust_lines(lib, "valid"), [1, 5]);
+    assert_eq!(rust_lines(lib, "wrong"), [1]);
+    assert_eq!(rust_lines(lib, "inferred"), [8]);
+    assert_eq!(rust_lines(lib, "exact"), [8, 10]);
+}
+
+#[test]
+fn rust_open_parameter_agrees_across_nested_bounds() {
+    let lib = "trait Fetch<T> { fn fetch(&self); }
+trait Mark<T> {}
+struct A;
+struct B;
+impl Fetch<Option<u8>> for A { fn fetch(&self) {} }
+impl Fetch<Option<u16>> for B { fn fetch(&self) {} }
+impl Mark<u8> for A {}
+impl Mark<u8> for B {}
+fn same<T,X: Fetch<Option<T>> + Mark<T>>(x:X) { x.fetch(); }
+fn split<T,U,X: Fetch<Option<T>> + Mark<U>>(x:X) { x.fetch(); }";
+    assert_eq!(rust_lines(lib, "same"), [1, 5]);
+    assert_eq!(rust_lines(lib, "split"), [1, 5, 6]);
+}
+
+#[test]
+fn rust_nominal_defaults_inside_trait_arguments() {
+    let lib = "mod types {
+    pub struct Tag;
+    pub struct Wrap<T = Tag, U = Option<T>, const N: usize = 4>(pub T, pub U);
+    pub struct Outer<T = Wrap>(pub T);
+}
+use types::{Wrap,Outer};
+struct Tag;
+struct Small;
+struct Other;
+struct Wide;
+trait Fetch<T = Option<Outer>> { fn fetch(&self); }
+impl Fetch for Small { fn fetch(&self) {} }
+impl Fetch<Option<Outer<Wrap<Tag>>>> for Other { fn fetch(&self) {} }
+impl Fetch<Option<Outer<Wrap<Tag,Option<Tag>,5>>>> for Wide { fn fetch(&self) {} }
+fn implicit(x:&dyn Fetch) { x.fetch(); }
+fn explicit(x:&dyn Fetch<Option<Outer<Wrap<types::Tag,Option<types::Tag>,4>>>>) { x.fetch(); }
+fn local(x:&dyn Fetch<Option<Outer<Wrap<Tag,Option<Tag>,4>>>>) { x.fetch(); }
+fn wide(x:&dyn Fetch<Option<Outer<Wrap<Tag,Option<Tag>,5>>>>) { x.fetch(); }
+fn named(x:&Small) { Fetch::<Option<Outer<Wrap>>>::fetch(x); }
+fn opaque(x:&dyn Fetch<Option<Outer<Wrap<Missing>>>>) { x.fetch(); }";
+    for (caller, line) in [
+        ("implicit", 12),
+        ("explicit", 12),
+        ("local", 13),
+        ("wide", 14),
+        ("named", 12),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [11, line], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "opaque"), [11]);
+}
+
+#[test]
+fn rust_self_defaults_follow_the_candidate_through_nested_arguments() {
+    let lib = "struct Wrap<T = u8>(T);
+trait Join<T = Option<Self>, U = (T,Self)>: Sized { fn join(&self); }
+impl<T> Join for Wrap<T> { fn join(&self) {} }
+struct B;
+impl Join<Option<B>,(Option<B>,B)> for B { fn join(&self) {} }
+struct C;
+impl Join<Option<B>,(Option<B>,B)> for C { fn join(&self) {} }
+fn defaulted<X:Join>(x:X) { x.join(); }
+fn explicit<X>(x:X) where X:Join<Option<X>,(Option<X>,X)> { x.join(); }
+fn concrete<X:Join<Option<B>,(Option<B>,B)>>(x:X) { x.join(); }
+fn named(x:&Wrap<u8>) { Join::<Option<Wrap>>::join(x); }
+fn wrong(x:&Wrap<u16>) { Join::<Option<Wrap>>::join(x); }
+trait Child: Join {}
+impl Child for B {}
+fn child<X:Child>(x:X) { x.join(); }";
+    assert_eq!(rust_lines(lib, "defaulted"), [2, 3, 5]);
+    assert_eq!(rust_lines(lib, "explicit"), [2, 3, 5]);
+    assert_eq!(rust_lines(lib, "concrete"), [2, 5, 7]);
+    assert_eq!(rust_lines(lib, "named"), [2, 3]);
+    assert_eq!(rust_lines(lib, "wrong"), [2]);
+    assert_eq!(rust_lines(lib, "child"), [2, 5]);
+}
+
+#[test]
+fn rust_recursive_nominal_defaults_leave_the_specialization_unknown() {
+    let lib = "struct A<T=B>(T);
+struct B<T=A>(T);
+trait Read<T=A> { fn read(&self); }
+struct Item;
+impl Read for Item { fn read(&self) {} }
+fn cyclic(x:&dyn Read) { x.read(); }
+fn nested(x:&dyn Read<B>) { x.read(); }
+struct Done<T=Done<u8>>(T);
+impl Read<Done> for Item { fn read(&self) {} }
+fn finite(x:&dyn Read<Done<Done<u8>>>) { x.read(); }
+fn inferred(x:&Item) { Read::read(x); }";
+    assert_eq!(rust_lines(lib, "cyclic"), [3]);
+    assert_eq!(rust_lines(lib, "nested"), [3]);
+    assert_eq!(rust_lines(lib, "finite"), [3, 9]);
+    assert_eq!(rust_lines(lib, "inferred"), [3, 9]);
+}
+
+#[test]
+fn rust_self_arguments_keep_the_lexical_owner() {
+    let lib = "trait Pick<T=Self> { fn pick(&self); }
+struct Host<T=u8>(T);
+struct Peer;
+struct Wide;
+impl Pick<Self> for Peer { fn pick(&self) {} }
+impl Pick<Host> for Peer { fn pick(&self) {} }
+impl Pick<Host<u16>> for Wide { fn pick(&self) {} }
+impl Host<u8> {
+    fn erased(x:&dyn Pick<Self>) { x.pick(); }
+    fn named(x:&Peer) { Pick::<Self>::pick(x); }
+    fn qualified<T:Pick<Self>>(x:&T) { <T as Pick<Self>>::pick(x); }
+    fn defaulted<T:Pick>(x:&T) { x.pick(); }
+}
+impl Host<u16> {
+    fn other(x:&dyn Pick<Self>) { x.pick(); }
+}
+trait Caller: Sized {
+    fn open(x:&dyn Pick<Self>) { x.pick(); }
+}
+impl Caller for Host {
+    fn open(x:&dyn Pick<Self>) { x.pick(); }
+}";
+    for from in ["Host.erased", "Host.named", "Host.qualified", "Host.open"] {
+        assert_eq!(rust_lines(lib, from), [1, 6], "{from}");
+    }
+    assert_eq!(rust_lines(lib, "Host.defaulted"), [1, 5]);
+    assert_eq!(rust_lines(lib, "Host.other"), [1, 7]);
+    assert_eq!(rust_lines(lib, "Caller.open"), [1]);
+}
+
+#[test]
+fn rust_owner_arguments_survive_fields_predicates_and_nested_scopes() {
+    let lib = "trait Check<T> { fn check(&self); }
+struct A { value: Box<dyn Check<Self>> }
+struct B;
+struct C;
+impl Check<B> for B { fn check(&self) {} }
+impl Check<A> for C { fn check(&self) {} }
+impl A {
+    fn field(&self) { self.value.check(); }
+    fn local(x:&C) { let y:&dyn Check<Self> = x; y.check(); }
+}
+struct Wrap<T>(T);
+impl<T: Check<Self>> Wrap<T> { fn run(&self) {} }
+impl Check<Wrap<C>> for C { fn check(&self) {} }
+fn good(x:&Wrap<C>) { x.run(); }
+fn wrong(x:&Wrap<B>) { x.run(); }
+trait Nested<T> { fn see(&self); }
+impl Nested<Option<A>> for C { fn see(&self) {} }
+impl Nested<Option<B>> for B { fn see(&self) {} }
+impl A {
+    fn nested<T:Nested<Option<Self>>>(x:T) { x.see(); }
+    fn closure(x:&C) { let _f = || Nested::<Option<Self>>::see(x); }
+}";
+    for from in ["A.field", "A.local"] {
+        assert_eq!(rust_lines(lib, from), [1, 6], "{from}");
+    }
+    assert_eq!(rust_lines(lib, "good"), [12]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    for from in ["A.nested", "A.closure"] {
+        assert_eq!(rust_lines(lib, from), [16, 17], "{from}");
+    }
+}
+
+#[test]
+fn rust_lexical_self_in_trait_objects_uses_the_instantiated_owner() {
+    let lib = "trait Check<T> { fn check(&self); }
+struct Host<T> { tag:T, value: Box<dyn Check<Self>> }
+struct A;
+struct B;
+impl Check<Host<u8>> for A { fn check(&self) {} }
+impl Check<Host<u16>> for B { fn check(&self) {} }
+impl<T> Host<T> {
+    fn view(&self) -> &dyn Check<Self> { &*self.value }
+}
+fn field(x:&Host<u8>) { x.value.check(); }
+fn result(x:&Host<u16>) { x.view().check(); }";
+    assert_eq!(rust_lines(lib, "field"), [1, 5]);
+    assert_eq!(rust_lines(lib, "result"), [1, 6, 8]);
 }

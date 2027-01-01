@@ -60,6 +60,8 @@ mod ocaml;
 mod powershell;
 #[path = "../lang/rust/test_scopes.rs"]
 pub(crate) mod rust_tests;
+#[path = "../lang/rust/rust_world.rs"]
+pub(crate) mod rust_world;
 #[path = "services.rs"]
 pub(crate) mod services;
 #[path = "signature.rs"]
@@ -321,6 +323,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
     site_sink: Option<&scip::Sink<'_>>,
+    rust: rust_world::Parsed,
     scope: &'scope std::thread::Scope<'scope, 'env>,
 ) -> Vec<Diagnostic> {
     let type_imports = &modules.type_imports;
@@ -512,7 +515,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     });
 
     // Files whose module facts could not be parsed, reported in path order.
-    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let scope_failures = std::cell::RefCell::new(rust.failures);
     // Each JavaScript or TypeScript file's module facts, among them where
     // it declares global names, parsed once for the hierarchy and calls.
     let js_scripts = std::cell::RefCell::new(HashMap::new());
@@ -581,7 +584,8 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     let reach = reach::Index::new(inv, type_imports);
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
-    let rust_facts = std::cell::RefCell::new(HashMap::new());
+    let rust_facts = std::cell::RefCell::new(rust.facts);
+    let rust_world = rust_world::World::default();
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
     let java_declarations = std::cell::OnceCell::new();
@@ -848,6 +852,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             zig_sites: Default::default(),
             alias_gate: Default::default(),
             rust_facts: &rust_facts,
+            rust_world: &rust_world,
             rust_macros: &rust_macros,
             dart_locals: Default::default(),
             py_values: Default::default(),
@@ -1524,6 +1529,7 @@ struct Calls<'a> {
     rust_facts: &'a std::cell::RefCell<
         HashMap<String, Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>>>,
     >,
+    rust_world: &'a rust_world::World,
     // The names the repository's `macro_rules!` macros declare, read from
     // every Rust file's facts on first use.
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,

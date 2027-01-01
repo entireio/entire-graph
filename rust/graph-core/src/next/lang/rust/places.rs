@@ -1,0 +1,2180 @@
+//! What a file declares about the types of its places, for method calls on
+//! a value whose declared type is a trait: `&dyn Tr`, `impl Tr`, a type
+//! parameter bounded by `Tr`, or a field, return type or collection element
+//! of one. A place starts at a parameter, a `let`, a loop variable or
+//! `self` and is followed through fields, indexing, unwrapping and method
+//! results; its nearest binding decides, and one whose type is not written
+//! hides an outer one. The file's traits and `impl` blocks are recorded
+//! too: which methods each declares, for which type and under which bounds.
+//!
+//! Types and names stay as written, resolved to the path the file's scopes
+//! give them. Matching them to declarations of other files is the caller's.
+use super::*;
+
+/// Types nested deeper than this are not read.
+const TYPE_DEPTH: u32 = 12;
+/// Fields, calls and unwraps one receiver may be followed through.
+const MAX_STEPS: usize = 8;
+/// Closed bindings of one name a lookup passes over before it gives up.
+const MAX_PASSED: usize = 64;
+
+/// A type or trait name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Name {
+    /// The last segment as written.
+    pub name: String,
+    /// What the path resolves to in its file, when that can be told.
+    pub ty: Option<TypeRef>,
+    /// Whether it is written alone or under the standard library's crates.
+    pub plain: bool,
+    /// For a trait: its type arguments, `None` for unsupported arguments.
+    pub arguments: Vec<Option<Argument>>,
+    scope: usize,
+    path: Vec<String>,
+}
+
+/// A type argument of a trait.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Argument {
+    /// Self of the trait being matched, including a defaulted argument.
+    SelfType,
+    /// Self of an enclosing item, independent of the candidate impl.
+    Owner(usize),
+    Inferred,
+    Named(Name),
+    Composite(Shape, Vec<Option<Argument>>),
+    Literal(String),
+    /// Index in the declaring trait, for substitution in a supertrait.
+    Parameter(usize, String),
+    /// `u8`, `str` and the like.
+    Primitive(String),
+}
+
+/// Structural type identity is kept until an operation actually reads
+/// a value through the type (indexing, dereferencing or unwrapping).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Shape {
+    Tuple,
+    Array,
+    Slice,
+    Reference { mutable: bool },
+    Pointer { mutable: bool },
+    Wrapper(Holder),
+    Application,
+}
+
+/// A standard type that gives access to the value it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Holder {
+    /// `Box`, `Rc`, `Arc` or `Pin`, by name: a method call sees through them.
+    Pointer(&'static str),
+    /// `Vec`, slices and other collections of one type.
+    Many(&'static str),
+    /// `Option` and `Result`: `?` and `unwrap()` give the value.
+    Maybe(&'static str),
+    /// `RefCell`: `borrow()` gives the value.
+    Cell,
+    /// `Mutex` and `RwLock`: a lock gives the value in a `Result`.
+    Lock(&'static str),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Ty {
+    /// A type name with its type arguments.
+    Named(Name, Vec<Ty>),
+    Composite(Shape, Vec<Ty>),
+    /// Any type that implements the traits. `param` is the type parameter
+    /// it is written as, `Self` in a trait; `dyn` and `impl` have none.
+    Bounds {
+        traits: Vec<Name>,
+        param: Option<String>,
+        dynamic: bool,
+        allows_unsized: bool,
+    },
+    /// A holder of the type. The path is the one the holder is written as,
+    /// with its scope, until `finish` has checked that it is the standard
+    /// library's.
+    Held(Holder, Option<(usize, Vec<String>)>, Vec<Ty>),
+    /// `Self`: the type at this index.
+    Same(usize),
+    /// `u8`, `str` and the like, read as type arguments only.
+    Primitive(String),
+    Literal(String),
+    Unknown,
+}
+
+/// Whether an index or an argument is written as a range.
+fn is_range(mut n: Node) -> bool {
+    while n.ty() == b"parenthesized_expression" {
+        let Some(inner) = n.children().into_iter().next() else {
+            return false;
+        };
+        n = inner;
+    }
+    n.ty() == b"range_expression"
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Step {
+    Field(String),
+    /// Indexing, or one round of a loop.
+    Element,
+    /// `?`, or the value a `Some(x)` or `Ok(x)` pattern binds.
+    Unwrap,
+    /// The result of a method.
+    Call(String),
+    /// The same, called with a range: of `get`, a slice and not an element.
+    Slice(String),
+    /// The result of the function a path names in a type: `Type::name(..)`.
+    Path(String),
+    /// `*`. References are not kept in types, so it may be one of those
+    /// that is dereferenced or a smart pointer.
+    Deref,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Root {
+    Name(String, usize),
+    /// A bare function call, pending module and shadow checks.
+    Factory(String, usize, usize),
+    Returned(usize),
+    /// An index into `Places::locals`.
+    Local(usize),
+    /// An index into `Places::types`.
+    Type(usize),
+}
+
+/// A value: where it comes from and the steps that lead to it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Value {
+    root: Root,
+    pub steps: Vec<Step>,
+}
+
+/// What the root of a value is.
+pub(crate) enum Origin<'f> {
+    Returned(usize),
+    /// The value another binding was given.
+    Value(&'f Value),
+    /// A declared type, by its index.
+    Type(usize),
+}
+
+/// A method call `value.name(..)`, or `Path::name(..)` when `path`.
+#[derive(Debug)]
+pub(crate) struct Site {
+    pub method: Range<usize>,
+    pub name: String,
+    pub call: Range<usize>,
+    pub function: Option<Range<usize>>,
+    /// The receiver; for a path call, the type or trait the path names.
+    pub value: Value,
+    pub path: bool,
+    /// The explicit Self type in a qualified pointer path.
+    pub qualified_self: Option<usize>,
+    /// The first argument, including a method argument that selects a bound.
+    pub argument: Option<Value>,
+    unit: Option<usize>,
+    /// Whether the receiver is `self`, or starts at a parameter.
+    pub own: bool,
+    pub parameter: bool,
+}
+
+/// How a method takes its receiver, in the order Rust tries them on a value;
+/// a function without one is no method.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Takes {
+    Value,
+    Shared,
+    Mut,
+    /// `self: Pin<&mut Self>` and the like: only through that pointer.
+    Pointer,
+    #[default]
+    None,
+}
+
+/// A function item directly in a trait or `impl`: its name, its end and its
+/// receiver.
+pub(crate) type Member = (String, usize, Takes);
+
+/// What a name used alone in a function names, among the function items and
+/// values declared in that function.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Bare {
+    /// The function item that ends there.
+    Function(usize),
+    /// A variable, an import or a constant, or it cannot be told.
+    Other,
+    /// Nothing in the function: the name is looked up outside.
+    Outside,
+}
+
+/// The items one name has in the blocks of functions, and what hides them.
+#[derive(Debug, Default)]
+struct Nested {
+    /// The block, and where the item ends when it is a function; by start.
+    items: Vec<(Range<usize>, Option<usize>)>,
+    /// Where those that are functions end.
+    functions: HashSet<usize>,
+    /// Where a variable of the name is visible, by start.
+    hidden: Vec<Range<usize>>,
+    /// Where a pattern writes the name.
+    bound: HashSet<usize>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Trait {
+    /// Where the declaration ends.
+    pub end: usize,
+    pub supers: Vec<Name>,
+    pub methods: Vec<Member>,
+    /// The explicit first parameter, including receivers like self: Arc<Self>.
+    pub first_types: HashMap<String, Ty>,
+    /// The trait parameter accepted directly after self, as in handle(&self, value: T).
+    pub inputs: HashMap<String, usize>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Impl {
+    pub of: Option<Name>,
+    /// The implementing type, an index into the types.
+    pub ty: usize,
+    pub methods: Vec<Member>,
+}
+
+/// Ordered type and const parameters of a struct, enum or union, and any fields.
+#[derive(Debug)]
+struct Declaration {
+    end: usize,
+    params: Vec<String>,
+    defaults: Vec<Option<usize>>,
+    fields: Vec<(String, usize)>,
+}
+
+#[derive(Debug)]
+struct Local {
+    span: Range<usize>,
+    /// The start of the function item it is bound in.
+    function: Option<usize>,
+    name: String,
+    /// Where the name is written, for one the tree has.
+    at: usize,
+    value: Option<Value>,
+    parameter: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Places {
+    /// Ordered by the method name's offset.
+    pub sites: Vec<Site>,
+    pub(crate) included: Option<String>,
+    pub(crate) modules: Vec<(String, Option<String>)>,
+    pub traits: Vec<Trait>,
+    pub impls: Vec<Impl>,
+    /// Parameter evidence from item macros, keyed by the end of the body.
+    pub macro_receivers: HashMap<usize, Takes>,
+    types: Vec<Ty>,
+    locals: Vec<Local>,
+    declarations: Vec<Declaration>,
+    /// Trait and nominal defaults in argument syntax, keyed by declaration end.
+    pub argument_defaults: HashMap<usize, Vec<Option<Argument>>>,
+    /// Structural type of an enclosing item in its declaration scope.
+    pub owners: HashMap<usize, Argument>,
+    /// By name, each with a function item among them after `finish`.
+    nested: HashMap<String, Nested>,
+    /// Name, offset and whether the site calls the function directly.
+    pub(crate) bare_sites: HashMap<usize, Vec<(String, usize, bool)>>,
+    /// The declared return type of each function item, by where it ends.
+    returns: Vec<(usize, usize)>,
+    /// Module functions, including collisions and functions without a return type.
+    factories: HashMap<(usize, String), Option<usize>>,
+}
+
+#[derive(Clone, Debug)]
+struct Generic {
+    name: String,
+    traits: Vec<Name>,
+    allows_unsized: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum ArgumentScope {
+    #[default]
+    Unknown,
+    Receiver,
+    Owner(usize),
+}
+
+/// What the walk carries down for this module.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Around {
+    /// The type parameters in scope, with a second entry where a function's
+    /// `where` clause bounds one of its `impl`.
+    generics: std::rc::Rc<Vec<Generic>>,
+    /// The type `self` has.
+    own: Option<usize>,
+    argument_scope: ArgumentScope,
+    closure: Option<Range<usize>>,
+    /// The innermost block, empty directly in a module, trait or `impl`.
+    block: Range<usize>,
+}
+
+impl super::Facts {
+    /// Hide nested function items from the enclosing function's name and
+    /// path scans. Byte positions still refer to the original source.
+    pub(crate) fn mask_nested(
+        &self,
+        block: &str,
+        offset: usize,
+        owner: Range<usize>,
+    ) -> Option<String> {
+        let start = self.returns.partition_point(|(r, _)| r.start < owner.start);
+        let mut masked = None;
+        let mut covered = offset.max(owner.start);
+        // A line-based caller range can contain the outer function's
+        // declaration or a sibling on the same line.
+        if owner.start < owner.end && owner.start >= offset && owner.end <= offset + block.len() {
+            let before = owner.start - offset;
+            let after = owner.end - offset;
+            if !block[..before].trim().is_empty() || !block[after..].trim().is_empty() {
+                let mut bytes = block.as_bytes().to_vec();
+                bytes[..before].fill(b' ');
+                bytes[after..].fill(b' ');
+                masked = Some(bytes);
+            }
+        }
+        for (r, _) in &self.returns[start..] {
+            if r.start >= owner.end.min(offset + block.len()) {
+                break;
+            }
+            if r.start < covered || r.end >= owner.end || r.end > offset + block.len() {
+                continue;
+            }
+            let bytes = masked.get_or_insert_with(|| block.as_bytes().to_vec());
+            bytes[r.start - offset..r.end - offset].fill(b' ');
+            covered = r.end;
+        }
+        String::from_utf8(masked?).ok()
+    }
+}
+
+impl Places {
+    pub(crate) fn ty(&self, index: usize) -> &Ty {
+        self.types.get(index).unwrap_or(&Ty::Unknown)
+    }
+
+    /// The root of a value; `None` for a binding whose value is not known.
+    pub(crate) fn origin(&self, value: &Value) -> Option<Origin<'_>> {
+        match value.root {
+            Root::Type(ty) => Some(Origin::Type(ty)),
+            Root::Local(at) => self.locals.get(at)?.value.as_ref().map(Origin::Value),
+            Root::Returned(index) => Some(Origin::Returned(index)),
+            Root::Name(..) | Root::Factory(..) => None,
+        }
+    }
+
+    /// The type of a field of the struct whose declaration ends at `end`,
+    /// and that struct's type parameters by position.
+    pub(crate) fn field(&self, end: usize, name: &str) -> Option<(usize, &[String])> {
+        let i = self
+            .declarations
+            .binary_search_by_key(&end, |s| s.end)
+            .ok()?;
+        let s = &self.declarations[i];
+        let (_, ty) = s.fields.iter().find(|(field, _)| field == name)?;
+        Some((*ty, &s.params))
+    }
+
+    /// Type parameters and their defaults, in declaration order.
+    pub(crate) fn defaults(&self, end: usize) -> Option<(&[String], &[Option<usize>])> {
+        let i = self
+            .declarations
+            .binary_search_by_key(&end, |s| s.end)
+            .ok()?;
+        let s = &self.declarations[i];
+        Some((&s.params, &s.defaults))
+    }
+
+    /// The declared return type of the function item that ends at `end`.
+    pub(crate) fn returned(&self, end: usize) -> Option<usize> {
+        let i = self.returns.binary_search_by_key(&end, |r| r.0).ok()?;
+        Some(self.returns[i].1)
+    }
+
+    /// What the name written alone at `at` names there.
+    pub(crate) fn bare(&self, name: &str, at: usize) -> Bare {
+        let Some(nested) = self.nested.get(name) else {
+            return Bare::Outside;
+        };
+        if nested.bound.contains(&at) {
+            return Bare::Other;
+        }
+        // The innermost range that covers `at`, or an error past the limit.
+        fn innermost<'n, T>(
+            all: &'n [T],
+            range: impl Fn(&T) -> &Range<usize>,
+            at: usize,
+        ) -> Result<Option<&'n T>, ()> {
+            let before = &all[..all.partition_point(|x| range(x).start <= at)];
+            let mut near = before.iter().rev().take(MAX_PASSED);
+            match near.find(|x| range(x).contains(&at)) {
+                None if before.len() > MAX_PASSED => Err(()),
+                found => Ok(found),
+            }
+        }
+        let item = innermost(&nested.items, |i| &i.0, at);
+        let hidden = innermost(&nested.hidden, |r| r, at);
+        match (item, hidden) {
+            // A variable of the same block or one inside it hides the item;
+            // the item of an inner block hides the variable.
+            (Ok(Some((block, _))), Ok(Some(hidden))) if hidden.start > block.start => Bare::Other,
+            (Ok(Some((block, Some(end)))), Ok(_)) => {
+                // Variants of one item under several `cfg`s share the block.
+                let last = nested.items.partition_point(|i| i.0.start <= block.start);
+                match nested.items[..last].iter().rev().nth(1) {
+                    Some((other, _)) if other == block => Bare::Other,
+                    _ => Bare::Function(*end),
+                }
+            }
+            (Ok(None), Ok(None)) => Bare::Outside,
+            _ => Bare::Other,
+        }
+    }
+
+    /// Whether the function item of the name that ends at `end` is in a
+    /// block.
+    pub(crate) fn in_block(&self, name: &str, end: usize) -> bool {
+        let nested = self.nested.get(name);
+        nested.is_some_and(|n| n.functions.contains(&end))
+    }
+
+    /// Record the names a macro's tokens bind: variables whose extent is not
+    /// read, in all of them.
+    pub(super) fn bound_in(&mut self, tokens: Range<usize>, names: &HashSet<String>) {
+        for name in names {
+            let nested = self.nested.entry(name.clone()).or_default();
+            nested.hidden.push(tokens.clone());
+        }
+    }
+
+    // An item in a block, visible in all of it.
+    fn item(&mut self, name: String, cx: &Context, function: Option<usize>) {
+        let nested = self.nested.entry(name).or_default();
+        nested.items.push((cx.around.block.clone(), function));
+    }
+
+    fn add(&mut self, ty: Ty) -> usize {
+        self.types.push(ty);
+        self.types.len() - 1
+    }
+
+    /// Only literal paths on unconditional, top-level items can name
+    /// another source file. The resolver looks them up in the inventory.
+    fn root_items(&mut self, root: Node, src: &[u8]) {
+        let literal = |n: Node| {
+            if n.ty() != b"string_literal" {
+                return None;
+            }
+            let s = std::str::from_utf8(n.text(src))
+                .ok()?
+                .strip_prefix('"')?
+                .strip_suffix('"')?;
+            (!s.contains('\\')).then(|| s.to_owned())
+        };
+        let mut path = None;
+        let mut conditional = false;
+        for (i, item) in root
+            .children()
+            .into_iter()
+            .filter(|n| !matches!(n.ty(), b"line_comment" | b"block_comment"))
+            .enumerate()
+        {
+            if i == 0 {
+                let invocation = if item.ty() == b"expression_statement" {
+                    item.children().into_iter().next()
+                } else {
+                    Some(item)
+                };
+                if let Some(call) = invocation.filter(|n| {
+                    n.ty() == b"macro_invocation"
+                        && n.field(b"macro").is_some_and(|m| m.text(src) == b"include")
+                }) {
+                    if let Some(args) = call
+                        .children()
+                        .into_iter()
+                        .find(|n| n.ty() == b"token_tree")
+                    {
+                        if let [arg] = &inside(args)[..] {
+                            self.included = literal(*arg);
+                        }
+                    }
+                }
+            }
+            if item.ty() == b"attribute_item" {
+                if let Some(attr) = item.children().into_iter().next() {
+                    match attr.children().first().map(|n| n.text(src)) {
+                        Some(b"path") => {
+                            conditional |= path.is_some();
+                            path = attr.field(b"value").and_then(literal);
+                            conditional |= path.is_none();
+                        }
+                        Some(b"cfg" | b"cfg_attr") => conditional = true,
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            if !conditional && item.ty() == b"mod_item" && item.field(b"body").is_none() {
+                if let Some(name) = item.field(b"name").and_then(|n| text(n, src)) {
+                    self.modules.push((name, path.take()));
+                }
+            }
+            path = None;
+            conditional = false;
+        }
+    }
+
+    /// Update what the walk carries into node `n`, and record the item it
+    /// declares.
+    pub(super) fn enter(&mut self, n: Node, src: &[u8], cx: &mut Context) {
+        match n.ty() {
+            b"source_file" => self.root_items(n, src),
+            b"impl_item" => {
+                cx.around.own = None;
+                // An impl predicate such as T: Tr<Self> already refers to
+                // the enclosing type, even before the type has been read.
+                cx.around.argument_scope = ArgumentScope::Owner(n.end());
+                cx.around.generics = generics(n, src, cx, &[]).into();
+                cx.around.argument_scope = ArgumentScope::Unknown;
+                if let Some(owner) = n.field(b"type").and_then(|t| trait_argument(t, src, cx, 0)) {
+                    self.owners.insert(n.end(), owner);
+                }
+                let ty = n
+                    .field(b"type")
+                    .map_or(Ty::Unknown, |t| self.read(t, src, cx, 0));
+                let ty = self.add(ty);
+                cx.around.own = Some(ty);
+                // `impl !Tr for X` implements nothing.
+                if n.all_children().iter().any(|c| c.ty() == b"!") {
+                    return;
+                }
+                cx.around.argument_scope = ArgumentScope::Receiver;
+                let of = n.field(b"trait").and_then(|t| name(t, src, cx));
+                cx.around.argument_scope = ArgumentScope::Owner(n.end());
+                self.impls.push(Impl {
+                    of,
+                    ty,
+                    methods: members(n, src),
+                });
+            }
+            b"trait_item" => {
+                cx.around.argument_scope = ArgumentScope::Unknown;
+                let mut slots = Vec::new();
+                cx.around.generics = read_generics(n, src, cx, &[], |_, parameter| {
+                    slots.push(
+                        parameter
+                            .field(b"default_type")
+                            .or_else(|| parameter.field(b"value")),
+                    );
+                })
+                .into();
+                cx.around.argument_scope = ArgumentScope::Receiver;
+                let defaults = slots
+                    .into_iter()
+                    .map(|node| trait_argument(node?, src, cx, 0))
+                    .collect::<Vec<_>>();
+                let Some(mut own) = n.field(b"name").and_then(|t| name(t, src, cx)) else {
+                    return;
+                };
+                // Self inside the trait uses its parameters, not their defaults.
+                own.arguments = cx
+                    .around
+                    .generics
+                    .iter()
+                    .take(defaults.len())
+                    .enumerate()
+                    .map(|(i, g)| Some(Argument::Parameter(i, g.name.clone())))
+                    .collect();
+                let mut supers = n
+                    .field(b"bounds")
+                    .map(|b| bounds(b, src, cx))
+                    .unwrap_or_default();
+                for bound in where_bounds(n, src, cx) {
+                    if bound.name == "Self" {
+                        supers.extend(bound.traits);
+                    }
+                }
+                let ty = self.add(Ty::Bounds {
+                    traits: vec![own],
+                    param: Some("Self".into()),
+                    allows_unsized: true,
+                    dynamic: false,
+                });
+                cx.around.own = Some(ty);
+                // The implementor of a trait body is not known here.
+                cx.around.argument_scope = ArgumentScope::Unknown;
+                if !defaults.is_empty() {
+                    self.argument_defaults.insert(n.end(), defaults);
+                }
+                self.traits.push(Trait {
+                    end: n.end(),
+                    supers,
+                    methods: members(n, src),
+                    first_types: first_types(self, n, src, cx),
+                    inputs: method_inputs(n, src, cx),
+                });
+            }
+            b"struct_item" | b"union_item" | b"enum_item" => {
+                let mut inner = cx.clone();
+                inner.around.own = None;
+                inner.around.argument_scope = ArgumentScope::Owner(n.end());
+                let mut slots = Vec::new();
+                inner.around.generics = read_generics(n, src, &inner, &[], |name, parameter| {
+                    let default = parameter
+                        .field(b"default_type")
+                        .or_else(|| parameter.field(b"value"));
+                    slots.push((name.to_owned(), default));
+                })
+                .into();
+                // A field may itself hold a trait object parameterized by Self.
+                if let Some(mut owner @ Argument::Named(_)) = n
+                    .field(b"name")
+                    .and_then(|t| trait_argument(t, src, &inner, 0))
+                {
+                    if !slots.is_empty() {
+                        let mut parts = vec![Some(owner)];
+                        parts.extend(
+                            slots
+                                .iter()
+                                .enumerate()
+                                .map(|(i, (name, _))| Some(Argument::Parameter(i, name.clone()))),
+                        );
+                        owner = Argument::Composite(Shape::Application, parts);
+                    }
+                    self.owners.insert(n.end(), owner);
+                }
+                // Receiver values also need the full Ty (for fields and
+                // projections). Argument keys retain declaration slot indices.
+                if slots.iter().any(|(_, default)| default.is_some()) {
+                    let arguments = slots
+                        .iter()
+                        .map(|(_, node)| trait_argument((*node)?, src, &inner, 0))
+                        .collect();
+                    self.argument_defaults.insert(n.end(), arguments);
+                }
+                let (params, defaults) = slots
+                    .into_iter()
+                    .map(|(name, default)| {
+                        let default = default.map(|node| {
+                            let ty = self.read_type(node, src, &inner, 0);
+                            self.add(ty)
+                        });
+                        (name, default)
+                    })
+                    .unzip();
+                let mut fields = Vec::new();
+                // Variants are not positional fields of the enum.
+                let list = n
+                    .field(b"body")
+                    .filter(|_| n.ty() != b"enum_item")
+                    .map(Node::children)
+                    .unwrap_or_default();
+                let mut position = 0;
+                for f in list {
+                    let (name, ty) = match f.ty() {
+                        b"field_declaration" => (
+                            f.field(b"name").and_then(|t| text(t, src)),
+                            f.field(b"type"),
+                        ),
+                        b"visibility_modifier"
+                        | b"attribute_item"
+                        | b"line_comment"
+                        | b"block_comment" => continue,
+                        _ => {
+                            position += 1;
+                            (Some((position - 1).to_string()), Some(f))
+                        }
+                    };
+                    if let Some((name, ty)) = name.zip(ty) {
+                        let ty = self.read(ty, src, &inner, 0);
+                        if ty != Ty::Unknown {
+                            let ty = self.add(ty);
+                            fields.push((name, ty));
+                        }
+                    }
+                }
+                self.declarations.push(Declaration {
+                    defaults,
+                    end: n.end(),
+                    params,
+                    fields,
+                });
+            }
+            b"function_item" | b"function_signature_item" => {
+                if !cx.items && cx.around.block.is_empty() {
+                    if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
+                        self.factories
+                            .entry((cx.scope, name))
+                            .and_modify(|end| *end = None)
+                            .or_insert(Some(n.end()));
+                    }
+                }
+                if !cx.items {
+                    cx.around.own = None;
+                    cx.around.argument_scope = ArgumentScope::Unknown;
+                    cx.around.generics = Default::default();
+                }
+                cx.around.closure = None;
+                let outer = cx.around.generics.clone();
+                cx.around.generics = generics(n, src, cx, &outer).into();
+                let asynchronous = n.children().into_iter().any(|c| {
+                    c.ty() == b"function_modifiers"
+                        && c.all_children().iter().any(|m| m.ty() == b"async")
+                });
+                if let Some(ty) = n.field(b"return_type").filter(|_| !asynchronous) {
+                    let ty = self.read(ty, src, cx, 0);
+                    if ty != Ty::Unknown {
+                        let ty = self.add(ty);
+                        self.returns.push((n.end(), ty));
+                    }
+                }
+            }
+            b"block" => cx.around.block = n.start()..n.end(),
+            b"declaration_list" => cx.around.block = 0..0,
+            b"closure_expression" => cx.around.closure = Some(n.start()..n.end()),
+            _ => {}
+        }
+    }
+
+    /// Record what a node binds or calls. `cx` is the node's own context.
+    pub(super) fn visit(&mut self, n: Node, src: &[u8], cx: &Context) {
+        let rest = n.end()..cx.around.block.end;
+        match n.ty() {
+            b"let_declaration" => {
+                let written = n.field(b"type").map(|t| self.read(t, src, cx, 0));
+                let value = match written {
+                    // `let x: Vec<_> = ..` still names nothing it holds.
+                    Some(ty) => Some(self.declared(ty)),
+                    None => n.field(b"value").and_then(|v| self.value(v, src, cx)),
+                };
+                if let Some(pattern) = n.field(b"pattern") {
+                    self.bind(pattern, src, cx, &rest, value, false);
+                }
+            }
+            b"parameter" | b"closure_parameters" => {
+                let whole = cx.around.closure.clone().or_else(|| cx.function.clone());
+                let span = whole.unwrap_or(rest);
+                if n.ty() == b"parameter" {
+                    let ty = n
+                        .field(b"type")
+                        .map_or(Ty::Unknown, |t| self.read(t, src, cx, 0));
+                    let value = self.declared(ty);
+                    if let Some(pattern) = n.field(b"pattern") {
+                        self.bind(pattern, src, cx, &span, Some(value), true);
+                    }
+                    return;
+                }
+                for p in n.children() {
+                    if p.ty() != b"parameter" {
+                        self.bind(p, src, cx, &span, None, false);
+                    }
+                }
+            }
+            // `if let` and `while let`, with several joined by `&&`.
+            b"if_expression" | b"while_expression" => {
+                let Some(condition) = n.field(b"condition") else {
+                    return;
+                };
+                let end = n
+                    .field(b"consequence")
+                    .or_else(|| n.field(b"body"))
+                    .map_or(condition.end(), Node::end);
+                let all = match condition.ty() {
+                    b"let_chain" => condition.children(),
+                    _ => vec![condition],
+                };
+                for c in all.into_iter().filter(|c| c.ty() == b"let_condition") {
+                    let value = c.field(b"value").and_then(|v| self.value(v, src, cx));
+                    if let Some(pattern) = c.field(b"pattern") {
+                        self.bind(pattern, src, cx, &(c.end()..end), value, false);
+                    }
+                }
+            }
+            b"match_expression" => {
+                let value = n.field(b"value").and_then(|v| self.value(v, src, cx));
+                let arms = n.field(b"body").map(Node::children).unwrap_or_default();
+                for arm in arms.into_iter().filter(|a| a.ty() == b"match_arm") {
+                    // The guard after the pattern binds nothing. `_` is no
+                    // child of its own.
+                    let pattern = arm.field(b"pattern").and_then(|p| {
+                        let first = p.children().into_iter().next();
+                        first.filter(|c| c.start() == p.start())
+                    });
+                    if let Some(pattern) = pattern {
+                        let span = arm.start()..arm.end();
+                        self.bind(pattern, src, cx, &span, value.clone(), false);
+                    }
+                }
+            }
+            b"for_expression" => {
+                let (Some(body), Some(pattern)) = (n.field(b"body"), n.field(b"pattern")) else {
+                    return;
+                };
+                let value = n
+                    .field(b"value")
+                    .and_then(|v| self.value(v, src, cx))
+                    .and_then(|v| step(v, Step::Element));
+                self.bind(pattern, src, cx, &(body.start()..body.end()), value, false);
+            }
+            b"function_item" if !cx.around.block.is_empty() => {
+                if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
+                    self.item(name, cx, Some(n.end()));
+                }
+            }
+            // The functions of an `extern` block are items of the block around.
+            b"foreign_mod_item" if !cx.around.block.is_empty() => {
+                for (name, end, _) in members(n, src) {
+                    self.item(name, cx, Some(end));
+                }
+            }
+            b"const_item" | b"static_item" if !cx.around.block.is_empty() => {
+                if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
+                    self.item(name, cx, None);
+                }
+            }
+            b"use_declaration" if !cx.around.block.is_empty() => {
+                for name in imported(n, src) {
+                    self.item(name, cx, None);
+                }
+            }
+            b"call_expression" => {
+                if let Some(f) = n.field(b"function") {
+                    self.bare_site(f, src, cx, true);
+                }
+                if let Some(args) = n.field(b"arguments") {
+                    for arg in args.children() {
+                        self.bare_site(arg, src, cx, false);
+                    }
+                }
+                if let Some(site) = self.call(n, src, cx) {
+                    self.sites.push(site);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn bare_site(&mut self, mut n: Node, src: &[u8], cx: &Context, direct: bool) {
+        let Some(function) = &cx.function else { return };
+        if n.ty() == b"generic_function" {
+            let Some(f) = n.field(b"function") else {
+                return;
+            };
+            n = f;
+        }
+        if n.ty() == b"identifier" {
+            if let Some(name) = text(n, src) {
+                self.bare_sites
+                    .entry(function.end)
+                    .or_default()
+                    .push((name, n.start(), direct));
+            }
+        }
+    }
+
+    /// A macro argument is a token tree, not a call expression. Keep bare
+    /// invocations, excluding field and path suffixes and function items.
+    pub(super) fn macro_calls(&mut self, args: Node, src: &[u8], cx: &Context) {
+        let mut stack = vec![args];
+        while let Some(group) = stack.pop() {
+            let tokens = inside(group);
+            // An item exposed by the declaration pass can still be only
+            // tokens here. Match its body end to the method symbol. Only
+            // the first parameter list outside generics counts, never a
+            // group in a bound or in the return type.
+            let mut angles: Option<usize> = None;
+            let mut receiver = None;
+            for (i, &node) in tokens.iter().enumerate() {
+                if let Some(depth) = &mut angles {
+                    match node.ty() {
+                        b"<" => *depth += 1,
+                        b"<<" => *depth += 2,
+                        b">" => *depth = depth.saturating_sub(1),
+                        b">>" => *depth = depth.saturating_sub(2),
+                        b";" => angles = None,
+                        _ if *depth == 0 && receiver.is_none() && opens(node, b'(', src) => {
+                            receiver = Some(macro_receiver(node).unwrap_or_default());
+                        }
+                        // A braced macro in the return type is not the body.
+                        _ if *depth == 0
+                            && opens(node, b'{', src)
+                            && !tokens[..i]
+                                .iter()
+                                .rev()
+                                .find(|t| !matches!(t.ty(), b"line_comment" | b"block_comment"))
+                                .is_some_and(|t| t.ty() == b"!") =>
+                        {
+                            if let Some(takes) = receiver {
+                                self.macro_receivers.insert(node.end(), takes);
+                            }
+                            angles = None;
+                        }
+                        _ => (),
+                    }
+                } else if node.ty() == b"fn" {
+                    angles = Some(0);
+                    receiver = None;
+                }
+                if node.ty() == b"token_tree" {
+                    stack.push(node);
+                } else if node.ty() == b"identifier"
+                    && (i == 0 || !matches!(tokens[i - 1].ty(), b"." | b"::" | b"fn"))
+                    && tokens.get(i + 1).is_some_and(|&n| opens(n, b'(', src))
+                {
+                    self.bare_site(node, src, cx, true);
+                }
+            }
+        }
+    }
+
+    fn declared(&mut self, ty: Ty) -> Value {
+        Value {
+            root: Root::Type(self.add(ty)),
+            steps: Vec::new(),
+        }
+    }
+
+    // A plain name takes `value`, the name in `Some(x)` or `Ok(x)` what the
+    // value holds, and the names inside any other pattern nothing.
+    fn bind(
+        &mut self,
+        mut pattern: Node,
+        src: &[u8],
+        cx: &Context,
+        span: &Range<usize>,
+        mut value: Option<Value>,
+        parameter: bool,
+    ) {
+        for _ in 0..TYPE_DEPTH {
+            let children = pattern.children();
+            let inner = match pattern.ty() {
+                b"mut_pattern" | b"ref_pattern" | b"reference_pattern" => children
+                    .into_iter()
+                    .rfind(|c| c.ty() != b"mutable_specifier"),
+                b"tuple_struct_pattern" => {
+                    let some = pattern
+                        .field(b"type")
+                        .and_then(|t| text(t, src))
+                        .is_some_and(|t| t == "Some" || t == "Ok");
+                    match children.as_slice() {
+                        [_, inner] if some => {
+                            value = value.and_then(|v| step(v, Step::Unwrap));
+                            Some(*inner)
+                        }
+                        _ => break,
+                    }
+                }
+                _ => break,
+            };
+            let Some(inner) = inner else { return };
+            pattern = inner;
+        }
+        let plain = pattern.ty() == b"identifier";
+        let mut stack = vec![pattern];
+        while let Some(n) = stack.pop() {
+            if matches!(n.ty(), b"identifier" | b"shorthand_field_identifier") {
+                if let Some(name) = text(n, src) {
+                    self.locals.push(Local {
+                        span: span.clone(),
+                        function: cx.function.as_ref().map(|f| f.start),
+                        name,
+                        at: n.start(),
+                        value: value.take().filter(|_| plain),
+                        parameter,
+                    });
+                }
+            }
+            stack.extend(n.children());
+        }
+    }
+
+    fn call(&mut self, n: Node, src: &[u8], cx: &Context) -> Option<Site> {
+        let mut callee = n.field(b"function")?;
+        if callee.ty() == b"generic_function" {
+            callee = callee.field(b"function")?;
+        }
+        let (method, value, path, qualified_self) = match callee.ty() {
+            b"field_expression" => {
+                let method = callee
+                    .field(b"field")
+                    .filter(|f| f.ty() == b"field_identifier")?;
+                (
+                    method,
+                    self.value(callee.field(b"value")?, src, cx)?,
+                    false,
+                    None,
+                )
+            }
+            b"scoped_identifier" => {
+                let (value, qualified_self) = self.path_type(callee, src, cx)?;
+                (callee.field(b"name")?, value, true, qualified_self)
+            }
+            _ => return None,
+        };
+        let first = n.field(b"arguments").and_then(|a| {
+            a.children()
+                .into_iter()
+                .find(|n| !matches!(n.ty(), b"line_comment" | b"block_comment"))
+        });
+        let argument = first
+            .filter(|a| path || a.ty() == b"identifier")
+            .and_then(|a| self.value(a, src, cx));
+        // An unbound identifier can be the constructor of a unit struct.
+        let unit = first
+            .filter(|a| !path && a.ty() == b"identifier")
+            .and_then(|a| {
+                let ty = self.named(vec![text(a, src)?], Vec::new(), cx);
+                matches!(ty, Ty::Named(..)).then(|| self.add(ty))
+            });
+        Some(Site {
+            method: method.start()..method.end(),
+            name: raw_text(method, src)?,
+            call: callee.start()..callee.end(),
+            function: cx.function.clone(),
+            own: !path
+                && value.steps.is_empty()
+                && callee.field(b"value").is_some_and(|v| v.ty() == b"self"),
+            value,
+            path,
+            qualified_self,
+            argument,
+            unit,
+            parameter: false,
+        })
+    }
+
+    // The type or trait before the last segment of `T::make`, `Tr::load`,
+    // `Self::load` or `<T as Tr>::load`.
+    fn path_type(
+        &mut self,
+        callee: Node,
+        src: &[u8],
+        cx: &Context,
+    ) -> Option<(Value, Option<usize>)> {
+        let mut path = callee.field(b"path")?;
+        if path.ty() == b"bracketed_type" {
+            path = path.children().into_iter().next()?;
+            if path.ty() == b"qualified_type" {
+                let of = name(path.field(b"alias")?, src, cx)?;
+                let mut ty = self.read(path.field(b"type")?, src, cx, 0);
+                if let Ty::Same(own) = ty {
+                    ty = self.ty(own).clone();
+                }
+                let ty = match ty {
+                    Ty::Bounds {
+                        param,
+                        dynamic,
+                        allows_unsized,
+                        ..
+                    } => Ty::Bounds {
+                        allows_unsized,
+                        traits: vec![of],
+                        param,
+                        dynamic,
+                    },
+                    Ty::Held(Holder::Pointer(_), ..) => {
+                        let receiver = self.add(ty);
+                        let named = Ty::Bounds {
+                            allows_unsized: false,
+                            traits: vec![of],
+                            param: None,
+                            dynamic: false,
+                        };
+                        return Some((self.declared(named), Some(receiver)));
+                    }
+                    // `<Foo as Tr>::load` names one implementation, which
+                    // the name lookup finds.
+                    _ => return None,
+                };
+                return Some((self.declared(ty), None));
+            }
+            let ty = self.read(path, src, cx, 0);
+            return Some((self.declared(ty), None));
+        }
+        let ty = match path.ty() {
+            b"identifier" | b"scoped_identifier" => {
+                let path = segments(path, src)?;
+                if !path.last().is_some_and(crate::unicode::capitalised) {
+                    return None;
+                }
+                self.named(path, Vec::new(), cx)
+            }
+            b"generic_type" | b"generic_type_with_turbofish" | b"scoped_type_identifier" => {
+                let mut ty = self.read(path, src, cx, 0);
+                // `Tr::<A>::load`: the trait's arguments pick implementations.
+                if let Ty::Named(name, _) = &mut ty {
+                    name.arguments = trait_arguments(path, src, cx);
+                }
+                ty
+            }
+            _ => return None,
+        };
+        (ty != Ty::Unknown).then(|| (self.declared(ty), None))
+    }
+
+    // The value an expression gives, when it starts at a name, at `self`,
+    // at a cast or at an associated function.
+    fn value(&mut self, mut n: Node, src: &[u8], cx: &Context) -> Option<Value> {
+        let mut steps = Vec::new();
+        // Parentheses and references around one value are not steps.
+        for _ in 0..4 * MAX_STEPS {
+            if steps.len() > MAX_STEPS {
+                return None;
+            }
+            n = match n.ty() {
+                b"parenthesized_expression" => n.children().into_iter().next()?,
+                b"reference_expression" => n.field(b"value")?,
+                b"unary_expression" if src.get(n.start()) == Some(&b'*') => {
+                    // One tells as much as several.
+                    if steps.last() != Some(&Step::Deref) {
+                        steps.push(Step::Deref);
+                    }
+                    n.children().into_iter().next()?
+                }
+                b"try_expression" => {
+                    steps.push(Step::Unwrap);
+                    n.children().into_iter().next()?
+                }
+                b"field_expression" => {
+                    steps.push(Step::Field(text(n.field(b"field")?, src)?));
+                    n.field(b"value")?
+                }
+                b"index_expression" => {
+                    let parts = n.children();
+                    let [base, index] = parts.as_slice() else {
+                        return None;
+                    };
+                    // A range takes a slice, not an element.
+                    if !is_range(*index) {
+                        steps.push(Step::Element);
+                    }
+                    *base
+                }
+                b"call_expression" => {
+                    let mut callee = n.field(b"function")?;
+                    if callee.ty() == b"generic_function" {
+                        callee = callee.field(b"function")?;
+                    }
+                    match callee.ty() {
+                        b"field_expression" => {
+                            let name = raw_text(callee.field(b"field")?, src)?;
+                            let arguments = n.field(b"arguments").map(|a| a.children());
+                            steps.push(match arguments.as_deref() {
+                                Some([index]) if is_range(*index) => Step::Slice(name),
+                                _ => Step::Call(name),
+                            });
+                            callee.field(b"value")?
+                        }
+                        b"identifier" if steps.is_empty() => {
+                            let root = Root::Factory(text(callee, src)?, callee.start(), cx.scope);
+                            return Some(Value { root, steps });
+                        }
+                        b"scoped_identifier" => {
+                            steps.push(Step::Path(raw_text(callee.field(b"name")?, src)?));
+                            let (mut value, None) = self.path_type(callee, src, cx)? else {
+                                return None;
+                            };
+                            steps.reverse();
+                            value.steps = steps;
+                            return Some(value);
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => {
+                    steps.reverse();
+                    let root = match n.ty() {
+                        b"identifier" => Root::Name(text(n, src)?, n.start()),
+                        b"self" => Root::Type(cx.around.own?),
+                        b"type_cast_expression" => {
+                            let ty = self.read(n.field(b"type")?, src, cx, 0);
+                            Root::Type(self.add(ty))
+                        }
+                        _ => return None,
+                    };
+                    return Some(Value { root, steps });
+                }
+            };
+        }
+        None
+    }
+
+    /// The method calls on a name or a field among the tokens of one token
+    /// tree of a standard macro: `x.m(..)`, `self.x.m(..)`. A name in
+    /// `inner` may be one the macro's own tokens bind.
+    pub(super) fn tokens(
+        &mut self,
+        tokens: &[Node],
+        src: &[u8],
+        cx: &Context,
+        inner: &HashSet<String>,
+    ) {
+        for i in 2..tokens.len().saturating_sub(1) {
+            let method = tokens[i];
+            if method.ty() != b"identifier"
+                || tokens[i - 1].ty() != b"."
+                || !opens(tokens[i + 1], b'(', src)
+            {
+                continue;
+            }
+            let mut steps = Vec::new();
+            let mut at = i - 2;
+            while at >= 2 && tokens[at - 1].ty() == b"." && steps.len() < MAX_STEPS {
+                let field = tokens[at];
+                match text(field, src) {
+                    Some(name) if matches!(field.ty(), b"identifier" | b"integer_literal") => {
+                        steps.push(Step::Field(name));
+                    }
+                    _ => break,
+                }
+                at -= 2;
+            }
+            if !bounded(tokens, at) {
+                continue;
+            }
+            let root = match tokens[at].ty() {
+                b"identifier" => text(tokens[at], src)
+                    .filter(|n| !inner.contains(n))
+                    .map(|n| Root::Name(n, tokens[at].start())),
+                b"self" => cx.around.own.map(Root::Type),
+                _ => None,
+            };
+            let (Some(root), Some(name)) = (root, raw_text(method, src)) else {
+                continue;
+            };
+            steps.reverse();
+            self.sites.push(Site {
+                method: method.start()..method.end(),
+                name,
+                call: tokens[at].start()..method.end(),
+                function: cx.function.clone(),
+                own: steps.is_empty() && tokens[at].ty() == b"self",
+                value: Value { root, steps },
+                path: false,
+                qualified_self: None,
+                argument: None,
+                unit: None,
+                parameter: false,
+            });
+        }
+    }
+
+    // The type a path names, with its type arguments.
+    fn named(&self, path: Vec<String>, arguments: Vec<Ty>, cx: &Context) -> Ty {
+        let Some(last) = path.last() else {
+            return Ty::Unknown;
+        };
+        if path == ["Self"] {
+            return cx.around.own.map_or(Ty::Unknown, Ty::Same);
+        }
+        let bounded = cx.around.generics.iter().filter(|g| g.name == path[0]);
+        let mut traits: Option<Vec<Name>> = None;
+        let mut allows_unsized = false;
+        for g in bounded {
+            allows_unsized |= g.allows_unsized;
+            traits
+                .get_or_insert_default()
+                .extend(g.traits.iter().cloned());
+        }
+        if let Some(traits) = traits {
+            // `T::Item` is an associated type, which nothing here follows.
+            return if path.len() == 1 {
+                Ty::Bounds {
+                    traits,
+                    param: path.into_iter().next(),
+                    allows_unsized,
+                    dynamic: false,
+                }
+            } else {
+                Ty::Unknown
+            };
+        }
+        if path[0] == "Self" {
+            return Ty::Unknown;
+        }
+        let holder = standard_holder(last);
+        if let Some(holder) = holder.filter(|_| !arguments.is_empty()) {
+            return Ty::Held(holder, Some((cx.scope, path)), arguments);
+        }
+        let name = Name {
+            name: last.clone(),
+            ty: None,
+            plain: plain_path(&path),
+            arguments: Vec::new(),
+            scope: cx.scope,
+            path,
+        };
+        Ty::Named(name, arguments)
+    }
+
+    fn read(&self, ty: Node, src: &[u8], cx: &Context, depth: u32) -> Ty {
+        let mut value = self.read_type(ty, src, cx, depth);
+        while let Ty::Composite(Shape::Reference { .. }, mut items) = value {
+            value = items.pop().unwrap_or(Ty::Unknown);
+        }
+        value
+    }
+
+    fn read_type(&self, ty: Node, src: &[u8], cx: &Context, depth: u32) -> Ty {
+        if depth > TYPE_DEPTH {
+            return Ty::Unknown;
+        }
+        let traits = |n: Node| Ty::Bounds {
+            traits: bounds(n, src, cx),
+            param: None,
+            dynamic: true,
+            allows_unsized: false,
+        };
+        match ty.ty() {
+            b"primitive_type" => text(ty, src).map_or(Ty::Unknown, Ty::Primitive),
+            b"parenthesized_expression"
+            | b"block"
+            | b"integer_literal"
+            | b"negative_literal"
+            | b"boolean_literal"
+            | b"char_literal" => literal(ty, src).map_or(Ty::Unknown, Ty::Literal),
+            b"reference_type" | b"pointer_type" | b"unit_type" | b"tuple_type" | b"array_type" => {
+                match composite(ty) {
+                    Some(Composite::Grouped(inner)) => self.read_type(inner, src, cx, depth + 1),
+                    Some(Composite::Parts(shape, items)) => Ty::Composite(
+                        shape,
+                        items
+                            .into_iter()
+                            .map(|item| self.read_type(item, src, cx, depth + 1))
+                            .collect(),
+                    ),
+                    None => Ty::Unknown,
+                }
+            }
+            b"identifier" => match text(ty, src) {
+                Some(name) if cx.around.generics.iter().any(|g| g.name == name) => {
+                    self.named(vec![name], Vec::new(), cx)
+                }
+                _ => Ty::Unknown,
+            },
+            b"dynamic_type" | b"bounded_type" => traits(ty),
+            b"abstract_type" => match traits(ty) {
+                Ty::Bounds { traits, .. } => Ty::Bounds {
+                    traits,
+                    param: None,
+                    dynamic: false,
+                    allows_unsized: false,
+                },
+                other => other,
+            },
+            b"type_identifier" | b"scoped_type_identifier" => {
+                segments(ty, src).map_or(Ty::Unknown, |path| self.named(path, Vec::new(), cx))
+            }
+            b"generic_type" | b"generic_type_with_turbofish" => {
+                let Some(path) = segments(ty, src) else {
+                    return Ty::Unknown;
+                };
+                let arguments = ty
+                    .field(b"type_arguments")
+                    .map(Node::children)
+                    .unwrap_or_default();
+                let arguments = arguments
+                    .into_iter()
+                    .filter(type_argument)
+                    .map(|a| self.read_type(a, src, cx, depth + 1))
+                    .collect();
+                self.named(path, arguments, cx)
+            }
+            _ => Ty::Unknown,
+        }
+    }
+
+    /// Resolve every name through the file's scopes, and tie each value to
+    /// the binding its name reads. Calls on anything else are dropped.
+    pub(super) fn finish(&mut self, scopes: &Scopes<'_>) {
+        fn resolve(ty: &mut Ty, scopes: &Scopes<'_>) {
+            match ty {
+                Ty::Named(name, arguments) => {
+                    name.resolve(scopes);
+                    arguments.iter_mut().for_each(|a| resolve(a, scopes));
+                    // A renamed standard wrapper was not recognizable until
+                    // its import was resolved.
+                    if let Some(TypeRef::Elsewhere {
+                        name,
+                        module: (super::Root::Crate(root), _),
+                        exact: false,
+                    }) = &name.ty
+                    {
+                        if STANDARD_CRATES.contains(&root.as_str()) && !(scopes.workspace)(root) {
+                            if let Some(holder) =
+                                standard_holder(name).filter(|_| !arguments.is_empty())
+                            {
+                                *ty = Ty::Held(holder, None, std::mem::take(arguments));
+                            }
+                        }
+                    }
+                }
+                Ty::Composite(_, items) => items.iter_mut().for_each(|item| resolve(item, scopes)),
+                Ty::Bounds { traits, .. } => traits.iter_mut().for_each(|t| t.resolve(scopes)),
+                Ty::Held(_, wrapper, held) => {
+                    let standard = wrapper
+                        .take()
+                        .is_none_or(|(scope, path)| scopes.standard(scope, &path));
+                    held.iter_mut().for_each(|a| resolve(a, scopes));
+                    if !standard {
+                        *ty = Ty::Unknown;
+                    }
+                }
+                Ty::Same(_) | Ty::Primitive(_) | Ty::Literal(_) | Ty::Unknown => {}
+            }
+        }
+        self.types.iter_mut().for_each(|t| resolve(t, scopes));
+        for owner in self.owners.values_mut() {
+            owner.resolve(scopes);
+        }
+        for default in self.argument_defaults.values_mut().flatten().flatten() {
+            default.resolve(scopes);
+        }
+        for t in &mut self.traits {
+            t.supers.iter_mut().for_each(|s| s.resolve(scopes));
+            t.first_types
+                .values_mut()
+                .for_each(|ty| resolve(ty, scopes));
+        }
+        for i in &mut self.impls {
+            i.of.iter_mut().for_each(|t| t.resolve(scopes));
+        }
+        self.declarations.sort_by_key(|s| s.end);
+        self.returns.sort_unstable();
+        self.locals.sort_by_key(|l| l.span.start);
+        self.nested
+            .retain(|_, n| n.items.iter().any(|(_, function)| function.is_some()));
+        for l in &self.locals {
+            if let Some(nested) = self.nested.get_mut(&l.name) {
+                nested.hidden.push(l.span.clone());
+                nested.bound.insert(l.at);
+            }
+        }
+        self.bare_sites.retain(|_, sites| {
+            sites.retain(|(name, _, _)| self.nested.contains_key(name));
+            !sites.is_empty()
+        });
+        for nested in self.nested.values_mut() {
+            nested.functions = nested.items.iter().filter_map(|i| i.1).collect();
+            nested.items.sort_by_key(|(block, _)| block.start);
+            nested.hidden.sort_by_key(|r| r.start);
+        }
+        let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, l) in self.locals.iter().enumerate() {
+            by_name.entry(&l.name).or_default().push(i);
+        }
+        let find = |name: &str, at: usize, function: Option<usize>| {
+            let all = by_name.get(name)?;
+            let end = all.partition_point(|&i| self.locals[i].span.start <= at);
+            all[..end]
+                .iter()
+                .rev()
+                .take(MAX_PASSED)
+                .copied()
+                .find(|&i| {
+                    let l = &self.locals[i];
+                    l.span.contains(&at) && l.function == function
+                })
+        };
+        let mut sites = std::mem::take(&mut self.sites);
+        let tie = |value: &Value, function: Option<usize>| match &value.root {
+            Root::Name(name, at) => find(name, *at, function)
+                .filter(|&i| self.locals[i].value.is_some())
+                .map(Root::Local),
+            Root::Factory(name, at, scope) => {
+                if find(name, *at, function).is_some()
+                    || !matches!(self.bare(name, *at), Bare::Outside)
+                {
+                    return None;
+                }
+                let mut scope = *scope;
+                let module = scopes.scopes[scope].module;
+                while scope != module {
+                    let block = &scopes.scopes[scope];
+                    if block.uses.contains_key(name) || !block.globs.is_empty() {
+                        return None;
+                    }
+                    scope = block.parent?;
+                }
+                let end = (*self.factories.get(&(module, name.clone()))?)?;
+                self.returned(end).map(Root::Returned)
+            }
+            root => Some(root.clone()),
+        };
+        let roots: Vec<_> = self
+            .locals
+            .iter()
+            .map(|l| l.value.as_ref().and_then(|v| tie(v, l.function)))
+            .collect();
+        sites.retain_mut(|s| {
+            let function = s.function.as_ref().map(|f| f.start);
+            s.argument = s.argument.take().and_then(|mut v| {
+                v.root = match &v.root {
+                    Root::Name(name, at) if find(name, *at, function).is_none() => {
+                        Root::Type(s.unit?)
+                    }
+                    _ => tie(&v, function)?,
+                };
+                Some(v)
+            });
+            let Some(root) = tie(&s.value, function) else {
+                return false;
+            };
+            if let Root::Local(i) = root {
+                s.parameter = self.locals[i].parameter;
+            }
+            s.value.root = root;
+            true
+        });
+        for (l, root) in self.locals.iter_mut().zip(roots) {
+            l.value = l.value.take().and_then(|mut v| {
+                v.root = root?;
+                Some(v)
+            });
+        }
+        sites.sort_by_key(|s| s.method.start);
+        self.sites = sites;
+    }
+}
+
+fn standard_holder(name: &str) -> Option<Holder> {
+    match name {
+        "Box" => Some(Holder::Pointer("Box")),
+        "Rc" => Some(Holder::Pointer("Rc")),
+        "Arc" => Some(Holder::Pointer("Arc")),
+        "Pin" => Some(Holder::Pointer("Pin")),
+        "Vec" => Some(Holder::Many("Vec")),
+        "VecDeque" => Some(Holder::Many("VecDeque")),
+        "HashSet" => Some(Holder::Many("HashSet")),
+        "BTreeSet" => Some(Holder::Many("BTreeSet")),
+        "BinaryHeap" => Some(Holder::Many("BinaryHeap")),
+        "LinkedList" => Some(Holder::Many("LinkedList")),
+        "Option" => Some(Holder::Maybe("Option")),
+        "Result" => Some(Holder::Maybe("Result")),
+        "Mutex" => Some(Holder::Lock("Mutex")),
+        "RwLock" => Some(Holder::Lock("RwLock")),
+        "RefCell" => Some(Holder::Cell),
+        _ => None,
+    }
+}
+
+impl Argument {
+    fn resolve(&mut self, scopes: &Scopes<'_>) {
+        match self {
+            Self::Named(name) => name.resolve(scopes),
+            Self::Composite(_, items) => items.iter_mut().flatten().for_each(|a| a.resolve(scopes)),
+            _ => {}
+        }
+    }
+}
+
+impl Name {
+    fn resolve(&mut self, scopes: &Scopes<'_>) {
+        self.ty = scopes.type_at(self.scope, &std::mem::take(&mut self.path));
+        for argument in self.arguments.iter_mut().flatten() {
+            argument.resolve(scopes);
+        }
+    }
+}
+
+fn plain_path(path: &[String]) -> bool {
+    path.len() == 1
+        || path
+            .iter()
+            .find(|s| *s != "::")
+            .is_some_and(|s| STANDARD_CRATES.contains(&s.as_str()))
+}
+
+fn step(mut value: Value, step: Step) -> Option<Value> {
+    value.steps.push(step);
+    (value.steps.len() <= MAX_STEPS).then_some(value)
+}
+
+// Record only plain trait parameters. Associated types or a projection
+// do not identify a specialization from the argument alone.
+fn method_inputs(n: Node, src: &[u8], cx: &Context) -> HashMap<String, usize> {
+    let body = n.field(b"body").map(Node::children).unwrap_or_default();
+    body.into_iter()
+        .filter_map(|method| {
+            let mut params = method
+                .field(b"parameters")?
+                .children()
+                .into_iter()
+                .filter(|p| matches!(p.ty(), b"parameter" | b"self_parameter"));
+            if params.next()?.ty() != b"self_parameter" {
+                return None;
+            }
+            let ty = params.next()?.field(b"type")?;
+            if ty.ty() != b"type_identifier" {
+                return None;
+            }
+            let name = text(ty, src)?;
+            let i = cx.around.generics.iter().position(|p| p.name == name)?;
+            Some((raw_text(method.field(b"name")?, src)?, i))
+        })
+        .collect()
+}
+
+// The function items a trait or `impl` declares directly.
+fn members(n: Node, src: &[u8]) -> Vec<Member> {
+    let body = n.field(b"body").map(Node::children).unwrap_or_default();
+    body.into_iter()
+        .filter(|c| matches!(c.ty(), b"function_item" | b"function_signature_item"))
+        .filter_map(|c| {
+            let first = c.field(b"parameters")?.children().into_iter().find(|p| {
+                !matches!(
+                    p.ty(),
+                    b"attribute_item" | b"line_comment" | b"block_comment"
+                )
+            });
+            Some((raw_text(c.field(b"name")?, src)?, c.end(), takes(first)))
+        })
+        .collect()
+}
+
+// Read typed receivers and associated functions such as fn set(this: *const Self)
+// through the same scopes and standard wrapper aliases as their callers.
+fn first_types(places: &Places, n: Node, src: &[u8], cx: &Context) -> HashMap<String, Ty> {
+    n.field(b"body")
+        .map(Node::children)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| matches!(c.ty(), b"function_item" | b"function_signature_item"))
+        .filter_map(|method| {
+            let first = method
+                .field(b"parameters")?
+                .children()
+                .into_iter()
+                .find(|p| matches!(p.ty(), b"parameter" | b"self_parameter"))?;
+            let ty = first.field(b"type")?;
+            let ty = if ty.ty() == b"pointer_type" {
+                ty.field(b"type")?
+            } else {
+                ty
+            };
+            Some((
+                raw_text(method.field(b"name")?, src)?,
+                places.read(ty, src, cx, 0),
+            ))
+        })
+        .collect()
+}
+
+// A parameter group in macro input has no self_parameter node. Require
+// a self token in the first parameter, before its type, never in a nested
+// group, a type path or a later argument.
+fn macro_receiver(params: Node) -> Option<Takes> {
+    let mut borrowed = false;
+    let mut mutable = false;
+    let mut tokens = inside(params)
+        .into_iter()
+        .filter(|n| !matches!(n.ty(), b"line_comment" | b"block_comment"));
+    while let Some(token) = tokens.next() {
+        match token.ty() {
+            b"&" => borrowed = true,
+            b"mut" | b"mutable_specifier" => mutable = true,
+            b"'" if borrowed && tokens.next()?.ty() == b"identifier" => (),
+            b"lifetime" | b"#" | b"token_tree" => (),
+            b"self" => {
+                return match tokens.next().map(|t| t.ty()) {
+                    Some(b":") => Some(Takes::Pointer),
+                    None | Some(b",") => Some(if !borrowed {
+                        Takes::Value
+                    } else if mutable {
+                        Takes::Mut
+                    } else {
+                        Takes::Shared
+                    }),
+                    _ => None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn takes(first: Option<Node>) -> Takes {
+    let Some(first) = first.filter(|p| p.ty() == b"self_parameter") else {
+        // `self: Box<Self>`.
+        let typed = first.and_then(|p| p.field(b"pattern"));
+        return match typed {
+            Some(p) if p.ty() == b"self" => Takes::Pointer,
+            _ => Takes::None,
+        };
+    };
+    let parts = first.all_children();
+    let has = |ty: &[u8]| parts.iter().any(|c| c.ty() == ty);
+    match (has(b"&"), has(b"mutable_specifier")) {
+        (true, true) => Takes::Mut,
+        (true, false) => Takes::Shared,
+        (false, _) => Takes::Value,
+    }
+}
+
+// The names a `use` declaration brings in, other than through `*`.
+fn imported(n: Node, src: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut stack: Vec<Node> = n.field(b"argument").into_iter().collect();
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"identifier" => names.extend(text(n, src)),
+            b"scoped_identifier" => stack.extend(n.field(b"name")),
+            b"use_as_clause" => stack.extend(n.field(b"alias")),
+            b"scoped_use_list" => stack.extend(n.field(b"list")),
+            b"use_list" => stack.extend(n.children()),
+            _ => {}
+        }
+    }
+    names
+}
+
+// Normalize only literal nodes. The const parameter fixes the integer
+// type, so radix, separators and an explicit suffix do not affect identity.
+fn literal(n: Node, src: &[u8]) -> Option<String> {
+    let mut n = n;
+    while matches!(n.ty(), b"block" | b"parenthesized_expression") {
+        let mut items = n
+            .children()
+            .into_iter()
+            .filter(|c| !matches!(c.ty(), b"line_comment" | b"block_comment"));
+        let value = items.next()?;
+        if items.next().is_some() {
+            return None;
+        }
+        n = value;
+    }
+    let token = text(n, src)?;
+    match n.ty() {
+        b"boolean_literal" => Some(token),
+        b"integer_literal" | b"negative_literal" => {
+            let digits = token.strip_prefix('-').unwrap_or(&token);
+            let (radix, digits) = match digits.as_bytes() {
+                [b'0', b'x', ..] => (16, &digits[2..]),
+                [b'0', b'b', ..] => (2, &digits[2..]),
+                [b'0', b'o', ..] => (8, &digits[2..]),
+                _ => (10, digits),
+            };
+            let digits = digits.split(['i', 'u']).next()?.replace('_', "");
+            let value = u128::from_str_radix(&digits, radix).ok()?;
+            let sign = if token.starts_with('-') && value != 0 {
+                "-"
+            } else {
+                ""
+            };
+            Some(format!("{sign}{value}"))
+        }
+        b"char_literal" => {
+            let quoted = token.strip_prefix('b').unwrap_or(&token);
+            let body = quoted.strip_prefix('\'')?.strip_suffix('\'')?;
+            let value = match body {
+                "\\n" => '\n',
+                "\\r" => '\r',
+                "\\t" => '\t',
+                "\\0" => '\0',
+                "\\'" => '\'',
+                "\\\"" => '"',
+                "\\\\" => '\\',
+                _ if body.starts_with("\\x") => {
+                    char::from(u8::from_str_radix(&body[2..], 16).ok()?)
+                }
+                _ if body.starts_with("\\u{") => {
+                    let hex = body[3..].strip_suffix('}')?.replace('_', "");
+                    char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
+                }
+                _ => {
+                    let mut chars = body.chars();
+                    let c = chars.next()?;
+                    if chars.next().is_some() {
+                        return None;
+                    }
+                    c
+                }
+            };
+            if token.starts_with('b') {
+                Some((value as u32).to_string())
+            } else {
+                Some(format!("{value:?}"))
+            }
+        }
+        _ => None,
+    }
+}
+
+enum Composite {
+    Grouped(Node),
+    Parts(Shape, Vec<Node>),
+}
+
+// Both receiver and trait arguments use the same slots. An unreadable
+// length still occupies its slot and cannot turn an array into a slice.
+fn composite(n: Node) -> Option<Composite> {
+    let (shape, items) = match n.ty() {
+        b"array_type" => {
+            let element = n.field(b"element")?;
+            match n.field(b"length") {
+                Some(length) => (Shape::Array, vec![element, length]),
+                None if n.all_children().iter().any(|c| c.ty() == b";") => return None,
+                None => (Shape::Slice, vec![element]),
+            }
+        }
+        b"reference_type" | b"pointer_type" => {
+            let mutable = n.children().iter().any(|c| c.ty() == b"mutable_specifier");
+            let shape = if n.ty() == b"reference_type" {
+                Shape::Reference { mutable }
+            } else {
+                Shape::Pointer { mutable }
+            };
+            (shape, vec![n.field(b"type")?])
+        }
+        b"unit_type" | b"tuple_type" => {
+            let items: Vec<_> = n
+                .children()
+                .into_iter()
+                .filter(|c| !matches!(c.ty(), b"line_comment" | b"block_comment"))
+                .collect();
+            // Only a comma directly inside these parentheses makes a singleton tuple.
+            if let [one] = items.as_slice() {
+                if !n.all_children().iter().any(|c| c.ty() == b",") {
+                    return Some(Composite::Grouped(*one));
+                }
+            }
+            (Shape::Tuple, items)
+        }
+        _ => return None,
+    };
+    Some(Composite::Parts(shape, items))
+}
+
+fn type_argument(a: &Node) -> bool {
+    !matches!(
+        a.ty(),
+        b"lifetime" | b"type_binding" | b"line_comment" | b"block_comment"
+    )
+}
+
+// The type arguments written after a trait's name.
+fn trait_arguments(n: Node, src: &[u8], cx: &Context) -> Vec<Option<Argument>> {
+    let arguments = n
+        .field(b"type_arguments")
+        .map(Node::children)
+        .unwrap_or_default();
+    arguments
+        .into_iter()
+        .filter(type_argument)
+        .map(|a| trait_argument(a, src, cx, 0))
+        .collect()
+}
+
+fn trait_argument(a: Node, src: &[u8], cx: &Context, depth: u32) -> Option<Argument> {
+    if depth > TYPE_DEPTH {
+        return None;
+    }
+    let plain = |path: Vec<String>| {
+        Some(Name {
+            name: path.last()?.clone(),
+            ty: None,
+            plain: plain_path(&path),
+            arguments: Vec::new(),
+            scope: cx.scope,
+            path,
+        })
+    };
+    match a.ty() {
+        b"reference_type" | b"pointer_type" | b"unit_type" | b"tuple_type" | b"array_type" => {
+            match composite(a)? {
+                Composite::Grouped(inner) => trait_argument(inner, src, cx, depth + 1),
+                Composite::Parts(shape, items) => Some(Argument::Composite(
+                    shape,
+                    items
+                        .into_iter()
+                        .map(|item| trait_argument(item, src, cx, depth + 1))
+                        .collect(),
+                )),
+            }
+        }
+        b"generic_type" => {
+            let base = a.field(b"type")?;
+            let args = a.field(b"type_arguments")?.children();
+            let parts = std::iter::once(base)
+                .chain(args.into_iter().filter(type_argument))
+                .map(|part| trait_argument(part, src, cx, depth + 1))
+                .collect();
+            Some(Argument::Composite(Shape::Application, parts))
+        }
+        b"identifier" => {
+            let ident = text(a, src)?;
+            cx.around
+                .generics
+                .iter()
+                .position(|g| g.name == ident)
+                .map(|i| Argument::Parameter(i, ident))
+        }
+        b"primitive_type" => text(a, src).map(Argument::Primitive),
+        b"parenthesized_expression"
+        | b"block"
+        | b"integer_literal"
+        | b"negative_literal"
+        | b"boolean_literal"
+        | b"char_literal" => literal(a, src).map(Argument::Literal),
+        b"type_identifier" | b"scoped_type_identifier" => {
+            let path = segments(a, src)?;
+            if path[0] == "_" {
+                Some(Argument::Inferred)
+            } else if path[0] == "Self" {
+                if path.len() != 1 {
+                    return None;
+                }
+                match cx.around.argument_scope {
+                    ArgumentScope::Receiver => Some(Argument::SelfType),
+                    ArgumentScope::Owner(end) => Some(Argument::Owner(end)),
+                    ArgumentScope::Unknown => None,
+                }
+            } else if let Some(i) = cx.around.generics.iter().position(|g| g.name == path[0]) {
+                (path.len() == 1).then(|| Argument::Parameter(i, path[0].clone()))
+            } else {
+                plain(path).map(Argument::Named)
+            }
+        }
+        _ => None,
+    }
+}
+
+// The trait a bound names, unless a type parameter is written there.
+fn name(n: Node, src: &[u8], cx: &Context) -> Option<Name> {
+    let path = segments(n, src)?;
+    Some(Name {
+        name: path.last()?.clone(),
+        ty: None,
+        plain: plain_path(&path),
+        arguments: trait_arguments(n, src, cx),
+        scope: cx.scope,
+        path,
+    })
+}
+
+/// The names the tokens of a macro bind themselves, anywhere in them: a
+/// closure's parameters, the patterns of `let`, `for`, a match arm and the
+/// one `matches!` takes, and a function's parameters.
+pub(super) fn bound_names(tokens: Vec<Node>, matches: bool, src: &[u8]) -> HashSet<String> {
+    let mut patterns: Vec<Node> = Vec::new();
+    let mut stack = vec![(tokens, matches)];
+    while let Some((tokens, matches)) = stack.pop() {
+        let ty = |i: usize| tokens.get(i).map_or(&b""[..], |t| t.ty());
+        // The tokens from `from` up to the first `end`.
+        let until = |from: usize, end: &[&[u8]]| {
+            let rest = tokens.get(from..).unwrap_or_default();
+            let len = rest.iter().take_while(|t| !end.contains(&t.ty())).count();
+            from..from + len
+        };
+        if matches {
+            let comma = until(0, &[b","]).end;
+            patterns.extend(&tokens[until((comma + 1).min(tokens.len()), &[b"if"])]);
+        }
+        let mut i = 0;
+        // The end of the arm or pattern before the next `=>`.
+        let mut arm = 0;
+        while i < tokens.len() {
+            match ty(i) {
+                b"|" => {
+                    let keyword = || {
+                        text(tokens[i - 1], src).is_some_and(|t| {
+                            matches!(t.as_str(), "else" | "in" | "move" | "return")
+                        })
+                    };
+                    let operand = i > 0
+                        && !keyword()
+                        && (matches!(ty(i - 1), b"identifier" | b"self" | b"token_tree")
+                            || ty(i - 1).ends_with(b"_literal"));
+                    if !operand {
+                        let bound = until(i + 1, &[b"|", b"=>"]);
+                        i = bound.end;
+                        patterns.extend(&tokens[bound]);
+                    }
+                }
+                b"let" => patterns.extend(&tokens[until(i + 1, &[b"=", b";"])]),
+                b"for" => patterns.extend(&tokens[until(i + 1, &[b"in"])]),
+                b"fn" => patterns.extend(tokens.get(i + 1..i + 6).unwrap_or(&tokens[i..])),
+                b"," => arm = i + 1,
+                b"=>" => {
+                    // `select!` puts `pattern = future` there.
+                    let guard = until(arm, &[b"if", b"=", b"=>"]);
+                    patterns.extend(&tokens[guard.start..guard.end.min(i)]);
+                    arm = i + 1;
+                }
+                b"token_tree" => {
+                    if i > 0 && ty(i - 1) == b"=>" {
+                        arm = i + 1;
+                    }
+                    let matches = i > 1
+                        && ty(i - 1) == b"!"
+                        && text(tokens[i - 2], src).is_some_and(|n| n == "matches");
+                    stack.push((inside(tokens[i]), matches));
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    let mut names = HashSet::new();
+    while let Some(n) = patterns.pop() {
+        if n.ty() == b"identifier" {
+            names.extend(text(n, src));
+        }
+        patterns.extend(n.children());
+    }
+    names
+}
+
+// The traits of `A + B`, of `dyn A + B` or of a bound list. `?Sized` and
+// lifetimes ask for nothing.
+fn bounds(n: Node, src: &[u8], cx: &Context) -> Vec<Name> {
+    let mut found = Vec::new();
+    let mut stack = vec![n];
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"tuple_type" => {
+                if let Some(Composite::Grouped(inner)) = composite(n) {
+                    stack.push(inner);
+                }
+            }
+            b"trait_bounds" | b"bounded_type" => {
+                stack.extend(n.children().into_iter().rev());
+            }
+            b"dynamic_type" | b"abstract_type" => stack.extend(n.field(b"trait")),
+            b"higher_ranked_trait_bound" => stack.extend(n.field(b"type")),
+            // `Fn(A) -> B`.
+            b"function_type" => {
+                if let Some(of) = n.field(b"trait").and_then(|t| name(t, src, cx)) {
+                    found.push(of);
+                }
+            }
+            b"type_identifier" | b"scoped_type_identifier" | b"generic_type" => {
+                found.extend(name(n, src, cx));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn generic(name: String, list: Option<Node>, src: &[u8], cx: &Context) -> Generic {
+    // In T: Merge<T>, the explicit argument is the bounded receiver,
+    // just like the implicit argument of Merge<Rhs = Self>.
+    fn bind_receiver(arg: &mut Argument, receiver: &str) {
+        match arg {
+            Argument::Parameter(_, name) if name == receiver => *arg = Argument::SelfType,
+            Argument::Composite(_, parts) => {
+                for part in parts.iter_mut().flatten() {
+                    bind_receiver(part, receiver);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut traits = list.map(|b| bounds(b, src, cx)).unwrap_or_default();
+    for bound in &mut traits {
+        for arg in bound.arguments.iter_mut().flatten() {
+            bind_receiver(arg, &name);
+        }
+    }
+    let allows_unsized = list.is_some_and(|b| {
+        b.children().into_iter().any(|bound| {
+            bound.ty() == b"removed_trait_bound"
+                && bound.children().into_iter().any(|ty| {
+                    segments(ty, src).is_some_and(|path| {
+                        plain_path(&path) && path.last().is_some_and(|n| n == "Sized")
+                    })
+                })
+        })
+    });
+    Generic {
+        name,
+        traits,
+        allows_unsized,
+    }
+}
+
+// The bounds a declaration's `where` clause puts on plain names.
+fn where_bounds(n: Node, src: &[u8], cx: &Context) -> Vec<Generic> {
+    n.children()
+        .into_iter()
+        .filter(|c| c.ty() == b"where_clause")
+        .flat_map(Node::children)
+        .filter(|p| p.ty() == b"where_predicate")
+        .filter_map(|p| {
+            let left = p
+                .field(b"left")
+                .filter(|l| l.ty() == b"type_identifier")
+                .and_then(|l| text(l, src))?;
+            Some(generic(left, p.field(b"bounds"), src, cx))
+        })
+        .collect()
+}
+
+fn generic_name(p: Node) -> Option<Node> {
+    match p.ty() {
+        b"const_parameter" => p.field(b"name"),
+        _ => parameter_name(p),
+    }
+}
+
+// The type parameters a declaration adds to `outer`, with their bounds.
+fn generics(n: Node, src: &[u8], cx: &Context, outer: &[Generic]) -> Vec<Generic> {
+    read_generics(n, src, cx, outer, |_, _| {})
+}
+
+// Report declaration slots before adding where predicates, which can
+// mention a parameter repeatedly without introducing a new position.
+fn read_generics(
+    n: Node,
+    src: &[u8],
+    cx: &Context,
+    outer: &[Generic],
+    mut slot: impl FnMut(&str, Node),
+) -> Vec<Generic> {
+    let mut all = outer.to_vec();
+    let own = n
+        .field(b"type_parameters")
+        .map(Node::children)
+        .unwrap_or_default();
+    // All slots are in scope in every bound, even when the bound
+    // precedes the parameter it mentions.
+    let mut inner = cx.clone();
+    let mut declared = Vec::new();
+    for p in own {
+        let Some(name) = generic_name(p).and_then(|n| text(n, src)) else {
+            continue;
+        };
+        slot(&name, p);
+        let bounded = if p.ty() == b"optional_type_parameter" {
+            p.field(b"name").unwrap_or(p)
+        } else {
+            p
+        };
+        declared.push(bounded.field(b"bounds"));
+        all.push(generic(name, None, src, cx));
+    }
+    inner.around.generics = all.clone().into();
+    for (g, list) in all[outer.len()..].iter_mut().zip(declared) {
+        if list.is_some() {
+            *g = generic(g.name.clone(), list, src, &inner);
+        }
+    }
+    for bound in where_bounds(n, src, &inner) {
+        if all.iter().any(|g| g.name == bound.name) {
+            all.push(bound);
+        }
+    }
+    all
+}

@@ -1,0 +1,73 @@
+stats files=1 parsed=1 symbols=18 relations=51 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:enum:Choice 1-1 "pub enum Choice<T = u8, U = T>"
+symbol Rust:src/lib.rs:method:Choice.pick#sig:54fa47cb902f0521 2-2 "pub fn pick(&self) -> u8" qualified "Choice.pick" in Rust:src/lib.rs:enum:Choice
+symbol Rust:src/lib.rs:method:Choice.pick#sig:54fa47cb902f0521#2 3-3 "pub fn pick(&self) -> u8" qualified "Choice.pick" in Rust:src/lib.rs:enum:Choice
+symbol Rust:src/lib.rs:function:omitted 4-4 "pub fn omitted(x: &Choice) -> u8"
+symbol Rust:src/lib.rs:function:dependent 5-5 "pub fn dependent(x: &Choice<u16>) -> u8"
+symbol Rust:src/lib.rs:trait:Read 7-7 "pub trait Read"
+symbol Rust:src/lib.rs:method:Read.load 7-7 "fn load(&self) -> u8" qualified "Read.load" in Rust:src/lib.rs:trait:Read
+symbol Rust:src/lib.rs:trait:Allowed 8-8 "pub trait Allowed"
+symbol Rust:src/lib.rs:method:Allowed.load 8-8 "fn load(&self) -> u8" qualified "Allowed.load" in Rust:src/lib.rs:trait:Allowed
+symbol Rust:src/lib.rs:struct:Both 9-9 "pub struct Both"
+symbol Rust:src/lib.rs:struct:OnlyRead 10-10 "pub struct OnlyRead"
+symbol Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 11-11 "fn load(&self) -> u8" qualified "Both.load" in Rust:src/lib.rs:struct:Both
+symbol Rust:src/lib.rs:method:OnlyRead.load 12-12 "fn load(&self) -> u8" qualified "OnlyRead.load" in Rust:src/lib.rs:struct:OnlyRead
+symbol Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204#2 13-13 "fn load(&self) -> u8" qualified "Both.load" in Rust:src/lib.rs:struct:Both
+symbol Rust:src/lib.rs:function:bounded 14-14 "pub fn bounded<T: Read + Allowed>(x: &T) -> u8"
+symbol Rust:src/lib.rs:function:opaque 15-15 "pub fn opaque(x: &impl Access) -> u8"
+symbol Rust:src/lib.rs:trait:Access 16-16 "pub trait Access: Read + Allowed"
+symbol Rust:src/lib.rs:function:unrestricted 18-18 "pub fn unrestricted(x: &impl Read) -> u8"
+CALLS Rust:src/lib.rs:function:bounded -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:bounded -> Rust:src/lib.rs:method:Read.load exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:dependent -> Rust:src/lib.rs:method:Choice.pick#sig:54fa47cb902f0521#2 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:method:Choice.pick#sig:54fa47cb902f0521 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:opaque -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:opaque -> Rust:src/lib.rs:method:Read.load exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:unrestricted -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:unrestricted -> Rust:src/lib.rs:method:OnlyRead.load type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:unrestricted -> Rust:src/lib.rs:method:Read.load exact 0.92 file/symbol
+CONTAINS Rust:src/lib.rs:enum:Choice -> Rust:src/lib.rs:method:Choice.pick#sig:54fa47cb902f0521 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:enum:Choice -> Rust:src/lib.rs:method:Choice.pick#sig:54fa47cb902f0521#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Both -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Both -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:OnlyRead -> Rust:src/lib.rs:method:OnlyRead.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Allowed -> Rust:src/lib.rs:method:Allowed.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Read -> Rust:src/lib.rs:method:Read.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:enum:Choice exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:bounded exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:dependent exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:omitted exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:opaque exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:unrestricted exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Allowed.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Choice.pick#sig:54fa47cb902f0521 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Choice.pick#sig:54fa47cb902f0521#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:OnlyRead.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Read.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Both exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:OnlyRead exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Access exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Allowed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Read exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Both -> Rust:src/lib.rs:trait:Access exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Both -> Rust:src/lib.rs:trait:Allowed exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Both -> Rust:src/lib.rs:trait:Read exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:OnlyRead -> Rust:src/lib.rs:trait:Read exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:Allowed.load exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:Read.load exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:OnlyRead.load -> Rust:src/lib.rs:method:Read.load exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:dependent -> Rust:src/lib.rs:enum:Choice exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:enum:Choice exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:opaque -> Rust:src/lib.rs:trait:Access exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:unrestricted -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:bounded -> Rust:src/lib.rs:trait:Allowed exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:bounded -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:dependent -> Rust:src/lib.rs:enum:Choice exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:enum:Choice exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:opaque -> Rust:src/lib.rs:trait:Access exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:unrestricted -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+records sha256 44a92315ab02577073c5ed796629efbac9c0a103f10891d7527ea1bbd1b385a8

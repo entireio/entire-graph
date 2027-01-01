@@ -35,7 +35,7 @@ enum Answer<'a> {
 
 /// Whether `Box`, `Rc`, `Arc` and `Pin` answer a method of this name
 /// themselves.
-pub(in crate::edges::full_calls::receivers) fn pointer_method(name: &str) -> bool {
+pub(in crate::edges) fn pointer_method(name: &str) -> bool {
     POINTER_METHODS.contains(&name)
 }
 
@@ -78,7 +78,10 @@ impl<'a> Calls<'a> {
     /// cannot be parsed in time: its chained calls, and calls that need a
     /// return type declared in it, are then `Unknown` and the parse failure
     /// is recorded.
-    fn rust_facts(&self, path: &str) -> Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>> {
+    pub(in crate::edges::full_calls::receivers) fn rust_facts(
+        &self,
+        path: &str,
+    ) -> Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>> {
         if let Some(found) = self.rust_facts.borrow().get(path) {
             return found.clone();
         }
@@ -88,26 +91,12 @@ impl<'a> Calls<'a> {
             self.modules.file(path)
         };
         let facts = file.filter(|f| f.language == "Rust").and_then(|f| {
-            let source = String::from_utf8_lossy(&f.content);
-            let module = self.modules.rust_place(path).map(|(_, module)| module);
-            let workspace = |head: &str| self.modules.rust_declares_crate(path, head);
-            match crate::syntax::rust_receivers::facts(
-                f,
-                &source,
-                self.scope_timeout,
-                module,
-                &workspace,
-            ) {
-                Ok(facts) => Some(std::rc::Rc::new(facts)),
-                Err(mut d) => {
-                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result that depend on this file are resolved by the receiver's name".into();
-                    self.scope_failures
-                        .borrow_mut()
-                        .entry(path.to_owned())
-                        .or_insert(d);
-                    None
-                }
-            }
+            rust_world::read_facts(f, self.scope_timeout, self.modules.rust_registry())
+                .map_err(|d| {
+                    let mut failures = self.scope_failures.borrow_mut();
+                    failures.entry(path.to_owned()).or_insert(d);
+                })
+                .ok()
         });
         self.rust_facts
             .borrow_mut()
@@ -292,76 +281,14 @@ impl<'a> Calls<'a> {
         self.rust_type(&field.file_path, ty)
     }
 
-    /// The type symbol a Rust type path written in `file` names. A type of
-    /// another file is found by its crate and module path, as the Rust
-    /// module registry places files and names this repository's crates, or
-    /// else, for a path that names that module, as the one Rust type of
-    /// that name outside `file`; when several remain, none. A path into a
-    /// crate this repository does not declare names nothing.
+    /// The type symbol a Rust type path written in `file` names.
     fn rust_type(
         &self,
         file: &str,
         ty: &crate::syntax::rust_receivers::TypeRef,
     ) -> Option<&'a Symbol> {
-        use crate::syntax::rust_receivers::{Root, TypeRef};
-        fn one<'s>(mut found: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
-            match (found.next(), found.next()) {
-                (Some(ty), None) => Some(ty),
-                _ => None,
-            }
-        }
-        // `r#Foo` and `Foo` are one name; a declaration keeps the `r#`.
-        let named = |name: &str| {
-            let raw = format!("r#{name}");
-            self.named(name)
-                .chain(self.named(&raw).collect::<Vec<_>>())
-                .filter(|s| is_type(s))
-        };
-        match ty {
-            TypeRef::Here { name, end } => {
-                one(named(name).filter(|s| s.file_path == file && s.source_end_byte == *end))
-            }
-            TypeRef::Elsewhere {
-                name,
-                module: (root, path),
-                exact,
-            } => {
-                let krate = match root {
-                    Root::Own => self.modules.rust_place(file).map(|(krate, _)| krate),
-                    Root::Crate(head) => self.modules.rust_crate(file, head),
-                }?;
-                let others = named(name).filter(|s| s.language == "Rust" && s.file_path != file);
-                // Only a file whose module the path leads through is parsed.
-                let mut at_path = others.clone().filter(|s| {
-                    let Some((k, module)) = self.modules.rust_place(&s.file_path) else {
-                        return false;
-                    };
-                    k == krate
-                        && path.starts_with(&module)
-                        && self.rust_facts(&s.file_path).is_some_and(|facts| {
-                            facts
-                                .inline_path(s.source_end_byte)
-                                .is_some_and(|inline| path[module.len()..] == *inline)
-                        })
-                });
-                match (at_path.next(), at_path.next()) {
-                    (Some(ty), None) => Some(ty),
-                    // Re-exported, or declared under a path attribute: the
-                    // one Rust type of that name outside this file, within
-                    // the named crate for a path into another package,
-                    // which may re-export a dependency's namesake.
-                    (None, _) if !exact => match root {
-                        Root::Own => one(others),
-                        Root::Crate(_) => one(others.filter(|s| {
-                            self.modules
-                                .rust_place(&s.file_path)
-                                .is_some_and(|(k, _)| k == krate)
-                        })),
-                    },
-                    _ => None,
-                }
-            }
-        }
+        let at = self.with_rust_world(|world| world.type_symbol(world.file(file)?, ty))?;
+        Some(&self.modules.inventory().files[at.0 as usize].symbols[at.1 as usize])
     }
 
     /// Whether a Rust method name at file offset `at` is called on a value
@@ -405,7 +332,11 @@ impl<'a> Calls<'a> {
     /// invoked by a bare name that a `macro_rules!` macro of the
     /// repository also declares: which of the two is invoked, and so what
     /// it does with its tokens, is not known.
-    fn rust_shadowed(&self, facts: &crate::syntax::rust_receivers::Facts, at: usize) -> bool {
+    pub(in crate::edges::full_calls::receivers) fn rust_shadowed(
+        &self,
+        facts: &crate::syntax::rust_receivers::Facts,
+        at: usize,
+    ) -> bool {
         facts.shadowed_at(at, self.rust_macros())
     }
 
@@ -1095,6 +1026,13 @@ fn rust_generic_associated_calls_require_one_trait_bound() {
         pub fn ambiguous<T: Load + Other>() -> T { T::load() }
         pub fn unconstrained<T>() -> T { T::load() }
         pub fn extra<T: Load>() -> T where T: Other { T::load() }
+        pub trait Read { fn load(&self); }
+        pub trait Seal {}
+        pub struct Value;
+        impl Read for Value { fn load(&self) {} }
+        impl Load for Value { fn load() -> Self { Value } }
+        pub fn dotted<T: Read + Load>(x: T) { x.load(); }
+        pub fn constrained<T: Read + Seal>(x: T) { x.load(); }
     "#;
     let mut inv = crate::model::Inventory {
         full: true,
@@ -1112,15 +1050,25 @@ fn rust_generic_associated_calls_require_one_trait_bound() {
     crate::next::link::resolve_with_sites(
         &mut inv,
         |edge| {
-            if edge.kind == "CALLS" && edge.to_id.ends_with(".load") {
-                pairs.insert((edge.from_id, edge.to_id));
+            if edge.kind == "CALLS" {
+                let target = edge.to_id.split('#').next().unwrap_or_default();
+                if target.ends_with(".load") {
+                    pairs.insert((edge.from_id, target.to_owned()));
+                }
             }
         },
         None,
     );
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-    assert_eq!(pairs.len(), 2, "{pairs:?}");
-    for (caller, target) in [("Block.decoded", "Load.load"), (":explicit", "Other.load")] {
+    assert_eq!(pairs.len(), 6, "{pairs:?}");
+    for (caller, target) in [
+        ("Block.decoded", "Load.load"),
+        ("Block.decoded", "Value.load"),
+        (":explicit", "Other.load"),
+        (":dotted", "Read.load"),
+        (":dotted", "Value.load"),
+        (":constrained", "Read.load"),
+    ] {
         assert!(
             pairs
                 .iter()
