@@ -37,7 +37,7 @@ pub(crate) struct Name {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Argument {
     Named(Name),
-    Tuple(Vec<Option<Argument>>),
+    Composite(Shape, Vec<Option<Argument>>),
     Literal(String),
     /// Index in the declaring trait, for substitution in a supertrait.
     Parameter(usize),
@@ -45,8 +45,21 @@ pub(crate) enum Argument {
     Primitive(String),
 }
 
+/// Structural type identity is kept until an operation actually reads
+/// a value through the type (indexing, dereferencing or unwrapping).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Shape {
+    Tuple,
+    Array,
+    Slice,
+    Reference { mutable: bool },
+    Pointer { mutable: bool },
+    Wrapper(Holder),
+    Application,
+}
+
 /// A standard type that gives access to the value it holds.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Holder {
     /// `Box`, `Rc`, `Arc` or `Pin`, by name: a method call sees through them.
     Pointer(&'static str),
@@ -64,7 +77,7 @@ pub(crate) enum Holder {
 pub(crate) enum Ty {
     /// A type name with its type arguments.
     Named(Name, Vec<Ty>),
-    Tuple(Vec<Ty>),
+    Composite(Shape, Vec<Ty>),
     /// Any type that implements the traits. `param` is the type parameter
     /// it is written as, `Self` in a trait; `dyn` and `impl` have none.
     Bounds {
@@ -75,8 +88,8 @@ pub(crate) enum Ty {
     },
     /// A holder of the type. The path is the one the holder is written as,
     /// with its scope, until `finish` has checked that it is the standard
-    /// library's; an array or a slice has none.
-    Held(Holder, Option<(usize, Vec<String>)>, Box<Ty>),
+    /// library's.
+    Held(Holder, Option<(usize, Vec<String>)>, Vec<Ty>),
     /// `Self`: the type at this index.
     Same(usize),
     /// `u8`, `str` and the like, read as type arguments only.
@@ -566,7 +579,7 @@ impl Places {
                     .into_iter()
                     .map(|(name, default)| {
                         let default = default.map(|node| {
-                            let ty = self.read(node, src, &inner, 0);
+                            let ty = self.read_type(node, src, &inner, 0);
                             self.add(ty)
                         });
                         (name, default)
@@ -1143,8 +1156,7 @@ impl Places {
         }
         let holder = standard_holder(last);
         if let Some(holder) = holder.filter(|_| !arguments.is_empty()) {
-            let held = arguments.into_iter().next().unwrap_or(Ty::Unknown);
-            return Ty::Held(holder, Some((cx.scope, path)), Box::new(held));
+            return Ty::Held(holder, Some((cx.scope, path)), arguments);
         }
         let name = Name {
             name: last.clone(),
@@ -1158,6 +1170,14 @@ impl Places {
     }
 
     fn read(&self, ty: Node, src: &[u8], cx: &Context, depth: u32) -> Ty {
+        let mut value = self.read_type(ty, src, cx, depth);
+        while let Ty::Composite(Shape::Reference { .. }, mut items) = value {
+            value = items.pop().unwrap_or(Ty::Unknown);
+        }
+        value
+    }
+
+    fn read_type(&self, ty: Node, src: &[u8], cx: &Context, depth: u32) -> Ty {
         if depth > TYPE_DEPTH {
             return Ty::Unknown;
         }
@@ -1169,26 +1189,31 @@ impl Places {
         };
         match ty.ty() {
             b"primitive_type" => text(ty, src).map_or(Ty::Unknown, Ty::Primitive),
-            b"block" | b"integer_literal" | b"negative_literal" | b"boolean_literal"
+            b"parenthesized_expression"
+            | b"block"
+            | b"integer_literal"
+            | b"negative_literal"
+            | b"boolean_literal"
             | b"char_literal" => literal(ty, src).map_or(Ty::Unknown, Ty::Literal),
-            b"reference_type" => ty
-                .field(b"type")
-                .map_or(Ty::Unknown, |t| self.read(t, src, cx, depth + 1)),
-            b"unit_type" | b"tuple_type" => match tuple_type(ty) {
-                TupleType::Grouped(inner) => self.read(inner, src, cx, depth + 1),
-                TupleType::Elements(elements) => Ty::Tuple(
-                    elements
-                        .into_iter()
-                        .map(|item| self.read(item, src, cx, depth + 1))
-                        .collect(),
-                ),
-            },
-            b"array_type" => {
-                let held = ty
-                    .field(b"element")
-                    .map_or(Ty::Unknown, |t| self.read(t, src, cx, depth + 1));
-                Ty::Held(Holder::Many("[]"), None, Box::new(held))
+            b"reference_type" | b"pointer_type" | b"unit_type" | b"tuple_type" | b"array_type" => {
+                match composite(ty) {
+                    Some(Composite::Grouped(inner)) => self.read_type(inner, src, cx, depth + 1),
+                    Some(Composite::Parts(shape, items)) => Ty::Composite(
+                        shape,
+                        items
+                            .into_iter()
+                            .map(|item| self.read_type(item, src, cx, depth + 1))
+                            .collect(),
+                    ),
+                    None => Ty::Unknown,
+                }
             }
+            b"identifier" => match text(ty, src) {
+                Some(name) if cx.around.generics.iter().any(|g| g.name == name) => {
+                    self.named(vec![name], Vec::new(), cx)
+                }
+                _ => Ty::Unknown,
+            },
             b"dynamic_type" | b"bounded_type" => traits(ty),
             b"abstract_type" => match traits(ty) {
                 Ty::Bounds { traits, .. } => Ty::Bounds {
@@ -1212,13 +1237,8 @@ impl Places {
                     .unwrap_or_default();
                 let arguments = arguments
                     .into_iter()
-                    .filter(|a| {
-                        !matches!(
-                            a.ty(),
-                            b"lifetime" | b"type_binding" | b"line_comment" | b"block_comment"
-                        )
-                    })
-                    .map(|a| self.read(a, src, cx, depth + 1))
+                    .filter(type_argument)
+                    .map(|a| self.read_type(a, src, cx, depth + 1))
                     .collect();
                 self.named(path, arguments, cx)
             }
@@ -1243,25 +1263,21 @@ impl Places {
                     }) = &name.ty
                     {
                         if STANDARD_CRATES.contains(&root.as_str()) && !(scopes.workspace)(root) {
-                            if let (Some(holder), Some(held)) =
-                                (standard_holder(name), arguments.first_mut())
+                            if let Some(holder) =
+                                standard_holder(name).filter(|_| !arguments.is_empty())
                             {
-                                *ty = Ty::Held(
-                                    holder,
-                                    None,
-                                    Box::new(std::mem::replace(held, Ty::Unknown)),
-                                );
+                                *ty = Ty::Held(holder, None, std::mem::take(arguments));
                             }
                         }
                     }
                 }
-                Ty::Tuple(items) => items.iter_mut().for_each(|item| resolve(item, scopes)),
+                Ty::Composite(_, items) => items.iter_mut().for_each(|item| resolve(item, scopes)),
                 Ty::Bounds { traits, .. } => traits.iter_mut().for_each(|t| t.resolve(scopes)),
                 Ty::Held(_, wrapper, held) => {
                     let standard = wrapper
                         .take()
                         .is_none_or(|(scope, path)| scopes.standard(scope, &path));
-                    resolve(held, scopes);
+                    held.iter_mut().for_each(|a| resolve(a, scopes));
                     if !standard {
                         *ty = Ty::Unknown;
                     }
@@ -1402,7 +1418,7 @@ impl Argument {
     fn resolve(&mut self, scopes: &Scopes<'_>) {
         match self {
             Self::Named(name) => name.resolve(scopes),
-            Self::Tuple(items) => items.iter_mut().flatten().for_each(|a| a.resolve(scopes)),
+            Self::Composite(_, items) => items.iter_mut().flatten().for_each(|a| a.resolve(scopes)),
             _ => {}
         }
     }
@@ -1410,7 +1426,7 @@ impl Argument {
     fn uses_parameter(&self, names: &HashSet<String>) -> bool {
         match self {
             Self::Named(name) => names.contains(&name.path[0]),
-            Self::Tuple(items) => items.iter().flatten().any(|a| a.uses_parameter(names)),
+            Self::Composite(_, items) => items.iter().flatten().any(|a| a.uses_parameter(names)),
             _ => false,
         }
     }
@@ -1546,7 +1562,8 @@ fn imported(n: Node, src: &[u8]) -> Vec<String> {
 // Normalize only literal nodes. The const parameter fixes the integer
 // type, so radix, separators and an explicit suffix do not affect identity.
 fn literal(n: Node, src: &[u8]) -> Option<String> {
-    let n = if n.ty() == b"block" {
+    let mut n = n;
+    while matches!(n.ty(), b"block" | b"parenthesized_expression") {
         let mut items = n
             .children()
             .into_iter()
@@ -1555,10 +1572,8 @@ fn literal(n: Node, src: &[u8]) -> Option<String> {
         if items.next().is_some() {
             return None;
         }
-        value
-    } else {
-        n
-    };
+        n = value;
+    }
     let token = text(n, src)?;
     match n.ty() {
         b"boolean_literal" => Some(token),
@@ -1616,25 +1631,56 @@ fn literal(n: Node, src: &[u8]) -> Option<String> {
     }
 }
 
-enum TupleType {
+enum Composite {
     Grouped(Node),
-    Elements(Vec<Node>),
+    Parts(Shape, Vec<Node>),
 }
 
-// Only a comma directly inside these parentheses makes a single
-// element a tuple. Nested commas and comments do not affect arity.
-fn tuple_type(n: Node) -> TupleType {
-    let elements: Vec<_> = n
-        .children()
-        .into_iter()
-        .filter(|c| !matches!(c.ty(), b"line_comment" | b"block_comment"))
-        .collect();
-    if let [one] = elements.as_slice() {
-        if !n.all_children().iter().any(|c| c.ty() == b",") {
-            return TupleType::Grouped(*one);
+// Both receiver and trait arguments use the same slots. An unreadable
+// length still occupies its slot and cannot turn an array into a slice.
+fn composite(n: Node) -> Option<Composite> {
+    let (shape, items) = match n.ty() {
+        b"array_type" => {
+            let element = n.field(b"element")?;
+            match n.field(b"length") {
+                Some(length) => (Shape::Array, vec![element, length]),
+                None if n.all_children().iter().any(|c| c.ty() == b";") => return None,
+                None => (Shape::Slice, vec![element]),
+            }
         }
-    }
-    TupleType::Elements(elements)
+        b"reference_type" | b"pointer_type" => {
+            let mutable = n.children().iter().any(|c| c.ty() == b"mutable_specifier");
+            let shape = if n.ty() == b"reference_type" {
+                Shape::Reference { mutable }
+            } else {
+                Shape::Pointer { mutable }
+            };
+            (shape, vec![n.field(b"type")?])
+        }
+        b"unit_type" | b"tuple_type" => {
+            let items: Vec<_> = n
+                .children()
+                .into_iter()
+                .filter(|c| !matches!(c.ty(), b"line_comment" | b"block_comment"))
+                .collect();
+            // Only a comma directly inside these parentheses makes a singleton tuple.
+            if let [one] = items.as_slice() {
+                if !n.all_children().iter().any(|c| c.ty() == b",") {
+                    return Some(Composite::Grouped(*one));
+                }
+            }
+            (Shape::Tuple, items)
+        }
+        _ => return None,
+    };
+    Some(Composite::Parts(shape, items))
+}
+
+fn type_argument(a: &Node) -> bool {
+    !matches!(
+        a.ty(),
+        b"lifetime" | b"type_binding" | b"line_comment" | b"block_comment"
+    )
 }
 
 // The type arguments written after a trait's name.
@@ -1645,12 +1691,7 @@ fn trait_arguments(n: Node, src: &[u8], cx: &Context) -> Vec<Option<Argument>> {
         .unwrap_or_default();
     arguments
         .into_iter()
-        .filter(|a| {
-            !matches!(
-                a.ty(),
-                b"lifetime" | b"type_binding" | b"line_comment" | b"block_comment"
-            )
-        })
+        .filter(type_argument)
         .map(|a| trait_argument(a, src, cx, 0))
         .collect()
 }
@@ -1670,17 +1711,41 @@ fn trait_argument(a: Node, src: &[u8], cx: &Context, depth: u32) -> Option<Argum
         })
     };
     match a.ty() {
-        b"unit_type" | b"tuple_type" => match tuple_type(a) {
-            TupleType::Grouped(inner) => trait_argument(inner, src, cx, depth + 1),
-            TupleType::Elements(items) => Some(Argument::Tuple(
-                items
-                    .into_iter()
-                    .map(|item| trait_argument(item, src, cx, depth + 1))
-                    .collect(),
-            )),
-        },
+        b"reference_type" | b"pointer_type" | b"unit_type" | b"tuple_type" | b"array_type" => {
+            match composite(a)? {
+                Composite::Grouped(inner) => trait_argument(inner, src, cx, depth + 1),
+                Composite::Parts(shape, items) => Some(Argument::Composite(
+                    shape,
+                    items
+                        .into_iter()
+                        .map(|item| trait_argument(item, src, cx, depth + 1))
+                        .collect(),
+                )),
+            }
+        }
+        b"generic_type" => {
+            let base = a.field(b"type")?;
+            let args = a.field(b"type_arguments")?.children();
+            let parts = std::iter::once(base)
+                .chain(args.into_iter().filter(type_argument))
+                .map(|part| trait_argument(part, src, cx, depth + 1))
+                .collect();
+            Some(Argument::Composite(Shape::Application, parts))
+        }
+        b"identifier" => {
+            let ident = text(a, src)?;
+            cx.around
+                .generics
+                .iter()
+                .position(|g| g.name == ident)
+                .map(Argument::Parameter)
+        }
         b"primitive_type" => text(a, src).map(Argument::Primitive),
-        b"block" | b"integer_literal" | b"negative_literal" | b"boolean_literal"
+        b"parenthesized_expression"
+        | b"block"
+        | b"integer_literal"
+        | b"negative_literal"
+        | b"boolean_literal"
         | b"char_literal" => literal(a, src).map(Argument::Literal),
         b"type_identifier" | b"scoped_type_identifier" => {
             let path = segments(a, src)?;
@@ -1790,7 +1855,7 @@ fn bounds(n: Node, src: &[u8], cx: &Context) -> Vec<Name> {
     while let Some(n) = stack.pop() {
         match n.ty() {
             b"tuple_type" => {
-                if let TupleType::Grouped(inner) = tuple_type(n) {
+                if let Some(Composite::Grouped(inner)) = composite(n) {
                     stack.push(inner);
                 }
             }

@@ -27,5 +27,7 @@ their declared generic defaults. A qualified call filters implementations
 by the receiver's bounds before counting them.
 Method selection distinguishes grouped types from tuples and checks
 the number, order and types of tuple elements.
+Method calls distinguish array lengths, slices, reference kinds and
+wrapper arguments. Nested functions mark their direct recursive calls.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.

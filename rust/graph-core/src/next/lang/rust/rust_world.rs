@@ -7,7 +7,7 @@ use super::*;
 #[path = "included.rs"]
 mod included;
 use crate::syntax::rust_receivers::places::{
-    Argument, Holder, Member as Declared, Name, Origin, Site, Step, Takes, Ty, Value,
+    Argument, Holder, Member as Declared, Name, Origin, Shape, Site, Step, Takes, Ty, Value,
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use included::Included;
@@ -214,11 +214,12 @@ impl Bound {
     }
 
     fn fit(&self, arguments: &[Option<Key>]) -> Fit {
+        let mut bindings = HashMap::new();
         self.arguments
             .iter()
             .zip(arguments)
             .map(|(a, b)| match (a, b) {
-                (Some(a), Some(b)) => a.fit(b),
+                (Some(a), Some(b)) => a.fit(b, &mut bindings),
                 _ => Fit::Yes,
             })
             .min()
@@ -230,7 +231,7 @@ impl Bound {
 #[derive(Clone, Debug, PartialEq)]
 enum Val {
     Type(At, Rc<[Val]>),
-    Tuple(Rc<[Val]>),
+    Composite(Shape, Rc<[Val]>),
     /// A named type this repository does not declare.
     Foreign(String, Rc<[Val]>),
     Bounds {
@@ -248,6 +249,29 @@ enum Val {
 }
 
 impl Val {
+    fn unborrow(mut self) -> Self {
+        while let Self::Composite(Shape::Reference { .. }, items) = self {
+            self = items.first().cloned().unwrap_or(Self::Unknown);
+        }
+        self
+    }
+
+    // Element and unwrap operations see the first argument. Matching an
+    // implementation must still see the whole type, including length or error.
+    fn projection(self) -> Self {
+        if let Self::Composite(shape, items) = &self {
+            let holder = match shape {
+                Shape::Array | Shape::Slice => Holder::Many("[]"),
+                Shape::Wrapper(h) => *h,
+                _ => return self,
+            };
+            if let Some(first) = items.first() {
+                return Self::Held(holder, Box::new(first.clone()));
+            }
+        }
+        self
+    }
+
     fn key(&self) -> Option<Key> {
         match self {
             Val::Type(at, _) => Some(Key::Type(*at)),
@@ -260,7 +284,7 @@ impl Val {
     fn has_unknown(&self) -> bool {
         match self {
             Val::Unknown => true,
-            Val::Tuple(items) | Val::Type(_, items) | Val::Foreign(_, items) => {
+            Val::Composite(_, items) | Val::Type(_, items) | Val::Foreign(_, items) => {
                 items.iter().any(Val::has_unknown)
             }
             Val::Held(_, held) => held.has_unknown(),
@@ -274,7 +298,7 @@ impl Val {
             return 1;
         }
         match self {
-            Val::Tuple(arguments) | Val::Type(_, arguments) | Val::Foreign(_, arguments) => {
+            Val::Composite(_, arguments) | Val::Type(_, arguments) | Val::Foreign(_, arguments) => {
                 arguments
                     .iter()
                     .fold(1, |n, a| if n > limit { n } else { n + a.parts(limit - n) })
@@ -298,20 +322,38 @@ impl Val {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Key {
     Type(At),
-    Tuple(Vec<Option<Key>>),
+    Composite(Shape, Vec<Option<Key>>),
+    Parameter(usize),
     Foreign(String),
     Literal(String),
 }
 
 impl Key {
-    fn fit(&self, other: &Self) -> Fit {
+    fn has_parameter(&self) -> bool {
+        match self {
+            Self::Parameter(_) => true,
+            Self::Composite(_, parts) => parts.iter().flatten().any(Self::has_parameter),
+            _ => false,
+        }
+    }
+
+    fn fit<'a>(&'a self, other: &Self, bindings: &mut HashMap<usize, &'a Key>) -> Fit {
         match (self, other) {
+            (_, Self::Parameter(slot)) => match bindings.get(slot) {
+                Some(prev) if *prev != self => Fit::No,
+                Some(_) => Fit::Yes,
+                None => {
+                    bindings.insert(*slot, self);
+                    Fit::Yes
+                }
+            },
+            (Self::Parameter(_), _) => Fit::Unknown,
             (Self::Foreign(a), Self::Foreign(b)) => foreign_fit(a, b),
-            (Self::Tuple(a), Self::Tuple(b)) if a.len() == b.len() => a
+            (Self::Composite(x, a), Self::Composite(y, b)) if x == y && a.len() == b.len() => a
                 .iter()
                 .zip(b)
                 .map(|(a, b)| match (a, b) {
-                    (Some(a), Some(b)) => a.fit(b),
+                    (Some(a), Some(b)) => a.fit(b, bindings),
                     _ => Fit::Unknown,
                 })
                 .min()
@@ -382,24 +424,35 @@ fn foreign_fit(a: &str, b: &str) -> Fit {
     }
 }
 
-/// A supertrait may permute or repeat the parameters of the subtrait.
-struct Supertrait {
-    bound: Bound,
-    parameters: Vec<(usize, usize)>,
-}
-
-impl Supertrait {
-    fn specialize(&self, sub: &Bound) -> Bound {
-        let mut bound = self.bound.clone();
-        for &(to, from) in &self.parameters {
-            bound.arguments[to] = sub.arguments.get(from).cloned().flatten();
+impl Bound {
+    // Parameters can occur anywhere in a supertrait argument. Bound the
+    // expanded tree too, since each step may duplicate an earlier argument.
+    fn specialize(&self, sub: &Bound) -> Option<Bound> {
+        fn fill(slot: &mut Option<Key>, mut sub: Option<&Bound>, left: &mut usize) -> Option<()> {
+            *left = left.checked_sub(1)?;
+            if let (Some(Key::Parameter(i)), Some(source)) = (&*slot, sub) {
+                *slot = source.arguments.get(*i).cloned().flatten();
+                // Count inserted parts without substituting them a second time.
+                sub = None;
+            }
+            if let Some(Key::Composite(_, items)) = slot {
+                for item in items {
+                    fill(item, sub, left)?;
+                }
+            }
+            Some(())
         }
-        bound
+        let mut bound = self.clone();
+        let mut left = MAX_PARTS;
+        for arg in &mut bound.arguments {
+            fill(arg, Some(sub), &mut left)?;
+        }
+        Some(bound)
     }
 }
 
 struct Trait {
-    supers: Vec<Supertrait>,
+    supers: Vec<Bound>,
     inputs: HashMap<String, usize>,
     methods: HashMap<String, At>,
     /// The methods of `impl dyn Tr`, which a trait object answers first.
@@ -472,7 +525,13 @@ struct Group {
 
 impl Group {
     fn add(&mut self, index: usize, arguments: &[Option<Key>]) {
-        let first = arguments.first().cloned().flatten();
+        // A parameter anywhere inside the first argument makes it a
+        // pattern. Check it structurally alongside the exact candidates.
+        let first = arguments
+            .first()
+            .cloned()
+            .flatten()
+            .filter(|a| !a.has_parameter());
         self.all.push(index);
         self.by.entry(first).or_default().push(index);
     }
@@ -516,7 +575,10 @@ pub(super) enum Through {
     Parameter,
     Local,
     Field,
-    /// An element, an unwrapped value or a call's result.
+    /// An array or slice carries an explicit element type that the
+    /// ordinary call-chain pass cannot infer from a method name.
+    Element,
+    /// An unwrapped value or a call's result.
     Result,
     /// A type parameter before `::`.
     Path,
@@ -872,10 +934,14 @@ impl<'r> Resolver<'r> {
 
     fn argument_key(&self, file: u32, a: &Argument) -> Option<Key> {
         match a {
-            Argument::Tuple(items) => Some(Key::Tuple(
+            Argument::Composite(shape, items) => Some(Key::Composite(
+                *shape,
                 items
                     .iter()
-                    .map(|item| self.argument_key(file, item.as_ref()?))
+                    .map(|item| match item.as_ref()? {
+                        Argument::Parameter(i) => Some(Key::Parameter(*i)),
+                        item => self.argument_key(file, item),
+                    })
                     .collect(),
             )),
             Argument::Parameter(_) => None,
@@ -983,16 +1049,25 @@ impl<'r> Resolver<'r> {
                 param: param.clone(),
                 dynamic: *dynamic,
             },
-            Ty::Tuple(items) => Val::Tuple(
+            Ty::Composite(shape, items) => Val::Composite(
+                *shape,
                 items
                     .iter()
                     .map(|item| self.read(file, facts, item, defaults_left))
                     .collect(),
             ),
-            Ty::Held(holder, _, held) => Val::Held(
-                *holder,
-                Box::new(self.read(file, facts, held, defaults_left)),
-            ),
+            Ty::Held(holder, _, args) => match args.as_slice() {
+                [held] => Val::Held(
+                    *holder,
+                    Box::new(self.read(file, facts, held, defaults_left)),
+                ),
+                _ => Val::Composite(
+                    Shape::Wrapper(*holder),
+                    args.iter()
+                        .map(|a| self.read(file, facts, a, defaults_left))
+                        .collect(),
+                ),
+            },
             Ty::Same(own) => (*self.value(file, facts, *own)).clone(),
             Ty::Primitive(name) => Val::Primitive(name.clone(), Vec::new()),
             Ty::Literal(value) => Val::Literal(value.clone()),
@@ -1063,7 +1138,8 @@ impl<'r> Resolver<'r> {
                         let mut pointers = Vec::new();
                         while let Ty::Held(Holder::Pointer(pointer), _, held) = ty {
                             pointers.push(*pointer);
-                            ty = held;
+                            let [inner] = held.as_slice() else { break };
+                            ty = inner;
                         }
                         if matches!(ty, Ty::Same(_)) {
                             out.receivers.insert(method, pointers);
@@ -1079,17 +1155,14 @@ impl<'r> Resolver<'r> {
                         supers: t
                             .supers
                             .iter()
-                            .map(|s| Supertrait {
-                                bound: self.bound(i, s),
-                                parameters: s
-                                    .arguments
-                                    .iter()
-                                    .enumerate()
-                                    .filter_map(|(to, arg)| match arg {
-                                        Some(Argument::Parameter(from)) => Some((to, *from)),
-                                        _ => None,
-                                    })
-                                    .collect(),
+                            .map(|s| {
+                                let mut bound = self.bound(i,s);
+                                for (arg, slot) in s.arguments.iter().zip(&mut bound.arguments) {
+                                    if let Some(Argument::Parameter(index)) = arg {
+                                        *slot = Some(Key::Parameter(*index));
+                                    }
+                                }
+                                bound
                             })
                             .collect(),
                         methods,
@@ -1142,7 +1215,7 @@ impl<'r> Resolver<'r> {
                     let mut on = Rc::default();
                     let mut pointer = None;
                     if let Some(Ok(t)) = of {
-                        if matches!(&*ty, Val::Tuple(_) | Val::Held(..) | Val::Bounds { param: Some(_), .. }) {
+                        if matches!(&*ty, Val::Composite(..) | Val::Held(..) | Val::Bounds { param: Some(_), .. }) {
                             out.all[t].patterns.push((ty.clone(), arguments.clone()));
                         }
                     }
@@ -1337,7 +1410,7 @@ impl<'r> Resolver<'r> {
                 }
                 self.meets(value, traits, *allows_unsized, budget)
             }
-            (Val::Tuple(a), Val::Tuple(b)) if a.len() == b.len() => {
+            (Val::Composite(x, a), Val::Composite(y, b)) if x == y && a.len() == b.len() => {
                 self.match_args(a, b, bindings, budget)
             }
             (Val::Primitive(a, _), Val::Primitive(b, _)) if a == b => Fit::Yes,
@@ -1682,7 +1755,9 @@ impl<'r> Resolver<'r> {
                 if stack.len() + supers.len() > MAX_TRAITS {
                     return None;
                 }
-                stack.extend(supers.iter().map(|s| s.specialize(&bound)));
+                for parent in supers {
+                    stack.push(parent.specialize(&bound)?);
+                }
             }
             out.push(bound);
         }
@@ -2041,7 +2116,7 @@ impl<'r> Resolver<'r> {
             dereferenced |= pointer == DEREF;
             own |= pointer_answers(pointer, &site.name);
             pointed = Some(pointer);
-            ty = *held;
+            ty = held.unborrow();
         }
         let given = pointed.and_then(|p| self.pointer_method(p, &ty, &site.name));
         match ty {
@@ -2218,14 +2293,20 @@ impl<'r> Resolver<'r> {
                 }
                 continue;
             }
+            ty = ty.unborrow();
+            let element = matches!(ty, Val::Composite(Shape::Array | Shape::Slice, _))
+                || through == Through::Element && matches!(ty, Val::Held(Holder::Maybe(_), _));
             let (next, result) = self.step(ty, step)?;
             ty = next;
-            through = match (result, through) {
-                (true, _) | (_, Through::Result) => Through::Result,
-                _ => Through::Field,
+            through = if element {
+                Through::Element
+            } else if result || through == Through::Result {
+                Through::Result
+            } else {
+                Through::Field
             };
         }
-        Some((ty, through))
+        Some((ty.unborrow(), through))
     }
 
     // One step from a value, and whether more than a field was read.
@@ -2240,7 +2321,10 @@ impl<'r> Resolver<'r> {
             while let Val::Held(Holder::Pointer(_), inner) = held {
                 held = inner;
             }
-            if matches!(held, Val::Held(Holder::Many(_), _)) && matches!(&**name, "get" | "get_mut")
+            if matches!(
+                held,
+                Val::Held(Holder::Many(_), _) | Val::Composite(Shape::Array | Shape::Slice, _)
+            ) && matches!(&**name, "get" | "get_mut")
             {
                 return Some((
                     Val::Held(Holder::Maybe("Option"), Box::new(held.clone())),
@@ -2250,9 +2334,9 @@ impl<'r> Resolver<'r> {
             return Some((self.returned(ty, name, false)?, true));
         }
         while let Val::Held(Holder::Pointer(_), held) = ty {
-            ty = *held;
+            ty = held.unborrow();
         }
-        match (step, ty) {
+        match (step, ty.projection()) {
             (Step::Field(name), Val::Type(at, arguments)) => {
                 let facts = (self.facts)(self.path(at.0))?;
                 let end = self.symbol(at).source_end_byte;
@@ -2297,9 +2381,10 @@ impl<'r> Resolver<'r> {
             if !(bounds && dereferenced) && self.pointer_method(pointer, &held, name).is_some() {
                 return None;
             }
-            ty = *held;
+            ty = held.unborrow();
         }
         let traits = self.traits();
+        let ty = ty.projection();
         let (method, given) = match &ty {
             Val::Held(holder, held) => {
                 let held = || (**held).clone();
@@ -2412,7 +2497,9 @@ fn specialize_receiver(pattern: &Val, other: &Val, budget: &mut usize) -> Val {
             ) => {
                 given.insert(name.clone(), value.clone());
             }
-            (Val::Tuple(left), Val::Tuple(right)) if left.len() == right.len() => {
+            (Val::Composite(x, left), Val::Composite(y, right))
+                if x == y && left.len() == right.len() =>
+            {
                 for (p, v) in left.iter().zip(right.iter()) {
                     collect(p, v, given, budget);
                 }
@@ -2476,7 +2563,10 @@ fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
             },
             Some(other) => other.clone(),
         },
-        Val::Tuple(items) => Val::Tuple(items.iter().map(|item| substitute(item, given)).collect()),
+        Val::Composite(shape, items) => Val::Composite(
+            *shape,
+            items.iter().map(|item| substitute(item, given)).collect(),
+        ),
         Val::Foreign(name, arguments) => Val::Foreign(
             name.clone(),
             arguments.iter().map(|a| substitute(a, given)).collect(),

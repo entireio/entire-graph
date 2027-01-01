@@ -5830,3 +5830,146 @@ fn unknown(x: &Item) { Pick::<(Missing,)>::pick(x); }";
     }
     assert_eq!(rust_lines(lib, "unknown"), [1]);
 }
+
+#[test]
+fn rust_arrays_match_elements_and_lengths_without_collapsing_slices() {
+    let lib = "struct Store<T: ?Sized>(T);
+trait Read { fn load(&self); }
+impl Read for Store<[u8;4]> { fn load(&self) {} }
+impl Read for Store<[u8;5]> { fn load(&self) {} }
+impl Read for Store<[u8]> { fn load(&self) {} }
+impl Read for Store<[u16;5]> { fn load(&self) {} }
+fn four(x: &Store<[u8;0b1_00usize]>) { Read::load(x); }
+fn five(x: &Store<[u8;{5}]>) { Read::load(x); }
+fn slice(x: &Store<[u8]>) { Read::load(x); }
+fn other(x: &Store<[u16;5]>) { Read::load(x); }
+fn unknown(x: &Store<[u8;MISSING]>) { Read::load(x); }
+fn wrong(x: &Store<[u8;6]>) { Read::load(x); }
+struct Wrap<const N: usize, T=[u8; N]>(Store<T>);
+fn defaulted(x: &Wrap<5>) { x.0.load(); }
+impl<const N: usize> Store<([u8;N],[u16;N])> { fn same(&self) {} }
+fn equal(x: &Store<([u8;0x04],[u16;4])>) { x.same(); }
+fn unequal(x: &Store<([u8;5],[u16;4])>) { x.same(); }
+fn unclear(x: &Store<([u8;A],[u16;B])>) { x.same(); }";
+    for (caller, line) in [("four", 3), ("five", 4), ("slice", 5), ("other", 6)] {
+        assert_eq!(rust_lines(lib, caller), [2, line], "{caller}");
+    }
+    for caller in ["unknown", "wrong"] {
+        assert_eq!(rust_lines(lib, caller), [2], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "defaulted"), [4]);
+    assert_eq!(rust_lines(lib, "equal"), [15]);
+    for caller in ["unequal", "unclear"] {
+        assert!(rust_lines(lib, caller).is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_array_shapes_in_trait_arguments_and_inherent_impls() {
+    let lib = "struct Item;
+trait Pick<T: ?Sized> { fn pick(&self); }
+impl Pick<[u8;4]> for Item { fn pick(&self) {} }
+impl Pick<[u8;5]> for Item { fn pick(&self) {} }
+impl Pick<[u8]> for Item { fn pick(&self) {} }
+fn array(x: &Item) { Pick::<[u8;5usize]>::pick(x); }
+fn slice<T: Pick<[u8]>>(x: T) { x.pick(); }
+fn unknown(x: &Item) { Pick::<[u8;MISSING]>::pick(x); }
+struct Store<T>(T);
+impl Store<[u8;5]> { fn hit(&self) {} }
+impl Store<[u8;4]> { fn hit(&self) {} }
+impl Store<&[u8;4]> { fn hit(&self) {} }
+impl Store<&mut [u8;4]> { fn hit(&self) {} }
+impl Store<Result<[u8;4],u8>> { fn hit(&self) {} }
+impl Store<Result<[u8;4],u16>> { fn hit(&self) {} }
+fn four(x: &Store<[u8;4]>) { x.hit(); }
+fn borrowed(x: &Store<&[u8;4]>) { x.hit(); }
+fn mutable(x: &Store<&mut [u8;4]>) { x.hit(); }
+fn wrapped(x: &Store<Result<[u8;4],u16>>) { x.hit(); }
+fn opaque(x: &Store<[u8;MISSING]>) { x.hit(); }";
+    assert_eq!(rust_lines(lib, "array"), [2, 4]);
+    assert_eq!(rust_lines(lib, "slice"), [2, 5]);
+    assert_eq!(rust_lines(lib, "unknown"), [2]);
+    for (caller, line) in [
+        ("four", 11),
+        ("borrowed", 12),
+        ("mutable", 13),
+        ("wrapped", 15),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [line], "{caller}");
+    }
+    assert!(rust_lines(lib, "opaque").is_empty());
+}
+
+#[test]
+fn rust_nested_recursion_uses_the_direct_recursion_reason() {
+    let lib = "fn outer() {
+    fn inner() { inner(); }
+    fn typed<T>() { typed::<T>(); }
+    fn hidden(hidden: fn()) { hidden(); }
+    inner();
+    typed::<u8>();
+}";
+    let calls = rust_call_records(&[("src/lib.rs", lib.as_bytes())]);
+    for f in ["inner", "typed"] {
+        let reasons: Vec<_> = calls
+            .iter()
+            .filter(|(from, _, _, _)| from == f)
+            .map(|(_, _, _, reason)| reason.as_str())
+            .collect();
+        assert_eq!(
+            reasons,
+            ["direct recursion: call expression resolved to the caller itself"],
+            "{calls:?}"
+        );
+    }
+    assert_eq!(rust_lines(lib, "outer"), [2, 3]);
+    assert!(rust_lines(lib, "hidden").is_empty());
+}
+
+#[test]
+fn rust_array_elements_keep_their_methods_through_wrappers() {
+    let lib = "struct Item;
+impl Item { fn hit(&self) {} }
+fn direct(a: &[Item; 3]) { a[0].hit(); }
+fn nested(a: Option<&[Item; 3]>) { a.unwrap()[0].hit(); }
+fn first(a: Result<[Item; 3], u8>) { a.unwrap().first().unwrap().hit(); }
+fn refs(a: [&Item; 3]) { a[1].hit(); }
+fn boxed(a: Box<&Item>) { a.hit(); }";
+    for caller in ["direct", "nested", "first", "refs", "boxed"] {
+        assert_eq!(rust_lines(lib, caller), [2], "{caller}");
+    }
+}
+
+#[test]
+fn rust_const_array_patterns_bind_lengths_in_trait_arguments() {
+    let lib = "struct Item;
+trait Pick<T> { fn pick(&self); }
+impl<const N: usize> Pick<[u8;N]> for Item { fn pick(&self) {} }
+impl Pick<[u16;4]> for Item { fn pick(&self) {} }
+impl<const N: usize> Pick<([u8;N],[u16;N])> for Item { fn pick(&self) {} }
+impl Pick<Option<[u8;4]>> for Item { fn pick(&self) {} }
+impl Pick<Option<[u8;5]>> for Item { fn pick(&self) {} }
+fn generic(x: &Item) { Pick::<[u8;4]>::pick(x); }
+fn repeated(x: &Item) { Pick::<([u8;4],[u16;4])>::pick(x); }
+fn unequal(x: &Item) { Pick::<([u8;4],[u16;5])>::pick(x); }
+fn wrapped(x: &Item) { Pick::<Option<[u8;5]>>::pick(x); }
+fn unknown(x: &Item) { Pick::<[u16;MISSING]>::pick(x); }";
+    for (caller, line) in [("generic", 3), ("repeated", 5), ("wrapped", 7)] {
+        assert_eq!(rust_lines(lib, caller), [2, line], "{caller}");
+    }
+    for caller in ["unequal", "unknown"] {
+        assert_eq!(rust_lines(lib, caller), [2], "{caller}");
+    }
+}
+
+#[test]
+fn rust_supertrait_lengths_substitute_inside_arrays() {
+    let lib = "trait Pick<T> { fn pick(&self); }
+trait Read<const N: usize>: Pick<[u8;N]> {}
+struct Item;
+impl Pick<[u8;4]> for Item { fn pick(&self) {} }
+impl Pick<[u8;5]> for Item { fn pick(&self) {} }
+impl Read<5> for Item {}
+fn bounded<T: Read<5>>(x: T) { x.pick(); }";
+    assert_eq!(rust_lines(lib, "bounded"), [1, 5]);
+}

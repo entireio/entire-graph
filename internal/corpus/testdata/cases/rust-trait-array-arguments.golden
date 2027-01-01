@@ -1,0 +1,51 @@
+stats files=1 parsed=1 symbols=11 relations=36 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Store 1-1 "pub struct Store<T: ?Sized>"
+symbol Rust:src/lib.rs:trait:Read 2-2 "pub trait Read"
+symbol Rust:src/lib.rs:method:Read.load 2-2 "fn load(&self) -> u8" qualified "Read.load" in Rust:src/lib.rs:trait:Read
+symbol Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 3-3 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 4-4 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3 5-5 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:four 6-6 "pub fn four(x: &Store<[u8; 0x04usize]>) -> u8"
+symbol Rust:src/lib.rs:function:five 7-7 "pub fn five(x: &Store<[u8; 5]>) -> u8"
+symbol Rust:src/lib.rs:function:slice 8-8 "pub fn slice(x: &Store<[u8]>) -> u8"
+symbol Rust:src/lib.rs:function:outer 9-12 "pub fn outer(n: u8) -> u8"
+symbol Rust:src/lib.rs:function:inner 10-10 "fn inner(n: u8) -> u8" in Rust:src/lib.rs:function:outer
+CALLS Rust:src/lib.rs:function:five -> Rust:src/lib.rs:method:Read.load exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:five -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:four -> Rust:src/lib.rs:method:Read.load exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:four -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:function:inner exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:function:inner exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:method:Read.load exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3 type_inferred 0.7 file/symbol
+CONTAINS Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:function:inner exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Read -> Rust:src/lib.rs:method:Read.load exact 1 file/symbol
+DATA_FLOWS Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:function:inner exact 0.7 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:five exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:four exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:inner exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:outer exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:slice exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Read.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Read exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Read exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:Read.load exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:five -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:four -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3 pattern 0.83 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3 pattern 0.83 workspace/symbol
+USES_TYPE Rust:src/lib.rs:function:five -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:four -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+records sha256 04baf5476a70c73cea27748d1f5005a9e59f40d17f686049a33df0d58fbc2955

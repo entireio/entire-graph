@@ -131,7 +131,7 @@ impl<'a> Calls<'a> {
                 Through::Parameter => Source::Parameter.receiver_call(),
                 Through::Local => Source::Local.receiver_call(),
                 Through::Field => (0.81, "method call resolved from declared receiver type"),
-                Through::Result => Source::Factory.receiver_call(),
+                Through::Result | Through::Element => Source::Factory.receiver_call(),
                 Through::Path | Through::Named => {
                     (0.82, "static method call resolved to the named type")
                 }
@@ -256,6 +256,15 @@ impl<'a> Calls<'a> {
             }
         }
         for ((name, _), (to, at)) in sites {
+            if to.id == from.id {
+                if let Some(r) = self.recursion(Some(from), name, block, offset) {
+                    if let Some(output) = self.sites {
+                        output.record_offsets(&r, name, offset, at);
+                    }
+                    emit(r);
+                }
+                continue;
+            }
             let mut r = resolved_call(
                 from,
                 to,
