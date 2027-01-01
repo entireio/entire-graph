@@ -171,6 +171,42 @@ class Empty:
         pass
 `,
 		}, []string{"implicit Holder", "implicit Holder.Resident", "unused Empty"}},
+		"python class initialization": {map[string]string{
+			"entry.py": "import activate\n",
+			"activate.py": `class Startup:
+    token = register()
+
+class Announce:
+    register()
+
+class Envelope:
+    class Payload:
+        value = registry.current
+
+class Defaults:
+    def accept(self, token=register()):
+        pass
+
+class Capture:
+    callback = lambda token=register(): token
+
+class Waiting:
+    def run(self, limit: int = 1, *args, **kwargs):
+        register()
+
+class Deferred:
+    callback = lambda: register()
+
+class Constants:
+    """Registration data."""
+    count: int = 1
+    values = ("ready", None, True)
+`,
+		}, []string{
+			"implicit Announce", "implicit Capture", "implicit Defaults", "implicit Defaults.accept",
+			"implicit Envelope", "implicit Envelope.Payload", "implicit Startup",
+			"unused Constants", "unused Deferred", "unused Waiting",
+		}},
 		"python package": {map[string]string{
 			"pyproject.toml": "[build-system]\nrequires = []\n",
 			"pkg/api.py":     "def public():\n    pass\n\n\ndef _private():\n    pass\n",

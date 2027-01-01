@@ -29,7 +29,7 @@ type DeclarationSyntax struct {
 	Public, Private, Static, Override    bool
 	Ambient, Expression, Metaclass, Test bool
 	Interface, EnumConstant, EnumAlias   bool
-	ClassInitialization                  bool
+	DefinitionRunsCode                   bool
 }
 
 // RustModule keeps the alternatives of a conditional path on its own
@@ -143,6 +143,7 @@ type syntaxReader struct {
 }
 
 type syntaxScope struct {
+	pythonDefinition                     *DeclarationSyntax
 	ambient, test, exported, exportNames bool
 	trait, directive                     string
 	annotations                          []string
@@ -271,6 +272,14 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 			d.EnumAlias = kind == "type_definition" && typ.Type() == "enum_specifier"
 		}
 		r.modifiers(n, &d)
+		if r.language == "Python" && (kind == "class_definition" || kind == "function_definition" && scope.pythonDefinition != nil) {
+			// A method header or nested class runs in the enclosing class.
+			// Retain both definitions without rescanning nested suites.
+			if outer := scope.pythonDefinition; outer != nil {
+				defer func() { outer.DefinitionRunsCode = outer.DefinitionRunsCode || d.DefinitionRunsCode }()
+			}
+			scope.pythonDefinition = &d
+		}
 		key := r.text(name)
 		if strings.HasPrefix(key, "#") {
 			d.Name.Column++
@@ -284,6 +293,11 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 	// Siblings may append different attributes to the inherited list.
 	// Keep earlier declarations independent of later appends.
 	scope.annotations = slices.Clip(scope.annotations)
+	var deferredBody *sitter.Node
+	if scope.pythonDefinition != nil && (kind == "function_definition" || kind == "lambda") {
+		// Defaults and annotations can run before the body is called.
+		deferredBody = n.ChildByFieldName("body")
+	}
 	localMacros := false
 	pending := scope
 	for child := range syntaxChildren(n) {
@@ -341,6 +355,11 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 		}
 		if pending.test && !scope.test {
 			r.tests = append(r.tests, [2]SourcePosition{sourcePosition(child.StartPoint()), sourcePosition(child.EndPoint())})
+		}
+		if deferredBody != nil && child.Equal(deferredBody) {
+			pending.pythonDefinition = nil
+		} else if owner := pending.pythonDefinition; owner != nil && pythonMayRunCode(child.Type()) {
+			owner.DefinitionRunsCode = true
 		}
 		r.walk(child, pending, depth+1)
 		pending = scope
@@ -694,7 +713,7 @@ func (r *syntaxReader) modifiers(n *sitter.Node, d *DeclarationSyntax) {
 		switch child.Type() {
 		case "class_body":
 			if r.language == "JavaScript" || r.language == "TypeScript" {
-				d.ClassInitialization = classInitialization(child)
+				d.DefinitionRunsCode = classInitialization(child)
 			}
 		case "modifiers", "attribute_list":
 			r.modifiers(child, d)
@@ -721,6 +740,22 @@ func (r *syntaxReader) modifiers(n *sitter.Node, d *DeclarationSyntax) {
 			}
 		}
 	}
+}
+
+// The walk checks the children of these containers separately. Treat other
+// operations conservatively: even a property read can invoke a descriptor.
+func pythonMayRunCode(kind string) bool {
+	switch kind {
+	case "block", "pass_statement", "expression_statement", "assignment",
+		"class_definition", "argument_list", "decorated_definition", "function_definition",
+		"lambda", "lambda_parameters", "parameters", "default_parameter", "typed_parameter",
+		"typed_default_parameter", "list_splat_pattern", "dictionary_splat_pattern",
+		"keyword_separator", "positional_separator", "type", "identifier", "parenthesized_expression", "ellipsis",
+		"list", "tuple", "dictionary", "pair", "set", "integer", "float", "true", "false", "none",
+		"string", "string_start", "string_content", "string_end", "escape_sequence", "concatenated_string":
+		return false
+	}
+	return true
 }
 
 // Only direct members run as part of defining this class. Computed keys

@@ -320,6 +320,11 @@ block, a static field initializer that may run code, or a computed member name
 that may run code makes the class `implicit`. Instance field values wait until
 construction, and method bodies wait until called.
 
+Python runs a class body when it defines the class. A call in an assignment,
+a nested class or a method default can therefore make the class `implicit`.
+A method with an effectful default is also `implicit`. Calls inside method
+and lambda bodies wait until those functions run.
+
 `--status exported,mentioned` picks statuses and `--status all` lists every
 one. The default answer counts what it leaves out. In JSON, `by_status` has
 all counts, `mention` the place, and `reason` why a definition is `implicit`
