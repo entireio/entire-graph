@@ -5310,3 +5310,108 @@ fn wrong(x: Two<u32>) { x.item.fetch(); }";
     assert!(rust_lines(lib, "unknown").is_empty());
     assert!(rust_lines(lib, "wrong").is_empty());
 }
+
+#[test]
+fn rust_const_parameters_keep_type_defaults_in_position() {
+    let lib = "struct Slots<const N: usize,T=u8,U=u16>([T; N],U);
+impl Slots<3,u8,u16> { fn pick(&self) {} }
+impl Slots<4,u8,u16> { fn pick(&self) {} }
+fn three(x: &Slots<3>) { x.pick(); }
+fn four(x: &Slots<4,u8>) { x.pick(); }
+fn other(x: &Slots<5>) { x.pick(); }
+fn wrong(x: &Slots<3,u16>) { x.pick(); }
+struct Row<T,const N: usize,U=Vec<T>>(T,[U;N]);
+impl<const N: usize> Row<u16,N,Vec<u16>> { fn hit(&self) {} }
+fn nested(x: &Row<u16,3>) { x.hit(); }
+fn mismatch(x: &Row<u16,3,Vec<u8>>) { x.hit(); }";
+    assert_eq!(rust_lines(lib, "three"), [2]);
+    assert_eq!(rust_lines(lib, "four"), [3]);
+    assert!(rust_lines(lib, "other").is_empty());
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert_eq!(rust_lines(lib, "nested"), [9]);
+    assert!(rust_lines(lib, "mismatch").is_empty());
+}
+
+#[test]
+fn rust_bounded_primitives_retain_their_methods_and_identity() {
+    let lib = "trait Read { fn read(&self); }
+impl Read for u8 { fn read(&self) {} }
+impl Read for u16 { fn read(&self) {} }
+struct Field<T: Read=u8> { value: T }
+impl<T: Read> Field<T> { fn get(&self) -> &T { &self.value } }
+fn field(x: &Field) { x.value.read(); }
+fn result(x: &Field<u16>) { x.get().read(); }
+struct Pair<A,B>(A,B);
+impl<X: Read,Y> Pair<Y,Vec<X>> { fn last(&self) -> &X { &self.1[0] } }
+fn nested(x: &Pair<u8,Vec<u16>>) { x.last().read(); }
+struct Holder<T: Read> { item: Pair<T,T> }
+impl Pair<u8,u8> { fn pick(&self) {} }
+impl Pair<u16,u16> { fn pick(&self) {} }
+fn scalar(x: Holder<u16>) { x.item.pick(); }";
+    assert_eq!(rust_lines(lib, "field"), [1, 2]);
+    assert_eq!(rust_lines(lib, "result"), [1, 3, 5]);
+    assert_eq!(rust_lines(lib, "nested"), [1, 3, 9]);
+    assert_eq!(rust_lines(lib, "scalar"), [13]);
+}
+
+#[test]
+fn rust_unsized_allowance_belongs_to_each_pattern_parameter() {
+    let lib = "trait Read {}
+struct Wrap<T: ?Sized>(Box<T>);
+impl<T: ?Sized> Wrap<T> { fn hit(&self) {} }
+impl<T> Wrap<T> { fn sized(&self) {} }
+fn object(x: &Wrap<dyn Read>) { x.hit(); x.sized(); }
+struct Pair<A: ?Sized,B: ?Sized>(Box<A>,Box<B>);
+impl<X,Y> Pair<Y,X> where X: ?Sized + Read { fn tail(&self) {} }
+fn good(x: &Pair<u8,dyn Read>) { x.tail(); }
+fn bad(x: &Pair<dyn Read,dyn Read>) { x.tail(); }
+fn generic<T: ?Sized>(x: &Wrap<T>) { x.hit(); x.sized(); }";
+    assert_eq!(rust_lines(lib, "object"), [3]);
+    assert_eq!(rust_lines(lib, "good"), [7]);
+    assert!(rust_lines(lib, "bad").is_empty());
+    assert_eq!(rust_lines(lib, "generic"), [3]);
+}
+
+#[test]
+fn rust_intersected_bounds_need_one_receiver_specialization() {
+    let lib = "struct Store<T>(T);
+trait Load { fn load(&self); }
+impl Load for Store<u8> { fn load(&self) {} }
+impl Load for Store<u16> { fn load(&self) {} }
+trait Allowed {}
+impl Allowed for Store<u16> {}
+trait Other {}
+impl Other for Store<u8> {}
+fn selected<T: Load + Allowed>(x: T) { x.load(); }
+fn both<T: Load>(x: T) { x.load(); }
+trait Save { fn save(&self); }
+impl<T> Save for Store<T> { fn save(&self) {} }
+fn wide<T: Allowed + Save>(x: T) { x.save(); }
+fn incompatible<T: Other + Save + Allowed>(x: T) { x.save(); }
+trait Mark {}
+impl<T: Allowed> Mark for T {}
+fn blanket<T: Load + Mark>(x: T) { x.load(); }";
+    assert_eq!(rust_lines(lib, "selected"), [2, 4]);
+    assert_eq!(rust_lines(lib, "both"), [2, 3, 4]);
+    assert_eq!(rust_lines(lib, "wide"), [11, 12]);
+    assert_eq!(rust_lines(lib, "incompatible"), [11]);
+    assert_eq!(rust_lines(lib, "blanket"), [2, 4]);
+}
+
+#[test]
+fn rust_partial_patterns_can_supply_different_receiver_arguments() {
+    let lib = "struct Grid<A,B>(A,B);
+trait Pick { fn pick(&self); }
+impl<T> Pick for Grid<T, u8> { fn pick(&self) {} }
+impl<T> Pick for Grid<T, u16> { fn pick(&self) {} }
+trait Allowed {}
+impl<X> Allowed for Grid<u32, X> {}
+trait Equal {}
+impl<X> Equal for Grid<X, X> {}
+fn common<T: Pick + Allowed>(x: T) { x.pick(); }
+fn diagonal<T: Equal + Pick>(x: T) { x.pick(); }
+fn disjoint<T: Equal + Pick + Allowed>(x: T) { x.pick(); }";
+    assert_eq!(rust_lines(lib, "common"), [2, 3, 4]);
+    assert_eq!(rust_lines(lib, "diagonal"), [2, 3, 4]);
+    assert_eq!(rust_lines(lib, "disjoint"), [2]);
+}

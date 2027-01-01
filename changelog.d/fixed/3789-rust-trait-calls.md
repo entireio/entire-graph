@@ -15,5 +15,8 @@ type arguments and local trait bounds, including traits named `Send` or
 defaults and keeps a unique method when only an external bound is
 unknown. Trait-qualified calls use the receiver's specialization too.
 Dependent defaults, primitive field arguments, collection and blanket
-implementations now participate in these checks. The Rust identity revision
+implementations now participate in these checks. Const arguments keep
+their positions, primitive fields and results keep their trait methods,
+and each parameter keeps its own `?Sized` allowance. Intersected bounds
+must hold on the same receiver. The Rust identity revision
 increases to invalidate stale cached calls and owners.

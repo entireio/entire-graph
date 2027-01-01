@@ -68,6 +68,7 @@ pub(crate) enum Ty {
         traits: Vec<Name>,
         param: Option<String>,
         dynamic: bool,
+        allows_unsized: bool,
     },
     /// A holder of the type. The path is the one the holder is written as,
     /// with its scope, until `finish` has checked that it is the standard
@@ -77,6 +78,7 @@ pub(crate) enum Ty {
     Same(usize),
     /// `u8`, `str` and the like, read as type arguments only.
     Primitive(String),
+    Literal(String),
     Unknown,
 }
 
@@ -215,8 +217,6 @@ pub(crate) struct Impl {
     pub of: Option<Name>,
     /// The implementing type, an index into the types.
     pub ty: usize,
-    /// Whether a type parameter may be `?Sized`, as `dyn Tr` is.
-    pub unsized_parameter: bool,
     pub methods: Vec<Member>,
 }
 
@@ -508,16 +508,9 @@ impl Places {
                 if n.all_children().iter().any(|c| c.ty() == b"!") {
                     return;
                 }
-                let unsized_parameter = match self.ty(ty) {
-                    Ty::Held(Holder::Pointer(_), _, held) => matches!(&**held,
-                        Ty::Bounds { param: Some(name), .. }
-                            if cx.around.generics.iter().any(|p| p.name == *name && p.allows_unsized)),
-                    _ => false,
-                };
                 self.impls.push(Impl {
                     of: n.field(b"trait").and_then(|t| name(t, src, cx)),
                     ty,
-                    unsized_parameter,
                     methods: members(n, src),
                 });
             }
@@ -538,6 +531,7 @@ impl Places {
                 let ty = self.add(Ty::Bounds {
                     traits: vec![own],
                     param: Some("Self".into()),
+                    allows_unsized: true,
                     dynamic: false,
                 });
                 cx.around.own = Some(ty);
@@ -579,23 +573,29 @@ impl Places {
                         }
                     }
                 }
-                let defaults: Vec<_> = n
+                // Keep both lists in the same order, including const slots.
+                let (params, defaults): (Vec<_>, Vec<_>) = n
                     .field(b"type_parameters")
                     .map(Node::children)
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|p| parameter_name(*p).is_some())
-                    .map(|p| {
-                        let default = p.field(b"default_type")?;
-                        let ty = self.read(default, src, &inner, 0);
-                        Some(self.add(ty))
+                    .filter_map(|p| {
+                        let name = text(generic_name(p)?, src)?;
+                        let default =
+                            p.field(b"default_type")
+                                .or_else(|| p.field(b"value"))
+                                .map(|default| {
+                                    let ty = self.read(default, src, &inner, 0);
+                                    self.add(ty)
+                                });
+                        Some((name, default))
                     })
-                    .collect();
+                    .unzip();
                 if !fields.is_empty() || defaults.iter().any(Option::is_some) {
                     self.structs.push(Fields {
                         defaults,
                         end: n.end(),
-                        params: type_parameters(n, src),
+                        params,
                         fields,
                     });
                 }
@@ -913,7 +913,13 @@ impl Places {
                     ty = self.ty(own).clone();
                 }
                 let ty = match ty {
-                    Ty::Bounds { param, dynamic, .. } => Ty::Bounds {
+                    Ty::Bounds {
+                        param,
+                        dynamic,
+                        allows_unsized,
+                        ..
+                    } => Ty::Bounds {
+                        allows_unsized,
                         traits: vec![of],
                         param,
                         dynamic,
@@ -1102,7 +1108,9 @@ impl Places {
         }
         let bounded = cx.around.generics.iter().filter(|g| g.name == path[0]);
         let mut traits: Option<Vec<Name>> = None;
+        let mut allows_unsized = false;
         for g in bounded {
+            allows_unsized |= g.allows_unsized;
             traits
                 .get_or_insert_default()
                 .extend(g.traits.iter().cloned());
@@ -1113,6 +1121,7 @@ impl Places {
                 Ty::Bounds {
                     traits,
                     param: path.into_iter().next(),
+                    allows_unsized,
                     dynamic: false,
                 }
             } else {
@@ -1163,9 +1172,13 @@ impl Places {
             traits: bounds(n, src, cx),
             param: None,
             dynamic: true,
+            allows_unsized: false,
         };
         match ty.ty() {
             b"primitive_type" => text(ty, src).map_or(Ty::Unknown, Ty::Primitive),
+            b"integer_literal" | b"boolean_literal" | b"char_literal" => {
+                text(ty, src).map_or(Ty::Unknown, Ty::Literal)
+            }
             b"reference_type" => ty
                 .field(b"type")
                 .map_or(Ty::Unknown, |t| self.read(t, src, cx, depth + 1)),
@@ -1186,6 +1199,7 @@ impl Places {
                     traits,
                     param: None,
                     dynamic: false,
+                    allows_unsized: false,
                 },
                 other => other,
             },
@@ -1235,7 +1249,7 @@ impl Places {
                         *ty = Ty::Unknown;
                     }
                 }
-                Ty::Same(_) | Ty::Primitive(_) | Ty::Unknown => {}
+                Ty::Same(_) | Ty::Primitive(_) | Ty::Literal(_) | Ty::Unknown => {}
             }
         }
         self.types.iter_mut().for_each(|t| resolve(t, scopes));
@@ -1659,6 +1673,13 @@ fn where_bounds(n: Node, src: &[u8], cx: &Context) -> Vec<Generic> {
         .collect()
 }
 
+fn generic_name(p: Node) -> Option<Node> {
+    match p.ty() {
+        b"const_parameter" => p.field(b"name"),
+        _ => parameter_name(p),
+    }
+}
+
 // The type parameters a declaration adds to `outer`, with their bounds.
 fn generics(n: Node, src: &[u8], cx: &Context, outer: &[Generic]) -> Vec<Generic> {
     let mut all = outer.to_vec();
@@ -1667,7 +1688,7 @@ fn generics(n: Node, src: &[u8], cx: &Context, outer: &[Generic]) -> Vec<Generic
         .map(Node::children)
         .unwrap_or_default();
     for p in own {
-        let Some(name) = parameter_name(p).and_then(|n| text(n, src)) else {
+        let Some(name) = generic_name(p).and_then(|n| text(n, src)) else {
             continue;
         };
         // `T: Tr = Default` keeps its bound one level down.

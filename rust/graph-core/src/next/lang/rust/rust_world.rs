@@ -231,10 +231,13 @@ enum Val {
         traits: Vec<Bound>,
         param: Option<String>,
         dynamic: bool,
+        allows_unsized: bool,
     },
     Held(Holder, Box<Val>),
-    /// `u8` and the like as a type argument: it tells `impl` blocks apart.
-    Primitive(String),
+    /// Scalar identity selects a specialization. Bounds supply methods on
+    /// the scalar itself after a field or return type is instantiated.
+    Primitive(String, Vec<Bound>),
+    Literal(String),
     Unknown,
 }
 
@@ -242,7 +245,7 @@ impl Val {
     fn key(&self) -> Option<Key> {
         match self {
             Val::Type(at, _) => Some(Key::Type(*at)),
-            Val::Foreign(name) | Val::Primitive(name) => Some(Key::Foreign(name.clone())),
+            Val::Foreign(name) | Val::Primitive(name, _) => Some(Key::Foreign(name.clone())),
             _ => None,
         }
     }
@@ -260,7 +263,8 @@ impl Val {
             }
             Val::Bounds { traits, .. } => 1 + traits.len(),
             Val::Held(_, held) => 1 + held.parts(limit - 1),
-            Val::Foreign(_) | Val::Primitive(_) | Val::Unknown => 1,
+            Val::Primitive(_, bounds) => 1 + bounds.len(),
+            Val::Foreign(_) | Val::Literal(_) | Val::Unknown => 1,
         }
     }
 
@@ -311,12 +315,9 @@ struct Trait {
 struct Impl {
     /// The trait, by position, or the name of one not declared here.
     of: Option<Result<usize, String>>,
-    key: Option<Key>,
+    receiver: Rc<Val>,
     /// The type arguments of the trait.
     arguments: Vec<Option<Key>>,
-    /// The type parameter at each position of the implementing type, and
-    /// the type written there instead.
-    params: Vec<Option<String>>,
     on: Rc<[Val]>,
     methods: HashMap<String, At>,
 }
@@ -830,6 +831,7 @@ impl<'r> Resolver<'r> {
                 match at {
                     Some(at) if self.symbol(at).kind == "trait" => Val::Bounds {
                         traits: vec![self.bound(file, name)],
+                        allows_unsized: false,
                         param: None,
                         dynamic: false,
                     },
@@ -848,7 +850,9 @@ impl<'r> Resolver<'r> {
                 traits,
                 param,
                 dynamic,
+                allows_unsized,
             } => Val::Bounds {
+                allows_unsized: *allows_unsized,
                 traits: traits.iter().map(|t| self.bound(file, t)).collect(),
                 param: param.clone(),
                 dynamic: *dynamic,
@@ -858,7 +862,8 @@ impl<'r> Resolver<'r> {
                 Box::new(self.read(file, facts, held, defaults_left)),
             ),
             Ty::Same(own) => (*self.value(file, facts, *own)).clone(),
-            Ty::Primitive(name) => Val::Primitive(name.clone()),
+            Ty::Primitive(name) => Val::Primitive(name.clone(), Vec::new()),
+            Ty::Literal(value) => Val::Literal(value.clone()),
             Ty::Unknown => Val::Unknown,
         }
     }
@@ -992,7 +997,6 @@ impl<'r> Resolver<'r> {
                         }
                         _ => None,
                     };
-                    let mut params = Vec::new();
                     let mut on = Rc::default();
                     let mut pointer = None;
                     if let Some(Ok(t)) = of {
@@ -1001,16 +1005,12 @@ impl<'r> Resolver<'r> {
                         }
                     }
                     let key = match &*ty {
-                        Val::Primitive(_) => ty.key(),
+                        Val::Primitive(..) => ty.key(),
                         Val::Foreign(name) => Some(match named {
                             Some(at) => Key::Type(at),
                             None => Key::Foreign(name.clone()),
                         }),
                         Val::Type(at, arguments) => {
-                            params.extend(arguments.iter().map(|a| match a {
-                                Val::Bounds { param, .. } => param.clone(),
-                                _ => None,
-                            }));
                             on = arguments.clone();
                             Some(Key::Type(*at))
                         }
@@ -1044,6 +1044,7 @@ impl<'r> Resolver<'r> {
                                     traits,
                                     param,
                                     dynamic,
+                                    ..
                                 } if param.is_some() || *dynamic => {
                                     Some(((*name, None), traits.clone(), *dynamic))
                                 }
@@ -1072,7 +1073,7 @@ impl<'r> Resolver<'r> {
                             index,
                             bounds,
                             dynamic,
-                            unsized_parameter: im.unsized_parameter,
+                            unsized_parameter: matches!(&*ty, Val::Held(_, held) if matches!(&**held, Val::Bounds { allows_unsized: true, .. })),
                         });
                     }
                     if let Some(Key::Type(at)) = &key {
@@ -1097,9 +1098,8 @@ impl<'r> Resolver<'r> {
                     }
                     out.impls.push(Impl {
                         of,
-                        key,
+                        receiver: ty,
                         arguments,
-                        params,
                         on,
                         methods,
                     });
@@ -1170,6 +1170,7 @@ impl<'r> Resolver<'r> {
                 Val::Bounds {
                     traits,
                     param: Some(p),
+                    allows_unsized,
                     ..
                 },
                 _,
@@ -1178,14 +1179,17 @@ impl<'r> Resolver<'r> {
                     if matches!(prev, Val::Unknown) || matches!(value, Val::Unknown) {
                         return Fit::Unknown;
                     }
-                    if prev != value {
+                    if prev != value
+                        && !matches!((prev, value), (Val::Primitive(a,_), Val::Primitive(b,_)) if a == b)
+                    {
                         return Fit::No;
                     }
                 } else {
                     bindings.insert(p.clone(), value.clone());
                 }
-                self.meets(value, traits, false, budget)
+                self.meets(value, traits, *allows_unsized, budget)
             }
+            (Val::Primitive(a, _), Val::Primitive(b, _)) if a == b => Fit::Yes,
             (Val::Type(a, left), Val::Type(b, right)) if a == b => {
                 self.match_args(left, right, bindings, budget)
             }
@@ -1211,11 +1215,12 @@ impl<'r> Resolver<'r> {
             traits,
             dynamic,
             param,
+            allows_unsized,
         } = value
         {
             return match self.bounds_meet(
                 traits,
-                *dynamic,
+                *dynamic || *allows_unsized,
                 param.as_deref(),
                 required,
                 unsized_parameter,
@@ -1618,22 +1623,11 @@ impl<'r> Resolver<'r> {
         }
         // Every local bound constrains the candidate even when no type
         // implements it in this inventory.
-        let required: Vec<(usize, &Bound)> = bounds
+        let required: Vec<_> = bounds
             .iter()
-            .filter_map(|b| Some((position(b)?, b)))
-            .filter(|&(t, _)| (t != of || multiple) && !traits.all[t].blanket)
+            .filter(|b| position(b).is_some_and(|t| t != of || multiple))
+            .cloned()
             .collect();
-        let implements = |key: &Option<Key>| {
-            required.iter().all(|&(t, bound)| {
-                let group = key
-                    .as_ref()
-                    .and_then(|_| traits.groups.get(&(t, key.clone())));
-                group.is_some_and(|g| {
-                    g.near(bound)
-                        .any(|i| bound.agrees(&traits.impls[i].arguments))
-                })
-            })
-        };
         let group = traits.groups.get(&(of, None));
         let near: Box<dyn Iterator<Item = usize>> = match (group, &asked[..]) {
             (None, _) => Box::new(std::iter::empty()),
@@ -1644,7 +1638,7 @@ impl<'r> Resolver<'r> {
         for i in near.map(|i| &traits.impls[i]) {
             let given = i.methods.get(name);
             let given = given.filter(|_| {
-                implements(&i.key) && asked.iter().any(|bound| bound.agrees(&i.arguments))
+                asked.iter().any(|bound| bound.agrees(&i.arguments)) && self.satisfies(i, &required)
             });
             if let Some(&m) = given {
                 implementations.push(m);
@@ -1660,6 +1654,50 @@ impl<'r> Resolver<'r> {
             implementations,
             asked: asked.into_iter().cloned().collect(),
         })
+    }
+
+    // All bounds must hold for one and the same receiver. A generic impl
+    // can also be witnessed by a specialization of a required trait.
+    fn satisfies(&self, candidate: &Impl, required: &[Bound]) -> bool {
+        if required.is_empty() {
+            return true;
+        }
+        let mut budget = MAX_TRAITS;
+        let receiver = &*candidate.receiver;
+        if self.meets(receiver, required, false, &mut budget) == Fit::Yes {
+            return true;
+        }
+        let Some(key) = receiver.key() else {
+            return false;
+        };
+        let traits = self.traits();
+        for bound in required {
+            let Some(&t) = bound.at.and_then(|at| traits.by_symbol.get(&at)) else {
+                continue;
+            };
+            let group = traits.groups.get(&(t, Some(key.clone())));
+            for i in group.into_iter().flat_map(|g| g.near(bound)) {
+                if budget == 0 {
+                    return false;
+                }
+                budget -= 1;
+                let witness = &traits.impls[i];
+                if !bound.agrees(&witness.arguments) {
+                    continue;
+                }
+                // Each pattern can fix slots left open by the other. Use
+                // separate binding maps, then validate every constraint
+                // against the same proposed receiver.
+                let partial = specialize_receiver(receiver, &witness.receiver, &mut budget);
+                let common = specialize_receiver(&witness.receiver, &partial, &mut budget);
+                if self.match_value(receiver, &common, &mut HashMap::new(), &mut budget) == Fit::Yes
+                    && self.meets(&common, required, false, &mut budget) == Fit::Yes
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// The implementations of a trait's method, by its id: none for any
@@ -1697,12 +1735,12 @@ impl<'r> Resolver<'r> {
 
     // The methods by which a type implements the trait method of `reach`,
     // for the type arguments the call gives the trait.
-    fn implemented(&self, ty: At, args: &[Val], reach: &Reach, name: &str) -> Vec<At> {
+    fn implemented(&self, key: Key, args: &[Val], reach: &Reach, name: &str) -> Vec<At> {
         let traits = self.traits();
         let Some(&of) = traits.declared.get(self.symbol(reach.method).id.as_str()) else {
             return Vec::new();
         };
-        let group = traits.groups.get(&(of, Some(Key::Type(ty))));
+        let group = traits.groups.get(&(of, Some(key)));
         let mut found: Vec<At> = Vec::new();
         let mut budget = MAX_TRAITS;
         for bound in &reach.asked {
@@ -1773,10 +1811,26 @@ impl<'r> Resolver<'r> {
                 Some(Member::Several) | None => Call::Nothing,
                 Some(member) => member.call(through),
             },
+            Val::Primitive(name, bounds) if !bounds.is_empty() => {
+                let input = site
+                    .argument
+                    .as_ref()
+                    .and_then(|a| self.evaluate(file, facts, a, 0)?.0.key());
+                self.reach(&bounds, false, None, &site.name, Access::Dot(input))
+                    .map_or_else(
+                        || self.unreached(&bounds),
+                        |mut reach| {
+                            reach.implementations =
+                                self.implemented(Key::Foreign(name), &[], &reach, &site.name);
+                            Call::Trait(reach, through)
+                        },
+                    )
+            }
             Val::Bounds {
                 traits,
                 dynamic,
                 param,
+                ..
             } => {
                 let input = site
                     .argument
@@ -1834,6 +1888,7 @@ impl<'r> Resolver<'r> {
                 traits,
                 param,
                 dynamic,
+                ..
             } => {
                 let own = param.as_deref();
                 let through = match own {
@@ -1875,7 +1930,9 @@ impl<'r> Resolver<'r> {
                                     // The pointer implements the trait itself.
                                     Some(Member::Own(method)) if !dereferenced => vec![method],
                                     Some(_) => Vec::new(),
-                                    None => self.implemented(at, args, &reach, &site.name),
+                                    None => {
+                                        self.implemented(Key::Type(at), args, &reach, &site.name)
+                                    }
                                 };
                                 Call::Trait(reach, through)
                             });
@@ -2047,19 +2104,24 @@ impl<'r> Resolver<'r> {
                 let (Member::Own(method) | Member::Inherited(method)) = member else {
                     return None;
                 };
-                let params = traits
-                    .owner
-                    .get(&method)
-                    .map(|&i| traits.impls[i].params.as_slice())
-                    .unwrap_or_default();
-                let given = params.iter().cloned().zip(arguments.iter().cloned());
-                let given = given.filter_map(|(p, a)| Some((p?, a))).collect();
+                // Bind from the whole impl pattern, including nested and
+                // reordered parameters, exactly as for method selection.
+                let mut given = HashMap::new();
+                if let Some(&i) = traits.owner.get(&method) {
+                    let mut budget = MAX_TRAITS;
+                    if self.match_args(&traits.impls[i].on, arguments, &mut given, &mut budget)
+                        < Fit::External
+                    {
+                        return None;
+                    }
+                }
                 (method, given)
             }
             Val::Bounds {
                 traits,
                 dynamic,
                 param,
+                ..
             } => (
                 self.reach(
                     traits,
@@ -2099,6 +2161,41 @@ fn pointer_answers(pointer: &str, name: &str) -> bool {
     holds && full_calls::rust_pointer_method(name)
 }
 
+// Propose substitutions from the concrete positions of another pattern.
+// The regular matcher checks repeated parameters, bounds and incompatible
+// types afterwards, so a partial assignment alone never proves a match.
+fn specialize_receiver(pattern: &Val, other: &Val, budget: &mut usize) -> Val {
+    fn collect(pattern: &Val, other: &Val, given: &mut HashMap<String, Val>, budget: &mut usize) {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        match (pattern, other) {
+            (_, Val::Bounds { param: Some(_), .. } | Val::Unknown) => {}
+            (
+                Val::Bounds {
+                    param: Some(name), ..
+                },
+                value,
+            ) => {
+                given.insert(name.clone(), value.clone());
+            }
+            (Val::Type(a, left), Val::Type(b, right)) if a == b => {
+                for (p, v) in left.iter().zip(right.iter()) {
+                    collect(p, v, given, budget);
+                }
+            }
+            (Val::Held(a, left), Val::Held(b, right)) if a == b => {
+                collect(left, right, given, budget)
+            }
+            _ => {}
+        }
+    }
+    let mut given = HashMap::new();
+    collect(pattern, other, &mut given, budget);
+    substitute(pattern, &given).within_limit()
+}
+
 // Each type parameter replaced by the type given for it. One that is itself
 // a parameter, or unknown, keeps the bounds of both.
 fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
@@ -2107,22 +2204,31 @@ fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
             traits,
             param: Some(param),
             dynamic,
+            allows_unsized,
         } => match given.get(param) {
+            Some(Val::Primitive(name, more)) => {
+                let mut all = more.clone();
+                all.extend(traits.iter().filter(|t| !more.contains(t)).cloned());
+                Val::Primitive(name.clone(), all)
+            }
             Some(Val::Bounds {
                 traits: more,
                 param,
                 dynamic,
+                allows_unsized,
             }) => {
                 let mut all = more.clone();
                 all.extend(traits.iter().filter(|t| !more.contains(t)).cloned());
                 Val::Bounds {
                     traits: all,
+                    allows_unsized: *allows_unsized,
                     param: param.clone(),
                     dynamic: *dynamic,
                 }
             }
             None | Some(Val::Unknown) => Val::Bounds {
                 traits: traits.clone(),
+                allows_unsized: *allows_unsized,
                 param: Some(param.clone()),
                 dynamic: *dynamic,
             },
