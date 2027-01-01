@@ -426,7 +426,7 @@ func rawParserLanguage(path, content string) (languageSpec, bool) {
 }
 
 func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
-	spec, ok := languageForPathWithEngine(path, rustEnabled)
+	spec, ok := languageForSource(path, content, rustEnabled)
 	if !ok {
 		spec, ok = languageForShebangWithEngine(content, rustEnabled())
 	}
@@ -4008,7 +4008,7 @@ func languageForPath(path string) (languageSpec, bool) {
 // language for diagnostics or health when there is no source to inspect.
 func (r languageRouter) forPath(path string) (languageSpec, bool) {
 	spec, ok := languageForPathWithEngine(path, r)
-	if pascalInclude(path, spec.language) || sharedScriptExtension(path, spec.language) {
+	if pascalInclude(path, spec.language) || sharedScriptExtension(path, spec.language) || nextOracleSource(path, r) {
 		return languageSpec{}, false
 	}
 	return spec, ok
@@ -4016,15 +4016,24 @@ func (r languageRouter) forPath(path string) (languageSpec, bool) {
 
 // Providers reuse the engine selected for this snapshot.
 func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
+	spec, ok := languageForStablePath(path, rustEnabled)
+	if (!ok || spec.language == "PLSQL") && nextOracleSource(path, rustEnabled) {
+		return treeSitterLanguages[".sql"], true
+	}
+	return spec, ok
+}
+
+// languageForStablePath leaves out the suffixes that only a family of the new
+// core reads.
+func languageForStablePath(path string, rustEnabled func() bool) (languageSpec, bool) {
 	if spec, ok := builtinLanguageForPath(path, rustEnabled); ok {
 		return spec, true
 	}
 	aliases := configuredAliases(rustEnabled)
-	if len(aliases.targets) == 0 {
-		return languageSpec{}, false
+	if target, ok := aliases.targets[strings.ToLower(filepath.Ext(path))]; ok {
+		return target.spec, true
 	}
-	target, ok := aliases.targets[strings.ToLower(filepath.Ext(path))]
-	return target.spec, ok
+	return languageSpec{}, false
 }
 
 func builtinLanguageForPath(path string, rustEnabled func() bool) (languageSpec, bool) {

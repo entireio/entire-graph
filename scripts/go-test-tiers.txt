@@ -248,6 +248,7 @@ local      internal/cli/snapshot_query_test.go
 local      internal/cli/snapshot_query_warning_test.go
 local      internal/cli/solidity_test.go
 local      internal/cli/source_encoding_display_test.go
+local      internal/cli/sql_dialect_test.go
 cache      internal/cli/stats_cache_test.go
 local      internal/cli/stats_codex_test.go
 local      internal/cli/stats_cursor_test.go
@@ -800,6 +801,7 @@ local      internal/sem/blood_test.go
 local      internal/sem/solidity_test.go
 local      internal/sem/source_encoding_test.go
 search     internal/sem/split_line_window_test.go
+local      internal/sem/sql_dialect_test.go
 local      internal/sem/sql_grammar_regression_test.go
 local      internal/sem/stdlib_syntax_test.go
 local      internal/sem/stream_expectations_test.go

@@ -185,9 +185,33 @@ func (encoder *CompactSnapshotEncoder) intern(value string) int {
 	return index
 }
 
+// Released schema 1.x readers refuse a file row that is not six fields long,
+// but ignore a dictionary string that no row names. A file's dialect is such a
+// string, in the update right before its row. It starts with a NUL, which no
+// path, name or parsed source text holds, and names the file by its ID's index.
+const compactDialectPrefix = "\x00dialect:"
+
+func compactDialect(id int, dialect string) string {
+	return compactDialectPrefix + strconv.Itoa(id) + ":" + dialect
+}
+
+func decodeCompactDialect(value string) (id int, dialect string, ok bool) {
+	rest, ok := strings.CutPrefix(value, compactDialectPrefix)
+	if !ok {
+		return 0, "", false
+	}
+	index, dialect, ok := strings.Cut(rest, ":")
+	id, err := strconv.Atoi(index)
+	return id, dialect, ok && err == nil && dialect != ""
+}
+
 func (encoder *CompactSnapshotEncoder) fileRow(record FileRecord) compactDataRow {
 	base := len(encoder.dictionary)
-	row := []any{"f", encoder.intern(record.ID), encoder.intern(record.Path), encoder.intern(record.Blob), encoder.intern(record.Language), record.Bytes}
+	id := encoder.intern(record.ID)
+	row := []any{"f", id, encoder.intern(record.Path), encoder.intern(record.Blob), encoder.intern(record.Language), record.Bytes}
+	if record.Dialect != "" {
+		encoder.intern(compactDialect(id, record.Dialect))
+	}
 	return encoder.dataRow(row, base)
 }
 
@@ -1256,6 +1280,7 @@ func DecodeCompactSnapshot(in io.Reader, emit func(any) error) ([]ProviderWarnin
 	}
 	dictionary := []string{""}
 	known := map[string]bool{"": true}
+	dialects := map[string]string{} // by file ID
 	seenHeader, seenSummary := false, false
 	tolerateSchemaAdditions := false
 	lineNumber := 0
@@ -1369,6 +1394,9 @@ func DecodeCompactSnapshot(in io.Reader, emit func(any) error) ([]ProviderWarnin
 				}
 				known[value] = true
 				dictionary = append(dictionary, value)
+				if id, dialect, ok := decodeCompactDialect(value); ok && id > 0 && id < len(dictionary) {
+					dialects[dictionary[id]] = dialect
+				}
 			}
 		case "f", "x", "s", "r":
 			if !seenHeader {
@@ -1377,6 +1405,11 @@ func DecodeCompactSnapshot(in io.Reader, emit func(any) error) ([]ProviderWarnin
 			record, err := decodeCompactData(tag, fields, dictionary, tolerateSchemaAdditions)
 			if err != nil {
 				return warnings, fmt.Errorf("compact snapshot line %d: %w", lineNumber, err)
+			}
+			if file, ok := record.(FileRecord); ok {
+				file.Dialect = dialects[file.ID]
+				delete(dialects, file.ID)
+				record = file
 			}
 			if err := emit(record); err != nil {
 				return warnings, err

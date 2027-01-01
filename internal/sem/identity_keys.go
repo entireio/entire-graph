@@ -126,7 +126,8 @@ func (c keyLanguageCounts) add(path string, delta int) keyLanguageCounts {
 			}
 		}
 	}
-	if !routed {
+	// The first bytes of a file with one of Oracle's suffixes can still route it.
+	if !routed || nextOracleSource(path, func() bool { return true }) {
 		c.unrouted += delta
 	}
 	return c
@@ -148,6 +149,9 @@ func (c keyLanguageCounts) set() map[string]bool {
 }
 
 func languageTreeKey(tree string) string {
+	if nextSelected("data") {
+		tree += "\x00next-data" // routes Oracle suffixes
+	}
 	if key := configuredAliases(RustEngineEnabled).key; key != "" {
 		return tree + "\x00" + key
 	}

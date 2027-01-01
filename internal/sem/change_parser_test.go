@@ -274,7 +274,7 @@ func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer parser.abort()
-		_, got, _, err := parser.parseIn(t.Context(), path, content, verdicts)
+		_, got, _, err := parser.parseIn(t.Context(), path, content, verdicts, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

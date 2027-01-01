@@ -120,7 +120,7 @@ func languageForContent(filePath, content string) (languageSpec, bool) {
 }
 
 func (r languageRouter) forContent(filePath, content string) (languageSpec, bool) {
-	if spec, ok := languageForPathWithEngine(filePath, r); ok {
+	if spec, ok := languageForSource(filePath, content, r); ok {
 		if !scriptContentMatches(filePath, spec.language, content) {
 			return languageSpec{}, false
 		}

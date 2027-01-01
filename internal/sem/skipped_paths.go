@@ -24,6 +24,7 @@ const (
 	SkipSize                  = "size"
 	SkipMinified              = "minified"
 	SkipTemplate              = "template"
+	SkipDialect               = "dialect"
 )
 
 // SkippedPath is one path left out of the graph and why.
@@ -219,7 +220,7 @@ func SkippedNameMentionsIn(ctx context.Context, repo string, opts ProviderSnapsh
 	}
 	for _, s := range newSkipReport(skipped, 0).Paths {
 		switch s.Reason {
-		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension, SkipSize, SkipMinified, SkipTemplate:
+		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension, SkipSize, SkipMinified, SkipTemplate, SkipDialect:
 			add(s)
 		}
 	}
@@ -349,7 +350,19 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 	}
 	rust := func() bool { return RustEngineEnabled() }
 	for _, p := range sc.paths {
-		if spec, ok := languageForPathWithEngine(p, rust); ok {
+		spec, ok := languageForPathWithEngine(p, rust)
+		if ok && nextOracleSource(p, rust) && !sc.emptyFiles[p] {
+			if prefix, read := sc.sourcePrefix(p); read {
+				if spec, ok = languageForSource(p, prefix, rust); !ok && !shebangRouted(sc, p) {
+					skipped = append(skipped, SkippedPath{Path: p, Reason: SkipUnrecognizedExtension,
+						Detail: "content is not SQL, which this suffix names for Oracle"})
+				}
+				if !ok {
+					continue
+				}
+			}
+		}
+		if ok {
 			// The companion declines a shared script suffix (.cl, .resource)
 			// whose content is not that language, and indexes nothing for it.
 			if RustEngineEnabled() && sharedScriptExtension(p, spec.language) && !sharedScriptIndexed(sc, p, spec.language) {
@@ -375,6 +388,8 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipMinified, Detail: failure.Detail})
 		case "E_TEMPLATE":
 			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipTemplate, Detail: failure.Detail})
+		case UnsupportedDialectCode:
+			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipDialect, Detail: failure.Detail})
 		}
 	}
 	return skipped, sc, nil
@@ -390,6 +405,18 @@ func sharedScriptIndexed(sc sourceContext, path, language string) bool {
 		return over.Prefix == "" || scriptPrefixMatches(path, language, decodeSourcePrefix(over.Prefix), over.Bytes)
 	}
 	return true
+}
+
+// sourcePrefix returns the first bytes of a file, also of one above the limit
+// that a reader declines to return.
+func (sc sourceContext) sourcePrefix(path string) (string, bool) {
+	if sc.readPrefix != nil {
+		if prefix, ok := sc.readPrefix(path, shebangSniffLimit); ok {
+			return prefix, true
+		}
+	}
+	over, ok := sc.oversizeAt(path)
+	return over.Prefix, ok && over.Prefix != ""
 }
 
 // shebangRouted reports whether the provider would route path by its #! line,

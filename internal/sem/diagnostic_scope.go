@@ -41,6 +41,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	ProtoTypeBudgetCode:              true,
 	"E_PARSE_TIMEOUT":                true,
 	"E_TEMPLATE":                     true,
+	UnsupportedDialectCode:           true,
 	"E_UNSUPPORTED_LANGUAGE":         true,
 	UnsupportedEncodingCode:          true,
 	UndecodedSourceCode:              true,

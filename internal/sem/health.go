@@ -18,6 +18,9 @@ type HealthCounts struct {
 	FlaggedFiles            int     `json:"flagged_files"`
 	FlaggedPercentage       float64 `json:"flagged_percentage"`
 	IntentionalSkippedFiles int     `json:"intentional_skipped_files"`
+	// UnsupportedDialectFiles are those intentional skips that were parsed: the
+	// graph holds what the shared SQL rules could read of them.
+	UnsupportedDialectFiles int `json:"unsupported_dialect_files,omitempty"`
 }
 
 // GraphHealth describes the snapshot's scope (which may be query-selected).
@@ -73,6 +76,7 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 	parsed := make(map[string]bool)
 	flagged := make(map[string]bool)
 	skipped := make(map[string]bool)
+	dialects := make(map[string]bool)
 	route := newLanguageRouter()
 	for _, file := range files {
 		if language, eligible := route.sourceFileLanguage(file.Path, file.Language); eligible {
@@ -96,7 +100,11 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 			}
 			languages[path] = language
 		}
-		if intentionalSkipFailureCodes[failure.Code] {
+		if failure.Code == UnsupportedDialectCode {
+			// Partly read, unlike the skips below. It is no failure either, so
+			// it must not make the graph of the other files look unsafe.
+			skipped[path], dialects[path] = true, true
+		} else if intentionalSkipFailureCodes[failure.Code] {
 			skipped[path] = true
 			delete(parsed, path)
 		} else {
@@ -119,12 +127,16 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 		if skipped[path] {
 			counts.IntentionalSkippedFiles++
 		}
+		if dialects[path] {
+			counts.UnsupportedDialectFiles++
+		}
 		counts.FlaggedPercentage = flaggedPercentage(counts.FlaggedFiles, counts.SourceFiles)
 		health.Languages[language] = counts
 	}
 	health.SourceFiles = len(languages)
 	health.FlaggedFiles = len(flagged)
 	health.IntentionalSkippedFiles = len(skipped)
+	health.UnsupportedDialectFiles = len(dialects)
 	health.FlaggedPercentage = flaggedPercentage(health.FlaggedFiles, health.SourceFiles)
 	health.Status = completenessLevel(health.FlaggedFiles, health.SourceFiles, len(parsed), stats.Symbols)
 	// Retain existing recorded-file and empty/unusable-graph safeguards even
@@ -139,7 +151,17 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 	if len(isolated) > 0 && health.Status == "ok" {
 		health.Status = "degraded"
 	}
+	if health.Status == "ok" && mostlyUnreadDialects(health) {
+		health.Status = "degraded"
+	}
 	return health
+}
+
+// mostlyUnreadDialects applies the quarter that completenessDecision allows for
+// unparsed files to those that were not fully read. Files in an unsupported
+// dialect can degrade a graph, but never make it unsafe.
+func mostlyUnreadDialects(health GraphHealth) bool {
+	return health.UnsupportedDialectFiles > 0 && health.IntentionalSkippedFiles*4 > health.SourceFiles
 }
 
 func flaggedPercentage(flagged, total int) float64 {
@@ -162,6 +184,8 @@ func GraphHealthReason(health GraphHealth, stats ProviderStats) string {
 		return ""
 	}
 	sources, flagged, skipped := health.SourceFiles, health.FlaggedFiles, health.IntentionalSkippedFiles
+	// Files in an unsupported dialect were parsed.
+	skipped -= health.UnsupportedDialectFiles
 	parsedSources := max(sources-skipped, 0)
 	level, rule := completenessDecision(flagged, sources, parsedSources, stats.Symbols)
 	files, parsed, unit := sources, parsedSources, "source"
@@ -169,6 +193,10 @@ func GraphHealthReason(health GraphHealth, stats ProviderStats) string {
 	if guard == "unsafe" || (guard == "degraded" && level == "ok") {
 		level, rule = guard, guardRule
 		files, parsed, unit = stats.Files, stats.ParsedFiles, "recorded"
+	}
+	if level == "ok" && health.Status == "degraded" && mostlyUnreadDialects(health) {
+		return fmt.Sprintf("%d of %d source files are in SQL dialects that are not fully read yet, and with %d other skipped files more than a quarter of the sources is incomplete",
+			health.UnsupportedDialectFiles, sources, skipped)
 	}
 	if level == health.Status {
 		switch rule {

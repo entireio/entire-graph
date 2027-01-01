@@ -49,13 +49,13 @@ func newChangeParser(ctx context.Context, deadline time.Time) (*changeParser, er
 }
 
 func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entity, string, ParseStatus, error) {
-	return p.parseIn(ctx, path, content, nil)
+	return p.parseIn(ctx, path, content, nil, nil)
 }
 
 // parseIn parses one file of a tree whose .m verdicts are given: a .m file
 // its repository or folder decided is read in that language, exactly as a
 // snapshot of that tree reads it.
-func (p *changeParser) parseIn(ctx context.Context, path, content string, verdicts map[string]mVerdict) ([]Entity, string, ParseStatus, error) {
+func (p *changeParser) parseIn(ctx context.Context, path, content string, verdicts map[string]mVerdict, sql *sqlContext) ([]Entity, string, ParseStatus, error) {
 	if p.binary == "" {
 		entities, language, status := (TreeSitterParser{}).ParseWithStatus(path, content)
 		return entities, language, status, nil
@@ -89,6 +89,8 @@ func (p *changeParser) parseIn(ctx context.Context, path, content string, verdic
 		requested, wire = "C", "C"
 	} else if v, ok := verdicts[path]; ok {
 		requested, wire = v.Language, "="+v.Language
+	} else if spec.language == "SQL" {
+		wire = sql.wire(path)
 	}
 	entities, language, status, err := pipe.request(path, wire, requested, content)
 	p.mu.Lock()
