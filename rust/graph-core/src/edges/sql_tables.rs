@@ -580,6 +580,51 @@ end"#,
     }
 
     #[test]
+    fn ruby_required_keywords_follow_method_receiver_rules() {
+        let rows = links(
+            true,
+            &[(
+                "feed.rb",
+                r#"class Feed
+  def load(http:, client:, cache:)
+    http.get("/users")
+    client.fetch("/list")
+    cache.fetch("/key")
+    http = {}
+    http.fetch("/shadowed")
+  end
+  def self.show(api_client:)
+    api_client.get("/details")
+  end
+  def defaults(http: {}, client: nil, svc: HTTP.persistent("https://internal"))
+    http.get("/hash")
+    client.fetch("/nil")
+    svc.get("/known")
+  end
+  def extras(*client, **http, &http_client)
+    client.fetch("/array")
+    http.fetch("/options")
+    http_client.get("/block")
+    each { |api_client:| api_client.fetch("/yielded") }
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/details",
+                "external:route:/known",
+                "external:route:/list",
+                "external:route:/users",
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_fetch_uses_the_receiver_at_the_call() {
         let rows = links(
             true,

@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=18 relations=69 partial_failures=1 completeness=degraded
+stats files=5 parsed=5 symbols=19 relations=73 partial_failures=1 completeness=degraded
 languages Ruby=semantic SQL=semantic
 failure E_PARSE_ERROR "partial.rb"  "tree-sitter syntax error nodes present: error ERROR at line 7 column 8 near \"= )\""
 file "api.rb" Ruby
@@ -25,6 +25,8 @@ external external:route:/history route "/history"
 external external:route:/items route "/items"
 external external:route:/jobs route "/jobs"
 external external:route:/jobs/active route "/jobs/active"
+external external:route:/keyword-fetch route "/keyword-fetch"
+external external:route:/keyword-read route "/keyword-read"
 external external:route:/live route "/live"
 external external:route:/memo route "/memo"
 external external:route:/orders/#{id} route "/orders/#{id}"
@@ -41,7 +43,7 @@ external external:route:/start route "/start"
 external external:route:/state route "/state"
 external external:route:/updates route "/updates"
 external external:route:/users route "/users"
-symbol Ruby:api.rb:class:Api 1-74 "class Api"
+symbol Ruby:api.rb:class:Api 1-78 "class Api"
 symbol Ruby:api.rb:method:Api.request 3-10 "def request" qualified "Api.request" in Ruby:api.rb:class:Api
 symbol Ruby:api.rb:method:Api.varying 11-15 "def varying(id, host)" qualified "Api.varying" in Ruby:api.rb:class:Api
 symbol Ruby:api.rb:method:Api.configured 16-23 "def configured" qualified "Api.configured" in Ruby:api.rb:class:Api
@@ -51,7 +53,8 @@ symbol Ruby:api.rb:method:Api.change 35-43 "def change(client, cache)" qualified
 symbol Ruby:api.rb:method:Api.joined 44-51 "def joined(key)" qualified "Api.joined" in Ruby:api.rb:class:Api
 symbol Ruby:api.rb:method:Api.hosts 52-61 "def hosts(host, path)" qualified "Api.hosts" in Ruby:api.rb:class:Api
 symbol Ruby:api.rb:method:Api.verbs 62-73 "def verbs(client, path)" qualified "Api.verbs" in Ruby:api.rb:class:Api
-symbol Ruby:api.rb:module:Boot 75-77 "module Boot"
+symbol Ruby:api.rb:method:Api.required 74-77 "def required(http:, client:)" qualified "Api.required" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:module:Boot 79-81 "module Boot"
 symbol Ruby:api_test.rb:class:RequestTest 1-7 "class RequestTest"
 symbol Ruby:api_test.rb:test:reads 2-6 "test \"reads\"" in Ruby:api_test.rb:class:RequestTest
 symbol Ruby:partial.rb:class:Valid 1-6 "class Valid"
@@ -65,6 +68,7 @@ CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.connect exact 1 file/sy
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.hosts exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.joined exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.request exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.required exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.routes exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.varying exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.verbs exact 1 file/symbol
@@ -77,6 +81,7 @@ DEFINES file:api.rb -> Ruby:api.rb:method:Api.connect exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.hosts exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.joined exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.request exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.required exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.routes exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.varying exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.verbs exact 1 file/symbol
@@ -110,6 +115,8 @@ HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/grouped pattern 0.7
 HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/history pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/parsed pattern 0.6 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/stable pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.required -> external:route:/keyword-fetch pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.required -> external:route:/keyword-read pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/live pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/orders/#{id} pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/ready pattern 0.7 external/route
@@ -128,4 +135,4 @@ HTTP_CALLS Ruby:tasks.rake:task:download -> external:route:/download pattern 0.7
 USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:partial.rb:method:Valid.clean -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:tasks.rake:task:download -> SQL:schema.sql:table:books name_only 0.8 module/symbol
-records sha256 82becd89c6fe06a9af08f3855bf8b2b2bc05bb348f8664a3ba175760173417b9
+records sha256 b3e425fc7eae6674b2ac4c517f7d87730ce9444f8c1c5996d8abf5fecfd1a193

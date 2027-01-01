@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 2130
+file "api.rb" 2232
 class Api
   BASE = "/api"
   def request
@@ -72,6 +72,10 @@ class Api
     client.head("/exists")
     client.post(path, "/body")
     client.get(path, "/header")
+  end
+  def required(http:, client:)
+    http.get("/keyword-read")
+    client.fetch("/keyword-fetch")
   end
 end
 module Boot

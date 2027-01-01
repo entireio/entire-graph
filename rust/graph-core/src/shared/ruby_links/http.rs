@@ -133,10 +133,18 @@ impl Bindings {
                                 },
                             );
                         } else if let Some(name) = p.field(b"name") {
-                            let value = p
-                                .field(b"value")
-                                .map_or(Value::Unknown, |v| self.value(v, src));
-                            values.insert(name.text_str(src).to_owned(), value);
+                            let name = name.text_str(src);
+                            let value = match p.field(b"value") {
+                                Some(default) => self.value(default, src),
+                                None if !block
+                                    && p.ty() == b"keyword_parameter"
+                                    && client_name(name) =>
+                                {
+                                    Value::Client
+                                }
+                                None => Value::Unknown,
+                            };
+                            values.insert(name.to_owned(), value);
                         }
                     }
                 }
