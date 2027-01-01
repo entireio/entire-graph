@@ -262,6 +262,47 @@ fn a_csharp_local_written_in_a_tuple_has_its_declared_type() {
 }
 
 #[test]
+fn csharp_foreach_tuple_targets_take_effect_after_the_collection() {
+    check(
+        &[(
+            "Targets.cs",
+            r#"class Base {
+    public virtual void Run() {}
+    public virtual (Base, int)[] Rows() => null;
+}
+class Child : Base {
+    public override void Run() {}
+    public override (Base, int)[] Rows() => null;
+}
+class Use {
+    void Mixed() {
+        Base x = new Child();
+        foreach ((x, int count) in x.Rows()) x.Run();
+    }
+    void Nested() {
+        Base x = new Child();
+        foreach ((var count, (x, _)) in Pairs()) { x.Run(); }
+        x = new Child();
+        x.Run();
+    }
+    void Declared() {
+        Base x = new Child();
+        foreach (var (row, _) in x.Rows()) { x.Run(); }
+    }
+}"#,
+        )],
+        &[
+            ("Use.Mixed", "Child.Rows"),
+            ("Use.Mixed", "Base.Run"),
+            ("Use.Nested", "Base.Run"),
+            ("Use.Nested", "Child.Run"),
+            ("Use.Declared", "Child.Rows"),
+            ("Use.Declared", "Child.Run"),
+        ],
+    );
+}
+
+#[test]
 fn a_csharp_overload_is_chosen_by_the_number_of_arguments() {
     let calls = |body: &str| {
         let source = format!(

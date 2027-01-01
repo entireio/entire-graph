@@ -16,5 +16,7 @@ writes before suspension. An iterator runs on enumeration. Awaiting a
 configured task observes its completion, and an already completed task
 can continue immediately. Parentheses and postfix `!` preserve constructor
 types. In a `foreach` loop, iteration variables shadow fields only in the
-body, including when the loop deconstructs a tuple. C# revision 13
-refreshes cached graphs with these targets.
+body, including when the loop deconstructs a tuple. In an incomplete loop
+with a bare tuple target, the collection keeps its earlier receiver and
+the body falls back to the local’s declared type. C# revision 14 refreshes
+cached graphs with these targets.

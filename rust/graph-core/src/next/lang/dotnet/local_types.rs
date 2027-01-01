@@ -674,11 +674,15 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
             return;
         }
         b"foreach_statement" => {
-            if let Some(body) = n
-                .field(b"body")
-                .filter(|b| b.ty() == b"expression_statement")
-            {
+            let Some(body) = n.field(b"body") else { return };
+            if body.ty() == b"expression_statement" {
                 out.csharp.loop_statements.insert(body.start());
+            }
+            // In an incomplete deconstruction, a tuple expression can
+            // contain bare targets alongside declarations. Only the bare
+            // names may overwrite existing locals, after collection lookup.
+            if let Some(left) = n.field(b"left").filter(|l| l.ty() == b"tuple_expression") {
+                return csharp_targets(left, body.start(), out, source);
             }
             true
         }
