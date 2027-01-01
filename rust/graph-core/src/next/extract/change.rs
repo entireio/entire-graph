@@ -122,7 +122,8 @@ pub(crate) fn keys(
     parsed: Option<Tree>,
 ) -> Option<Change> {
     let mut starts = Vec::new();
-    let mut ranges: Vec<Range<usize>> = entities.iter().map(|e| span(e, src, &mut starts)).collect();
+    let mut ranges: Vec<Range<usize>> =
+        entities.iter().map(|e| span(e, src, &mut starts)).collect();
     match tree_grammar(language, path, src) {
         Some(grammar) => {
             let tree = match parsed.filter(|t| unsafe { ts_tree_language(t.0) } == grammar) {
@@ -140,7 +141,7 @@ pub(crate) fn keys(
                 return None;
             }
             if language == "Python" {
-                python_fields::unpacked_values(root, entities, &mut ranges);
+                python_fields::field_values(root, entities, &mut ranges);
             }
             Some(tree_keys(root, language, src, entities, &ranges))
         }
@@ -1254,9 +1255,16 @@ fn tree_keys(
     let mut keys = Vec::with_capacity(entities.len());
     for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
         let shape = &shapes[i];
+        // A Python target mapped to its value has no header there. In
+        // pair = x, y = (1, 2), x and y are declared outside pair's value
+        // even though the ranges used to compare their values lie inside it.
+        let field_value = language == "Python"
+            && entity.kind == "field"
+            && range.start != entity.source_start_byte;
         let nested_ids: Vec<usize> = starting_within(&order, range)
             .filter(|&j| {
                 j != i
+                    && (!field_value || range.contains(&entities[j].source_start_byte))
                     && contains(
                         range,
                         &shapes[j].extent,
@@ -1280,13 +1288,13 @@ fn tree_keys(
         }
         let decoration = walk.take();
         let signature = match &shape.header {
-            Some(header) => {
+            Some(header) if !field_value => {
                 walk.node(root, header);
                 walk.take()
             }
             // No declaration node, or a signature that spells no source:
             // keep the parser's own signature.
-            None => hash(written(entity)),
+            _ => hash(written(entity)),
         };
         walk.node(root, range);
         let body = walk.take();

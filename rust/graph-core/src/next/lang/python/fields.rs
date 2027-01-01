@@ -116,7 +116,7 @@ impl Operation {
     fn child(self, n: Node) -> Option<Self> {
         match n.ty() {
             b"parenthesized_expression" | b"as_pattern_target" => Some(self),
-            b"tuple_pattern" if !n.all_children().iter().any(|c| c.ty() == b",") => Some(self),
+            b"tuple_pattern" if grouped(n) => Some(self),
             b"pattern_list"
             | b"tuple_pattern"
             | b"list_pattern"
@@ -360,6 +360,11 @@ fn parts(n: Node) -> Vec<Node> {
     children
 }
 
+// Parentheses without a comma group one assignment target.
+fn grouped(pattern: Node) -> bool {
+    !pattern.all_children().iter().any(|c| c.ty() == b",")
+}
+
 fn unwrap_parens(mut n: Node) -> Node {
     while matches!(n.ty(), b"parenthesized_expression" | b"type") {
         let Some(&inner) = parts(n).first() else {
@@ -483,10 +488,10 @@ pub(super) fn entities(
     }
 }
 
-/// For a fixed-size unpacking the name and its value are separate nodes.
-/// Keep the public location on the name. Only the diff worker keys the field
-/// by its matching value, so neither a sibling nor the class owns that edit.
-pub(super) fn unpacked_values(root: Node, entities: &[Entity], ranges: &mut [Range<usize>]) {
+/// Keep public locations on the declarations. For change detection all
+/// targets of a chain receive its final value, and fixed-size unpacking
+/// assigns the corresponding part of that value to each name.
+pub(super) fn field_values(root: Node, entities: &[Entity], ranges: &mut [Range<usize>]) {
     let fields: HashMap<_, _> = entities
         .iter()
         .enumerate()
@@ -497,26 +502,45 @@ pub(super) fn unpacked_values(root: Node, entities: &[Entity], ranges: &mut [Ran
         return;
     }
     let mut nodes = vec![root];
-    while let Some(n) = nodes.pop() {
-        nodes.extend(n.children());
+    let mut targets = Vec::new();
+    let mut pairs = Vec::new();
+    'nodes: while let Some(n) = nodes.pop() {
         if n.ty() != b"assignment" {
+            nodes.extend(n.children());
             continue;
         }
-        let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) else {
-            continue;
-        };
-        let mut pairs = vec![(left, right)];
+        // The parser nests b = value inside a = b = value. Walk the
+        // right spine once, without revisiting each suffix as a new chain.
+        targets.clear();
+        let mut value = n;
+        while value.ty() == b"assignment" {
+            let (Some(left), Some(right)) = (value.field(b"left"), value.field(b"right")) else {
+                continue 'nodes;
+            };
+            targets.push(left);
+            value = right;
+        }
+        for &target in &targets {
+            // An ordinary field keeps its whole declaration, including its type.
+            if targets.len() > 1 || target.ty() != b"identifier" {
+                pairs.push((target, value));
+            }
+        }
         while let Some((target, value)) = pairs.pop() {
-            let value = unwrap_parens(value);
             match target.ty() {
-                b"identifier" if target.id != left.id => {
+                b"identifier" => {
                     if let Some(&i) = fields.get(&target.start()) {
                         ranges[i] = value.start()..value.end();
                     }
                 }
-                b"pattern_list" | b"tuple_pattern" | b"list_pattern"
-                    if matches!(value.ty(), b"expression_list" | b"tuple" | b"list") =>
-                {
+                b"tuple_pattern" if grouped(target) => {
+                    pairs.extend(parts(target).into_iter().map(|inner| (inner, value)));
+                }
+                b"pattern_list" | b"tuple_pattern" | b"list_pattern" => {
+                    let value = unwrap_parens(value);
+                    if !matches!(value.ty(), b"expression_list" | b"tuple" | b"list") {
+                        continue;
+                    }
                     let names = parts(target);
                     let values = parts(value);
                     if names.len() == values.len()

@@ -242,6 +242,25 @@ func TestDiffReportsAPythonClassValueAsItsField(t *testing.T) {
 	for i, rate := range []string{"0.1", "0.2"} {
 		write(t, repo, "limits.py", fmt.Sprintf("class Limits:\n    floor, ceiling = 1, %d\n    left, (low, high) = 2, (3, %d)\n", 80+10*i, 4+i))
 		write(t, repo, "bank.py", "class Account:\n    RATE = "+rate+"\n\n    def interest(self):\n        return self.RATE\n")
+		write(t, repo, "chain.py", fmt.Sprintf(`class C: a = b = %[1]d
+class Group:
+    left = middle = right = (
+        %[1]d
+    )
+    all_items = low, high = (0, %[1]d)
+    x, y = pair = (4, %[1]d)
+    (head) = (tail) = %[1]d
+    (only,) = single = (%[1]d,)
+    stable = another = 10
+    class Inner:
+        count = %[1]d
+        def load(self):
+            def nested():
+                return %[1]d
+            return nested()
+    def update(self):
+        self.first = self.last = %[1]d
+`, i+1))
 		git(t, repo, "add", ".")
 		git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", rate)
 	}
@@ -250,12 +269,26 @@ func TestDiffReportsAPythonClassValueAsItsField(t *testing.T) {
 		if err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "fields-test", Stdout: &out}, args); err != nil {
 			t.Fatalf("%v: %v\n%s", args, err, out.String())
 		}
-		for _, name := range []string{"Account.RATE", "Limits.ceiling", "Limits.high"} {
+		for _, name := range []string{
+			"Account.RATE", "Limits.ceiling", "Limits.high",
+			"C.a", "C.b", "Group.left", "Group.middle", "Group.right",
+			"Group.head", "Group.tail", "Group.only", "Group.single",
+			"Group.all_items", "Group.high", "Group.y", "Group.pair", "Group.Inner.count",
+		} {
 			if !strings.Contains(out.String(), "~ field "+name+" body changed") {
 				t.Errorf("%v missing %s:\n%s", args, name, out.String())
 			}
 		}
-		for _, unexpected := range []string{"class Account", "class Limits", "Limits.floor", "Limits.left", "Limits.low"} {
+		for _, name := range []string{"Group.Inner.load.nested", "Group.update"} {
+			if !strings.Contains(out.String(), name+" body changed") {
+				t.Errorf("%v missing %s:\n%s", args, name, out.String())
+			}
+		}
+		for _, unexpected := range []string{
+			"class Account", "class Limits", "Limits.floor", "Limits.left", "Limits.low",
+			"class C", "class Group", "Group.Inner.load body changed", "Group.low", "Group.x",
+			"Group.stable", "Group.another", "Group.first", "Group.last",
+		} {
 			if strings.Contains(out.String(), unexpected) {
 				t.Errorf("%v unexpected %s:\n%s", args, unexpected, out.String())
 			}

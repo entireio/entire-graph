@@ -23,9 +23,11 @@ subclasses keep their links.
 `entire graph impact --symbol Account.balance` lists the readers. No other
 symbol or relation changes, and `query` ranks as before. A changed class-level
 value or annotation now shows in `diff` and `commit` as a change of the
-field instead of the class. A name that one function, method or class shares
-with fields still selects that definition in `def`, `neighbors`, `impact` and
-`path`. A `<file>:<line>` address inside a method still selects the method.
+field instead of the class. An edit to a shared value in a chained
+assignment appears on each affected field. A name that one function,
+method or class shares with fields still selects that definition in
+`def`, `neighbors`, `impact` and `path`. A `<file>:<line>` address inside a
+method still selects the method.
 The answer names the fields, in JSON as `other_fields` and `other_fields_total`
 (`from_other_fields` and `to_other_fields` in `path`).
 Cached Python indexes are rebuilt.
