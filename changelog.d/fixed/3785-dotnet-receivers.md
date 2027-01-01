@@ -15,4 +15,6 @@ can carry a writer past a skipped reset. Unawaited calls guarantee only
 writes before suspension. An iterator runs on enumeration. Awaiting a
 configured task observes its completion, and an already completed task
 can continue immediately. Parentheses and postfix `!` preserve constructor
-types. C# revision 12 refreshes cached graphs with these targets.
+types. In a `foreach` loop, iteration variables shadow fields only in the
+body, including when the loop deconstructs a tuple. C# revision 13
+refreshes cached graphs with these targets.

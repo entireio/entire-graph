@@ -818,9 +818,6 @@ impl<'a> Calls<'a> {
         if from.language == "Swift" {
             swift::variables(from, &stripped, idx, &mut vars);
         }
-        if matches!(from.language.as_str(), "Kotlin" | "C#") {
-            self.typed_members(idx, from, &stripped, &mut vars, emit);
-        }
         let csharp = (from.language == "C#")
             .then(|| self.lexical(&from.file_path))
             .flatten();
@@ -832,6 +829,9 @@ impl<'a> Calls<'a> {
                 offset..offset + stripped.len(),
                 &mut vars,
             );
+        }
+        if matches!(from.language.as_str(), "Kotlin" | "C#") {
+            self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
         let argument_count = |open: usize| csharp.as_ref()?.argument_count(offset + open);
         // After typed_members, which types trailing lambda parameters from

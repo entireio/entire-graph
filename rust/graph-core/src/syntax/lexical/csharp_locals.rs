@@ -673,7 +673,19 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
             }
             return;
         }
-        b"foreach_statement" | b"variable_declaration" => true,
+        b"foreach_statement" => {
+            if let Some(body) = n
+                .field(b"body")
+                .filter(|b| b.ty() == b"expression_statement")
+            {
+                out.csharp.loop_statements.insert(body.start());
+            }
+            true
+        }
+        // The walk passes the body span down the iteration target,
+        // including nested tuples. Each element shadows independently.
+        b"declaration_expression" | b"tuple_pattern" if n.end() <= block.start => true,
+        b"variable_declaration" => true,
         b"parameter" => false,
         b"assignment_expression" => {
             if let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) {
@@ -706,14 +718,12 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
         b"ref_expression" => return csharp_targets(n, n.end(), out, source),
         _ => return,
     };
-    // `foreach ((a, b) in ...)` has no type of its own.
-    if n.ty() == b"foreach_statement" {
-        if let Some(left) = n.field(b"left").filter(|l| l.ty() != b"identifier") {
-            return csharp_targets(left, left.end(), out, source);
-        }
+    let ty = n.field(b"type");
+    if ty.is_none() && n.ty() != b"tuple_pattern" {
+        return;
     }
-    let Some(ty) = n.field(b"type") else { return };
-    let (named, element) = csharp_held(ty, source);
+    let implicit = ty.is_some_and(|t| t.ty() == b"implicit_type");
+    let (named, element) = ty.map_or((None, None), |t| csharp_held(t, source));
     let mut add = |span: Range<usize>, node: Node, each: Option<(String, usize)>| {
         out.csharp.typed.push(Typed {
             span,
@@ -730,15 +740,11 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
     };
     match n.ty() {
         b"foreach_statement" => {
-            let Some(left) = n.field(b"left") else { return };
-            if let Some(body) = n
-                .children()
-                .into_iter()
-                .find(|c| c.ty() == b"expression_statement")
-            {
-                out.csharp.loop_statements.insert(body.start());
-            }
-            let each = (ty.ty() == b"implicit_type")
+            let Some(left) = n.field(b"left").filter(|l| l.ty() == b"identifier") else {
+                return;
+            };
+            let Some(body) = n.field(b"body") else { return };
+            let each = implicit
                 .then(|| n.field(b"right"))
                 .flatten()
                 .map(transparent)
@@ -746,7 +752,12 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                     b"identifier" => (name(r), r.start()),
                     _ => Default::default(),
                 });
-            add(n.start()..n.end(), left, each);
+            add(body.start()..body.end(), left, each);
+        }
+        b"tuple_pattern" | b"declaration_expression" => {
+            for id in super::super::csharp_patterns::declares(n) {
+                add(block.clone(), id, None);
+            }
         }
         b"variable_declaration" => {
             for d in n.children() {
@@ -773,7 +784,6 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                     }
                 }
                 let (made, held) = value.map_or((None, None), |v| csharp_made(v, source));
-                let implicit = ty.ty() == b"implicit_type";
                 // The static type of `var` is that of its first value.
                 out.csharp.typed.push(Typed {
                     span: block.clone(),

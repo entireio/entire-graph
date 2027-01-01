@@ -1071,6 +1071,15 @@ impl<'a> Calls<'a> {
     ) {
         let offset = body.start;
         for local in scopes.typed_locals(&body) {
+            // Only the lexical ranges can supply this local. Leaving a
+            // method-wide constructor or factory inference here would
+            // hide the field even before or after a nested declaration.
+            if matches!(
+                vars.methods.get(&local.name),
+                Some((_, Source::Local | Source::Factory))
+            ) {
+                vars.methods.remove(&local.name);
+            }
             // A collection the repository declares can yield anything.
             let collection = local.collection.as_deref();
             let ours = collection.is_some_and(|c| self.csharp_declares(c));

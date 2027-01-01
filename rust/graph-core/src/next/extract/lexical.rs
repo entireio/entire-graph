@@ -343,8 +343,17 @@ pub(super) fn from_tree(file: &File, source: &str, tree: &super::Tree) -> Scopes
             rust_node(n, &mut out, &text);
             block
         };
+        // A deconstruction on the left of foreach declares its names in
+        // the embedded statement. The collection has its own expressions.
+        let iteration = (csharp && n.ty() == b"foreach_statement")
+            .then(|| n.field(b"left").zip(n.field(b"body")))
+            .flatten();
         for c in n.children().into_iter().rev() {
-            pending.push((c, inner.clone()));
+            let scope = match iteration {
+                Some((left, body)) if c.id == left.id => body.start()..body.end(),
+                _ => inner.clone(),
+            };
+            pending.push((c, scope));
         }
     }
     if csharp {

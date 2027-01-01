@@ -922,6 +922,12 @@ An unknown argument supplies no target.
 ## C# calls on locals and loop variables
 
 In the full profile, an explicit `foreach` type supplies the receiver type.
+Iteration variables are in scope only in the loop body. For example, in
+`foreach (Order item in item.Load()) item.Run();`, the collection reads
+the enclosing `item` and the body calls `Order.Run`. The same scope applies
+to each variable in a deconstruction. An element with an unknown type
+hides a field of the same name without supplying a call target.
+
 For `var`, the graph reads the element type of an array or a known generic
 collection such as `List<Order>`. A repository declaration of `List<T>`
 blocks that inference because its enumerator can yield a different type.

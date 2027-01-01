@@ -310,8 +310,17 @@ pub(crate) fn scopes(
             rust_node(n, &mut out, &text);
             block
         };
+        // A deconstruction on the left of foreach declares its names in
+        // the embedded statement. The collection has its own expressions.
+        let iteration = (csharp && n.ty() == b"foreach_statement")
+            .then(|| n.field(b"left").zip(n.field(b"body")))
+            .flatten();
         for c in n.children().into_iter().rev() {
-            pending.push((c, inner.clone()));
+            let scope = match iteration {
+                Some((left, body)) if c.id == left.id => body.start()..body.end(),
+                _ => inner.clone(),
+            };
+            pending.push((c, scope));
         }
     }
     if csharp {
@@ -647,7 +656,12 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
         declare(block.clone(), Some(name));
     }
     if ty == b"foreach_statement" {
-        declare(span.clone(), n.field(b"left"));
+        if let Some(body) = n.field(b"body") {
+            declare(
+                body.start()..body.end(),
+                n.field(b"left").filter(|l| l.ty() == b"identifier"),
+            );
+        }
     }
     out.verbatim.extend(verbatim);
     // A `set`, `init`, `add` or `remove` accessor, of a property, an
