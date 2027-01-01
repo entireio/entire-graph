@@ -54,9 +54,9 @@ func (j *journal) append(line []byte, now time.Time) error {
 		}
 		defer root.Close()
 		name := now.Format("15")
-		f, err := root.OpenFile(name+".jsonl", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		f, err := root.OpenFile(name+".otlp.jsonl", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if errors.Is(err, os.ErrExist) {
-			f, err = root.OpenFile(name+"-"+rand.Text()+".jsonl", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			f, err = root.OpenFile(name+"-"+rand.Text()+".otlp.jsonl", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		}
 		if err != nil {
 			return err
@@ -166,7 +166,8 @@ func locate(dir string) (string, net.Conn, error) {
 		return "", nil, err
 	}
 	for slot := 0; slot < 1024; slot++ {
-		addr := fmt.Sprintf("%s-%d", base, slot)
+		// Never reuse a live pre-OTLP writer during upgrades or rollbacks.
+		addr := fmt.Sprintf("%s-otlp-%d", base, slot)
 		c, err := dial(addr)
 		if stale(err) {
 			continue

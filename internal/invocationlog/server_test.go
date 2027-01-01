@@ -55,6 +55,97 @@ func startTestWriter(t *testing.T, open DirectoryOpener) Config {
 	return cfg
 }
 
+// Decode the wire fields independently of the encoder's Go types.
+type wireValue struct {
+	Text  string `json:"stringValue"`
+	Bytes []byte `json:"bytesValue"`
+	Int   string `json:"intValue"`
+	Array struct {
+		Values []wireValue `json:"values"`
+	} `json:"arrayValue"`
+}
+
+type wireRecord struct {
+	Name       string    `json:"eventName"`
+	Timestamp  string    `json:"timeUnixNano"`
+	Body       wireValue `json:"body"`
+	Attributes []struct {
+		Key   string    `json:"key"`
+		Value wireValue `json:"value"`
+	} `json:"attributes"`
+}
+
+func readRecord(t *testing.T, line []byte) (wireRecord, map[string]wireValue) {
+	t.Helper()
+	var req struct {
+		Resources []struct {
+			Scopes []struct {
+				Records []wireRecord `json:"logRecords"`
+			} `json:"scopeLogs"`
+		} `json:"resourceLogs"`
+	}
+	if err := json.Unmarshal(line, &req); err != nil {
+		t.Fatal(err)
+	}
+	if len(req.Resources) != 1 || len(req.Resources[0].Scopes) != 1 || len(req.Resources[0].Scopes[0].Records) != 1 {
+		t.Fatal("expected one OTLP log record")
+	}
+	rec := req.Resources[0].Scopes[0].Records[0]
+	attrs := map[string]wireValue{}
+	for _, a := range rec.Attributes {
+		if _, ok := attrs[a.Key]; ok {
+			t.Fatalf("duplicate attribute %s", a.Key)
+		}
+		attrs[a.Key] = a.Value
+	}
+	if attrs["invocation_id"].Text == "" || attrs["seq"].Int == "" || rec.Timestamp == "" {
+		t.Fatal("missing identity or timestamp")
+	}
+	return rec, attrs
+}
+
+func TestOTLPValues(t *testing.T) {
+	cfg := startTestWriter(t, testDirectory)
+	args := []string{"query", "", "a\n\"λ", string([]byte{0xff})}
+	r, err := Start(cfg, "v1", "repo", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Finish(0); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := filepath.Glob(filepath.Join(cfg.Directory, "*", "*.otlp.jsonl"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("paths %v: %v", paths, err)
+	}
+	var lines [][]byte
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, bytes.Split(bytes.TrimSuffix(b, []byte("\n")), []byte("\n"))...)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("got %d lines", len(lines))
+	}
+	rec, a := readRecord(t, lines[0])
+	raw := a["argv_base64"].Array.Values
+	argv := a["argv"].Array.Values
+	if rec.Timestamp != fmt.Sprint(r.start.UnixNano()) || a["version"].Text != "v1" || a["repo"].Text != "repo" || len(argv) != len(args) || len(raw) != len(args) {
+		t.Fatal("request metadata")
+	}
+	for i, arg := range args {
+		if raw[i].Bytes == nil || string(raw[i].Bytes) != arg || i < 3 && argv[i].Text != arg {
+			t.Fatalf("argument %d", i)
+		}
+	}
+	_, end := readRecord(t, lines[1])
+	if end["exit_code"].Int != "0" || end["duration_ns"].Int == "" {
+		t.Fatal("completion metadata")
+	}
+}
+
 func TestConcurrentInvocations(t *testing.T) {
 	cfg := startTestWriter(t, testDirectory)
 	t.Setenv("CODEX_SESSION_ID", "session")
@@ -91,11 +182,11 @@ func TestConcurrentInvocations(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	paths, err := filepath.Glob(filepath.Join(cfg.Directory, "*", "*.jsonl"))
+	paths, err := filepath.Glob(filepath.Join(cfg.Directory, "*", "*.otlp.jsonl"))
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("paths: %v %v", paths, err)
 	}
-	seen := map[string][]event{}
+	seen := map[string][]wireRecord{}
 	for _, p := range paths {
 		f, err := os.Open(p)
 		if err != nil {
@@ -104,11 +195,22 @@ func TestConcurrentInvocations(t *testing.T) {
 		s := bufio.NewScanner(f)
 		s.Buffer(nil, maxFrame)
 		for s.Scan() {
-			var e event
-			if err := json.Unmarshal(s.Bytes(), &e); err != nil {
-				t.Fatal(err)
+			rec, attrs := readRecord(t, s.Bytes())
+			id := attrs["invocation_id"].Text
+			if attrs["seq"].Int != fmt.Sprint(len(seen[id])) {
+				t.Fatal("sequence gap")
 			}
-			seen[e.ID] = append(seen[e.ID], e)
+			switch rec.Name {
+			case "graph.request":
+				if attrs["session_id"].Text != "session" || attrs["thread_id"].Text != "thread" || attrs["agent"].Text != "codex" {
+					t.Fatal("session metadata")
+				}
+			case "graph.complete":
+				if attrs["exit_code"].Int != "2" {
+					t.Fatal("incorrect exit code")
+				}
+			}
+			seen[id] = append(seen[id], rec)
 		}
 		if err := s.Err(); err != nil {
 			t.Fatal(err)
@@ -123,11 +225,11 @@ func TestConcurrentInvocations(t *testing.T) {
 			t.Fatalf("got %d records", len(events))
 		}
 		for i, kind := range []string{"request", "input", "stdout", "stdout", "stderr", "complete"} {
-			if events[i].Kind != kind || events[i].Seq != uint64(i) {
-				t.Fatalf("order at %d: %s", i, events[i].Kind)
+			if events[i].Name != "graph."+kind {
+				t.Fatalf("order at %d: %s", i, events[i].Name)
 			}
 		}
-		if events[0].Session != "session" || events[0].Thread != "thread" || events[1].Text != "task" || !bytes.Equal(append(events[2].Binary, events[3].Binary...), payload) || events[4].Text != "no match" || events[5].Exit == nil || *events[5].Exit != 2 {
+		if events[1].Body.Text != "task" || !bytes.Equal(append(events[2].Body.Bytes, events[3].Body.Bytes...), payload) || events[4].Body.Text != "no match" {
 			t.Fatal("incorrect content")
 		}
 	}
@@ -152,7 +254,7 @@ func TestRestartAndRollover(t *testing.T) {
 	if err := j.close(); err != nil {
 		t.Fatal(err)
 	}
-	files, err := filepath.Glob(filepath.Join(j.dir, "*", "*.jsonl"))
+	files, err := filepath.Glob(filepath.Join(j.dir, "*", "*.otlp.jsonl"))
 	if err != nil || len(files) != 3 {
 		t.Fatalf("segments: %v %v", files, err)
 	}
@@ -209,7 +311,7 @@ func TestLostAcknowledgment(t *testing.T) {
 	if err := r.Finish(0); err != nil {
 		t.Fatal(err)
 	}
-	paths, err := filepath.Glob(filepath.Join(cfg.Directory, "*", "*.jsonl"))
+	paths, err := filepath.Glob(filepath.Join(cfg.Directory, "*", "*.otlp.jsonl"))
 	if err != nil || len(paths) != 1 {
 		t.Fatalf("paths %v: %v", paths, err)
 	}

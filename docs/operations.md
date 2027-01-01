@@ -996,19 +996,39 @@ Treat logs as private source material. They can include credentials, prompts,
 paths, build logs and code. There is no automatic upload, deletion or size cap.
 Manage retention separately from cache pruning.
 
-Files live under `$ENTIRE_PLUGIN_DATA_DIR/log/YYYY-MM-DD/HH.jsonl` in UTC.
-A restarted writer uses a fresh `HH-<id>.jsonl` segment if that hour exists.
-A call can span files. Group records by `invocation_id` and order by `seq`
-from zero. A disconnected client retries once with the same ID and sequence.
-Deduplicate by that pair if the acknowledgment was lost. The request
-includes arguments and available agent identifiers. For non-UTF-8 arguments,
-`argv_base64` preserves the original bytes of each argument. The `input`
-stream contains input consumed from query, context and explain files or
-stdin, as well as hook and status line payloads.
-Concatenate each stream's `text` bytes or decoded `base64` bytes in sequence.
-Output events record what Graph attempted to deliver, before terminal or
-pipe writes. The final `complete` carries `exit_code` and `duration_ns`.
-A missing completion means the invocation is in progress or interrupted.
+Files live under `$ENTIRE_PLUGIN_DATA_DIR/log/YYYY-MM-DD/HH.otlp.jsonl` in UTC.
+A restarted writer uses a fresh `HH-<id>.otlp.jsonl` segment if that hour
+exists. Older plain `.jsonl` segments are left untouched. Select only
+`*.otlp.jsonl` when importing into an OTLP Logs reader.
+
+Each line is a self-contained OTLP JSON `ExportLogsServiceRequest` with one
+record at `resourceLogs[0].scopeLogs[0].logRecords[0]`. The service name is
+`entire-graph` and the scope is `entire.graph.invocation`. Graph writes these
+files locally without contacting a collector. To list event names and IDs
+without displaying request or response bodies, run
+
+```sh
+jq -r '.resourceLogs[].scopeLogs[].logRecords[] |
+  [.eventName, (.attributes[] | select(.key=="invocation_id").value.stringValue)] |
+  @tsv' path/to/HH.otlp.jsonl
+```
+
+A call can span files. Group by the `invocation_id` attribute and order by
+`seq` numerically from zero. OTLP encodes integer attributes as decimal
+strings in `intValue`. A disconnected client retries once with the same ID
+and sequence. Deduplicate by that pair if the acknowledgment was lost.
+
+- `graph.request` includes `argv` and available agent identifiers. For
+  non-UTF-8 arguments, `argv_base64` contains a parallel array of the
+  original arguments as OTLP byte values.
+- `graph.input` records input consumed from query, context and explain files
+  or stdin, as well as hook and status line payloads.
+- `graph.stdout` and `graph.stderr` record what Graph attempted to deliver
+  before terminal or pipe writes. For each input or output stream, concatenate
+  the UTF-8 bytes of `body.stringValue` or the base64-decoded bytes of
+  `body.bytesValue` in sequence.
+- `graph.complete` carries `exit_code` and `duration_ns`. A missing completion
+  means the invocation is in progress or interrupted.
 
 A local helper starts on demand and exits after five idle minutes. It
 acknowledges each write before the command proceeds. A logging failure

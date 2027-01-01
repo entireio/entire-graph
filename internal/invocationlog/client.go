@@ -2,7 +2,6 @@ package invocationlog
 
 import (
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,21 +12,21 @@ import (
 )
 
 type event struct {
-	ID       string    `json:"invocation_id"`
-	Seq      uint64    `json:"seq"`
-	Time     time.Time `json:"time"`
-	Kind     string    `json:"event"`
-	RawArgs  [][]byte  `json:"argv_base64,omitempty"`
-	Args     []string  `json:"argv,omitempty"`
-	Agent    string    `json:"agent,omitempty"`
-	Session  string    `json:"session_id,omitempty"`
-	Thread   string    `json:"thread_id,omitempty"`
-	Version  string    `json:"version,omitempty"`
-	Repo     string    `json:"repo,omitempty"`
-	Text     string    `json:"text,omitempty"`
-	Binary   []byte    `json:"base64,omitempty"`
-	Exit     *int      `json:"exit_code,omitempty"`
-	Duration int64     `json:"duration_ns,omitempty"`
+	ID       string
+	Seq      uint64
+	Time     time.Time
+	Kind     string
+	RawArgs  [][]byte
+	Args     []string
+	Agent    string
+	Session  string
+	Thread   string
+	Version  string
+	Repo     string
+	Text     string
+	Binary   []byte
+	Exit     *int
+	Duration int64
 }
 
 // A single sender orders stdout and stderr, including progress emitted
@@ -113,7 +112,7 @@ func (r *Recorder) send(conn net.Conn, dir string) {
 			e.Time = r.start.UTC()
 		}
 		if failure == nil {
-			b, err := json.Marshal(e)
+			b, err := marshalOTLP(e)
 			if err == nil && len(b)+1 >= maxFrame {
 				err = errors.New("invocation exceeds log frame size")
 			}
