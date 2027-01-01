@@ -225,3 +225,42 @@ func TestMemoryLimitExit(t *testing.T) {
 		})
 	}
 }
+
+func TestLoggingStartup(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Setenv(runMainEnv, "1")
+	t.Setenv("ENTIRE_CONFIG_DIR", dir)
+	t.Setenv("ENTIRE_PLUGIN_DATA_DIR", filepath.Join(dir, "data"))
+	for _, tc := range []struct {
+		settings, override string
+		args               []string
+		want               string
+	}{
+		{`{"graph":`, "", []string{"version"}, "dev"},
+		{`{"graph":{},"graph":{}}`, "", []string{"--help"}, "Usage"},
+		{`{"graph":{"log":1}}`, "", []string{"doctor"}, "logging_source=invalid"},
+		{`{}`, "true", []string{"version"}, "dev"},
+		{`{"graph":{"log":"true"}}`, "", []string{"configure", "--log=false"}, "graph.log=false"},
+	} {
+		t.Setenv("ENTIRE_GRAPH_LOG", tc.override)
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.settings), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, tc.args...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil || !strings.Contains(string(out), tc.want) || !strings.Contains(stderr.String(), "warning:") {
+			t.Errorf("%v: %v stdout %q stderr %q", tc.args, err, out, stderr.String())
+		}
+	}
+	t.Setenv("ENTIRE_GRAPH_LOG", "1")
+	t.Setenv("ENTIRE_PLUGIN_DATA_DIR", "relative")
+	if err := exec.Command(exe, "version").Run(); err == nil {
+		t.Fatal("explicit logging accepted invalid storage")
+	}
+}
