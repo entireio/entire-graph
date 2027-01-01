@@ -10,5 +10,7 @@ assignments in their callers, and stored writers can run again after a
 reassignment. Comparing delegates leaves the receiver unchanged. A definite
 write in a directly invoked callback replaces the previous value. A loop
 can carry a writer past a skipped reset. Unawaited calls guarantee only
-writes before suspension. An iterator runs on enumeration. C# revision
-11 refreshes cached graphs with these targets.
+writes before suspension. An iterator runs on enumeration. Awaiting a
+configured task observes its completion, and an already completed task
+can continue immediately. Parentheses and postfix `!` preserve constructor
+types. C# revision 12 refreshes cached graphs with these targets.

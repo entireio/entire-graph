@@ -354,6 +354,28 @@ class Steps {
         set();
         x.Run();
     }
+    void Ready() {
+        Base x = new Base();
+        Action set = async () => { await Task.CompletedTask; x = new Child(); };
+        set();
+        x.Run();
+    }
+    void MayReplace(Task gate) {
+        Base x = new Child();
+        Action set = async () => { await gate; x = new Base(); };
+        set();
+        x.Run();
+    }
+    async Task Wait(Task gate) {
+        Base x = new Base();
+        async Task Set() { await gate; x = new Child()!; }
+        await Set().ConfigureAwait(false);
+        x.Run();
+    }
+    void Wrapped() {
+        var x = (new Child()!)!;
+        x.Run();
+    }
     void Lazy() {
         Base x = new Child();
         IEnumerable<int> Set() { x = new Base(); yield return 1; }
@@ -366,6 +388,10 @@ class Steps {
             ("Steps.Now", "Child.Run"),
             ("Steps.Later", "Base.Run"),
             ("Steps.Lazy", "Child.Run"),
+            ("Steps.Ready", "Child.Run"),
+            ("Steps.MayReplace", "Base.Run"),
+            ("Steps.Wait", "Child.Run"),
+            ("Steps.Wrapped", "Child.Run"),
         ],
     );
 }

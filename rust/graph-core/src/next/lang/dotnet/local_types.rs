@@ -43,8 +43,10 @@ struct Callbacks {
     // An iterator starts on enumeration. An async body runs up to its
     // first possible suspension before returning control to the caller.
     yields: Vec<usize>,
-    suspensions: Vec<(usize, usize)>,
-    awaited: HashSet<usize>,
+    suspensions: Vec<(usize, usize, Option<TaskOrigin>)>,
+    initial_tasks: HashMap<usize, TaskOrigin>,
+    // End of the invocation -> end of the await, including any adapters.
+    awaited: HashMap<usize, usize>,
     discarded: HashSet<usize>,
     jumps: Vec<(usize, Jump)>,
     switches: Vec<Range<usize>>,
@@ -71,12 +73,118 @@ struct Execution {
     escapes: bool,
 }
 
-fn callback_value(mut value: Node) -> Node {
-    while matches!(value.ty(), b"parenthesized_expression" | b"cast_expression") {
-        let Some(inner) = value.children().into_iter().rfind(|n| n.ty() != b"comment") else {
+// Neither parentheses nor the postfix null suppression operator evaluates
+// a different value. Casts, prefix negation and increments are not transparent.
+fn transparent(mut value: Node) -> Node {
+    while value.ty() == b"parenthesized_expression"
+        || (value.ty() == b"postfix_unary_expression"
+            && value.all_children().iter().any(|c| c.ty() == b"!"))
+    {
+        let Some(inner) = value.children().into_iter().find(|n| n.ty() != b"comment") else {
             break;
         };
         value = inner;
+    }
+    value
+}
+
+enum TaskOrigin {
+    Ready(String, usize),
+    Local(String, usize),
+}
+
+// Keep the operation whose completion is observed separate from whether
+// awaiting it may suspend. A scheduling option can force even a completed
+// operation to yield. Only a Boolean configuration preserves readiness.
+fn awaited_operation(mut value: Node, source: &str) -> (Node, bool) {
+    let mut preserves_ready = true;
+    value = transparent(value);
+    while value.ty() == b"invocation_expression" {
+        let (Some(member), Some(args)) = (value.field(b"function"), value.field(b"arguments"))
+        else {
+            break;
+        };
+        if member.ty() != b"member_access_expression" {
+            break;
+        }
+        let Some(receiver) = member.field(b"expression") else {
+            break;
+        };
+        match (
+            member.field(b"name").and_then(|n| csharp_name(n, source)),
+            argument_count(args),
+        ) {
+            (Some("ConfigureAwait"), Some(1)) => {
+                preserves_ready &= args.child(b"argument").is_some_and(|arg| {
+                    arg.children()
+                        .into_iter()
+                        .rfind(|n| n.ty() != b"comment")
+                        .is_some_and(|n| transparent(n).ty() == b"boolean_literal")
+                });
+            }
+            (Some("AsTask"), Some(0)) => {}
+            _ => break,
+        }
+        value = transparent(receiver);
+    }
+    (value, preserves_ready)
+}
+
+// Match the owner and member of a completed task, not an arbitrary
+// property with a similar name. Check lexical shadowing after the walk.
+fn task_origin(value: Node, source: &str) -> Option<TaskOrigin> {
+    if value.ty() == b"identifier" {
+        return Some(TaskOrigin::Local(
+            csharp_name(value, source)?.to_owned(),
+            value.start(),
+        ));
+    }
+    let call = value.ty() == b"invocation_expression";
+    let member = if call {
+        value.field(b"function")?
+    } else {
+        value
+    };
+    if member.ty() != b"member_access_expression" {
+        return None;
+    }
+    let name = member.field(b"name")?;
+    let id = if name.ty() == b"generic_name" {
+        name.child(b"identifier")?
+    } else {
+        name
+    };
+    match (call, csharp_name(id, source)?) {
+        (false, "CompletedTask") => {}
+        (true, "FromResult") if argument_count(value.field(b"arguments")?) == Some(1) => {}
+        _ => return None,
+    }
+    let mut owner = member.field(b"expression")?;
+    let mut path = Vec::new();
+    while owner.ty() == b"member_access_expression" && path.len() < 4 {
+        path.push(csharp_name(owner.field(b"name")?, source)?);
+        owner = owner.field(b"expression")?;
+    }
+    if owner.ty() != b"identifier" {
+        return None;
+    }
+    let root = csharp_name(owner, source)?;
+    path.push(root);
+    match path.as_slice() {
+        ["Task" | "ValueTask"] | ["Task" | "ValueTask", "Tasks", "Threading", "System"] => {
+            Some(TaskOrigin::Ready(root.to_owned(), owner.start()))
+        }
+        _ => None,
+    }
+}
+
+fn callback_value(value: Node) -> Node {
+    let mut value = transparent(value);
+    while value.ty() == b"cast_expression" {
+        let Some(inner) = value.children().into_iter().rfind(|n| n.ty() != b"comment") else {
+            break;
+        };
+        value = transparent(inner);
     }
     value
 }
@@ -301,7 +409,7 @@ fn constructed_chain(mut node: Node, source: &str) -> Option<Chain> {
             return None;
         }
         steps.push((csharp_name(node.field(b"name")?, source)?.to_owned(), count));
-        node = node.field(b"expression")?;
+        node = transparent(node.field(b"expression")?);
         if node.ty() == b"object_creation_expression" {
             steps.reverse();
             return Some((csharp_made(node, source).0?, steps));
@@ -342,7 +450,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
             b"local_declaration_statement" => block.end,
             _ => n.end(),
         };
-        callbacks.suspensions.push((n.start(), resume));
+        callbacks.suspensions.push((n.start(), resume, None));
     }
     let local = match n.ty() {
         b"yield_statement" => {
@@ -350,16 +458,20 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
             return;
         }
         b"await_expression" => {
-            callbacks.suspensions.push((n.start(), n.end()));
+            let mut origin = None;
             if let Some(value) = n.children().into_iter().find(|c| c.ty() != b"comment") {
-                let value = callback_value(value);
+                let (value, preserves_ready) = awaited_operation(value, source);
+                if preserves_ready {
+                    origin = task_origin(value, source);
+                }
                 if value.ty() == b"invocation_expression" {
-                    callbacks.awaited.insert(value.end());
+                    callbacks.awaited.insert(value.end(), n.end());
                     if let Some(&scope) = callbacks.standalone.get(&n.end()) {
                         callbacks.standalone.insert(value.end(), scope);
                     }
                 }
             }
+            callbacks.suspensions.push((n.start(), n.end(), origin));
             return;
         }
         b"expression_statement" => {
@@ -399,7 +511,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                         {
                             out.csharp.direct.insert(expr.start(), n.start()..n.end());
                         }
-                        b"invocation_expression" => {
+                        b"invocation_expression" | b"await_expression" => {
                             callbacks.standalone.insert(expr.end(), n.start());
                         }
                         _ => {}
@@ -576,7 +688,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                             .push((name(left), left.start(), n.end()));
                     }
                     if right.ty() != b"null_literal" {
-                        let made = csharp_made(right, source).0;
+                        let made = csharp_made(transparent(right), source).0;
                         out.csharp.writes.push(Write {
                             at: left.start(),
                             after: n.end(),
@@ -629,6 +741,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
             let each = (ty.ty() == b"implicit_type")
                 .then(|| n.field(b"right"))
                 .flatten()
+                .map(transparent)
                 .map(|r| match r.ty() {
                     b"identifier" => (name(r), r.start()),
                     _ => Default::default(),
@@ -648,10 +761,16 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                     Some(v) if v.ty() == b"equals_value_clause" => v.children().into_iter().next(),
                     other => other,
                 };
+                let value = value.map(transparent);
                 callbacks.targets.insert(declared.start());
                 if let Some(v) = value {
                     callbacks.initializers.insert(declared.start());
                     callbacks.bind(declared, v, source);
+                    if let Some(ready @ TaskOrigin::Ready(..)) = task_origin(v, source) {
+                        callbacks
+                            .initial_tasks
+                            .insert(out.csharp.typed.len(), ready);
+                    }
                 }
                 let (made, held) = value.map_or((None, None), |v| csharp_made(v, source));
                 let implicit = ty.ty() == b"implicit_type";
@@ -661,7 +780,10 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                     name: name(declared),
                     local,
                     ty: if implicit {
-                        made.clone()
+                        made.clone().or_else(|| {
+                            let cast = value.filter(|v| v.ty() == b"cast_expression")?;
+                            csharp_held(cast.field(b"type")?, source).0
+                        })
                     } else {
                         named.clone()
                     },
@@ -853,7 +975,39 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
         .filter_map(|&at| bodies.around(at).next())
         .collect();
     let mut resumes: HashMap<usize, Vec<usize>> = HashMap::new();
-    for &(at, after) in &callbacks.suspensions {
+    // A captured local proves readiness only if its initializer is known
+    // and no assignment, deconstruction or by-reference write can replace it.
+    let unshadowed = |root: &str, pos| {
+        around(root, pos).is_none() && !out.containers.iter().any(|c| c.name == root)
+    };
+    let mut ready_locals: HashSet<_> = callbacks
+        .initial_tasks
+        .iter()
+        .filter_map(|(&i, origin)| {
+            let TaskOrigin::Ready(root, at) = origin else {
+                return None;
+            };
+            (unshadowed(root, *at) && out.csharp.typed[i].local).then_some(i)
+        })
+        .collect();
+    if !ready_locals.is_empty() {
+        for w in &out.csharp.writes {
+            if let Some(i) = read(&w.name, w.at) {
+                ready_locals.remove(&i);
+            }
+        }
+    }
+    for &(at, after, ref origin) in &callbacks.suspensions {
+        let ready = match origin {
+            Some(TaskOrigin::Ready(root, pos)) => unshadowed(root, *pos),
+            Some(TaskOrigin::Local(name, pos)) => {
+                read(name, *pos).is_some_and(|i| ready_locals.contains(&i))
+            }
+            None => false,
+        };
+        if ready {
+            continue;
+        }
         if let Some(j) = bodies.around(at).next() {
             resumes.entry(j).or_default().push(after);
         }
@@ -1226,18 +1380,18 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
             }
             for &site in &uses[j] {
                 let parent = parent_of(i, j, site);
-                let escapes = escaped
-                    || site.escapes
-                    || (deferred && !callbacks.awaited.contains(&site.after));
-                record(
-                    parent,
-                    site.after.saturating_sub(1),
-                    site.after,
-                    escapes,
-                    false,
-                );
+                let wait = callbacks.awaited.get(&site.after);
+                // An unknown await may already be ready. Join the write at
+                // this call as well as retaining it across subsequent resets.
+                let escapes = escaped || site.escapes || (deferred && wait.is_none());
+                let after = if deferred {
+                    wait.copied().unwrap_or(site.after)
+                } else {
+                    site.after
+                };
+                record(parent, site.after.saturating_sub(1), after, escapes, false);
                 if let Some(p) = parent {
-                    pending.push((p, escapes, delayed(p, site.after)));
+                    pending.push((p, escapes, delayed(p, after)));
                 }
             }
         }
@@ -1294,18 +1448,22 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
             }
         }
         for &(parent, after) in callers.get(&(i, j)).into_iter().flatten() {
-            let guaranteed = if callbacks.awaited.contains(&after) && replaced {
-                result.value
-            } else {
-                prefix
-            };
-            if let Some(made) = guaranteed {
+            // A configured await evaluates its arguments after invocation
+            // but before observing completion. Keep those two boundaries.
+            let end = callbacks.awaited.get(&after).copied().filter(|_| replaced);
+            let mut replace = |at, made| {
                 effects.entry((i, parent)).or_default().push(Effect {
-                    after,
+                    after: at,
                     made,
                     direct: true,
                     escapes: false,
                 });
+            };
+            if let Some(made) = prefix.filter(|_| end != Some(after)) {
+                replace(after, made);
+            }
+            if let (Some(end), Some(made)) = (end, result.value) {
+                replace(end, made);
             }
             if let Some(p) = parent {
                 if let Some(count) = remaining.get_mut(&(i, p)) {
@@ -1345,7 +1503,7 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                 for &site in &uses[child] {
                     let parent = parent_of(i, child, site);
                     ancestors.extend(parent);
-                    if callbacks.awaited.contains(&site.after) {
+                    if callbacks.awaited.contains_key(&site.after) {
                         continue;
                     }
                     for &effect in effects.get(&(i, parent)).into_iter().flatten() {
