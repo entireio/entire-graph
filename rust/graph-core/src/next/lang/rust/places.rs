@@ -206,9 +206,8 @@ pub(crate) struct Trait {
     pub end: usize,
     pub supers: Vec<Name>,
     pub methods: Vec<Member>,
-    /// Those whose first argument, though no `self`, is the implementing
-    /// type or a pointer to it: `fn set(this: *const Self)`.
-    pub given_self: HashSet<String>,
+    /// The explicit first parameter, including receivers like self: Arc<Self>.
+    pub first_types: HashMap<String, Ty>,
     /// The trait parameter accepted directly after self, as in handle(&self, value: T).
     pub inputs: HashMap<String, usize>,
 }
@@ -540,7 +539,7 @@ impl Places {
                     end: n.end(),
                     supers,
                     methods: members(n, src),
-                    given_self: given_self(n, src),
+                    first_types: first_types(self, n, src, cx),
                     inputs: method_inputs(n, src, cx),
                 });
             }
@@ -1258,6 +1257,9 @@ impl Places {
         self.types.iter_mut().for_each(|t| resolve(t, scopes));
         for t in &mut self.traits {
             t.supers.iter_mut().for_each(|s| s.resolve(scopes));
+            t.first_types
+                .values_mut()
+                .for_each(|ty| resolve(ty, scopes));
         }
         for i in &mut self.impls {
             i.of.iter_mut().for_each(|t| t.resolve(scopes));
@@ -1447,27 +1449,31 @@ fn members(n: Node, src: &[u8]) -> Vec<Member> {
         .collect()
 }
 
-// The functions of a trait that take `Self` first under another name than
-// `self`.
-fn given_self(n: Node, src: &[u8]) -> HashSet<String> {
-    const AROUND: &[&str] = &["Arc", "Box", "Pin", "Rc", "const", "dyn", "mut"];
-    let body = n.field(b"body").map(Node::children).unwrap_or_default();
-    body.into_iter()
+// Read typed receivers and associated functions such as fn set(this: *const Self)
+// through the same scopes and standard wrapper aliases as their callers.
+fn first_types(places: &Places, n: Node, src: &[u8], cx: &Context) -> HashMap<String, Ty> {
+    n.field(b"body")
+        .map(Node::children)
+        .unwrap_or_default()
+        .into_iter()
         .filter(|c| matches!(c.ty(), b"function_item" | b"function_signature_item"))
-        .filter(|c| {
-            let first = c
-                .field(b"parameters")
-                .and_then(|p| p.children().into_iter().find(|p| p.ty() == b"parameter"));
-            let Some(ty) = first.and_then(|p| p.field(b"type")) else {
-                return false;
+        .filter_map(|method| {
+            let first = method
+                .field(b"parameters")?
+                .children()
+                .into_iter()
+                .find(|p| matches!(p.ty(), b"parameter" | b"self_parameter"))?;
+            let ty = first.field(b"type")?;
+            let ty = if ty.ty() == b"pointer_type" {
+                ty.field(b"type")?
+            } else {
+                ty
             };
-            let words = ty
-                .text_str(src)
-                .split(|c: char| !c.is_alphanumeric() && c != '_');
-            let mut words = words.filter(|w| !w.is_empty() && !AROUND.contains(w));
-            words.next() == Some("Self") && words.next().is_none()
+            Some((
+                raw_text(method.field(b"name")?, src)?,
+                places.read(ty, src, cx, 0),
+            ))
         })
-        .filter_map(|c| raw_text(c.field(b"name")?, src))
         .collect()
 }
 

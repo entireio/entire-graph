@@ -20,5 +20,7 @@ their positions, primitive fields and results keep their trait methods,
 and each parameter keeps its own `?Sized` allowance. Intersected bounds
 must hold on the same receiver. Equivalent const literals and imported
 type names now select the same methods as their explicit counterparts.
+Qualified calls match the named trait and the pointer layers around `Self`.
+Standard type reexports keep their methods across module paths.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.

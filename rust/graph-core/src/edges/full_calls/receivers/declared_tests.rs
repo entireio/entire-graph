@@ -5515,3 +5515,137 @@ fn braced(x: &Tag<{0b100}>) { x.pick(); }";
     assert!(rust_lines(lib, "wrong").is_empty());
     assert_eq!(rust_lines(lib, "braced"), [13]);
 }
+
+#[test]
+fn rust_qualified_dispatch_matches_the_declared_pointer_layers() {
+    let lib = "use std::sync::Arc;
+struct Item;
+trait Read { fn go(self: Arc<Self>); }
+trait Other { fn go(self); }
+impl Read for Item { fn go(self: Arc<Self>) {} }
+impl Other for Arc<Item> { fn go(self) {} }
+fn inner(x: Arc<Item>) { Read::go(x); }
+fn outer(x: Arc<Item>) { Other::go(x); }
+fn wrong(x: Box<Item>) { Read::go(x); }";
+    assert_eq!(rust_lines(lib, "inner"), [3, 5]);
+    assert_eq!(rust_lines(lib, "outer"), [4, 6]);
+    assert_eq!(rust_lines(lib, "wrong"), [3]);
+    let nested = format!(
+        "{lib}\nimpl Read for Arc<Item> {{ fn go(self: Arc<Self>) {{}} }}
+fn nested(x: Arc<Arc<Item>>) {{ Read::go(x); }}"
+    );
+    assert_eq!(rust_lines(&nested, "inner"), [3, 5]);
+    assert_eq!(rust_lines(&nested, "outer"), [4, 6]);
+    assert_eq!(rust_lines(&nested, "nested"), [3, 10]);
+}
+
+#[test]
+fn rust_qualified_receivers_keep_wrappers_belonging_to_self() {
+    let lib = "use std::rc::Rc as Shared;
+use std::pin::Pin;
+struct Item;
+trait ByBox { fn call(self: Box<Self>); }
+trait ByRc { fn call(self: Shared<Self>); }
+trait Pinned { fn call(self: Pin<Box<Self>>); }
+trait Borrow { fn call(&self); }
+impl ByBox for Item { fn call(self: Box<Self>) {} }
+impl ByRc for Item { fn call(self: Shared<Self>) {} }
+impl Pinned for Item { fn call(self: Pin<Box<Self>>) {} }
+impl Borrow for Box<Item> { fn call(&self) {} }
+impl Borrow for Shared<Item> { fn call(&self) {} }
+fn boxed(x: Box<Item>) { ByBox::call(x); }
+fn counted(x: Shared<Item>) { ByRc::call(x); }
+fn pinned(x: Pin<Box<Item>>) { Pinned::call(x); }
+fn borrowed(x: &Shared<Item>) { Borrow::call(x); }
+fn wrong(x: Pin<Shared<Item>>) { Pinned::call(x); }";
+    assert_eq!(rust_lines(lib, "boxed"), [4, 8]);
+    assert_eq!(rust_lines(lib, "counted"), [5, 9]);
+    assert_eq!(rust_lines(lib, "pinned"), [6, 10]);
+    assert_eq!(rust_lines(lib, "borrowed"), [7, 12]);
+    assert_eq!(rust_lines(lib, "wrong"), [6]);
+}
+
+#[test]
+fn rust_standard_reexports_agree_in_bounds_and_nested_receivers() {
+    let lib = "use core::fmt::Error as Format;
+use std::collections::hash_map::HashMap as Map;
+struct Store<T>(T);
+impl Store<Vec<Format>> { fn read(&self) {} }
+impl Store<Vec<std::io::Error>> { fn read(&self) {} }
+impl Store<Map<u8, Format>> { fn read(&self) {} }
+fn fmt(x: &Store<Vec<std::fmt::Error>>) { x.read(); }
+fn io(x: &Store<Vec<std::io::Error>>) { x.read(); }
+fn map(x: &Store<std::collections::HashMap<u8,std::fmt::Error>>) { x.read(); }
+fn wrong(x: &Store<std::collections::BTreeMap<u8,Format>>) { x.read(); }
+trait Read<T> { fn get(&self); }
+struct Item;
+impl Read<Format> for Item { fn get(&self) {} }
+impl Read<std::io::Error> for Item { fn get(&self) {} }
+fn bounded<T: Read<std::fmt::Error>>(x: T) { x.get(); }
+struct Pair<A,B>(A,B);
+impl<T> Pair<T,T> { fn same(&self) {} }
+fn repeated(x: &Pair<core::time::Duration,std::time::Duration>) { x.same(); }";
+    assert_eq!(rust_lines(lib, "fmt"), [4]);
+    assert_eq!(rust_lines(lib, "io"), [5]);
+    assert_eq!(rust_lines(lib, "map"), [6]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert_eq!(rust_lines(lib, "bounded"), [11, 13]);
+    assert_eq!(rust_lines(lib, "repeated"), [17]);
+}
+
+#[test]
+fn rust_external_namesakes_need_evidence_for_an_alias() {
+    let lib = "use left::Token as First;
+struct Store<T>(T);
+impl Store<First> { fn read(&self) {} }
+impl Store<right::Token> { fn read(&self) {} }
+fn left_token(x: &Store<left::Token>) { x.read(); }
+fn right_token(x: &Store<right::Token>) { x.read(); }
+fn unproven(x: &Store<left::inner::Token>) { x.read(); }
+trait Fallback { fn get(&self); }
+impl<T> Fallback for Store<T> { fn get(&self) {} }
+impl Store<First> { fn get(&self) {} }
+fn possible_alias(x: &Store<right::Alias>) { x.get(); }";
+    assert_eq!(rust_lines(lib, "left_token"), [3]);
+    assert_eq!(rust_lines(lib, "right_token"), [4]);
+    assert!(rust_lines(lib, "unproven").is_empty());
+    assert!(rust_lines(lib, "possible_alias").is_empty());
+}
+
+#[test]
+fn rust_distinct_external_types_select_only_the_matching_trait_impl() {
+    let lib = "struct Store<T>(T);
+trait Read { fn read(&self); }
+impl Read for Store<left::Token> { fn read(&self) {} }
+impl Read for Store<right::Token> { fn read(&self) {} }
+fn left_token(x: &Store<left::Token>) { x.read(); }
+fn right_token(x: &Store<right::Token>) { x.read(); }
+fn qualified(x: &Store<right::Token>) { Read::read(x); }
+fn unproven(x: &Store<left::inner::Token>) { x.read(); }";
+    assert_eq!(rust_lines(lib, "left_token"), [3]);
+    assert_eq!(rust_lines(lib, "right_token"), [4]);
+    assert_eq!(rust_lines(lib, "qualified"), [2, 4]);
+    assert!(rust_lines(lib, "unproven").is_empty());
+}
+
+#[test]
+fn rust_unverified_bound_paths_cannot_select_a_competing_method() {
+    let lib = "struct Item;
+struct Store<T>(T);
+trait Allowed<A> {}
+impl Allowed<left::Token> for Item {}
+trait Fallback { fn read(&self); }
+impl<T> Fallback for Store<T> { fn read(&self) {} }
+impl<T: Allowed<right::Alias>> Store<T> { fn read(&self) {} }
+fn alias(x: &Store<Item>) { x.read(); }
+trait Mark {}
+impl Mark for left::Token {}
+impl<T: Mark> Store<T> { fn get(&self) {} }
+trait Other { fn get(&self); }
+impl<T> Other for Store<T> { fn get(&self) {} }
+fn possible(x: &Store<right::Alias>) { x.get(); }
+fn exact(x: &Store<left::Token>) { x.get(); }";
+    assert!(rust_lines(lib, "alias").is_empty());
+    assert!(rust_lines(lib, "possible").is_empty());
+    assert_eq!(rust_lines(lib, "exact"), [11]);
+}
