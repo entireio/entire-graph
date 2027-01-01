@@ -934,11 +934,14 @@ includes values from earlier iterations, except for locals declared anew
 on each pass. Tuple writes take effect after the right-hand side and
 `ref` or `out` writes after all arguments have been evaluated.
 
-Declaring a lambda, anonymous method or local function leaves the outer
-receiver unchanged. A call can apply its captured writes after argument
-evaluation. Inside the callback, a captured value that may change before
-the call or between calls falls back to its declared type. Locals created
-inside the callback start fresh on each call.
+Declaring a lambda, anonymous method or local function, or copying it
+to another local, leaves the outer receiver unchanged. Calls through
+either local apply captured writes after argument evaluation. A callback
+stored in a field, property, event or collection may run at any later
+point. If a captured value can change before or between calls, the
+receiver falls back to its declared type. A straight-line assignment
+inside the callback determines subsequent reads in that body. Locals
+created inside the callback start fresh on each call.
 
 For `var r = create();`, methods on the enclosing type in the same file
 that accept the argument count must agree on the return type. A local

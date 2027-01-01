@@ -32,17 +32,20 @@ pub(super) struct LocalFacts {
 struct Callbacks {
     bodies: Vec<Range<usize>>,
     bindings: HashMap<usize, (String, usize)>,
-    calls: HashMap<String, Vec<Execution>>,
-    inline: HashMap<usize, Execution>,
-    identifiers: Vec<(String, usize)>,
-    body_end: usize,
+    // The RHS can itself be a delegate name. Follow these copies until
+    // the name is called, escapes, or has no further uses in its scope.
+    references: HashMap<String, Vec<usize>>,
+    targets: HashSet<usize>,
+    calls: HashMap<usize, Execution>,
+    blocks: HashMap<usize, usize>,
+    functions: HashSet<usize>,
 }
 
 #[derive(Clone, Copy)]
 struct Execution {
     at: usize,
     after: usize,
-    // A callback passed as an argument may also run later.
+    // An escaped callback may also run later, after another assignment.
     escapes: bool,
 }
 
@@ -61,7 +64,7 @@ impl Callbacks {
         let value = callback_value(value);
         if matches!(
             value.ty(),
-            b"lambda_expression" | b"anonymous_method_expression"
+            b"lambda_expression" | b"anonymous_method_expression" | b"identifier"
         ) {
             if let Some(name) = csharp_name(target, source) {
                 self.bindings
@@ -97,17 +100,7 @@ impl Callbacks {
             after,
             escapes,
         };
-        match value.ty() {
-            b"identifier" => {
-                if let Some(name) = csharp_name(value, source) {
-                    self.calls.entry(name.to_owned()).or_default().push(site);
-                }
-            }
-            b"lambda_expression" | b"anonymous_method_expression" => {
-                self.inline.insert(value.start(), site);
-            }
-            _ => {}
-        }
+        self.calls.insert(value.start(), site);
     }
 }
 
@@ -318,15 +311,30 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
         b"lambda_expression" | b"anonymous_method_expression" | b"local_function_statement" => {
             if n.ty() == b"local_function_statement" {
                 if let Some(id) = name_of(n) {
+                    callbacks.functions.insert(n.start());
+                    callbacks.targets.insert(id.start());
                     callbacks.bindings.insert(n.start(), (name(id), id.start()));
                 }
             }
             callbacks.bodies.push(n.start()..n.end());
-            callbacks.body_end = callbacks.body_end.max(n.end());
+            if let Some(body) = n.child(b"block") {
+                callbacks.blocks.insert(n.start(), body.start());
+            }
             return;
         }
-        b"identifier" if n.start() < callbacks.body_end => {
-            callbacks.identifiers.push((name(n), n.start()));
+        b"identifier" => {
+            callbacks
+                .references
+                .entry(name(n))
+                .or_default()
+                .push(n.start());
+            return;
+        }
+        b"member_access_expression" | b"member_binding_expression" => {
+            // The name to the right of a dot cannot refer to a local delegate.
+            if let Some(id) = n.field(b"name") {
+                callbacks.targets.insert(id.start());
+            }
             return;
         }
         b"invocation_expression" => {
@@ -420,7 +428,10 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
         b"assignment_expression" => {
             if let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) {
                 if left.ty() == b"identifier" {
-                    callbacks.bind(left, right, source);
+                    if n.all_children().iter().any(|c| c.ty() == b"=") {
+                        callbacks.targets.insert(left.start());
+                        callbacks.bind(left, right, source);
+                    }
                     if right.ty() != b"null_literal" {
                         let made = csharp_made(right, source).0;
                         out.csharp.writes.push(Write {
@@ -494,6 +505,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                     Some(v) if v.ty() == b"equals_value_clause" => v.children().into_iter().next(),
                     other => other,
                 };
+                callbacks.targets.insert(declared.start());
                 if let Some(v) = value {
                     callbacks.bind(declared, v, source);
                 }
@@ -607,6 +619,20 @@ fn factory_result<'a>(
     found
 }
 
+// No value yet, an unknown value, or a specific construction. Conditional
+// writes retain a refinement only if all non-null values agree.
+fn merge_write<'a>(
+    value: Option<Option<&'a str>>,
+    next: Option<&'a str>,
+    direct: bool,
+) -> Option<&'a str> {
+    if direct || value.is_none() || value == Some(next) {
+        next
+    } else {
+        None
+    }
+}
+
 // Bind writes by lexical declaration before splitting the visible range.
 fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
     let mut names: HashMap<&str, Vec<Range<usize>>> = HashMap::new();
@@ -645,76 +671,149 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
             .next()
             .filter(|&j| local.span.start < callbacks.bodies[j].start)
     };
+    let types: HashSet<_> = out
+        .containers
+        .iter()
+        .map(|c| (c.span.start, c.span.end))
+        .collect();
+    // A straight-line reassignment ends the lifetime of a delegate copy.
+    // Keep conditional replacements as alternatives, just like receiver writes.
+    let mut replacements: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    for w in &out.csharp.writes {
+        if let Some(i) = read(&w.name, w.at) {
+            if out.csharp.direct.get(&w.at) == Some(&out.csharp.typed[i].span.start) {
+                replacements.entry(i).or_default().push((w.at, w.after));
+            }
+        }
+    }
+    // Only a local copy can postpone an effect
+    // until a later, known call. A field, event, initializer or return can
+    // expose the delegate to callers we cannot see.
+    let uses: Vec<_> = callbacks
+        .bodies
+        .iter()
+        .map(|body| {
+            let mut pending = vec![body.start];
+            let mut seen = HashSet::new();
+            let mut sites = Vec::new();
+            while let Some(at) = pending.pop() {
+                if !seen.insert(at) {
+                    continue;
+                }
+                if let Some(&site) = callbacks.calls.get(&at) {
+                    sites.push(site);
+                    continue;
+                }
+                if let Some((name, target)) = callbacks.bindings.get(&at) {
+                    let scope = around(name, *target);
+                    let local = read(name, *target).filter(|&i| {
+                        let t = &out.csharp.typed[i];
+                        t.local && !types.contains(&(t.span.start, t.span.end))
+                    });
+                    if local.is_some() || callbacks.functions.contains(&at) {
+                        let end = local.and_then(|i| replacements.get(&i)).and_then(|writes| {
+                            writes
+                                .iter()
+                                .find(|(start, _)| start > target)
+                                .map(|&(_, end)| end)
+                        });
+                        for &pos in callbacks.references.get(name).into_iter().flatten() {
+                            if callbacks.targets.contains(&pos) || around(name, pos) != scope {
+                                continue;
+                            }
+                            // A deferred reference can precede its binding in source.
+                            if local.is_some()
+                                && bodies.around(pos).next() == bodies.around(*target).next()
+                                && (pos < *target || end.is_some_and(|end| pos >= end))
+                            {
+                                continue;
+                            }
+                            pending.push(pos);
+                        }
+                        continue;
+                    }
+                }
+                // Use the end of an anonymous body so its own write is not
+                // mistaken for an invocation inside that same callback.
+                sites.push(Execution {
+                    at,
+                    after: if at == body.start { body.end } else { at },
+                    escapes: true,
+                });
+            }
+            sites
+        })
+        .collect();
     // Follow calls out through enclosing callbacks. Merely declaring a
     // callback (even one that calls another writer) does not run it.
     let executions = |i: usize, body: usize| {
-        let mut pending = vec![body];
+        let mut pending = vec![(body, false)];
         let mut seen = HashSet::new();
         let mut sites = Vec::new();
-        while let Some(j) = pending.pop() {
-            if !seen.insert(j) {
+        while let Some((j, escaped)) = pending.pop() {
+            if !seen.insert((j, escaped)) {
                 continue;
             }
-            let start = callbacks.bodies[j].start;
-            let mut visit = |site: Execution| {
-                if let Some(parent) = captured_by(i, site.after - 1) {
-                    pending.push(parent);
-                } else {
-                    sites.push(site);
+            for mut site in uses[j].iter().copied() {
+                site.escapes |= escaped;
+                let parent = bodies.around(site.after.saturating_sub(1)).find(|&p| {
+                    p != j && out.csharp.typed[i].span.start < callbacks.bodies[p].start
+                });
+                if let Some(parent) = parent {
+                    pending.push((parent, site.escapes));
                 }
-            };
-            if let Some(&(ref name, at)) = callbacks.bindings.get(&start) {
-                let scope = around(name, at);
-                for &site in callbacks.calls.get(name).into_iter().flatten() {
-                    if scope == around(name, site.at) {
-                        visit(site);
-                    }
-                }
-            } else if let Some(&site) = callbacks.inline.get(&start) {
-                visit(site);
+                sites.push((parent, site));
             }
         }
         sites
     };
     let mut captures: HashMap<usize, HashSet<usize>> = HashMap::new();
-    for (name, at) in &callbacks.identifiers {
-        if let Some(i) = read(name, *at) {
-            if let Some(j) = captured_by(i, *at) {
-                captures.entry(i).or_default().insert(j);
+    for (name, positions) in &callbacks.references {
+        for &at in positions {
+            if let Some(i) = read(name, at) {
+                if let Some(j) = captured_by(i, at) {
+                    captures.entry(i).or_default().insert(j);
+                }
             }
         }
     }
     let repeated = Spans::new(out.csharp.repeated.iter().cloned());
-    let mut writes: HashMap<usize, Vec<(usize, &Write)>> = HashMap::new();
+    let mut writes: HashMap<usize, Vec<(usize, &Write, bool)>> = HashMap::new();
+    let mut inside: HashMap<(usize, usize), Vec<(usize, &Write)>> = HashMap::new();
     for w in &out.csharp.writes {
         if let Some(i) = read(&w.name, w.at) {
             // A write can also reach the next iteration of every enclosing
             // loop that does not recreate this local. Merge at the outermost
             // such entry, preserving the narrower value before the loop.
             let local = &out.csharp.typed[i];
-            let mut record = |at, end| {
-                let after = repeated
+            let reaching = |at, end, start| {
+                repeated
                     .around(at)
                     .map(|j| &out.csharp.repeated[j])
-                    .filter(|r| local.span.start < r.start && r.end <= local.span.end)
+                    .filter(|r| start < r.start && r.end <= local.span.end)
                     .last()
-                    .map_or(end, |r| r.start);
-                writes.entry(i).or_default().push((after, w));
+                    .map_or(end, |r| r.start)
             };
             if let Some(body) = captured_by(i, w.at) {
-                for site in executions(i, body) {
-                    record(site.after - 1, site.after);
+                // A captured write has two visibility intervals. Reads in
+                // this body see it after its RHS, callers after invocation.
+                let after = reaching(w.at, w.after, callbacks.bodies[body].start);
+                inside.entry((i, body)).or_default().push((after, w));
+                for (parent, site) in executions(i, body) {
+                    if let Some(j) = parent {
+                        let after = reaching(site.after - 1, site.after, callbacks.bodies[j].start);
+                        inside.entry((i, j)).or_default().push((after, w));
+                    } else {
+                        let after = reaching(site.after - 1, site.after, local.span.start);
+                        writes.entry(i).or_default().push((after, w, site.escapes));
+                    }
                 }
             } else {
-                record(w.at, w.after);
+                let after = reaching(w.at, w.after, local.span.start);
+                writes.entry(i).or_default().push((after, w, false));
             }
         }
     }
-    let types: HashSet<_> = out
-        .containers
-        .iter()
-        .map(|c| (c.span.start, c.span.end))
-        .collect();
     let mut locals = Vec::new();
     for (i, t) in out.csharp.typed.iter().enumerate() {
         if !t.local || types.contains(&(t.span.start, t.span.end)) {
@@ -771,24 +870,28 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
             .map(Some)
             .or(t.unknown_initial.then_some(None));
         let mut chain = t.chain.clone();
+        let initial = value;
         let mut transitions = Vec::new();
+        let mut escaped = None;
         if let Some(changes) = writes.get_mut(&i) {
-            changes.sort_by_key(|&(after, _)| after);
-            for &(after, w) in changes.iter() {
+            changes.sort_by_key(|&(after, _, _)| after);
+            for &(after, w, escapes) in changes.iter() {
                 let next = w.made.as_deref();
+                if escapes {
+                    escaped = Some(merge_write(escaped, next, false));
+                }
                 let direct = out.csharp.direct.get(&w.at) == Some(&t.span.start);
-                let merged = if direct || value.is_none() || value == Some(next) {
-                    next
-                } else {
-                    None
-                };
+                let mut merged = merge_write(value, next, direct);
+                if let Some(later) = escaped {
+                    merged = merge_write(Some(merged), later, false);
+                }
                 if value != Some(merged) || chain.is_some() {
                     emit(
                         span.start..after.min(span.end),
                         value.flatten(),
                         chain.take(),
                     );
-                    transitions.push(after);
+                    transitions.push((after, merged));
                     span.start = after;
                     value = Some(merged);
                 }
@@ -798,25 +901,49 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
         // A read in a callback can see a write after its definition,
         // including one made by a previous invocation. Shadow only this
         // body when the intervening writes can change its receiver.
-        if let Some(bodies) = captures.get(&i).filter(|_| !transitions.is_empty()) {
+        if let Some(bodies) = captures.get(&i) {
             for &j in bodies {
                 let body = &callbacks.bodies[j];
-                let sites = executions(i, j);
                 let mut from = body.start;
-                let mut to = if sites.is_empty() {
-                    t.span.end
-                } else {
-                    body.end
-                };
-                for site in sites {
+                let mut to = body.end;
+                let mut called = false;
+                for (parent, site) in executions(i, j) {
+                    if parent.is_some() {
+                        continue;
+                    }
+                    called = true;
                     from = from.min(site.at);
                     to = to.max(if site.escapes { t.span.end } else { site.after });
                 }
-                if transitions
-                    .iter()
-                    .any(|&after| from <= after && after <= to)
-                {
-                    emit(body.clone(), None, None);
+                if !called {
+                    to = t.span.end;
+                }
+                // The last call's own writes occur after its entry. A
+                // previous invocation can still affect the next entry.
+                let start = transitions.partition_point(|&(after, _)| after < from);
+                let uncertain = transitions.get(start).is_some_and(|&(after, _)| after < to);
+                let mut entry = if uncertain {
+                    Some(None)
+                } else {
+                    transitions[..start].last().map(|&(_, ty)| ty).or(initial)
+                };
+                let mut cursor = uncertain.then_some(body.start);
+                if let Some(changes) = inside.get_mut(&(i, j)) {
+                    changes.sort_by_key(|&(after, _)| after);
+                    for &(after, w) in changes.iter() {
+                        let direct = callbacks
+                            .blocks
+                            .get(&body.start)
+                            .is_some_and(|block| out.csharp.direct.get(&w.at) == Some(block));
+                        let next = merge_write(entry, w.made.as_deref(), direct);
+                        if let Some(prev) = cursor.replace(after) {
+                            emit(prev..after, entry.flatten(), None);
+                        }
+                        entry = Some(next);
+                    }
+                }
+                if let Some(prev) = cursor {
+                    emit(prev..body.end, entry.flatten(), None);
                 }
             }
         }

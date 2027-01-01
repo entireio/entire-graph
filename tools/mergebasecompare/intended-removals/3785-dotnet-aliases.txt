@@ -1,0 +1,8 @@
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Again" -> "C#:Callbacks.cs:method:Child.Run" # Firing the stored handler replaces the second child with Base.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.AliasArgument" -> "C#:Callbacks.cs:method:Base.Run" # The argument reads Child before the invoked copy can assign Base.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.AliasBefore" -> "C#:Callbacks.cs:method:Base.Run" # Copying a delegate does not run it. The only invocation follows the read on Child.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.AliasRead" -> "C#:Callbacks.cs:method:Base.Run" # The alias reads Child before the later assignment of Base.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Conditional" -> "C#:Callbacks.cs:method:Child.Run" # The conditional assignment may leave the original Base in place, so the receiver cannot narrow to Child.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Outer" -> "C#:Callbacks.cs:method:Child.Run" # The callback constructing Child never runs. The outer read still uses Base.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.ReadFirst" -> "C#:Callbacks.cs:method:Base.Run" # The only call reads Child before assigning Base.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Reassign" -> "C#:Callbacks.cs:method:Base.Run" # The invoked alias was replaced with a no-op before the call.

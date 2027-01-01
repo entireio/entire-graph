@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Callbacks.cs" 1763
+file "Callbacks.cs" 4734
 using System;
 using System.Collections.Generic;
 namespace Callbacks;
@@ -25,5 +25,34 @@ class Work
     void Invoke(Action set, int n) { set(); }
     void Arguments() { Base x = new Child(); Invoke(() => x = new Base(), x.Run()); }
     void After() { Base x = new Child(); Invoke(() => x = new Base(), 0); x.Run(); }
+    event Action Changed;
+    Action Handler { get; set; }
+    Action saved;
+    void Fire() { Changed?.Invoke(); Handler?.Invoke(); saved?.Invoke(); }
+    void Alias() { Base x = new Child(); Action set = () => x = new Base(); Action copy = set; copy(); x.Run(); }
+    void AliasBefore() { Base x = new Child(); Action set = () => x = new Base(); Action copy = set; x.Run(); copy.Invoke(); }
+    void AliasRead() { Base x = new Child(); Action read = () => x.Run(); Action copy = read; copy(); x = new Base(); }
+    void AliasEscape() { Base x = new Child(); Action set = () => x = new Base(); Action copy = set; saved = copy; Fire(); x.Run(); }
+    void Event(Work w) { Base x = new Child(); w.Changed += () => x = new Base(); w.Fire(); x.Run(); }
+    void Subscribe() { Base x = new Child(); Changed += () => x = new Base(); Fire(); x.Run(); }
+    void Property(Work w) { Base x = new Child(); w.Handler = () => x = new Base(); w.Fire(); x.Run(); }
+    void Field() { Base x = new Child(); saved = () => x = new Base(); Fire(); x.Run(); }
+    void Initializer() { Base x = new Child(); var w = new Work { Handler = () => x = new Base() }; w.Fire(); x.Run(); }
+    void Array() { Base x = new Child(); Action[] a = { () => x = new Base() }; a[0](); x.Run(); }
+    void LocalAlias() { Base x = new Child(); void Set() => x = new Base(); Action call = Set; call(); x.Run(); }
+    void Assign() { Base x = null; Action run = () => { x = new Child(); x.Run(); }; run(); }
+    void Replace() { Base x = new Base(); Action run = () => { x = new Child(); x.Run(); }; run(); }
+    void LocalWrite() { Base x = new Base(); void RunOnce() { x = new Child(); x.Run(); } RunOnce(); }
+    void Conditional(bool b) { Base x = new Base(); Action run = () => { if (b) x = new Child(); x.Run(); }; run(); }
+    void Outer() { Base x = new Base(); Action run = () => { x = new Child(); }; x.Run(); }
+    void Again() { Base x = new Child(); Handler = () => x = new Base(); x = new Child(); Fire(); x.Run(); }
+    void AliasArgument() { Base x = new Child(); Action<int> set = i => x = new Base(); Action<int> copy = set; copy(x.Run()); }
+    void NestedAlias() { Base x = new Child(); Action outer = () => { Action set = () => x = new Base(); Action copy = set; copy(); x.Run(); }; outer(); }
+    void Reassign() { Base x = new Child(); Action set = () => x = new Base(); Action copy = set; copy = () => {}; copy(); x.Run(); }
+    void Inline() { Base x = new Child(); ((Action)(() => x = new Base()))(); x.Run(); }
+    void Returned() { Base x = new Child(); Action set = () => x = new Base(); Action Copy() => set; Copy()(); x.Run(); }
+    void ReadFirst() { Base x = new Child(); Action set = () => { x.Run(); x = new Base(); }; set(); }
+    void Twice() { Base x = new Base(); Action set = () => { x = new Child(); x.Run(); }; set(); set(); }
+    void StoredRead() { Base x = new Child(); Action read = () => x.Run(); Action copy = read; Handler = copy; x = new Base(); Handler(); }
 }
 
