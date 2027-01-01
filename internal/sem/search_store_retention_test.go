@@ -1924,7 +1924,7 @@ func TestSearchStoreRetentionLegacyIntegrity(t *testing.T) {
 }
 
 // retentionReader checks cancellation on each read. Count those checks
-// to distinguish skipping a damaged stream from decoding and rejecting it again.
+// to distinguish reusing a verification result from decoding the stream again.
 type legacyReadProbe struct {
 	context.Context
 	checks int
@@ -1985,6 +1985,7 @@ func TestSearchStoreRetentionFailedGeneration(t *testing.T) {
 			if upgrade(first) != nil || first.checks == 0 || upgrade(again) != nil || again.checks != 0 {
 				t.Fatalf("expected one failed verification after cancellation, checks %d then %d", first.checks, again.checks)
 			}
+			assertCacheFile(t, filepath.Join(path, key+".identity.json"), true)
 			if repair == "store" {
 				if err := dir.Rename("pending", store); err != nil {
 					t.Fatal(err)
@@ -2002,7 +2003,85 @@ func TestSearchStoreRetentionFailedGeneration(t *testing.T) {
 			if got == nil || got.Retention.Tree != "old" || got.Retention.Scope != "prefix:" {
 				t.Fatalf("repair missed: %+v", got)
 			}
-			assertCacheFile(t, filepath.Join(path, key+".identity-failed"), false)
+			assertCacheFile(t, filepath.Join(path, key+".identity.json"), false)
+		})
+	}
+}
+
+func TestSearchStoreRetentionVerifiedGeneration(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	newCache := retentionTestCache(t)
+	for _, repair := range []string{"counts", "checkout", "replacement", "store"} {
+		t.Run(repair, func(t *testing.T) {
+			root, repo := t.TempDir(), retentionRepo(t)
+			dir, path := openRetentionTestDirectory(t, root)
+			key := retentionTestKey(101)
+			counts, store := key+".counts.json", key+".sqlite"
+			file := filepath.Join(path, key+".json.gz")
+			hosted := newCache("gh/a/b", "prefix:", "new")
+			if repair == "store" {
+				publishRetentionTestStore(t, root, key, hosted, "digest")
+				if err := dir.Rename(store, "pending"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			local := newCache("local/old", "", "old")
+			local.Snapshot.Header.RepoRoot = repo
+			writeCachedSnapshotFile(t, file, *local)
+			admin := filepath.Join(repo, ".git")
+			if repair == "checkout" {
+				if err := os.Rename(admin, admin+".saved"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := dir.WriteFile(counts, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			upgrade := func(ctx context.Context) *searchSnapshotCounts {
+				b := newReclaimBudget()
+				var info fs.FileInfo
+				return upgradeLegacySnapshot(ctx, dir, key, &b, &info, true)
+			}
+			first, again := &legacyReadProbe{Context: t.Context()}, &legacyReadProbe{Context: t.Context()}
+			if upgrade(first) != nil || first.checks == 0 || upgrade(again) != nil || again.checks != 0 {
+				t.Fatalf("expected one verification while ownership is unavailable, checks %d then %d", first.checks, again.checks)
+			}
+			if repair == "checkout" {
+				assertCacheFile(t, filepath.Join(path, counts), false)
+			} else if data, err := dir.ReadFile(counts); err != nil || string(data) != "{" {
+				t.Fatal("damaged claims overwritten", string(data), err)
+			}
+			switch repair {
+			case "counts":
+				if err := dir.Remove(counts); err != nil {
+					t.Fatal(err)
+				}
+			case "checkout":
+				if err := os.Rename(admin+".saved", admin); err != nil {
+					t.Fatal(err)
+				}
+			case "replacement":
+				writeCachedSnapshotFile(t, file+".new", *hosted)
+				if err := dir.Rename(key+".json.gz.new", key+".json.gz"); err != nil {
+					t.Fatal(err)
+				}
+			case "store":
+				if err := dir.Rename("pending", store); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := upgrade(t.Context())
+			if got == nil || got.Retention == nil {
+				t.Fatal("ownership recovery did not retry")
+			}
+			assertCacheFile(t, filepath.Join(path, key+".identity.json"), false)
+			meta := got.Retention
+			if repair == "counts" || repair == "checkout" {
+				if meta.Tree != "old" || meta.Scope != "path:"+repo || len(meta.Consumers) != 1 || got.Symbols == nil || *got.Symbols != local.Snapshot.Header.Stats.Symbols {
+					t.Fatalf("lost local identity or totals: %+v", got)
+				}
+			} else if meta.Tree != "new" || meta.Scope != "prefix:" || meta.Header.RepoKey != "gh/a/b" {
+				t.Fatalf("stale identity: %+v", meta)
+			}
 		})
 	}
 }

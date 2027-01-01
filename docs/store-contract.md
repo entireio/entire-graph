@@ -55,11 +55,13 @@ the records again. The snapshot's own modification time still determines
 its place in that scope's window. A verified local snapshot without a
 scope uses its recorded checkout path, even during hosted publication.
 
-If verification fails, Graph leaves the entry out of the window and
-records the snapshot's size and modification time separately from its
-counts. Hosted publication skips decoding that generation again. A change
-to either value triggers another attempt, and a store that arrives later
-takes precedence. Cancellation leaves the snapshot eligible for retry.
+If verification fails or ownership cannot be saved, Graph keeps the
+verification result separately from the counts. Hosted publication skips
+decoding the same snapshot again. For a verified snapshot, it retries
+ownership recovery without overwriting unreadable local claims. A change
+in snapshot size or modification time triggers fresh verification. A store
+that arrives later takes precedence. Cancellation leaves verification
+eligible for retry.
 
 Three slots leave room for two recent ancestors in a single checkout.
 Graph also keeps the entry being published and every policy variant for

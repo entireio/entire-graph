@@ -414,7 +414,7 @@ func upgradeLegacySnapshot(ctx context.Context, dir *os.Root, key string, budget
 		return nil
 	}
 	if hosted {
-		_ = dir.Remove(key + ".identity-failed")
+		_ = dir.Remove(key + ".identity.json")
 	}
 	*countsInfo, _ = dir.Lstat(counts)
 	return record
@@ -557,14 +557,29 @@ func (r retentionReader) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
+// A verified envelope describes the stream, not the current checkout or
+// its owners. Keep it apart from counts until claims can be recovered.
+type legacySnapshotVerification struct {
+	Size, Modified int64
+	Failed         bool
+	Header         retentionHeader
+	Scope, Tree    string
+}
+
 func verifyLegacySnapshot(ctx context.Context, dir *os.Root, key string, info fs.FileInfo) (retentionHeader, string, string, error) {
-	marker := key + ".identity-failed"
-	generation := strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+	marker := key + ".identity.json"
 	if f, err := OpenCacheRegularFile(dir, marker); err == nil {
-		data, err := io.ReadAll(io.LimitReader(f, int64(len(generation)+1)))
+		data, err := io.ReadAll(io.LimitReader(f, maxRetentionBytes+1))
 		f.Close()
-		if err == nil && string(data) == generation {
-			return retentionHeader{}, "", "", fs.ErrInvalid
+		var saved legacySnapshotVerification
+		if err == nil && len(data) <= maxRetentionBytes && json.Unmarshal(data, &saved) == nil &&
+			saved.Size == info.Size() && saved.Modified == info.ModTime().UnixNano() {
+			if saved.Failed {
+				return retentionHeader{}, "", "", fs.ErrInvalid
+			}
+			if saved.Header.RepoKey != "" && saved.Scope != "" && saved.Tree != "" {
+				return saved.Header, saved.Scope, saved.Tree, nil
+			}
 		}
 	}
 	h, scope, tree, err := snapshotIdentity(ctx, dir, key+".json.gz", true)
@@ -572,8 +587,14 @@ func verifyLegacySnapshot(ctx context.Context, dir *os.Root, key string, info fs
 		err = fs.ErrInvalid
 	}
 	var pathErr *fs.PathError
-	if err != nil && ctx.Err() == nil && !errors.As(err, &pathErr) {
-		_ = writeCacheMetadata(dir, marker, []byte(generation))
+	if ctx.Err() == nil && !errors.As(err, &pathErr) {
+		result := legacySnapshotVerification{Size: info.Size(), Modified: info.ModTime().UnixNano(), Failed: err != nil}
+		if err == nil {
+			result.Header, result.Scope, result.Tree = h, scope, tree
+		}
+		if data, marshalErr := json.Marshal(result); marshalErr == nil && len(data) <= maxRetentionBytes {
+			_ = writeCacheMetadata(dir, marker, data)
+		}
 	}
 	return h, scope, tree, err
 }
@@ -586,7 +607,7 @@ func legacyRetention(ctx context.Context, dir *os.Root, key string) *snapshotRet
 }
 
 // Only a hosted pass under the key lock supplies a generation. Keep
-// failed verification separate from counts, which can hold shared claims.
+// verification separate from counts, which can hold shared claims.
 // A replacement gets another attempt and a new store always takes priority.
 func recoverRetention(ctx context.Context, dir *os.Root, key string, counts *searchSnapshotCounts, generation fs.FileInfo) *snapshotRetention {
 	h, scope, tree, err := retentionIdentity(ctx, dir, key+".sqlite")
