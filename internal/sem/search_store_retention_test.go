@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -1078,7 +1079,13 @@ func TestSearchStoreRetentionLargeDirectory(t *testing.T) {
 	for _, dir := range []string{version, filepath.Join(cache, "records", providerRecordsCacheVersion()), filepath.Join(cache, "stats", "v5"), filepath.Join(cache, "extraction", extractionVersion())} {
 		stale = append(stale, plantCacheFile(t, dir, testStagingName, 48*time.Hour))
 	}
-	retentionIndex(t, repo, cache, true)
+	// Exercise one complete warm pass without charging slow filesystem
+	// operations to the cleanup clock. Keep it ahead of real file mtimes.
+	now := time.Now()
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(now.Sub(time.Now()))
+		retentionIndex(t, repo, cache, true)
+	})
 	retentionCount(t, cache, 1, 1)
 	for _, name := range stale {
 		assertCacheFile(t, name, false)
