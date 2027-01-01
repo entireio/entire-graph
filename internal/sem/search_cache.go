@@ -112,6 +112,8 @@ type cachedCPPSymbol struct {
 type cachedSearchSnapshot struct {
 	encodeContext context.Context // Only set during explicit, verified publication.
 	publication   *storePublication
+	// Preserve outgoing ownership across a complete snapshot replacement.
+	priorCounts *searchSnapshotCounts
 	// Older entries without parser provenance remain usable for clean hits.
 	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
 	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`
@@ -1158,6 +1160,7 @@ func persistVerifiedSearchSnapshot(
 		return nil, err
 	}
 	cache.encodeContext = ctx
+	cache.priorCounts = snapshotClaims(ctx, entry, cache)
 	var verifyErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		written, err := entry.writeDigest("snapshot", cache)
@@ -2443,6 +2446,55 @@ func writeSearchSnapshotCounts(entry cacheEntry, cache cachedSearchSnapshot) err
 	return err
 }
 
+// A forced rewrite replaces both sources of the original checkout. Read
+// its claims under the key lock before either rename, just as on a hit.
+// Recovered records have no totals so publication always repairs the pair.
+func snapshotClaims(ctx context.Context, entry cacheEntry, cache cachedSearchSnapshot) *searchSnapshotCounts {
+	if !strings.HasPrefix(cache.Snapshot.Header.RepoKey, "local/") {
+		return nil
+	}
+	dir, err := openCacheEntryDirectory(entry)
+	if err != nil {
+		return nil
+	}
+	defer dir.Close()
+	key := strings.TrimSuffix(filepath.Base(entry.relative), ".json.gz")
+	if _, err := dir.Lstat(key + ".json.gz"); errors.Is(err, fs.ErrNotExist) {
+		if _, err := dir.Lstat(key + ".sqlite"); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+	return recoverSnapshotClaims(ctx, dir, key, cache.Tree)
+}
+
+func recoverSnapshotClaims(ctx context.Context, dir *os.Root, key, tree string) *searchSnapshotCounts {
+	name := key + ".counts.json"
+	prior := readRetentionCounts(dir, name)
+	if !prior.needsOwnership() && prior.Retention.Tree == tree && strings.HasPrefix(prior.Retention.Header.RepoKey, "local/") {
+		return prior
+	}
+	if saved := savedLocalClaims(dir, key, tree); saved != nil {
+		return &searchSnapshotCounts{Retention: saved}
+	}
+	meta := legacyRetention(ctx, dir, key)
+	if meta != nil && meta.Tree == tree && strings.HasPrefix(meta.Header.RepoKey, "local/") {
+		return &searchSnapshotCounts{Retention: meta}
+	}
+	return nil
+}
+
+func savedLocalClaims(dir *os.Root, key, tree string) *snapshotRetention {
+	// An unreadable pointer need not mean the separate list was lost.
+	// A padded record may also contain intact claims. Keep reads bounded.
+	for _, file := range []string{key + ".counts.json", key + ".owners.json"} {
+		saved := readCountsFile(dir, file, maxRetentionBytes)
+		if !saved.needsOwnership() && saved.Retention.Tree == tree && strings.HasPrefix(saved.Retention.Header.RepoKey, "local/") {
+			return saved.Retention
+		}
+	}
+	return nil
+}
+
 // Report a new repository claim separately from a change to totals or
 // another checkout joining the same common directory.
 func updateSearchSnapshotCounts(entry cacheEntry, cache cachedSearchSnapshot, hit context.Context) (bool, error) {
@@ -2458,24 +2510,21 @@ func updateSearchSnapshotCounts(entry cacheEntry, cache cachedSearchSnapshot, hi
 	defer directory.Close()
 	record := searchSnapshotCounts{Symbols: &stats.Symbols, Relations: &stats.Relations}
 	name := filepath.Base(counts.relative)
-	prior := readRetentionCounts(directory, name)
-	// On a hit the serving header is already rebound. Recover the
-	// original claimant before adding this checkout, even for identical
-	// local namespaces. A fresh write already has its original header.
+	prior := cache.priorCounts
+	if hit != nil && strings.HasPrefix(cache.Snapshot.Header.RepoKey, "local/") {
+		prior = recoverSnapshotClaims(hit, directory, name[:64], cache.Tree)
+	} else if prior == nil {
+		prior = readRetentionCounts(directory, name)
+	}
 	var meta *snapshotRetention
 	if prior != nil {
 		meta = prior.Retention
-	} else if _, err := directory.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
-		return false, errors.New("cannot read prior snapshot ownership")
 	}
 	header := cache.Snapshot.Header
 	newGroup := false
 	if strings.HasPrefix(header.RepoKey, "local/") {
-		if hit != nil && prior.needsOwnership() {
-			meta = legacyRetention(hit, directory, name[:64])
-			if meta == nil || meta.Tree != cache.Tree || !strings.HasPrefix(meta.Header.RepoKey, "local/") {
-				return false, errors.New("cannot recover original snapshot ownership")
-			}
+		if hit != nil && meta == nil {
+			return false, errors.New("cannot recover original snapshot ownership")
 		}
 		owner, ok := localConsumer(header.RepoRoot, cache.RepoScope, header.RepoKey)
 		if !ok {
@@ -2511,13 +2560,25 @@ func publishCounts(dir *os.Root, name string, record searchSnapshotCounts) error
 	if err != nil {
 		return err
 	}
-	if len(data) > searchSnapshotCountsMaxBytes {
+	// A snapshot header names only one checkout. Keep the shared list
+	// recoverable even if the small counts record is damaged. When it
+	// fits, the inline record remains authoritative if the list is lost.
+	shared := record.Retention != nil && len(record.Retention.Consumers) > 1
+	if record.Retention != nil && len(record.Retention.Consumers) == 1 {
+		// Refresh the saved list when a shared entry loses its penultimate
+		// owner. The snapshot itself may still name the departed checkout.
+		_, err := dir.Lstat(name[:64] + ".owners.json")
+		shared = err == nil
+	}
+	if len(data) > searchSnapshotCountsMaxBytes || shared {
 		if len(data) > maxRetentionBytes {
 			return errors.New("cache ownership exceeds limit")
 		}
 		if err := writeCacheMetadata(dir, name[:64]+".owners.json", data); err != nil {
 			return err
 		}
+	}
+	if len(data) > searchSnapshotCountsMaxBytes {
 		record.External = true
 		record.Retention = nil
 		data, err = json.Marshal(record)
@@ -2595,6 +2656,7 @@ func writeSearchSnapshotAndStore(ctx context.Context, entry cacheEntry, cache ca
 	if err := refuseTruncatedSnapshot(cache); err != nil {
 		return nil, err
 	}
+	cache.priorCounts = snapshotClaims(ctx, entry, cache)
 	digest, err := entry.writeDigest("snapshot", cache)
 	if err != nil {
 		return nil, err

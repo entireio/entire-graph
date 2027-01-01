@@ -1507,46 +1507,79 @@ func TestSearchStoreRetentionLegacyScopeBackfill(t *testing.T) {
 
 func TestSearchStoreRetentionLegacyClone(t *testing.T) {
 	for _, enabled := range []string{"0", "1"} {
-		t.Run("store="+enabled, func(t *testing.T) {
-			t.Setenv(searchStoreEnv, enabled)
-			t.Setenv(searchStoreKeepEnv, "3")
-			a, other, cache := retentionRepo(t), retentionRepo(t), t.TempDir()
-			b := filepath.Join(t.TempDir(), filepath.Base(a))
-			if err := os.Rename(other, b); err != nil {
-				t.Fatal(err)
-			}
-			retentionCommit(t, a, 0)
-			retentionCommit(t, b, 0)
-			retentionIndex(t, a, cache, false)
-			version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
-			dir := mustOpenRoot(t, version)
-			names, err := filepath.Glob(filepath.Join(version, "*.counts.json"))
-			if err != nil || len(names) != 1 {
-				t.Fatal(names, err)
-			}
-			name := filepath.Base(names[0])
-			record := readRetentionCounts(dir, name)
-			first := record.Retention.Consumers[0]
-			record.Retention = nil
-			if err := publishCounts(dir, name, *record); err != nil {
-				t.Fatal(err)
-			}
-			retentionIndex(t, b, cache, true)
-			meta := readSnapshotRetention(dir, name)
-			if meta == nil || len(meta.Consumers) != 2 || !slices.Contains(meta.Consumers, first) {
-				t.Fatalf("lost original claim: %+v", meta)
-			}
-			for i := 1; i <= 3; i++ {
-				retentionCommit(t, b, i)
-				retentionIndex(t, b, cache, false)
-			}
-			meta = readSnapshotRetention(dir, name)
-			if meta == nil || !slices.Equal(meta.Consumers, []snapshotConsumer{first}) {
-				t.Fatalf("wrong surviving claim: %+v", meta)
-			}
-			assertCacheFile(t, filepath.Join(version, name[:64]+".sqlite"), enabled == "1")
-			retentionIndex(t, a, cache, true)
-		})
+		for _, mode := range []string{"hit", "force", "damaged"} {
+			t.Run("store="+enabled+"/"+mode, func(t *testing.T) {
+				t.Setenv(searchStoreEnv, enabled)
+				t.Setenv(searchStoreKeepEnv, "3")
+				a, other, cache := retentionRepo(t), retentionRepo(t), t.TempDir()
+				b := filepath.Join(t.TempDir(), filepath.Base(a))
+				if err := os.Rename(other, b); err != nil {
+					t.Fatal(err)
+				}
+				retentionCommit(t, a, 0)
+				retentionCommit(t, b, 0)
+				retentionIndex(t, a, cache, false)
+				version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+				dir := mustOpenRoot(t, version)
+				names, err := filepath.Glob(filepath.Join(version, "*.counts.json"))
+				if err != nil || len(names) != 1 {
+					t.Fatal(names, err)
+				}
+				name := filepath.Base(names[0])
+				record := readRetentionCounts(dir, name)
+				first := record.Retention.Consumers[0]
+				record.Retention = nil
+				if err := publishCounts(dir, name, *record); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "damaged" {
+					if err := dir.WriteFile(name, []byte("{"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode == "hit" {
+					retentionIndex(t, b, cache, true)
+				} else {
+					snapshot, hit, err := PreindexProviderSnapshot(t.Context(), b, "test", ProviderSnapshotOptions{Profile: ProfileFull, ForceRebuild: true}, cache)
+					if err != nil || hit {
+						t.Fatal(hit, err)
+					}
+					got := readRetentionCounts(dir, name)
+					stats := snapshot.Header.Stats
+					if got == nil || got.Symbols == nil || *got.Symbols != stats.Symbols || got.Relations == nil || *got.Relations != stats.Relations {
+						t.Fatalf("lost totals: %+v", got)
+					}
+				}
+				meta := readSnapshotRetention(dir, name)
+				if meta == nil || len(meta.Consumers) != 2 || !slices.Contains(meta.Consumers, first) {
+					t.Fatalf("lost original claim: %+v", meta)
+				}
+				if mode == "damaged" {
+					// The rebuilt snapshot now names B. A second damaged counts
+					// file must retain A from the surviving shared list.
+					if err := dir.WriteFile(name, []byte("{"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					retentionIndex(t, b, cache, true)
+					if got := readSnapshotRetention(dir, name); got == nil || !slices.Equal(got.Consumers, meta.Consumers) {
+						t.Fatalf("lost shared claims: %+v", got)
+					}
+				}
+				for i := 1; i <= 4; i++ {
+					retentionCommit(t, b, i)
+					retentionIndex(t, b, cache, false)
+				}
+				meta = readSnapshotRetention(dir, name)
+				if meta == nil || !slices.Equal(meta.Consumers, []snapshotConsumer{first}) {
+					t.Fatalf("wrong surviving claim: %+v", meta)
+				}
+				if saved := readCountsFile(dir, name[:64]+".owners.json", maxRetentionBytes); saved == nil || saved.Retention == nil || !slices.Equal(saved.Retention.Consumers, meta.Consumers) {
+					t.Fatalf("stale saved claim: %+v", saved)
+				}
+				assertCacheFile(t, filepath.Join(version, name[:64]+".sqlite"), enabled == "1")
+				retentionIndex(t, a, cache, true)
+			})
+		}
 	}
 }
 
@@ -1662,4 +1695,106 @@ func TestSearchStoreRetentionOwnerGeneration(t *testing.T) {
 	if retired[""] || retired["local/shared"] || !slices.Contains(kept, meta.Consumers[260]) || len(kept) >= 261 {
 		t.Fatalf("unchecked claim lost or pass stalled: %v, kept %d", retired, len(kept))
 	}
+}
+
+func TestSearchStoreRetentionRepairCounts(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		t.Run(fmt.Sprint("hosted=", hosted), func(t *testing.T) {
+			repo, cache := retentionRepo(t), t.TempDir()
+			retentionCommit(t, repo, 1)
+			if hosted {
+				git(t, repo, "remote", "add", "origin", "https://github.com/entireio/entire-graph.git")
+			}
+			retentionIndex(t, repo, cache, false)
+			version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+			dir := mustOpenRoot(t, version)
+			files, err := filepath.Glob(filepath.Join(version, "*.counts.json"))
+			if err != nil || len(files) != 1 {
+				t.Fatal(files, err)
+			}
+			name := filepath.Base(files[0])
+			want := readRetentionCounts(dir, name)
+			for _, data := range []string{"{", `{"padding":"` + strings.Repeat("x", 5000) + `"}`, `{"external_retention":true}`} {
+				for _, force := range []bool{true, false} {
+					if err := dir.WriteFile(name, []byte(data), 0600); err != nil {
+						t.Fatal(err)
+					}
+					_, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull, ForceRebuild: force}, cache)
+					if err != nil || hit == force {
+						t.Fatal(hit, err)
+					}
+					got := readRetentionCounts(dir, name)
+					if got == nil || got.Symbols == nil || got.Relations == nil || *got.Symbols != *want.Symbols || *got.Relations != *want.Relations || got.Retention == nil || got.Retention.Tree != want.Retention.Tree || got.Retention.Scope != want.Retention.Scope || !slices.Equal(got.Retention.Consumers, want.Retention.Consumers) {
+						t.Fatalf("force %v, damaged bytes %d, repaired %+v", force, len(data), got)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A single long string misses both costs that led to starvation: skipping
+// thousands of separate JSON objects and restarting a multi-block stream.
+// Force a checkpoint with a block limit rather than relying on CPU speed.
+func TestSearchStoreRetentionLegacyProgress(t *testing.T) {
+	dir, _ := openRetentionTestDirectory(t, t.TempDir())
+	key := retentionTestKey(95)
+	write := func(scope string) {
+		t.Helper()
+		f, err := dir.Create(key + ".json.gz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := gzip.NewWriterLevel(f, gzip.BestSpeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = fmt.Fprintf(w, `{"tree":"old","snapshot":{"Header":{"repo_key":"gh/a/b","stats":{"symbols":30001,"relations":30001}},"Symbols":[%s{}]},"repo_scope":%q}`, strings.Repeat(`{"tree":"other","repo_scope":"prefix:wrong/"},`, 30000), scope); err != nil {
+			t.Fatal(err)
+		}
+		if err = w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("prefix:first/")
+	progress := func() {
+		t.Helper()
+		if _, err := legacyScope(t.Context(), dir, key, time.Now().Add(reclaimTime), 1); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	}
+	progress()
+	before, err := dir.ReadFile(key + ".legacy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress()
+	after, err := dir.ReadFile(key + ".legacy.json")
+	if err != nil || string(before) == string(after) {
+		t.Fatal("scan repeated its first block", err)
+	}
+	write("prefix:replacement/")
+	name := key + ".counts.json"
+	if err := dir.WriteFile(name, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 30 {
+		b := newReclaimBudget()
+		info, _ := dir.Lstat(name)
+		got := upgradeLegacySnapshot(t.Context(), dir, key, &b, &info)
+		if got == nil {
+			continue
+		}
+		if got.Retention.Scope != "prefix:replacement/" || got.Retention.Tree != "old" || got.Symbols == nil || *got.Symbols != 30001 || got.Relations == nil || *got.Relations != 30001 {
+			t.Fatalf("wrong identity or totals: %+v", got)
+		}
+		if _, err := dir.Lstat(key + ".legacy.json"); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal("progress left behind", err)
+		}
+		return
+	}
+	t.Fatal("no progress on replacement")
 }

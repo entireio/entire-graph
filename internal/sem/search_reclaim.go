@@ -147,7 +147,14 @@ const maxRetentionBytes = 1 << 20
 func readRetentionCounts(dir *os.Root, name string) *searchSnapshotCounts {
 	counts := readCountsFile(dir, name, searchSnapshotCountsMaxBytes)
 	if counts != nil && counts.External {
-		return readCountsFile(dir, name[:64]+".owners.json", maxRetentionBytes)
+		owners := readCountsFile(dir, name[:64]+".owners.json", maxRetentionBytes)
+		if owners == nil {
+			return nil
+		}
+		// The counts rename commits the totals read by the status line.
+		// A failed second rename must not hide a needed totals repair.
+		owners.Symbols, owners.Relations = counts.Symbols, counts.Relations
+		return owners
 	}
 	return counts
 }

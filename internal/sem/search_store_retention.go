@@ -344,6 +344,10 @@ func evictSearchStoreSidecars(ctx context.Context, directory *os.Root, directory
 type retentionHeader struct {
 	RepoKey  string `json:"repo_key"`
 	RepoRoot string `json:"repo_root"`
+	Stats    *struct {
+		Symbols   int `json:"symbols"`
+		Relations int `json:"relations"`
+	} `json:"stats,omitempty"`
 }
 
 func (record *searchSnapshotCounts) needsOwnership() bool {
@@ -354,7 +358,7 @@ func (record *searchSnapshotCounts) needsOwnership() bool {
 // Persist recovered identities under the same key lock as writers. A
 // deadline or a busy key leaves the entry eligible on the next pass.
 func upgradeLegacySnapshot(ctx context.Context, dir *os.Root, key string, budget *reclaimBudget, countsInfo *fs.FileInfo) *searchSnapshotCounts {
-	if !budget.reserve(6) {
+	if !budget.reserve(12) {
 		return nil
 	}
 	lock := tryCacheLock(dir, key+".build.lock")
@@ -372,13 +376,29 @@ func upgradeLegacySnapshot(ctx context.Context, dir *os.Root, key string, budget
 	}
 	bounded, cancel := context.WithDeadline(ctx, budget.until)
 	defer cancel()
-	record.Retention = legacyRetention(bounded, dir, key)
+	record.Retention = recoverRetention(bounded, dir, key, record)
 	// A damaged counts file might hide additional local claims. Hosted
 	// ownership is fully determined by the persisted key and scope.
-	if record.Retention == nil || (unreadable && strings.HasPrefix(record.Retention.Header.RepoKey, "local/")) {
+	if record.Retention == nil {
 		return nil
 	}
+	if strings.HasPrefix(record.Retention.Header.RepoKey, "local/") {
+		if saved := savedLocalClaims(dir, key, record.Retention.Tree); saved != nil {
+			record.Retention = saved
+		} else if unreadable {
+			return nil
+		}
+	}
 	if bounded.Err() != nil || !budget.active() || publishCounts(dir, counts, *record) != nil {
+		return nil
+	}
+	if !budget.active() {
+		return nil
+	}
+	if !strings.HasPrefix(record.Retention.Header.RepoKey, "local/") {
+		_ = dir.Remove(key + ".legacy.json")
+	}
+	if !budget.active() {
 		return nil
 	}
 	*countsInfo, _ = dir.Lstat(counts)
@@ -411,6 +431,10 @@ func retentionIdentity(ctx context.Context, directory *os.Root, name string) (re
 }
 
 func snapshotIdentity(ctx context.Context, directory *os.Root, name string) (retentionHeader, string, string, error) {
+	return readSnapshotIdentity(ctx, directory, name, false)
+}
+
+func readSnapshotIdentity(ctx context.Context, directory *os.Root, name string, upgrading bool) (retentionHeader, string, string, error) {
 	var header retentionHeader
 	file, err := OpenCacheRegularFile(directory, name)
 	if err != nil {
@@ -422,15 +446,15 @@ func snapshotIdentity(ctx context.Context, directory *os.Root, name string) (ret
 		return header, "", "", err
 	}
 	defer reader.Close()
-	// Hosted scope can follow the record arrays. Stream past them under
-	// the pass deadline. Local entries need only the original header.
+	// A publication stops at the header. Resume large record arrays
+	// separately so later publications need not repeat the same scan.
 	var tree, scope string
 	decoder := json.NewDecoder(retentionReader{ctx, reader})
 	done := func() bool {
 		// Local grouping needs only a checkout root. The scope comes
 		// after all records in older entries. Walk up from the recorded
 		// path for these, just as for a path-scoped checkout.
-		return tree != "" && header.RepoKey != "" && (scope != "" || strings.HasPrefix(header.RepoKey, "local/"))
+		return tree != "" && header.RepoKey != "" && (upgrading || scope != "" || strings.HasPrefix(header.RepoKey, "local/"))
 	}
 	err = readRetentionFields(ctx, decoder, done, map[string]any{
 		"tree": &tree, "repo_scope": &scope,
@@ -438,6 +462,9 @@ func snapshotIdentity(ctx context.Context, directory *os.Root, name string) (ret
 	})
 	if scope == "" && strings.HasPrefix(header.RepoKey, "local/") {
 		scope = "path:" + header.RepoRoot
+	} else if err == nil && upgrading && scope == "" && header.RepoKey != "" {
+		until, _ := ctx.Deadline()
+		scope, err = legacyScope(ctx, directory, strings.TrimSuffix(name, ".json.gz"), until, 256)
 	}
 	return header, scope, tree, err
 }
@@ -515,13 +542,26 @@ func (r retentionReader) Read(p []byte) (int, error) {
 // Local snapshots may predate the scope field. Their recorded path still
 // identifies the checkout while it exists.
 func legacyRetention(ctx context.Context, dir *os.Root, key string) *snapshotRetention {
+	return recoverRetention(ctx, dir, key, nil)
+}
+
+func recoverRetention(ctx context.Context, dir *os.Root, key string, counts *searchSnapshotCounts) *snapshotRetention {
 	h, scope, tree, err := retentionIdentity(ctx, dir, key+".sqlite")
 	if err != nil {
-		h, scope, tree, err = snapshotIdentity(ctx, dir, key+".json.gz")
+		h, scope, tree, err = readSnapshotIdentity(ctx, dir, key+".json.gz", counts != nil)
 	}
 	if err != nil || tree == "" || h.RepoKey == "" || scope == "" {
 		return nil
 	}
+	if counts != nil && h.Stats != nil {
+		if counts.Symbols == nil {
+			counts.Symbols = &h.Stats.Symbols
+		}
+		if counts.Relations == nil {
+			counts.Relations = &h.Stats.Relations
+		}
+	}
+	h.Stats = nil
 	meta := &snapshotRetention{Tree: tree, Header: h, Scope: scope}
 	if strings.HasPrefix(h.RepoKey, "local/") {
 		if owner, ok := localConsumer(h.RepoRoot, scope, h.RepoKey); ok {

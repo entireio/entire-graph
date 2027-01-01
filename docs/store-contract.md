@@ -43,10 +43,16 @@ scope. The recency window stops before the next entry would take it over
 size determine its place. A snapshot without a store uses its own.
 
 For older entries without retention metadata, Graph reads the stored
-identity before adding the current checkout. For a storeless hosted
-snapshot it reads through the record arrays to the saved checkout scope.
-A successful lookup saves the identity for later passes. If the cleanup
-budget runs out, the entry stays eligible for a later pass.
+identity before adding the current checkout, even on a forced rebuild.
+A verified hit or replacement repairs damaged counts with the snapshot's
+totals. Shared local entries retain a separate copy of the owner list.
+
+Older storeless hosted snapshots put the checkout scope after the records.
+When the scan needs several passes, Graph saves a compressed block position
+and up to 32 KiB of decoded history beside the entry. It verifies the
+stream checksum and length before recording the scope. A replacement
+starts a new scan. The progress file leaves with the entry or on successful
+identification.
 
 Three slots leave room for two recent ancestors in a single checkout.
 Graph also keeps the entry being published and every policy variant for
