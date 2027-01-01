@@ -151,6 +151,35 @@ fn own_methods_as_values() {
 }
 
 #[test]
+fn literal_class_keys_hide_only_the_matching_method() {
+    for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
+        for field in [
+            r#"["work"] = 0;"#,
+            "'work' = 0;",
+            "[`work`] = () => 1;",
+            r#"[/* key */ ("w\u006frk")] = 0;"#,
+            r#"get ['w\x6frk']() { return 0; }"#,
+        ] {
+            let code = format!("class A {{ work() {{}} {field} go() {{ run(this.work) }} }}");
+            assert!(
+                value_edges(language, &sources(&[(path, &code)])).is_empty(),
+                "{language}: {code}"
+            );
+        }
+        values(language, &[(path, "class A { static ['work'] = 0; [work] = 1; [`wo${part}`] = 2; work() {} go() { run(this.@work) } }")], path, "A.work");
+        values(
+            language,
+            &[(
+                path,
+                "class A { static work() {} static ['work'] = 0; static go() { run(this.work) } }",
+            )],
+            path,
+            "A.work",
+        );
+    }
+}
+
+#[test]
 fn methods_replaced_by_a_quoted_name() {
     for write in [
         "this[\"work\"] = () => 2",

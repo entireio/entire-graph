@@ -873,6 +873,36 @@ fn value_sites(node: Node, src: &[u8], out: &mut ValueSites) {
 /// node, and whether `this` is the class itself, as in a static method.
 type ThisClass = Option<(usize, bool)>;
 
+/// Only literal keys can establish that a field hides `this.name`.
+/// An identifier inside brackets is a variable, not the property spelling.
+fn member_key(src: &[u8], mut key: Node) -> Option<String> {
+    while matches!(
+        key.ty(),
+        b"computed_property_name"
+            | b"parenthesized_expression"
+            | b"as_expression"
+            | b"satisfies_expression"
+            | b"non_null_expression"
+            | b"type_assertion"
+    ) {
+        let mut parts = key.children().into_iter().filter(|n| n.ty() != b"comment");
+        key = if key.ty() == b"type_assertion" {
+            parts.next_back()?
+        } else {
+            parts.next()?
+        };
+    }
+    let raw = text(src, key);
+    let name = match key.ty() {
+        b"property_identifier" | b"private_property_identifier" => raw,
+        b"string" | b"template_string" if key.child(b"template_substitution").is_none() => {
+            raw.get(1..raw.len().checked_sub(1)?)?
+        }
+        _ => return None,
+    };
+    crate::syntax::secrets::unescape_js_name(name)
+}
+
 /// The members of each class and every write to one through `this`.
 #[derive(Default)]
 struct ClassMembers {
@@ -890,12 +920,7 @@ impl ClassMembers {
             let Some(name) = member
                 .field(b"name")
                 .or_else(|| member.field(b"property"))
-                .filter(|n| {
-                    matches!(
-                        n.ty(),
-                        b"property_identifier" | b"private_property_identifier"
-                    )
-                })
+                .and_then(|key| member_key(src, key))
             else {
                 continue;
             };
@@ -904,9 +929,7 @@ impl ClassMembers {
             let callable = match member.ty() {
                 // An accessor runs when it is read and gives its own result.
                 // `this.constructor` is the class of the object.
-                b"method_definition" => {
-                    !has(b"get") && !has(b"set") && text(src, name) != "constructor"
-                }
+                b"method_definition" => !has(b"get") && !has(b"set") && name != "constructor",
                 b"field_definition" | b"public_field_definition" => {
                     member.field(b"value").is_some_and(|v| {
                         matches!(
@@ -922,7 +945,7 @@ impl ClassMembers {
                 _ => false,
             };
             self.declared
-                .entry((class, has(b"static"), text(src, name).to_owned()))
+                .entry((class, has(b"static"), name))
                 .and_modify(|at| *at = None)
                 .or_insert(callable.then(|| member.start()));
         }
@@ -936,22 +959,12 @@ impl ClassMembers {
         };
         let member = |n: Node| {
             n.field(b"object").filter(|o| o.ty() == b"this")?;
-            match n.ty() {
-                b"member_expression" => n.field(b"property").map(|p| text(src, p)),
-                // `this["name"] = value`
-                b"subscript_expression" => n
-                    .field(b"index")
-                    .filter(|key| match key.ty() {
-                        b"string" => true,
-                        b"template_string" => {
-                            let parts = key.children();
-                            parts.iter().all(|c| c.ty() != b"template_substitution")
-                        }
-                        _ => false,
-                    })
-                    .map(|key| text(src, key).trim_matches(['"', '\'', '`'])),
-                _ => None,
-            }
+            let key = match n.ty() {
+                b"member_expression" => n.field(b"property")?,
+                b"subscript_expression" => n.field(b"index")?,
+                _ => return None,
+            };
+            member_key(src, key)
         };
         let Some(target) = write_target(node) else {
             return;
@@ -967,7 +980,7 @@ impl ClassMembers {
                 b"assignment_pattern" => patterns.extend(pattern.field(b"left")),
                 _ if pattern.start() != target.start() => {
                     if let Some(name) = member(pattern) {
-                        self.written.insert((class, fixed, name.to_owned()));
+                        self.written.insert((class, fixed, name));
                     }
                 }
                 _ => {}
@@ -984,9 +997,10 @@ impl ClassMembers {
                 .filter(|f| f.field(b"property").is_some_and(|p| p.text(src) == b"bind"))
                 .and_then(|f| f.field(b"object"))
                 .and_then(member)
-                == Some(name);
+                .as_ref()
+                == Some(&name);
         if !bound {
-            self.written.insert((class, fixed, name.to_owned()));
+            self.written.insert((class, fixed, name));
         }
     }
 

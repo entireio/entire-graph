@@ -453,7 +453,7 @@ fn credential_token(node: Node, src: &[u8]) -> bool {
 
 // Identifiers allow Unicode escapes. Quoted keys also allow hex escapes.
 // An unsupported escape cannot establish a particular property.
-fn unescape_js_name(mut text: &str) -> Option<String> {
+pub(crate) fn unescape_js_name(mut text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     while let Some((part, rest)) = text.split_once('\\') {
         out.push_str(part);
