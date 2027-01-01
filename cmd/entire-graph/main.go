@@ -5,19 +5,36 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"syscall"
 
 	"github.com/entireio/entire-graph/internal/cli"
+	"github.com/entireio/entire-graph/internal/invocationlog"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
 var version = "dev"
 
 func main() {
-	err := cli.Execute(version, os.Args[1:])
+	args := os.Args[1:]
+	cfg, err := invocationlog.Load(context.Background(), os.Getenv("ENTIRE_PLUGIN_DATA_DIR"))
+	if err != nil {
+		failLog(err)
+	}
+	if len(args) == 1 && args[0] == invocationlog.WriterCommand {
+		if err := invocationlog.RunWriter(cfg); err != nil {
+			failLog(err)
+		}
+		return
+	}
+	rec, err := invocationlog.Start(cfg, version, os.Getenv("ENTIRE_REPO_ROOT"), args)
+	if err != nil {
+		failLog(err)
+	}
+	err = cli.ExecuteRecorded(version, args, cfg, rec)
 	if err != nil {
 		// Escape by VALUE, not by wrapping os.Stderr. Error text is not
 		// tool-authored - it carries pathnames from `git diff -z`, Git's own
@@ -47,15 +64,24 @@ func main() {
 		// one-line report that is honest about its breaks beats a multi-line
 		// one a repository can append to.
 		// A result status promises that the entire answer was delivered.
-		if _, writeErr := fmt.Fprintln(os.Stderr, termsafe.Line(err.Error())); writeErr != nil {
+		if _, writeErr := fmt.Fprintln(rec.Writer("stderr", os.Stderr), termsafe.Line(err.Error())); writeErr != nil {
 			var result *cli.ResultError
 			if errors.As(err, &result) {
 				err = writeErr
 			}
 		}
 	}
+	code := exitCode(err)
+	if logErr := rec.Finish(code); logErr != nil {
+		failLog(logErr)
+	}
 	atExit()
-	os.Exit(exitCode(err))
+	os.Exit(code)
+}
+
+func failLog(err error) {
+	fmt.Fprintln(os.Stderr, "invocation logging:", termsafe.Line(err.Error()))
+	os.Exit(1)
 }
 
 // exitCode maps Execute's result to a process exit status. A *cli.SignalError

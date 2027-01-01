@@ -671,6 +671,14 @@ var commandDocs = []commandDoc{
 		examples: []string{"entire graph help", "entire graph help setup"},
 	},
 	{
+		name: "configure", group: groupMeta,
+		summary:  "Turn local invocation logging on or off for this user",
+		usage:    []string{"entire graph configure --log=true|false"},
+		long:     "Records arguments, task input, stdout, stderr and exit status across repositories. May include sensitive source and credentials. Off by default. ENTIRE_GRAPH_LOG=0 or 1 overrides the user setting.",
+		flags:    []flagDoc{{name: "--log", desc: "true or false, stored in global graph.log"}},
+		examples: []string{"entire graph configure --log=true", "entire graph configure --log=false"},
+	},
+	{
 		name:    "doctor",
 		group:   groupMeta,
 		summary: "Diagnose the environment and confirm no-egress",

@@ -980,3 +980,34 @@ parity with an uncached selection is not the contract. The tests bound dropped
 edge classes and check exact ranking on fixture queries, without proving
 universal ranking equality. This semantic choice accompanies the cache-sharing
 change and is part of its manual review.
+
+## Invocation logging
+
+Run `entire graph configure --log=true` once to record subsequent Graph calls
+across repositories for your OS user. This includes terminal commands and
+agent calls. Use `entire graph configure --log=false` to stop. Both commands
+write the boolean `graph.log` in Entire's user settings file, normally
+`~/.config/entire/settings.json`. Other settings are preserved. Repository
+settings cannot turn logging on. The default is off. For a single process,
+`ENTIRE_GRAPH_LOG=1` or `0` takes precedence. Check `entire graph doctor`
+for the effective value, source and directory.
+
+Treat logs as private source material. They can include credentials, prompts,
+paths, build logs and code. There is no automatic upload, deletion or size cap.
+Manage retention separately from cache pruning.
+
+Files live under `$ENTIRE_PLUGIN_DATA_DIR/log/YYYY-MM-DD/HH.jsonl` in UTC.
+A restarted writer uses a fresh `HH-<id>.jsonl` segment if that hour exists.
+A call can span files. Group records by `invocation_id` and order by `seq`
+from zero. The request includes arguments and available agent identifiers.
+Concatenate each stream's `text` bytes or decoded `base64` bytes in sequence.
+Output events record what Graph attempted to deliver, before terminal or
+pipe writes. The final `complete` carries `exit_code` and `duration_ns`.
+A missing completion means the invocation is in progress or interrupted.
+
+A local helper starts on demand and exits after five idle minutes. It
+acknowledges each write before the command proceeds. A logging failure
+fails the command. If storage is unavailable, use
+`ENTIRE_GRAPH_LOG=0 entire graph configure --log=false` to turn logging off.
+A process kill can leave an incomplete last line. Writes do not wait for
+physical disk synchronization and do not protect against power loss.
