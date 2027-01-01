@@ -1079,8 +1079,9 @@ func TestSearchStoreRetentionLargeDirectory(t *testing.T) {
 	for _, dir := range []string{version, filepath.Join(cache, "records", providerRecordsCacheVersion()), filepath.Join(cache, "stats", "v5"), filepath.Join(cache, "extraction", extractionVersion())} {
 		stale = append(stale, plantCacheFile(t, dir, testStagingName, 48*time.Hour))
 	}
-	// Exercise one complete warm pass without charging slow filesystem
-	// operations to the cleanup clock. Keep it ahead of real file mtimes.
+	// Start the virtual clock at the wall time captured after setup so
+	// the existing files keep their ages. Slow filesystem calls during
+	// the warm hit must not consume the cleanup budget in this test.
 	now := time.Now()
 	synctest.Test(t, func(t *testing.T) {
 		time.Sleep(now.Sub(time.Now()))
