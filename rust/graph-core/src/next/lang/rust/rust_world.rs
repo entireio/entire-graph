@@ -226,7 +226,7 @@ fn agree(a: &[Option<Key>], b: &[Option<Key>]) -> bool {
 enum Val {
     Type(At, Rc<[Val]>),
     /// A named type this repository does not declare.
-    Foreign(String),
+    Foreign(String, Rc<[Val]>),
     Bounds {
         traits: Vec<Bound>,
         param: Option<String>,
@@ -245,7 +245,7 @@ impl Val {
     fn key(&self) -> Option<Key> {
         match self {
             Val::Type(at, _) => Some(Key::Type(*at)),
-            Val::Foreign(name) | Val::Primitive(name, _) => Some(Key::Foreign(name.clone())),
+            Val::Foreign(name, _) | Val::Primitive(name, _) => Some(Key::Foreign(name.clone())),
             _ => None,
         }
     }
@@ -256,15 +256,13 @@ impl Val {
             return 1;
         }
         match self {
-            Val::Type(_, arguments) => {
-                arguments
-                    .iter()
-                    .fold(1, |n, a| if n > limit { n } else { n + a.parts(limit - n) })
-            }
+            Val::Type(_, arguments) | Val::Foreign(_, arguments) => arguments
+                .iter()
+                .fold(1, |n, a| if n > limit { n } else { n + a.parts(limit - n) }),
             Val::Bounds { traits, .. } => 1 + traits.len(),
             Val::Held(_, held) => 1 + held.parts(limit - 1),
             Val::Primitive(_, bounds) => 1 + bounds.len(),
-            Val::Foreign(_) | Val::Literal(_) | Val::Unknown => 1,
+            Val::Literal(_) | Val::Unknown => 1,
         }
     }
 
@@ -281,6 +279,42 @@ impl Val {
 enum Key {
     Type(At),
     Foreign(String),
+    Literal(String),
+}
+
+// Keep the path selected by imports, including module aliases. A bare
+// prelude name and its defining path denote the same standard type.
+// Unresolved names and competing globs do not establish identity.
+fn foreign_type(name: &Name) -> Option<String> {
+    if name.ty.is_none()
+        && name.plain
+        && matches!(
+            name.name.as_str(),
+            "String" | "Vec" | "Box" | "Option" | "Result"
+        )
+    {
+        return Some(name.name.clone());
+    }
+    let TypeRef::Elsewhere {
+        name: item,
+        module: (Root::Crate(root), path),
+        exact: false,
+    } = name.ty.as_ref()?
+    else {
+        return None;
+    };
+    let mut parts = vec![root.as_str()];
+    parts.extend(path.iter().map(String::as_str));
+    parts.push(item);
+    let path = parts.join("::");
+    Some(match path.as_str() {
+        "std::string::String" | "alloc::string::String" => "String".into(),
+        "std::vec::Vec" | "alloc::vec::Vec" => "Vec".into(),
+        "std::boxed::Box" | "alloc::boxed::Box" => "Box".into(),
+        "std::option::Option" | "core::option::Option" => "Option".into(),
+        "std::result::Result" | "core::result::Result" => "Result".into(),
+        _ => path,
+    })
 }
 
 /// A supertrait may permute or repeat the parameters of the subtrait.
@@ -789,11 +823,18 @@ impl<'r> Resolver<'r> {
         let argument = |a: &Argument| match a {
             Argument::Parameter(_) => None,
             Argument::Primitive(name) => Some(Key::Foreign(name.clone())),
-            // An alias may be any type.
-            Argument::Named(name) => self
-                .type_symbol(file, name.ty.as_ref()?)
-                .filter(|&at| matches!(self.symbol(at).kind.as_str(), "struct" | "enum" | "union"))
-                .map(Key::Type),
+            Argument::Literal(value) => Some(Key::Literal(value.clone())),
+            Argument::Named(name) => {
+                match name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty)) {
+                    Some(at)
+                        if matches!(self.symbol(at).kind.as_str(), "struct" | "enum" | "union") =>
+                    {
+                        Some(Key::Type(at))
+                    }
+                    Some(_) => None,
+                    None => foreign_type(name).map(Key::Foreign),
+                }
+            }
         };
         Bound {
             name: if at.is_none() && other {
@@ -843,7 +884,15 @@ impl<'r> Resolver<'r> {
                         self.fill_defaults(at, &mut args, defaults_left);
                         Val::Type(at, args.into())
                     }
-                    None => Val::Foreign(name.name.clone()),
+                    None => foreign_type(name).map_or(Val::Unknown, |path| {
+                        Val::Foreign(
+                            path,
+                            arguments
+                                .iter()
+                                .map(|a| self.read(file, facts, a, defaults_left))
+                                .collect(),
+                        )
+                    }),
                 }
             }
             Ty::Bounds {
@@ -986,7 +1035,7 @@ impl<'r> Resolver<'r> {
                         )
                     };
                     let named = match (&*ty, facts.places.ty(im.ty)) {
-                        (Val::Foreign(_), Ty::Named(name, _))
+                        (Val::Unknown, Ty::Named(name, _))
                             if name.ty.as_ref().is_none_or(unnamed) =>
                         {
                             methods
@@ -1006,10 +1055,11 @@ impl<'r> Resolver<'r> {
                     }
                     let key = match &*ty {
                         Val::Primitive(..) => ty.key(),
-                        Val::Foreign(name) => Some(match named {
-                            Some(at) => Key::Type(at),
-                            None => Key::Foreign(name.clone()),
-                        }),
+                        Val::Unknown => named.map(Key::Type),
+                        Val::Foreign(name, arguments) => {
+                            on = arguments.clone();
+                            Some(Key::Foreign(name.clone()))
+                        }
                         Val::Type(at, arguments) => {
                             on = arguments.clone();
                             Some(Key::Type(*at))
@@ -1190,6 +1240,9 @@ impl<'r> Resolver<'r> {
                 self.meets(value, traits, *allows_unsized, budget)
             }
             (Val::Primitive(a, _), Val::Primitive(b, _)) if a == b => Fit::Yes,
+            (Val::Foreign(a, left), Val::Foreign(b, right)) if a == b => {
+                self.match_args(left, right, bindings, budget)
+            }
             (Val::Type(a, left), Val::Type(b, right)) if a == b => {
                 self.match_args(left, right, bindings, budget)
             }
@@ -1232,7 +1285,7 @@ impl<'r> Resolver<'r> {
         }
         let traits = self.traits();
         let args = match value {
-            Val::Type(_, args) => args.as_ref(),
+            Val::Type(_, args) | Val::Foreign(_, args) => args.as_ref(),
             _ => &[][..],
         };
         let mut fit = Fit::Yes;
@@ -1937,7 +1990,7 @@ impl<'r> Resolver<'r> {
                                 Call::Trait(reach, through)
                             });
                         }
-                        Some(Val::Foreign(_) | Val::Held(..)) => return Call::Undecided,
+                        Some(Val::Foreign(..) | Val::Held(..)) => return Call::Undecided,
                         _ => {}
                     }
                 }
@@ -2180,6 +2233,11 @@ fn specialize_receiver(pattern: &Val, other: &Val, budget: &mut usize) -> Val {
             ) => {
                 given.insert(name.clone(), value.clone());
             }
+            (Val::Foreign(a, left), Val::Foreign(b, right)) if a == b => {
+                for (p, v) in left.iter().zip(right.iter()) {
+                    collect(p, v, given, budget);
+                }
+            }
             (Val::Type(a, left), Val::Type(b, right)) if a == b => {
                 for (p, v) in left.iter().zip(right.iter()) {
                     collect(p, v, given, budget);
@@ -2234,6 +2292,10 @@ fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
             },
             Some(other) => other.clone(),
         },
+        Val::Foreign(name, arguments) => Val::Foreign(
+            name.clone(),
+            arguments.iter().map(|a| substitute(a, given)).collect(),
+        ),
         Val::Type(at, arguments) => Val::Type(
             *at,
             arguments.iter().map(|a| substitute(a, given)).collect(),

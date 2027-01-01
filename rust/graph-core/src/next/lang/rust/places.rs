@@ -37,6 +37,7 @@ pub(crate) struct Name {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Argument {
     Named(Name),
+    Literal(String),
     /// Index in the declaring trait, for substitution in a supertrait.
     Parameter(usize),
     /// `u8`, `str` and the like.
@@ -1131,24 +1132,7 @@ impl Places {
         if path[0] == "Self" {
             return Ty::Unknown;
         }
-        let holder = match last.as_str() {
-            "Box" => Some(Holder::Pointer("Box")),
-            "Rc" => Some(Holder::Pointer("Rc")),
-            "Arc" => Some(Holder::Pointer("Arc")),
-            "Pin" => Some(Holder::Pointer("Pin")),
-            "Vec" => Some(Holder::Many("Vec")),
-            "VecDeque" => Some(Holder::Many("VecDeque")),
-            "HashSet" => Some(Holder::Many("HashSet")),
-            "BTreeSet" => Some(Holder::Many("BTreeSet")),
-            "BinaryHeap" => Some(Holder::Many("BinaryHeap")),
-            "LinkedList" => Some(Holder::Many("LinkedList")),
-            "Option" => Some(Holder::Maybe("Option")),
-            "Result" => Some(Holder::Maybe("Result")),
-            "Mutex" => Some(Holder::Lock("Mutex")),
-            "RwLock" => Some(Holder::Lock("RwLock")),
-            "RefCell" => Some(Holder::Cell),
-            _ => None,
-        };
+        let holder = standard_holder(last);
         if let Some(holder) = holder.filter(|_| !arguments.is_empty()) {
             let held = arguments.into_iter().next().unwrap_or(Ty::Unknown);
             return Ty::Held(holder, Some((cx.scope, path)), Box::new(held));
@@ -1176,9 +1160,8 @@ impl Places {
         };
         match ty.ty() {
             b"primitive_type" => text(ty, src).map_or(Ty::Unknown, Ty::Primitive),
-            b"integer_literal" | b"boolean_literal" | b"char_literal" => {
-                text(ty, src).map_or(Ty::Unknown, Ty::Literal)
-            }
+            b"block" | b"integer_literal" | b"negative_literal" | b"boolean_literal"
+            | b"char_literal" => literal(ty, src).map_or(Ty::Unknown, Ty::Literal),
             b"reference_type" => ty
                 .field(b"type")
                 .map_or(Ty::Unknown, |t| self.read(t, src, cx, depth + 1)),
@@ -1238,6 +1221,26 @@ impl Places {
                 Ty::Named(name, arguments) => {
                     name.resolve(scopes);
                     arguments.iter_mut().for_each(|a| resolve(a, scopes));
+                    // A renamed standard wrapper was not recognizable until
+                    // its import was resolved.
+                    if let Some(TypeRef::Elsewhere {
+                        name,
+                        module: (super::Root::Crate(root), _),
+                        exact: false,
+                    }) = &name.ty
+                    {
+                        if STANDARD_CRATES.contains(&root.as_str()) && !(scopes.workspace)(root) {
+                            if let (Some(holder), Some(held)) =
+                                (standard_holder(name), arguments.first_mut())
+                            {
+                                *ty = Ty::Held(
+                                    holder,
+                                    None,
+                                    Box::new(std::mem::replace(held, Ty::Unknown)),
+                                );
+                            }
+                        }
+                    }
                 }
                 Ty::Bounds { traits, .. } => traits.iter_mut().for_each(|t| t.resolve(scopes)),
                 Ty::Held(_, wrapper, held) => {
@@ -1354,6 +1357,27 @@ impl Places {
         }
         sites.sort_by_key(|s| s.method.start);
         self.sites = sites;
+    }
+}
+
+fn standard_holder(name: &str) -> Option<Holder> {
+    match name {
+        "Box" => Some(Holder::Pointer("Box")),
+        "Rc" => Some(Holder::Pointer("Rc")),
+        "Arc" => Some(Holder::Pointer("Arc")),
+        "Pin" => Some(Holder::Pointer("Pin")),
+        "Vec" => Some(Holder::Many("Vec")),
+        "VecDeque" => Some(Holder::Many("VecDeque")),
+        "HashSet" => Some(Holder::Many("HashSet")),
+        "BTreeSet" => Some(Holder::Many("BTreeSet")),
+        "BinaryHeap" => Some(Holder::Many("BinaryHeap")),
+        "LinkedList" => Some(Holder::Many("LinkedList")),
+        "Option" => Some(Holder::Maybe("Option")),
+        "Result" => Some(Holder::Maybe("Result")),
+        "Mutex" => Some(Holder::Lock("Mutex")),
+        "RwLock" => Some(Holder::Lock("RwLock")),
+        "RefCell" => Some(Holder::Cell),
+        _ => None,
     }
 }
 
@@ -1482,6 +1506,79 @@ fn imported(n: Node, src: &[u8]) -> Vec<String> {
     names
 }
 
+// Normalize only literal nodes. The const parameter fixes the integer
+// type, so radix, separators and an explicit suffix do not affect identity.
+fn literal(n: Node, src: &[u8]) -> Option<String> {
+    let n = if n.ty() == b"block" {
+        let mut items = n
+            .children()
+            .into_iter()
+            .filter(|c| !matches!(c.ty(), b"line_comment" | b"block_comment"));
+        let value = items.next()?;
+        if items.next().is_some() {
+            return None;
+        }
+        value
+    } else {
+        n
+    };
+    let token = text(n, src)?;
+    match n.ty() {
+        b"boolean_literal" => Some(token),
+        b"integer_literal" | b"negative_literal" => {
+            let digits = token.strip_prefix('-').unwrap_or(&token);
+            let (radix, digits) = match digits.as_bytes() {
+                [b'0', b'x', ..] => (16, &digits[2..]),
+                [b'0', b'b', ..] => (2, &digits[2..]),
+                [b'0', b'o', ..] => (8, &digits[2..]),
+                _ => (10, digits),
+            };
+            let digits = digits.split(['i', 'u']).next()?.replace('_', "");
+            let value = u128::from_str_radix(&digits, radix).ok()?;
+            let sign = if token.starts_with('-') && value != 0 {
+                "-"
+            } else {
+                ""
+            };
+            Some(format!("{sign}{value}"))
+        }
+        b"char_literal" => {
+            let quoted = token.strip_prefix('b').unwrap_or(&token);
+            let body = quoted.strip_prefix('\'')?.strip_suffix('\'')?;
+            let value = match body {
+                "\\n" => '\n',
+                "\\r" => '\r',
+                "\\t" => '\t',
+                "\\0" => '\0',
+                "\\'" => '\'',
+                "\\\"" => '"',
+                "\\\\" => '\\',
+                _ if body.starts_with("\\x") => {
+                    char::from(u8::from_str_radix(&body[2..], 16).ok()?)
+                }
+                _ if body.starts_with("\\u{") => {
+                    let hex = body[3..].strip_suffix('}')?.replace('_', "");
+                    char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
+                }
+                _ => {
+                    let mut chars = body.chars();
+                    let c = chars.next()?;
+                    if chars.next().is_some() {
+                        return None;
+                    }
+                    c
+                }
+            };
+            if token.starts_with('b') {
+                Some((value as u32).to_string())
+            } else {
+                Some(format!("{value:?}"))
+            }
+        }
+        _ => None,
+    }
+}
+
 // The type arguments written after a trait's name, `None` for one that is
 // no plain name.
 fn trait_arguments(n: Node, src: &[u8], cx: &Context) -> Vec<Option<Argument>> {
@@ -1509,6 +1606,8 @@ fn trait_arguments(n: Node, src: &[u8], cx: &Context) -> Vec<Option<Argument>> {
         })
         .map(|a| match a.ty() {
             b"primitive_type" => text(a, src).map(Argument::Primitive),
+            b"block" | b"integer_literal" | b"negative_literal" | b"boolean_literal"
+            | b"char_literal" => literal(a, src).map(Argument::Literal),
             b"type_identifier" | b"scoped_type_identifier" => {
                 let path = segments(a, src)?;
                 if path[0] == "Self" {

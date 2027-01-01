@@ -5415,3 +5415,103 @@ fn disjoint<T: Equal + Pick + Allowed>(x: T) { x.pick(); }";
     assert_eq!(rust_lines(lib, "diagonal"), [2, 3, 4]);
     assert_eq!(rust_lines(lib, "disjoint"), [2]);
 }
+
+#[test]
+fn rust_const_argument_values_select_the_same_specialization_across_spellings() {
+    let lib = "struct Buffer<const N: usize>;
+impl Buffer<4> { fn hit(&self) {} }
+impl Buffer<0x5usize> { fn hit(&self) {} }
+fn hex(x: &Buffer<0x4>) { x.hit(); }
+fn octal(x: &Buffer<0o4usize>) { x.hit(); }
+fn binary(x: &Buffer<0b1_00>) { x.hit(); }
+fn decimal(x: &Buffer<0_4_usize>) { x.hit(); }
+fn other(x: &Buffer<5>) { x.hit(); }
+fn different(x: &Buffer<0x6>) { x.hit(); }
+struct Letter<const C: char>;
+impl Letter<'A'> { fn upper(&self) {} }
+fn escape(x: &Letter<'\\x41'>) { x.upper(); }
+fn unicode(x: &Letter<'\\u{41}'>) { x.upper(); }
+fn lower(x: &Letter<'a'>) { x.upper(); }";
+    for caller in ["hex", "octal", "binary", "decimal"] {
+        assert_eq!(rust_lines(lib, caller), [2], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "other"), [3]);
+    assert!(rust_lines(lib, "different").is_empty());
+    assert_eq!(rust_lines(lib, "escape"), [11]);
+    assert_eq!(rust_lines(lib, "unicode"), [11]);
+    assert!(rust_lines(lib, "lower").is_empty());
+}
+
+#[test]
+fn rust_foreign_type_arguments_use_import_paths_and_distinguish_namesakes() {
+    let lib = "use std::string::String as Text;
+use std::string as words;
+use std::io::Error as Io;
+use std::fmt::{Error as Format};
+struct Store<T>(T);
+impl Store<Text> { fn read(&self) {} }
+impl Store<Io> { fn read(&self) {} }
+impl Store<Format> { fn read(&self) {} }
+fn plain(x: &Store<String>) { x.read(); }
+fn qualified(x: &Store<std::string::String>) { x.read(); }
+fn module(x: &Store<words::String>) { x.read(); }
+fn io(x: &Store<std::io::Error>) { x.read(); }
+fn fmt(x: &Store<std::fmt::Error>) { x.read(); }
+fn wrong(x: &Store<std::ffi::CString>) { x.read(); }
+mod local { pub struct String; }
+fn local(x: &Store<local::String>) { x.read(); }";
+    for caller in ["plain", "qualified", "module"] {
+        assert_eq!(rust_lines(lib, caller), [6], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "io"), [7]);
+    assert_eq!(rust_lines(lib, "fmt"), [8]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert!(rust_lines(lib, "local").is_empty());
+}
+
+#[test]
+fn rust_argument_identity_also_controls_trait_bounds_and_repeated_parameters() {
+    let lib = "use std::string::String as Text;
+struct Buffer<const N: usize = 0x04>;
+struct Pair<A,B>(A,B);
+impl<T> Pair<T,T> { fn same(&self) {} }
+fn equal(x: &Pair<Buffer,Buffer<0b100>>) { x.same(); }
+fn unequal(x: &Pair<Buffer,Buffer<5>>) { x.same(); }
+fn renamed(x: &Pair<Vec<Text>,Vec<String>>) { x.same(); }
+trait Read<const N: usize> { fn read(&self); }
+struct Item;
+impl Read<4> for Item { fn read(&self) {} }
+impl Read<5> for Item { fn read(&self) {} }
+fn bounded<T: Read<0x4>>(x: T) { x.read(); }
+trait Accept<T> { fn take(&self); }
+impl Accept<Text> for Item { fn take(&self) {} }
+impl Accept<std::ffi::CString> for Item { fn take(&self) {} }
+fn accept<T: Accept<String>>(x: T) { x.take(); }";
+    assert_eq!(rust_lines(lib, "equal"), [4]);
+    assert!(rust_lines(lib, "unequal").is_empty());
+    assert_eq!(rust_lines(lib, "renamed"), [4]);
+    assert_eq!(rust_lines(lib, "bounded"), [8, 10]);
+    assert_eq!(rust_lines(lib, "accept"), [13, 14]);
+}
+
+#[test]
+fn rust_imported_containers_keep_their_inner_argument_identity() {
+    let lib = "use std::vec::Vec as List;
+use std::string::String as Text;
+use std::collections::BTreeMap as Table;
+struct Store<T>(T);
+impl Store<List<Text>> { fn fetch(&self) {} }
+impl Store<Table<u8,Text>> { fn fetch(&self) {} }
+impl Store<Table<u16,Text>> { fn fetch(&self) {} }
+fn list(x: &Store<Vec<String>>) { x.fetch(); }
+fn map(x: &Store<std::collections::BTreeMap<u16,String>>) { x.fetch(); }
+fn wrong(x: &Store<Table<u8,u16>>) { x.fetch(); }
+struct Tag<const N: usize>;
+impl Tag<3> { fn pick(&self) {} }
+impl Tag<4> { fn pick(&self) {} }
+fn braced(x: &Tag<{0b100}>) { x.pick(); }";
+    assert_eq!(rust_lines(lib, "list"), [5]);
+    assert_eq!(rust_lines(lib, "map"), [7]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert_eq!(rust_lines(lib, "braced"), [13]);
+}
