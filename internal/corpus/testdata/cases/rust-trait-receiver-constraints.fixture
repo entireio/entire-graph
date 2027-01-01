@@ -1,0 +1,20 @@
+fixture-archive v1
+file "src/lib.rs" 783
+pub enum Choice<T = u8, U = T> { Left(T), Right(U) }
+impl Choice<u8, u8> { pub fn pick(&self) -> u8 { 1 } }
+impl Choice<u16, u16> { pub fn pick(&self) -> u8 { 2 } }
+pub fn omitted(x: &Choice) -> u8 { x.pick() }
+pub fn dependent(x: &Choice<u16>) -> u8 { x.pick() }
+
+pub trait Read { fn load(&self) -> u8; }
+pub trait Allowed { fn load(&self) -> u8; }
+pub struct Both;
+pub struct OnlyRead;
+impl Read for Both { fn load(&self) -> u8 { 3 } }
+impl Read for OnlyRead { fn load(&self) -> u8 { 4 } }
+impl Allowed for Both { fn load(&self) -> u8 { 5 } }
+pub fn bounded<T: Read + Allowed>(x: &T) -> u8 { Read::load(x) }
+pub fn opaque(x: &impl Access) -> u8 { Read::load(x) }
+pub trait Access: Read + Allowed {}
+impl Access for Both {}
+pub fn unrestricted(x: &impl Read) -> u8 { Read::load(x) }

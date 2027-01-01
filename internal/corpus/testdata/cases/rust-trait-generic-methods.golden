@@ -1,0 +1,63 @@
+stats files=1 parsed=1 symbols=15 relations=44 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Store 1-1 "pub struct Store<T = u8>"
+symbol Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 3-3 "pub fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 4-4 "pub fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 5-5 "pub fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.dup 6-6 "pub fn dup(&self) -> T" qualified "Store.dup" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:trait:Save 8-8 "pub trait Save"
+symbol Rust:src/lib.rs:method:Save.save 8-8 "fn save(&self) -> u8" qualified "Save.save" in Rust:src/lib.rs:trait:Save
+symbol Rust:src/lib.rs:function:omitted 11-11 "pub fn omitted(s: &Store) -> u8"
+symbol Rust:src/lib.rs:function:explicit 12-12 "pub fn explicit(s: &Store<u8>) -> u8"
+symbol Rust:src/lib.rs:function:wide 13-13 "pub fn wide(s: &Store<u16>) -> u8"
+symbol Rust:src/lib.rs:function:nested 14-14 "pub fn nested(s: &Store<Vec<u8>>) -> u8"
+symbol Rust:src/lib.rs:function:outside 15-15 "pub fn outside(s: &Store<u32>) -> u32"
+symbol Rust:src/lib.rs:function:borrowed 16-16 "pub fn borrowed<'a>(s: &Store<&'a str>) -> &'a str"
+symbol Rust:src/lib.rs:function:source 17-17 "pub fn source() -> Store<u32>"
+symbol Rust:src/lib.rs:function:result 18-18 "pub fn result() -> u8"
+CALLS Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:method:Store.dup type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:outside -> Rust:src/lib.rs:method:Store.dup type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:result -> Rust:src/lib.rs:function:source exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:result -> Rust:src/lib.rs:method:Save.save type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 type_inferred 0.83 file/symbol
+CONSTRUCTS Rust:src/lib.rs:function:source -> Rust:src/lib.rs:struct:Store exact 0.92 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.dup exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Save -> Rust:src/lib.rs:method:Save.save exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:borrowed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:explicit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:nested exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:omitted exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:outside exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:result exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:source exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:wide exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Save.save exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.dup exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Save exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Save exact 0.9 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:outside -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:function:source -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:outside -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:source -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+records sha256 29eda8736f17c13d18c10daa29947d6544ba209c74a465a57e29437754f43254

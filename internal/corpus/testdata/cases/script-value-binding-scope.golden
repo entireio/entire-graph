@@ -1,0 +1,91 @@
+stats files=5 parsed=5 symbols=27 relations=55 partial_failures=0 completeness=ok
+languages Svelte=semantic TypeScript=semantic Vue=semantic
+file "Hidden.vue" Vue
+file "Panel.svelte" Svelte
+file "Panel.tsx" TypeScript
+file "Panel.vue" Vue
+file "actions.ts" TypeScript
+external external:channel:blur channel "blur"
+symbol Vue:Hidden.vue:document:Hidden 1-13 "html document Hidden"
+symbol Vue:Hidden.vue:component:Hidden 1-13 "Vue component Hidden"
+symbol Vue:Hidden.vue:method:setup 7-10 "setup(send)" in Vue:Hidden.vue:component:Hidden
+symbol Svelte:Panel.svelte:component:Panel 1-5 "Svelte component Panel"
+symbol TypeScript:Panel.tsx:function:Panel 2-4 "function Panel()"
+symbol Vue:Panel.vue:document:Panel 1-23 "html document Panel"
+symbol Vue:Panel.vue:component:Panel 1-23 "Vue component Panel"
+symbol Vue:Panel.vue:function:save#sig:ccadba300bc430ac 8-8 "function save()" in Vue:Panel.vue:component:Panel
+symbol Vue:Panel.vue:method:setup 10-20 "setup()" in Vue:Panel.vue:component:Panel
+symbol Vue:Panel.vue:function:save#sig:ccadba300bc430ac#2 11-11 "function save()" in Vue:Panel.vue:method:setup
+symbol Vue:Panel.vue:function:close 12-12 "close = () =>" in Vue:Panel.vue:method:setup
+symbol Vue:Panel.vue:function:replaced 13-13 "replaced = () =>" in Vue:Panel.vue:method:setup
+symbol Vue:Panel.vue:function:multi#sig:3e8b4ff28a26b69e 15-15 "function multi(x: number): void" in Vue:Panel.vue:method:setup
+symbol Vue:Panel.vue:function:multi#sig:20148040fe2fa315 16-16 "function multi(x: string): void" in Vue:Panel.vue:method:setup
+symbol Vue:Panel.vue:function:multi 17-17 "function multi(x: number | string)" in Vue:Panel.vue:method:setup
+symbol TypeScript:actions.ts:function:stable#sig:c40271642e0521b6 1-1 "function stable()"
+symbol TypeScript:actions.ts:function:send 2-2 "function send()"
+symbol TypeScript:actions.ts:function:privateAction 3-3 "function privateAction()"
+symbol TypeScript:actions.ts:function:switched 4-4 "switched = () =>"
+symbol TypeScript:actions.ts:function:choose#sig:f83d33e50c1ed9d9 6-6 "function choose(x: number): void"
+symbol TypeScript:actions.ts:function:choose#sig:3ca3aee6a8f8645a 7-7 "function choose(x: string): void"
+symbol TypeScript:actions.ts:function:choose 8-8 "function choose(x: number | string)"
+symbol TypeScript:actions.ts:function:guard 9-9 "function guard(ok: boolean)"
+symbol TypeScript:actions.ts:function:nested 10-15 "function nested()"
+symbol TypeScript:actions.ts:function:stable#sig:7045a29d2f194bac 11-11 "function stable(x: number): void" in TypeScript:actions.ts:function:nested
+symbol TypeScript:actions.ts:function:stable#sig:15141532273074b6 12-12 "function stable(x: string): void" in TypeScript:actions.ts:function:nested
+symbol TypeScript:actions.ts:function:stable#sig:298bf2c0b86d53aa 13-13 "function stable(x: number | string)" in TypeScript:actions.ts:function:nested
+CONTAINS TypeScript:actions.ts:function:nested -> TypeScript:actions.ts:function:stable#sig:15141532273074b6 exact 1 file/symbol
+CONTAINS TypeScript:actions.ts:function:nested -> TypeScript:actions.ts:function:stable#sig:298bf2c0b86d53aa exact 1 file/symbol
+CONTAINS TypeScript:actions.ts:function:nested -> TypeScript:actions.ts:function:stable#sig:7045a29d2f194bac exact 1 file/symbol
+CONTAINS Vue:Hidden.vue:component:Hidden -> Vue:Hidden.vue:method:setup exact 1 file/symbol
+CONTAINS Vue:Panel.vue:component:Panel -> Vue:Panel.vue:function:save#sig:ccadba300bc430ac exact 1 file/symbol
+CONTAINS Vue:Panel.vue:component:Panel -> Vue:Panel.vue:method:setup exact 1 file/symbol
+CONTAINS Vue:Panel.vue:method:setup -> Vue:Panel.vue:function:close exact 1 file/symbol
+CONTAINS Vue:Panel.vue:method:setup -> Vue:Panel.vue:function:multi exact 1 file/symbol
+CONTAINS Vue:Panel.vue:method:setup -> Vue:Panel.vue:function:multi#sig:20148040fe2fa315 exact 1 file/symbol
+CONTAINS Vue:Panel.vue:method:setup -> Vue:Panel.vue:function:multi#sig:3e8b4ff28a26b69e exact 1 file/symbol
+CONTAINS Vue:Panel.vue:method:setup -> Vue:Panel.vue:function:replaced exact 1 file/symbol
+CONTAINS Vue:Panel.vue:method:setup -> Vue:Panel.vue:function:save#sig:ccadba300bc430ac#2 exact 1 file/symbol
+DEFINES file:Hidden.vue -> Vue:Hidden.vue:component:Hidden exact 1 file/symbol
+DEFINES file:Hidden.vue -> Vue:Hidden.vue:document:Hidden exact 1 file/symbol
+DEFINES file:Hidden.vue -> Vue:Hidden.vue:method:setup exact 1 file/symbol
+DEFINES file:Panel.svelte -> Svelte:Panel.svelte:component:Panel exact 1 file/symbol
+DEFINES file:Panel.tsx -> TypeScript:Panel.tsx:function:Panel exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:component:Panel exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:document:Panel exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:function:close exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:function:multi exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:function:multi#sig:20148040fe2fa315 exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:function:multi#sig:3e8b4ff28a26b69e exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:function:replaced exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:function:save#sig:ccadba300bc430ac exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:function:save#sig:ccadba300bc430ac#2 exact 1 file/symbol
+DEFINES file:Panel.vue -> Vue:Panel.vue:method:setup exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:choose exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:choose#sig:3ca3aee6a8f8645a exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:choose#sig:f83d33e50c1ed9d9 exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:guard exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:nested exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:privateAction exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:send exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:stable#sig:15141532273074b6 exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:stable#sig:298bf2c0b86d53aa exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:stable#sig:7045a29d2f194bac exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:stable#sig:c40271642e0521b6 exact 1 file/symbol
+DEFINES file:actions.ts -> TypeScript:actions.ts:function:switched exact 1 file/symbol
+IMPORTS file:Hidden.vue -> file:actions.ts import_resolved 0.95 module/file
+IMPORTS file:Panel.svelte -> file:actions.ts import_resolved 0.95 module/file
+IMPORTS file:Panel.tsx -> file:actions.ts import_resolved 0.95 module/file
+IMPORTS file:Panel.vue -> file:actions.ts import_resolved 0.95 module/file
+LISTENS_ON Vue:Hidden.vue:component:Hidden -> external:channel:blur pattern 0.6 external/channel
+LISTENS_ON Vue:Panel.vue:component:Panel -> external:channel:blur pattern 0.6 external/channel
+X-ENTIRE:REFERENCES Svelte:Panel.svelte:component:Panel -> TypeScript:actions.ts:function:stable#sig:c40271642e0521b6 import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES TypeScript:Panel.tsx:function:Panel -> TypeScript:actions.ts:function:stable#sig:c40271642e0521b6 import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Vue:Panel.vue:component:Panel -> TypeScript:actions.ts:function:send import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Vue:Panel.vue:component:Panel -> TypeScript:actions.ts:function:stable#sig:c40271642e0521b6 import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Vue:Panel.vue:component:Panel -> Vue:Panel.vue:function:close exact 1 file/symbol
+X-ENTIRE:REFERENCES Vue:Panel.vue:component:Panel -> Vue:Panel.vue:function:save#sig:ccadba300bc430ac#2 exact 1 file/symbol
+X-ENTIRE:REFERENCES Vue:Panel.vue:method:setup -> TypeScript:actions.ts:function:send import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Vue:Panel.vue:method:setup -> TypeScript:actions.ts:function:stable#sig:c40271642e0521b6 import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Vue:Panel.vue:method:setup -> Vue:Panel.vue:function:close exact 1 file/symbol
+X-ENTIRE:REFERENCES Vue:Panel.vue:method:setup -> Vue:Panel.vue:function:save#sig:ccadba300bc430ac#2 exact 1 file/symbol
+records sha256 e0cc9ea57af0f1c5eb6dc60819145a9b36845f2b44c7de80d272d610c973084a

@@ -98,7 +98,11 @@ const commonGuide = verificationGuide + fallbackGuide
 // source-inspection sentence is replaced by the [complete]-marker doctrine, which
 // only makes sense where Graph output is in play. A Brain-only guide keeps the
 // neutral opener.
-const graphCommonGuide = graphVerificationGuide + graphExitStatusGuide + fallbackGuide
+const graphCommonGuide = graphVerificationGuide + graphExitStatusGuide + graphLoggingGuide + fallbackGuide
+
+const graphLoggingGuide = `
+Only use entire graph configure --log=true or --log=false at the user’s request.
+`
 
 // graphExitStatusGuide is SHIPPED text, and it sits directly above the fallback rule on
 // purpose. query, def, neighbors and impact exit 2 on a miss and 3 on an ambiguous name

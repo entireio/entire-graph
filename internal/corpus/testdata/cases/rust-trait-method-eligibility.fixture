@@ -1,0 +1,23 @@
+fixture-archive v1
+file "src/lib.rs" 707
+struct Item;
+impl Item {
+    fn go(&self) -> u8 { 1 }
+    fn reset(&self) -> u8 { 2 }
+}
+trait Act {
+    fn go() -> u8;
+    fn reset() -> u8 { 3 }
+}
+impl Act for Box<&Item> { fn go() -> u8 { 4 } }
+impl Act for Box<Item> { fn go() -> u8 { 5 } }
+fn borrowed(x: Box<&Item>) -> u8 { x.go() }
+fn provided(x: Box<&Item>) -> u8 { x.reset() }
+fn owned(x: Box<Item>) -> u8 { x.go() }
+fn associated() -> u8 { <Box<&Item> as Act>::go() }
+fn defaulted() -> u8 { <Box<&Item> as Act>::reset() }
+trait Run { fn go(&self) -> u8; }
+impl Run for Box<&&Item> { fn go(&self) -> u8 { 6 } }
+impl Act for Box<&&Item> { fn go() -> u8 { 7 } }
+fn competing(x: Box<&&Item>) -> u8 { x.go() }
+fn through_bound<T: Act>() -> u8 { T::go() }

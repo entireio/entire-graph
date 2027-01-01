@@ -121,7 +121,7 @@ func buildCompletenessScope(snapshot sem.ProviderSnapshot, queryLanguage string)
 			continue
 		}
 		language := languageByPath[filepath.ToSlash(warning.FilePath)]
-		if !diagnosticInScope(queryLanguage, language, warning.FilePath) {
+		if !sem.IsWalkInputWarning(warning.Code) && !diagnosticInScope(queryLanguage, language, warning.FilePath) {
 			scope.OtherFailures++
 			if language == "" {
 				language = "unknown"
@@ -364,4 +364,15 @@ func writeRunWarningLines(out io.Writer, written []byte, warnings []sem.Provider
 	}
 	_, err := out.Write(appendWarningLines(lines, reported))
 	return err
+}
+
+// Compact lookups normally omit the full coverage table. Include it when
+// the inventory or resolver had to skip an input, even on a miss.
+func walkCompleteness(snapshot sem.ProviderSnapshot) *sem.CompletenessReport {
+	for _, w := range snapshot.Header.Warnings {
+		if sem.IsWalkInputWarning(w.Code) {
+			return &snapshot.Header.Completeness
+		}
+	}
+	return nil
 }

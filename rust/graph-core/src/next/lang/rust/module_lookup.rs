@@ -1,5 +1,12 @@
 use super::*;
 impl<'a> Modules<'a> {
+    pub(in crate::edges) fn rust_registry(&self) -> &RustRegistry {
+        &self.rust
+    }
+    pub(in crate::edges) fn inventory(&self) -> &'a Inventory {
+        self.inv
+    }
+
     pub(in crate::edges) fn rust_visible_package(&self, from: &str, to: &str) -> bool {
         self.rust.visible_package(from, to)
     }

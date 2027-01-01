@@ -1,0 +1,48 @@
+fixture-archive v1
+file "Cargo.toml" 63
+[package]
+name = "reexport"
+version = "0.1.0"
+edition = "2021"
+
+file "src/exports.rs" 28
+pub use crate::real as api;
+
+file "src/lib.rs" 337
+pub mod exports;
+pub mod made;
+pub mod other;
+
+impl crate::exports::api::Store {
+    pub fn load(&self) {
+        self.next();
+    }
+
+    pub fn next(&self) {}
+}
+
+impl crate::made::api::Queue {
+    pub fn push(&self) {
+        self.grow();
+    }
+
+    pub fn grow(&self) {}
+}
+
+pub mod real {
+    pub struct Store;
+    pub struct Queue;
+}
+
+file "src/made.rs" 51
+crate::outside_macro!(pub use crate::real as api);
+
+file "src/other.rs" 120
+pub struct Store;
+pub struct Queue;
+
+pub fn wrong(store: &Store, queue: &Queue) {
+    store.load();
+    queue.push();
+}
+

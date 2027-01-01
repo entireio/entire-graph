@@ -102,6 +102,17 @@ a loopback host, for its tests). The analysis it runs stays local.
   fallbacks apply their no-follow rule before considering a directory entry.
   This prevents an untracked gitfile from making Git resolve a UNC or off-volume
   target before the post-listing Git-directory excluder can observe it.
+- `unused` also lists the regular files Git tracks (and, for the working tree,
+  the untracked files it does not ignore) and searches their text for the names
+  of definitions, up to 16 MiB per file and 1 GiB outside the index. This
+  includes files that `.graphignore` and caller ignore files keep out of the
+  index. The metadata and worktree gates above run before Git lists anything.
+  When they refuse, only indexed files are searched and
+  `W_UNUSED_SCAN_INCOMPLETE` says so. Credential stores are left out by the
+  built-in list, and so are Git directories and paths through a symbolic link.
+  For a match outside the index, the answer says that the name occurs in such a
+  file, without naming the file or quoting it. The warning can name files that
+  were not searched.
 - `stats` applies the same worktree safety gate before sampling on-disk file
   sizes. Transcript-derived top-hit paths are confined beneath the selected
   repository and measured with a final-component no-follow lookup; an unsafe
@@ -608,3 +619,15 @@ with `--head`. Bulk streams and ref-based analysis default to committed state
 (`--worktree` opts the streams into the working tree). A result is therefore
 always attributable to one requested repository view; the cache keying that
 preserves this is described in the [operations cache guide](operations.md#cache).
+
+## Local invocation records
+
+[Invocation logging](operations.md#invocation-logging) is off by default.
+When enabled by the user, the CLI sends arguments, input, output, diagnostics
+and available caller session identifiers to a local writer over a Unix
+domain socket or Windows named pipe. It opens no network listener. The
+writer creates private JSONL files under the plugin data directory outside
+the cache families. They may contain sensitive material even when Graph's
+source indexing exclusions apply. Neither `--no-cache` nor cache pruning
+disables or clears this log. Only enable it for a trusted local user profile
+and private local storage.

@@ -1,0 +1,48 @@
+stats files=2 parsed=2 symbols=14 relations=29 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "Actions.ts" TypeScript
+file "Panel.js" JavaScript
+symbol TypeScript:Actions.ts:class:Actions 1-14 "class Actions"
+symbol TypeScript:Actions.ts:method:Actions.send 2-2 "send()" qualified "Actions.send" in TypeScript:Actions.ts:class:Actions
+symbol TypeScript:Actions.ts:method:Actions.save 3-3 "save()" qualified "Actions.save" in TypeScript:Actions.ts:class:Actions
+symbol TypeScript:Actions.ts:method:Actions.𐐀run 4-4 "𐐀run()" qualified "Actions.𐐀run" in TypeScript:Actions.ts:class:Actions
+symbol TypeScript:Actions.ts:method:Actions.keep 5-5 "keep()" qualified "Actions.keep" in TypeScript:Actions.ts:class:Actions
+symbol TypeScript:Actions.ts:method:Actions.constructor 6-12 "constructor()" qualified "Actions.constructor" in TypeScript:Actions.ts:class:Actions
+symbol TypeScript:Actions.ts:method:Actions.show 13-13 "show()" qualified "Actions.show" in TypeScript:Actions.ts:class:Actions
+symbol JavaScript:Panel.js:class:Panel 1-13 "class Panel"
+symbol JavaScript:Panel.js:method:Panel.work 2-2 "work()" qualified "Panel.work" in JavaScript:Panel.js:class:Panel
+symbol JavaScript:Panel.js:method:Panel.task 4-4 "task()" qualified "Panel.task" in JavaScript:Panel.js:class:Panel
+symbol JavaScript:Panel.js:method:Panel.𐐀load 7-7 "𐐀load()" qualified "Panel.𐐀load" in JavaScript:Panel.js:class:Panel
+symbol JavaScript:Panel.js:method:Panel.𐐁load 9-9 "𐐁load()" qualified "Panel.𐐁load" in JavaScript:Panel.js:class:Panel
+symbol JavaScript:Panel.js:method:Panel.visible 10-10 "visible()" qualified "Panel.visible" in JavaScript:Panel.js:class:Panel
+symbol JavaScript:Panel.js:method:Panel.show 12-12 "show()" qualified "Panel.show" in JavaScript:Panel.js:class:Panel
+CONTAINS JavaScript:Panel.js:class:Panel -> JavaScript:Panel.js:method:Panel.show exact 1 file/symbol
+CONTAINS JavaScript:Panel.js:class:Panel -> JavaScript:Panel.js:method:Panel.task exact 1 file/symbol
+CONTAINS JavaScript:Panel.js:class:Panel -> JavaScript:Panel.js:method:Panel.visible exact 1 file/symbol
+CONTAINS JavaScript:Panel.js:class:Panel -> JavaScript:Panel.js:method:Panel.work exact 1 file/symbol
+CONTAINS JavaScript:Panel.js:class:Panel -> JavaScript:Panel.js:method:Panel.𐐀load exact 1 file/symbol
+CONTAINS JavaScript:Panel.js:class:Panel -> JavaScript:Panel.js:method:Panel.𐐁load exact 1 file/symbol
+CONTAINS TypeScript:Actions.ts:class:Actions -> TypeScript:Actions.ts:method:Actions.constructor exact 1 file/symbol
+CONTAINS TypeScript:Actions.ts:class:Actions -> TypeScript:Actions.ts:method:Actions.keep exact 1 file/symbol
+CONTAINS TypeScript:Actions.ts:class:Actions -> TypeScript:Actions.ts:method:Actions.save exact 1 file/symbol
+CONTAINS TypeScript:Actions.ts:class:Actions -> TypeScript:Actions.ts:method:Actions.send exact 1 file/symbol
+CONTAINS TypeScript:Actions.ts:class:Actions -> TypeScript:Actions.ts:method:Actions.show exact 1 file/symbol
+CONTAINS TypeScript:Actions.ts:class:Actions -> TypeScript:Actions.ts:method:Actions.𐐀run exact 1 file/symbol
+DEFINES file:Actions.ts -> TypeScript:Actions.ts:class:Actions exact 1 file/symbol
+DEFINES file:Actions.ts -> TypeScript:Actions.ts:method:Actions.constructor exact 1 file/symbol
+DEFINES file:Actions.ts -> TypeScript:Actions.ts:method:Actions.keep exact 1 file/symbol
+DEFINES file:Actions.ts -> TypeScript:Actions.ts:method:Actions.save exact 1 file/symbol
+DEFINES file:Actions.ts -> TypeScript:Actions.ts:method:Actions.send exact 1 file/symbol
+DEFINES file:Actions.ts -> TypeScript:Actions.ts:method:Actions.show exact 1 file/symbol
+DEFINES file:Actions.ts -> TypeScript:Actions.ts:method:Actions.𐐀run exact 1 file/symbol
+DEFINES file:Panel.js -> JavaScript:Panel.js:class:Panel exact 1 file/symbol
+DEFINES file:Panel.js -> JavaScript:Panel.js:method:Panel.show exact 1 file/symbol
+DEFINES file:Panel.js -> JavaScript:Panel.js:method:Panel.task exact 1 file/symbol
+DEFINES file:Panel.js -> JavaScript:Panel.js:method:Panel.visible exact 1 file/symbol
+DEFINES file:Panel.js -> JavaScript:Panel.js:method:Panel.work exact 1 file/symbol
+DEFINES file:Panel.js -> JavaScript:Panel.js:method:Panel.𐐀load exact 1 file/symbol
+DEFINES file:Panel.js -> JavaScript:Panel.js:method:Panel.𐐁load exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:Panel.js:method:Panel.show -> JavaScript:Panel.js:method:Panel.visible exact 1 file/symbol
+X-ENTIRE:REFERENCES JavaScript:Panel.js:method:Panel.show -> JavaScript:Panel.js:method:Panel.𐐁load exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:Actions.ts:method:Actions.show -> TypeScript:Actions.ts:method:Actions.keep exact 1 file/symbol
+records sha256 fe46d266067a8cbc636a2c50e0beec5d4fd76067dd2b9e0576849bf31cc94d43

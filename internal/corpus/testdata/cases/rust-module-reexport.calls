@@ -1,0 +1,9 @@
+A Rust impl whose path leads through a module re-exported under another name, or one no module is found for, stays with the type of its own file, not with a namesake elsewhere
++ Rust:src/lib.rs:method:Store.load -> Rust:src/lib.rs:method:Store.next type_inferred
++ Rust:src/lib.rs:method:Queue.push -> Rust:src/lib.rs:method:Queue.grow type_inferred
+- Rust:src/other.rs:function:wrong -> Rust:src/lib.rs:method:Store.load
+- Rust:src/other.rs:function:wrong -> Rust:src/lib.rs:method:Queue.push
++ CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load
+- CONTAINS Rust:src/other.rs:struct:Store -> Rust:src/lib.rs:method:Store.load
++ CONTAINS Rust:src/lib.rs:struct:Queue -> Rust:src/lib.rs:method:Queue.push
+- CONTAINS Rust:src/other.rs:struct:Queue -> Rust:src/lib.rs:method:Queue.push

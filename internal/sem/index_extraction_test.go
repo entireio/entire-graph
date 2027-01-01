@@ -253,6 +253,56 @@ func TestRoutedIndexResolutionNegativeLookup(t *testing.T) {
 	checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
 }
 
+// The impl and both candidate types stay unchanged. Only the sibling
+// re-export tells us which Calls owns drive and receives self.other().
+func TestIndexRustImplFollowsSiblingReexport(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	for _, route := range []string{"off", "rust", "all"} {
+		t.Run(route, func(t *testing.T) {
+			t.Setenv(nextEnv, route)
+			repo, dir := cacheTestRepo(t), t.TempDir()
+			git(t, repo, "rm", "app.go")
+			write(t, repo, "src/lib.rs", "pub mod a; pub mod b; pub mod export; pub mod actions;\n")
+			for _, module := range []string{"a", "b"} {
+				write(t, repo, "src/"+module+".rs", `pub struct Calls;
+impl Calls { pub fn other(&self) {} }
+`)
+			}
+			write(t, repo, "src/actions.rs", `use crate::export::Calls;
+impl Calls { pub fn drive(&self) { self.other(); } }
+`)
+			const version = "rust-impl-reexport"
+			var reused int
+			opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
+			for i, module := range []string{"a", "b"} {
+				write(t, repo, "src/export.rs", "pub use crate::"+module+"::Calls;\n")
+				ancestorTestCommit(t, repo, "export "+module)
+				snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
+				if err != nil || hit || (i > 0 && reused != 4) {
+					t.Fatalf("export=%s hit=%v reused=%d err=%v", module, hit, reused, err)
+				}
+				const drive = ":src/actions.rs:method:Calls.drive"
+				var owners, calls []string
+				for _, edge := range snap.Relations {
+					if edge.Type == "CONTAINS" && strings.HasSuffix(edge.ToID, drive) {
+						owners = append(owners, edge.FromID)
+					}
+					if edge.Type == "CALLS" && strings.HasSuffix(edge.FromID, drive) {
+						calls = append(calls, edge.ToID)
+					}
+				}
+				target := ":src/" + module + ".rs:"
+				if len(owners) != 1 || !strings.HasSuffix(owners[0], target+"struct:Calls") ||
+					len(calls) != 1 || !strings.HasSuffix(calls[0], target+"method:Calls.other") {
+					t.Fatalf("export=%s drive owners=%v calls=%v", module, owners, calls)
+				}
+				checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+			}
+		})
+	}
+}
+
 // rustc MIR retains both calls when a sibling function defines its own
 // dbg! macro. A third spelling exercises another previously unseen tree.
 func TestRoutedIndexRustLocalMacroRename(t *testing.T) {
@@ -477,7 +527,7 @@ func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
 	if MeasureCache(dir).Families["extraction"] == 0 {
 		t.Fatal("pack not measured")
 	}
-	if _, err := PruneCache(dir, CachePruneOptions{Now: time.Now().Add(48 * time.Hour), OlderThan: 24 * time.Hour}); err != nil {
+	if _, err := PruneCache(t.Context(), dir, CachePruneOptions{Now: time.Now().Add(48 * time.Hour), OlderThan: 24 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	if f, err := c.entry.open(); err == nil {

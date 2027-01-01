@@ -400,6 +400,19 @@ var commandDocs = []commandDoc{
 		examples: []string{"entire graph entry-points --repo .", "entire graph entry-points --repo . --kind route --format json"},
 	},
 	{
+		name:    "unused",
+		group:   groupInspect,
+		summary: "Functions, methods and types nothing uses",
+		usage:   []string{"entire graph unused --repo . [--status unused,test-only,exported,mentioned,implicit|all] [--in DIR] [--limit 100] [--format text|json]"},
+		long:    "Lists definitions that no recorded relation uses and whose name is written nowhere else in the repository. Because static relations miss some calls, a definition without a recorded use gets another status when it could still be used: test-only (only tests use it), exported (code outside the repository can use it), mentioned (its name is written elsewhere, with the first place), or implicit (a decorator, an override, a trait, a base type or a conventional name means a language, framework or runtime may call it). The default answer lists unused and counts the others. Checks C, C#, Go, Java, JavaScript, Python, Rust and TypeScript outside test code, and counts definitions in other languages as not checked. Something used only by unused code is not listed until that code is removed. A name built entirely at run time, or written only in a file Git ignores, is missed, so check before deleting. Requires the full profile. Finding nothing is a successful result. JSON answers carry next_steps.",
+		flags: append([]flagDoc{
+			{name: "--status", arg: "STATUS[,STATUS...]", def: "unused", desc: "Statuses to list: unused, test-only, exported, mentioned, implicit or all"},
+			{name: "--in", arg: "DIR", desc: "Only list definitions in this directory; uses anywhere still count"},
+			{name: "--limit", arg: "n", def: "100", desc: "Max definitions listed"},
+		}, graphLookupDocs("full")...),
+		examples: []string{"entire graph unused --repo .", "entire graph unused --repo . --in internal --status unused,test-only --format json"},
+	},
+	{
 		name:    "cycles",
 		group:   groupInspect,
 		summary: "File import cycles and single edges between components",
@@ -669,6 +682,14 @@ var commandDocs = []commandDoc{
 		usage:    []string{"entire graph help [command]"},
 		long:     "Without a command, prints the grouped command listing. With a command, shows the same details as `entire graph <command> --help`.",
 		examples: []string{"entire graph help", "entire graph help setup"},
+	},
+	{
+		name: "configure", group: groupMeta,
+		summary:  "Turn local invocation logging on or off for this user",
+		usage:    []string{"entire graph configure --log=true|false"},
+		long:     "Records arguments, task input, stdout, stderr and exit status across repositories. May include sensitive source and credentials. Off by default. ENTIRE_GRAPH_LOG=0 or 1 overrides the user setting.",
+		flags:    []flagDoc{{name: "--log", desc: "true or false, stored in global graph.log"}},
+		examples: []string{"entire graph configure --log=true", "entire graph configure --log=false"},
 	},
 	{
 		name:    "doctor",

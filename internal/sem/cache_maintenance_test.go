@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -156,7 +157,7 @@ func TestPruneCacheRemovesOldGraphArtifactsAndKeepsEverythingElse(t *testing.T) 
 	foreignAtRoot := plantCacheFile(t, cacheDir, testArtifactKey+".json.gz", 60*24*time.Hour)
 	foreignFamily := plantCacheFile(t, filepath.Join(cacheDir, "mine", "v1"), testArtifactKey+".json.gz", 60*24*time.Hour)
 
-	dry, err := PruneCache(cacheDir, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
+	dry, err := PruneCache(t.Context(), cacheDir, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestPruneCacheRemovesOldGraphArtifactsAndKeepsEverythingElse(t *testing.T) 
 	}
 	assertCacheFile(t, oldEntry, true)
 
-	result, err := PruneCache(cacheDir, CachePruneOptions{OlderThan: 30 * 24 * time.Hour})
+	result, err := PruneCache(t.Context(), cacheDir, CachePruneOptions{OlderThan: 30 * 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +199,7 @@ func TestPruneCacheNeverFollowsLinksOutOfTheCache(t *testing.T) {
 	cacheSymlinkOrSkip(t, outsideFamily, filepath.Join(cacheDir, "records"))
 	control := plantCacheFile(t, version, strings.Repeat("ef", 32)+".json.gz", 60*24*time.Hour)
 
-	if _, err := PruneCache(cacheDir, CachePruneOptions{OlderThan: 24 * time.Hour}); err != nil {
+	if _, err := PruneCache(t.Context(), cacheDir, CachePruneOptions{OlderThan: 24 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{outsideFile, outsideInVersion, outsideInGroup, outsideInFamily} {
@@ -211,7 +212,7 @@ func TestPruneCacheRefusesCacheInRefusedCheckout(t *testing.T) {
 	repo := writeRepoConfig(t, "[include]\n\tpath = ../other\n")
 	cacheDir := filepath.Join(repo, "graphcache")
 	old := plantCacheFile(t, filepath.Join(cacheDir, "search", "search-snapshot-v1-1"), testArtifactKey+".json.gz", 60*24*time.Hour)
-	_, err := PruneCache(cacheDir, CachePruneOptions{OlderThan: 24 * time.Hour})
+	_, err := PruneCache(t.Context(), cacheDir, CachePruneOptions{OlderThan: 24 * time.Hour})
 	if !errors.Is(err, ErrCacheInRefusedCheckout) {
 		t.Fatalf("prune error = %v, want ErrCacheInRefusedCheckout", err)
 	}
@@ -236,7 +237,7 @@ func TestPruneCacheSkipsVersionWithLiveLock(t *testing.T) {
 	if !cacheVersionHoldsLiveLock(mustOpenRoot(t, version)) {
 		t.Skip("this platform cannot observe a lock held by the same process")
 	}
-	result, err := PruneCache(cacheDir, CachePruneOptions{OlderThan: 24 * time.Hour})
+	result, err := PruneCache(t.Context(), cacheDir, CachePruneOptions{OlderThan: 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +319,7 @@ func TestCacheMaintenanceSkipsDirectoriesThatAreNotGeneratedVersions(t *testing.
 	statsStaging := plantCacheFile(t, filepath.Join(cacheDir, "stats", "v5"), testStagingName, 60*24*time.Hour)
 
 	sweepStaleCacheStaging(cacheDir, time.Now())
-	if _, err := PruneCache(cacheDir, CachePruneOptions{OlderThan: 24 * time.Hour}); err != nil {
+	if _, err := PruneCache(t.Context(), cacheDir, CachePruneOptions{OlderThan: 24 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{fixtureArtifact, fixtureStaging, unversioned} {
@@ -343,4 +344,16 @@ func TestIndexCacheVersionUseSweepsDespiteAFreshMarker(t *testing.T) {
 	assertCacheFile(t, stale, true)
 	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
 	assertCacheFile(t, stale, false)
+}
+
+func TestPruneCacheCancelled(t *testing.T) {
+	cache := t.TempDir()
+	name := plantCacheFile(t, filepath.Join(cache, "search", searchSnapshotCacheVersion()), testArtifactKey+".json.gz", 48*time.Hour)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	result, err := PruneCache(ctx, cache, CachePruneOptions{OlderThan: time.Hour})
+	if !errors.Is(err, context.Canceled) || result.RemovedFiles != 0 {
+		t.Fatalf("prune %+v: %v", result, err)
+	}
+	assertCacheFile(t, name, true)
 }

@@ -189,23 +189,17 @@ type ExplainResponse struct {
 	Commit           string `json:"commit,omitempty"`
 	Tree             string `json:"tree,omitempty"`
 	WorktreeSnapshot bool   `json:"worktree_snapshot,omitempty"`
-	// Warnings reports what went wrong in this run's own work rather than the
-	// graph's diagnostics (explainWarnings), such as a sqlite store this run
-	// could not write or a --head file that differs in the working tree
-	// (withHeadDriftWarnings). Absent when there is none.
-	Warnings []sem.ProviderWarning `json:"warnings,omitempty"`
+	// Warnings includes run failures and skipped walk inputs.
+	Warnings     []sem.ProviderWarning   `json:"warnings,omitempty"`
+	Completeness *sem.CompletenessReport `json:"completeness,omitempty"`
 }
 
-// explainWarnings selects the snapshot warnings explain reports. Explain has
-// never printed the graph's own diagnostics, and a working-tree snapshot
-// always carries one, so passing them all through would change every answer.
-// A failed store write is different: it is this run's partial failure, and
-// it is never dropped silently. def's text and agent cards report the same
-// selection.
+// Show run failures and policy gaps even on the compact def and explain
+// cards. A skipped rule can change which declarations are visible.
 func explainWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 	var reported []sem.ProviderWarning
 	for _, warning := range warnings {
-		if sem.IsRunWarning(warning.Code) {
+		if sem.IsRunWarning(warning.Code) || sem.IsWalkInputWarning(warning.Code) {
 			reported = append(reported, warning)
 		}
 	}
@@ -265,7 +259,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	// Echo the original bytes, including any byte order mark. Only the
 	// diagnostic scanner needs the UTF-8 view of the log.
 	echo := &explainEchoWriter{out: opts.Stdout}
-	var raw io.Reader = input
+	raw := opts.recorder.Input(input)
 	if flags.Echo {
 		raw = io.TeeReader(raw, echo)
 	}
@@ -325,6 +319,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	useHead := !snapshotUsesWorktree(snapshot)
 	response.Commit, response.Tree = snapshot.Header.Commit, snapshot.Header.Tree
 	response.WorktreeSnapshot = !useHead
+	response.Completeness = walkCompleteness(snapshot)
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), explainWarnings(snapshot.Header.Warnings), func() []string { return answerFilePaths(response) })
 	switch flags.Format {
 	case "json":
@@ -674,6 +669,8 @@ func RenderExplainWithProvenance(response ExplainResponse, maxBytes int, useHead
 func appendWarningLines(block []byte, warnings []sem.ProviderWarning) []byte {
 	for _, warning := range warnings {
 		switch {
+		case sem.IsWalkInputWarning(warning.Code):
+			block = fmt.Appendf(block, "- warning %s: %s %s (coverage degraded)\n", warning.Code, termsafe.Line(warning.FilePath), termsafe.Line(warning.Detail))
 		case warning.Code == sem.HeadDriftUncheckedCode:
 			block = fmt.Appendf(block, "- warning %s: %s; any of them may have changed since HEAD, rerun without --head to read them\n",
 				warning.Code, termsafe.Line(warning.Detail))

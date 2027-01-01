@@ -108,6 +108,8 @@ the answer is on stdout. Exit 2 means nothing matched exactly: pick one of the p
 candidates or rephrase. Exit 3 means a name has several definitions: rerun with
 --file, --line or --kind to pick one. Only another non-zero status is a failed query.
 
+Only use entire graph configure --log=true or --log=false at the user’s request.
+
 If a Graph or Brain query fails, report the failure and fall back to direct source
 inspection FOR THAT QUERY ONLY. One failure does not retire the tool: ask the next
 question through it. Do not automatically install, configure, or repair tools.

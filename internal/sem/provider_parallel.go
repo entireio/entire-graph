@@ -11,6 +11,73 @@ import (
 	"github.com/entireio/entire-graph/internal/physicalcpu"
 )
 
+// Check packet boundaries in the raw bytes. Single-byte decoding can
+// expand the payload and hide the repeated sync and adaptation flags.
+func transportStream(raw string) bool {
+	if len(raw) < 3*188 {
+		return false
+	}
+	for i := 0; i+188 <= len(raw); i += 188 {
+		if raw[i] != 0x47 || raw[i+3]&0x30 == 0 {
+			return false
+		}
+	}
+	return !utf8.ValidString(raw) || strings.IndexFunc(raw, func(b rune) bool { return b < 9 || b > 13 && b < 32 && b != 27 || b == 127 }) >= 0
+}
+
+// Keep a text file with localized corruption recoverable. Complete clean
+// lines must account for a majority of bytes. An unmarked wide Latin-1
+// stream retains its normal encoding policy, without guessing a decoder.
+func binarySource(text string) bool {
+	control := func(b byte) bool { return b < 9 || (b > 13 && b < 32 && b != 27) || b == 127 }
+	nul := strings.IndexByte(text, 0) >= 0
+	controls := 0
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		if control(b) {
+			controls++
+		}
+	}
+	if !nul && (controls < 4 || controls <= len(text)/20) {
+		return false
+	}
+	if nul && len(text)%2 == 0 {
+		low := 0
+		if text[0] == 0 {
+			low = 1
+		}
+		wide, ascii := true, false
+		for i := 0; i < len(text); i += 2 {
+			b := text[i+low]
+			ascii = ascii || b < 128
+			if text[i+1-low] != 0 || !(b >= 32 && b < 127 || b >= 9 && b <= 13 || b >= 160) {
+				wide = false
+				break
+			}
+		}
+		if wide && ascii {
+			return false
+		}
+	}
+	half, clean := len(text)/2, 0
+	for {
+		line, rest, ok := strings.Cut(text, "\n")
+		if !ok {
+			break
+		}
+		plain := utf8.ValidString(line)
+		for i := 0; plain && i < len(line); i++ {
+			b := line[i]
+			plain = !control(b)
+		}
+		if plain {
+			clean += len(line) + 1
+		}
+		text = rest
+	}
+	return clean <= half
+}
+
 // providerFileResult is the ordered handoff between independent file workers
 // and the single snapshot reducer. More parse products are added by the
 // provider without changing the scheduling contract.
@@ -316,6 +383,24 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		// Only the raw bytes say so: the view above is already decoded.
 		ByteOrderMarked: hasSourceByteOrderMark(content),
 		Generated:       generatedSourceHeader(view),
+	}
+	// Test the decoded view before minification, import scans or parser
+	// dispatch. Invalid marked input keeps its encoding diagnostic.
+	if !file.ByteOrderMarked && (transportStream(content) || binarySource(view)) {
+		if pascalInclude(path, language) {
+			// The Pascal classifier counts tokens. Whitespace and comments can
+			// push the first declaration past any fixed byte prefix.
+			result.source = content
+		} else if !scriptContentMatches(path, language, view) {
+			return providerFileResult{index: index, path: path}
+		}
+		result.language, result.file = language, &file
+		result.failures = []PartialFailure{{
+			Code: "E_BINARY", Severity: "warning", FilePath: path, Language: language, EffectScope: EffectScopeFile,
+			EffectOnCompleteness: "file record emitted but symbol parsing skipped",
+			Detail:               "binary content detected before parsing",
+		}}
+		return result
 	}
 	if !forRust && skipFastProfilePerSymbolScan(spec, language) {
 		if stop() {

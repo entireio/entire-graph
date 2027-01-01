@@ -1,0 +1,9 @@
+Reads can depend on a view or a unique qualified table. An ambiguous short name, a CTE, a string and a foreign key to a view supply no target.
++ USES_TYPE SQL:db/report.sql:view:report -> SQL:db/schema.sql:view:active name_only
++ USES_TYPE SQL:db/schema.sql:view:active -> SQL:db/schema.sql:table:users
++ USES_TYPE file:db/report.sql -> SQL:db/schema.sql:table:app.audit exact
+- USES_TYPE file:db/report.sql -> SQL:db/schema.sql:table:a.dup
+- USES_TYPE file:db/report.sql -> SQL:db/schema.sql:table:b.dup
+- USES_TYPE file:db/report.sql -> SQL:db/schema.sql:table:orders
+- USES_TYPE file:db/report.sql -> SQL:db/schema.sql:table:users
+- USES_TYPE SQL:db/constraints.sql:table:details -> SQL:db/schema.sql:view:active

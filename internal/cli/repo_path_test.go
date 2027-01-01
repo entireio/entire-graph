@@ -34,6 +34,7 @@ func repoPathCommands(t *testing.T) [][]string {
 		{"file", "a.go"},
 		{"path", "--from", "A", "--to", "B"},
 		{"entry-points"},
+		{"unused"},
 		{"cycles"},
 		{"check-imports", "--from", "a", "--forbid-import", "b"},
 		{"relation-diff"},

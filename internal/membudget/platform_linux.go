@@ -128,3 +128,23 @@ func residentBytes(pid int) int64 {
 	}
 	return pages * page
 }
+
+// The children list belongs to the spawning thread, which may be any
+// extraction thread. A thread or child can exit during a sample.
+func childPIDs(pid int) []int {
+	return taskChildren(os.DirFS("/"), pid)
+}
+
+func taskChildren(root fs.FS, pid int) []int {
+	dir := "proc/" + strconv.Itoa(pid) + "/task"
+	threads, _ := fs.ReadDir(root, dir)
+	var children []int
+	for _, thread := range threads {
+		for _, field := range strings.Fields(readStat(root, dir+"/"+thread.Name()+"/children")) {
+			if child, err := strconv.Atoi(field); err == nil && child > 0 {
+				children = append(children, child)
+			}
+		}
+	}
+	return children
+}

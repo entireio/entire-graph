@@ -191,6 +191,12 @@ func TestPathOutputCommandCancelTerminatesDescendantsHoldingTheStdoutPipe(t *tes
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPathOutputCommandCancelTerminatesDescendantsHoldingTheStdoutPipe$")
+	called := false
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		called = true
+		return kill()
+	}
 	cmd.Env = append(os.Environ(), pathOutputJobHelperEnv+"=launcher")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	launch, err := preparePathOutputCommand(cmd)
@@ -248,6 +254,9 @@ func TestPathOutputCommandCancelTerminatesDescendantsHoldingTheStdoutPipe(t *tes
 	}
 	if waitErr := cmd.Wait(); !errors.Is(waitErr, context.Canceled) {
 		t.Fatalf("Wait after whole-job cancellation = %v, want context.Canceled so truncated output cannot be accepted", waitErr)
+	}
+	if !called {
+		t.Fatal("job termination discarded the command cancellation callback")
 	}
 }
 

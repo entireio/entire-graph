@@ -108,21 +108,7 @@ impl Calls<'_> {
                                 continue;
                             }
                             if !self.rust_factory_owned_by(from, at) {
-                                // When both routes claimed the outer item,
-                                // retain the original path evidence for now.
-                                // The bare scanner skips names such as
-                                // new and make, even with one candidate.
-                                if crate::edges::resolver::ignored_call(
-                                    name.as_str().as_bytes(),
-                                    false,
-                                ) {
-                                    continue;
-                                }
-                                let bare = self.targets(Some(from), name.as_str(), false);
-                                if !matches!(bare.as_slice(), [r] if r.resolution == "name_only" && r.to_id == to.id)
-                                {
-                                    continue;
-                                }
+                                continue;
                             }
                             site = Some(at);
                         }
@@ -555,13 +541,14 @@ fn rustc_associated_paths_and_nested_functions() {
 
 #[test]
 fn rustc_nested_unique_preserves_old_path_evidence_and_alias_is_local() {
-    // MIR attributes make_unique only to nested. Until both engines stop
-    // emitting the extra edge, keep the original path evidence for it.
-    for (app, local, other, target, confidence) in [
+    // Only the nested function evaluates the path. It keeps the module
+    // evidence, while the alias in the second case stays local.
+    for (app, local, other, caller, target, confidence) in [
         (
             "mod data;\nuse crate::data::Item;\npub fn run(){ fn nested(){Item::make_unique();} }",
             "pub struct Item;\nimpl Item {pub fn make_unique() -> Self { Self } }",
             "pub struct Other;",
+            ":nested",
             "Item.make_unique",
             0.86,
         ),
@@ -569,6 +556,7 @@ fn rustc_nested_unique_preserves_old_path_evidence_and_alias_is_local() {
             "mod data;\nmod api { pub use crate::data::Value; }\nuse api::Value as Named;\npub fn run(){ Named::binary(); }",
             "pub struct Value;\nimpl Value {pub fn binary() {} }",
             "pub struct Other; impl Other { pub fn binary() {} }",
+            ":run",
             "Value.binary",
             0.68,
         ),
@@ -591,9 +579,12 @@ fn rustc_nested_unique_preserves_old_path_evidence_and_alias_is_local() {
         crate::populate(&mut inv);
         let mut calls=Vec::new();
         crate::next::link::resolve_with_sites(&mut inv,|edge|{
-            if edge.kind=="CALLS"&&edge.from_id.ends_with(":run")&&edge.to_id.ends_with(target){calls.push(edge);}
+            if edge.kind=="CALLS"&&edge.to_id.ends_with(target){calls.push(edge);}
         },None);
         assert!(inv.failures.is_empty());
-        assert_eq!(calls.first().map(|r|r.confidence),Some(confidence),"{calls:?}");
+        // Both passes can give evidence for the same pair. The first
+        // record is the one retained when the snapshot is assembled.
+        assert!(calls.iter().all(|edge| edge.from_id.ends_with(caller)), "{calls:?}");
+        assert_eq!(calls.first().map(|edge| edge.confidence), Some(confidence), "{calls:?}");
     }
 }

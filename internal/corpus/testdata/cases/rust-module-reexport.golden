@@ -1,0 +1,52 @@
+stats files=5 parsed=5 symbols=13 relations=27 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/exports.rs" Rust
+file "src/lib.rs" Rust
+file "src/made.rs" Rust
+file "src/other.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/lib.rs:method:Store.load 6-8 "pub fn load(&self)" qualified "Store.load"
+symbol Rust:src/lib.rs:method:Store.next 10-10 "pub fn next(&self)" qualified "Store.next"
+symbol Rust:src/lib.rs:method:Queue.push 14-16 "pub fn push(&self)" qualified "Queue.push"
+symbol Rust:src/lib.rs:method:Queue.grow 18-18 "pub fn grow(&self)" qualified "Queue.grow"
+symbol Rust:src/lib.rs:struct:Store 22-22 "pub struct Store"
+symbol Rust:src/lib.rs:struct:Queue 23-23 "pub struct Queue"
+symbol Rust:src/other.rs:struct:Store 1-1 "pub struct Store"
+symbol Rust:src/other.rs:struct:Queue 2-2 "pub struct Queue"
+symbol Rust:src/other.rs:function:wrong 4-7 "pub fn wrong(store: &Store, queue: &Queue)"
+CALLS Rust:src/lib.rs:method:Queue.push -> Rust:src/lib.rs:method:Queue.grow type_inferred 0.9 file/symbol
+CALLS Rust:src/lib.rs:method:Store.load -> Rust:src/lib.rs:method:Store.next type_inferred 0.9 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/lib.rs:struct:Queue -> Rust:src/lib.rs:method:Queue.grow exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Queue -> Rust:src/lib.rs:method:Queue.push exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.next exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Queue.grow exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Queue.push exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.next exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Queue exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:function:wrong exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:struct:Queue exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:struct:Store exact 1 file/symbol
+PARAM_TYPE Rust:src/other.rs:function:wrong -> Rust:src/other.rs:struct:Queue exact 0.85 file/symbol
+PARAM_TYPE Rust:src/other.rs:function:wrong -> Rust:src/other.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/other.rs:function:wrong -> Rust:src/other.rs:struct:Queue exact 0.85 file/symbol
+USES_TYPE Rust:src/other.rs:function:wrong -> Rust:src/other.rs:struct:Store exact 0.85 file/symbol
+records sha256 af1e87b43440ef81f97006a4a6b720df4026d48d345f630eda06767868a734a6

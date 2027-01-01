@@ -1,0 +1,4 @@
+cases/rust-trait-tuple-arguments full relation CALLS Rust:src/lib.rs:function:nested -> "Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb" # Store<((u8,),)> has its own hit method. The scalar implementation requires Store<u8>.
+cases/rust-trait-tuple-arguments full relation CALLS Rust:src/lib.rs:function:pair -> "Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb" # Store<(u8, u16)> has its own hit method. The scalar implementation requires Store<u8>.
+cases/rust-trait-tuple-arguments full relation CALLS Rust:src/lib.rs:function:single -> "Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb" # Store<(u8,)> has its own hit method. The scalar implementation requires Store<u8>.
+cases/rust-trait-tuple-arguments full relation CALLS Rust:src/lib.rs:function:unit -> "Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb" # Store<()> has its own hit method. The scalar implementation requires Store<u8>.

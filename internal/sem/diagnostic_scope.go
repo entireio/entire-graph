@@ -25,6 +25,11 @@ const (
 // Every code the provider can emit is in exactly one of these two tables;
 // TestEveryDiagnosticCodeHasAnEffectScope fails on a code that is in neither.
 var fileScopedDiagnosticCodes = map[string]bool{
+	"E_BINARY":                       true,
+	"E_PARSE_CRASH":                  true,
+	"E_PARSE_MEMORY":                 true,
+	"E_PARSE_BUDGET":                 true,
+	"E_PARSE_WORKER":                 true,
 	"E_FILE_READ":                    true,
 	"E_FILE_TOO_LARGE":               true,
 	"E_GO_ROUTE_BUDGET_EXCEEDED":     true,
@@ -75,6 +80,7 @@ var snapshotDiagnosticPreservesInventory = map[string]bool{
 	"W_GITDIR_SWEEP_UNREADABLE_DIRECTORY": false,
 	"W_INDEX_POLICY_CHANGED":              true,
 	"W_INVENTORY_MENTIONS_UNMODELLED":     true,
+	"W_UNUSED_SCAN_INCOMPLETE":            true,
 	mLanguageFallbackCode:                 true,
 	"W_MERGE_BASE_COMPARISON":             true,
 	"W_MERGED_BRANCH_FALLBACK":            true,
@@ -89,9 +95,11 @@ var snapshotDiagnosticPreservesInventory = map[string]bool{
 	TSConfigParseCode:                     true,
 	RubySelfClassUnboundCode:              true,
 	TSConfigPatternLimitCode:              true,
+	"W_JAVA_METHOD_REFERENCES_NOT_READ":   true,
 	"W_VALUE_REFERENCES_UNMODELLED":       true,
 	"W_WALK_MOUNT_SKIPPED":                false,
 	"W_WALK_UNREADABLE_DIRECTORY":         false,
+	ManifestWarningCode:                   false,
 	"W_WALK_UNREADABLE_IGNORE_POLICY":     false,
 	"W_WORKTREE_SNAPSHOT":                 true,
 }

@@ -124,8 +124,17 @@ func TestNeighborLookupFocusReadsEveryListedType(t *testing.T) {
 		{"CONSTRUCTS,CALLS", []string{"CONSTRUCTS", "CALLS"}},
 	} {
 		focus := neighborLookupFocus(neighborFlags{Symbol: "Table", Relation: tc.relation, Direction: "both"}, t.TempDir())
-		if got := focus.focus.Hops[0].Types; !slices.Equal(got, tc.want) {
-			t.Fatalf("%s: hop types = %v, want %v", tc.relation, got, tc.want)
+		hops := focus.focus.Hops
+		// An answer that lists callers also counts the uses as a value. That
+		// hop reads the focus alone and never widens the walk.
+		if slices.Contains(tc.want, "CALLS") {
+			if hop := hops[0]; !slices.Equal(hop.Types, []string{valueReferenceRelation}) || !hop.In || hop.Out || !hop.Terminal || !hop.SourceTests {
+				t.Fatalf("%s: value reference hop = %+v", tc.relation, hop)
+			}
+			hops = hops[1:]
+		}
+		if len(hops) != 2 || !slices.Equal(hops[0].Types, tc.want) {
+			t.Fatalf("%s: hops = %+v, want one of %v before the test scope", tc.relation, hops, tc.want)
 		}
 	}
 }
@@ -507,6 +516,36 @@ func TestNeighborsRelationListFocusedLoad(t *testing.T) {
 		worktree, _ := run("neighbors", "--repo", repo, "--symbol", symbol, "--relation", "CALLS,IMPORTS", "--format", "json")
 		if got, want := neighborEdgeKeys(t, head), neighborEdgeKeys(t, worktree); !slices.Equal(got, want) || len(got) == 0 {
 			t.Fatalf("%s: focused %v, full %v", symbol, got, want)
+		}
+	}
+}
+
+func TestValueReferencesExcludeScopedTests(t *testing.T) {
+	snapshot := sem.ProviderSnapshot{
+		Relations: []sem.RelationRecord{
+			{Type: valueReferenceRelation, FromID: "production", ToID: "target"},
+			{Type: valueReferenceRelation, FromID: "test", ToID: "target"},
+			{Type: valueReferenceRelation, FromID: "helper", ToID: "target"},
+			{Type: "TESTS", FromID: "test", ToID: "file", Evidence: []sem.Evidence{{Kind: sem.TestScopeEvidenceKind}}},
+			{Type: "TESTS", FromID: "helper", ToID: "file", Evidence: []sem.Evidence{{Kind: sem.TestSupportEvidenceKind}}},
+		},
+	}
+	for _, name := range []string{"production", "test", "helper", "target"} {
+		snapshot.Symbols = append(snapshot.Symbols, sem.SymbolRecord{
+			ID: name, Name: name, Kind: "function", FilePath: "src/lib.rs", Language: "Rust",
+		})
+	}
+	flags := neighborFlags{Symbol: "target", Relation: "CALLS", Direction: "in", Limit: 10}
+	for _, exclude := range []bool{false, true} {
+		flags.ExcludeTests = exclude
+		got := buildNeighborResponseFromReader(snapshot, flags, nil).Matches
+		want := 3
+		if exclude {
+			want = 1
+		}
+		if len(got) != 1 || got[0].ValueReferencesTotal != want || len(got[0].ValueReferences) != want ||
+			(exclude && got[0].ValueReferences[0].Endpoint.Name != "production") {
+			t.Fatalf("exclude tests %v: %+v", exclude, got)
 		}
 	}
 }

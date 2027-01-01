@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/commandlimit"
 )
 
 const (
@@ -64,7 +66,8 @@ func treeBlobMembersBatch(
 		args = append(args, ":(literal)"+path)
 		known[path] = struct{}{}
 	}
-	cmd := newCmd(ctx, repo, "git", args...)
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -144,7 +147,8 @@ func BoundedTreeNestedIgnorePaths(ctx context.Context, repo, treeish string, lim
 // no blob is touched, and submodule links are skipped. Each record is bounded
 // like the nested-ignore listings.
 func VisitTreePaths(ctx context.Context, repo, tree string, visit func(string)) error {
-	cmd := newCmd(ctx, repo, "git", "ls-tree", "-r", "-z", "--full-tree", tree)
+	cmd, cmdStop := newCmd(ctx, repo, "git", "ls-tree", "-r", "-z", "--full-tree", tree)
+	defer cmdStop()
 	var malformed bool
 	err := visitBoundedNULPaths(cmd, func(record string) bool {
 		// "<mode> SP <type> SP <object> TAB <path>"
@@ -175,8 +179,9 @@ func VisitTreeBlobChanges(ctx context.Context, repo, from, to string, visit func
 	if !isObjectName(from) || !isObjectName(to) {
 		return fmt.Errorf("tree comparison needs full tree object names, got %q and %q", from, to)
 	}
-	cmd := newCmd(ctx, repo, "git", "diff-tree", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none",
+	cmd, cmdStop := newCmd(ctx, repo, "git", "diff-tree", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none",
 		"--no-relative", "--end-of-options", from, to)
+	defer cmdStop()
 	blob := func(mode string) bool { return mode != "000000" && mode != "160000" }
 	var meta []string
 	var malformed bool
@@ -346,7 +351,9 @@ func VisitWorktreePaths(
 	if err != nil {
 		return err
 	}
-	return visitBoundedWorktreePathOutput(newCmd(ctx, repo, "git", args...), visit)
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
+	return visitBoundedWorktreePathOutput(cmd, visit)
 }
 
 // VisitWorktreeDirectoryEntries streams only the collapsed directory records
@@ -372,7 +379,9 @@ func VisitWorktreeDirectoryEntries(
 	if err != nil {
 		return err
 	}
-	return visitWorktreeDirectoryEntryOutput(newCmd(ctx, repo, "git", args...), visit)
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
+	return visitWorktreeDirectoryEntryOutput(cmd, visit)
 }
 
 // visitWorktreeDirectoryEntryOutput applies the production directory filter
@@ -418,7 +427,8 @@ func firstNestedIgnorePaths(
 	paths := make([]string, 0, limit)
 	retainedBytes := 0
 	retainedLimitExceeded := false
-	cmd := newCmd(ctx, repo, "git", args...)
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
 	err := visitBoundedNULPaths(cmd, func(path string) bool {
 		if !strings.Contains(path, "/") || (!strings.HasSuffix(path, "/.gitignore") && !strings.HasSuffix(path, "/.graphignore")) {
 			return true
@@ -475,7 +485,8 @@ func boundedNestedIgnorePaths(
 		)
 	}
 	exceeded := false
-	cmd := newCmd(ctx, repo, "git", args...)
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
 	err := visitBoundedNULPaths(cmd, func(candidate string) bool {
 		if !strings.Contains(candidate, "/") || (!strings.HasSuffix(candidate, "/.gitignore") && !strings.HasSuffix(candidate, "/.graphignore")) {
 			return true
@@ -528,6 +539,7 @@ func visitBoundedNULPaths(cmd *exec.Cmd, visit func(string) bool) error {
 	if err != nil {
 		return err
 	}
+	commandlimit.CloseOnCancel(cmd, stdout)
 	job, err := launch.start(cmd)
 	if err != nil {
 		return err
@@ -667,6 +679,7 @@ func runBoundedPathOutput(
 	if err != nil {
 		return nil, err
 	}
+	commandlimit.CloseOnCancel(cmd, stdout)
 	job, err := launch.start(cmd)
 	if err != nil {
 		message := strings.TrimSpace(stderr.String())
@@ -821,7 +834,9 @@ func listLiteralWorktreePathBatch(
 	if err != nil {
 		return nil, err
 	}
-	result, err := runBoundedPathOutput(newCmd(ctx, repo, "git", args...), known)
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
+	result, err := runBoundedPathOutput(cmd, known)
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files literal worktree probe: %w", err)
 	}
@@ -846,7 +861,8 @@ func IndexHasFilesUnder(ctx context.Context, repo, rel string) (bool, error) {
 		"ls-files", "-z", "--cached", "--error-unmatch", "--",
 		":(literal)" + dir + "/",
 	}
-	cmd := newCmd(ctx, repo, "git", args...)
+	cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+	defer cmdStop()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	launch, err := preparePathOutputCommand(cmd)
@@ -858,6 +874,7 @@ func IndexHasFilesUnder(ctx context.Context, repo, rel string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("git ls-files literal index probe: %w", err)
 	}
+	commandlimit.CloseOnCancel(cmd, stdout)
 	job, err := launch.start(cmd)
 	if err != nil {
 		return false, fmt.Errorf("git ls-files literal index probe: %w", err)

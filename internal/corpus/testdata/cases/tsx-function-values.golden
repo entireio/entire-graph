@@ -1,0 +1,79 @@
+stats files=2 parsed=2 symbols=24 relations=48 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "View.tsx" TypeScript
+file "handlers.ts" TypeScript
+external external:import:react-lib import "react-lib"
+external external:type:Base type "Base"
+symbol TypeScript:View.tsx:function:local 3-3 "function local()"
+symbol TypeScript:View.tsx:function:swapped 4-4 "swapped = () =>"
+symbol TypeScript:View.tsx:function:Imported 6-6 "function Imported()"
+symbol TypeScript:View.tsx:function:Nested 7-7 "function Nested()"
+symbol TypeScript:View.tsx:function:press 7-7 "press = () =>"
+symbol TypeScript:View.tsx:function:Either 8-8 "function Either(props: any)"
+symbol TypeScript:View.tsx:function:Fallback 9-9 "function Fallback({ render = local }: any)"
+symbol TypeScript:View.tsx:function:Shadowed 10-10 "function Shadowed({ onSave }: any)"
+symbol TypeScript:View.tsx:function:DataProp 11-11 "function DataProp()"
+symbol TypeScript:View.tsx:function:CallResult 12-12 "function CallResult()"
+symbol TypeScript:View.tsx:function:Reassigned 13-13 "function Reassigned()"
+symbol TypeScript:View.tsx:function:Tested 14-14 "function Tested(x: any)"
+symbol TypeScript:View.tsx:class:Panel 15-24 "class Panel extends Base"
+symbol TypeScript:View.tsx:method:Panel.constructor 16-16 "constructor()" qualified "Panel.constructor" in TypeScript:View.tsx:class:Panel
+symbol TypeScript:View.tsx:method:Panel.bound 17-17 "bound()" qualified "Panel.bound" in TypeScript:View.tsx:class:Panel
+symbol TypeScript:View.tsx:method:Panel.changed 18-18 "changed()" qualified "Panel.changed" in TypeScript:View.tsx:class:Panel
+symbol TypeScript:View.tsx:method:Panel.prop 19-19 "get prop()" qualified "Panel.prop" in TypeScript:View.tsx:class:Panel
+symbol TypeScript:View.tsx:method:Panel.field 20-20 "field = () =>" qualified "Panel.field" in TypeScript:View.tsx:class:Panel
+symbol TypeScript:View.tsx:method:Panel.render 21-21 "render()" qualified "Panel.render" in TypeScript:View.tsx:class:Panel
+symbol TypeScript:View.tsx:method:Panel.none 22-22 "none()" qualified "Panel.none" in TypeScript:View.tsx:class:Panel
+symbol TypeScript:View.tsx:method:Panel.callback 23-23 "callback()" qualified "Panel.callback" in TypeScript:View.tsx:class:Panel
+symbol TypeScript:handlers.ts:function:onSave 1-1 "function onSave()"
+symbol TypeScript:handlers.ts:function:onCall 2-2 "function onCall()"
+symbol TypeScript:handlers.ts:variable:data 3-3 "data = 3"
+CALLS TypeScript:View.tsx:function:CallResult -> TypeScript:handlers.ts:function:onCall import_resolved 0.86 module/symbol
+CONTAINS TypeScript:View.tsx:class:Panel -> TypeScript:View.tsx:method:Panel.bound exact 1 file/symbol
+CONTAINS TypeScript:View.tsx:class:Panel -> TypeScript:View.tsx:method:Panel.callback exact 1 file/symbol
+CONTAINS TypeScript:View.tsx:class:Panel -> TypeScript:View.tsx:method:Panel.changed exact 1 file/symbol
+CONTAINS TypeScript:View.tsx:class:Panel -> TypeScript:View.tsx:method:Panel.constructor exact 1 file/symbol
+CONTAINS TypeScript:View.tsx:class:Panel -> TypeScript:View.tsx:method:Panel.field exact 1 file/symbol
+CONTAINS TypeScript:View.tsx:class:Panel -> TypeScript:View.tsx:method:Panel.none exact 1 file/symbol
+CONTAINS TypeScript:View.tsx:class:Panel -> TypeScript:View.tsx:method:Panel.prop exact 1 file/symbol
+CONTAINS TypeScript:View.tsx:class:Panel -> TypeScript:View.tsx:method:Panel.render exact 1 file/symbol
+DATA_FLOWS TypeScript:View.tsx:method:Panel.render -> TypeScript:View.tsx:function:Fallback exact 0.75 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:class:Panel exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:CallResult exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:DataProp exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:Either exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:Fallback exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:Imported exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:Nested exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:Reassigned exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:Shadowed exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:Tested exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:local exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:press exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:function:swapped exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:method:Panel.bound exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:method:Panel.callback exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:method:Panel.changed exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:method:Panel.constructor exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:method:Panel.field exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:method:Panel.none exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:method:Panel.prop exact 1 file/symbol
+DEFINES file:View.tsx -> TypeScript:View.tsx:method:Panel.render exact 1 file/symbol
+DEFINES file:handlers.ts -> TypeScript:handlers.ts:function:onCall exact 1 file/symbol
+DEFINES file:handlers.ts -> TypeScript:handlers.ts:function:onSave exact 1 file/symbol
+DEFINES file:handlers.ts -> TypeScript:handlers.ts:variable:data exact 1 file/symbol
+EXTENDS TypeScript:View.tsx:class:Panel -> external:type:Base name_only 0.8 external/external
+IMPORTS file:View.tsx -> external:import:react-lib name_only 0.8 external/external
+IMPORTS file:View.tsx -> file:handlers.ts import_resolved 0.95 module/file
+INHERITS TypeScript:View.tsx:class:Panel -> external:type:Base name_only 0.8 external/external
+READS_FIELD TypeScript:View.tsx:function:DataProp -> TypeScript:handlers.ts:variable:data import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:View.tsx:method:Panel.constructor -> TypeScript:handlers.ts:variable:data import_resolved 0.85 module/symbol
+SIMILAR_TO TypeScript:View.tsx:function:Nested -> TypeScript:View.tsx:function:press pattern 1 workspace/symbol
+X-ENTIRE:REFERENCES TypeScript:View.tsx:function:Either -> TypeScript:View.tsx:function:local exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:View.tsx:function:Either -> TypeScript:handlers.ts:function:onSave import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES TypeScript:View.tsx:function:Fallback -> TypeScript:View.tsx:function:local exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:View.tsx:function:Imported -> TypeScript:handlers.ts:function:onSave import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES TypeScript:View.tsx:function:Nested -> TypeScript:View.tsx:function:press exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:View.tsx:method:Panel.render -> TypeScript:View.tsx:method:Panel.bound exact 1 file/symbol
+X-ENTIRE:REFERENCES TypeScript:View.tsx:method:Panel.render -> TypeScript:View.tsx:method:Panel.field exact 1 file/symbol
+records sha256 bdd389ace5b3d93e3d5823164b5f46a1284e67b02e787e322d9c206cece47b99

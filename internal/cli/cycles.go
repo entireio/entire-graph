@@ -35,12 +35,13 @@ type componentLink struct {
 }
 
 type cyclesResponse struct {
-	Cycles          []importComponent     `json:"cycles,omitzero"`
-	Components      []importComponent     `json:"components,omitzero"`
-	Links           []componentLink       `json:"links,omitzero"`
-	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
-	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
-	NextSteps       []nextStep            `json:"next_steps,omitempty"`
+	Cycles          []importComponent       `json:"cycles,omitzero"`
+	Components      []importComponent       `json:"components,omitzero"`
+	Links           []componentLink         `json:"links,omitzero"`
+	PartialFailures []sem.PartialFailure    `json:"partial_failures"`
+	Warnings        []sem.ProviderWarning   `json:"warnings,omitempty"`
+	Completeness    *sem.CompletenessReport `json:"completeness,omitempty"`
+	NextSteps       []nextStep              `json:"next_steps,omitempty"`
 }
 
 // Both import commands need full import evidence without a result limit.
@@ -105,6 +106,7 @@ func runCycles(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 	response := buildCycles(snapshot, flags.condensed)
+	response.Completeness = walkCompleteness(snapshot)
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), lookupWarnings(snapshot), func() []string {
 		var paths []string
 		for _, file := range snapshot.Files {

@@ -1,0 +1,140 @@
+stats files=1 parsed=1 symbols=34 relations=100 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+external external:import:std::rc::Rc import "std::rc::Rc"
+external external:import:std::sync::Arc import "std::sync::Arc"
+symbol Rust:src/lib.rs:struct:Red 4-4 "pub struct Red"
+symbol Rust:src/lib.rs:struct:Blue 5-5 "pub struct Blue"
+symbol Rust:src/lib.rs:struct:Tile 6-6 "pub struct Tile"
+symbol Rust:src/lib.rs:trait:Paint 8-10 "pub trait Paint<C>"
+symbol Rust:src/lib.rs:method:Paint.paint 9-9 "fn paint(&self) -> u8" qualified "Paint.paint" in Rust:src/lib.rs:trait:Paint
+symbol Rust:src/lib.rs:trait:Tint 12-12 "pub trait Tint<C> where Self: Paint<C>"
+symbol Rust:src/lib.rs:trait:Palette 13-13 "pub trait Palette<A, B>: Tint<B>"
+symbol Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0 16-16 "fn paint(&self) -> u8" qualified "Tile.paint" in Rust:src/lib.rs:struct:Tile
+symbol Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0#2 20-20 "fn paint(&self) -> u8" qualified "Tile.paint" in Rust:src/lib.rs:struct:Tile
+symbol Rust:src/lib.rs:function:inherited 26-28 "pub fn inherited(x: &dyn Palette<Red, Blue>) -> u8"
+symbol Rust:src/lib.rs:trait:Draw 30-32 "pub trait Draw"
+symbol Rust:src/lib.rs:method:Draw.draw 31-31 "fn draw(&self) -> u8" qualified "Draw.draw" in Rust:src/lib.rs:trait:Draw
+symbol Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff 35-35 "fn draw(&self) -> u8" qualified "Tile.draw" in Rust:src/lib.rs:struct:Tile
+symbol Rust:src/lib.rs:method:Rc.draw 39-39 "fn draw(&self) -> u8" qualified "Rc.draw"
+symbol Rust:src/lib.rs:method:Arc.draw 43-43 "fn draw(&self) -> u8" qualified "Arc.draw"
+symbol Rust:src/lib.rs:function:sized 46-48 "pub fn sized(x: Rc<dyn Draw>) -> u8"
+symbol Rust:src/lib.rs:function:relaxed 50-52 "pub fn relaxed(x: Arc<dyn Draw>) -> u8"
+symbol Rust:src/lib.rs:trait:Label 54-56 "pub trait Label"
+symbol Rust:src/lib.rs:method:Label.label#sig:7feb72bbf8956b0d 55-55 "fn label(&self) -> u8" qualified "Label.label" in Rust:src/lib.rs:trait:Label
+symbol Rust:src/lib.rs:method:Tile.label 59-59 "fn label(&self) -> u8" qualified "Tile.label" in Rust:src/lib.rs:struct:Tile
+symbol Rust:src/lib.rs:method:Label.label#sig:b04b84f8ffa6603f 63-63 "pub fn label(&self) -> u8" qualified "Label.label" in Rust:src/lib.rs:trait:Label
+symbol Rust:src/lib.rs:method:Label.serial 64-64 "pub fn serial(&self) -> u8" qualified "Label.serial" in Rust:src/lib.rs:trait:Label
+symbol Rust:src/lib.rs:function:plain 67-69 "pub fn plain(x: &dyn Label) -> u8"
+symbol Rust:src/lib.rs:function:sendable 71-73 "pub fn sendable(x: &(dyn Label + Send + 'static)) -> u8"
+symbol Rust:src/lib.rs:trait:Factory 75-77 "pub trait Factory"
+symbol Rust:src/lib.rs:method:Factory.draw 76-76 "fn draw() -> u8" qualified "Factory.draw" in Rust:src/lib.rs:trait:Factory
+symbol Rust:src/lib.rs:method:Tile.draw#sig:1842ff8bff6f4c64 80-80 "fn draw() -> u8" qualified "Tile.draw" in Rust:src/lib.rs:struct:Tile
+symbol Rust:src/lib.rs:trait:Seal 83-83 "pub trait Seal"
+symbol Rust:src/lib.rs:function:dotted 85-87 "pub fn dotted<T: Draw + Factory>(x: T) -> u8"
+symbol Rust:src/lib.rs:function:sealed 89-91 "pub fn sealed<T: Draw + Seal>(x: T) -> u8"
+symbol Rust:src/lib.rs:function:destination 93-93 "fn destination() -> u8"
+symbol Rust:src/lib.rs:function:entry 95-100 "pub fn entry() -> u8"
+symbol Rust:src/lib.rs:function:first 96-96 "fn/*local*/first() -> u8" in Rust:src/lib.rs:function:entry
+symbol Rust:src/lib.rs:function:second 97-98 "fn second() -> u8" in Rust:src/lib.rs:function:entry
+CALLS Rust:src/lib.rs:function:dotted -> Rust:src/lib.rs:method:Draw.draw type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:dotted -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:entry -> Rust:src/lib.rs:function:first exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:first -> Rust:src/lib.rs:function:second exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:method:Paint.paint type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0#2 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:method:Label.label#sig:7feb72bbf8956b0d type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:method:Tile.label type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:relaxed -> Rust:src/lib.rs:method:Arc.draw type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:sealed -> Rust:src/lib.rs:method:Draw.draw type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:second -> Rust:src/lib.rs:function:destination exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:sendable -> Rust:src/lib.rs:method:Label.serial type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:sized -> Rust:src/lib.rs:method:Arc.draw type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:sized -> Rust:src/lib.rs:method:Draw.draw type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:sized -> Rust:src/lib.rs:method:Rc.draw type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:sized -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff type_inferred 0.7 file/symbol
+CONTAINS Rust:src/lib.rs:function:entry -> Rust:src/lib.rs:function:first exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:function:entry -> Rust:src/lib.rs:function:second exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:method:Tile.draw#sig:1842ff8bff6f4c64 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:method:Tile.label exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Draw -> Rust:src/lib.rs:method:Draw.draw exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Factory -> Rust:src/lib.rs:method:Factory.draw exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Label -> Rust:src/lib.rs:method:Label.label#sig:7feb72bbf8956b0d exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Label -> Rust:src/lib.rs:method:Label.label#sig:b04b84f8ffa6603f exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Label -> Rust:src/lib.rs:method:Label.serial exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Paint -> Rust:src/lib.rs:method:Paint.paint exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:destination exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:dotted exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:entry exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:first exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:inherited exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:plain exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:relaxed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:sealed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:second exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:sendable exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:sized exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Arc.draw exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Draw.draw exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Factory.draw exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Label.label#sig:7feb72bbf8956b0d exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Label.label#sig:b04b84f8ffa6603f exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Label.serial exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Paint.paint exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Rc.draw exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Tile.draw#sig:1842ff8bff6f4c64 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Tile.label exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Blue exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Red exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Tile exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Draw exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Factory exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Label exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Paint exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Palette exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Seal exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Tint exact 1 file/symbol
+EXTENDS Rust:src/lib.rs:trait:Palette -> Rust:src/lib.rs:trait:Tint exact 0.85 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:trait:Draw exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:trait:Factory exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:trait:Label exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:trait:Paint exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:trait:Palette exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Tile -> Rust:src/lib.rs:trait:Tint exact 0.9 file/symbol
+IMPORTS file:src/lib.rs -> external:import:std::rc::Rc name_only 0.8 external/external
+IMPORTS file:src/lib.rs -> external:import:std::sync::Arc name_only 0.8 external/external
+INHERITS Rust:src/lib.rs:trait:Palette -> Rust:src/lib.rs:trait:Tint exact 0.85 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff -> Rust:src/lib.rs:method:Draw.draw exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff -> Rust:src/lib.rs:method:Factory.draw exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Tile.label -> Rust:src/lib.rs:method:Label.label#sig:7feb72bbf8956b0d exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0 -> Rust:src/lib.rs:method:Paint.paint exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:struct:Blue exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:struct:Red exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:trait:Palette exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:trait:Label exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:relaxed -> Rust:src/lib.rs:trait:Draw exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:sendable -> Rust:src/lib.rs:trait:Label exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:sized -> Rust:src/lib.rs:trait:Draw exact 0.85 file/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Arc.draw -> Rust:src/lib.rs:method:Rc.draw pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Arc.draw -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Label.label#sig:b04b84f8ffa6603f -> Rust:src/lib.rs:method:Tile.label pattern 0.92 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Rc.draw -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0 -> Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0#2 pattern 1 workspace/symbol
+USES_TYPE Rust:src/lib.rs:function:dotted -> Rust:src/lib.rs:trait:Draw exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:dotted -> Rust:src/lib.rs:trait:Factory exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:struct:Blue exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:struct:Red exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:trait:Palette exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:trait:Label exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:relaxed -> Rust:src/lib.rs:trait:Draw exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:sealed -> Rust:src/lib.rs:trait:Draw exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:sealed -> Rust:src/lib.rs:trait:Seal exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:sendable -> Rust:src/lib.rs:trait:Label exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:sized -> Rust:src/lib.rs:trait:Draw exact 0.85 file/symbol
+records sha256 31cffba7a8109f31d5bf812f32a8a78f7703e37b5dac28a242a083bb9c9ced48

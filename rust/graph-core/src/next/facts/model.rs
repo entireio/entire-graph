@@ -243,6 +243,9 @@ pub struct File {
     pub svelte_module: Option<std::ops::Range<usize>>,
     #[serde(skip)]
     pub template_tags: Vec<(usize, usize, String)>,
+    /// Bare names a Svelte attribute takes as its value, with their offsets.
+    #[serde(skip)]
+    pub template_values: Vec<(usize, String)>,
     #[serde(skip)]
     pub vue_template: Vec<u8>,
     #[serde(skip)]

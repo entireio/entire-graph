@@ -1,0 +1,105 @@
+stats files=1 parsed=1 symbols=23 relations=75 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+external external:import:std::ffi::{CString as Bytes, OsString} import "std::ffi::{CString as Bytes, OsString}"
+external external:import:std::string as strings import "std::string as strings"
+external external:import:std::string::String as Text import "std::string::String as Text"
+symbol Rust:src/lib.rs:struct:Buffer 1-1 "pub struct Buffer<const N: usize>"
+symbol Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb 2-2 "pub fn hit(&self) -> u8" qualified "Buffer.hit" in Rust:src/lib.rs:struct:Buffer
+symbol Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb#2 3-3 "pub fn hit(&self) -> u8" qualified "Buffer.hit" in Rust:src/lib.rs:struct:Buffer
+symbol Rust:src/lib.rs:function:hex 4-4 "pub fn hex(x: &Buffer<0x4>) -> u8"
+symbol Rust:src/lib.rs:function:octal 5-5 "pub fn octal(x: &Buffer<0o4usize>) -> u8"
+symbol Rust:src/lib.rs:function:binary 6-6 "pub fn binary(x: &Buffer<0b1_00>) -> u8"
+symbol Rust:src/lib.rs:function:decimal 7-7 "pub fn decimal(x: &Buffer<0_4_usize>) -> u8"
+symbol Rust:src/lib.rs:function:different 8-8 "pub fn different(x: &Buffer<0b101>) -> u8"
+symbol Rust:src/lib.rs:struct:Store 13-13 "pub struct Store<T>"
+symbol Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 14-14 "pub fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 15-15 "pub fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 16-16 "pub fn read(&self) -> u8" qualified "Store.read" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:plain 17-17 "pub fn plain(x: &Store<String>) -> u8"
+symbol Rust:src/lib.rs:function:qualified 18-18 "pub fn qualified(x: &Store<std::string::String>) -> u8"
+symbol Rust:src/lib.rs:function:module 19-19 "pub fn module(x: &Store<strings::String>) -> u8"
+symbol Rust:src/lib.rs:function:renamed 20-20 "pub fn renamed(x: &Store<std::ffi::CString>) -> u8"
+symbol Rust:src/lib.rs:function:other 21-21 "pub fn other(x: &Store<std::ffi::OsString>) -> u8"
+symbol Rust:src/lib.rs:trait:Load 23-23 "pub trait Load"
+symbol Rust:src/lib.rs:method:Load.load 23-23 "fn load(&self) -> u8" qualified "Load.load" in Rust:src/lib.rs:trait:Load
+symbol Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 24-24 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 25-25 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:nested 26-26 "pub fn nested(x: &Store<Vec<String>>) -> u8"
+symbol Rust:src/lib.rs:function:nested_other 27-27 "pub fn nested_other(x: &Store<Vec<std::ffi::CString>>) -> u8"
+CALLS Rust:src/lib.rs:function:binary -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:decimal -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:different -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb#2 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:hex -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:module -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:nested_other -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Load.load exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:octal -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:other -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:renamed -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 type_inferred 0.83 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Buffer -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Buffer -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Load -> Rust:src/lib.rs:method:Load.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:binary exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:decimal exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:different exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:hex exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:module exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:nested exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:nested_other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:octal exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:plain exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:qualified exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:renamed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Load.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Buffer exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Load exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Load exact 0.9 file/symbol
+IMPORTS file:src/lib.rs -> external:import:std::ffi::{CString as Bytes, OsString} name_only 0.8 external/external
+IMPORTS file:src/lib.rs -> external:import:std::string as strings name_only 0.8 external/external
+IMPORTS file:src/lib.rs -> external:import:std::string::String as Text name_only 0.8 external/external
+OVERRIDES Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:Load.load exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:binary -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:decimal -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:different -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:hex -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:module -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:nested_other -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:octal -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:other -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:renamed -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb -> Rust:src/lib.rs:method:Buffer.hit#sig:2b2ec2c2db065bfb#2 pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 pattern 0.83 workspace/symbol
+USES_TYPE Rust:src/lib.rs:function:binary -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:decimal -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:different -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:hex -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:module -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:nested_other -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:octal -> Rust:src/lib.rs:struct:Buffer exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:other -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:renamed -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+records sha256 09a7f8317bfd9c5d438492d6bd447739df07d95147eaef7dd0afda67df190895

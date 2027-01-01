@@ -1,5 +1,8 @@
 //! Committed provider inventory. Always use object IDs from a single pinned
 //! listing, including when a path contains a newline or collides on disk.
+#[cfg(windows)]
+#[path = "../../shared/console.rs"]
+pub(crate) mod console;
 #[path = "../../inventory/history.rs"]
 pub(crate) mod history;
 #[path = "../../inventory/languages.rs"]
@@ -24,65 +27,8 @@ pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
 const MAX_NESTED_IGNORE_FILES: usize = 512;
 const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
 
-fn git(root: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetConsoleProcessList(processes: *mut u32, count: u32) -> u32;
-        }
-        // As in gitutil, let Git share an existing console for Ctrl-C.
-        // A windowless console also counts. A short buffer returns the
-        // required count, so one slot suffices to test for attachment.
-        let mut pid = 0;
-        // SAFETY: pid provides one writable DWORD for the duration of the call.
-        if unsafe { GetConsoleProcessList(&mut pid, 1) } == 0 {
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-    }
-    for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("GIT_")
-        {
-            cmd.env_remove(name);
-        }
-    }
-    // Match gitutil.gitSubprocessEnvironment. Repository-local config still
-    // applies even when global/system config and inherited overrides are gone.
-    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    cmd.current_dir(root)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_ATTR_NOSYSTEM", "1")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_SYSTEM", null)
-        .env("GIT_CONFIG_GLOBAL", null)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "log.showSignature=false",
-            "-c",
-            "core.excludesFile=",
-            "-c",
-            "core.attributesFile=",
-            "-c",
-            "submodule.recurse=false",
-            "-c",
-            "log.mailmap=false",
-            "-c",
-            &format!("diff.orderFile={null}"),
-        ]);
-    cmd
-}
+// Compile the same command and assertion in the focused native test crate.
+include!("git.rs");
 
 fn read_git(root: &Path, args: &[&str]) -> io::Result<String> {
     let out = git(root).args(args).output()?;
@@ -719,6 +665,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         return;
     };
     let mut failures = Vec::new();
+    let mut warning = None;
     if size <= LIMIT {
         match crate::encoding::decode(&data) {
             Ok(None) => {}
@@ -730,9 +677,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
             Err(problem) if problem.marked => {
                 failures.push(crate::encoding::diagnostic(path, problem))
             }
-            Err(problem) => inv
-                .warnings
-                .push(crate::encoding::diagnostic(path, problem)),
+            Err(problem) => warning = Some(problem),
         }
     }
     if language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
@@ -754,6 +699,14 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     }
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
+    }
+    if size <= LIMIT && failures.is_empty() && crate::encoding::binary(&data) {
+        failures.push(crate::encoding::binary_failure(path, language));
+        digest.get_or_insert_with(|| digest_hex(&Sha256::digest(&data)));
+        data.clear();
+    } else if let Some(problem) = warning {
+        inv.warnings
+            .push(crate::encoding::diagnostic(path, problem));
     }
     if size > LIMIT {
         data.clear();
@@ -950,36 +903,4 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
         Ok(())
     })?;
     Ok(inv)
-}
-
-// Inspect the actual command, without invoking Git or contacting a remote.
-#[test]
-fn standalone_git_disables_transport_and_lazy_fetch() {
-    use std::ffi::OsStr;
-
-    let cmd = git(Path::new("."));
-    let env: std::collections::BTreeMap<_, _> = cmd.get_envs().collect();
-    for (key, value) in [
-        ("GIT_ALLOW_PROTOCOL", ""),
-        ("GIT_NO_LAZY_FETCH", "1"),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GIT_CONFIG_NOSYSTEM", "1"),
-        (
-            "GIT_CONFIG_GLOBAL",
-            if cfg!(windows) { "NUL" } else { "/dev/null" },
-        ),
-    ] {
-        assert_eq!(
-            env.get(OsStr::new(key)),
-            Some(&Some(OsStr::new(value))),
-            "{key}"
-        );
-    }
-    let args: Vec<_> = cmd.get_args().collect();
-    for option in ["submodule.recurse=false", "core.fsmonitor=false"] {
-        assert!(
-            args.windows(2).any(|pair| pair == ["-c", option]),
-            "{option}"
-        );
-    }
 }

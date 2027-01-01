@@ -1,0 +1,68 @@
+fixture-archive v1
+file "actions.ts" 488
+export function stable() {}
+export function send() {}
+export function privateAction() {}
+export let switched = () => 1;
+switched = () => 0;
+export function choose(x: number): void;
+export function choose(x: string): void;
+export function choose(x: number | string) {}
+export function guard(ok: boolean) { return ok || choose }
+export function nested() {
+  function stable(x: number): void;
+  function stable(x: string): void;
+  function stable(x: number | string) {}
+  return {stable};
+}
+
+file "Panel.tsx" 141
+import {stable, switched as moved, choose} from './actions';
+export function Panel() {
+  return <Field a={stable} b={moved} c={choose} />;
+}
+
+file "Panel.svelte" 126
+<script lang="ts">
+import {stable, switched, choose} from './actions';
+</script>
+<Field a={stable} b={switched} c={choose} />
+
+file "Panel.vue" 760
+<template>
+  <Field :a="alias" @blur="submit" :also="notify" :b="moved" :c="choice" :hidden="privateAction" />
+  <Field :format="save" :close="quit" :bad="replaced" :over="multi" />
+  <Field v-for="alias in rows" :a="alias" />
+</template>
+<script lang="ts">
+import {stable as keep, send, switched, choose, privateAction} from './actions';
+function save() {}
+export default {
+  setup() {
+    function save() {}
+    const close = () => {};
+    let replaced = () => {};
+    replaced = () => {};
+    function multi(x: number): void;
+    function multi(x: string): void;
+    function multi(x: number | string) {}
+    return {alias: keep, submit: send, notify: send, moved: switched, choice: choose,
+            save, quit: close, replaced, multi};
+  }
+};
+</script>
+
+file "Hidden.vue" 234
+<template>
+  <Field :a="keep" @blur="send" :b="other" />
+</template>
+<script>
+import {stable as keep, send} from './actions';
+export default {
+  setup(send) {
+    const keep = 0;
+    return {keep, send, other: send};
+  }
+};
+</script>
+

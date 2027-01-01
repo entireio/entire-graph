@@ -2,6 +2,7 @@ package gitutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/commandlimit"
 )
 
 const boundedPathOutputHelperEnv = "ENTIRE_GRAPH_TEST_BOUNDED_PATH_OUTPUT_HELPER"
@@ -66,6 +69,53 @@ func TestClassifyWorktreePathsBoundsStagedSubtreeConflict(t *testing.T) {
 	}
 }
 
+// Exercise the real streaming launcher, including Windows job containment.
+// A command that stalls after one record must abort even a successful fallback.
+func TestStreamingListingTimeoutSurvivesFallback(t *testing.T) {
+	if os.Getenv(boundedPathOutputHelperEnv) == "stall" {
+		fmt.Print("src.go\x00")
+		time.Sleep(time.Minute)
+		return
+	}
+
+	err := commandlimit.Run(t.Context(), func(request context.Context) error {
+		ctx, stop := commandlimit.Bound(request, "git", 3*time.Second)
+		defer stop()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStreamingListingTimeoutSurvivesFallback$")
+		cmd.Env = append(os.Environ(), boundedPathOutputHelperEnv+"=stall")
+		commandlimit.Guard(ctx, cmd)
+		var seen string
+		err := visitBoundedWorktreePathOutput(cmd, func(path string) bool {
+			seen = path
+			return true
+		})
+		if err == nil || seen != "src.go" {
+			t.Fatalf("listing returned %q, %v, want one path then failure", seen, err)
+		}
+		if !errors.Is(context.Cause(request), context.DeadlineExceeded) {
+			t.Fatalf("launcher lost timeout before cleanup: %v", context.Cause(request))
+		}
+		return nil // The fallback would otherwise succeed.
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "git timed out after 3s") {
+		t.Fatalf("request returned %v, want named listing timeout", err)
+	}
+}
+
+func TestListingDeadlineWithoutCancelCallback(t *testing.T) {
+	// Wait can observe a late exit before the cancellation watcher runs.
+	// In that ordering the only remaining notification is command cleanup.
+	err := commandlimit.Run(t.Context(), func(request context.Context) error {
+		ctx, stop := commandlimit.Bound(request, "git", time.Millisecond)
+		defer stop()
+		<-ctx.Done()
+		return nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "git timed out after 1ms") {
+		t.Fatalf("late exit returned %v, want named listing timeout", err)
+	}
+}
+
 func TestRunBoundedPathOutputRejectsUnexpectedStreamingOutput(t *testing.T) {
 	if os.Getenv(boundedPathOutputHelperEnv) != "" {
 		record := []byte("src.go/unexpected-staged-descendant.go\x00")
@@ -81,7 +131,8 @@ func TestRunBoundedPathOutputRejectsUnexpectedStreamingOutput(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	cmd := newCmd(ctx, "", os.Args[0], "-test.run=^TestRunBoundedPathOutputRejectsUnexpectedStreamingOutput$")
+	cmd, cmdStop := newCmd(ctx, "", os.Args[0], "-test.run=^TestRunBoundedPathOutputRejectsUnexpectedStreamingOutput$")
+	defer cmdStop()
 	t.Cleanup(func() {
 		if cmd.Process != nil && cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()

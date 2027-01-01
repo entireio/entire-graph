@@ -1,5 +1,8 @@
 //! Committed provider inventory. Always use object IDs from a single pinned
 //! listing, including when a path contains a newline or collides on disk.
+#[cfg(windows)]
+#[path = "shared/console.rs"]
+pub(crate) mod console;
 pub(crate) mod history;
 mod languages;
 pub(crate) mod m_verdict;
@@ -21,22 +24,7 @@ const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetConsoleProcessList(processes: *mut u32, count: u32) -> u32;
-        }
-        // As in gitutil, let Git share an existing console for Ctrl-C.
-        // A windowless console also counts. A short buffer returns the
-        // required count, so one slot suffices to test for attachment.
-        let mut pid = 0;
-        // SAFETY: pid provides one writable DWORD for the duration of the call.
-        if unsafe { GetConsoleProcessList(&mut pid, 1) } == 0 {
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-    }
+    console::hide_if_detached(&mut cmd);
     for (name, _) in std::env::vars_os() {
         if name
             .to_string_lossy()
@@ -707,6 +695,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         return;
     };
     let mut failures = Vec::new();
+    let mut warning = None;
     if size <= LIMIT {
         match crate::encoding::decode(&data) {
             Ok(None) => {}
@@ -718,9 +707,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
             Err(problem) if problem.marked => {
                 failures.push(crate::encoding::diagnostic(path, problem))
             }
-            Err(problem) => inv
-                .warnings
-                .push(crate::encoding::diagnostic(path, problem)),
+            Err(problem) => warning = Some(problem),
         }
     }
     if language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
@@ -742,6 +729,14 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     }
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
+    }
+    if size <= LIMIT && failures.is_empty() && crate::encoding::binary(&data) {
+        failures.push(crate::encoding::binary_failure(path, language));
+        digest.get_or_insert_with(|| digest_hex(&Sha256::digest(&data)));
+        data.clear();
+    } else if let Some(problem) = warning {
+        inv.warnings
+            .push(crate::encoding::diagnostic(path, problem));
     }
     if size > LIMIT {
         data.clear();

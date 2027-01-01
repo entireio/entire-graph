@@ -34,6 +34,7 @@ static int readVM(vm_statistics64_data_t *vm, uint64_t *capacity, int *pressure)
 }
 */
 import "C"
+import "unsafe"
 
 func sampleSystem() systemSample {
 	var vm C.vm_statistics64_data_t
@@ -66,3 +67,23 @@ func darwinHeadroom(free, speculative, inactive, external int64, pressured bool)
 }
 
 func residentBytes(pid int) int64 { return int64(C.residentBytes(C.int(pid))) }
+
+func childPIDs(pid int) []int {
+	for size := 32; ; size *= 2 {
+		ids := make([]C.pid_t, size)
+		n := int(C.proc_listchildpids(C.pid_t(pid), unsafe.Pointer(&ids[0]), C.int(size*C.sizeof_pid_t)))
+		if n <= 0 {
+			return nil
+		}
+		if n >= size {
+			continue
+		}
+		children := make([]int, 0, n)
+		for _, id := range ids[:n] {
+			if id > 0 {
+				children = append(children, int(id))
+			}
+		}
+		return children
+	}
+}

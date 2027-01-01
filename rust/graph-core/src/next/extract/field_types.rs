@@ -109,7 +109,7 @@ fn read(file: &File, lang: Lang, budget: Option<&(u64, String)>) -> Option<Tree>
         let mut parser = Parser::new(grammar);
         if let Some((micros, _)) = budget {
             // Tree-sitter reads zero as unlimited, even for an expired budget.
-            unsafe { ts_parser_set_timeout_micros(parser.0, (*micros).max(1)) };
+            parser.micros = (*micros).max(1);
         }
         parser.parse(&file.content)?
     } else {
