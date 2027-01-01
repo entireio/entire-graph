@@ -36,6 +36,7 @@ mod members;
 mod ocaml;
 mod powershell;
 pub(crate) mod rust_tests;
+#[path = "next/lang/rust/rust_world.rs"]
 pub(crate) mod rust_world;
 pub(crate) mod services;
 pub(crate) mod signature;

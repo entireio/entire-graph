@@ -37,6 +37,8 @@ pub(crate) struct Name {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Argument {
     Named(Name),
+    /// Index in the declaring trait, for substitution in a supertrait.
+    Parameter(usize),
     /// `u8`, `str` and the like.
     Primitive(String),
 }
@@ -141,8 +143,9 @@ pub(crate) struct Site {
     /// The receiver; for a path call, the type or trait the path names.
     pub value: Value,
     pub path: bool,
-    /// The first argument of a path call.
+    /// The first argument, including a method argument that selects a bound.
     pub argument: Option<Value>,
+    unit: Option<usize>,
     /// Whether the receiver is `self`, or starts at a parameter.
     pub own: bool,
     pub parameter: bool,
@@ -199,6 +202,8 @@ pub(crate) struct Trait {
     /// Those whose first argument, though no `self`, is the implementing
     /// type or a pointer to it: `fn set(this: *const Self)`.
     pub given_self: HashSet<String>,
+    /// The trait parameter accepted directly after self, as in handle(&self, value: T).
+    pub inputs: HashMap<String, usize>,
 }
 
 #[derive(Debug)]
@@ -235,6 +240,8 @@ struct Local {
 pub(crate) struct Places {
     /// Ordered by the method name's offset.
     pub sites: Vec<Site>,
+    pub(crate) included: Option<String>,
+    pub(crate) modules: Vec<(String, Option<String>)>,
     pub traits: Vec<Trait>,
     pub impls: Vec<Impl>,
     types: Vec<Ty>,
@@ -242,6 +249,8 @@ pub(crate) struct Places {
     structs: Vec<Fields>,
     /// By name, each with a function item among them after `finish`.
     nested: HashMap<String, Nested>,
+    /// Bare callees and callback arguments by enclosing function end.
+    pub(crate) bare_sites: HashMap<usize, Vec<(String, usize)>>,
     /// The declared return type of each function item, by where it ends.
     returns: Vec<(usize, usize)>,
 }
@@ -250,6 +259,7 @@ pub(crate) struct Places {
 struct Generic {
     name: String,
     traits: Vec<Name>,
+    allows_unsized: bool,
 }
 
 /// What the walk carries down for this module.
@@ -263,6 +273,45 @@ pub(super) struct Around {
     closure: Option<Range<usize>>,
     /// The innermost block, empty directly in a module, trait or `impl`.
     block: Range<usize>,
+}
+
+impl super::Facts {
+    /// Hide nested function items from the enclosing function's name and
+    /// path scans. Byte positions still refer to the original source.
+    pub(crate) fn mask_nested(
+        &self,
+        block: &str,
+        offset: usize,
+        owner: Range<usize>,
+    ) -> Option<String> {
+        let start = self.returns.partition_point(|(r, _)| r.start < owner.start);
+        let mut masked = None;
+        let mut covered = offset.max(owner.start);
+        // A line-based caller range can contain the outer function's
+        // declaration or a sibling on the same line.
+        if owner.start < owner.end && owner.start >= offset && owner.end <= offset + block.len() {
+            let before = owner.start - offset;
+            let after = owner.end - offset;
+            if !block[..before].trim().is_empty() || !block[after..].trim().is_empty() {
+                let mut bytes = block.as_bytes().to_vec();
+                bytes[..before].fill(b' ');
+                bytes[after..].fill(b' ');
+                masked = Some(bytes);
+            }
+        }
+        for (r, _) in &self.returns[start..] {
+            if r.start >= owner.end.min(offset + block.len()) {
+                break;
+            }
+            if r.start < covered || r.end >= owner.end || r.end > offset + block.len() {
+                continue;
+            }
+            let bytes = masked.get_or_insert_with(|| block.as_bytes().to_vec());
+            bytes[r.start - offset..r.end - offset].fill(b' ');
+            covered = r.end;
+        }
+        String::from_utf8(masked?).ok()
+    }
 }
 
 impl Places {
@@ -361,10 +410,77 @@ impl Places {
         self.types.len() - 1
     }
 
+    /// Only literal paths on unconditional, top-level items can name
+    /// another source file. The resolver looks them up in the inventory.
+    fn root_items(&mut self, root: Node, src: &[u8]) {
+        let literal = |n: Node| {
+            if n.ty() != b"string_literal" {
+                return None;
+            }
+            let s = std::str::from_utf8(n.text(src))
+                .ok()?
+                .strip_prefix('"')?
+                .strip_suffix('"')?;
+            (!s.contains('\\')).then(|| s.to_owned())
+        };
+        let mut path = None;
+        let mut conditional = false;
+        for (i, item) in root
+            .children()
+            .into_iter()
+            .filter(|n| !matches!(n.ty(), b"line_comment" | b"block_comment"))
+            .enumerate()
+        {
+            if i == 0 {
+                let invocation = if item.ty() == b"expression_statement" {
+                    item.children().into_iter().next()
+                } else {
+                    Some(item)
+                };
+                if let Some(call) = invocation.filter(|n| {
+                    n.ty() == b"macro_invocation"
+                        && n.field(b"macro").is_some_and(|m| m.text(src) == b"include")
+                }) {
+                    if let Some(args) = call
+                        .children()
+                        .into_iter()
+                        .find(|n| n.ty() == b"token_tree")
+                    {
+                        if let [arg] = &inside(args)[..] {
+                            self.included = literal(*arg);
+                        }
+                    }
+                }
+            }
+            if item.ty() == b"attribute_item" {
+                if let Some(attr) = item.children().into_iter().next() {
+                    match attr.children().first().map(|n| n.text(src)) {
+                        Some(b"path") => {
+                            conditional |= path.is_some();
+                            path = attr.field(b"value").and_then(literal);
+                            conditional |= path.is_none();
+                        }
+                        Some(b"cfg" | b"cfg_attr") => conditional = true,
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            if !conditional && item.ty() == b"mod_item" && item.field(b"body").is_none() {
+                if let Some(name) = item.field(b"name").and_then(|n| text(n, src)) {
+                    self.modules.push((name, path.take()));
+                }
+            }
+            path = None;
+            conditional = false;
+        }
+    }
+
     /// Update what the walk carries into node `n`, and record the item it
     /// declares.
     pub(super) fn enter(&mut self, n: Node, src: &[u8], cx: &mut Context) {
         match n.ty() {
+            b"source_file" => self.root_items(n, src),
             b"impl_item" => {
                 cx.around.generics = generics(n, src, cx, &[]).into();
                 cx.around.own = None;
@@ -377,12 +493,16 @@ impl Places {
                 if n.all_children().iter().any(|c| c.ty() == b"!") {
                     return;
                 }
-                let body = n.field(b"body").map_or(n.end(), |b| b.start());
-                let head = &src[n.start()..body.clamp(n.start(), n.end())];
+                let unsized_parameter = match self.ty(ty) {
+                    Ty::Held(Holder::Pointer(_), _, held) => matches!(&**held,
+                        Ty::Bounds { param: Some(name), .. }
+                            if cx.around.generics.iter().any(|p| p.name == *name && p.allows_unsized)),
+                    _ => false,
+                };
                 self.impls.push(Impl {
                     of: n.field(b"trait").and_then(|t| name(t, src, cx)),
                     ty,
-                    unsized_parameter: head.windows(6).any(|w| w == b"?Sized"),
+                    unsized_parameter,
                     methods: members(n, src),
                 });
             }
@@ -395,9 +515,9 @@ impl Places {
                     .field(b"bounds")
                     .map(|b| bounds(b, src, cx))
                     .unwrap_or_default();
-                for (of, traits) in where_bounds(n, src, cx) {
-                    if of == "Self" {
-                        supers.extend(traits);
+                for bound in where_bounds(n, src, cx) {
+                    if bound.name == "Self" {
+                        supers.extend(bound.traits);
                     }
                 }
                 let ty = self.add(Ty::Bounds {
@@ -411,6 +531,7 @@ impl Places {
                     supers,
                     methods: members(n, src),
                     given_self: given_self(n, src),
+                    inputs: method_inputs(n, src, cx),
                 });
             }
             b"struct_item" | b"union_item" => {
@@ -580,11 +701,56 @@ impl Places {
                 }
             }
             b"call_expression" => {
+                if let Some(f) = n.field(b"function") {
+                    self.bare_site(f, src, cx);
+                }
+                if let Some(args) = n.field(b"arguments") {
+                    for arg in args.children() {
+                        self.bare_site(arg, src, cx);
+                    }
+                }
                 if let Some(site) = self.call(n, src, cx) {
                     self.sites.push(site);
                 }
             }
             _ => {}
+        }
+    }
+
+    fn bare_site(&mut self, mut n: Node, src: &[u8], cx: &Context) {
+        let Some(function) = &cx.function else { return };
+        if n.ty() == b"generic_function" {
+            let Some(f) = n.field(b"function") else {
+                return;
+            };
+            n = f;
+        }
+        if n.ty() == b"identifier" {
+            if let Some(name) = text(n, src) {
+                self.bare_sites
+                    .entry(function.end)
+                    .or_default()
+                    .push((name, n.start()));
+            }
+        }
+    }
+
+    /// A macro argument is a token tree, not a call expression. Keep bare
+    /// invocations, excluding field and path suffixes and function items.
+    pub(super) fn macro_calls(&mut self, args: Node, src: &[u8], cx: &Context) {
+        let mut stack = vec![args];
+        while let Some(group) = stack.pop() {
+            let tokens = inside(group);
+            for (i, &node) in tokens.iter().enumerate() {
+                if node.ty() == b"token_tree" {
+                    stack.push(node);
+                } else if node.ty() == b"identifier"
+                    && (i == 0 || !matches!(tokens[i - 1].ty(), b"." | b"::" | b"fn"))
+                    && tokens.get(i + 1).is_some_and(|&n| opens(n, b'(', src))
+                {
+                    self.bare_site(node, src, cx);
+                }
+            }
         }
     }
 
@@ -667,14 +833,21 @@ impl Places {
             }
             _ => return None,
         };
-        let argument = if path {
-            let first = n
-                .field(b"arguments")
-                .and_then(|a| a.children().into_iter().next());
-            first.and_then(|a| self.value(a, src, cx))
-        } else {
-            None
-        };
+        let first = n.field(b"arguments").and_then(|a| {
+            a.children()
+                .into_iter()
+                .find(|n| !matches!(n.ty(), b"line_comment" | b"block_comment"))
+        });
+        let argument = first
+            .filter(|a| path || a.ty() == b"identifier")
+            .and_then(|a| self.value(a, src, cx));
+        // An unbound identifier can be the constructor of a unit struct.
+        let unit = first
+            .filter(|a| !path && a.ty() == b"identifier")
+            .and_then(|a| {
+                let ty = self.named(vec![text(a, src)?], Vec::new(), cx);
+                matches!(ty, Ty::Named(..)).then(|| self.add(ty))
+            });
         Some(Site {
             method: method.start()..method.end(),
             name: raw_text(method, src)?,
@@ -686,6 +859,7 @@ impl Places {
             value,
             path,
             argument,
+            unit,
             parameter: false,
         })
     }
@@ -872,6 +1046,7 @@ impl Places {
                 value: Value { root, steps },
                 path: false,
                 argument: None,
+                unit: None,
                 parameter: false,
             });
         }
@@ -1038,6 +1213,10 @@ impl Places {
                 nested.bound.insert(l.at);
             }
         }
+        self.bare_sites.retain(|_, sites| {
+            sites.retain(|(name, _)| self.nested.contains_key(name));
+            !sites.is_empty()
+        });
         for nested in self.nested.values_mut() {
             nested.functions = nested.items.iter().filter_map(|i| i.1).collect();
             nested.items.sort_by_key(|(block, _)| block.start);
@@ -1075,7 +1254,12 @@ impl Places {
         sites.retain_mut(|s| {
             let function = s.function.as_ref().map(|f| f.start);
             s.argument = s.argument.take().and_then(|mut v| {
-                v.root = tie(&v, function)?;
+                v.root = match &v.root {
+                    Root::Name(name, at) if find(name, *at, function).is_none() => {
+                        Root::Type(s.unit?)
+                    }
+                    _ => tie(&v, function)?,
+                };
                 Some(v)
             });
             let Some(root) = tie(&s.value, function) else {
@@ -1120,6 +1304,31 @@ fn plain_path(path: &[String]) -> bool {
 fn step(mut value: Value, step: Step) -> Option<Value> {
     value.steps.push(step);
     (value.steps.len() <= MAX_STEPS).then_some(value)
+}
+
+// Record only plain trait parameters. Associated types or a projection
+// do not identify a specialization from the argument alone.
+fn method_inputs(n: Node, src: &[u8], cx: &Context) -> HashMap<String, usize> {
+    let body = n.field(b"body").map(Node::children).unwrap_or_default();
+    body.into_iter()
+        .filter_map(|method| {
+            let mut params = method
+                .field(b"parameters")?
+                .children()
+                .into_iter()
+                .filter(|p| matches!(p.ty(), b"parameter" | b"self_parameter"));
+            if params.next()?.ty() != b"self_parameter" {
+                return None;
+            }
+            let ty = params.next()?.field(b"type")?;
+            if ty.ty() != b"type_identifier" {
+                return None;
+            }
+            let name = text(ty, src)?;
+            let i = cx.around.generics.iter().position(|p| p.name == name)?;
+            Some((raw_text(method.field(b"name")?, src)?, i))
+        })
+        .collect()
 }
 
 // The function items a trait or `impl` declares directly.
@@ -1225,10 +1434,16 @@ fn trait_arguments(n: Node, src: &[u8], cx: &Context) -> Vec<Option<Argument>> {
         })
         .map(|a| match a.ty() {
             b"primitive_type" => text(a, src).map(Argument::Primitive),
-            b"type_identifier" | b"scoped_type_identifier" => segments(a, src)
-                .filter(|p| p[0] != "Self" && cx.around.generics.iter().all(|g| g.name != p[0]))
-                .and_then(plain)
-                .map(Argument::Named),
+            b"type_identifier" | b"scoped_type_identifier" => {
+                let path = segments(a, src)?;
+                if path[0] == "Self" {
+                    None
+                } else if let Some(i) = cx.around.generics.iter().position(|g| g.name == path[0]) {
+                    (path.len() == 1).then_some(Argument::Parameter(i))
+                } else {
+                    plain(path).map(Argument::Named)
+                }
+            }
             _ => None,
         })
         .collect()
@@ -1347,8 +1562,27 @@ fn bounds(n: Node, src: &[u8], cx: &Context) -> Vec<Name> {
     found
 }
 
+fn generic(name: String, list: Option<Node>, src: &[u8], cx: &Context) -> Generic {
+    let traits = list.map(|b| bounds(b, src, cx)).unwrap_or_default();
+    let allows_unsized = list.is_some_and(|b| {
+        b.children().into_iter().any(|bound| {
+            bound.ty() == b"removed_trait_bound"
+                && bound.children().into_iter().any(|ty| {
+                    segments(ty, src).is_some_and(|path| {
+                        plain_path(&path) && path.last().is_some_and(|n| n == "Sized")
+                    })
+                })
+        })
+    });
+    Generic {
+        name,
+        traits,
+        allows_unsized,
+    }
+}
+
 // The bounds a declaration's `where` clause puts on plain names.
-fn where_bounds(n: Node, src: &[u8], cx: &Context) -> Vec<(String, Vec<Name>)> {
+fn where_bounds(n: Node, src: &[u8], cx: &Context) -> Vec<Generic> {
     n.children()
         .into_iter()
         .filter(|c| c.ty() == b"where_clause")
@@ -1359,7 +1593,7 @@ fn where_bounds(n: Node, src: &[u8], cx: &Context) -> Vec<(String, Vec<Name>)> {
                 .field(b"left")
                 .filter(|l| l.ty() == b"type_identifier")
                 .and_then(|l| text(l, src))?;
-            Some((left, bounds(p.field(b"bounds")?, src, cx)))
+            Some(generic(left, p.field(b"bounds"), src, cx))
         })
         .collect()
 }
@@ -1380,15 +1614,11 @@ fn generics(n: Node, src: &[u8], cx: &Context, outer: &[Generic]) -> Vec<Generic
             b"optional_type_parameter" => p.field(b"name").unwrap_or(p),
             _ => p,
         };
-        let traits = bounded
-            .field(b"bounds")
-            .map(|b| bounds(b, src, cx))
-            .unwrap_or_default();
-        all.push(Generic { name, traits });
+        all.push(generic(name, bounded.field(b"bounds"), src, cx));
     }
-    for (name, traits) in where_bounds(n, src, cx) {
-        if all.iter().any(|g| g.name == name) {
-            all.push(Generic { name, traits });
+    for bound in where_bounds(n, src, cx) {
+        if all.iter().any(|g| g.name == bound.name) {
+            all.push(bound);
         }
     }
     // A type argument written as one of them names no type.

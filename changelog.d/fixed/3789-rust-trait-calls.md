@@ -7,5 +7,7 @@ another file than its type now belongs to the type its path names, so a type
 of the same name elsewhere no longer hides calls on `self` or takes its
 methods. A call on a type parameter no longer links to a type that has the
 parameter's name. A function now links to the functions declared inside it
-that it calls. The Rust identity revision increases to invalidate stale
-cached results.
+that it calls. Both Rust engines carry type arguments through supertraits,
+check the wrapped parameter's own `?Sized` bound and distinguish trait
+objects with different auto traits. The Rust identity revision increases
+to invalidate stale cached calls and owners.

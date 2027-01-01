@@ -4,10 +4,13 @@
 //! implement a trait. Built on first use, once per run; every answer that
 //! could name more than one declaration is no answer.
 use super::*;
+#[path = "included.rs"]
+mod included;
 use crate::syntax::rust_receivers::places::{
     Argument, Holder, Member as Declared, Name, Origin, Site, Step, Takes, Ty, Value,
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
+use included::Included;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -272,11 +275,28 @@ enum Key {
     Foreign(String),
 }
 
+/// A supertrait may permute or repeat the parameters of the subtrait.
+struct Supertrait {
+    bound: Bound,
+    parameters: Vec<(usize, usize)>,
+}
+
+impl Supertrait {
+    fn specialize(&self, sub: &Bound) -> Bound {
+        let mut bound = self.bound.clone();
+        for &(to, from) in &self.parameters {
+            bound.arguments[to] = sub.arguments.get(from).cloned().flatten();
+        }
+        bound
+    }
+}
+
 struct Trait {
-    supers: Vec<Bound>,
+    supers: Vec<Supertrait>,
+    inputs: HashMap<String, usize>,
     methods: HashMap<String, At>,
     /// The methods of `impl dyn Tr`, which a trait object answers first.
-    inherent: HashMap<String, At>,
+    inherent: HashMap<String, Vec<(Vec<Bound>, At)>>,
     impls: Vec<usize>,
     /// Whether an `impl<T> Tr for T` implements it for unnamed types.
     blanket: bool,
@@ -453,12 +473,19 @@ struct Files {
 }
 
 /// The arguments of `Resolver::find_reach`.
-type ReachKey = (Vec<Bound>, bool, bool, String);
+type ReachKey = (Vec<Bound>, bool, bool, Access, String);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Access {
+    Path,
+    Dot(Option<Key>),
+}
 
 /// One run's answers.
 #[derive(Default)]
 pub(super) struct World {
     files: OnceCell<Files>,
+    included: OnceCell<Included>,
     types: RefCell<HashMap<(u32, TypeRef), Option<At>>>,
     values: RefCell<HashMap<(u32, usize), Rc<Val>>>,
     traits: OnceCell<Traits>,
@@ -562,6 +589,13 @@ impl<'r> Resolver<'r> {
                 module: (root, path),
                 exact,
             } => {
+                // A binary may include a module whose library namesake is
+                // also in the inventory. Resolve the explicit module first.
+                if let (Root::Own, [module]) = (root, path.as_slice()) {
+                    if let Some(target) = self.included_module(file, module)? {
+                        return one(named(name).filter(|s| s.0 == target));
+                    }
+                }
                 let Some(krate) = self.krate(file, root) else {
                     return Ok(None);
                 };
@@ -733,6 +767,7 @@ impl<'r> Resolver<'r> {
             _ => false,
         };
         let argument = |a: &Argument| match a {
+            Argument::Parameter(_) => None,
             Argument::Primitive(name) => Some(Key::Foreign(name.clone())),
             // An alias may be any type.
             Argument::Named(name) => self
@@ -844,7 +879,23 @@ impl<'r> Resolver<'r> {
                     }
                     out.by_symbol.insert(at, out.all.len());
                     out.all.push(Trait {
-                        supers: t.supers.iter().map(|s| self.bound(i, s)).collect(),
+                        inputs: t.inputs.clone(),
+                        supers: t
+                            .supers
+                            .iter()
+                            .map(|s| Supertrait {
+                                bound: self.bound(i, s),
+                                parameters: s
+                                    .arguments
+                                    .iter()
+                                    .enumerate()
+                                    .filter_map(|(to, arg)| match arg {
+                                        Some(Argument::Parameter(from)) => Some((to, *from)),
+                                        _ => None,
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
                         methods,
                         inherent: HashMap::new(),
                         impls: Vec::new(),
@@ -915,9 +966,15 @@ impl<'r> Resolver<'r> {
                             continue;
                         }
                         Val::Bounds { traits, .. } if of.is_none() => {
-                            let first = traits.first().and_then(|t| t.at);
+                            let first = traits.iter().find_map(|t| t.at);
                             if let Some(&t) = first.and_then(|at| out.by_symbol.get(&at)) {
-                                out.all[t].inherent.extend(methods);
+                                for (name, method) in methods {
+                                    out.all[t]
+                                        .inherent
+                                        .entry(name)
+                                        .or_default()
+                                        .push((traits.clone(), method));
+                                }
                             }
                             continue;
                         }
@@ -1181,6 +1238,31 @@ impl<'r> Resolver<'r> {
         found
     }
 
+    /// Visit each distinct specialization once, including diamonds and cycles.
+    fn expanded_bounds(&self, bounds: &[Bound]) -> Option<Vec<Bound>> {
+        let traits = self.traits();
+        let mut seen = HashSet::new();
+        let mut stack = bounds.to_vec();
+        let mut out = Vec::new();
+        while let Some(bound) = stack.pop() {
+            if !seen.insert(bound.clone()) {
+                continue;
+            }
+            if seen.len() > MAX_TRAITS {
+                return None;
+            }
+            if let Some(&t) = bound.at.and_then(|at| traits.by_symbol.get(&at)) {
+                let supers = &traits.all[t].supers;
+                if stack.len() + supers.len() > MAX_TRAITS {
+                    return None;
+                }
+                stack.extend(supers.iter().map(|s| s.specialize(&bound)));
+            }
+            out.push(bound);
+        }
+        Some(out)
+    }
+
     /// Whether an `impl` for a pointer to a `dyn Tr` or a type parameter is
     /// for one to a value known only by its trait bounds, when told.
     fn bounds_meet(
@@ -1206,18 +1288,7 @@ impl<'r> Resolver<'r> {
         }
         let traits = self.traits();
         let position = |b: &Bound| traits.by_symbol.get(&b.at?).copied();
-        let mut known: Vec<&Bound> = Vec::new();
-        let mut seen = HashSet::new();
-        let mut stack: Vec<&Bound> = bounds.iter().collect();
-        while let Some(bound) = stack.pop() {
-            known.push(bound);
-            if let Some(t) = position(bound).filter(|&t| seen.insert(t)) {
-                if seen.len() > MAX_TRAITS {
-                    return None;
-                }
-                stack.extend(&traits.all[t].supers);
-            }
-        }
+        let known = self.expanded_bounds(bounds)?;
         // A trait of another crate may ask for more, as `Copy` does for
         // `Clone`.
         let outside = known
@@ -1251,53 +1322,83 @@ impl<'r> Resolver<'r> {
         dynamic: bool,
         param: Option<&str>,
         name: &str,
+        access: Access,
     ) -> Option<Reach> {
         let own = param == Some("Self");
-        let key = (bounds.to_vec(), dynamic, own, name.to_owned());
+        let key = (
+            bounds.to_vec(),
+            dynamic,
+            own,
+            access.clone(),
+            name.to_owned(),
+        );
         if let Some(found) = self.world.reach.borrow().get(&key) {
             return found.clone();
         }
-        let found = self.find_reach(bounds, dynamic, own, name);
+        let found = self.find_reach(bounds, dynamic, own, name, access);
         self.world.reach.borrow_mut().insert(key, found.clone());
         found
     }
 
-    fn find_reach(&self, bounds: &[Bound], dynamic: bool, own: bool, name: &str) -> Option<Reach> {
+    fn find_reach(
+        &self,
+        bounds: &[Bound],
+        dynamic: bool,
+        own: bool,
+        name: &str,
+        access: Access,
+    ) -> Option<Reach> {
         let traits = self.traits();
         let position = |b: &Bound| traits.by_symbol.get(&b.at?).copied();
+        // A receiverless function participates in T::f, never in x.f().
+        let applicable =
+            |method: At| access == Access::Path || traits.takes.get(&method) != Some(&Takes::None);
+        let mut object_method = None;
         if dynamic {
-            let inherent = bounds.first().and_then(position);
-            if let Some(&method) = inherent.and_then(|t| traits.all[t].inherent.get(name)) {
-                return Some(Reach {
-                    method,
-                    implementations: Vec::new(),
-                    asked: Vec::new(),
+            let inherent = bounds.iter().find_map(position);
+            if let Some(candidates) = inherent.and_then(|t| traits.all[t].inherent.get(name)) {
+                // Auto traits are part of the object type. The order of
+                // those bounds is immaterial.
+                let mut matching = candidates.iter().filter(|(of, m)| {
+                    applicable(*m)
+                        && of.len() == bounds.len()
+                        && of.iter().all(|b| bounds.contains(b))
                 });
+                if let Some(&(_, method)) = matching.next() {
+                    if matching.next().is_some()
+                        || bounds.iter().any(|b| b.arguments.contains(&None))
+                    {
+                        return None;
+                    }
+                    object_method = Some(method);
+                }
             }
         }
         let mut outside = false;
         let mut seen = HashSet::new();
         let mut declaring: Vec<(usize, At)> = Vec::new();
         let mut asked: Vec<&Bound> = Vec::new();
-        let mut stack: Vec<&Bound> = bounds.iter().collect();
-        while let Some(bound) = stack.pop() {
+        let expanded = self.expanded_bounds(bounds)?;
+        for bound in &expanded {
             let Some(t) = position(bound) else {
                 outside |= outside_supplies(&bound.name, name);
                 continue;
             };
-            if traits.all[t].methods.contains_key(name) {
+            if let Some(&method) = traits.all[t].methods.get(name).filter(|&&m| applicable(m)) {
                 asked.push(bound);
+                if seen.insert(t) {
+                    declaring.push((t, method));
+                }
             }
-            if !seen.insert(t) {
-                continue;
-            }
-            if seen.len() > MAX_TRAITS {
-                return None;
-            }
-            if let Some(&method) = traits.all[t].methods.get(name) {
-                declaring.push((t, method));
-            }
-            stack.extend(&traits.all[t].supers);
+        }
+        if let Some(method) = object_method {
+            // An inherent method and a trait method on the same object
+            // cannot be disambiguated by dot syntax.
+            return (declaring.is_empty() && !outside).then(|| Reach {
+                method,
+                implementations: Vec::new(),
+                asked: Vec::new(),
+            });
         }
         let [(of, method)] = declaring[..] else {
             return None;
@@ -1306,12 +1407,25 @@ impl<'r> Resolver<'r> {
         if outside && !declared {
             return None;
         }
-        // A type must implement every bound, where the repository shows who
-        // does.
+        // Two specializations can declare the same method. Its first
+        // argument can select one, but the receiver must satisfy both.
+        let multiple = asked.len() > 1;
+        if multiple && asked.iter().any(|b| !b.agrees(&asked[0].arguments)) {
+            let Access::Dot(Some(key)) = access else {
+                return None;
+            };
+            let slot = *traits.all[of].inputs.get(name)?;
+            asked.retain(|b| b.arguments.get(slot).and_then(Option::as_ref) == Some(&key));
+            if asked.len() != 1 {
+                return None;
+            }
+        }
+        // Every local bound constrains the candidate even when no type
+        // implements it in this inventory.
         let required: Vec<(usize, &Bound)> = bounds
             .iter()
             .filter_map(|b| Some((position(b)?, b)))
-            .filter(|&(t, _)| t != of && !traits.all[t].blanket && !traits.all[t].impls.is_empty())
+            .filter(|&(t, _)| (t != of || multiple) && !traits.all[t].blanket)
             .collect();
         let implements = |key: &Option<Key>| {
             required.iter().all(|&(t, bound)| {
@@ -1453,9 +1567,20 @@ impl<'r> Resolver<'r> {
                 traits,
                 dynamic,
                 param,
-            } => self
-                .reach(&traits, dynamic, param.as_deref(), &site.name)
-                .map_or_else(|| self.unreached(&traits), |r| Call::Trait(r, through)),
+            } => {
+                let input = site
+                    .argument
+                    .as_ref()
+                    .and_then(|a| self.evaluate(file, facts, a, 0)?.0.key());
+                self.reach(
+                    &traits,
+                    dynamic,
+                    param.as_deref(),
+                    &site.name,
+                    Access::Dot(input),
+                )
+                .map_or_else(|| self.unreached(&traits), |r| Call::Trait(r, through))
+            }
             // A concrete type at the end of other calls is left to the
             // passes that read those.
             Val::Type(..) if through == Through::Result => Call::Undecided,
@@ -1509,7 +1634,7 @@ impl<'r> Resolver<'r> {
                 if param.is_none()
                     && !dynamic
                     && self
-                        .reach(&traits, false, None, &site.name)
+                        .reach(&traits, false, None, &site.name, Access::Path)
                         .is_none_or(received)
                 {
                     let argument = site
@@ -1526,7 +1651,7 @@ impl<'r> Resolver<'r> {
                     match argument {
                         // The trait's method, run as the type's own.
                         Some(held @ Val::Type(at, _)) => {
-                            let reach = self.reach(&traits, false, None, &site.name);
+                            let reach = self.reach(&traits, false, None, &site.name, Access::Path);
                             return reach.map_or(Call::Undecided, |mut reach| {
                                 let given =
                                     pointed.and_then(|p| self.pointer_method(p, &held, &site.name));
@@ -1543,7 +1668,7 @@ impl<'r> Resolver<'r> {
                         _ => {}
                     }
                 }
-                match self.reach(&traits, dynamic, own, &site.name) {
+                match self.reach(&traits, dynamic, own, &site.name, Access::Path) {
                     Some(reach) => Call::Trait(reach, through),
                     None if through == Through::Path => self.unreached(&traits),
                     None => Call::Undecided,
@@ -1705,7 +1830,18 @@ impl<'r> Resolver<'r> {
                 dynamic,
                 param,
             } => (
-                self.reach(traits, *dynamic, param.as_deref(), name)?.method,
+                self.reach(
+                    traits,
+                    *dynamic,
+                    param.as_deref(),
+                    name,
+                    if path {
+                        Access::Path
+                    } else {
+                        Access::Dot(None)
+                    },
+                )?
+                .method,
                 HashMap::<String, Val>::new(),
             ),
             _ => return None,

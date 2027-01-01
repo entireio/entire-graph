@@ -1,4 +1,4 @@
-stats files=9 parsed=9 symbols=82 relations=265 partial_failures=0 completeness=ok
+stats files=9 parsed=9 symbols=82 relations=261 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/args.rs" Rust
@@ -101,9 +101,7 @@ symbol Rust:src/pointers.rs:function:blanket_does_not_apply 52-54 "pub fn blanke
 symbol Rust:src/reexport.rs:function:private_import 3-5 "pub fn private_import(h: &dyn Hidden)"
 symbol Rust:src/through.rs:function:not_the_private_import 5-7 "pub fn not_the_private_import(h: &dyn Hidden)"
 symbol Rust:src/through.rs:function:re_exported 13-15 "pub fn re_exported(h: &dyn Hidden)"
-CALLS Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForA.handle type_inferred 0.7 file/symbol
 CALLS Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForAll.handle type_inferred 0.7 file/symbol
-CALLS Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForB.handle type_inferred 0.7 file/symbol
 CALLS Rust:src/args.rs:function:both -> Rust:src/args.rs:method:Handler.handle type_inferred 0.83 file/symbol
 CALLS Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForA.handle type_inferred 0.7 file/symbol
 CALLS Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForAll.handle type_inferred 0.7 file/symbol
@@ -116,8 +114,6 @@ CALLS Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForAll.hand
 CALLS Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForB.handle type_inferred 0.7 file/symbol
 CALLS Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForNumber.handle type_inferred 0.7 file/symbol
 CALLS Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:Handler.handle type_inferred 0.83 file/symbol
-CALLS Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForAll.handle type_inferred 0.7 file/symbol
-CALLS Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForB.handle type_inferred 0.7 file/symbol
 CALLS Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:Handler.handle type_inferred 0.83 file/symbol
 CALLS Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:method:Mem.load type_inferred 0.7 file/symbol
 CALLS Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:method:Store.load type_inferred 0.83 file/symbol
@@ -366,4 +362,4 @@ USES_TYPE Rust:src/pointers.rs:function:of_pointer -> Rust:src/pointers.rs:struc
 USES_TYPE Rust:src/reexport.rs:function:private_import -> Rust:src/own.rs:trait:Hidden import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/through.rs:function:not_the_private_import -> Rust:src/own.rs:trait:Hidden name_only 0.75 module/symbol
 USES_TYPE Rust:src/through.rs:function:re_exported -> Rust:src/own.rs:trait:Hidden name_only 0.75 module/symbol
-records sha256 1eba0aece53d41b9f63298309e363cc309fe203b6e70cd283d8496e35cc5079c
+records sha256 4127ddd3b5bcfdea6dabed372876aa1e9d88eb478f58206c517be21e3b946cff

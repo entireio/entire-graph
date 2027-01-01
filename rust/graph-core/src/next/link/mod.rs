@@ -43,7 +43,7 @@ fn runtime(inv: &mut Inventory, emit: &mut dyn FnMut(Relation), sites: Option<&S
         emit(row);
     };
 
-    facts.structural(inv, &mut observe);
+    let rust = facts.structural(inv, &mut observe);
     // Registration owns dispatch exclusions. Even a declaration with no
     // registration contributes to the negative lookup of unhandled routes.
     let mut routes = syntax::registrations::resolve(inv, &mut observe);
@@ -56,7 +56,7 @@ fn runtime(inv: &mut Inventory, emit: &mut dyn FnMut(Relation), sites: Option<&S
     let maps = edges::modules::ScriptMaps::new(inv);
     crate::incremental::check_routes(inv, &routes.handled, &routes.masks, &maps.config_inputs);
     let modules = edges::modules::Modules::with_maps(inv, maps);
-    let mut failures = edges::bind::resolve(inv, &modules, &mut observe, routes, sites);
+    let mut failures = edges::bind::resolve(inv, &modules, &mut observe, routes, rust, sites);
     syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
     syntax::registrations::mounted(inv, &mut observe);
 

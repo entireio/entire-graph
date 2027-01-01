@@ -4,34 +4,6 @@ use super::*;
 use crate::edges::rust_world::{At, Call, Resolver, Through};
 use crate::syntax::rust_receivers::places::{Bare, Site};
 
-/// Whether a `(` after `before` opens the arguments of a call.
-fn argument_list(before: &str) -> bool {
-    let before = before.trim_end();
-    if before.ends_with("=>") || before.ends_with("->") {
-        return false;
-    }
-    let start = before
-        .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-        .map_or(0, |i| i + 1);
-    match before.get(start..) {
-        Some("") | None => before.ends_with(['>', ')', ']', '!', '?']),
-        Some(word) => !matches!(
-            word,
-            "as" | "break"
-                | "else"
-                | "if"
-                | "in"
-                | "let"
-                | "match"
-                | "mut"
-                | "ref"
-                | "return"
-                | "while"
-                | "yield"
-        ),
-    }
-}
-
 impl<'a> Calls<'a> {
     pub(super) fn with_rust_world<R>(&self, read: impl FnOnce(&Resolver<'_>) -> R) -> R {
         read(&Resolver {
@@ -206,7 +178,20 @@ impl<'a> Calls<'a> {
         decided
     }
 
-    /// Emit the calls `from` makes of the function items directly in it,
+    pub(in crate::edges::full_calls) fn rust_inner_mask(
+        &self,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+    ) -> Option<String> {
+        self.rust_facts(&from.file_path)?.mask_nested(
+            block,
+            offset,
+            from.source_start_byte..from.source_end_byte,
+        )
+    }
+
+    /// Emit the calls `from` makes of the block-local functions visible to it,
     /// called or passed on as arguments, which a scan by name cannot tell
     /// from their declarations. Returns the names this decides: a call where
     /// a variable or an import hides the function is none of it, and one
@@ -219,97 +204,33 @@ impl<'a> Calls<'a> {
         offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) -> HashSet<String> {
-        if block.matches("fn ").nth(1).is_none() {
-            return HashSet::new();
-        }
-        let masked = crate::edges::resolver::masked(block);
-        let declared: HashSet<&str> = re!(r"\bfn\s+([A-Za-z_]\w*)")
-            .captures_iter(&masked)
-            .filter_map(|c| Some(c.get(1)?.as_str()))
-            .collect();
-        let mut inner: Vec<&Symbol> = declared
-            .into_iter()
-            .filter_map(|name| self.file.get(name))
-            .flatten()
-            .copied()
-            .filter(|s| {
-                matches!(s.kind.as_str(), "function" | "method")
-                    && s.id != from.id
-                    && from.source_start_byte <= s.source_start_byte
-                    && s.source_end_byte <= from.source_end_byte
-            })
-            .collect();
-        inner.sort_by_key(|s| (s.source_start_byte, std::cmp::Reverse(s.source_end_byte)));
-        inner.dedup_by_key(|s| &s.id);
-        let mut end = 0;
-        inner.retain(|s| {
-            let direct = s.source_start_byte >= end;
-            end = end.max(s.source_end_byte);
-            direct
-        });
-        let named: HashSet<&str> = inner
-            .iter()
-            .filter(|s| s.kind == "function")
-            .map(|s| s.name.as_str())
-            .collect();
-        let by_end: HashMap<(&str, usize), &Symbol> = inner
-            .iter()
-            .map(|s| ((s.name.as_str(), s.source_end_byte), *s))
-            .collect();
         let mut found = HashSet::new();
-        let mut sites: BTreeMap<(&str, usize), (&Symbol, Vec<usize>)> = BTreeMap::new();
-        if named.is_empty() {
-            return found;
-        }
-        // Without the tree the names are left to the scan.
         let Some(facts) = self.rust_facts(&from.file_path) else {
             return found;
         };
-        // The one function of a name outside every function of this file.
+        let Some(calls) = facts.places.bare_sites.get(&from.source_end_byte) else {
+            return found;
+        };
+        let mut sites: BTreeMap<(&str, usize), (&Symbol, Vec<usize>)> = BTreeMap::new();
         let mut outside: HashMap<&str, Option<&Symbol>> = HashMap::new();
         let mut imported: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        // The brackets around the text read so far: whether each is the
-        // argument list of a call, not a tuple, an array or a block.
-        let mut around: Vec<bool> = Vec::new();
-        let mut read = 0;
-        for word in re!(r"\b[A-Za-z_]\w*").find_iter(&masked) {
-            if !named.contains(word.as_str()) {
+        for (name, pos) in calls {
+            let name = name.as_str();
+            let Some(at) = pos.checked_sub(offset) else {
+                continue;
+            };
+            if at >= block.len() {
                 continue;
             }
-            let at = word.start();
-            for (i, c) in masked[read..at].bytes().enumerate() {
-                match c {
-                    b'(' => around.push(argument_list(&masked[..read + i])),
-                    b'[' | b'{' => around.push(false),
-                    b')' | b']' | b'}' => {
-                        around.pop();
-                    }
-                    _ => {}
-                }
-            }
-            read = at;
-            let before = masked[..at].trim_end();
-            let after = masked[word.end()..].trim_start();
-            // `apply(name, x)` hands it on, to be called there.
-            let used = after.starts_with('(')
-                || after
-                    .strip_prefix("::")
-                    .is_some_and(|rest| rest.trim_start().starts_with('<'))
-                || around.last() == Some(&true)
-                    && before.ends_with(['(', ','])
-                    && after.starts_with([',', ')']);
-            let last = inner.partition_point(|s| s.source_start_byte <= offset + at);
-            if !used
-                || before.ends_with(['.', ':'])
-                || before.ends_with("fn") && before.len() < at
-                || last > 0 && offset + at < inner[last - 1].source_end_byte
-            {
-                continue;
-            }
-            let name = word.as_str();
             found.insert(name.to_owned());
-            let to = match facts.places.bare(name, offset + at) {
-                Bare::Function(end) => by_end.get(&(name, end)).copied(),
+            let to = match facts.places.bare(name, *pos) {
+                Bare::Function(end) => self
+                    .file
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .find(|s| s.kind == "function" && s.source_end_byte == end),
                 Bare::Other => None,
                 Bare::Outside => {
                     let mut all = self.file.get(name).into_iter().flatten().filter(|s| {

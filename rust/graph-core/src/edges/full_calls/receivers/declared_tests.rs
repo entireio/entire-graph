@@ -4715,6 +4715,14 @@ pub fn dereferenced<T: Tr>(x: Rc<T>) { (*x).go() }
     ] {
         assert_eq!(rust_targets(sources, from, "go"), expected, "{from}");
     }
+
+    let lib = "use std::rc::Rc;
+trait Act<U: ?Sized> { fn act(&self); }
+impl<T: Act<U> /* ?Sized */, U: ?Sized> Act<U> for Rc<T> { fn act(&self) {} }
+fn run(x: Rc<dyn Act<str>>) { x.act(); }";
+    assert_eq!(rust_lines(lib, "run"), [2, 3]);
+    let relaxed = lib.replace("for Rc<T>", "for Rc<T> where T: ? Sized");
+    assert_eq!(rust_lines(&relaxed, "run"), [3]);
 }
 
 #[test]
@@ -5078,4 +5086,88 @@ fn rust_nested_function_is_passed_on_only_as_an_argument() {
         let lib = format!("fn run(x: X) {{\nfn helper() {{}}\n{body}\n}}\n");
         assert_eq!(rust_lines(&lib, "run").len(), expected, "{body}");
     }
+}
+
+#[test]
+fn rust_supertrait_arguments_follow_each_path() {
+    let lib = "struct A;
+struct B;
+trait Base<T> { fn hit(&self); }
+trait Mid<X, Y> where Self: Base<Y> {}
+trait Sub<T>: Mid<A, T> {}
+struct Item;
+impl Base<A> for Item { fn hit(&self) {} }
+impl Base<B> for Item { fn hit(&self) {} }
+impl Mid<A, B> for Item {}
+impl Sub<B> for Item {}
+fn object(x: &dyn Sub<B>) { x.hit(); }
+fn bounded<T: Sub<B>>(x: &T) { x.hit(); }";
+    assert_eq!(rust_lines(lib, "object"), [3, 8]);
+    assert_eq!(rust_lines(lib, "bounded"), [3, 8]);
+}
+
+#[test]
+fn rust_inherent_object_methods_require_the_same_auto_traits() {
+    let lib = "trait Tr { fn hit(&self); }
+struct Value;
+impl Tr for Value { fn hit(&self) {} }
+impl dyn Tr + Send {
+    fn hit(&self) {}
+    fn own(&self) {}
+}
+fn plain(x: &dyn Tr) { x.hit(); }
+fn send(x: &(dyn Tr + Send + 'static)) { x.own(); }";
+    assert_eq!(rust_lines(lib, "plain"), [1, 3]);
+    assert_eq!(rust_lines(lib, "send"), [6]);
+    assert!(rust_lines(&lib.replace("x.own()", "x.hit()"), "send").is_empty());
+}
+
+#[test]
+fn rust_dot_requires_a_receiver_and_every_bound() {
+    let lib = "trait Source { fn get(&self); }
+trait Factory { fn get(); }
+trait Seal {}
+struct Value;
+impl Source for Value { fn get(&self) {} }
+impl Factory for Value { fn get() {} }
+fn dotted<T: Source + Factory>(x: T) { x.get() }
+fn sealed<T: Source + Seal>(x: T) { x.get() }
+fn named<T: Factory>() { T::get() }
+fn ambiguous<T: Source + Factory>() { T::get() }";
+    assert_eq!(rust_lines(lib, "dotted"), [1, 5]);
+    assert_eq!(rust_lines(lib, "sealed"), [1]);
+    assert_eq!(rust_lines(lib, "named"), [2, 6]);
+    assert!(rust_lines(lib, "ambiguous").is_empty());
+}
+
+#[test]
+fn rust_nested_direct_calls_belong_to_their_innermost_function() {
+    let lib = "fn destination() {}
+fn entry() {
+    fn/*local*/first() { second() }
+    fn
+    second() { destination() }
+    first()
+}";
+    assert_eq!(rust_lines(lib, "entry"), [3]);
+    assert_eq!(rust_lines(lib, "first"), [4]);
+    assert_eq!(rust_lines(lib, "second"), [1]);
+}
+
+#[test]
+fn rust_method_argument_selects_one_of_two_required_specializations() {
+    let lib = "struct A;
+struct B;
+struct One;
+struct Both;
+trait Handle<T> { fn turn(&self, t: T); fn read(&self); }
+impl Handle<A> for One { fn turn(&self, _: A) {} fn read(&self) {} }
+impl Handle<A> for Both { fn turn(&self, _: A) {} fn read(&self) {} }
+impl Handle<B> for Both { fn turn(&self, _: B) {} fn read(&self) {} }
+fn by_unit<T: Handle<A> + Handle<B>>(x: T) { x.turn(A); }
+fn by_local<T: Handle<A> + Handle<B>>(x: T, a: B) { x.turn(a); }
+fn unclear<T: Handle<A> + Handle<B>>(x: T) { x.read(); }";
+    assert_eq!(rust_lines(lib, "by_unit"), [5, 7]);
+    assert_eq!(rust_lines(lib, "by_local"), [5, 8]);
+    assert!(rust_lines(lib, "unclear").is_empty());
 }

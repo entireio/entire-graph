@@ -1,7 +1,7 @@
 A Rust trait call takes only the traits and implementations its declarations allow: an outside supertrait blocks only the names it supplies and never `self` in the declaring trait, trait arguments, macro bindings, smart-pointer impls and private imports are respected, methods a macro holds are found, a path call keeps its certainty, and a nested function is linked from the one around it
-+ Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForA.handle type_inferred
+- Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForA.handle
 + Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForAll.handle type_inferred
-+ Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForB.handle type_inferred
+- Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForB.handle
 + Rust:src/args.rs:function:both -> Rust:src/args.rs:method:Handler.handle type_inferred
 + Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForA.handle type_inferred
 + Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForAll.handle type_inferred
@@ -14,8 +14,8 @@ A Rust trait call takes only the traits and implementations its declarations all
 + Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForB.handle type_inferred
 + Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForNumber.handle type_inferred
 + Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:Handler.handle type_inferred
-+ Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForAll.handle type_inferred
-+ Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForB.handle type_inferred
+- Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForAll.handle
+- Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForB.handle
 + Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:Handler.handle type_inferred
 + Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:method:Mem.load type_inferred
 + Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:method:Store.load type_inferred

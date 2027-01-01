@@ -10,3 +10,4 @@ cases/rust-trait-call-limits full relation CALLS Rust:src/lib.rs:method:T.extra 
 cases/rust-trait-call-forms full relation CALLS Rust:src/inner.rs:function:outer -> Rust:src/inner.rs:method:Mem.load # The call is in `helper`, nested in `outer`, which keeps it; `outer` now links to `helper`.
 cases/rust-module-reexport full relation CALLS Rust:src/other.rs:function:wrong -> Rust:src/lib.rs:method:Store.load # The parameter is the `Store` of other.rs; the target belongs to `real::Store` of lib.rs.
 cases/rust-module-reexport full relation CALLS Rust:src/other.rs:function:wrong -> Rust:src/lib.rs:method:Queue.push # The parameter is the `Queue` of other.rs; the target belongs to `real::Queue` of lib.rs.
+cases/rust-trait-specialization full relation CALLS Rust:src/lib.rs:function:entry -> Rust:src/lib.rs:function:destination # Only second calls destination. The enclosing entry calls first, which calls second.

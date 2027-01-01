@@ -22,6 +22,7 @@ mod objc;
 mod python_calls;
 #[path = "full_calls/receivers.rs"]
 mod receivers;
+pub(super) use receivers::rust_pointer_method;
 #[path = "../lang/rust/direct_lookup.rs"]
 mod rust_direct;
 #[path = "../lang/ruby/self_class.rs"]
@@ -193,7 +194,10 @@ impl Calls<'_> {
         if matches!(lang, "C" | "C++" | "Go") {
             return self.scan(from, block, offset, emit);
         }
+        let typed = from.and_then(|from| self.rust_typed_paths(from, block, offset));
         let direct = |emit: &mut dyn FnMut(Relation)| {
+            let prepared = if typed.is_some() { None } else { prepared };
+            let block = typed.as_deref().unwrap_or(block);
             if lang == "Python" {
                 self.python_calls(index, from, block, offset, emit);
             } else {
@@ -511,6 +515,10 @@ impl Calls<'_> {
             .or(lua.as_deref())
             .or(nested.as_deref())
             .unwrap_or(block);
+        let inner = from
+            .filter(|_| lang == "Rust")
+            .and_then(|f| self.rust_inner_mask(f, block, offset));
+        let block = inner.as_deref().unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let rust_sites = lang == "Rust" && from.is_some();
@@ -695,7 +703,14 @@ impl Calls<'_> {
             }
         }
         let fixed_calls = bind::rules(lang).fixed_calls;
+        let nested = from
+            .filter(|_| lang == "Rust")
+            .map(|from| self.rust_nested_calls(from, block, offset, emit))
+            .unwrap_or_default();
         for (name, callback_only) in names {
+            if nested.contains(name) {
+                continue;
+            }
             if js(lang) && name.contains('.') {
                 self.namespace_call(from, name, &mut |mut r| {
                     if let Some(output) = self.sites {

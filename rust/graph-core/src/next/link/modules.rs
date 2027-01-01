@@ -11,6 +11,7 @@ mod module_calls;
 mod packages;
 #[path = "../lang/rust/imports.rs"]
 mod rust_modules;
+pub(super) use rust_modules::Registry as RustRegistry;
 pub(super) use rust_modules::{mask_codegen, rust_bindings};
 
 #[path = "../lang/dart/module_lookup.rs"]

@@ -504,6 +504,10 @@ impl Calls<'_> {
             .or(template.as_deref())
             .or(zig_mask.as_deref())
             .unwrap_or(block);
+        let inner = from
+            .filter(|_| lang == "Rust")
+            .and_then(|f| self.rust_inner_mask(f, block, offset));
+        let block = inner.as_deref().unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let mut tokens = self.sites.map(|_| scip::Tokens::default());

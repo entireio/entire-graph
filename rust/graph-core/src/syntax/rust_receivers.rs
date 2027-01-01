@@ -23,6 +23,7 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+#[path = "../next/lang/rust/places.rs"]
 pub(crate) mod places;
 
 /// Standard macros whose arguments are expressions that run where the macro
@@ -979,6 +980,9 @@ pub(crate) fn facts(
         places.bound_in(args.start()..args.end(), &inner);
         if let (false, Some([name])) = (class == Macro::Foreign, path.as_deref()) {
             shadowable.push((args.start()..args.end(), name.clone()));
+        }
+        if class != Macro::Unread {
+            places.macro_calls(args, src, &cx);
         }
         match class {
             Macro::Evaluating(name) => {

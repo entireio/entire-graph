@@ -6,6 +6,7 @@ mod declared;
 #[cfg(test)]
 mod js_property_tests;
 mod positions;
+#[path = "../../next/lang/rust/rust_dispatch.rs"]
 mod rust_dispatch;
 pub(super) mod scala;
 pub(in crate::edges) use declared::pointer_method as rust_pointer_method;

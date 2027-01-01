@@ -1,0 +1,27 @@
+Rust calls use the specialized supertrait, the wrapped parameter’s own bounds and the exact object type. Only receiver methods and possible implementations qualify. Nested calls belong to the function that makes them.
++ Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:method:Paint.paint type_inferred
++ Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0#2 type_inferred
+- Rust:src/lib.rs:function:inherited -> Rust:src/lib.rs:method:Tile.paint#sig:a24162b684c8fba0
++ Rust:src/lib.rs:function:sized -> Rust:src/lib.rs:method:Draw.draw type_inferred
++ Rust:src/lib.rs:function:sized -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff type_inferred
++ Rust:src/lib.rs:function:relaxed -> Rust:src/lib.rs:method:Arc.draw type_inferred
+- Rust:src/lib.rs:function:relaxed -> Rust:src/lib.rs:method:Draw.draw
+- Rust:src/lib.rs:function:relaxed -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff
++ Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:method:Label.label#sig:7feb72bbf8956b0d type_inferred
++ Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:method:Tile.label type_inferred
+- Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:method:Label.label#sig:b04b84f8ffa6603f
++ Rust:src/lib.rs:function:sendable -> Rust:src/lib.rs:method:Label.serial type_inferred
++ Rust:src/lib.rs:function:dotted -> Rust:src/lib.rs:method:Draw.draw type_inferred
++ Rust:src/lib.rs:function:dotted -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff type_inferred
+- Rust:src/lib.rs:function:dotted -> Rust:src/lib.rs:method:Factory.draw
+- Rust:src/lib.rs:function:dotted -> Rust:src/lib.rs:method:Tile.draw#sig:1842ff8bff6f4c64
++ Rust:src/lib.rs:function:sealed -> Rust:src/lib.rs:method:Draw.draw type_inferred
+- Rust:src/lib.rs:function:sealed -> Rust:src/lib.rs:method:Tile.draw#sig:bb6be793050581ff
+- Rust:src/lib.rs:function:sealed -> Rust:src/lib.rs:method:Rc.draw
+- Rust:src/lib.rs:function:sealed -> Rust:src/lib.rs:method:Arc.draw
++ Rust:src/lib.rs:function:entry -> Rust:src/lib.rs:function:first exact
+- Rust:src/lib.rs:function:entry -> Rust:src/lib.rs:function:second
+- Rust:src/lib.rs:function:entry -> Rust:src/lib.rs:function:destination
++ Rust:src/lib.rs:function:first -> Rust:src/lib.rs:function:second exact
+- Rust:src/lib.rs:function:first -> Rust:src/lib.rs:function:destination
++ Rust:src/lib.rs:function:second -> Rust:src/lib.rs:function:destination exact

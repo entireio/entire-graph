@@ -900,11 +900,17 @@ type declares one method for several type arguments, as in `impl Store<u8>` and
 `impl Store<u16>`, the arguments of the value pick it, and a value whose
 arguments are not told gives no edge.
 
-With several bounds, exactly one trait of the repository among them and their
-supertraits must declare the method, and only types that implement every bound
-count as implementations. For a generic trait, an implementation for another
-type argument is left out when both arguments are plain names of types: `&dyn
-Handler<A>` does not reach `impl Handler<B> for Y`.
+With several bounds, exactly one local trait among them and their supertraits
+must declare the method. For `x.f()`, only methods with a receiver qualify.
+If a required local trait has no implementations, the call can still reach
+the declaration. Only types that implement every bound qualify. When both
+type arguments are plain names, `&dyn Handler<A>` excludes
+`impl Handler<B> for Y`. If a bound requires both specializations and the
+method takes the trait parameter directly after `self`, a first argument
+with a known type can select one. The receiver must still implement both.
+For `trait Child<T>: Handler<T>`, a `dyn Child<A>` uses
+`Handler<A>`. An inherent method on `dyn Tr + Send` belongs only to objects
+with that set of bounds.
 
 A bound or supertrait of another crate may supply the method instead. The
 common standard traits block only the names they supply, such as `clone` beside
@@ -917,22 +923,23 @@ gives no edge.
 `impl` for the pointer, such as `impl Tr for Arc<Foo>` or `impl<T: Tr> Tr for
 Arc<T>`, gives the method. Rust takes that one first, also where a trait bound
 or `dyn` is all that is known of the value: `impl<T: Tr> Tr for Arc<T>` leaves
-out `Arc<dyn Tr>`, and one with `T: Tr + ?Sized` takes it. References are not
-kept apart from what they refer to, so with such an `impl` an explicit
-dereference, `(*x).go()`, gives no edge for a struct or an enum, and the edges
-of the bound otherwise.
+out `Arc<dyn Tr>`, and one with `T: Tr + ?Sized` takes it. Only a bound on
+the wrapped parameter counts, whether inline or in a `where` clause.
+Graph treats references like the values they point to. With such an `impl`,
+an explicit dereference like `(*x).go()` gives no edge for a struct or an
+enum and the edges of the bound otherwise.
 
 An `impl` belongs to the type its path names, through `use`, glob imports and
 re-exports of types and modules, so a type of the same name elsewhere neither
 takes its methods nor hides its calls on `self`. A glob import does not follow
 another module's private `use`.
 
-A function links to each function declared in its body that it calls or passes
-on as an argument. Calls in the inner function belong to that one alone. A
-variable, parameter, pattern, constant or `use` that hides the inner function
-where the name is used gives no edge, and outside the inner function's block
-the name means the function around it. A glob import in a block is not seen to
-hide one.
+A function links to each block-local function it calls or passes as an
+argument, including siblings in the same block. Calls in a nested function
+belong to that function alone. A variable, parameter, pattern, constant or
+`use` that hides the inner function at the call site prevents a link to it.
+Outside the block, the name can refer to an enclosing declaration. Graph
+cannot tell when a glob import in a block hides a function.
 
 Graph does not read associated types (`T::Item`), traits and implementations
 that a macro writes, or a blanket `impl<T: X> Tr for T` as an implementation of
