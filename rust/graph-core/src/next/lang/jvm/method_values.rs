@@ -122,20 +122,60 @@ impl<'a> Declared<'a> {
 
     // Resolve explicit imports in the declaring file, including when
     // neither imported type has a declaration in the repository.
-    fn imports(calls: &Calls, ty: &Symbol) -> HashMap<String, String> {
-        calls
+    fn imports(&self, calls: &Calls, ty: &Symbol) -> HashMap<String, String> {
+        let mut names: HashMap<_, _> = calls
             .type_imports
             .specs(&ty.file_path)
             .filter_map(|path| {
                 let (_, name) = path.rsplit_once('.')?;
                 (name != "*").then(|| (name.to_owned(), path.to_owned()))
             })
-            .collect()
+            .collect();
+        if !self.shadows_object {
+            names
+                .entry("Object".to_owned())
+                .or_insert_with(|| "java.lang.Object".to_owned());
+        }
+        names
+    }
+
+    // Method variables shadow class variables. Compare their bounds and
+    // parameter uses by position, so renaming a variable changes nothing.
+    fn signature(
+        facts: &reference_sites::Members,
+        method: &Symbol,
+        bindings: &HashMap<String, String>,
+    ) -> Option<Signature> {
+        let at = method.source_start_byte;
+        let mut local;
+        let bindings = if let Some(names) = facts.type_parameters.get(&at) {
+            local = bindings.clone();
+            for (i, name) in names.iter().enumerate() {
+                local.insert(name.clone(), format!("#{i}"));
+            }
+            &local
+        } else {
+            bindings
+        };
+        let generics = match facts.method_generics.get(&at) {
+            Some(params) => substitute(params, bindings)?.split_whitespace().collect(),
+            None => String::new(),
+        };
+        let parameters = facts
+            .parameters
+            .get(&at)?
+            .iter()
+            .map(|ty| substitute(ty, bindings))
+            .collect::<Option<_>>()?;
+        Some(Signature {
+            generics,
+            parameters,
+        })
     }
 
     // Map the type variables along this inheritance path before comparing
     // parameter types. Raw or incomplete generic information is ambiguous.
-    fn inherited(&self, calls: &Calls, ty: &Symbol, name: &str) -> Option<Vec<Vec<String>>> {
+    fn inherited(&self, calls: &Calls, ty: &Symbol, name: &str) -> Option<Vec<Signature>> {
         let wildcards = |file: &Symbol| {
             calls
                 .type_imports
@@ -144,10 +184,11 @@ impl<'a> Declared<'a> {
                 .collect::<HashSet<_>>()
         };
         let opened = wildcards(ty);
-        let mut pending = vec![(ty, Self::imports(calls, ty))];
+        let package = calls.type_imports.namespace(&ty.file_path, 0);
+        let mut pending = vec![(ty, self.imports(calls, ty), true)];
         let mut seen = HashSet::new();
         let mut result = Vec::new();
-        while let Some((child, bindings)) = pending.pop() {
+        while let Some((child, bindings, same_package)) = pending.pop() {
             if !seen.insert(child.id.as_str()) {
                 continue;
             }
@@ -161,8 +202,12 @@ impl<'a> Declared<'a> {
                 .flatten()
                 .flatten()
             {
+                // A package-private method stops being inherited at the first
+                // package boundary, even if a later subclass returns to it.
+                let same_package =
+                    same_package && package == calls.type_imports.namespace(&base.file_path, 0);
                 let parent = self.facts(calls, base)?;
-                let mut actual = Self::imports(calls, base);
+                let mut actual = self.imports(calls, base);
                 if let Some(params) = parent.type_parameters.get(&base.source_start_byte) {
                     let declared = self.facts(calls, child)?;
                     let args = declared
@@ -181,39 +226,41 @@ impl<'a> Declared<'a> {
                     .into_iter()
                     .flatten()
                 {
+                    let access = parent.access.get(&method.source_start_byte)?;
+                    if !access.inherited(base.kind == "interface", same_package) {
+                        continue;
+                    }
                     let shape = parent.parameters.get(&method.source_start_byte)?;
                     // A simple name can denote different external types
                     // under different on-demand imports.
                     if wildcards(base) != opened
                         && shape.iter().any(|arg| {
-                            arg.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
-                                .any(|s| {
-                                    !s.is_empty()
-                                        && !actual.contains_key(s)
-                                        && !matches!(
-                                            s,
-                                            "boolean"
-                                                | "byte"
-                                                | "char"
-                                                | "short"
-                                                | "int"
-                                                | "long"
-                                                | "float"
-                                                | "double"
-                                        )
-                                })
+                            arg.split(|c: char| {
+                                !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.'))
+                            })
+                            .any(|s| {
+                                !s.is_empty()
+                                    && !actual.contains_key(s)
+                                    && !matches!(
+                                        s,
+                                        "java.lang.Object"
+                                            | "boolean"
+                                            | "byte"
+                                            | "char"
+                                            | "short"
+                                            | "int"
+                                            | "long"
+                                            | "float"
+                                            | "double"
+                                    )
+                            })
                         })
                     {
                         return None;
                     }
-                    result.push(
-                        shape
-                            .iter()
-                            .map(|ty| substitute(ty, &actual))
-                            .collect::<Option<_>>()?,
-                    );
+                    result.push(Self::signature(&parent, method, &actual)?);
                 }
-                pending.push((base, actual));
+                pending.push((base, actual, same_package));
             }
         }
         Some(result)
@@ -252,22 +299,12 @@ impl<'a> Declared<'a> {
             return Some(known);
         }
         let own = self.facts(calls, to)?;
-        let imports = Self::imports(calls, to);
-        let shape: Vec<_> = own
-            .parameters
-            .get(&to.source_start_byte)?
-            .iter()
-            .map(|ty| substitute(ty, &imports))
-            .collect::<Option<_>>()?;
+        let shape = Self::signature(&own, to, &self.imports(calls, to))?;
         if implicit {
             let replaces = if to.name == "equals" {
-                match shape.as_slice() {
-                    [arg] if arg == "java.lang.Object" => true,
-                    [arg] if arg == "Object" => !self.shadows_object,
-                    _ => false,
-                }
+                matches!(shape.parameters.as_slice(), [arg] if arg == "java.lang.Object")
             } else {
-                shape.is_empty()
+                shape.parameters.is_empty()
             };
             if !replaces {
                 return None;
@@ -277,25 +314,26 @@ impl<'a> Declared<'a> {
             return Some(known);
         }
         let inherited = self.inherited(calls, self.owners.get(owner)?, &to.name)?;
-        // Two different parameter types can have the same simple name.
-        let unclear = shape.iter().any(|ty| {
-            ty.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .any(|name| self.shared.contains(name))
-        });
-        for other in &inherited {
-            if !unclear && &shape == other {
-                continue;
-            }
-            // An override can substitute the arguments of a generic base.
-            if inherited.len() != 1
-                || shape.len() != other.len()
-                || !own.overrides.contains(&to.source_start_byte)
-            {
-                return None;
-            }
+        // An override annotation can refer to another ancestor (including
+        // Object). Every inherited candidate must match after substitution.
+        // A shared simple name alone cannot establish parameter identity.
+        if !inherited.is_empty()
+            && (inherited.iter().any(|other| *other != shape)
+                || shape.parameters.iter().any(|ty| {
+                    ty.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.')))
+                        .any(|name| self.shared.contains(name))
+                }))
+        {
+            return None;
         }
         Some(known)
     }
+}
+
+#[derive(PartialEq)]
+struct Signature {
+    generics: String,
+    parameters: Vec<String>,
 }
 
 // Types come from parsed parameter nodes. Substitute whole identifiers

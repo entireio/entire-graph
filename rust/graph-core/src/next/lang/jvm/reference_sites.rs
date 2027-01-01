@@ -227,16 +227,35 @@ pub(crate) fn read(
 }
 
 #[derive(Default)]
+pub(crate) struct MethodAccess {
+    private: bool,
+    exported: bool,
+    is_static: bool,
+}
+
+impl MethodAccess {
+    pub(crate) fn inherited(&self, interface: bool, same_package: bool) -> bool {
+        !self.private
+            && if interface {
+                !self.is_static
+            } else {
+                self.exported || same_package
+            }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Members {
     pub(crate) fields: HashMap<usize, HashSet<String>>,
     pub(crate) parameters: HashMap<usize, Vec<String>>,
+    pub(crate) method_generics: HashMap<usize, String>,
     pub(crate) type_parameters: HashMap<usize, Vec<String>>,
     pub(crate) arguments: HashMap<(usize, String), Vec<String>>,
-    pub(crate) overrides: HashSet<usize>,
+    pub(crate) access: HashMap<usize, MethodAccess>,
 }
 
 /// Read direct fields, declaration type parameters and base arguments,
-/// method parameter types and explicit override annotations. These facts
+/// method parameter types and access modifiers. These facts
 /// distinguish field receivers and inherited overloads from overrides.
 pub(crate) fn members(
     file: &File,
@@ -247,6 +266,14 @@ pub(crate) fn members(
     let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
     let mut found = Members::default();
     while let Some(n) = pending.pop() {
+        let text = |n: Node| source.get(n.start()..n.end()).unwrap_or_default();
+        if let Some(params) = n.field(b"type_parameters") {
+            let names = code(params)
+                .filter_map(|param| code(param).find(|c| c.ty() == b"type_identifier"))
+                .map(|param| text(param).to_owned())
+                .collect();
+            found.type_parameters.insert(n.start(), names);
+        }
         if matches!(
             n.ty(),
             b"class_declaration"
@@ -254,14 +281,6 @@ pub(crate) fn members(
                 | b"enum_declaration"
                 | b"record_declaration"
         ) {
-            let text = |n: Node| source.get(n.start()..n.end()).unwrap_or_default();
-            if let Some(params) = n.field(b"type_parameters") {
-                let names = code(params)
-                    .filter_map(|param| code(param).find(|c| c.ty() == b"type_identifier"))
-                    .map(|param| text(param).to_owned())
-                    .collect();
-                found.type_parameters.insert(n.start(), names);
-            }
             for clause in code(n).filter(|c| {
                 matches!(
                     c.ty(),
@@ -318,7 +337,6 @@ pub(crate) fn members(
             }
         }
         if n.ty() == b"method_declaration" {
-            let text = |n: Node| source.get(n.start()..n.end()).unwrap_or_default();
             if let Some(args) = n.field(b"parameters") {
                 let types: Option<Vec<_>> = code(args)
                     .filter(|arg| arg.ty() != b"receiver_parameter")
@@ -337,15 +355,24 @@ pub(crate) fn members(
                     })
                     .collect();
                 if let Some(types) = types {
+                    if let Some(params) = n.field(b"type_parameters") {
+                        found
+                            .method_generics
+                            .insert(n.start(), text(params).to_owned());
+                    }
                     found.parameters.insert(n.start(), types);
                 }
             }
-            let annotations = code(n).filter(|c| c.ty() == b"modifiers").flat_map(code);
-            if annotations
-                .filter_map(|a| a.field(b"name"))
-                .any(|name| matches!(text(name), "Override" | "java.lang.Override"))
-            {
-                found.overrides.insert(n.start());
+            let access = found.access.entry(n.start()).or_default();
+            if let Some(modifiers) = code(n).find(|c| c.ty() == b"modifiers") {
+                for modifier in modifiers.all_children() {
+                    match modifier.ty() {
+                        b"private" => access.private = true,
+                        b"protected" | b"public" => access.exported = true,
+                        b"static" => access.is_static = true,
+                        _ => {}
+                    }
+                }
             }
         }
         pending.extend(n.children());

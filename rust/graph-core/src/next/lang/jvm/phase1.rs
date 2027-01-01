@@ -821,3 +821,32 @@ class Flow {
     references.sort_unstable();
     assert_eq!(references, [(3, 1), (5, 1), (6, 1), (9, 1), (11, 1)]);
 }
+
+#[test]
+fn java_reference_sites_require_matching_inherited_signatures() {
+    let mut uses: Vec<_> = relations(&[(
+        "Check.java",
+        r#"import java.util.function.*;
+class Parent { public boolean equals(String value) { return true; } }
+class Check extends Parent {
+    @Override public boolean equals(Object value) { return false; }
+    Predicate<String> bound() { return this::equals; }
+    BiPredicate<Check,String> unbound() { return Check::equals; }
+}
+class Base<T> {
+    public void work(T x) {}
+    private void work(int x) {}
+}
+class Child extends Base<String> {
+    @Override public void work(String x) {}
+    Consumer<String> pick() { return this::work; }
+    BiConsumer<Child,String> next() { return Child::work; }
+}"#,
+    )])
+    .into_iter()
+    .filter(|(kind, _, _)| kind == "X-ENTIRE:REFERENCES")
+    .map(|(_, from, to)| (from, to))
+    .collect();
+    uses.sort_unstable();
+    assert_eq!(uses, [(14, 13), (15, 13)]);
+}

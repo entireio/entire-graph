@@ -495,13 +495,57 @@ fn overloaded_methods_are_not_callback_targets() {
 
 #[test]
 fn java_overloads_whose_parameter_types_only_share_a_name() {
-    let code = "class Base {\n static class Arg {}\n void take(Arg v) {}\n void put(Arg v) {}\n void one(Other v) {}\n}\nclass Other {}\nclass Child extends Base {\n static class Arg {}\n void take(Arg v) {}\n @Override void put(Arg v) {}\n void one(Other v) {}\n void go() { run(this::NAME); }\n}";
+    let code = "class Base {\n static class Arg {}\n void take(Arg v) {}\n void put(Base.Arg v) {}\n void one(Other v) {}\n}\nclass Other {}\nclass Child extends Base {\n static class Arg {}\n void take(Arg v) {}\n @Override void put(Base.Arg v) {}\n void one(Other v) {}\n void go() { run(this::NAME); }\n}";
     for (name, linked) in [("take", false), ("put", true), ("one", true)] {
         let found = value_edges(
             "Java",
             &sources(&[("Child.java", &code.replace("NAME", name))]),
         );
         assert_eq!(!found.is_empty(), linked, "{name}: {found:?}");
+    }
+}
+
+#[test]
+fn java_override_must_replace_each_inherited_signature() {
+    let child = r#"import java.util.function.*;
+class Child extends Base {
+    @Override public boolean equals(Object o) { return false; }
+    Predicate<String> bound() { return this::equals; }
+    BiPredicate<Child, String> unbound() { return Child::equals; }
+}"#;
+    for (base, expected) in [
+        ("public boolean equals(String s) { return true; }", 0),
+        ("public boolean equals(java.lang.Object o) { return true; }", 2),
+        ("private boolean equals(String s) { return true; }", 2),
+        ("public boolean equals(Object o) { return true; } public boolean equals(String s) { return false; }", 0),
+    ] {
+        let parent = format!("class Base {{ {base} }}");
+        let edges = value_edges("Java", &sources(&[("Base.java", &parent), ("Child.java",child)]));
+        assert_eq!(edges.len(), expected, "{base}: {edges:?}");
+        assert!(edges.iter().all(|(_, to, _)| to == "Child.equals"));
+    }
+}
+
+#[test]
+fn java_inheritance_respects_method_access() {
+    let child = "package q;\nimport p.Base;\nclass Child extends Base { public void run(int x) {} void use() { take(Child::run); } }";
+    for (access, linked) in [
+        ("", true),
+        ("protected", false),
+        ("public", false),
+        ("private", true),
+    ] {
+        let base = format!("package p;\npublic class Base {{ {access} void run(String s) {{}} }}");
+        let edges = value_edges(
+            "Java",
+            &sources(&[("p/Base.java", &base), ("q/Child.java", child)]),
+        );
+        assert_eq!(edges.len(), usize::from(linked), "{access}: {edges:?}");
+    }
+    for (modifier, linked) in [("static", true), ("default", false), ("private", true)] {
+        let source = format!("interface Base {{ {modifier} void run(String s) {{}} }}\nclass Child implements Base {{ public void run(int x) {{}} void use() {{ take(this::run); }} }}");
+        let edges = value_edges("Java", &sources(&[("Child.java", &source)]));
+        assert_eq!(edges.len(), usize::from(linked), "{modifier}: {edges:?}");
     }
 }
 
@@ -1083,5 +1127,22 @@ fn java_pattern_continuations_respect_the_break_target() {
         "while (x instanceof Item Tool) { take(Tool::work); }",
     ] {
         check(statement, "@");
+    }
+}
+
+#[test]
+fn java_method_type_parameters_shadow_class_parameters() {
+    let parent = "class Base<T> { public <T> void work(T x) {} }";
+    for (declaration, linked) in [
+        ("public void work(String x)", false),
+        ("@Override public <T> void work(T x)", true),
+        ("@Override public <U> void work(U x)", true),
+    ] {
+        let child = format!("class Child extends Base<String> {{ {declaration} {{}} void use() {{ take(this::work); }} }}");
+        let edges = value_edges(
+            "Java",
+            &sources(&[("Base.java", parent), ("Child.java", &child)]),
+        );
+        assert_eq!(edges.len(), usize::from(linked), "{declaration}: {edges:?}");
     }
 }
