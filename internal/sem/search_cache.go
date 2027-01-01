@@ -918,6 +918,8 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if options.IndexTimings != nil {
 		*options.IndexTimings = IndexTimings{}
 	}
+	// Explicit indexes share the extraction protocol. The engine key isolates
+	// each family selection, including its journal and store base.
 	options.extraction = newIndexExtraction(setup, cacheDir, absRepo, repositoryKey, options)
 	pub := newStorePublication(options)
 	if options.IndexStore != nil {
@@ -959,6 +961,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	if !cacheHit {
 		if options.extraction != nil {
+			defer func() { options.extraction.fragments.close() }()
 			partial := beginPartialIndex(entry, options.ForceRebuild)
 			defer partial.close()
 			// Cancellation and abrupt process death preserve progress. All
@@ -977,7 +980,10 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
 			damage.record(fmt.Errorf("cached extraction rejected: %w", err))
 			options.extraction.partial.remove()
-			options.extraction = &indexExtraction{entry: options.extraction.entry, retry: true}
+			options.extraction.fragments.close()
+			options.extraction = &indexExtraction{
+				entry: options.extraction.entry, routedProfile: options.extraction.routedProfile, retry: true,
+			}
 			if options.IndexTimings != nil {
 				*options.IndexTimings = IndexTimings{}
 			}

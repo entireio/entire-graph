@@ -1,0 +1,85 @@
+"""Exact, reviewed exceptions to native execution. New names stay native."""
+
+# In-memory rendering sweeps and byte escaping. Keep the sweep partition
+# guard and both allocation probes native. Never match a prefix or filename.
+GO = {
+    "github.com/entireio/entire-graph/internal/cli": (
+        "TestAgentSearchExactNameAnchorsOnTheSignatureCSharp",
+        "TestAgentSearchExactNameAnchorsOnTheSignatureGo",
+        "TestAgentSearchExactNameAnchorsOnTheSignatureJava",
+        "TestAgentSearchExactNameAnchorsOnTheSignaturePython",
+        "TestAgentSearchExactNameAnchorsOnTheSignatureRust",
+        "TestAgentSearchExactNameAnchorsOnTheSignatureTypeScript",
+        "TestAgentSearchExactNameNeverDropsVerifyCSharp",
+        "TestAgentSearchExactNameNeverDropsVerifyGo",
+        "TestAgentSearchExactNameNeverDropsVerifyJava",
+        "TestAgentSearchExactNameNeverDropsVerifyLongBodiesEvenBudgets",
+        "TestAgentSearchExactNameNeverDropsVerifyLongBodiesOddBudgets",
+        "TestAgentSearchExactNameNeverDropsVerifyPython",
+        "TestAgentSearchExactNameNeverDropsVerifyRust",
+        "TestAgentSearchExactNameNeverDropsVerifyTenExactRows",
+        "TestAgentSearchExactNameNeverDropsVerifyTypeScript",
+        "TestAgentSearchExactNameNeverLocatesLessOneExactRow",
+        "TestAgentSearchExactNameNeverLocatesLessTenExactRows",
+        "TestAgentSearchExactNameNeverLocatesLessThreeExactRows",
+        "TestAgentSearchNonExactQueriesAreByteIdenticalOnExactNameFixtureOtherQueries",
+        "TestAgentSearchNonExactQueriesAreByteIdenticalOnExactNameFixturePartialAndCaseQueries",
+        "TestAgentSearchNonExactQueriesAreByteIdenticalOnExactNameFixtureQualifiedAndUnknownQueries",
+        "TestAgentSearchNonExactQueriesAreByteIdenticalOnTimingFixture",
+    ),
+    "github.com/entireio/entire-graph/internal/termsafe": (
+        "TestBytesEscapesControlSequences",
+        "TestEscapedFlushCapacityDoesNotOverflowOn32BitBuilds",
+        "TestEscapedFlushCapacityIsBoundedByTheFlushLimit",
+        "TestEscapingIsIdempotent",
+        "TestFlushBoundariesDoNotChangeTheEscaping",
+        "TestJSONLayoutMatchesTheTextRuleOnC1",
+        "TestJSONWriterCloseFlushesAnUnresolvedTrailingLead",
+        "TestJSONWriterEscapeIsLossless",
+        "TestJSONWriterEscapesOnlyTheC1Range",
+        "TestJSONWriterLeavesOrdinaryOutputByteIdentical",
+        "TestJSONWriterPassesThroughUnderlyingError",
+        "TestJSONWriterReportsAShortWriteAsAnError",
+        "TestJSONWriterResolvesAC1SequenceSplitAcrossWrites",
+        "TestJSONWriterResolvesAnOrdinaryTwoByteCharacterSplitAcrossWrites",
+        "TestLineEscapesLayoutBytes",
+        "TestLineEscapesTheRowForgingCategories",
+        "TestLineEscapesUnicodeLineSeparators",
+        "TestLineNeutralisesABidiForgedLocator",
+        "TestLinePreservesRightToLeftNames",
+        "TestOutputWithoutControlBytesIsByteIdentical",
+        "TestSnippetBodiesStillCarryUnicodeLineSeparators",
+        "TestWriterEscapesAcrossSeparateWrites",
+        "TestWriterEscapesControlSequences",
+        "TestWriterPassesThroughUnderlyingError",
+        "TestWriterReportsAShortWriteAsAnError",
+    ),
+}
+
+# Synthetic jobs, planner inputs and YAML strings.
+HARNESS = (
+    "test_merge_time.MergeTimeTests.test_last_required_and_shadow_input_include_wait_and_other_checks",
+    "test_merge_time.MergeTimeTests.test_linux_aggregate_is_required_even_in_the_shadow_comparison",
+    "test_merge_time.MergeTimeTests.test_missing_skipped_failed_and_cancelled_never_look_fast",
+    "test_merge_time.MergeTimeTests.test_nearest_rank_and_even_median",
+    "test_merge_time.MergeTimeTests.test_only_pairs_successful_pr_samples_with_both_shadows_and_rust",
+    "test_merge_time.MergeTimeTests.test_optional_failures_keep_required_times_and_only_exclude_failed_pairs",
+    "test_merge_time.MergeTimeTests.test_partial_retry_uses_original_queue_and_latest_result",
+    "test_plan_shards.PlanShardTests.test_compressed_regex_selects_exact_roots",
+    "test_plan_shards.PlanShardTests.test_listing_includes_default_roots_and_excludes_benchmarks",
+    "test_plan_shards.PlanShardTests.test_listing_rejects_testmain_noise_and_duplicates",
+    "test_plan_shards.PlanShardTests.test_parallel_roots_are_planned_by_process_wall_time",
+    "test_plan_shards.PlanShardTests.test_plain_weights_plan_serially_by_longest_processing_time_first",
+    "test_plan_shards.PlanShardTests.test_plan_is_deterministic_complete_and_defaults_new_roots",
+    "test_plan_shards.PlanShardTests.test_utf16_command_budget_counts_non_bmp_units_and_nul",
+    "test_workflow_yaml.WorkflowYamlTests.test_everything_outside_the_subset_is_refused_with_its_line",
+    "test_workflow_yaml.WorkflowYamlTests.test_supported_subset",
+)
+
+# Command responses are mocked throughout these methods.
+EVIDENCE = (
+    "graph-evidence_test.EvidenceTests.test_before_push_requires_fast_forward",
+    "graph-evidence_test.EvidenceTests.test_no_report_on_failure_or_wrong_commit",
+    "graph-evidence_test.EvidenceTests.test_old_publish_commands_fail_before_any_subprocess",
+    "graph-evidence_test.EvidenceTests.test_read_only_even_when_coverage_is_empty",
+)

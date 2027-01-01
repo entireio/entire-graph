@@ -213,6 +213,15 @@ impl<W: Write> Stream<W> {
         inv: &Inventory,
         records: BTreeMap<String, Option<(String, String)>>,
     ) -> io::Result<()> {
+        self.externals_with(inv, records, |_| Ok(()))
+    }
+
+    pub fn externals_with(
+        &mut self,
+        inv: &Inventory,
+        records: BTreeMap<String, Option<(String, String)>>,
+        mut observe: impl FnMut(&str) -> io::Result<()>,
+    ) -> io::Result<()> {
         #[derive(Default, Serialize)]
         struct External<'a> {
             record_type: &'static str,
@@ -283,6 +292,7 @@ impl<W: Write> Stream<W> {
                     row.source_details = reason;
                 }
             }
+            observe(id)?;
             self.row(&row)?;
         }
         Ok(())
