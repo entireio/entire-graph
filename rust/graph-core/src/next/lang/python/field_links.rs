@@ -57,7 +57,7 @@ pub(super) struct Fields<'p, 'a> {
     globals: RefCell<HashMap<(usize, String), Option<Value>>>,
     imports: RefCell<HashMap<(usize, String), Option<usize>>>,
     // The modules of the workspace each file imports `*` from.
-    stars: RefCell<HashMap<usize, Rc<Vec<usize>>>>,
+    stars: RefCell<HashMap<usize, Rc<Vec<Option<usize>>>>>,
     lines: RefCell<HashMap<Id, Rc<Vec<Id>>>>,
     bases: RefCell<HashMap<Id, Rc<Vec<Id>>>>,
     steps: Cell<usize>,
@@ -423,10 +423,15 @@ impl<'p, 'a> Fields<'p, 'a> {
             bases.into_iter().any(|base| {
                 let leaf = match base {
                     Expr::Attr(_, name) | Expr::Import(_, Some(name)) => name,
-                    Expr::Name(name) => {
+                    Expr::Name(name) | Expr::Captured(name, ..) => {
                         let bound = self.files[id.0].as_ref().and_then(|f| f.module.get(name));
                         match bound.map(Vec::as_slice) {
-                            Some([Bound::Import(_, Some(member))]) => member,
+                            Some(
+                                [syntax::ModuleBinding {
+                                    value: Bound::Import(_, Some(member)),
+                                    ..
+                                }],
+                            ) => member,
                             _ => name,
                         }
                     }
@@ -634,6 +639,9 @@ impl<'p, 'a> Fields<'p, 'a> {
         let next = |e: &Expr| self.eval(file, e, own, depth + 1);
         match e {
             Expr::Name(name) => self.global(file, name, depth + 1),
+            Expr::Captured(name, count, stars) => {
+                self.module_value(file, name, *count, *stars, depth + 1)
+            }
             Expr::Import(module, member) => self.import(file, module, member.as_deref(), depth + 1),
             Expr::Class(id) => Some(Value::Class((file, *id))),
             Expr::Super(id) => Some(Value::Super((file, *id))),
@@ -753,25 +761,9 @@ impl<'p, 'a> Fields<'p, 'a> {
             return None;
         }
         let facts = self.files.get(file)?.as_ref()?;
-        let (found, complete) = self.guarded(lookup, || match facts.module.get(name) {
-            Some(bounds) => {
-                let mut all = bounds.iter().map(|bound| match bound {
-                    Bound::Class(id) => Some(Value::Class((file, *id))),
-                    Bound::Function(result) => Some(Value::Function(file, result.clone()?, None)),
-                    Bound::Import(module, member) => {
-                        self.import(file, module, member.as_deref(), depth + 1)
-                    }
-                    Bound::Value(value) => self.eval(file, value.as_ref()?, None, depth + 1),
-                });
-                let first = all.next().flatten();
-                let found = first.filter(|first| all.all(|v| v.as_ref() == Some(first)));
-                if !matches!(bounds[..], [Bound::Import(..)]) {
-                    self.circular.set(false);
-                }
-                found
-            }
-            None if facts.stars.is_empty() => None,
-            None => self.star(file, name, depth),
+        let count = facts.module.get(name).map_or(0, Vec::len);
+        let (found, complete) = self.guarded(lookup, || {
+            self.module_value(file, name, count, facts.stars.len(), depth)
         });
         if complete {
             self.globals.borrow_mut().insert(key, found.clone());
@@ -779,65 +771,142 @@ impl<'p, 'a> Fields<'p, 'a> {
         found
     }
 
+    // Captured expressions use a prefix of the same binding history as
+    // function globals. Only later wildcard imports can replace a name.
+    fn module_value(
+        &self,
+        file: usize,
+        name: &str,
+        count: usize,
+        stars: usize,
+        depth: usize,
+    ) -> Option<Value> {
+        if depth > DEPTH {
+            return self.cut_short();
+        }
+        let facts = self.files[file].as_ref()?;
+        let mut bounds = facts
+            .module
+            .get(name)
+            .map_or(&[][..], Vec::as_slice)
+            .get(..count)?;
+        let mut start = 0;
+        if !bounds.is_empty() && !facts.stars.is_empty() {
+            // A conditional assignment does not establish the final binding.
+            let last = bounds.last()?;
+            if !last.direct {
+                return None;
+            }
+            start = last.preceding_stars;
+            bounds = std::slice::from_ref(last);
+        }
+        if start < stars {
+            if let Some(value) = self.star(file, name, start..stars, depth).ok()? {
+                return Some(value);
+            }
+        }
+        let mut all = bounds.iter().map(|binding| match &binding.value {
+            Bound::Class(id) => Some(Value::Class((file, *id))),
+            Bound::Function(result) => Some(Value::Function(file, result.clone()?, None)),
+            Bound::Import(module, member) => {
+                self.import(file, module, member.as_deref(), depth + 1)
+            }
+            Bound::Value(value) => self.eval(file, value.as_ref()?, None, depth + 1),
+        });
+        let first = all.next().flatten();
+        let found = first.filter(|first| all.all(|v| v.as_ref() == Some(first)));
+        if !bounds.is_empty()
+            && !matches!(
+                bounds,
+                [syntax::ModuleBinding {
+                    value: Bound::Import(..),
+                    ..
+                }]
+            )
+        {
+            self.circular.set(false);
+        }
+        found
+    }
+
     // A name that `import *` brings into a module: what every module that
     // binds it, on the way there, agrees on. Modules can import each other,
     // and one that takes the name from where it is asked for has no say.
-    fn star(&self, file: usize, name: &str, depth: usize) -> Option<Value> {
+    // Only proven absence permits fallback to the explicit binding.
+    fn star(
+        &self,
+        file: usize,
+        name: &str,
+        range: std::ops::Range<usize>,
+        depth: usize,
+    ) -> Result<Option<Value>, ()> {
         let mut seen = HashSet::from([file]);
         let mut next = vec![file];
         let mut left = STARS;
         let mut found: Option<Value> = None;
         let mut circular = false;
         while let Some(at) = next.pop() {
-            let Some(facts) = self.files[at].as_ref() else {
-                continue;
-            };
+            let facts = self.files[at].as_ref().ok_or(())?;
             // Apply the export rule at every hop, including re-exports.
             // The importing file's own __all__ only affects its consumers.
             if at != file {
                 match &facts.all {
                     Some(names) if !names.contains(name) => continue,
-                    None if facts.module.contains_key("__all__") => return None,
+                    Some(_) if !facts.module.contains_key(name) && facts.stars.is_empty() => {
+                        return Err(())
+                    }
+                    None if facts.module.contains_key("__all__") => return Err(()),
                     None if name.starts_with('_') => continue,
                     _ => {}
                 }
             }
             if at != file && facts.module.contains_key(name) {
+                if !facts.module[name].iter().any(|binding| binding.direct) {
+                    return Err(());
+                }
                 let Some(value) = self.global(at, name, depth + 1) else {
                     if !self.circular.get() {
-                        return None;
+                        return Err(());
                     }
                     circular = true;
                     continue;
                 };
                 if found.as_ref().is_some_and(|found| *found != value) {
                     self.circular.set(false);
-                    return None;
+                    return Err(());
                 }
                 found = Some(value);
                 continue;
             }
             let known = self.stars.borrow().get(&at).cloned();
             let stars = known.unwrap_or_else(|| {
-                let mut to: Vec<_> = facts
+                let to: Vec<_> = facts
                     .stars
                     .iter()
-                    .filter_map(|m| self.module(at, m))
+                    .map(|m| self.module(at, m.as_ref()?))
                     .collect();
-                to.sort_unstable();
-                to.dedup();
                 let to = Rc::new(to);
                 self.stars.borrow_mut().insert(at, to.clone());
                 to
             });
+            let stars = if at == file {
+                &stars[range.clone()]
+            } else {
+                &stars[..]
+            };
             left = left.saturating_sub(stars.len());
             if left == 0 {
-                return self.cut_short();
+                return self.cut_short().ok_or(());
             }
-            next.extend(stars.iter().copied().filter(|to| seen.insert(*to)));
+            for &to in stars {
+                let to = to.ok_or(())?;
+                if seen.insert(to) {
+                    next.push(to);
+                }
+            }
         }
         self.circular.set(circular);
-        found
+        Ok(found)
     }
 
     fn module(&self, file: usize, module: &str) -> Option<usize> {

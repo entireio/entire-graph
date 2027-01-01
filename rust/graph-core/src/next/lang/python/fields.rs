@@ -19,6 +19,8 @@ const BINDS: usize = 64;
 pub(crate) enum Expr {
     /// A name bound at the top level of the file.
     Name(String),
+    /// The explicit bindings and wildcard imports visible at evaluation.
+    Captured(String, usize, usize),
     /// A name a function imports: `from module import member`, or the
     /// module itself without a member.
     Import(String, Option<String>),
@@ -248,12 +250,20 @@ pub(crate) enum Bound {
     Value(Option<Expr>),
 }
 
+/// Keep import order in the field stamp without recording byte offsets.
+#[derive(serde::Serialize, Debug)]
+pub(crate) struct ModuleBinding {
+    pub value: Bound,
+    pub preceding_stars: usize,
+    pub direct: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
     pub classes: Vec<Class>,
-    pub module: HashMap<String, Vec<Bound>>,
+    pub module: HashMap<String, Vec<ModuleBinding>>,
     /// The modules `from module import *` names.
-    pub stars: Vec<String>,
+    pub stars: Vec<Option<String>>,
     /// A literal wildcard export list, including an explicitly empty one.
     pub all: Option<HashSet<String>>,
     pub sites: Vec<Site>,
@@ -326,8 +336,9 @@ struct Walker<'t> {
     results: Vec<(usize, &'t str, Node, Decoration)>,
     // The enclosing scope and syntax node of each class.
     headers: Vec<(usize, Node)>,
-    stars: Vec<String>,
-    last_star: Option<usize>,
+    stars: Vec<Option<String>>,
+    star_positions: Vec<usize>,
+    direct: HashSet<usize>,
     // The value of each assignment, read once: a name can have many uses.
     values: std::cell::RefCell<HashMap<usize, Option<Expr>>>,
 }
@@ -614,7 +625,8 @@ impl<'t> Walker<'t> {
             results: Vec::new(),
             headers: Vec::new(),
             stars: Vec::new(),
-            last_star: None,
+            star_positions: Vec::new(),
+            direct: HashSet::new(),
             values: Default::default(),
         }
     }
@@ -908,6 +920,17 @@ impl<'t> Walker<'t> {
             }
             stack.extend(n.children().into_iter().rev().map(|c| (c, scope)));
         }
+        // Any module can supply a wildcard import. Only unconditional
+        // statements establish a definite binding for its consumers.
+        for statement in parts(root) {
+            let statement = statement.field(b"definition").unwrap_or(statement);
+            self.direct.insert(statement.start());
+        }
+        for (star, at) in self.stars.iter_mut().zip(&self.star_positions) {
+            if !self.direct.contains(at) {
+                *star = None;
+            }
+        }
         // An assignment to a `global` or `nonlocal` name changes a scope
         // further out, at a time the text does not show.
         for scope in 1..self.scopes.len() {
@@ -1035,8 +1058,8 @@ impl<'t> Walker<'t> {
         }
         if let Some(module) = star {
             if scope == 0 {
-                self.stars.push(module);
-                self.last_star = Some(n.start());
+                self.stars.push(Some(module));
+                self.star_positions.push(n.start());
             }
         }
     }
@@ -1505,6 +1528,31 @@ impl<'t> Walker<'t> {
             .find(|&at| self.scopes[at].binds.contains_key(name))
     }
 
+    // Function bodies consult the final globals. Module and class bodies
+    // can capture a value before another import changes the same name.
+    fn module_name(&self, mut scope: usize, name: &str, at: usize) -> Expr {
+        if !self.stars.is_empty() {
+            while scope != 0 {
+                if self.scopes[scope].kind == Level::Function {
+                    return Expr::Name(name.to_owned());
+                }
+                scope = self.scopes[scope].parent;
+            }
+            let stars = self.star_positions.partition_point(|pos| *pos < at);
+            let binds = self.scopes[0]
+                .binds
+                .get(name)
+                .map_or(&[][..], Vec::as_slice);
+            if binds.len() <= BINDS {
+                let count = binds.iter().take_while(|(pos, _)| *pos < at).count();
+                if stars != self.stars.len() || count != binds.len() {
+                    return Expr::Captured(name.to_owned(), count, stars);
+                }
+            }
+        }
+        Expr::Name(name.to_owned())
+    }
+
     // The value of the variable `name` at `at`, when every assignment that
     // can reach the place leads somewhere. All must agree.
     fn variable(&self, scope: usize, name: &str, at: usize, depth: usize) -> Option<Expr> {
@@ -1533,12 +1581,9 @@ impl<'t> Walker<'t> {
                 break;
             }
         }
-        let Some(home) = found else {
-            // Unbound here: a builtin, or a name `import *` brings in.
-            return Some(Expr::Name(name.to_owned()));
-        };
+        let home = found.unwrap_or(0);
         if home == 0 {
-            return Some(Expr::Name(name.to_owned()));
+            return Some(self.module_name(scope, name, at));
         }
         let scope_ = &self.scopes[home];
         let loops = &scope_.loops;
@@ -1628,7 +1673,20 @@ impl<'t> Walker<'t> {
         let n = unwrap_parens(n);
         match n.ty() {
             b"identifier" if self.text(n) == "Self" => Some(Expr::Own),
-            b"identifier" | b"attribute" => Some(self.expr(scope, n, depth + 1)?.instance()),
+            b"identifier" | b"attribute" => {
+                let mut ty = self.expr(scope, n, depth + 1)?;
+                // Eager and deferred annotations must agree on the
+                // binding, including the root of a qualified name.
+                let mut root = &mut ty;
+                while let Expr::Attr(parent, _) | Expr::Private(parent, ..) = root {
+                    root = parent;
+                }
+                if let Expr::Captured(name, ..) = root {
+                    let late = Expr::Name(name.clone());
+                    *root = Expr::Any(vec![late, root.clone()]);
+                }
+                Some(ty.instance())
+            }
             b"string" => {
                 let content: Vec<_> = parts(n);
                 let [_, content, _] = content[..] else {
@@ -1815,10 +1873,11 @@ impl<'t> Walker<'t> {
             b"subscript" => {
                 let value = n.field(b"value")?;
                 match self.expr(scope, value, depth + 1)? {
-                    class
-                    @ (Expr::Name(_) | Expr::Class(_) | Expr::Import(..) | Expr::Attr(..)) => {
-                        Expr::Generic(Box::new(class))
-                    }
+                    class @ (Expr::Name(_)
+                    | Expr::Captured(..)
+                    | Expr::Class(_)
+                    | Expr::Import(..)
+                    | Expr::Attr(..)) => Expr::Generic(Box::new(class)),
                     _ => return None,
                 }
             }
@@ -1948,8 +2007,9 @@ impl<'t> Walker<'t> {
                 }
                 // A later local definition cannot have been replaced by the import.
                 None if self
-                    .last_star
-                    .is_some_and(|star| star < *at && *at < n.start()) =>
+                    .star_positions
+                    .last()
+                    .is_some_and(|star| *star < *at && *at < n.start()) =>
                 {
                     None
                 }
@@ -2354,17 +2414,24 @@ impl<'t> Walker<'t> {
     }
 
     // What each top-level name of the module is bound to.
-    fn module(&self) -> HashMap<String, Vec<Bound>> {
+    fn module(&self) -> HashMap<String, Vec<ModuleBinding>> {
         let mut out = HashMap::new();
         for (name, binds) in &self.scopes[0].binds {
             if binds.len() > BINDS {
-                out.insert((*name).to_owned(), vec![Bound::Value(None)]);
+                out.insert(
+                    (*name).to_owned(),
+                    vec![ModuleBinding {
+                        value: Bound::Value(None),
+                        preceding_stars: self.stars.len(),
+                        direct: false,
+                    }],
+                );
                 continue;
             }
             let bounds = binds
                 .iter()
-                .filter_map(|(_, bind)| {
-                    Some(match bind {
+                .filter_map(|(at, bind)| {
+                    let value = match bind {
                         Bind::Class(Some(id)) => Bound::Class(*id),
                         Bind::Function(f) => Bound::Function(self.result(*f, 0)),
                         Bind::Import(module, member) => {
@@ -2372,8 +2439,13 @@ impl<'t> Walker<'t> {
                         }
                         Bind::Annotated(ty) => Bound::Value(self.annotation(0, *ty, 0)),
                         Bind::Value(value) => Bound::Value(self.assigned(0, name, *value, 0)),
-                        Bind::Neutral => return None,
+                        Bind::Neutral if self.stars.is_empty() => return None,
                         _ => Bound::Value(None),
+                    };
+                    Some(ModuleBinding {
+                        value,
+                        preceding_stars: self.star_positions.partition_point(|star| star < at),
+                        direct: self.direct.contains(at) && !matches!(bind, Bind::Unknown),
                     })
                 })
                 .collect();
@@ -2387,7 +2459,7 @@ impl<'t> Walker<'t> {
     fn inherited(
         &self,
         members: &[HashMap<String, Member>],
-        module: &HashMap<String, Vec<Bound>>,
+        module: &HashMap<String, Vec<ModuleBinding>>,
         class: usize,
         name: &str,
         member: &Member,
@@ -2407,7 +2479,12 @@ impl<'t> Walker<'t> {
                 let id = match base {
                     Expr::Class(id) => *id,
                     Expr::Name(name) => match module.get(name).map(Vec::as_slice) {
-                        Some([Bound::Class(id)]) => *id,
+                        Some(
+                            [ModuleBinding {
+                                value: Bound::Class(id),
+                                ..
+                            }],
+                        ) => *id,
                         _ => continue,
                     },
                     _ => continue,
@@ -2428,7 +2505,7 @@ impl<'t> Walker<'t> {
     }
 
     // Third pass: one member per class and name.
-    fn finish(&mut self, module: &HashMap<String, Vec<Bound>>) {
+    fn finish(&mut self, module: &HashMap<String, Vec<ModuleBinding>>) {
         for id in 0..self.classes.len() {
             let (scope, _) = self.headers[id];
             self.classes[id].bases = self.bases(id).map(|b| self.expr(scope, b, 0)).collect();

@@ -2336,3 +2336,85 @@ def wildcard(): return Wrapped().balance
         ])
     );
 }
+
+#[test]
+fn later_exports_replace_only_the_module_binding_visible_at_the_read() {
+    let files = [
+        ("first.py", "class Blue: ink = 11\n"),
+        ("second.py", "__all__ = ['Pen']\nclass Red: ink = 22\nPen = Red\n"),
+        ("use.py", r#"from first import Blue as Pen
+Saved = Pen
+def early(p: Pen): return p.ink
+def late(): return Pen().ink
+from second import *
+def read(): return Pen().ink
+def write(p: Pen): p.ink = 3
+def saved(): return Saved().ink
+def local():
+    from first import Blue as Pen
+    return Pen().ink
+"#),
+        ("client.py", "from use import Pen\ndef forwarded(): return Pen().ink\n"),
+        ("reverse.py", "from second import *\nfrom first import Blue as Pen\ndef reverse(): return Pen().ink\n"),
+        ("again.py", r#"from first import Blue as Pen
+from second import *
+Before = Pen
+from first import Blue as Pen
+def before(): return Before().ink
+def after(): return Pen().ink
+"#),
+        ("assign.py", r#"from first import Blue
+from second import *
+Pen = Blue
+def assigned(): return Pen().ink
+"#),
+        ("define.py", r#"from second import *
+class Pen: ink = 33
+def defined(): return Pen().ink
+"#),
+    ];
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "late > Red.ink",
+            "read > Red.ink",
+            "write = Red.ink",
+            "saved > Blue.ink",
+            "local > Blue.ink",
+            "forwarded > Red.ink",
+            "reverse > Blue.ink",
+            "before > Red.ink",
+            "after > Blue.ink",
+            "assigned > Blue.ink",
+            "defined > Pen.ink",
+        ])
+    );
+}
+
+#[test]
+fn only_proven_absence_allows_fallback_past_a_wildcard() {
+    let first = ("first.py", "class Blue: ink = 11\n");
+    let read = (
+        "read.py",
+        "from first import Blue as Pen\nfrom other import *\ndef read(): return Pen().ink\n",
+    );
+    for (other, expected) in [
+        ("__all__ = []\nclass Pen: ink = 22\n", true),
+        ("class Unrelated: ink = 33\n", true),
+        ("__all__ = exports()\nclass Pen: ink = 22\n", false),
+        ("Pen = make()\n", false),
+        ("__all__ = ['Pen']\n", false),
+        ("if flag:\n    class Pen: ink = 22\n", false),
+        ("from absent import *\n", false),
+        ("if flag:\n    from first import Blue as Pen\n", false),
+    ] {
+        let rows = accesses(&[first, ("other.py", other), read]);
+        let wanted = if expected {
+            set(&["read > Blue.ink"])
+        } else {
+            set(&[])
+        };
+        assert_eq!(rows, wanted, "{other}");
+    }
+    assert!(accesses(&[first, read]).is_empty());
+}

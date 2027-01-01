@@ -18,7 +18,9 @@ Assignments, updates and deletions count as writes. The objects and indices
 used to reach a target count as reads.
 A read of `Color.RED.name` links to the enum member `RED` even when its
 assigned value has a type annotation. Wildcard imports respect
-literal `__all__` lists. Field links follow base classes in the repository.
+literal `__all__` lists. A later wildcard import replaces an explicit
+binding when it exports the name. An uncertain export leaves the field
+unlinked. Field links follow base classes in the repository.
 When a subclass assigns a different or unknown type to an inherited field,
 links through the old inferred type stop for that subclass and its
 descendants. This includes updates with `+=`. The base class and its other
