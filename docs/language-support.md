@@ -920,14 +920,16 @@ In the full profile, a `for` binding can take its type from an array, slice,
 `Vec`, `VecDeque`, `HashSet`, `BTreeSet`, `BinaryHeap` or `LinkedList`. A written
 parameter, field or local type can supply the element even when the collection
 changes. Indexing by position also identifies an element of a vector, deque,
-array or slice. Positions include `usize` constants, direct calls returning
-`usize`, arithmetic on known positions and bindings from range loops. The
-same rules apply to `get` and `get_mut` on slices and vectors. A range
-selects a slice. An unknown index does not establish an element.
+array or slice. A position can come from a `usize` field, tuple slot,
+dereferenced reference, constant, function result, arithmetic on known
+positions, range loop or the counter in an enumerated loop. On slices and
+vectors, brackets, `get` and `get_mut` require evidence of a position because
+a range selects a slice. A standard deque takes a position even when the
+index expression cannot be resolved.
 
 The nearest binding wins. An unknown shadowing value gives no target.
 An explicit `iter`, `iter_mut` or `into_iter` call gives no standard element
-when an applicable trait method could change what it yields.
+when an applicable trait in scope could change what it yields.
 
 ## Rust calls through traits
 

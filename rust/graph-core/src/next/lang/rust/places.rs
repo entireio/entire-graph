@@ -113,6 +113,8 @@ pub(crate) enum Index {
     Call(String, usize, usize),
     Arithmetic(Box<[Index; 2]>),
     Length(Box<Index>),
+    Project(Box<Index>, Step),
+    Place(Box<Value>),
     Sequence,
     Unknown,
 }
@@ -127,13 +129,28 @@ enum IndexItem {
 }
 
 impl Index {
-    fn read(n: Node, src: &[u8], scope: usize, depth: u32) -> Self {
+    fn read(n: Node, src: &[u8], cx: &Context, depth: u32) -> Self {
         if depth >= TYPE_DEPTH {
             return Self::Unknown;
         }
-        let child = |node| Self::read(node, src, scope, depth + 1);
+        let scope = cx.scope;
+        let child = |node| Self::read(node, src, cx, depth + 1);
         match n.ty() {
             b"parenthesized_expression" => {
+                n.children().into_iter().next().map_or(Self::Unknown, child)
+            }
+            b"self" => cx
+                .around
+                .own
+                .map_or(Self::Unknown, |t| Self::place(Root::Type(t))),
+            b"field_expression" => match (
+                n.field(b"value"),
+                n.field(b"field").and_then(|f| text(f, src)),
+            ) {
+                (Some(v), Some(name)) => Self::Project(Box::new(child(v)), Step::Field(name)),
+                _ => Self::Unknown,
+            },
+            b"unary_expression" if n.all_children().iter().any(|c| c.ty() == b"*") => {
                 n.children().into_iter().next().map_or(Self::Unknown, child)
             }
             b"integer_literal" => Self::Position,
@@ -181,6 +198,13 @@ impl Index {
         }
     }
 
+    fn place(root: Root) -> Self {
+        Self::Place(Box::new(Value {
+            root,
+            steps: Vec::new(),
+        }))
+    }
+
     // An arithmetic operator can be overloaded. Only combine two
     // proven positions. Share one budget across operands and aliases.
     fn resolve(
@@ -196,16 +220,17 @@ impl Index {
         *budget -= 1;
         let follow = |i: &Index, left: &mut usize| i.resolve(places, scopes, find, left);
         match self {
-            Self::Arithmetic(pair) => {
-                if pair
-                    .iter()
-                    .all(|v| matches!(follow(v, budget), Self::Position))
-                {
-                    Self::Position
-                } else {
-                    Self::Unknown
-                }
+            Self::Project(base, step) => {
+                let Self::Place(mut v) = follow(base, budget) else {
+                    return Self::Unknown;
+                };
+                v.steps.push(step.clone());
+                Self::Place(v)
             }
+            Self::Arithmetic(pair) => Self::Arithmetic(Box::new([
+                follow(&pair[0], budget),
+                follow(&pair[1], budget),
+            ])),
             Self::Length(v) => match follow(v, budget) {
                 Self::Sequence => Self::Position,
                 _ => Self::Unknown,
@@ -224,7 +249,7 @@ impl Index {
                             Ty::Primitive(p) if p == "usize" => Self::Position,
                             Ty::Held(Holder::Many(_), _, _)
                             | Ty::Composite(Shape::Array | Shape::Slice, _) => Self::Sequence,
-                            _ => Self::Unknown,
+                            _ => Self::place(Root::Local(i)),
                         },
                         Root::Index(index) => follow(index, budget),
                         Root::Name(n, at, scope) => {
@@ -238,8 +263,8 @@ impl Index {
                     return match (root, v.steps.as_slice()) {
                         (v, []) => v,
                         (Self::Range, [Step::Element]) => Self::Position,
-                        (Self::Sequence, [Step::Call(name)]) if name == "len" => Self::Position,
-                        _ => Self::Unknown,
+                        (Self::Sequence, [Step::Call(name, _)]) if name == "len" => Self::Position,
+                        _ => Self::place(Root::Local(i)),
                     };
                 }
                 // Items are visible throughout their block. A nearer
@@ -284,7 +309,7 @@ pub(crate) enum Step {
     /// `?`, or the value a `Some(x)` or `Ok(x)` pattern binds.
     Unwrap,
     /// The result of a method.
-    Call(String),
+    Call(String, usize),
     /// A possible slice or element lookup by method.
     Get(String, usize),
     /// The result of the function a path names in a type: `Type::name(..)`.
@@ -427,6 +452,61 @@ struct Local {
     parameter: bool,
 }
 
+/// Names available to method lookup at an iterator call. Keep imports
+/// by their resolved type so a renamed trait has the same identity.
+#[derive(Debug, Default)]
+pub(crate) struct IteratorScope {
+    pub names: Vec<TypeRef>,
+    pub globs: Vec<(super::Root, Vec<String>)>,
+}
+
+impl IteratorScope {
+    fn collect(&mut self, scopes: &Scopes<'_>, start: usize, traits: &HashSet<usize>) {
+        let declared =
+            |(_, item): &(&String, &Item)| matches!(item, Item::Type(end) if traits.contains(end));
+        let mut at = start;
+        let mut names = HashSet::new();
+        loop {
+            let block = &scopes.scopes[at];
+            names.extend(
+                block
+                    .items
+                    .iter()
+                    .filter(declared)
+                    .map(|(n, _)| n)
+                    .chain(block.uses.keys()),
+            );
+            for path in &block.globs {
+                scopes.steps.set(0);
+                match scopes.resolve(at, path, 0, false) {
+                    Found::Module(m) => {
+                        let imported = &scopes.scopes[m];
+                        names.extend(
+                            imported
+                                .items
+                                .iter()
+                                .filter(declared)
+                                .map(|(n, _)| n)
+                                .chain(imported.uses.keys()),
+                        );
+                    }
+                    Found::Outside(root, path) => self.globs.push((root, path)),
+                    _ => {}
+                }
+            }
+            if block.module == at {
+                break;
+            }
+            let Some(parent) = block.parent else { break };
+            at = parent;
+        }
+        self.names = names
+            .into_iter()
+            .filter_map(|n| scopes.type_at(start, std::slice::from_ref(n)))
+            .collect();
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Places {
     /// Ordered by the method name's offset.
@@ -442,6 +522,7 @@ pub(crate) struct Places {
     /// Subscripts and their enclosing function until name resolution.
     indices: Vec<(Index, Option<usize>)>,
     index_items: HashMap<(usize, String), IndexItem>,
+    pub(crate) iterator_scopes: HashMap<usize, IteratorScope>,
     declarations: Vec<Declaration>,
     /// Trait and nominal defaults in argument syntax, keyed by declaration end.
     pub argument_defaults: HashMap<usize, Vec<Option<Argument>>>,
@@ -1164,6 +1245,24 @@ impl Places {
             let Some(inner) = inner else { return };
             pattern = inner;
         }
+        if pattern.ty() == b"tuple_pattern" && value.is_some() {
+            let mut from_start = true;
+            let mut position = 0;
+            for item in pattern.all_children() {
+                match item.ty() {
+                    b"(" | b")" | b"," | b"line_comment" | b"block_comment" => continue,
+                    b"remaining_field_pattern" | b".." => from_start = false,
+                    _ => {}
+                }
+                let part = value
+                    .as_ref()
+                    .filter(|_| from_start)
+                    .and_then(|v| step(v.clone(), Step::Field(position.to_string())));
+                self.bind(item, src, cx, span, part, parameter);
+                position += 1;
+            }
+            return;
+        }
         let plain = pattern.ty() == b"identifier";
         let mut stack = vec![pattern];
         while let Some(n) = stack.pop() {
@@ -1310,7 +1409,7 @@ impl Places {
     fn subscript(&mut self, n: Node, src: &[u8], cx: &Context) -> usize {
         let i = self.indices.len();
         self.indices.push((
-            Index::read(n, src, cx.scope, 0),
+            Index::read(n, src, cx, 0),
             cx.function.as_ref().map(|f| f.start),
         ));
         i
@@ -1368,7 +1467,12 @@ impl Places {
                                 Some([index]) if matches!(name.as_str(), "get" | "get_mut") => {
                                     Step::Get(name, self.subscript(*index, src, cx))
                                 }
-                                _ => Step::Call(name),
+                                _ => {
+                                    if matches!(name.as_str(), "iter" | "iter_mut" | "into_iter") {
+                                        self.iterator_scopes.entry(cx.scope).or_default();
+                                    }
+                                    Step::Call(name, cx.scope)
+                                }
                             });
                             callee.field(b"value")?
                         }
@@ -1396,7 +1500,7 @@ impl Places {
                         b"integer_literal" | b"range_expression" | b"binary_expression"
                             if steps.is_empty() =>
                         {
-                            Root::Index(Index::read(n, src, cx.scope, 0))
+                            Root::Index(Index::read(n, src, cx, 0))
                         }
                         b"type_cast_expression" => {
                             let ty = self.read(n.field(b"type")?, src, cx, 0);
@@ -1704,6 +1808,21 @@ impl Places {
                     l.span.contains(&at) && l.function == function
                 })
         };
+        if !self.iterator_scopes.is_empty() {
+            let traits = self
+                .traits
+                .iter()
+                .filter(|t| {
+                    t.methods.iter().any(|(name, _, _)| {
+                        matches!(name.as_str(), "iter" | "iter_mut" | "into_iter")
+                    })
+                })
+                .map(|t| t.end)
+                .collect();
+            for (&scope, visible) in &mut self.iterator_scopes {
+                visible.collect(scopes, scope, &traits);
+            }
+        }
         let mut indices = std::mem::take(&mut self.indices);
         for (index, function) in &mut indices {
             let mut budget = 4 * MAX_STEPS;

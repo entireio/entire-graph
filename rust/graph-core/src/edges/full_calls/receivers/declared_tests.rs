@@ -6685,3 +6685,105 @@ fn opaque(v: &[Box<dyn Tick>], w: Other) { v[w.len()].tick() }
         ]
     );
 }
+
+#[test]
+fn rust_loop_only_visible_iterator_traits_change_the_element() {
+    let lib = b"
+pub trait Tick { fn tick(&self); }
+mod private {
+    trait Iter { fn iter(self); }
+    impl<T> Iter for Vec<T> { fn iter(self) {} }
+}
+mod adapters {
+    pub trait Custom { fn iter(self) -> std::option::IntoIter<()>; }
+    impl<T> Custom for Vec<T> { fn iter(self) -> std::option::IntoIter<()> { None.into_iter() } }
+}
+fn outside(xs: Vec<Box<dyn Tick>>) { for x in xs.iter() { x.tick(); } }
+fn imported(xs: Vec<Box<dyn Tick>>) { use adapters::Custom; for x in xs.iter() { x.tick(); } }
+fn alias(xs: Vec<Box<dyn Tick>>) { use adapters::Custom as Other; for x in xs.iter() { x.tick(); } }
+fn glob(xs: Vec<Box<dyn Tick>>) { use adapters::*; for x in xs.iter() { x.tick(); } }
+fn after(xs: Vec<Box<dyn Tick>>) { { use adapters::Custom; } for x in xs.iter() { x.tick(); } }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for caller in ["outside", "after"] {
+        assert_eq!(
+            rust_targets(sources, caller, "tick"),
+            ["Tick.tick"],
+            "{caller}"
+        );
+    }
+    for caller in ["imported", "alias", "glob"] {
+        assert!(rust_targets(sources, caller, "tick").is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_loop_requires_a_standard_collection_binding() {
+    for name in ["Vec", "VecDeque", "HashSet"] {
+        for decl in [
+            format!("struct {name}<T>(T);"),
+            format!("use other::{name};"),
+        ] {
+            let lib = format!(
+                "{decl}
+struct Item;
+impl Item {{ fn ping(&self) {{}} }}
+fn looped(xs: {name}<Item>) {{ for x in xs {{ x.ping(); }} }}
+fn borrowed(xs: {name}<Item>) {{ for x in xs.iter() {{ x.ping(); }} }}
+fn indexed(xs: {name}<Item>) {{ xs[0].ping(); }}
+fn standard(xs: std::collections::VecDeque<Item>) {{ for x in xs {{ x.ping(); }} }}
+fn explicit(xs: std::vec::Vec<Item>) {{ xs[0].ping(); }}"
+            );
+            check_collection_calls(
+                &[("src/lib.rs", &lib)],
+                &[("standard", "Item.ping"), ("explicit", "Item.ping")],
+            );
+        }
+    }
+}
+
+#[test]
+fn rust_loop_projected_positions_follow_the_bound_type() {
+    let lib = b"
+use std::collections::VecDeque;
+pub trait Tick { fn tick(&self); }
+type Span = std::ops::Range<usize>;
+struct Table { items: Vec<Box<dyn Tick>>, cursor: usize, span: Span }
+impl Table {
+    fn field(&self) { self.items[self.cursor].tick(); }
+    fn offset(&self) { self.items.get(self.cursor + 1).unwrap().tick(); }
+    fn slice(&self) { self.items[self.span].tick(); }
+}
+fn indirect(v: &[Box<dyn Tick>], i: &usize) { v[*i].tick(); }
+fn slot(v: &[Box<dyn Tick>], p: (usize, Span)) { v[p.0].tick(); }
+fn range(v: &[Box<dyn Tick>], p: (usize, Span)) { v[p.1].tick(); }
+fn local(v: &[Box<dyn Tick>], p: (Span, usize)) { let (_, i) = p; v[i].tick(); }
+fn param(v: &[Box<dyn Tick>], (i, _): (usize, Span)) { v.get(i).unwrap().tick(); }
+fn hidden(v: &[Box<dyn Tick>], i: usize, p: (Span, usize)) { let (i, _) = p; v[i].tick(); }
+fn enumerate(v: &[Box<dyn Tick>]) { for (i, _) in v.iter().enumerate() { v[i].tick(); } }
+fn counted(v: &[Box<dyn Tick>]) { for (n, x) in v.iter().enumerate() { v.get(n).unwrap().tick(); } }
+fn opaque(v: &[Box<dyn Tick>], xs: Other) { for (i, _) in xs.enumerate() { v[i].tick(); } }
+fn deque(v: VecDeque<Box<dyn Tick>>) { v[unknown()].tick(); }
+fn unknown_slot(v: &[Box<dyn Tick>]) { v[unknown()].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "Table.field",
+            "Table.offset",
+            "counted",
+            "deque",
+            "enumerate",
+            "indirect",
+            "local",
+            "param",
+            "slot"
+        ]
+    );
+}
