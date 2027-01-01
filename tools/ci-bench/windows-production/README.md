@@ -10,36 +10,51 @@ downloaded by independent standard runners of the same target, one per shard.
 
 ## Which tests run on each target
 
-Each required aggregate checks its own assignments. All three must pass.
-The [reviewed list](linux_only.py) names individual exceptions by package
-or module. Here is what each host executes for the listed groups.
+Linux runs every Go root, the complete fixture replay, all harness methods
+and the review helper. New tests default to Linux. The other hosts still
+build and inventory everything, but only execute exact [native exceptions](native.py).
+Add a package-qualified root or method beside its production boundary
+and reason. Prefer one real smoke test per boundary. Temporary files,
+a helper process or a Git fixture alone do not justify repeating a table.
 
-| Group | Linux amd64 | macOS arm64 | Windows amd64 |
-| --- | ---: | ---: | ---: |
-| CLI rendering sweeps | 22 | 0 | 0 |
-| Terminal escaping with supplied bytes and writers | 25 | 0 | 0 |
-| Synthetic timing, planning and YAML methods | 16 | 0 | 0 |
-| Mocked review helper commands | 4 | 0 | Outside the Unix suite |
-| Native shards for all assigned Go roots | 12 | 12 | 28 |
+The source inventory flags direct Go test uses of `runtime.GOOS`,
+`runtime.GOARCH` and `filepath.VolumeName` outside simple skip guards.
+Classify these roots explicitly. Use `LINUX_ONLY` when the branch only
+restricts inputs or assertions to the portable run. Each such entry must
+still be flagged in the Linux inventory and cannot also be assigned to
+a native host or an opt-in gate. Review indirect helper
+and production calls manually. Native roots must pass except for the
+listed Windows-only filesystem capability probes.
 
-All targets still compile and list every applicable Go root. Each plan
-assigns the entire listing on Linux and the listing minus those 47 roots
-on macOS and Windows. The aggregate reports both counts and records the
-exact Linux-only IDs in the verification artifact. Each expression is
-checked against the full listing. The sweep partition guard and both
-allocation probes run on all three hosts.
+Both native hosts replay partition 00 against the native companion and
+must report a passing fixture. Only Linux replays all 16 partitions.
+The native aggregates download the same commit's Linux verification report.
+Every omission needs a Linux pass. A Linux skip can only stand for an
+explicit helper or separate gate, or a case assigned to the other native
+host. Missing IDs fail even for host-only build tags. The aggregate checks
+the full compiled lists against the planned and observed runs. Non-heavy
+packages use one anchored positive filter and reject cross-package name
+collisions. Keep native exceptions current as production calls change.
 
-The [suite runner](run_suites.py) prints selected and discovered counts in
-the required non-heavy job. Both Unix hosts load the review helper.
-macOS checks the four names and executes zero current methods. Linux
-requires all four to pass. The prompt hook still runs real commands on both
-Unix hosts. Windows and macOS run every other harness method subject to
-its existing host prerequisites. Mutation controls retain their full
-module selection.
+Windows runs two exact Rust tests after companion upload, using the
+same GNU toolchain selected before cache lookup. macOS runs them after
+Go evidence upload in the non-heavy job. Each aggregate requires the
+corresponding job to pass.
+`rustc --test` compiles the production Git command, Windows console helper
+and filename constraints with their original tests using the standard
+library alone. Each test must pass exactly once. The Git command must use
+the host null device and constraints must admit the host OS and architecture
+suffix. Run `python3 -B scripts/graph-core.py host-tests` from the repository
+root with the release toolchain (`stable-x86_64-pc-windows-gnu` on Windows).
 
-Missing or duplicate IDs fail validation. A skipped Linux-only case fails
-Linux. New Go roots and harness methods run on every supported target
-unless individually reviewed. New helper methods run on both Unix hosts.
+Run the focused checks from this directory:
+
+```sh
+python3 -B -m unittest discover -s tests -p test_testmain_inventory.py
+python3 -B -m unittest discover -s tests -p test_platform_selection.py
+python3 -B -m unittest discover -s tests -p test_workflow_contract.py
+```
+
 See [CI coverage](../../../docs/ci-coverage.md) for the other gates.
 
 ## Targets
@@ -53,7 +68,7 @@ the host platform, `go env`, and every artifact.
 | --- | --- | --- | --- |
 | Settings | `settings.json` | `settings.darwin-arm64.json` | `settings.linux-amd64.json` |
 | Weights | `historical-weights.json` | `historical-weights.darwin-arm64.json` | `historical-weights.darwin-arm64.json` (seed) |
-| Shards | 28 | 12 | 12 |
+| Shards | 4 | 2 | 12 |
 | Test binaries | `*.test.exe` | `*.test` | `*.test` |
 | Command budget | 30000 UTF-16 units | 262144 argv bytes | 131072 argv bytes |
 | Budget record | `commandLineUtf16Units` | `commandLineArgvBytes` | `commandLineArgvBytes` |
@@ -278,8 +293,11 @@ requires a clean tracked worktree and an unchanged commit.
 
 The target identity is fixed to the native target with `CGO_ENABLED=1` through
 every inventory, plan, runner record, and verification boundary.
-`inventory_testmain.go` parses only the target-selected `TestGoFiles` and
-`XTestGoFiles`; settings pin each top-level `TestMain` declaration by filename
+One invocation of `inventory_testmain.go` reads the target-selected
+`TestGoFiles` and `XTestGoFiles` for all packages. It reports runnable roots
+for non-heavy packages and lifecycle declarations for heavy packages. Each
+heavy package listing must match the files used for this inventory.
+Settings pin each top-level `TestMain` declaration by filename
 and the SHA-256 of its exact AST source range after LF normalization. That
 makes lifecycle-hook drift fail closed while remaining stable across LF and
 CRLF checkouts. All targets pin the terminal package’s offline setup.
@@ -327,11 +345,10 @@ of its own saves one runner start at the end of the critical path.
 Each aggregate verifies the following conditions against its own evidence.
 
 - Shards partition the assigned roots exactly once. Every compiled root
-  must be assigned locally or appear on the reviewed Linux-only list.
-  Linux assigns those roots locally and requires them to pass.
+  must run locally or have coverage in the same commit’s Linux report.
 - Each assigned root has one top-level run and one terminal pass or
   permitted skip. Package processes start and finish with the planned
-  multiplicity. Each target-selected non-heavy package runs once.
+  multiplicity. Each non-heavy package has one test run.
 - Binary hashes, repository and toolchain identities, metadata exits and
   command budgets agree. Prepare and each expected operation, cache
   clean, planned invocation and non-heavy test must report zero.
