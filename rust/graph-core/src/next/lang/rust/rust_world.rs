@@ -253,9 +253,8 @@ impl Bound {
         self.at.is_none() && MARKERS.contains(&self.name.as_str())
     }
 
-    // Self is relative to the candidate, including when it occurs inside
-    // a default. Substitute before indexing an impl and before comparing
-    // a bound with that impl. Unresolved positions never become wildcards.
+    // Only receiver-relative Self remains here. A caller's explicit
+    // Self was resolved in its own scope before candidate selection.
     fn on_receiver(&self, pattern: &Val) -> std::borrow::Cow<'_, Bound> {
         if !self
             .arguments
@@ -1186,6 +1185,10 @@ impl<'r> Resolver<'r> {
                     .collect(),
             ),
             Argument::SelfType => Key::SelfType,
+            Argument::Owner(end) => {
+                let facts = (self.facts)(self.path(file))?;
+                self.argument_key(file, facts.places.owners.get(end)?, expansion)?
+            }
             Argument::Inferred => Key::Inferred,
             Argument::Parameter(i, name) => Key::Parameter(*i, name.clone()),
             Argument::Primitive(name) => Key::Foreign(name.clone()),
@@ -2933,6 +2936,33 @@ fn specialize_receiver(pattern: &Val, other: &Val, budget: &mut usize) -> Val {
 // a parameter, or unknown, keeps the bounds of both.
 fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
     match ty {
+        // A field or method can expose dyn Trait<Self>. Its lexical
+        // owner may itself have parameters supplied by this access.
+        Val::Bounds {
+            traits,
+            param: None,
+            dynamic,
+            allows_unsized,
+        } if !given.is_empty() => {
+            let mut instantiated = Vec::with_capacity(traits.len());
+            for bound in traits {
+                let Some(bound) = bound.specialize(|i, name| match given.get(name) {
+                    None | Some(Val::Bounds { param: Some(_), .. }) => {
+                        Some(Key::Parameter(i, name.into()))
+                    }
+                    Some(value) => value.argument_key(),
+                }) else {
+                    return Val::Unknown;
+                };
+                instantiated.push(bound);
+            }
+            Val::Bounds {
+                traits: instantiated,
+                param: None,
+                dynamic: *dynamic,
+                allows_unsized: *allows_unsized,
+            }
+        }
         Val::Bounds {
             traits,
             param: Some(param),

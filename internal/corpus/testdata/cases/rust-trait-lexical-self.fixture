@@ -1,0 +1,22 @@
+fixture-archive v1
+file "src/lib.rs" 946
+pub trait Merge<Rhs = Self> { fn merge(&self, rhs: &Rhs) -> u8; }
+pub struct Host;
+pub struct Peer;
+pub struct Other;
+impl Merge for Peer { fn merge(&self, _: &Self) -> u8 { 1 } }
+impl Merge<Host> for Other { fn merge(&self, _: &Host) -> u8 { 2 } }
+impl Host {
+    pub fn dynamic(&self, x: &dyn Merge<Self>) -> u8 { x.merge(self) }
+    pub fn generic<T: Merge<Self>>(&self, x: &T) -> u8 { x.merge(self) }
+    pub fn constrained<T>(&self, x: &T) -> u8 where T: Merge<Self> { x.merge(self) }
+    pub fn path(&self, x: &Other) -> u8 { Merge::<Self>::merge(x,self) }
+    pub fn opaque(&self, x: &impl Merge<Self>) -> u8 { x.merge(self) }
+    pub fn defaulted<T: Merge>(&self, x: &T) -> u8 { x.merge(x) }
+}
+pub trait Check<T> { fn check(&self) -> u8; }
+impl Check<Self> for Peer { fn check(&self) -> u8 { 3 } }
+impl Check<Host> for Peer { fn check(&self) -> u8 { 4 } }
+impl Host {
+    pub fn competing(&self, x: &dyn Check<Self>) -> u8 { x.check() }
+}

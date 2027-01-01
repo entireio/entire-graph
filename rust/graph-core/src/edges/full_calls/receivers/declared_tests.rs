@@ -6411,3 +6411,86 @@ fn inferred(x:&Item) { Read::read(x); }";
     assert_eq!(rust_lines(lib, "finite"), [3, 9]);
     assert_eq!(rust_lines(lib, "inferred"), [3, 9]);
 }
+
+#[test]
+fn rust_self_arguments_keep_the_lexical_owner() {
+    let lib = "trait Pick<T=Self> { fn pick(&self); }
+struct Host<T=u8>(T);
+struct Peer;
+struct Wide;
+impl Pick<Self> for Peer { fn pick(&self) {} }
+impl Pick<Host> for Peer { fn pick(&self) {} }
+impl Pick<Host<u16>> for Wide { fn pick(&self) {} }
+impl Host<u8> {
+    fn erased(x:&dyn Pick<Self>) { x.pick(); }
+    fn named(x:&Peer) { Pick::<Self>::pick(x); }
+    fn qualified<T:Pick<Self>>(x:&T) { <T as Pick<Self>>::pick(x); }
+    fn defaulted<T:Pick>(x:&T) { x.pick(); }
+}
+impl Host<u16> {
+    fn other(x:&dyn Pick<Self>) { x.pick(); }
+}
+trait Caller: Sized {
+    fn open(x:&dyn Pick<Self>) { x.pick(); }
+}
+impl Caller for Host {
+    fn open(x:&dyn Pick<Self>) { x.pick(); }
+}";
+    for from in ["Host.erased", "Host.named", "Host.qualified", "Host.open"] {
+        assert_eq!(rust_lines(lib, from), [1, 6], "{from}");
+    }
+    assert_eq!(rust_lines(lib, "Host.defaulted"), [1, 5]);
+    assert_eq!(rust_lines(lib, "Host.other"), [1, 7]);
+    assert_eq!(rust_lines(lib, "Caller.open"), [1]);
+}
+
+#[test]
+fn rust_owner_arguments_survive_fields_predicates_and_nested_scopes() {
+    let lib = "trait Check<T> { fn check(&self); }
+struct A { value: Box<dyn Check<Self>> }
+struct B;
+struct C;
+impl Check<B> for B { fn check(&self) {} }
+impl Check<A> for C { fn check(&self) {} }
+impl A {
+    fn field(&self) { self.value.check(); }
+    fn local(x:&C) { let y:&dyn Check<Self> = x; y.check(); }
+}
+struct Wrap<T>(T);
+impl<T: Check<Self>> Wrap<T> { fn run(&self) {} }
+impl Check<Wrap<C>> for C { fn check(&self) {} }
+fn good(x:&Wrap<C>) { x.run(); }
+fn wrong(x:&Wrap<B>) { x.run(); }
+trait Nested<T> { fn see(&self); }
+impl Nested<Option<A>> for C { fn see(&self) {} }
+impl Nested<Option<B>> for B { fn see(&self) {} }
+impl A {
+    fn nested<T:Nested<Option<Self>>>(x:T) { x.see(); }
+    fn closure(x:&C) { let _f = || Nested::<Option<Self>>::see(x); }
+}";
+    for from in ["A.field", "A.local"] {
+        assert_eq!(rust_lines(lib, from), [1, 6], "{from}");
+    }
+    assert_eq!(rust_lines(lib, "good"), [12]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    for from in ["A.nested", "A.closure"] {
+        assert_eq!(rust_lines(lib, from), [16, 17], "{from}");
+    }
+}
+
+#[test]
+fn rust_lexical_self_in_trait_objects_uses_the_instantiated_owner() {
+    let lib = "trait Check<T> { fn check(&self); }
+struct Host<T> { tag:T, value: Box<dyn Check<Self>> }
+struct A;
+struct B;
+impl Check<Host<u8>> for A { fn check(&self) {} }
+impl Check<Host<u16>> for B { fn check(&self) {} }
+impl<T> Host<T> {
+    fn view(&self) -> &dyn Check<Self> { &*self.value }
+}
+fn field(x:&Host<u8>) { x.value.check(); }
+fn result(x:&Host<u16>) { x.view().check(); }";
+    assert_eq!(rust_lines(lib, "field"), [1, 5]);
+    assert_eq!(rust_lines(lib, "result"), [1, 6, 8]);
+}

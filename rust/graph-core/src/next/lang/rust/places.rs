@@ -36,7 +36,10 @@ pub(crate) struct Name {
 /// A type argument of a trait.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Argument {
+    /// Self of the trait being matched, including a defaulted argument.
     SelfType,
+    /// Self of an enclosing item, independent of the candidate impl.
+    Owner(usize),
     Inferred,
     Named(Name),
     Composite(Shape, Vec<Option<Argument>>),
@@ -275,6 +278,8 @@ pub(crate) struct Places {
     declarations: Vec<Declaration>,
     /// Trait and nominal defaults in argument syntax, keyed by declaration end.
     pub argument_defaults: HashMap<usize, Vec<Option<Argument>>>,
+    /// Structural type of an enclosing item in its declaration scope.
+    pub owners: HashMap<usize, Argument>,
     /// By name, each with a function item among them after `finish`.
     nested: HashMap<String, Nested>,
     /// Name, offset and whether the site calls the function directly.
@@ -292,6 +297,14 @@ struct Generic {
     allows_unsized: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+enum ArgumentScope {
+    #[default]
+    Unknown,
+    Receiver,
+    Owner(usize),
+}
+
 /// What the walk carries down for this module.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Around {
@@ -300,6 +313,7 @@ pub(super) struct Around {
     generics: std::rc::Rc<Vec<Generic>>,
     /// The type `self` has.
     own: Option<usize>,
+    argument_scope: ArgumentScope,
     closure: Option<Range<usize>>,
     /// The innermost block, empty directly in a module, trait or `impl`.
     block: Range<usize>,
@@ -526,8 +540,15 @@ impl Places {
         match n.ty() {
             b"source_file" => self.root_items(n, src),
             b"impl_item" => {
-                cx.around.generics = generics(n, src, cx, &[]).into();
                 cx.around.own = None;
+                // An impl predicate such as T: Tr<Self> already refers to
+                // the enclosing type, even before the type has been read.
+                cx.around.argument_scope = ArgumentScope::Owner(n.end());
+                cx.around.generics = generics(n, src, cx, &[]).into();
+                cx.around.argument_scope = ArgumentScope::Unknown;
+                if let Some(owner) = n.field(b"type").and_then(|t| trait_argument(t, src, cx, 0)) {
+                    self.owners.insert(n.end(), owner);
+                }
                 let ty = n
                     .field(b"type")
                     .map_or(Ty::Unknown, |t| self.read(t, src, cx, 0));
@@ -537,13 +558,17 @@ impl Places {
                 if n.all_children().iter().any(|c| c.ty() == b"!") {
                     return;
                 }
+                cx.around.argument_scope = ArgumentScope::Receiver;
+                let of = n.field(b"trait").and_then(|t| name(t, src, cx));
+                cx.around.argument_scope = ArgumentScope::Owner(n.end());
                 self.impls.push(Impl {
-                    of: n.field(b"trait").and_then(|t| name(t, src, cx)),
+                    of,
                     ty,
                     methods: members(n, src),
                 });
             }
             b"trait_item" => {
+                cx.around.argument_scope = ArgumentScope::Unknown;
                 let mut slots = Vec::new();
                 cx.around.generics = read_generics(n, src, cx, &[], |_, parameter| {
                     slots.push(
@@ -553,6 +578,7 @@ impl Places {
                     );
                 })
                 .into();
+                cx.around.argument_scope = ArgumentScope::Receiver;
                 let defaults = slots
                     .into_iter()
                     .map(|node| trait_argument(node?, src, cx, 0))
@@ -585,6 +611,8 @@ impl Places {
                     dynamic: false,
                 });
                 cx.around.own = Some(ty);
+                // The implementor of a trait body is not known here.
+                cx.around.argument_scope = ArgumentScope::Unknown;
                 if !defaults.is_empty() {
                     self.argument_defaults.insert(n.end(), defaults);
                 }
@@ -599,14 +627,32 @@ impl Places {
             b"struct_item" | b"union_item" | b"enum_item" => {
                 let mut inner = cx.clone();
                 inner.around.own = None;
+                inner.around.argument_scope = ArgumentScope::Owner(n.end());
                 let mut slots = Vec::new();
-                inner.around.generics = read_generics(n, src, cx, &[], |name, parameter| {
+                inner.around.generics = read_generics(n, src, &inner, &[], |name, parameter| {
                     let default = parameter
                         .field(b"default_type")
                         .or_else(|| parameter.field(b"value"));
                     slots.push((name.to_owned(), default));
                 })
                 .into();
+                // A field may itself hold a trait object parameterized by Self.
+                if let Some(mut owner @ Argument::Named(_)) = n
+                    .field(b"name")
+                    .and_then(|t| trait_argument(t, src, &inner, 0))
+                {
+                    if !slots.is_empty() {
+                        let mut parts = vec![Some(owner)];
+                        parts.extend(
+                            slots
+                                .iter()
+                                .enumerate()
+                                .map(|(i, (name, _))| Some(Argument::Parameter(i, name.clone()))),
+                        );
+                        owner = Argument::Composite(Shape::Application, parts);
+                    }
+                    self.owners.insert(n.end(), owner);
+                }
                 // Receiver values also need the full Ty (for fields and
                 // projections). Argument keys retain declaration slot indices.
                 if slots.iter().any(|(_, default)| default.is_some()) {
@@ -675,6 +721,7 @@ impl Places {
                 }
                 if !cx.items {
                     cx.around.own = None;
+                    cx.around.argument_scope = ArgumentScope::Unknown;
                     cx.around.generics = Default::default();
                 }
                 cx.around.closure = None;
@@ -1387,6 +1434,9 @@ impl Places {
             }
         }
         self.types.iter_mut().for_each(|t| resolve(t, scopes));
+        for owner in self.owners.values_mut() {
+            owner.resolve(scopes);
+        }
         for default in self.argument_defaults.values_mut().flatten().flatten() {
             default.resolve(scopes);
         }
@@ -1882,7 +1932,14 @@ fn trait_argument(a: Node, src: &[u8], cx: &Context, depth: u32) -> Option<Argum
             if path[0] == "_" {
                 Some(Argument::Inferred)
             } else if path[0] == "Self" {
-                (path.len() == 1).then_some(Argument::SelfType)
+                if path.len() != 1 {
+                    return None;
+                }
+                match cx.around.argument_scope {
+                    ArgumentScope::Receiver => Some(Argument::SelfType),
+                    ArgumentScope::Owner(end) => Some(Argument::Owner(end)),
+                    ArgumentScope::Unknown => None,
+                }
             } else if let Some(i) = cx.around.generics.iter().position(|g| g.name == path[0]) {
                 (path.len() == 1).then(|| Argument::Parameter(i, path[0].clone()))
             } else {

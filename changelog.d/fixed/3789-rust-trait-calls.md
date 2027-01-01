@@ -40,5 +40,7 @@ Trait calls respect default arguments and repeated nested parameters.
 A unique implementation remains visible with an external trait bound.
 Nested type defaults and defaults referring to Self select the same
 implementations as their explicit spellings.
+Self in a caller’s trait arguments refers to its enclosing type, so calls
+no longer select an implementation for the wrong argument.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.
