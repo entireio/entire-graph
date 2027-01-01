@@ -1859,7 +1859,15 @@ impl<'r> Resolver<'r> {
             return None;
         }
         let (mut ty, mut through) = match facts.places.origin(value)? {
-            Origin::Returned(index) => ((*self.value(file, facts, index)).clone(), Through::Result),
+            Origin::Returned(index) => {
+                // Only concrete results need the type arguments for default
+                // selection. Keep trait objects on their existing chain path.
+                let result = self.value(file, facts, index);
+                if !matches!(&*result, Val::Type(..)) {
+                    return None;
+                }
+                ((*result).clone(), Through::Result)
+            }
             Origin::Type(index) => ((*self.value(file, facts, index)).clone(), Through::Local),
             Origin::Value(value) => self.evaluate(file, facts, value, depth + 1)?,
         };
