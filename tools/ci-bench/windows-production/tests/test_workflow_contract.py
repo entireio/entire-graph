@@ -336,7 +336,7 @@ def launch(prefix, target, script, output, shard):
 
 
 def core_job(prefix, target):
-    return {
+    job = {
         "name": f"Rust companion ({prefix})",
         "if": NOT_DRAFT,
         "runs-on": target["runners"]["prepare"],
@@ -357,6 +357,12 @@ def core_job(prefix, target):
             },
         ],
     }
+    if prefix == "windows":
+        job["steps"].append({
+            "name": "Check native Rust inventory behavior",
+            "run": "python -B scripts/graph-core.py host-tests",
+        })
+    return job
 
 
 def companion_steps(prefix):
@@ -441,7 +447,7 @@ def other_job(prefix, target):
         },
         upload("Upload non-heavy package evidence", f"{prefix}-test-other", f"{prefix}-test-other"),
     ]
-    if prefix in ("windows", "macos"):
+    if prefix == "macos":
         steps.append({
             "name": "Check native Rust inventory behavior",
             "if": "${{ !cancelled() }}",
@@ -968,8 +974,12 @@ def workflow_mutations():
         ("macos native Rust assertions dropped", replace_in_job(
             "macos-test-other", "python -B scripts/graph-core.py host-tests", "echo skipped"
         )),
+        ("windows native Rust assertions skipped on cache hit", replace_in_job(
+            "windows-test-core", "        run: python -B scripts/graph-core.py host-tests\n",
+            "        if: steps.core.outputs.cache-hit != 'true'\n        run: python -B scripts/graph-core.py host-tests\n",
+        )),
         ("windows native Rust failure ignored", replace_in_job(
-            "windows-test-other", "      - name: Check native Rust inventory behavior\n",
+            "windows-test-core", "      - name: Check native Rust inventory behavior\n",
             "      - name: Check native Rust inventory behavior\n        continue-on-error: true\n",
         )),
         ("pull_request trigger removed", replace_once(

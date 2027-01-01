@@ -78,14 +78,16 @@ reconciles the inventory with the policy, skip argument, exits and runs.
 Missing, duplicate and skipped reviewed cases fail verification,
 including skipped children. Ordinary native skips remain visible.
 
-Windows and macOS run two exact Rust tests in the non-heavy job after
-uploading Go evidence. The required aggregate checks that job's result.
+Windows runs two exact Rust tests after companion upload, using the
+same GNU toolchain selected before cache lookup. macOS runs them after
+Go evidence upload in the non-heavy job. Each aggregate requires the
+corresponding job to pass.
 `rustc --test` compiles the production Git command, Windows console helper
 and filename constraints with their original tests using the standard
 library alone. Each test must pass exactly once. The Git command must use
 the host null device and constraints must admit the host OS and architecture
-suffix. The companion cache and shard startup are independent of this check.
-Run `python3 -B scripts/graph-core.py host-tests` from the repository root.
+suffix. Run `python3 -B scripts/graph-core.py host-tests` from the repository
+root with the release toolchain (`stable-x86_64-pc-windows-gnu` on Windows).
 
 Run the focused checks from this directory:
 

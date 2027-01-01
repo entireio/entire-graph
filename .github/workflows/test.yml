@@ -71,6 +71,9 @@ jobs:
           path: dist/core/standalone-graph*
           if-no-files-found: error
           retention-days: 1
+      # The companion action selects the release GNU toolchain even on cache hits.
+      - name: Check native Rust inventory behavior
+        run: python -B scripts/graph-core.py host-tests
 
   macos-test-core:
     if: ${{ !github.event.pull_request.draft }}
@@ -845,9 +848,6 @@ jobs:
           path: ${{ runner.temp }}/windows-test-other
           if-no-files-found: error
           retention-days: 3
-      - name: Check native Rust inventory behavior
-        if: ${{ !cancelled() }}
-        run: python -B scripts/graph-core.py host-tests
 
   windows-test-vet:
     if: ${{ !github.event.pull_request.draft }}
