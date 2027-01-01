@@ -4768,6 +4768,45 @@ pub fn open<T>(x: &dyn Late<T>) { x.hit() }
 }
 
 #[test]
+fn rust_trait_object_takes_the_inherent_methods_of_its_own_type() {
+    let lib = b"
+pub struct A;
+pub struct B;
+pub trait Tr { fn hit(&self); }
+pub struct One;
+impl Tr for One { fn hit(&self) {} }
+impl dyn Tr + Send { pub fn hit(&self) {} pub fn only(&self) {} }
+pub trait Of<T> { fn hit(&self); }
+impl dyn Of<A> { pub fn hit(&self) {} }
+impl dyn Of<B> { pub fn hit(&self) {} }
+pub fn plain(x: &dyn Tr) { x.hit() }
+pub fn sync(x: &(dyn Tr + Send + Sync)) { x.hit() }
+pub fn send(x: &(dyn Tr + Send)) { x.hit() }
+pub fn swapped(x: Box<dyn Send + Tr + 'static>) { x.only() }
+pub fn bounded<T: Tr + Send>(x: &T) { x.hit() }
+pub fn of_a(x: &dyn Of<A>) { x.hit() }
+pub fn of_b(x: &dyn Of<B>) { x.hit() }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    for (from, expected) in [
+        ("plain", vec!["4", "6"]),
+        ("sync", vec!["4", "6"]),
+        ("send", vec!["7"]),
+        ("swapped", vec!["7"]),
+        ("bounded", vec!["4", "6"]),
+        ("of_a", vec!["9"]),
+        ("of_b", vec!["10"]),
+    ] {
+        let of = calls.iter().filter(|(f, _)| f == from);
+        let mut found: Vec<&str> = of
+            .filter_map(|(_, to)| Some(to.rsplit_once(':')?.1))
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, expected, "{from}: {calls:?}");
+    }
+}
+
+#[test]
 fn rust_receivers_decide_between_an_own_method_and_a_traits() {
     let lib = b"
 pub trait Tr { fn run(&self); fn stop(&self); fn wait(&self) {} fn both(&self); fn poll(self: Pin<&mut Self>) {} }

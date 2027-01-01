@@ -208,6 +208,18 @@ impl Bound {
     }
 }
 
+/// Whether two trait objects are of one type: `dyn Tr` and `dyn Tr + Send`
+/// are different ones.
+fn same_object(a: &[Bound], b: &[Bound]) -> bool {
+    let within = |a: &[Bound], b: &[Bound]| {
+        a.iter().all(|a| {
+            b.iter()
+                .any(|b| a.name == b.name && a.at == b.at && a.agrees(&b.arguments))
+        })
+    };
+    within(a, b) && within(b, a)
+}
+
 fn agree(a: &[Option<Key>], b: &[Option<Key>]) -> bool {
     a.iter()
         .zip(b)
@@ -276,8 +288,9 @@ struct Trait {
     /// Each with the parameters of this trait its arguments are.
     supers: Vec<(Bound, Vec<Option<usize>>)>,
     methods: HashMap<String, At>,
-    /// The methods of `impl dyn Tr`, which a trait object answers first.
-    inherent: HashMap<String, At>,
+    /// The methods of each `impl dyn Tr`, which a trait object of that very
+    /// type answers first.
+    inherent: Vec<(Vec<Bound>, HashMap<String, At>)>,
     impls: Vec<usize>,
     /// Whether an `impl<T> Tr for T` implements it for unnamed types.
     blanket: bool,
@@ -875,7 +888,7 @@ impl<'r> Resolver<'r> {
                             })
                             .collect(),
                         methods,
-                        inherent: HashMap::new(),
+                        inherent: Vec::new(),
                         impls: Vec::new(),
                         blanket: false,
                     });
@@ -944,9 +957,9 @@ impl<'r> Resolver<'r> {
                             continue;
                         }
                         Val::Bounds { traits, .. } if of.is_none() => {
-                            let first = traits.first().and_then(|t| t.at);
-                            if let Some(&t) = first.and_then(|at| out.by_symbol.get(&at)) {
-                                out.all[t].inherent.extend(methods);
+                            let of = traits.iter().find_map(|t| out.by_symbol.get(&t.at?));
+                            if let Some(&t) = of {
+                                out.all[t].inherent.push((traits.clone(), methods));
                             }
                             continue;
                         }
@@ -1225,14 +1238,7 @@ impl<'r> Resolver<'r> {
         im: &Pointed,
     ) -> Option<bool> {
         if im.dynamic {
-            // `dyn Tr` and `dyn Tr + Send` are different types.
-            let same = |a: &[Bound], b: &[Bound]| {
-                a.iter().all(|a| {
-                    b.iter()
-                        .any(|b| a.name == b.name && a.at == b.at && a.agrees(&b.arguments))
-                })
-            };
-            return Some(dynamic && same(bounds, &im.bounds) && same(&im.bounds, bounds));
+            return Some(dynamic && same_object(bounds, &im.bounds));
         }
         // The `Self` of a trait may be a `dyn Tr` too.
         if (dynamic || param == Some("Self")) && !im.unsized_parameter {
@@ -1302,8 +1308,12 @@ impl<'r> Resolver<'r> {
         let traits = self.traits();
         let position = |b: &Bound| traits.by_symbol.get(&b.at?).copied();
         if dynamic {
-            let inherent = bounds.first().and_then(position);
-            if let Some(&method) = inherent.and_then(|t| traits.all[t].inherent.get(name)) {
+            let inherent = bounds.iter().find_map(position).and_then(|t| {
+                let all = traits.all[t].inherent.iter();
+                all.filter(|(object, _)| same_object(object, bounds))
+                    .find_map(|(_, methods)| methods.get(name))
+            });
+            if let Some(&method) = inherent {
                 return Some(Reach {
                     method,
                     implementations: Vec::new(),
