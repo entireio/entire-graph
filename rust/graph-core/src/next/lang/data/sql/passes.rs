@@ -49,6 +49,11 @@ const PASSES: &[Passes] = &[
         stamp: Some(super::oracle::tie_stamp),
         ..Passes::NONE
     },
+    Passes {
+        declare: Some(super::templated::declare_models),
+        start: Some(super::templated::start_models),
+        stamp: Some(super::templated::project_stamp),
+    },
 ];
 
 #[cfg(test)]

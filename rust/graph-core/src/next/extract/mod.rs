@@ -117,7 +117,7 @@ mod sql;
 mod test_markers;
 pub(crate) use sql::{
     fallback as sql_fallback, names as sql_names, passes as sql_passes, tables as sql_tables,
-    Detected as SqlDetected, SqlDialect,
+    templated as sql_templated, Detected as SqlDetected, SqlDialect,
 };
 #[path = "../lang/zig/paths.rs"]
 pub(crate) mod zig_paths;

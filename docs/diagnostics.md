@@ -83,7 +83,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_SEARCH_STORE_UNAVAILABLE` | `snapshot` | The search store could not be written. The command succeeded; lookups load the full snapshot instead. |
 | `W_SKIP_REPORT_UNAVAILABLE` | `snapshot` | `index` or `health` could not list the skipped-paths report, so `skipped_paths` may be incomplete. |
 | `W_SNAPSHOT_NOT_CACHED` | `snapshot` | `index` built a snapshot with a transient failure such as `E_PARSE_WORKER` and did not cache it. |
-| `W_SQL_CONTEXT_UNAVAILABLE` | `snapshot` | The companion could not decide what the neighbours of the SQL files in a diff or a focused query say about them, so each is read on its own. A file that does not show its dialect can differ from a full snapshot. |
+| `W_SQL_CONTEXT_UNAVAILABLE` | `snapshot` | The companion could not decide what the neighbours of the SQL files in a diff or a focused query say about them, so each is read on its own. A file that does not show its dialect, or a dbt model without a tag, can differ from a full snapshot. |
 | `W_SWIFT_CALLERS_MAY_BE_MISSING` | `snapshot` | The Swift caller list is empty. Check the source for calls that Graph could not resolve. |
 | `W_UNDECODED_SOURCE` | `file` | The file is neither UTF-8 nor a decodable encoding and was parsed as is; ASCII identifiers survive, other text may not. |
 | `W_UNSUPPORTED_FILE` | `file` | A changed file has no parser or no content (such as a submodule), so `diff` does not analyse its changes. |

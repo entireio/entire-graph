@@ -156,6 +156,10 @@ pub(super) struct TemplateRules {
     pub declared_name: fn(signature: &str, name: &str) -> Option<Vec<String>>,
 }
 
+/// Stands where a template has a broken tag. No dialect reads this byte, while
+/// T-SQL takes the control characters below the space for spaces.
+pub(super) const MARK: u8 = 0x7f;
+
 pub(super) struct Template {
     /// Plain SQL with the length and the line breaks of the source.
     pub masked: Vec<u8>,

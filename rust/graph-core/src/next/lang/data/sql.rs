@@ -57,6 +57,8 @@ mod sqlserver;
 mod statements;
 #[path = "tables.rs"]
 pub(crate) mod tables;
+#[path = "sql/templated.rs"]
+pub(crate) mod templated;
 #[path = "sql/teradata.rs"]
 mod teradata;
 #[path = "sql/trino.rs"]
@@ -80,7 +82,7 @@ pub(super) fn detect(path: &str, src: &[u8]) -> Detected {
 }
 
 /// The rules for template tags. The one place to register them.
-const TEMPLATES: &TemplateRules = &TemplateRules::NONE;
+const TEMPLATES: &TemplateRules = &templated::RULES;
 
 fn templates() -> &'static TemplateRules {
     #[cfg(test)]
@@ -235,6 +237,9 @@ pub(super) fn prepare_file(path: &str, src: &[u8], file: Detected) -> Prepared {
         return prepare(src, file.dialect);
     };
     let mut prepared = prepare(&template.masked, file.dialect);
+    prepared
+        .ddl
+        .retain(|e| !templated::invented_entity(&template, e));
     prepared.ddl.extend(template.entities);
     prepared.tags = template.problems;
     prepared

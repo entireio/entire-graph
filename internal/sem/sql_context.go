@@ -7,27 +7,34 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
 // sqlContext is what a snapshot of a tree knows about its SQL files and no file
-// says itself: the dialect of their neighbours. Change analysis reads one file
-// at a time and needs it to see what the snapshot sees. The rules live in the
-// companion (sql/fallback.rs).
+// says itself: the dialect of their neighbours, and which directories are dbt
+// projects, whose queries are models. Change analysis reads one file at a time
+// and needs both to see what the snapshot sees. The rules live in the
+// companion (sql/fallback.rs, sql/templated.rs).
 type sqlContext struct {
 	dialects map[string]string
+	projects map[string]bool
 }
 
-// wire is the language of a file for the change worker: `SQL;dialect`, or
+// wire is the language of a file for the change worker: `SQL;dialect;dbt`, or
 // plain SQL where there is nothing to add.
 func (c *sqlContext) wire(file string) string {
 	if c == nil {
 		return "SQL"
 	}
-	if dialect := c.dialects[file]; dialect != "" {
-		return "SQL;" + dialect
+	dbt := ""
+	if c.inProject(file) {
+		dbt = "dbt"
+	}
+	if dialect := c.dialects[file]; dialect != "" || dbt != "" {
+		return "SQL;" + dialect + ";" + dbt
 	}
 	return "SQL"
 }
@@ -38,12 +45,24 @@ func (c *sqlContext) focused(file, language string) *rustSQLSurroundings {
 	if c == nil || language != "SQL" {
 		return nil
 	}
-	return &rustSQLSurroundings{Dialect: c.dialects[file]}
+	return &rustSQLSurroundings{Dialect: c.dialects[file], DBT: c.inProject(file)}
 }
 
 // rustSQLSurroundings is fallback::Surroundings in the companion.
 type rustSQLSurroundings struct {
 	Dialect string `json:"dialect"`
+	DBT     bool   `json:"dbt"`
+}
+
+func (c *sqlContext) inProject(file string) bool {
+	for dir := path.Dir(file); ; dir = path.Dir(dir) {
+		if c.projects[dir] {
+			return true
+		}
+		if dir == "." || dir == "/" {
+			return false
+		}
+	}
 }
 
 // sqlContextPath reports whether the data family reads this path as SQL.
@@ -77,10 +96,12 @@ func listedSQLContext(ctx context.Context, engine string, paths, wanted []string
 	for _, p := range wanted {
 		asked[p] = true
 	}
-	out := &sqlContext{}
+	out := &sqlContext{projects: map[string]bool{}}
 	var ask, others []string
 	for _, p := range paths {
-		switch {
+		switch base := path.Base(p); {
+		case base == "dbt_project.yml" || base == "dbt_project.yaml":
+			out.projects[path.Dir(p)] = true
 		case !sqlContextPath(p):
 		case asked[p]:
 			ask = append(ask, p)
@@ -194,7 +215,7 @@ func sqlContextWarning(err error) ProviderWarning {
 	return ProviderWarning{
 		Code:                 "W_SQL_CONTEXT_UNAVAILABLE",
 		Severity:             "warning",
-		EffectOnCompleteness: "changed SQL files are read without their neighbours, so a file that does not show its dialect can differ from the snapshot",
+		EffectOnCompleteness: "changed SQL files are read without their neighbours, so a file that does not show its dialect, or a dbt model without a tag, can differ from the snapshot",
 		Detail:               err.Error(),
 	}
 }

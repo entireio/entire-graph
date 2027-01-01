@@ -4,7 +4,7 @@
 //! An undetermined file gets `RULES`, which project that syntax in place. A
 //! file known to be T-SQL gets `PIPELINE`, which reads it with the lexer and
 //! the statement reader in `sqlserver_reader.rs` instead.
-use super::dialects::Pipeline;
+use super::dialects::{Pipeline, MARK};
 use super::*;
 use crate::next::pattern::bytes::Regex;
 use reader::Script;
@@ -66,7 +66,7 @@ fn read(view: &mut BaseView) {
     }
     view.skipped.extend(script.skipped);
     for &at in &script.errors {
-        view.masked[at] = b')';
+        view.masked[at] = if view.src[at] == MARK { MARK } else { b')' };
     }
 }
 
@@ -801,6 +801,27 @@ fn relations_bind_through_the_shared_linker() {
     ] {
         assert_eq!(related(sql), expected, "{sql}");
     }
+}
+
+/// The text after a broken tag can be a part of it, so that it calls nothing.
+#[test]
+fn a_broken_tag_is_no_reason_for_a_call() {
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    let helper = "CREATE PROC dbo.helper AS RETURN 1\nGO\n";
+    for sql in [
+        "{{ config(x) }\nhelper {{ y }}\n",
+        "{% if x }\nhelper\n{% endif %}\n",
+        "{{ config(x }}\nhelper\n",
+    ] {
+        let sql = format!("{helper}{sql}");
+        let (found, failures) = linked(&sql);
+        assert_eq!(found, [""; 0], "{sql}");
+        assert_eq!(failures.len(), 1, "{sql}");
+    }
+    let sql = format!("{helper}{{{{ config(x) }}}}\nhelper\n");
+    assert_eq!(related(&sql), ["CALLS a.sql dbo.helper"], "{sql}");
 }
 
 /// Each script is valid until the edit that the second column shows.

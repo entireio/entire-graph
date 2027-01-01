@@ -1,0 +1,992 @@
+//! The syntax of Jinja itself: where tags are, which blocks they form, and
+//! whether each follows the grammar. The rules are those of `lexer.py`,
+//! `parser.py` and `ext.py` in Jinja, and of the tags that dbt adds.
+use std::ops::Range;
+
+/// Expressions nested deeper than this are not checked.
+const DEPTH: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TagKind {
+    Expression,
+    Statement,
+    /// `{# #}`, and the tags of `{% raw %}`.
+    Comment,
+    /// `{{ }}` inside `{% raw %}`. Literal text to this template.
+    Raw,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Tag {
+    pub kind: TagKind,
+    pub span: Range<usize>,
+    /// Without delimiters and whitespace control.
+    pub inner: Range<usize>,
+}
+
+/// What is wrong, and where.
+pub(super) type Damage = (usize, String);
+
+#[derive(Default)]
+pub(super) struct Template {
+    pub tags: Vec<Tag>,
+    pub damage: Vec<Damage>,
+}
+
+pub(super) fn word_byte(c: u8) -> bool {
+    c == b'_' || c.is_ascii_alphanumeric() || !c.is_ascii()
+}
+
+pub(super) fn word(text: &[u8]) -> &[u8] {
+    let size = text.iter().take_while(|c| word_byte(**c)).count();
+    &text[..size]
+}
+
+/// The end of a Jinja string that starts at `i`.
+pub(super) fn string_end(src: &[u8], i: usize) -> Option<usize> {
+    let mut j = i + 1;
+    while j < src.len() {
+        match src[j] {
+            b'\\' => j += 1,
+            c if c == src[i] => return Some(j + 1),
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+fn opens(src: &[u8], i: usize) -> bool {
+    src[i] == b'{' && matches!(src.get(i + 1), Some(b'{' | b'%' | b'#'))
+}
+
+/// Where the content ends, where the tag ends, and whether its strings and
+/// brackets were complete. A delimiter inside them belongs to the content.
+/// None when nothing closes the tag before the next one.
+pub(super) fn tag_end(src: &[u8], open: usize, close: &[u8]) -> Option<(usize, usize, bool)> {
+    let content = |i: usize| i - usize::from(i > open && matches!(src[i - 1], b'-' | b'+'));
+    let mut brackets = Vec::new();
+    let mut i = open;
+    while i < src.len() {
+        if brackets.is_empty() && src[i..].starts_with(close) {
+            return Some((content(i), i + close.len(), true));
+        }
+        match src[i] {
+            b'\'' | b'"' => match string_end(src, i) {
+                Some(end) => {
+                    i = end;
+                    continue;
+                }
+                None => break,
+            },
+            b'{' if opens(src, i) => break,
+            b'(' => brackets.push(b')'),
+            b'[' => brackets.push(b']'),
+            b'{' => brackets.push(b'}'),
+            c @ (b')' | b']' | b'}') if brackets.pop() != Some(c) => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    // Something is missing. Take the next delimiter as the end.
+    (open..src.len())
+        .take_while(|i| !opens(src, *i))
+        .find(|i| src[*i..].starts_with(close))
+        .map(|i| (content(i), i + close.len(), false))
+}
+
+/// PostgreSQL writes nested arrays as `'{{1,2},{3,4}}'`.
+fn array_literal(src: &[u8], start: usize, inner: &Range<usize>) -> bool {
+    let inner = &src[inner.clone()];
+    if inner.is_empty() {
+        return true;
+    }
+    let (mut i, mut depth) = (0, 0usize);
+    while i < inner.len() {
+        match inner[i] {
+            b'\'' | b'"' => match string_end(inner, i) {
+                Some(end) => {
+                    i = end;
+                    continue;
+                }
+                None => return true,
+            },
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    let text = inner.trim_ascii();
+    let number = text.iter().all(|c| c.is_ascii_digit() || *c == b'.');
+    !text.is_empty() && number && quoted(src, start)
+}
+
+fn quoted(src: &[u8], start: usize) -> bool {
+    start > 0 && matches!(src[start - 1], b'\'' | b'"')
+}
+
+/// Keywords of Jinja, of the extensions that dbt loads, and of dbt.
+fn known(keyword: &[u8]) -> bool {
+    let name = keyword.strip_prefix(b"end").unwrap_or(keyword);
+    block(name)
+        || matches!(
+            keyword,
+            b"else"
+                | b"elif"
+                | b"raw"
+                | b"endraw"
+                | b"extends"
+                | b"print"
+                | b"include"
+                | b"from"
+                | b"import"
+                | b"do"
+                | b"break"
+                | b"continue"
+                | b"debug"
+                | b"pluralize"
+        )
+}
+
+fn block(keyword: &[u8]) -> bool {
+    matches!(
+        keyword,
+        b"for"
+            | b"if"
+            | b"block"
+            | b"macro"
+            | b"set"
+            | b"with"
+            | b"autoescape"
+            | b"call"
+            | b"filter"
+            | b"trans"
+            | b"materialization"
+            | b"docs"
+            | b"test"
+            | b"data_test"
+            | b"snapshot"
+    )
+}
+
+/// The tags of a text, and what is wrong with them. A text without a single
+/// whole tag is no template unless something in it can only be one.
+/// Whether Oracle's `MLE LANGUAGE JAVASCRIPT [PURE]` ends the text. The braces
+/// after it hold the source of a routine, and no template. Every tag asks, so
+/// look back a fixed distance only.
+fn introduces_source(text: &[u8]) -> bool {
+    let mut words = text[text.len().saturating_sub(128)..]
+        .split(u8::is_ascii_whitespace)
+        .rev()
+        .filter(|w| !w.is_empty())
+        .skip_while(|w| w.eq_ignore_ascii_case(b"pure"))
+        .skip(1);
+    let mut next = |word: &[u8]| words.next().is_some_and(|w| w.eq_ignore_ascii_case(word));
+    next(b"language") && next(b"mle")
+}
+
+pub(super) fn read(src: &str) -> Template {
+    let bytes = src.as_bytes();
+    let mut out = Template::default();
+    let (mut i, mut raw) = (0, None);
+    let mut comments = true;
+    // Whether anything but a broken tag in quotes was found.
+    let mut certain = false;
+    while i + 1 < bytes.len() {
+        if !opens(bytes, i) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if bytes[i + 1] == b'{' && introduces_source(&bytes[..start]) {
+            // The first closing braces end it, whatever its quotes say.
+            i = src[start..].find("}}").map_or(start + 2, |n| start + n + 2);
+            continue;
+        }
+        let (mut kind, close) = match bytes[i + 1] {
+            b'{' => (TagKind::Expression, b"}}".as_slice()),
+            b'%' => (TagKind::Statement, b"%}".as_slice()),
+            _ => (TagKind::Comment, b"#}".as_slice()),
+        };
+        i += 1;
+        let mut from = start + 2;
+        if matches!(bytes.get(from), Some(b'-' | b'+')) {
+            from += 1;
+        }
+        let end = if kind != TagKind::Comment {
+            tag_end(bytes, from, close)
+        } else if raw.is_some() || !comments {
+            continue;
+        } else {
+            let end = bytes[from..].windows(2).position(|w| w == close);
+            comments = end.is_some();
+            end.map(|n| (from + n, from + n + 2, true))
+        };
+        let name = word(bytes[from..].trim_ascii_start());
+        if raw.is_some() && kind == TagKind::Statement && name != b"endraw" {
+            continue;
+        }
+        let Some((to, end, whole)) = end else {
+            if raw.is_some() {
+                continue;
+            }
+            let plausible = match kind {
+                TagKind::Statement => known(name),
+                TagKind::Comment => true,
+                _ => name.first().is_some_and(|c| !c.is_ascii_digit()),
+            };
+            if !plausible || quoted(bytes, start) && !certain {
+                continue;
+            }
+            // Read the rest of the line, so the names in it still count.
+            let rest = &bytes[from..];
+            let size = (0..rest.len())
+                .find(|n| rest[*n] == b'\n' || opens(rest, *n))
+                .unwrap_or(rest.len());
+            out.damage.push((start, "unclosed template tag".into()));
+            if kind != TagKind::Comment {
+                out.tags.push(Tag {
+                    kind,
+                    span: start..from + size,
+                    inner: from..from + size,
+                });
+                i = from + size;
+            }
+            certain = true;
+            continue;
+        };
+        let inner = from..to.max(from);
+        match kind {
+            TagKind::Expression
+                if (whole || quoted(bytes, start)) && array_literal(bytes, start, &inner) =>
+            {
+                continue
+            }
+            TagKind::Statement if !name.first().is_some_and(u8::is_ascii_alphabetic) => continue,
+            // `like '{%a%}'`
+            TagKind::Statement if !known(name) && quoted(bytes, start) => continue,
+            TagKind::Statement if matches!(name, b"raw" | b"endraw") => {
+                if name == b"raw" {
+                    raw = Some(start);
+                } else if raw.take().is_none() {
+                    out.damage.push((start, "endraw without raw".into()));
+                }
+                kind = TagKind::Comment;
+            }
+            TagKind::Expression if raw.is_some() => kind = TagKind::Raw,
+            _ => {}
+        }
+        if !matches!(kind, TagKind::Comment | TagKind::Raw) {
+            let text = src.get(inner.clone()).unwrap_or_default();
+            if !whole {
+                out.damage.push((
+                    start,
+                    "template tag with an unclosed string or bracket".into(),
+                ));
+            } else if let Some(problem) = check(text, kind) {
+                out.damage.push((start, problem));
+            }
+        }
+        certain = true;
+        out.tags.push(Tag {
+            kind,
+            span: start..end,
+            inner,
+        });
+        i = end;
+    }
+    if let Some(start) = raw {
+        out.damage.push((start, "raw without endraw".into()));
+    }
+    out
+}
+
+// ---------------------------------------------------------------- blocks
+
+pub(super) struct Block {
+    /// The tag that opens it, and each `elif` and `else`.
+    pub branches: Vec<usize>,
+    /// The tag that ends it, or that ends the block around it, or the number
+    /// of tags.
+    pub end: usize,
+    pub closed: bool,
+}
+
+/// Blocks by the position of the tag that opens them.
+pub(super) fn blocks(
+    src: &str,
+    tags: &[Tag],
+    damage: &mut Vec<Damage>,
+) -> std::collections::HashMap<usize, Block> {
+    let mut out = std::collections::HashMap::new();
+    let mut open: Vec<(usize, &str)> = Vec::new();
+    for (i, tag) in tags.iter().enumerate() {
+        if tag.kind != TagKind::Statement {
+            continue;
+        }
+        let text = src.get(tag.inner.clone()).unwrap_or_default().trim_start();
+        let keyword = &text[..word(text.as_bytes()).len()];
+        let top = open.last().copied();
+        if let Some(name) = keyword.strip_prefix("end").filter(|n| block(n.as_bytes())) {
+            let Some(at) = open.iter().rposition(|(_, k)| *k == name) else {
+                damage.push((tag.span.start, format!("{keyword} without {name}")));
+                continue;
+            };
+            for (n, (start, keyword)) in open.drain(at..).enumerate() {
+                if n > 0 {
+                    let problem = format!("{keyword} without end{keyword}");
+                    damage.push((tags[start].span.start, problem));
+                }
+                if let Some(block) = out.get_mut(&start) {
+                    let block: &mut Block = block;
+                    block.end = i;
+                    block.closed = n == 0;
+                }
+            }
+        } else if matches!(keyword, "else" | "elif") {
+            let fits = top.filter(|(_, k)| *k == "if" || *k == "for" && keyword == "else");
+            match fits.and_then(|(start, _)| out.get_mut(&start)) {
+                Some(block) => block.branches.push(i),
+                None => damage.push((tag.span.start, format!("{keyword} outside a block"))),
+            }
+        } else if block(keyword.as_bytes()) && !(keyword == "set" && assigns(text)) {
+            open.push((i, keyword));
+            out.insert(
+                i,
+                Block {
+                    branches: vec![i],
+                    end: tags.len(),
+                    closed: false,
+                },
+            );
+        }
+    }
+    for (start, keyword) in open {
+        let problem = format!("{keyword} without end{keyword}");
+        damage.push((tags[start].span.start, problem));
+    }
+    out
+}
+
+/// Whether `set` takes a value. Otherwise it is a block, also with a filter,
+/// as in `set x | f(a=1)`.
+fn assigns(text: &str) -> bool {
+    let target = text.split('|').next().unwrap_or_default();
+    target.contains('=')
+}
+
+// --------------------------------------------------------------- grammar
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Token<'a> {
+    Name(&'a str),
+    Number,
+    Text,
+    /// An operator or a bracket.
+    Sign(&'static str),
+    Unknown,
+    End,
+}
+
+const SIGNS: &[&str] = &[
+    "//", "**", "==", "!=", "<=", ">=", "+", "-", "/", "*", "%", "~", "[", "]", "(", ")", "{", "}",
+    ">", "<", "=", ".", ":", "|", ",", ";",
+];
+
+fn tokens(text: &str) -> Vec<Token<'_>> {
+    let bytes = text.as_bytes();
+    let (mut i, mut out) = (0, Vec::new());
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if matches!(c, b'\'' | b'"') {
+            let end = string_end(bytes, i);
+            out.push(end.map_or(Token::Unknown, |_| Token::Text));
+            i = end.unwrap_or(bytes.len());
+        } else if c.is_ascii_digit() {
+            let start = i;
+            let digits = |i: &mut usize| {
+                while bytes
+                    .get(*i)
+                    .is_some_and(|c| *c == b'_' || c.is_ascii_alphanumeric())
+                {
+                    *i += 1;
+                }
+            };
+            digits(&mut i);
+            let after_dot = out.last() == Some(&Token::Sign("."));
+            if !after_dot
+                && bytes.get(i) == Some(&b'.')
+                && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
+            {
+                i += 1;
+                digits(&mut i);
+            }
+            if bytes[i - 1].eq_ignore_ascii_case(&b'e')
+                && matches!(bytes.get(i), Some(b'+' | b'-'))
+                && !text[start..i].starts_with("0x")
+            {
+                i += 1;
+                digits(&mut i);
+            }
+            let number = bytes[start..i].iter().all(|c| !c.is_ascii_alphabetic())
+                || text[start..i].starts_with(['0'])
+                || text[start..i].contains(['e', 'E']);
+            out.push(if number {
+                Token::Number
+            } else {
+                Token::Unknown
+            });
+        } else if word_byte(c) {
+            let size = word(&bytes[i..]).len();
+            out.push(Token::Name(&text[i..i + size]));
+            i += size;
+        } else if let Some(sign) = SIGNS.iter().find(|s| text[i..].starts_with(**s)) {
+            out.push(Token::Sign(sign));
+            i += sign.len();
+        } else {
+            out.push(Token::Unknown);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// A recursive reader of one tag. Each rule returns whether it applied.
+struct Reader<'a> {
+    tokens: Vec<Token<'a>>,
+    at: usize,
+    depth: usize,
+    /// Nested too deep to say.
+    gave_up: bool,
+}
+
+/// What the grammar says against a tag, if anything.
+fn check(text: &str, kind: TagKind) -> Option<String> {
+    if kind == TagKind::Expression && text.trim().is_empty() {
+        return Some("template tag without an expression".into());
+    }
+    let mut r = Reader {
+        tokens: tokens(text),
+        at: 0,
+        depth: 0,
+        gave_up: false,
+    };
+    let keyword = match r.peek() {
+        Token::Name(name) if kind == TagKind::Statement => name,
+        _ => "",
+    };
+    // `{{ ('a') }}` is valid and pointless: the name of a call is missing.
+    if let [Token::Sign("("), inner @ .., Token::Sign(")")] = &r.tokens[..] {
+        let constant = |t: &Token| matches!(t, Token::Text | Token::Sign(","));
+        if inner.iter().all(constant) {
+            return Some("call without a name".into());
+        }
+    }
+    let fine = if kind == TagKind::Statement {
+        if !known(keyword.as_bytes()) {
+            return Some(format!("unknown template statement {keyword}"));
+        }
+        r.at += 1;
+        r.statement(keyword)
+    } else {
+        r.tuple(true)
+    };
+    if fine && r.peek() == Token::End || r.gave_up {
+        return None;
+    }
+    Some(if kind == TagKind::Statement {
+        format!("malformed template statement {keyword}")
+    } else {
+        "malformed template expression".into()
+    })
+}
+
+impl<'a> Reader<'a> {
+    fn look(&self, n: usize) -> Token<'a> {
+        self.tokens.get(self.at + n).copied().unwrap_or(Token::End)
+    }
+
+    fn peek(&self) -> Token<'a> {
+        self.look(0)
+    }
+
+    fn sign(&mut self, sign: &str) -> bool {
+        let found = matches!(self.peek(), Token::Sign(s) if s == sign);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn any(&mut self, signs: &[&str]) -> bool {
+        signs.iter().any(|s| self.sign(s))
+    }
+
+    fn word(&mut self, word: &str) -> bool {
+        let found = self.peek() == Token::Name(word);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn name(&mut self) -> bool {
+        // Not `matches!(self.peek(), Token::Name(_))`: rustc 1.91.1 makes
+        // that false for a name from `-C opt-level=2` on.
+        let found = matches!(self.tokens.get(self.at), Some(Token::Name(_)));
+        self.at += usize::from(found);
+        found
+    }
+
+    fn statement(&mut self, keyword: &str) -> bool {
+        match keyword {
+            "if" | "elif" => self.tuple(false) && self.colon(),
+            "else" => self.colon(),
+            "for" => {
+                let named = self.target() && self.word("in") && self.tuple(false);
+                let filtered = !self.word("if") || self.expression();
+                self.word("recursive");
+                named && filtered && self.colon()
+            }
+            "set" => {
+                if !self.target() {
+                    return false;
+                }
+                if self.sign("=") {
+                    self.tuple(true)
+                } else {
+                    self.filters() && self.colon()
+                }
+            }
+            "macro" => self.name() && self.signature() && self.colon(),
+            // dbt also accepts a generic test without arguments on the page,
+            // but its parser requires them.
+            "test" | "data_test" => self.name() && self.signature() && self.colon(),
+            "snapshot" | "docs" => self.name(),
+            "materialization" => {
+                if !self.name() {
+                    return false;
+                }
+                while self.sign(",") {
+                    let value = match self.peek() {
+                        Token::Name("default") => false,
+                        Token::Name("adapter" | "supported_languages") => true,
+                        _ => return false,
+                    };
+                    self.at += 1;
+                    if value && !(self.sign("=") && self.expression()) {
+                        return false;
+                    }
+                }
+                true
+            }
+            "call" => {
+                if self.peek() == Token::Sign("(") && !self.signature() {
+                    return false;
+                }
+                // The value must be a call, so it ends in a parenthesis.
+                self.expression() && self.tokens.last() == Some(&Token::Sign(")"))
+            }
+            "filter" => {
+                self.tokens.insert(self.at, Token::Sign("|"));
+                self.filters()
+            }
+            "with" => {
+                let mut first = true;
+                while !matches!(self.peek(), Token::End | Token::Sign(":")) {
+                    if !(first || self.sign(",")) || !self.target_one() || !self.sign("=") {
+                        return false;
+                    }
+                    if !self.expression() {
+                        return false;
+                    }
+                    first = false;
+                }
+                self.colon()
+            }
+            "autoescape" => self.expression(),
+            "block" => {
+                let named = self.name();
+                self.word("scoped");
+                self.word("required");
+                named
+            }
+            "print" => {
+                while self.peek() != Token::End {
+                    if !self.expression() || self.peek() != Token::End && !self.sign(",") {
+                        return false;
+                    }
+                }
+                true
+            }
+            "do" => self.tuple(true),
+            "extends" => self.expression(),
+            // Other templates are not followed, so their forms do not matter.
+            "include" | "import" | "from" | "trans" | "pluralize" => {
+                self.at = self.tokens.len();
+                true
+            }
+            // A block may be named again at its end.
+            "endblock" => {
+                self.name();
+                true
+            }
+            _ => true,
+        }
+    }
+
+    /// Python writes a colon after the head of a block. Jinja allows it.
+    fn colon(&mut self) -> bool {
+        self.sign(":");
+        true
+    }
+
+    fn signature(&mut self) -> bool {
+        if !self.sign("(") {
+            return false;
+        }
+        let (mut first, mut defaults) = (true, false);
+        while !self.sign(")") {
+            if !(first || self.sign(",")) {
+                return false;
+            }
+            // A trailing comma is an error in Jinja: a name has to follow.
+            if !self.name() {
+                return false;
+            }
+            if self.sign("=") {
+                defaults = true;
+                if !self.expression() {
+                    return false;
+                }
+            } else if defaults {
+                return false;
+            }
+            first = false;
+        }
+        true
+    }
+
+    fn target_one(&mut self) -> bool {
+        if self.sign("(") {
+            return self.target() && self.sign(")");
+        }
+        if !self.name() {
+            return false;
+        }
+        !self.sign(".") || self.name()
+    }
+
+    fn target(&mut self) -> bool {
+        if !self.target_one() {
+            return false;
+        }
+        while self.sign(",") {
+            if matches!(
+                self.peek(),
+                Token::Name("in") | Token::Sign("=") | Token::End
+            ) {
+                break;
+            }
+            if !self.target_one() {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn tuple(&mut self, conditional: bool) -> bool {
+        loop {
+            let one = if conditional {
+                self.expression()
+            } else {
+                self.either()
+            };
+            if !one {
+                return false;
+            }
+            if !self.sign(",") {
+                return true;
+            }
+            if matches!(self.peek(), Token::End | Token::Sign(")")) {
+                return true;
+            }
+        }
+    }
+
+    fn expression(&mut self) -> bool {
+        self.depth += 1;
+        if self.depth > DEPTH {
+            self.gave_up = true;
+            return false;
+        }
+        let mut fine = self.either();
+        while fine && self.word("if") {
+            fine = self.either() && (!self.word("else") || self.expression());
+        }
+        self.depth -= 1;
+        fine
+    }
+
+    /// `or`, `and`, `not`, comparisons and arithmetic. Their precedence does
+    /// not matter here.
+    fn either(&mut self) -> bool {
+        loop {
+            while self.word("not") {}
+            if !self.unary() {
+                return false;
+            }
+            let joined = self.word("or") || self.word("and");
+            if joined {
+                continue;
+            }
+            let compared = self.word("in")
+                || self.peek() == Token::Name("not") && self.look(1) == Token::Name("in") && {
+                    self.at += 2;
+                    true
+                }
+                || self.any(&[
+                    "==", "!=", "<=", ">=", "<", ">", "+", "-", "~", "**", "*", "//", "/", "%",
+                ]);
+            if !compared {
+                return true;
+            }
+            // `not` binds less than an operator: `a == not b` is an error.
+            if self.peek() == Token::Name("not") {
+                return false;
+            }
+        }
+    }
+
+    fn unary(&mut self) -> bool {
+        while self.any(&["-", "+"]) {}
+        if !self.primary() {
+            return false;
+        }
+        loop {
+            if self.sign(".") {
+                let number = self.peek() == Token::Number;
+                self.at += usize::from(number);
+                if !(number || self.name()) {
+                    return false;
+                }
+            } else if self.sign("[") {
+                if !self.subscript() {
+                    return false;
+                }
+            } else if self.peek() == Token::Sign("(") {
+                if !self.call() {
+                    return false;
+                }
+            } else if self.peek() == Token::Sign("|") {
+                if !self.filters() {
+                    return false;
+                }
+            } else if self.word("is") {
+                self.word("not");
+                if !self.dotted() {
+                    return false;
+                }
+                match self.peek() {
+                    Token::Name("else" | "or" | "and" | "if" | "in" | "not" | "recursive") => {}
+                    Token::Name("is") => return false,
+                    Token::Name(_) | Token::Text | Token::Number | Token::Sign("[" | "{")
+                        if !self.primary() =>
+                    {
+                        return false;
+                    }
+                    _ => {}
+                }
+            } else {
+                return true;
+            }
+        }
+    }
+
+    fn primary(&mut self) -> bool {
+        match self.peek() {
+            // Names that only an operator can use. Jinja would read them as
+            // variables, which nobody means.
+            Token::Name("if" | "else" | "and" | "or" | "in" | "is" | "not") => false,
+            Token::Name(_) | Token::Number => {
+                self.at += 1;
+                true
+            }
+            Token::Text => {
+                while self.peek() == Token::Text {
+                    self.at += 1;
+                }
+                true
+            }
+            Token::Sign("(") => {
+                self.at += 1;
+                self.sign(")") || self.nested(|r| r.tuple(true)) && self.sign(")")
+            }
+            Token::Sign("[") => {
+                self.at += 1;
+                self.items("]", |r| r.expression())
+            }
+            Token::Sign("{") => {
+                self.at += 1;
+                self.items("}", |r| r.expression() && r.sign(":") && r.expression())
+            }
+            _ => false,
+        }
+    }
+
+    fn nested(&mut self, read: impl Fn(&mut Self) -> bool) -> bool {
+        self.depth += 1;
+        if self.depth > DEPTH {
+            self.gave_up = true;
+            return false;
+        }
+        let fine = read(self);
+        self.depth -= 1;
+        fine
+    }
+
+    fn items(&mut self, close: &str, read: impl Fn(&mut Self) -> bool) -> bool {
+        loop {
+            if self.sign(close) {
+                return true;
+            }
+            if !self.nested(&read) {
+                return false;
+            }
+            if !self.sign(",") {
+                return self.sign(close);
+            }
+        }
+    }
+
+    fn subscript(&mut self) -> bool {
+        let mut first = true;
+        while !self.sign("]") {
+            if !(first || self.sign(",")) {
+                return false;
+            }
+            first = false;
+            let mut parts = 0;
+            loop {
+                let ends = |t| matches!(t, Token::Sign("]" | "," | ":"));
+                if !ends(self.peek()) && !self.expression() {
+                    return false;
+                }
+                if parts == 2 || !self.sign(":") {
+                    break;
+                }
+                parts += 1;
+            }
+            if parts == 0 && self.tokens.get(self.at.wrapping_sub(1)) == Some(&Token::Sign("[")) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn call(&mut self) -> bool {
+        self.at += 1;
+        let mut keyed = false;
+        self.sign(")") || {
+            loop {
+                let spread = self.any(&["**", "*"]);
+                let key = matches!(self.peek(), Token::Name(_)) && self.look(1) == Token::Sign("=");
+                if key {
+                    self.at += 2;
+                } else if keyed && !spread {
+                    return false;
+                }
+                keyed |= key || spread;
+                if !self.expression() {
+                    return false;
+                }
+                if !self.sign(",") {
+                    return self.sign(")");
+                }
+                if self.sign(")") {
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn dotted(&mut self) -> bool {
+        if !self.name() {
+            return false;
+        }
+        while self.sign(".") {
+            if !self.name() {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn filters(&mut self) -> bool {
+        while self.sign("|") {
+            if !self.dotted() || self.peek() == Token::Sign("(") && !self.call() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[test]
+fn the_grammar_accepts_jinja_and_rejects_damage() {
+    let problems = |src: &str| {
+        let mut template = read(src);
+        blocks(src, &template.tags, &mut template.damage);
+        template.damage.len()
+    };
+    for src in [
+        "{{ a }}{{ a.b[0].c(1, x='y', *d, **e) | f(1) | g }}{{ 'a' 'b' ~ 1.5e-3 }}",
+        "{{ a if b else c if d }}{{ not a and b is not none or c not in [1, 2,] }}",
+        "{{ {'a': {'b': 1}} }}{{ x[1:2], x[:], x[::2] }}{{ (1,) }}{{ -a ** 2 // 3 % 4 }}",
+        "{%- for a, b in c.items() if a recursive -%}{% else %}{% endfor %}",
+        "{% set a, b = 1, 2 %}{% set ns.x = 1 %}{% set q | trim(a=1) %}{% endset %}",
+        "{% macro m(a, b='x, y') -%}{% endmacro %}{% call(x) m(1) %}{% endcall %}",
+        "{% materialization a, adapter='b', supported_languages=['sql'] %}{% endmaterialization %}",
+        "{% test t(model) %}{% endtest %}{% snapshot s %}{% endsnapshot %}{% do a.append(1) %}",
+        "{% if a: %}{% elif b == 'c' %}{% else %}{% endif %}{% filter f | g %}{% endfilter %}",
+        "{% with a = 1, b = 2 %}{% endwith %}{% block b scoped %}{% endblock b %}{% print a, b %}",
+        "{% raw %}{{ ( }} {% if %} {# {% endraw %}{# {{ ( #}",
+        "{{ a is divisibleby 3 and b is defined }}{{ 'x' if a is string else 'y' }}",
+        "select '{{1,2},{3,4}}', '{%', '{{'",
+    ] {
+        assert_eq!(problems(src), 0, "{src}");
+    }
+    for src in [
+        "{{ ref('a') }",
+        "{{ ref('a' }}",
+        "{{ ref 'a') }}",
+        "{{ ref('a) }}",
+        "{{ ('a') }}",
+        "{{ ref('a')) }}",
+        "{{ ref ref('a') }}",
+        "{{ ref('a' b) }}",
+        "{{ a b }}",
+        "{{ a | }}",
+        "{{ a + }}",
+        "{{ a if }}",
+        "{{  }}",
+        "{# a",
+        "a {% if b",
+        "{% if %}{% endif %}",
+        "{% fi a %}",
+        "{% if a %}",
+        "{% endif %}",
+        "{% for a im b %}{% endfor %}",
+        "{% macro m( %}{% endmacro %}",
+        "{% macro m %}{% endmacro %}",
+        "{% macro m() %}",
+        "{% snapshot s %}{% endsnapsho %}",
+        "{% else %}",
+        "{% raw %}",
+        "{% if a %}{% endfor %}{% endif %}",
+        "{% set a b = 1 %}",
+        "{% call m %}{% endcall %}",
+    ] {
+        assert!(problems(src) > 0, "{src}");
+    }
+}
