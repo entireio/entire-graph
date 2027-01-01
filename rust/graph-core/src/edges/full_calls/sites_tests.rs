@@ -1007,3 +1007,81 @@ class Scope {
         "Tool.work",
     );
 }
+
+#[test]
+fn java_resource_names_end_at_the_try_body() {
+    values(
+        "Java",
+        &[(
+            "Use.java",
+            r#"class Tool { static void work() {} }
+class Use {
+    void resources() {
+        try (R first = open(Tool::@work);
+             R Tool = open();
+             var last = open(Tool::work)) {
+            take(Tool::work);
+            try (R nested = open(Tool::work)) {}
+            catch (E ex) { take(Tool::work); }
+            finally { take(Tool::work); }
+        } catch (E Tool) { take(Tool::work); }
+          catch (F ex) { take(Tool::@work); }
+          finally { take(Tool::@work); }
+        take(Tool::@work);
+    }
+    void declaration() {
+        try (R Tool = open(Tool::work)) { take(Tool::work); }
+    }
+    void existing(R Tool) {
+        try (Tool) {} finally { take(Tool::work); }
+    }
+    void separate(Object x) {
+        try (R Tool = open()) {}
+        catch (E ex) {
+            if (x instanceof Other Tool) take(Tool::work);
+            else take(Tool::@work);
+        } finally { take(Tool::@work); }
+    }
+}"#,
+        )],
+        "Use.java",
+        "Tool.work",
+    );
+}
+
+#[test]
+fn java_pattern_continuations_respect_the_break_target() {
+    let check = |statement: &str, receiver: &str| {
+        let src=format!("class Tool {{ static void work() {{}} }}\nclass Use {{ void pick(Object x) {{ {statement} take(Tool::{receiver}work); }} }}");
+        values("Java", &[("Use.java", &src)], "Use.java", "Tool.work");
+    };
+    for statement in [
+        "a: b: while (!(x instanceof Item Tool)) { x = next(); }",
+        "a: for (; !(x instanceof Item Tool); x = next()) { while (active()) break; }",
+        "a: do { x = next(); } while (!(x instanceof Item Tool));",
+        "a: while (!(x instanceof Item Tool)) { switch (n) { default: break; } }",
+        "a: while (!(x instanceof Item Tool)) { inner: { break inner; } continue a; }",
+        "a: if (!(x instanceof Item Tool)) return;",
+        "a: if (x instanceof Item Tool) take(Tool::work); else throw error();",
+        "if (!(x instanceof Item Tool)) try (R r = open()) { return; } catch (E e) { throw e; }",
+        "if (!(x instanceof Item Tool)) try {} finally { return; }",
+        "if (!(x instanceof Item Tool)) synchronized (this) { return; }",
+        "if (!(x instanceof Item Tool)) for (;;) {}",
+    ] {
+        check(statement, "");
+    }
+    for statement in [
+        "a: b: while (!(x instanceof Item Tool)) { for (;;) break a; }",
+        "a: b: while (!(x instanceof Item Tool)) { switch (n) { default: break b; } }",
+        "a: for (; !(x instanceof Item Tool); ) { if (done()) break; }",
+        "a: do { break a; } while (!(x instanceof Item Tool));",
+        "a: if (!(x instanceof Item Tool)) break a;",
+        "a: { while (!(x instanceof Item Tool)) {} }",
+        "if (flag) while (!(x instanceof Item Tool)) {}",
+        "if (flag) if (!(x instanceof Item Tool)) return;",
+        "if (!(x instanceof Item Tool)) try { return; } catch (E ex) {}",
+        "while (x instanceof Item Tool) { take(Tool::work); }",
+    ] {
+        check(statement, "@");
+    }
+}

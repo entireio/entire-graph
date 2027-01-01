@@ -1877,3 +1877,33 @@ class Gate {
         ],
     );
 }
+
+#[test]
+fn java_receivers_restore_fields_outside_statement_headers() {
+    check(
+        &[(
+            "Scope.java",
+            r#"class Field { void use() {} }
+class Local implements AutoCloseable { public void close() {} void use() {} }
+class Scope {
+    Field item;
+    void before() { item.use(); try (Local item = new Local()) {} }
+    void body() { try (Local item = new Local()) { item.use(); } }
+    void handler() { try (Local item = new Local()) {} catch (Exception e) { item.use(); } }
+    void cleanup() { try (var item = new Local()) {} finally { item.use(); } }
+    void loop(boolean more) { for (Local item = new Local(); more; ) break; item.use(); }
+    void match(Object x) { a: while (!(x instanceof Local item)) { x = new Local(); } item.use(); }
+    void leave(Object x) { a: while (!(x instanceof Local item)) { for (;;) break a; } item.use(); }
+}"#,
+        )],
+        &[
+            "Scope.before -> Scope.java:Field.use | void use()",
+            "Scope.body -> Scope.java:Local.use | void use()",
+            "Scope.handler -> Scope.java:Field.use | void use()",
+            "Scope.cleanup -> Scope.java:Field.use | void use()",
+            "Scope.loop -> Scope.java:Field.use | void use()",
+            "Scope.match -> Scope.java:Local.use | void use()",
+            "Scope.leave -> Scope.java:Field.use | void use()",
+        ],
+    );
+}

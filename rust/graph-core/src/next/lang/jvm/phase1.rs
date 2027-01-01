@@ -802,3 +802,22 @@ class Scope {
     refs.sort_unstable();
     assert_eq!(refs, [(4, 1), (8, 1), (10, 1)]);
 }
+
+#[test]
+fn java_reference_sites_obey_resource_and_pattern_boundaries() {
+    let mut references:Vec<_>=relations(&[("Flow.java", r#"class Tool { static void work() {} }
+class Flow {
+    void before() { try (R a=open(Tool::work); R Tool=open()) {} }
+    void after() { try (R Tool=open(); R a=open(Tool::work)) { take(Tool::work); } }
+    void caught() { try (R Tool=open()) {} catch(E ex) { take(Tool::work); } }
+    void cleanup() { try (R Tool=open()) {} finally { take(Tool::work); } }
+    void nested() { try (R Tool=open()) { try (R b=open()) {} finally { take(Tool::work); } } }
+    void label(Object x) { a: b: while (!(x instanceof Item Tool)) {} take(Tool::work); }
+    void escape(Object x) { a: while (!(x instanceof Item Tool)) { for (;;) break a; } take(Tool::work); }
+    void inner(Object x) { a: do { while (ok()) break; } while (!(x instanceof Item Tool)); take(Tool::work); }
+    void guard(Object x) { a: if (!(x instanceof Item Tool)) break a; take(Tool::work); }
+    void shadow(Object x) { a: if (!(x instanceof Item Tool)) return; take(Tool::work); }
+}"#)]).into_iter().filter(|(kind,_,_)|kind=="X-ENTIRE:REFERENCES").map(|(_,from,to)|(from,to)).collect();
+    references.sort_unstable();
+    assert_eq!(references, [(3, 1), (5, 1), (6, 1), (9, 1), (11, 1)]);
+}

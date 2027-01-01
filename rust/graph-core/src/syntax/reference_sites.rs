@@ -47,136 +47,6 @@ fn path(node: Node, source: &str) -> Option<String> {
     (!names.is_empty()).then(|| names.join("."))
 }
 
-// A match introduces its variables only on paths where it succeeds. Keep
-// the spans separately from ordinary lexical declarations: two references
-// in one block may see different receivers.
-#[derive(Default)]
-struct Patterns<'a> {
-    handled: HashSet<usize>,
-    spans: HashMap<&'a str, Vec<std::ops::Range<usize>>>,
-}
-
-impl<'a> Patterns<'a> {
-    fn cover(&mut self, names: &[&'a str], n: Node) {
-        for &name in names {
-            self.spans.entry(name).or_default().push(n.start()..n.end());
-        }
-    }
-
-    // Bindings guaranteed when the condition is true and false respectively.
-    fn condition(
-        &mut self,
-        n: Node,
-        source: &'a str,
-        depth: usize,
-    ) -> (Vec<&'a str>, Vec<&'a str>) {
-        if depth == 0 {
-            return Default::default();
-        }
-        let op = n.field(b"operator").map(|op| op.ty());
-        match n.ty() {
-            b"instanceof_expression" => {
-                let mut names = Vec::new();
-                let mut pending = vec![n];
-                while let Some(part) = pending.pop() {
-                    let name = match part.ty() {
-                        b"instanceof_expression" => part.field(b"name"),
-                        b"record_pattern_component" | b"type_pattern" => {
-                            code(part).find(|c| c.ty() == b"identifier")
-                        }
-                        _ => None,
-                    };
-                    if let Some(name) = name {
-                        self.handled.insert(name.start());
-                        names.push(&source[name.start()..name.end()]);
-                    }
-                    pending.extend(code(part).filter(|c| {
-                        matches!(
-                            c.ty(),
-                            b"record_pattern"
-                                | b"record_pattern_body"
-                                | b"record_pattern_component"
-                                | b"type_pattern"
-                        )
-                    }));
-                }
-                (names, Vec::new())
-            }
-            b"parenthesized_expression" => code(n)
-                .next()
-                .map(|c| self.condition(c, source, depth - 1))
-                .unwrap_or_default(),
-            b"unary_expression" if op == Some(b"!") => {
-                let Some(arg) = n.field(b"operand") else {
-                    return Default::default();
-                };
-                let (yes, no) = self.condition(arg, source, depth - 1);
-                (no, yes)
-            }
-            b"binary_expression" if matches!(op, Some(b"&&" | b"||")) => {
-                let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) else {
-                    return Default::default();
-                };
-                let (mut yes, mut no) = self.condition(left, source, depth - 1);
-                let and = op == Some(b"&&");
-                self.cover(if and { &yes } else { &no }, right);
-                let (right_yes, right_no) = self.condition(right, source, depth - 1);
-                if and {
-                    yes.extend(right_yes);
-                    (yes, Vec::new())
-                } else {
-                    no.extend(right_no);
-                    (Vec::new(), no)
-                }
-            }
-            _ => Default::default(),
-        }
-    }
-
-    fn branches(&mut self, n: Node, source: &'a str, scope: &mut Scope<'a>) {
-        let Some(condition) = n.field(b"condition") else {
-            return;
-        };
-        let (yes, no) = self.condition(condition, source, 64);
-        let then = n.field(b"consequence").or_else(|| n.field(b"body"));
-        let other = n.field(b"alternative");
-        if let Some(t) = then {
-            self.cover(&yes, t);
-        }
-        if let Some(f) = other {
-            self.cover(&no, f);
-        }
-        if n.ty() == b"if_statement" {
-            // After an abrupt arm only the other outcome can reach the
-            // following statement, e.g. if (!(x instanceof T v)) return;
-            for (arm, names) in [(then, no), (other, yes)] {
-                if arm.is_some_and(exits) {
-                    for name in names {
-                        scope.bound.entry(name).or_insert(n.end());
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn exits(mut n: Node) -> bool {
-    while n.ty() == b"block" {
-        let Some(last) = code(n).next_back() else {
-            return false;
-        };
-        n = last;
-    }
-    matches!(
-        n.ty(),
-        b"return_statement"
-            | b"throw_statement"
-            | b"continue_statement"
-            | b"break_statement"
-            | b"yield_statement"
-    )
-}
-
 pub(crate) fn read(
     file: &File,
     source: &str,
@@ -187,9 +57,13 @@ pub(crate) fn read(
     let text = |n: Node| source.get(n.start()..n.end()).unwrap_or_default();
     let mut scopes = vec![Scope::default()];
     let mut refs = Vec::new();
-    let mut patterns = Patterns::default();
-    let mut pending = vec![(root, 0, None)];
-    while let Some((n, mut i, parent)) = pending.pop() {
+    // Use the same construct boundaries as receiver lookup. These
+    // bindings do not necessarily last until the end of a lexical block.
+    let mut ranges: HashMap<&str, Vec<std::ops::Range<usize>>> = HashMap::new();
+    let mut parents = Vec::new();
+    let mut pending = vec![(root, 0, 0)];
+    while let Some((n, mut i, depth)) = pending.pop() {
+        parents.truncate(depth);
         let body = matches!(
             n.ty(),
             b"class_body" | b"interface_body" | b"enum_body" | b"annotation_type_body"
@@ -229,7 +103,6 @@ pub(crate) fn read(
                     | b"for_statement"
                     | b"enhanced_for_statement"
                     | b"catch_clause"
-                    | b"try_with_resources_statement"
                     | b"lambda_expression"
                     | b"switch_rule"
                     | b"switch_block_statement_group"
@@ -244,64 +117,35 @@ pub(crate) fn read(
             i = scopes.len() - 1;
         }
         let scope = &mut scopes[i];
-        match n.ty() {
-            b"enhanced_for_statement" => {
-                // The iterable is evaluated in the enclosing environment.
-                if let (Some(name), Some(body)) = (n.field(b"name"), n.field(b"body")) {
-                    patterns.cover(&[text(name)], body);
-                }
-            }
-            b"while_statement" | b"for_statement" | b"do_statement" => {
-                if let Some(condition) = n.field(b"condition") {
-                    let (yes, no) = patterns.condition(condition, source, 64);
-                    for (names, on_true) in [(yes, true), (no, false)] {
-                        if names.is_empty() {
-                            continue;
-                        }
-                        if let Some(range) =
-                            super::java_scopes::loop_pattern_range(n, condition, parent, on_true)
-                        {
-                            for name in names {
-                                patterns.spans.entry(name).or_default().push(range.clone());
-                            }
-                        }
-                    }
-                }
-            }
-            b"if_statement" | b"ternary_expression" => patterns.branches(n, source, scope),
-            _ => {}
-        }
-        if n.ty() == b"variable_declarator" {
-            if let Some(init) = n.field(b"value") {
-                // A boolean initializer cannot export a pattern variable.
-                patterns.condition(init, source, 64);
-            }
-        }
         let mut bind = |name: Node| {
-            if patterns.handled.contains(&name.start()) {
-                return;
-            }
             let from = if scope.body { 0 } else { name.start() };
             scope.bound.entry(text(name)).or_insert(from);
         };
         match n.ty() {
+            b"enhanced_for_statement" => {
+                if let (Some(name), Some(body)) = (n.field(b"name"), n.field(b"body")) {
+                    ranges
+                        .entry(text(name))
+                        .or_default()
+                        .push(body.start()..body.end());
+                }
+            }
+            b"resource" => {
+                if let Some((name, _, range)) = super::java_scopes::resource_binding(n, &parents) {
+                    ranges.entry(text(name)).or_default().push(range);
+                }
+            }
+            b"record_pattern_component" | b"instanceof_expression" | b"type_pattern" => {
+                super::java_scopes::pattern_ranges(n, &parents, source, |name, _, range| {
+                    ranges.entry(text(name)).or_default().push(range);
+                });
+            }
             b"variable_declarator"
             | b"annotation_type_declaration"
             | b"formal_parameter"
             | b"catch_formal_parameter"
-            | b"resource"
-            | b"enum_constant"
-            | b"record_pattern_component"
-            | b"instanceof_expression"
-            | b"type_pattern" => {
-                for name in n.field(b"name").into_iter().chain(
-                    code(n)
-                        .filter(|c| c.ty() == b"identifier")
-                        .take(usize::from(matches!(
-                            n.ty(),
-                            b"type_pattern" | b"record_pattern_component"
-                        ))),
-                ) {
+            | b"enum_constant" => {
+                if let Some(name) = n.field(b"name") {
                     bind(name);
                 }
             }
@@ -334,11 +178,12 @@ pub(crate) fn read(
             b"ERROR" => continue,
             _ => {}
         }
-        pending.extend(n.children().into_iter().rev().map(|c| (c, i, Some(n))));
+        parents.push(n);
+        pending.extend(n.children().into_iter().rev().map(|c| (c, i, depth + 1)));
     }
     // Prefix maxima let us check nested ranges in logarithmic time,
     // even when many methods reuse one pattern name.
-    for ranges in patterns.spans.values_mut() {
+    for ranges in ranges.values_mut() {
         ranges.sort_unstable_by_key(|span| span.start);
         let mut end = 0;
         for span in ranges {
@@ -362,7 +207,7 @@ pub(crate) fn read(
                 continue;
             };
             let head = path.split('.').next().unwrap_or_default();
-            if patterns.spans.get(head).is_some_and(|ranges| {
+            if ranges.get(head).is_some_and(|ranges| {
                 let at = receiver.start();
                 let limit = ranges.partition_point(|span| span.start <= at);
                 limit > 0 && at < ranges[limit - 1].end
