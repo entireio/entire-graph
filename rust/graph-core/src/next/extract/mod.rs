@@ -97,6 +97,8 @@ pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 #[path = "../lang/data/proto.rs"]
 mod proto;
+#[path = "../lang/python/fields.rs"]
+pub(crate) mod python_fields;
 #[path = "../lang/python/scopes.rs"]
 pub(crate) mod python_scopes;
 #[path = "../lang/qml/declarations.rs"]
@@ -951,6 +953,10 @@ fn parse_masked(
             }
         }
         blocks::entities(root, src, lang, &mut parsed.entities);
+        if lang == Language::Python {
+            let fields = python_fields::entities(root, src, &out, &mut parsed.entities);
+            parsed.python_field_stamp = python_scopes::field_stamp(&fields).map(Box::new);
+        }
         if let Some(adapter) = alternate.filter(|_| pass == 0) {
             (adapter.declarations)(root, src, path, &mut parsed);
         }

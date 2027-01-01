@@ -95,6 +95,11 @@ mod modules;
 pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
+// Compile the Python family rules against this engine’s own types.
+#[path = "next/lang/python/field_links.rs"]
+pub(crate) mod python_fields;
+#[cfg(test)]
+use crate::resolve_with_sites as resolve_field_fixture;
 mod python_modules;
 mod reach;
 mod references;
@@ -541,6 +546,7 @@ pub(crate) fn resolve_masked_with_sites(
             .chain(split.then_some(false))
             .map(move |module| (i, file, module))
     });
+    let python_fields = python_fields::Fields::new(inv, &modules, &mut failures);
     let mut module_sites = None;
     let mut script_imports = imports::ImportSpecs::default();
     let mut module_bindings: Option<imports::Bindings<'_>> = None;
@@ -815,6 +821,9 @@ pub(crate) fn resolve_masked_with_sites(
         }
         if inv.full && f.language == "Python" {
             calls.python_value_references(emit);
+            if let Some(fields) = &python_fields {
+                fields.resolve(index_file, offsets, sites, emit);
+            }
         }
         if inv.full && f.language == "Java" {
             let declared = || {

@@ -1,0 +1,238 @@
+stats files=4 parsed=4 symbols=55 relations=165 partial_failures=0 completeness=ok
+languages Python=semantic
+file "bank.py" Python
+file "private.py" Python
+file "reports.py" Python
+file "ticket.py" Python
+external external:import:bank.Account import "bank.Account"
+external external:import:dataclasses import "dataclasses"
+external external:import:dataclasses.dataclass import "dataclasses.dataclass"
+external external:import:enum import "enum"
+external external:import:enum.Enum import "enum.Enum"
+external external:import:typing import "typing"
+external external:import:typing.NamedTuple import "typing.NamedTuple"
+external external:import:typing.Optional import "typing.Optional"
+external external:symbol:dataclasses.dataclass symbol "dataclasses.dataclass"
+external external:type:Enum type "Enum"
+external external:type:NamedTuple type "NamedTuple"
+symbol Python:bank.py:class:Kind 8-10 "class Kind(Enum)"
+symbol Python:bank.py:field:Kind.SAVINGS 9-9 "SAVINGS" qualified "Kind.SAVINGS" in Python:bank.py:class:Kind
+symbol Python:bank.py:field:Kind.CURRENT 10-10 "CURRENT" qualified "Kind.CURRENT" in Python:bank.py:class:Kind
+symbol Python:bank.py:class:Point 13-15 "class Point(NamedTuple)"
+symbol Python:bank.py:field:Point.x 14-14 "x int" qualified "Point.x" in Python:bank.py:class:Point
+symbol Python:bank.py:field:Point.y 15-15 "y int" qualified "Point.y" in Python:bank.py:class:Point
+symbol Python:bank.py:class:Owner 18-24 "class Owner"
+symbol Python:bank.py:field:Owner.name 20-20 "name str" qualified "Owner.name" in Python:bank.py:class:Owner
+symbol Python:bank.py:field:Owner.email 21-21 "email Optional[str]" qualified "Owner.email" in Python:bank.py:class:Owner
+symbol Python:bank.py:method:Owner.__post_init__ 23-24 "def __post_init__(self)" qualified "Owner.__post_init__" in Python:bank.py:class:Owner
+symbol Python:bank.py:field:Owner.label 24-24 "label" qualified "Owner.label" in Python:bank.py:class:Owner
+symbol Python:bank.py:class:Slotted 27-31 "class Slotted"
+symbol Python:bank.py:field:Slotted.right 28-28 "right" qualified "Slotted.right" in Python:bank.py:class:Slotted
+symbol Python:bank.py:method:Slotted.__init__ 30-31 "def __init__(self, left)" qualified "Slotted.__init__" in Python:bank.py:class:Slotted
+symbol Python:bank.py:field:Slotted.left 31-31 "left" qualified "Slotted.left" in Python:bank.py:class:Slotted
+symbol Python:bank.py:class:Account 34-55 "class Account"
+symbol Python:bank.py:field:Account.RATE 35-35 "RATE" qualified "Account.RATE" in Python:bank.py:class:Account
+symbol Python:bank.py:method:Account.__init__ 37-41 "def __init__(self, owner: Owner, balance=0)" qualified "Account.__init__" in Python:bank.py:class:Account
+symbol Python:bank.py:field:Account.owner 38-38 "owner" qualified "Account.owner" in Python:bank.py:class:Account
+symbol Python:bank.py:field:Account.balance 39-39 "balance float" qualified "Account.balance" in Python:bank.py:class:Account
+symbol Python:bank.py:field:Account.high 40-40 "high" qualified "Account.high" in Python:bank.py:class:Account
+symbol Python:bank.py:field:Account.low 40-40 "low" qualified "Account.low" in Python:bank.py:class:Account
+symbol Python:bank.py:field:Account.rest 40-40 "rest" qualified "Account.rest" in Python:bank.py:class:Account
+symbol Python:bank.py:field:Account.history 41-41 "history" qualified "Account.history" in Python:bank.py:class:Account
+symbol Python:bank.py:method:Account.deposit 43-46 "def deposit(this, amount)" qualified "Account.deposit" in Python:bank.py:class:Account
+symbol Python:bank.py:field:Account.last 46-46 "last" qualified "Account.last" in Python:bank.py:class:Account
+symbol Python:bank.py:method:Account.interest 48-49 "def interest(self)" qualified "Account.interest" in Python:bank.py:class:Account
+symbol Python:bank.py:method:Account.forget 51-52 "def forget(self)" qualified "Account.forget" in Python:bank.py:class:Account
+symbol Python:bank.py:method:Account.greeting 54-55 "def greeting(self)" qualified "Account.greeting" in Python:bank.py:class:Account
+symbol Python:bank.py:class:Savings 58-62 "class Savings(Account)"
+symbol Python:bank.py:field:Savings.kind 59-59 "kind" qualified "Savings.kind" in Python:bank.py:class:Savings
+symbol Python:bank.py:method:Savings.close 61-62 "def close(self)" qualified "Savings.close" in Python:bank.py:class:Savings
+symbol Python:bank.py:function:total 65-66 "def total(account: Account) -> float"
+symbol Python:bank.py:function:quoted 69-70 "def quoted(account: \"Savings\")"
+symbol Python:bank.py:function:opened 73-76 "def opened(owner)"
+symbol Python:bank.py:function:is_savings 79-80 "def is_savings(kind)"
+symbol Python:bank.py:function:across 83-84 "def across(point: Point) -> int"
+symbol Python:private.py:class:Base 1-7 "class Base"
+symbol Python:private.py:method:Base.__init__ 2-4 "def __init__(self)" qualified "Base.__init__" in Python:private.py:class:Base
+symbol Python:private.py:field:Base.__key 3-3 "__key" qualified "Base.__key" in Python:private.py:class:Base
+symbol Python:private.py:field:Base.width 4-4 "width" qualified "Base.width" in Python:private.py:class:Base
+symbol Python:private.py:method:Base.key 6-7 "def key(self)" qualified "Base.key" in Python:private.py:class:Base
+symbol Python:private.py:class:Sub 10-16 "class Sub(Base)"
+symbol Python:private.py:method:Sub.__init__ 11-13 "def __init__(self)" qualified "Sub.__init__" in Python:private.py:class:Sub
+symbol Python:private.py:field:Sub.__key 13-13 "__key" qualified "Sub.__key" in Python:private.py:class:Sub
+symbol Python:private.py:method:Sub.sub_key 15-16 "def sub_key(self)" qualified "Sub.sub_key" in Python:private.py:class:Sub
+symbol Python:reports.py:class:Audited 5-7 "class Audited(Acc)"
+symbol Python:reports.py:method:Audited.audit 6-7 "def audit(self)" qualified "Audited.audit" in Python:reports.py:class:Audited
+symbol Python:reports.py:field:Audited.audits 7-7 "audits" qualified "Audited.audits" in Python:reports.py:class:Audited
+symbol Python:reports.py:function:report 10-11 "def report(account: bank.Account)"
+symbol Python:reports.py:function:checked 14-17 "def checked(value)"
+symbol Python:ticket.py:class:Ticket 1-9 "class Ticket"
+symbol Python:ticket.py:method:Ticket.__new__ 2-5 "def __new__(cls)" qualified "Ticket.__new__" in Python:ticket.py:class:Ticket
+symbol Python:ticket.py:field:Ticket.number 4-4 "number" qualified "Ticket.number" in Python:ticket.py:class:Ticket
+symbol Python:ticket.py:method:Ticket.first 7-9 "def first(cls)" qualified "Ticket.first" in Python:ticket.py:class:Ticket
+CALLS Python:bank.py:class:Owner -> external:symbol:dataclasses.dataclass import_external 0.78 external/external
+CALLS Python:bank.py:function:opened -> Python:bank.py:method:Account.__init__ type_inferred 0.82 file/symbol
+CALLS Python:bank.py:function:opened -> Python:bank.py:method:Account.deposit type_inferred 0.82 file/symbol
+CONSTRUCTS Python:bank.py:function:opened -> Python:bank.py:class:Savings exact 0.92 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:field:Account.RATE exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:field:Account.balance exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:field:Account.high exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:field:Account.history exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:field:Account.last exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:field:Account.low exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:field:Account.owner exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:field:Account.rest exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:method:Account.__init__ exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:method:Account.deposit exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:method:Account.forget exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:method:Account.greeting exact 1 file/symbol
+CONTAINS Python:bank.py:class:Account -> Python:bank.py:method:Account.interest exact 1 file/symbol
+CONTAINS Python:bank.py:class:Kind -> Python:bank.py:field:Kind.CURRENT exact 1 file/symbol
+CONTAINS Python:bank.py:class:Kind -> Python:bank.py:field:Kind.SAVINGS exact 1 file/symbol
+CONTAINS Python:bank.py:class:Owner -> Python:bank.py:field:Owner.email exact 1 file/symbol
+CONTAINS Python:bank.py:class:Owner -> Python:bank.py:field:Owner.label exact 1 file/symbol
+CONTAINS Python:bank.py:class:Owner -> Python:bank.py:field:Owner.name exact 1 file/symbol
+CONTAINS Python:bank.py:class:Owner -> Python:bank.py:method:Owner.__post_init__ exact 1 file/symbol
+CONTAINS Python:bank.py:class:Point -> Python:bank.py:field:Point.x exact 1 file/symbol
+CONTAINS Python:bank.py:class:Point -> Python:bank.py:field:Point.y exact 1 file/symbol
+CONTAINS Python:bank.py:class:Savings -> Python:bank.py:field:Savings.kind exact 1 file/symbol
+CONTAINS Python:bank.py:class:Savings -> Python:bank.py:method:Savings.close exact 1 file/symbol
+CONTAINS Python:bank.py:class:Slotted -> Python:bank.py:field:Slotted.left exact 1 file/symbol
+CONTAINS Python:bank.py:class:Slotted -> Python:bank.py:field:Slotted.right exact 1 file/symbol
+CONTAINS Python:bank.py:class:Slotted -> Python:bank.py:method:Slotted.__init__ exact 1 file/symbol
+CONTAINS Python:private.py:class:Base -> Python:private.py:field:Base.__key exact 1 file/symbol
+CONTAINS Python:private.py:class:Base -> Python:private.py:field:Base.width exact 1 file/symbol
+CONTAINS Python:private.py:class:Base -> Python:private.py:method:Base.__init__ exact 1 file/symbol
+CONTAINS Python:private.py:class:Base -> Python:private.py:method:Base.key exact 1 file/symbol
+CONTAINS Python:private.py:class:Sub -> Python:private.py:field:Sub.__key exact 1 file/symbol
+CONTAINS Python:private.py:class:Sub -> Python:private.py:method:Sub.__init__ exact 1 file/symbol
+CONTAINS Python:private.py:class:Sub -> Python:private.py:method:Sub.sub_key exact 1 file/symbol
+CONTAINS Python:reports.py:class:Audited -> Python:reports.py:field:Audited.audits exact 1 file/symbol
+CONTAINS Python:reports.py:class:Audited -> Python:reports.py:method:Audited.audit exact 1 file/symbol
+CONTAINS Python:ticket.py:class:Ticket -> Python:ticket.py:field:Ticket.number exact 1 file/symbol
+CONTAINS Python:ticket.py:class:Ticket -> Python:ticket.py:method:Ticket.__new__ exact 1 file/symbol
+CONTAINS Python:ticket.py:class:Ticket -> Python:ticket.py:method:Ticket.first exact 1 file/symbol
+DATA_FLOWS Python:bank.py:class:Savings -> Python:bank.py:function:opened exact 0.75 file/symbol
+DATA_FLOWS Python:bank.py:function:opened -> Python:bank.py:class:Savings exact 0.7 file/symbol
+DEFINES file:bank.py -> Python:bank.py:class:Account exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:class:Kind exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:class:Owner exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:class:Point exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:class:Savings exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:class:Slotted exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Account.RATE exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Account.balance exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Account.high exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Account.history exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Account.last exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Account.low exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Account.owner exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Account.rest exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Kind.CURRENT exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Kind.SAVINGS exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Owner.email exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Owner.label exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Owner.name exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Point.x exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Point.y exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Savings.kind exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Slotted.left exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:field:Slotted.right exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:function:across exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:function:is_savings exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:function:opened exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:function:quoted exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:function:total exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:method:Account.__init__ exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:method:Account.deposit exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:method:Account.forget exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:method:Account.greeting exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:method:Account.interest exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:method:Owner.__post_init__ exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:method:Savings.close exact 1 file/symbol
+DEFINES file:bank.py -> Python:bank.py:method:Slotted.__init__ exact 1 file/symbol
+DEFINES file:private.py -> Python:private.py:class:Base exact 1 file/symbol
+DEFINES file:private.py -> Python:private.py:class:Sub exact 1 file/symbol
+DEFINES file:private.py -> Python:private.py:field:Base.__key exact 1 file/symbol
+DEFINES file:private.py -> Python:private.py:field:Base.width exact 1 file/symbol
+DEFINES file:private.py -> Python:private.py:field:Sub.__key exact 1 file/symbol
+DEFINES file:private.py -> Python:private.py:method:Base.__init__ exact 1 file/symbol
+DEFINES file:private.py -> Python:private.py:method:Base.key exact 1 file/symbol
+DEFINES file:private.py -> Python:private.py:method:Sub.__init__ exact 1 file/symbol
+DEFINES file:private.py -> Python:private.py:method:Sub.sub_key exact 1 file/symbol
+DEFINES file:reports.py -> Python:reports.py:class:Audited exact 1 file/symbol
+DEFINES file:reports.py -> Python:reports.py:field:Audited.audits exact 1 file/symbol
+DEFINES file:reports.py -> Python:reports.py:function:checked exact 1 file/symbol
+DEFINES file:reports.py -> Python:reports.py:function:report exact 1 file/symbol
+DEFINES file:reports.py -> Python:reports.py:method:Audited.audit exact 1 file/symbol
+DEFINES file:ticket.py -> Python:ticket.py:class:Ticket exact 1 file/symbol
+DEFINES file:ticket.py -> Python:ticket.py:field:Ticket.number exact 1 file/symbol
+DEFINES file:ticket.py -> Python:ticket.py:method:Ticket.__new__ exact 1 file/symbol
+DEFINES file:ticket.py -> Python:ticket.py:method:Ticket.first exact 1 file/symbol
+EXTENDS Python:bank.py:class:Kind -> external:type:Enum name_only 0.8 external/external
+EXTENDS Python:bank.py:class:Point -> external:type:NamedTuple name_only 0.8 external/external
+EXTENDS Python:bank.py:class:Savings -> Python:bank.py:class:Account exact 0.9 file/symbol
+EXTENDS Python:private.py:class:Sub -> Python:private.py:class:Base exact 0.9 file/symbol
+EXTENDS Python:reports.py:class:Audited -> Python:bank.py:class:Account name_only 0.85 module/symbol
+IMPORTS file:bank.py -> external:import:dataclasses name_only 0.8 external/external
+IMPORTS file:bank.py -> external:import:dataclasses.dataclass name_only 0.8 external/external
+IMPORTS file:bank.py -> external:import:enum name_only 0.8 external/external
+IMPORTS file:bank.py -> external:import:enum.Enum name_only 0.8 external/external
+IMPORTS file:bank.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:bank.py -> external:import:typing.NamedTuple name_only 0.8 external/external
+IMPORTS file:bank.py -> external:import:typing.Optional name_only 0.8 external/external
+IMPORTS file:reports.py -> external:import:bank.Account name_only 0.8 external/external
+IMPORTS file:reports.py -> file:bank.py import_resolved 0.88 module/file
+INHERITS Python:bank.py:class:Kind -> external:type:Enum name_only 0.8 external/external
+INHERITS Python:bank.py:class:Point -> external:type:NamedTuple name_only 0.8 external/external
+INHERITS Python:bank.py:class:Savings -> Python:bank.py:class:Account exact 0.9 file/symbol
+INHERITS Python:private.py:class:Sub -> Python:private.py:class:Base exact 0.9 file/symbol
+INHERITS Python:reports.py:class:Audited -> Python:bank.py:class:Account name_only 0.85 module/symbol
+OVERRIDES Python:private.py:method:Sub.__init__ -> Python:private.py:method:Base.__init__ exact 0.85 module/symbol
+PARAM_TYPE Python:bank.py:function:across -> Python:bank.py:class:Point exact 0.85 file/symbol
+PARAM_TYPE Python:bank.py:function:quoted -> Python:bank.py:class:Savings exact 0.85 file/symbol
+PARAM_TYPE Python:bank.py:function:total -> Python:bank.py:class:Account exact 0.85 file/symbol
+PARAM_TYPE Python:bank.py:method:Account.__init__ -> Python:bank.py:class:Owner exact 0.85 file/symbol
+PARAM_TYPE Python:reports.py:function:report -> Python:bank.py:class:Account import_resolved 0.85 module/symbol
+READS_FIELD Python:bank.py:class:Savings -> Python:bank.py:field:Kind.SAVINGS type_inferred 0.85 file/symbol
+READS_FIELD Python:bank.py:function:across -> Python:bank.py:field:Point.x type_inferred 0.83 file/symbol
+READS_FIELD Python:bank.py:function:is_savings -> Python:bank.py:field:Kind.SAVINGS type_inferred 0.85 file/symbol
+READS_FIELD Python:bank.py:function:opened -> Python:bank.py:field:Account.balance type_inferred 0.85 file/symbol
+READS_FIELD Python:bank.py:function:total -> Python:bank.py:field:Account.balance type_inferred 0.83 file/symbol
+READS_FIELD Python:bank.py:method:Account.deposit -> Python:bank.py:field:Account.history type_inferred 0.9 file/symbol
+READS_FIELD Python:bank.py:method:Account.greeting -> Python:bank.py:field:Account.owner type_inferred 0.9 file/symbol
+READS_FIELD Python:bank.py:method:Account.greeting -> Python:bank.py:field:Owner.name type_inferred 0.85 file/symbol
+READS_FIELD Python:bank.py:method:Account.interest -> Python:bank.py:field:Account.RATE type_inferred 0.9 file/symbol
+READS_FIELD Python:bank.py:method:Account.interest -> Python:bank.py:field:Account.balance type_inferred 0.9 file/symbol
+READS_FIELD Python:bank.py:method:Owner.__post_init__ -> Python:bank.py:field:Owner.name type_inferred 0.9 file/symbol
+READS_FIELD Python:private.py:method:Base.key -> Python:private.py:field:Base.__key type_inferred 0.9 file/symbol
+READS_FIELD Python:private.py:method:Sub.sub_key -> Python:private.py:field:Base.width type_inferred 0.9 file/symbol
+READS_FIELD Python:private.py:method:Sub.sub_key -> Python:private.py:field:Sub.__key type_inferred 0.9 file/symbol
+READS_FIELD Python:reports.py:function:checked -> Python:bank.py:field:Account.owner type_inferred 0.83 module/symbol
+READS_FIELD Python:reports.py:function:report -> Python:bank.py:field:Account.history type_inferred 0.83 module/symbol
+READS_FIELD Python:reports.py:method:Audited.audit -> Python:bank.py:field:Account.balance type_inferred 0.9 module/symbol
+READS_FIELD Python:ticket.py:method:Ticket.first -> Python:ticket.py:field:Ticket.number type_inferred 0.85 file/symbol
+USES_TYPE Python:bank.py:function:across -> Python:bank.py:class:Point exact 0.85 file/symbol
+USES_TYPE Python:bank.py:function:quoted -> Python:bank.py:class:Savings exact 0.85 file/symbol
+USES_TYPE Python:bank.py:function:total -> Python:bank.py:class:Account exact 0.85 file/symbol
+USES_TYPE Python:bank.py:method:Account.__init__ -> Python:bank.py:class:Owner exact 0.85 file/symbol
+USES_TYPE Python:reports.py:function:report -> Python:bank.py:class:Account import_resolved 0.85 module/symbol
+WRITES_FIELD Python:bank.py:function:quoted -> Python:bank.py:field:Account.balance type_inferred 0.83 file/symbol
+WRITES_FIELD Python:bank.py:method:Account.__init__ -> Python:bank.py:field:Account.balance type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Account.__init__ -> Python:bank.py:field:Account.high type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Account.__init__ -> Python:bank.py:field:Account.history type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Account.__init__ -> Python:bank.py:field:Account.low type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Account.__init__ -> Python:bank.py:field:Account.owner type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Account.__init__ -> Python:bank.py:field:Account.rest type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Account.deposit -> Python:bank.py:field:Account.balance type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Account.deposit -> Python:bank.py:field:Account.last type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Account.forget -> Python:bank.py:field:Account.last type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Owner.__post_init__ -> Python:bank.py:field:Owner.label type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Savings.close -> Python:bank.py:field:Account.balance type_inferred 0.9 file/symbol
+WRITES_FIELD Python:bank.py:method:Slotted.__init__ -> Python:bank.py:field:Slotted.left type_inferred 0.9 file/symbol
+WRITES_FIELD Python:private.py:method:Base.__init__ -> Python:private.py:field:Base.__key type_inferred 0.9 file/symbol
+WRITES_FIELD Python:private.py:method:Base.__init__ -> Python:private.py:field:Base.width type_inferred 0.9 file/symbol
+WRITES_FIELD Python:private.py:method:Sub.__init__ -> Python:private.py:field:Sub.__key type_inferred 0.9 file/symbol
+WRITES_FIELD Python:reports.py:method:Audited.audit -> Python:reports.py:field:Audited.audits type_inferred 0.9 file/symbol
+WRITES_FIELD Python:ticket.py:method:Ticket.__new__ -> Python:ticket.py:field:Ticket.number type_inferred 0.85 file/symbol
+records sha256 7317b7804f8905a6b868f171db2d6c191e5834228e70d64926fb6563354df6f4

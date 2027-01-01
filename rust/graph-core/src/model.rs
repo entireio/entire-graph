@@ -257,6 +257,10 @@ pub struct File {
     pub cached: bool,
     #[serde(skip)]
     pub symbols: Vec<Symbol>,
+    /// The attributes of Python classes, each with its place in `symbols`,
+    /// which holds them except while relations are resolved.
+    #[serde(skip)]
+    pub(crate) python_fields: Vec<(usize, Symbol)>,
     #[serde(skip)]
     pub failures: Vec<Diagnostic>,
 }

@@ -44,12 +44,16 @@ fn runtime(inv: &mut Inventory, emit: &mut dyn FnMut(Relation), sites: Option<&S
     };
 
     let rust = facts.structural(inv, &mut observe);
+    // Consume all positions before taking fields out of the symbol vectors.
+    let route_names: Vec<_> = facts.route_names(inv).collect();
+    drop(facts);
+    let mut detached = edges::python_fields::Detached::new(inv);
+    let inv = &mut *detached;
     // Registration owns dispatch exclusions. Even a declaration with no
     // registration contributes to the negative lookup of unhandled routes.
     let mut routes = syntax::registrations::resolve(inv, &mut observe);
     merge_registration_failures(inv, std::mem::take(&mut routes.failures));
-    routes.handled.extend(facts.route_names(inv));
-    drop(facts);
+    routes.handled.extend(route_names);
     // Finalize exclusions before any project or file can replay a row.
     // Imports, calls and signatures read the same module graph, including its
     // negative lookups. Commit their diagnostics together after its final use.

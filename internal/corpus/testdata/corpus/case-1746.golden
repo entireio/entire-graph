@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=26 relations=65 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=27 relations=68 partial_failures=0 completeness=ok
 languages Java=semantic JavaScript=semantic Kotlin=semantic Python=semantic TypeScript=semantic
 file "J.java" Java
 file "a.ts" TypeScript
@@ -17,6 +17,7 @@ symbol TypeScript:a.ts:method:Child.init 2-2 "init(): number" qualified "Child.i
 symbol TypeScript:a.ts:method:Child.other 2-2 "other(): number" qualified "Child.other" in TypeScript:a.ts:class:Child
 symbol Python:b.py:class:PBase 1-5 "class PBase"
 symbol Python:b.py:method:PBase.__init__ 2-3 "def __init__(self)" qualified "PBase.__init__" in Python:b.py:class:PBase
+symbol Python:b.py:field:PBase.x 3-3 "x" qualified "PBase.x" in Python:b.py:class:PBase
 symbol Python:b.py:method:PBase.setup 4-5 "def setup(self)" qualified "PBase.setup" in Python:b.py:class:PBase
 symbol Python:b.py:class:PChild 7-11 "class PChild(PBase)"
 symbol Python:b.py:method:PChild.__init__ 8-9 "def __init__(self)" qualified "PChild.__init__" in Python:b.py:class:PChild
@@ -40,6 +41,7 @@ CONTAINS JavaScript:c.js:class:XBase -> JavaScript:c.js:method:XBase.run exact 1
 CONTAINS JavaScript:c.js:class:XChild -> JavaScript:c.js:method:XChild.run exact 1 file/symbol
 CONTAINS Kotlin:k.kt:class:KBase -> Kotlin:k.kt:method:KBase.begin exact 1 file/symbol
 CONTAINS Kotlin:k.kt:class:KChild -> Kotlin:k.kt:method:KChild.begin exact 1 file/symbol
+CONTAINS Python:b.py:class:PBase -> Python:b.py:field:PBase.x exact 1 file/symbol
 CONTAINS Python:b.py:class:PBase -> Python:b.py:method:PBase.__init__ exact 1 file/symbol
 CONTAINS Python:b.py:class:PBase -> Python:b.py:method:PBase.setup exact 1 file/symbol
 CONTAINS Python:b.py:class:PChild2 -> Python:b.py:method:PChild2.setup exact 1 file/symbol
@@ -62,6 +64,7 @@ DEFINES file:a.ts -> TypeScript:a.ts:method:Child.other exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:class:PBase exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:class:PChild exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:class:PChild2 exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:field:PBase.x exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:method:PBase.__init__ exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:method:PBase.setup exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:method:PChild.__init__ exact 1 file/symbol
@@ -96,4 +99,5 @@ OVERRIDES Python:b.py:method:PChild2.setup -> Python:b.py:method:PBase.setup exa
 OVERRIDES TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Base.init exact 0.85 module/symbol
 SIMILAR_TO TypeScript:a.ts:method:Base.init -> TypeScript:a.ts:method:Base.plain pattern 1 workspace/symbol
 SIMILAR_TO TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Child.other pattern 1 workspace/symbol
-records sha256 099d1bbb86caee63b1cd93415a86c94e9a2c1c37e339879771114d68108c7d99
+WRITES_FIELD Python:b.py:method:PBase.__init__ -> Python:b.py:field:PBase.x type_inferred 0.9 file/symbol
+records sha256 8d1590a9a6e0bb2fc3ecfce4231fea18a76268a059833523cf1d0c9fafbc7efb
