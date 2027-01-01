@@ -407,16 +407,24 @@ worker. If the provider itself dies, the command reports its exit status.
 The native allocator limits live allocations, including tree transfer
 storage, to 128 MiB plus 1 KiB per input byte, capped at 512 MiB.
 This allows large, dense source trees while bounding amplification on
-small inputs. A transferred tree can occupy at most 256 MiB. A process
+small inputs. The worker sends each tree in 64 KiB chunks so it does
+not hold a second complete copy. The receiver accepts at most 256 MiB. A process
 limit also covers scanner allocations outside that allocator. Linux caps
 address space at 768 MiB and Windows caps committed memory at 768 MiB.
 macOS checks for resident memory above 640 MiB
 every 10 ms while parsing. This sampled guard can overshoot between checks.
-Each file has five seconds of native parsing during extraction, shared across
-retries and projections. Secondary scans have separate deadlines of at most
-five seconds per parse. A watchdog checks deadlines every 10 ms even when
-a scanner stops responding.
+A watchdog checks deadlines every 10 ms even when a scanner stops responding.
+Each file has five seconds of native parsing per extraction attempt, shared
+across masks, recovery and projections. A primary timeout under concurrent
+extraction can be retried once alone, for up to eight files in input order.
+When a later scan exhausts the remaining time, the provider keeps the
+available declarations, including cached ones, and reports `E_PARSE_TIMEOUT`.
+Separate relation-phase scans have deadlines of at most five seconds each.
 
+Shared extensions are classified before a binary skip, so a disk image
+with a `.vhd` suffix stays outside the inventory. The reader checks raw
+transport streams for at least three consecutive 188-byte packets with
+sync bytes, adaptation or payload flags and evidence of non-text data.
 After decoding, a NUL or at least four non-text control bytes making up
 more than 5% of the input indicates binary content. These files retain
 inventory records with `E_BINARY`. Whitespace and escape bytes are allowed.
@@ -429,8 +437,9 @@ A file-level timeout, crash or memory limit leaves a path-specific diagnostic
 in the cached result. The affected language reports `status: degraded` in
 `completeness.health.languages`. Repository health can still be `unsafe`
 when many files failed. Edit the source or run `index --force` to retry.
-An unavailable worker or unreadable source prevents publication and produces
-`W_SNAPSHOT_NOT_CACHED` on index. Truncated runs remain ineligible for caching.
+An unavailable worker prevents publication and produces
+`W_SNAPSHOT_NOT_CACHED` on index. A file read error alone does not prevent
+caching. Truncated runs remain ineligible for caching.
 
 A cache entry that is present but cannot be
 read is rebuilt, and the rebuilt answer carries the run warning

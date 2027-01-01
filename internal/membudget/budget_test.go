@@ -158,6 +158,21 @@ func TestMemoryLimitCommandLifetime(t *testing.T) {
 				if !tracked() {
 					t.Error("worker absent after Start")
 				}
+				// Model this test process as the companion. The live pipe
+				// child represents a parser and is not registered separately.
+				if residentBytes(os.Getpid()) > 0 {
+					sample := limit{children: map[int]struct{}{os.Getpid(): {}}}
+					seen := false
+					sample.usage(func(pid int) int64 {
+						if pid == raw.Process.Pid {
+							seen = true
+						}
+						return 1
+					})
+					if !seen {
+						t.Error("parser child missing from command budget")
+					}
+				}
 				if mode == "killed" {
 					if err := raw.Process.Kill(); err != nil {
 						t.Errorf("kill worker: %v", err)

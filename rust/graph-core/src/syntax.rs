@@ -443,9 +443,15 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
 }
 
 pub(crate) fn diagnostic(path: &str, code: &str, detail: String) -> Diagnostic {
+    if code == "E_PARSE_TIMEOUT" {
+        if let Some(failure) = isolation::secondary_fault(path) {
+            return failure;
+        }
+    }
     Diagnostic{
         code:code.into(),detail,file_path:path.into(),severity:"warning".into(),effect_scope:"file".into(),
         effect_on_semantic_completeness:match code{
+            "E_PARSE_TIMEOUT" if isolation::secondary_timeout() => "secondary scan timed out; available declarations retained",
             "E_PARSE_TIMEOUT"=>"file record emitted but symbol parsing skipped because parser time budget was exceeded",
             "W_GO_GRAMMAR_GAP"=>"the file is valid Go (go/parser accepts it) that the bundled tree-sitter Go grammar cannot fully parse; symbols and relations inside the construct the grammar could not parse may be missing, and the rest of the file was extracted from the grammar's recovered tree",
             "E_PARSE_DEPTH_EXCEEDED"=>"file record and symbols above the parser depth limit emitted; more deeply nested declarations were not walked, so this file counts against completeness",

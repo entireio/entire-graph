@@ -58,6 +58,7 @@ impl Source {
         context: Option<&mut sha2::Sha256>,
     ) -> File {
         let mut decoded = None;
+        let mut warning = None;
         let mut failures = Vec::new();
         if !self.skip {
             match crate::encoding::decode(&raw) {
@@ -66,25 +67,15 @@ impl Source {
                 Err(problem) if problem.marked => {
                     failures.push(crate::encoding::diagnostic(&self.path, problem))
                 }
-                Err(problem) => {
-                    encoding_warnings.push(crate::encoding::diagnostic(&self.path, problem))
-                }
+                Err(problem) => warning = Some(problem),
             }
         }
-        if !self.skip
-            && failures.is_empty()
-            && crate::encoding::binary(decoded.as_deref().unwrap_or(&raw))
-        {
-            failures.push(crate::encoding::binary_failure(&self.path, &self.language));
-            decoded = Some(Vec::new());
-        }
-        let undecodable = !failures.is_empty();
         let content = decoded.as_deref().unwrap_or(&raw);
         // Preserve frame order through the file response. An unclassified
         // ambiguous extension has no public file or resolver entry.
         // For skipped .inc files the host sends the minified source or
         // the bounded prefix retained when streaming an oversized blob.
-        let unclassified = if undecodable || self.cached.is_some() {
+        let unclassified = if !failures.is_empty() || self.cached.is_some() {
             false
         } else if self.language == "Pascal" {
             crate::pascal::unrelated_include(&self.path, content)
@@ -94,6 +85,21 @@ impl Source {
                     && crate::syntax::apex::unrelated_class(&self.path, content))
                     || crate::fallback::scripts::unclassified(&self.path, &self.language, content))
         };
+        if !unclassified
+            && !self.skip
+            && failures.is_empty()
+            && crate::encoding::binary(decoded.as_deref().unwrap_or(&raw))
+        {
+            failures.push(crate::encoding::binary_failure(&self.path, &self.language));
+            decoded = Some(Vec::new());
+        }
+        if !unclassified && failures.is_empty() {
+            if let Some(problem) = warning {
+                encoding_warnings.push(crate::encoding::diagnostic(&self.path, problem));
+            }
+        }
+        let undecodable = !failures.is_empty();
+        let content = decoded.as_deref().unwrap_or(&raw);
         let language = if unclassified {
             String::new()
         } else if self.skip || self.cached.is_some() {
@@ -128,6 +134,7 @@ impl Source {
 }
 
 pub(crate) fn run() -> io::Result<()> {
+    let workers_before = crate::syntax::isolation::worker_failures();
     let mut input = io::stdin().lock();
     let mut line = String::new();
     input.read_line(&mut line)?;
@@ -285,5 +292,6 @@ pub(crate) fn run() -> io::Result<()> {
         }
     }
     restore.check()?;
+    crate::syntax::isolation::check_workers(workers_before, &mut inv.failures);
     stream.finish(&inv, captured, summary.as_ref())
 }

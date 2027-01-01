@@ -9,9 +9,25 @@ use crate::model::Diagnostic;
 pub(crate) const UNSUPPORTED: &str = "E_UNSUPPORTED_ENCODING";
 pub(crate) const UNDECODED: &str = "W_UNDECODED_SOURCE";
 
+// Check the wire format before single-byte decoding can expand a packet.
+// Require repeated sync and adaptation/payload flags plus non-text bytes.
+fn transport_stream(data: &[u8]) -> bool {
+    data.len() >= 3 * 188
+        && data
+            .chunks_exact(188)
+            .all(|packet| packet[0] == 0x47 && packet[3] & 0x30 != 0)
+        && (std::str::from_utf8(data).is_err()
+            || data
+                .iter()
+                .any(|&b| matches!(b, 0..=8 | 14..=26 | 28..=31 | 127)))
+}
+
 /// Test the decoded source, so zero bytes in a wide encoding do not
 /// count. Keep the same content policy as the host's pre-dispatch check.
 pub(crate) fn binary(data: &[u8]) -> bool {
+    if transport_stream(data) {
+        return true;
+    }
     let control = |b: &u8| matches!(*b, 0..=8 | 14..=26 | 28..=31 | 127);
     if data.contains(&0) {
         // An unmarked wide ASCII stream is text. Leave its decoding
@@ -98,7 +114,7 @@ pub(crate) fn decode(data: &[u8]) -> Result<Option<Vec<u8>>, Undecodable> {
             .map(Some)
             .map_err(marked);
     }
-    if std::str::from_utf8(data).is_ok() {
+    if transport_stream(data) || std::str::from_utf8(data).is_ok() {
         return Ok(None);
     }
     let (mut multibyte, mut invalid) = (0, 0);
@@ -404,4 +420,16 @@ mod tests {
             .detail
             .contains("unpaired surrogate"));
     }
+}
+
+#[test]
+fn transport_packets_keep_their_wire_boundaries() {
+    let mut packet = [0xff; 188];
+    packet[..4].copy_from_slice(&[0x47, 0x1f, 0xff, 0x10]);
+    let bytes = packet.repeat(7);
+    assert!(binary(&bytes));
+    assert!(matches!(decode(&bytes), Ok(None)));
+    let mut line = [b' '; 188];
+    line[0] = b'G';
+    assert!(!binary(&line.repeat(7)));
 }

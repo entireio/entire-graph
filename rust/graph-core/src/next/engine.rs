@@ -149,11 +149,6 @@ fn apply_declarations(
 /// the extra wall time to this many parse budgets.
 const RETRY_ALONE_LIMIT: usize = 8;
 
-fn retryable_timeout(parsed: &Parsed) -> bool {
-    // A recovery timeout retains the usable declarations from the first tree.
-    !parsed.recovery_timed_out && parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
-}
-
 fn map_files<T: Send + Default, R>(
     workers: usize,
     read: impl FnOnce(&mut dyn FnMut(File)) -> R,
@@ -371,6 +366,7 @@ fn project(
         }
     };
     let full = profile == Profile::Full;
+    let workers_before = syntax::isolation::worker_failures();
     let mut inv = inventory::load(repo)?;
     timing("load");
     inv.full = full;
@@ -527,6 +523,7 @@ fn project(
     } else {
         out.externals(&inv, external)?;
     }
+    syntax::isolation::check_workers(workers_before, &mut inv.failures);
     out.summary(&inv, counts)?;
     out.flush()?;
     if let (Some(idx), Some(dest)) = (index, destination) {

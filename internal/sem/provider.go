@@ -401,7 +401,7 @@ func partialFailuresTruncated(failures []PartialFailure) bool {
 }
 
 // A completed per-file parse failure belongs to the cached answer, including
-// its diagnostic. A worker that could not start, an unreadable source or an
+// its diagnostic. A worker that could not start or an
 // unscoped timeout says nothing about the tree. Never publish that run.
 func snapshotRunDependent(summary *SnapshotSummary) bool {
 	if summary == nil {
@@ -417,7 +417,7 @@ func partialFailuresRunDependent(failures []PartialFailure) bool {
 			if failure.FilePath == "" || failure.EffectScope == EffectScopeSnapshot {
 				return true
 			}
-		case "E_PARSE_WORKER", "E_FILE_READ":
+		case "E_PARSE_WORKER":
 			return true
 		}
 	}

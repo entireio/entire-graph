@@ -11,6 +11,20 @@ import (
 	"github.com/entireio/entire-graph/internal/physicalcpu"
 )
 
+// Check packet boundaries in the raw bytes. Single-byte decoding can
+// expand the payload and hide the repeated sync and adaptation flags.
+func transportStream(raw string) bool {
+	if len(raw) < 3*188 {
+		return false
+	}
+	for i := 0; i+188 <= len(raw); i += 188 {
+		if raw[i] != 0x47 || raw[i+3]&0x30 == 0 {
+			return false
+		}
+	}
+	return !utf8.ValidString(raw) || strings.IndexFunc(raw, func(b rune) bool { return b < 9 || b > 13 && b < 32 && b != 27 || b == 127 }) >= 0
+}
+
 // Keep a text file with localized corruption recoverable. Complete clean
 // lines must account for a majority of bytes. An unmarked wide ASCII
 // stream retains its normal encoding policy, without guessing a decoder.
@@ -371,17 +385,16 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	}
 	// Test the decoded view before minification, import scans or parser
 	// dispatch. Invalid marked input keeps its encoding diagnostic.
-	if !file.ByteOrderMarked && binarySource(view) {
+	if !file.ByteOrderMarked && (transportStream(content) || binarySource(view)) {
+		if !scriptContentMatches(path, language, view) {
+			return providerFileResult{index: index, path: path}
+		}
 		result.language, result.file = language, &file
 		result.failures = []PartialFailure{{
 			Code: "E_BINARY", Severity: "warning", FilePath: path, Language: language, EffectScope: EffectScopeFile,
 			EffectOnCompleteness: "file record emitted but symbol parsing skipped",
 			Detail:               "binary content detected before parsing",
 		}}
-		if strings.IndexByte(content, 0) >= 0 && !utf8.ValidString(content) && forRust {
-			result.warnings = []ProviderWarning{{Code: UndecodedSourceCode, Severity: "warning", FilePath: path, EffectScope: EffectScopeFile,
-				EffectOnCompleteness: "file skipped as binary", Detail: "source contains NUL bytes; UTF-16 and UTF-32 are decoded only with a byte-order mark"}}
-		}
 		return result
 	}
 	if !forRust && skipFastProfilePerSymbolScan(spec, language) {

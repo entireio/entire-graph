@@ -256,12 +256,6 @@ fn apply_declarations(
 /// the extra wall time to this many parse budgets.
 const RETRY_ALONE_LIMIT: usize = 8;
 
-fn retryable_timeout(parsed: &Parsed) -> bool {
-    // A second first parse could lose the original declarations and syntax
-    // error. Keep that tree when only the recovery pass exhausted its budget.
-    !parsed.recovery_timed_out && parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
-}
-
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
     populate_for_provider(inv, workers, syntax_only, false)
 }
@@ -375,7 +369,8 @@ fn populate_stream<R>(
                 }
                 return (Vec::new(), None);
             }
-            let parsed = parse_declarations(f, full, scip_sites);
+            let parsed =
+                grouped_declarations(grouped, f, |f| parse_declarations(f, full, scip_sites));
             #[cfg(test)]
             let parsed = timeout_hook::apply(f, parsed, grouped);
             if (grouped || f.cached) && retryable_timeout(&parsed.0) {
@@ -572,6 +567,7 @@ pub fn run() -> io::Result<()> {
 /// The caller supplies the output sink. Analysis uses the local Git repository.
 pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result<()> {
     let full = profile == Profile::Full;
+    let workers_before = syntax::isolation::worker_failures();
     let mut inv = inventory::load(repo)?;
     inv.full = full;
     let mut out = stream::Stream::new(BufWriter::with_capacity(256 * 1024, output));
@@ -676,6 +672,7 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
             effect_scope:"snapshot".into(),detail:err.to_string(),..Default::default()});
     }
     out.externals(&inv, external)?;
+    syntax::isolation::check_workers(workers_before, &mut inv.failures);
     out.summary(&inv, counts)?;
     out.flush()
 }

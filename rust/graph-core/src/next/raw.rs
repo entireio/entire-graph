@@ -145,6 +145,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             ..Default::default()
         };
         if undecodable.is_none() && crate::encoding::binary(&file.content) {
+            undecoded = None;
             undecodable = Some(crate::encoding::binary_failure(&file.path, &file.language));
         }
         let (unclassified, parsed, change) = crate::syntax::isolation::guard(|| {
@@ -196,16 +197,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             (unclassified, parsed, change)
         })
         .unwrap_or_else(|(code, detail)| {
-            let failure = Diagnostic {
-                code: code.into(),
-                severity: "warning".into(),
-                file_path: file.path.clone(),
-                language: file.language.clone(),
-                effect_scope: "file".into(),
-                effect_on_semantic_completeness:
-                    "file worker failed; semantic facts may be missing".into(),
-                detail,
-            };
+            let failure = crate::worker_failure(&file.path, &file.language, code, detail);
             (
                 false,
                 Parsed {

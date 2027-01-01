@@ -171,6 +171,7 @@ fn row(out: &mut impl Write, value: impl Serialize) -> io::Result<()> {
 }
 
 pub(crate) fn run() -> io::Result<()> {
+    let workers_before = crate::syntax::isolation::worker_failures();
     let mut input = io::stdin().lock();
     let mut line = String::new();
     input.read_line(&mut line)?;
@@ -233,6 +234,7 @@ pub(crate) fn run() -> io::Result<()> {
                 {
                     crate::incremental::raw_input(&mut raw, &src.path, &content);
                 }
+                let mut warning = None;
                 let mut failures = Vec::new();
                 if !src.skip {
                     match crate::encoding::decode(&content) {
@@ -241,14 +243,39 @@ pub(crate) fn run() -> io::Result<()> {
                         Err(problem) if problem.marked => {
                             failures.push(crate::encoding::diagnostic(&src.path, problem))
                         }
-                        Err(problem) => {
-                            encoding_warnings.push(crate::encoding::diagnostic(&src.path, problem))
-                        }
+                        Err(problem) => warning = Some(problem),
                     }
                 }
-                if !src.skip && failures.is_empty() && crate::encoding::binary(&content) {
+                // Preserve frame order through the file response. An unclassified
+                // ambiguous extension has no public file or resolver entry.
+                // For skipped .inc files the host sends the minified source or
+                // the bounded prefix retained when streaming an oversized blob.
+                let unclassified = if src.cached.is_some() || !failures.is_empty() {
+                    false
+                } else if src.language == "Pascal" {
+                    crate::pascal::unrelated_include(&src.path, &content)
+                } else {
+                    !src.skip
+                        && ((src.language == "Apex"
+                            && crate::syntax::apex::unrelated_class(&src.path, &content))
+                            || crate::fallback::scripts::unclassified(
+                                &src.path,
+                                &src.language,
+                                &content,
+                            ))
+                };
+                if !unclassified
+                    && !src.skip
+                    && failures.is_empty()
+                    && crate::encoding::binary(&content)
+                {
                     failures.push(crate::encoding::binary_failure(&src.path, &src.language));
                     content.clear();
+                }
+                if !unclassified && failures.is_empty() {
+                    if let Some(problem) = warning {
+                        encoding_warnings.push(crate::encoding::diagnostic(&src.path, problem));
+                    }
                 }
                 let undecodable = !failures.is_empty();
                 let mut symbols = Vec::new();
@@ -290,24 +317,6 @@ pub(crate) fn run() -> io::Result<()> {
                         return Err(io::Error::other("invalid resolution frame"));
                     }
                 }
-                // Preserve frame order through the file response. An unclassified
-                // ambiguous extension has no public file or resolver entry.
-                // For skipped .inc files the host sends the minified source or
-                // the bounded prefix retained when streaming an oversized blob.
-                let unclassified = if src.cached.is_some() || undecodable {
-                    false
-                } else if src.language == "Pascal" {
-                    crate::pascal::unrelated_include(&src.path, &content)
-                } else {
-                    !src.skip
-                        && ((src.language == "Apex"
-                            && crate::syntax::apex::unrelated_class(&src.path, &content))
-                            || crate::fallback::scripts::unclassified(
-                                &src.path,
-                                &src.language,
-                                &content,
-                            ))
-                };
                 let language = if unclassified {
                     String::new()
                 } else if src.skip || src.cached.is_some() {
@@ -473,6 +482,7 @@ pub(crate) fn run() -> io::Result<()> {
         }
     }
     stream.status?;
+    crate::syntax::isolation::check_workers(workers_before, &mut inv.failures);
     for (path, facts) in captured {
         row(
             &mut out,

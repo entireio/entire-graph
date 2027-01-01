@@ -1,6 +1,5 @@
 stats files=4 parsed=3 symbols=1 relations=1 partial_failures=1 completeness=ok
 languages Python=semantic
-warning W_UNDECODED_SOURCE "binary.py" "source contains NUL bytes; UTF-16 and UTF-32 are decoded only with a byte-order mark"
 failure E_BINARY "binary.py" Python "binary content detected before parsing"
 file "binary.py" Python
 file "empty.py" Python

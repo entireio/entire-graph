@@ -15,7 +15,19 @@ extern "C" {
     fn graph_worker_check();
     fn graph_worker_timeout() -> !;
     fn graph_release_buffer(data: *mut u64);
-    fn graph_pack_tree(tree: *const c_void, data: *mut *mut u64, cap: *mut usize) -> usize;
+    fn graph_queue_tree(
+        tree: *const c_void,
+        data: *mut *mut u64,
+        cap: *mut usize,
+        root: *mut u64,
+    ) -> usize;
+    fn graph_pack_chunk(
+        data: *const u64,
+        index: *mut usize,
+        offset: *mut usize,
+        output: *mut u64,
+        len: usize,
+    );
     fn graph_unpack_tree(lang: *const c_void, data: *mut u64, len: usize) -> *mut c_void;
     fn graph_free_tree(tree: *mut c_void);
 }
@@ -71,8 +83,11 @@ fn grammars() -> [*const c_void; 43] {
     }
 }
 
-type Fault = (&'static str, String);
+pub(crate) type Fault = (&'static str, String);
 thread_local! {
+    static PRIMARY: Cell<bool> = const { Cell::new(false) };
+    static SECONDARY_TIMEOUT: Cell<bool> = const { Cell::new(false) };
+    static SECONDARY_FAULT: RefCell<Option<Fault>> = const { RefCell::new(None) };
     static LANGUAGES: [*const c_void; 43] = grammars();
     static WORKER: RefCell<Option<Worker>> = const {RefCell::new(None)};
     static REMAINING: Cell<Option<u64>> = const {Cell::new(None)};
@@ -80,12 +95,52 @@ thread_local! {
     static INJECT: Cell<u8> = const {Cell::new(0)};
 }
 
+pub(crate) fn retain_declarations() {
+    PRIMARY.set(false);
+}
+
+pub(crate) fn secondary_timeout() -> bool {
+    SECONDARY_TIMEOUT.get()
+}
+
+// Optional relation scans can discard errors. A provider serves one
+// snapshot, but library callers may build another in the same process.
+// Bound the fallback to failures observed during the current request.
+static WORKER_FAILURES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn worker_failures() -> usize {
+    WORKER_FAILURES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn check_workers(before: usize, failures: &mut Vec<Diagnostic>) {
+    if worker_failures() != before && !failures.iter().any(|d| d.code == "E_PARSE_WORKER") {
+        failures.push(Diagnostic {
+            code: "E_PARSE_WORKER".into(),
+            severity: "warning".into(),
+            effect_scope: "snapshot".into(),
+            detail: "parser worker unavailable during a secondary scan".into(),
+            effect_on_semantic_completeness: "relation facts may be missing".into(),
+            ..Default::default()
+        });
+    }
+}
+
+pub(crate) fn secondary_fault(path: &str) -> Option<Diagnostic> {
+    let (code, detail) = SECONDARY_FAULT.take()?;
+    Some(crate::worker_failure(path, "", code, detail))
+}
+
 // Share a file budget across masks, projections and nested parses. An
 // unwind here is purely Rust, after the failed child has been reaped.
 pub(crate) fn guard<T>(f: impl FnOnce() -> T) -> Result<T, Fault> {
+    SECONDARY_FAULT.set(None);
+    let primary = PRIMARY.replace(true);
+    let expired = SECONDARY_TIMEOUT.replace(false);
     let previous = REMAINING.replace(Some(TIMEOUT_MICROS));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     REMAINING.set(previous);
+    PRIMARY.set(primary);
+    SECONDARY_TIMEOUT.set(expired);
     result.map_err(|reason| match reason.downcast::<Fault>() {
         Ok(fault) => *fault,
         Err(_) => ("E_PARSE_ERROR", "file worker panicked".into()),
@@ -114,11 +169,18 @@ impl Parser {
     }
 
     pub(super) fn parse(&mut self, src: &[u8]) -> Option<Tree> {
+        SECONDARY_FAULT.set(None);
+        let primary = PRIMARY.replace(false);
         let remaining = REMAINING.get();
         let micros = self.micros.min(remaining.unwrap_or(TIMEOUT_MICROS));
         let result = WORKER.with_borrow_mut(|slot| {
             if micros == 0 {
                 return Err(timeout());
+            }
+            #[cfg(test)]
+            if INJECT.get() == 3 {
+                INJECT.set(0);
+                return Err(unavailable(io::Error::other("spawn failed")));
             }
             if slot.is_none() {
                 *slot = Some(Worker::start().map_err(unavailable)?);
@@ -145,10 +207,21 @@ impl Parser {
         });
         match result {
             Ok(tree) => tree,
+            Err(("E_PARSE_BUDGET", _)) if !primary => {
+                if remaining.is_some() {
+                    REMAINING.set(Some(0));
+                    SECONDARY_TIMEOUT.set(true);
+                }
+                None
+            }
             Err(fault) if remaining.is_some() => std::panic::resume_unwind(Box::new(fault)),
-            // Secondary scans already report an unavailable tree through
-            // their caller's scope diagnostic.
-            Err(_) => None,
+            Err(fault) => {
+                if fault.0 == "E_PARSE_WORKER" {
+                    WORKER_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                SECONDARY_FAULT.set(Some(fault));
+                None
+            }
         }
     }
 }
@@ -328,6 +401,7 @@ pub fn serve() -> io::Result<()> {
     let mut out = io::stdout().lock();
     let mut src = Vec::new();
     let (mut data, mut cap) = (std::ptr::null_mut(), 0);
+    let mut chunk = [0u64; 8192];
     let languages = grammars();
     out.write_all(&[0xff])?;
     out.flush()?;
@@ -359,6 +433,8 @@ pub fn serve() -> io::Result<()> {
         // Only this thread touches the parser, allocator and scanner globals.
         unsafe {
             graph_worker_begin(size);
+            // Lua keeps scanner state in process globals. Deserializing
+            // empty input does nothing, so explicitly reset both bytes.
             if grammar == tree_sitter_lua() {
                 tree_sitter_lua_external_scanner_deserialize(
                     std::ptr::null_mut(),
@@ -375,6 +451,7 @@ pub fn serve() -> io::Result<()> {
             if grammar == tree_sitter_python() {
                 match id[1] {
                     1 => std::process::abort(),
+                    4 => graph_worker_timeout(),
                     2 => std::thread::sleep(std::time::Duration::from_secs(30)),
                     _ => {}
                 }
@@ -385,15 +462,28 @@ pub fn serve() -> io::Result<()> {
             let len = if tree.is_null() {
                 0
             } else {
-                let len = graph_pack_tree(tree, &mut data, &mut cap);
-                ts_tree_delete(tree);
-                len
+                graph_queue_tree(tree, &mut data, &mut cap, &mut chunk[0])
             };
-            DEADLINE.store(0, Relaxed);
             out.write_all(&(len as u32).to_ne_bytes())?;
-            if len != 0 {
-                out.write_all(std::slice::from_raw_parts(data.cast(), len * 8))?;
+            let (mut index, mut offset, mut start) = (0, 0, 1);
+            let mut left = len;
+            while left != 0 {
+                let n = left.min(chunk.len());
+                graph_pack_chunk(
+                    data,
+                    &mut index,
+                    &mut offset,
+                    chunk[start..].as_mut_ptr(),
+                    n - start,
+                );
+                out.write_all(std::slice::from_raw_parts(chunk.as_ptr().cast(), n * 8))?;
+                left -= n;
+                start = 0;
             }
+            if !tree.is_null() {
+                ts_tree_delete(tree);
+            }
+            DEADLINE.store(0, Relaxed);
             out.flush()?;
             if cap > 8192 {
                 graph_release_buffer(data);
@@ -441,4 +531,76 @@ fn stalled_scanner_cannot_ignore_the_deadline() {
         let _ = Parser::new(unsafe { tree_sitter_python() }).parse(b"pass");
     });
     assert!(matches!(result, Err(("E_PARSE_BUDGET", _))));
+}
+
+#[test]
+fn secondary_deadlines_retain_fresh_and_cached_declarations() {
+    for cached in [false, true] {
+        let mut file = File {
+            path: "partial.py".into(),
+            language: "Python".into(),
+            cached,
+            ..Default::default()
+        };
+        let kept = crate::process_guarded(&mut file, |file| {
+            let mut parser = Parser::new(unsafe { tree_sitter_python() });
+            if !cached {
+                assert!(parser.parse(b"def live(): pass").is_some());
+            }
+            file.symbols.push(Symbol {
+                name: "live".into(),
+                ..Default::default()
+            });
+            INJECT.set(4);
+            assert!(parser.parse(b"pass").is_none());
+            true
+        });
+        assert!(kept && !file.skip);
+        assert_eq!(file.symbols[0].name, "live");
+        assert_eq!(file.failures.len(), 1);
+        assert_eq!(file.failures[0].code, "E_PARSE_TIMEOUT");
+    }
+}
+
+#[test]
+fn grouped_native_deadline_enters_retry_queue() {
+    let mut file = File {
+        path: "busy.py".into(),
+        language: "Python".into(),
+        ..Default::default()
+    };
+    INJECT.set(4);
+    let retry = crate::process_guarded(&mut file, |f| {
+        let (parsed, _) = crate::grouped_declarations::<()>(true, f, |_| {
+            let _ = Parser::new(unsafe { tree_sitter_python() }).parse(b"pass");
+            (Parsed::default(), None)
+        });
+        crate::retryable_timeout(&parsed)
+    });
+    assert!(retry && !file.skip);
+    assert!(crate::process_guarded(&mut file, |_| {
+        Parser::new(unsafe { tree_sitter_python() })
+            .parse(b"pass")
+            .is_some()
+    }));
+}
+
+#[test]
+fn secondary_start_failure_is_not_a_timeout() {
+    let before = worker_failures();
+    INJECT.set(3);
+    assert!(Parser::new(unsafe { tree_sitter_python() })
+        .parse(b"pass")
+        .is_none());
+    let diagnostic = super::diagnostic("scan.py", "E_PARSE_TIMEOUT", "expired".into());
+    assert_eq!(diagnostic.code, "E_PARSE_WORKER");
+    assert_eq!(diagnostic.file_path, "scan.py");
+    assert!(diagnostic.detail.contains("spawn failed"));
+    let mut failures = vec![diagnostic];
+    check_workers(before, &mut failures);
+    assert_eq!(failures.len(), 1);
+    failures.clear();
+    check_workers(before, &mut failures);
+    assert_eq!(failures[0].code, "E_PARSE_WORKER");
+    assert_eq!(failures[0].effect_scope, "snapshot");
 }

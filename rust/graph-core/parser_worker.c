@@ -103,38 +103,75 @@ _Static_assert(sizeof(SubtreeHeapData) % sizeof(Slot) == 0, "data stride");
 #define DATA (sizeof(SubtreeHeapData) / sizeof(Slot))
 #define SLOTS (FRAME / sizeof(Slot))
 
-size_t graph_pack_tree(const TSTree *tree, Slot **buffer, size_t *capacity) {
-    size_t end = 1;
+// Queue only the non-inline nodes. Holding a complete copy of a dense
+// tree alongside the parser's tree could exhaust the allocation budget
+// during transfer even when both trees fit their respective limits.
+size_t graph_queue_tree(const TSTree *tree, Slot **buffer, size_t *capacity, Slot *root) {
+    size_t count = 0, end = 1;
     if (!*capacity) {
         *capacity = 1024;
         *buffer = allocate(*capacity * sizeof(Slot));
     }
     Slot *a = *buffer;
-    a[0].node = tree->root;
-    for (size_t i = 0; i < end;) {
-        size_t count = i ? a[i++].count : 1;
-        for (size_t j = 0; j < count; j++, i++) {
-            Subtree t = a[i].node;
-            if (t.data.is_inline) continue;
-            size_t n = t.ptr->child_count;
-            if (n > SLOTS || end + 1 + n + DATA > SLOTS) _Exit(MEMORY_EXIT);
-            size_t next = end + 1 + n + DATA;
-            if (next > *capacity) {
-                size_t extra = next < (1u << 20) ? next : next / 4;
-                *capacity = next + extra > SLOTS ? SLOTS : next + extra;
+    Subtree t = tree->root;
+    if (t.data.is_inline) root->node = t;
+    else {
+        root->count = 0;
+        a[count++].node = t;
+    }
+    for (size_t i = 0; i < count; i++) {
+        t = a[i].node;
+        size_t n = t.ptr->child_count;
+        if (n > SLOTS || end + 1 + n + DATA > SLOTS) _Exit(MEMORY_EXIT);
+        end += 1 + n + DATA;
+        const Subtree *children = ts_subtree_children(t);
+        for (size_t j = 0; j < n; j++) {
+            if (children[j].data.is_inline) continue;
+            if (count == *capacity) {
+                *capacity *= 2;
                 a = *buffer = resize(a, *capacity * sizeof(Slot));
             }
-            a[i].count = 0;
-            a[end++].count = n;
-            memcpy(a + end, ts_subtree_children(t), ts_subtree_alloc_size(n));
-            SubtreeHeapData *data = (void *)(a + end + n);
-            if (!n && data->has_external_tokens)
-                memset(&data->external_scanner_state, 0, sizeof(data->external_scanner_state));
-            end = next;
+            a[count++].node = children[j];
         }
-        if (i != 1) i += DATA;
     }
     return end;
+}
+
+// Write breadth-first blocks into a fixed-size window. The first slot
+// of every block is its child count. A wide block can span windows.
+void graph_pack_chunk(const Slot *queue, size_t *index, size_t *offset,
+                      Slot *out, size_t len) {
+    size_t used = 0;
+    while (used < len) {
+        Subtree t = queue[*index].node;
+        size_t n = t.ptr->child_count;
+        const Subtree *children = ts_subtree_children(t);
+        if (*offset == 0) {
+            out[used++].count = n;
+            *offset = 1;
+        }
+        while (used < len && *offset <= n) {
+            Subtree child = children[*offset - 1];
+            if (child.data.is_inline) out[used].node = child;
+            else out[used].count = 0;
+            used++;
+            (*offset)++;
+        }
+        if (used == len) break;
+        SubtreeHeapData data = *t.ptr;
+        if (!n && data.has_external_tokens)
+            memset(&data.external_scanner_state, 0, sizeof(data.external_scanner_state));
+        size_t at = *offset - 1 - n;
+        size_t take = DATA - at;
+        if (take > len - used) take = len - used;
+        memcpy(out + used, (const char *)&data + at * sizeof(Slot), take * sizeof(Slot));
+        used += take;
+        *offset += take;
+        if (at + take == DATA) {
+            (*index)++;
+            *offset = 0;
+        }
+    }
 }
 
 // Check every block boundary before installing process-local pointers.

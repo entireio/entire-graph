@@ -390,6 +390,11 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 		packet[i] = byte(i)
 	}
 	packet[0] = 0x47
+	var filler strings.Builder
+	for i := 0; i < 128; i++ {
+		filler.Write([]byte{0x47, 0x1f, 0xff, 0x10 | byte(i%16)})
+		filler.WriteString(strings.Repeat("\xff", 184))
+	}
 	for _, route := range []string{"", "all"} {
 		t.Setenv("ENTIRE_GRAPH_NEXT", route)
 		for _, tc := range []struct{ path, body, language, code string }{
@@ -397,6 +402,9 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 			{"edge.rb", heredoc(256), "Ruby", "E_PARSE_CRASH"},
 			{"long.rb", heredoc(300), "Ruby", "E_PARSE_CRASH"},
 			{"budget.ts", strings.Repeat("x=/[;\n", 8192), "TypeScript", "E_PARSE_MEMORY"},
+			{"short.ts", filler.String()[:7*188], "TypeScript", "E_BINARY"},
+			{"filler.ts", filler.String(), "TypeScript", "E_BINARY"},
+			{"bad.ts", "\x00\xff\x01\x02", "TypeScript", "E_BINARY"},
 			{"video.ts", strings.Repeat(string(packet), 128), "TypeScript", "E_BINARY"},
 			{"zeros.ts", strings.Repeat("\x00", 900000), "TypeScript", "E_BINARY"},
 		} {
@@ -405,6 +413,7 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 				initRepo(t, repo)
 				writeFile(t, repo, "live.py", "def target():\n    return 1\n\ndef caller():\n    return target()\n")
 				writeFile(t, repo, "real.ts", "export function real() { return 1 }\n")
+				writeFile(t, repo, "disk.vhd", "conectix"+strings.Repeat("\x00", 64))
 				writeFile(t, repo, tc.path, tc.body)
 				git(t, repo, "add", ".")
 				git(t, repo, "commit", "-m", "mixed source")
@@ -413,6 +422,9 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 					snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts, dir)
 					if err != nil || hit != wantHit || !hasRelationBySymbolName(snap, "CALLS", "caller", "target") {
 						t.Fatalf("healthy caller or replay missing: hit=%v err=%v header=%+v", hit, err, snap.Header)
+					}
+					if len(snap.Files) != 3 || hasCode(snap.Header.Warnings, UndecodedSourceCode) {
+						t.Fatalf("unexpected inventory or text warning: %+v %+v", snap.Files, snap.Header.Warnings)
 					}
 					found := false
 					for _, symbol := range snap.Symbols {
@@ -474,5 +486,16 @@ func TestBinaryContentEvidence(t *testing.T) {
 		if binarySource(test.text) != test.binary {
 			t.Errorf("incorrect classification of %q", test.text)
 		}
+	}
+}
+
+func TestFileReadFailureKeepsCachePolicy(t *testing.T) {
+	failures := []PartialFailure{{Code: "E_FILE_READ", FilePath: "missing.go", EffectScope: EffectScopeFile}}
+	if partialFailuresRunDependent(failures) {
+		t.Fatal("ordinary read error made the entire snapshot uncacheable")
+	}
+	failures = append(failures, PartialFailure{Code: "E_PARSE_WORKER", FilePath: "scan.ts", EffectScope: EffectScopeFile})
+	if !partialFailuresRunDependent(failures) {
+		t.Fatal("transient worker failure permitted snapshot reuse")
 	}
 }
