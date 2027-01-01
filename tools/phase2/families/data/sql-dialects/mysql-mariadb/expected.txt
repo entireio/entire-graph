@@ -1,0 +1,17 @@
+# Checked against sql/sql_yacc.yy, sql/sql_lex.cc and client/mysql.cc of MariaDB/server at a31c18c2029a. Only CALLS and USES_TYPE edges are listed.
+table orders
+table prices
+table only_maria
+function helper
+trigger orders_ad
+function twice
+function total_of
+event tick
+CALLS orders_ad -> helper
+CALLS total_of -> twice
+CALLS tick -> helper
+CALLS file -> helper
+USES_TYPE file -> orders
+USES_TYPE helper -> orders
+USES_TYPE helper -> prices
+USES_TYPE orders_ad -> orders

@@ -1,0 +1,14 @@
+# Checked against sql/sql_yacc.yy, sql/sql_lex.cc and client/mysql.cc of mysql/mysql-server at 4573da3722ad. Only CALLS and USES_TYPE edges are listed.
+table orders
+table lines
+trigger lines_ad
+event purge
+function tidy
+view recent
+CALLS purge -> tidy
+USES_TYPE lines -> orders
+USES_TYPE file -> orders
+USES_TYPE lines_ad -> lines
+USES_TYPE lines_ad -> orders
+USES_TYPE tidy -> lines
+USES_TYPE recent -> orders

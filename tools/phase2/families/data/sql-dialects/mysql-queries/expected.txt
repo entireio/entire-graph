@@ -1,0 +1,38 @@
+# Checked against sql/sql_yacc.yy, sql/sql_lex.cc and client/mysql.cc of mysql/mysql-server at 4573da3722ad. Only CALLS and USES_TYPE edges are listed.
+table a
+table b
+table c
+view v1
+view v2
+view v3
+view v4
+view v5
+function p1
+function p2
+function p3
+function p4
+function p5
+function p6
+USES_TYPE v1 -> a
+USES_TYPE v1 -> b
+USES_TYPE v2 -> a
+USES_TYPE v3 -> a
+USES_TYPE v3 -> b
+USES_TYPE v4 -> c
+USES_TYPE v5 -> a
+USES_TYPE p1 -> a
+USES_TYPE p1 -> b
+USES_TYPE p2 -> a
+USES_TYPE p2 -> b
+USES_TYPE p2 -> c
+USES_TYPE p3 -> a
+USES_TYPE p3 -> b
+USES_TYPE p3 -> c
+USES_TYPE file -> a
+USES_TYPE p4 -> b
+USES_TYPE p5 -> a
+USES_TYPE p5 -> b
+USES_TYPE p5 -> c
+USES_TYPE p6 -> a
+USES_TYPE p6 -> b
+USES_TYPE p6 -> c
