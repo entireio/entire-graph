@@ -20,7 +20,8 @@ func BoundedRegularBlobs(ctx context.Context, repo, tree string) (map[string]Reg
 	if err := validateTreeish(tree); err != nil {
 		return nil, err
 	}
-	cmd := newCmd(ctx, repo, "git", "ls-tree", "-r", "-l", "-z", "--end-of-options", tree)
+	cmd, cmdStop := newCmd(ctx, repo, "git", "ls-tree", "-r", "-l", "-z", "--end-of-options", tree)
+	defer cmdStop()
 	blobs := make(map[string]RegularBlob)
 	var malformed bool
 	err := visitBoundedWorktreePathOutput(cmd, func(record string) bool {
@@ -80,7 +81,8 @@ func RegularBlobsAt(ctx context.Context, repo, tree string, paths []string) (map
 			args = append(args, ":(literal)"+path)
 		}
 		var malformed bool
-		err := visitBoundedWorktreePathOutput(newCmd(ctx, repo, "git", args...), func(record string) bool {
+		cmd, cmdStop := newCmd(ctx, repo, "git", args...)
+		err := visitBoundedWorktreePathOutput(cmd, func(record string) bool {
 			meta, path, found := strings.Cut(record, "\t")
 			if _, ok := known[path]; !found || !ok {
 				malformed = true
@@ -93,6 +95,7 @@ func RegularBlobsAt(ctx context.Context, repo, tree string, paths []string) (map
 			malformed = !addRegularBlob(blobs, len(tree), record)
 			return !malformed
 		})
+		cmdStop()
 		if err != nil {
 			return nil, err
 		}

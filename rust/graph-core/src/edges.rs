@@ -803,7 +803,8 @@ pub(crate) fn resolve_masked_with_sites(
             .find(|s| s.kind == "component" && js(&f.language));
         if js(&f.language) && !scope_failed {
             // Top-level references have the same owner as top-level calls.
-            calls.value_references(component.map_or(&f.id, |s| &s.id), emit);
+            let owner = component.map_or(&f.id, |s| &s.id);
+            calls.value_references(owner, &vue_renders.values, emit);
         }
         if inv.full && f.language == "Python" {
             calls.python_value_references(emit);

@@ -85,8 +85,10 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_SWIFT_CALLERS_MAY_BE_MISSING` | `snapshot` | The Swift caller list is empty. Check the source for calls that Graph could not resolve. |
 | `W_UNDECODED_SOURCE` | `file` | The file is neither UTF-8 nor a decodable encoding and was parsed as is; ASCII identifiers survive, other text may not. |
 | `W_UNSUPPORTED_FILE` | `file` | A changed file has no parser or no content (such as a submodule), so `diff` does not analyse its changes. |
+| `W_UNUSED_SCAN_INCOMPLETE` | `snapshot` | `unused` could not search some files for names, so a definition it lists as unused may be named there. |
 | `W_VALUE_REFERENCES_UNMODELLED` | `snapshot` | Caller lists for a Go function or method leave out value references (assigned, passed or stored); check the suggested `grep` hits. |
 | `W_WALK_MOUNT_SKIPPED` | `snapshot` | A directory that is a mount point was not read, so source under it is absent. |
 | `W_WALK_UNREADABLE_DIRECTORY` | `snapshot` | The filesystem walk could not read some directories, so source under them is missing. |
-| `W_WALK_UNREADABLE_IGNORE_POLICY` | `snapshot` | A directory's `.gitignore` could not be read within its limits, so everything under it is left out. |
+| `W_WALK_UNREADABLE_IGNORE_POLICY` | `snapshot` | A nonregular or unreadable ignore file was skipped, or a pattern failed to compile. A skipped pattern leaves other rules active. Its warning names the policy file and up to eight line numbers, with a count of further failures. A directory whose policy exceeds the walk limits is omitted. |
+| `W_WALK_UNREADABLE_MANIFEST` | `snapshot` | The walk skipped a named manifest that was unreadable or nonregular. Import resolution may be incomplete. |
 | `W_WORKTREE_SNAPSHOT` | `snapshot` | The snapshot was read from the working tree and is not cached; use `--head` for the cached committed tree. |

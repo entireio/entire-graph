@@ -107,6 +107,12 @@ type neighborFocus struct {
 	// cut the list above it; absent when the list is whole.
 	IncomingTotal int `json:"incoming_total,omitempty"`
 	OutgoingTotal int `json:"outgoing_total,omitempty"`
+	// ValueReferences are the uses of the symbol as a value, up to --limit, and
+	// ValueReferencesTotal counts them all. They are present when the answer
+	// lists callers without following X-ENTIRE:REFERENCES, so an empty caller
+	// list is not read as "unused".
+	ValueReferences      []neighborEdge `json:"value_references,omitempty"`
+	ValueReferencesTotal int            `json:"value_references_total,omitempty"`
 }
 
 type neighborResponse struct {
@@ -407,6 +413,14 @@ func parseNeighborFlags(args []string) (neighborFlags, error) {
 	return flags, nil
 }
 
+// countsValueReferences reports whether the answer lists callers without
+// following value references, so the uses it leaves out are counted beside them.
+func (flags neighborFlags) countsValueReferences() bool {
+	requested := flags.relations()
+	return flags.Direction != "out" && slices.Contains(requested, "CALLS") &&
+		!slices.Contains(requested, valueReferenceRelation)
+}
+
 // scopedSnapshot keeps the original graph's resolutions. Only endpoints in
 // the directory enter the lookup, so other definitions cannot cause ambiguity
 // or crowd out a fuzzy match, and other edges consume no limit or path slots.
@@ -532,7 +546,20 @@ func buildNeighborResponseFromReader(
 	incomingTotals := make(map[string]int, len(focuses))
 	outgoingTotals := make(map[string]int, len(focuses))
 	requested := flags.relations()
+	valueReferences := make(map[string][]neighborEdge)
+	valueReferenceTotals := make(map[string]int)
+	countValues := flags.countsValueReferences()
 	for _, relation := range snapshot.Relations {
+		if relation.Type == valueReferenceRelation && focusIDs[relation.ToID] && countValues {
+			// A function that passes itself on is not a use by anyone else.
+			if endpoint, ok := endpoints[relation.FromID]; ok && relation.FromID != relation.ToID && neighborEndpointAllowed(endpoint, flags) {
+				valueReferenceTotals[relation.ToID]++
+				valueReferences[relation.ToID] = appendBoundedNeighborEdge(
+					valueReferences[relation.ToID], edgeForRelation("in", endpoint, relation), flags.Limit,
+				)
+			}
+			continue
+		}
 		if !neighborRelationMatches(requested, relation.Type) || sem.RecursiveCall(relation) {
 			continue
 		}
@@ -558,7 +585,11 @@ func buildNeighborResponseFromReader(
 			Symbol:   endpointForSymbol(focus),
 			Incoming: incomingByFocus[focus.ID],
 			Outgoing: outgoingByFocus[focus.ID],
+
+			ValueReferences:      valueReferences[focus.ID],
+			ValueReferencesTotal: valueReferenceTotals[focus.ID],
 		}
+		sortNeighborEdges(entry.ValueReferences)
 		if entry.Incoming == nil {
 			entry.Incoming = []neighborEdge{}
 		}
@@ -599,7 +630,7 @@ func buildNeighborResponseFromReader(
 	// value reference could be the missing caller, unless the list already follows
 	// value references. See value_refs.go.
 	if len(focuses) == 1 && slices.Contains(requested, "CALLS") && neighborDirectionQueried(flags.Direction, "in") {
-		if !slices.Contains(requested, "X-ENTIRE:REFERENCES") {
+		if !slices.Contains(requested, valueReferenceRelation) {
 			response.Warnings = withValueReferenceDisclosure(response.Warnings, endpointForSymbol(focuses[0]))
 		}
 		response.Warnings = withInventoryMentionDisclosure(response.Warnings, snapshot, endpointForSymbol(focuses[0]), readSource)
@@ -632,6 +663,11 @@ func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRe
 				edges[i].EvidenceState = capEdgeEvidence(edges[i].EvidenceState, flagged, match.Symbol.FilePath, edges[i].Endpoint.FilePath)
 				states = append(states, edges[i].EvidenceState)
 			}
+		}
+		// The uses listed beside the callers do not decide the answer's state.
+		uses := match.ValueReferences
+		for i := range uses {
+			uses[i].EvidenceState = capEdgeEvidence(uses[i].EvidenceState, flagged, match.Symbol.FilePath, uses[i].Endpoint.FilePath)
 		}
 	}
 	worst := sem.WorstEvidenceState(states...)
@@ -1004,6 +1040,9 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 			if len(tests) > 0 {
 				writeNeighborEdgeList(out, "Test callers", tests, budget)
 			}
+			if note := valueReferenceSummary(match); note != "" {
+				fmt.Fprintln(out, note)
+			}
 			if note := valueReferenceNote(response.Warnings, match.Symbol.Name); note != "" {
 				fmt.Fprintln(out, note)
 			}
@@ -1146,6 +1185,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 				"!value-refs-unmodelled: "+valueReferenceGrep(match.Symbol.Name)+"\n",
 				"!value-refs-unmodelled\n",
 			)
+		}
+		if note := valueReferenceSummary(match); note != "" {
+			appendVariant(note+"\n", fmt.Sprintf("!value-references: %d\n", match.ValueReferencesTotal))
 		}
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")

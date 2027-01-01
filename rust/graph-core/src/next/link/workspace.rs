@@ -869,7 +869,8 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             .find(|s| s.kind == "component" && rules.script != Script::None);
         if rules.script != Script::None && !scope_failed {
             // Top-level references have the same owner as top-level calls.
-            calls.value_references(component.map_or(&f.id, |s| &s.id), emit);
+            let owner = component.map_or(&f.id, |s| &s.id);
+            calls.value_references(owner, &vue_renders.values, emit);
         }
         if inv.full && rules.names == Names::Python {
             calls.python_value_references(emit);

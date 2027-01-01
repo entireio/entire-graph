@@ -112,6 +112,8 @@ type cachedCPPSymbol struct {
 type cachedSearchSnapshot struct {
 	encodeContext context.Context // Only set during explicit, verified publication.
 	publication   *storePublication
+	// Preserve outgoing ownership across a complete snapshot replacement.
+	priorCounts *searchSnapshotCounts
 	// Older entries without parser provenance remain usable for clean hits.
 	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
 	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`
@@ -847,6 +849,22 @@ func PreindexProviderSnapshot(
 	)
 }
 
+// Tests can evict or replace the optimistic read before we acquire its pin.
+var beforeSearchHitPin func()
+
+func searchEntryGeneration(entry cacheEntry) fs.FileInfo {
+	root, err := os.OpenRoot(entry.root)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	info, err := root.Lstat(entry.relative)
+	if err != nil || !info.Mode().IsRegular() || pathMayRedirect(info) {
+		return nil
+	}
+	return info
+}
+
 // preindexProviderSnapshotWithPersistenceVerifier takes the function that re-reads a persisted
 // entry's digest as a parameter so tests can observe or fail that read.
 func preindexProviderSnapshotWithPersistenceVerifier(
@@ -893,7 +911,9 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	// A forced rebuild skips the query pipeline, which is where a use is
 	// otherwise noted; noting it here covers both, and the second is a no-op.
 	// It also sweeps stale staging files unconditionally (see noteIndexCacheVersionUse).
-	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
+	if budget := noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion()); budget != nil {
+		ctx = context.WithValue(ctx, reclaimBudgetKey{}, budget)
+	}
 	repositoryKey := repoKey(setup, absRepo)
 	options.indexScope = cacheCheckoutScope(absRepo, setup)
 	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, setup)
@@ -932,33 +952,47 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if options.IndexFilesReused != nil {
 		*options.IndexFilesReused = 0
 	}
-	// The load below writes nothing (persistBuilt is false), so a digest it
-	// hashes while checking the store sidecar still describes the entry when
-	// the hit's sidecar repair checks it again.
-	hitCtx := withEntryDigestMemo(ctx)
+	var pin *completeBuildLock
+	var hitCtx context.Context
 	damage := &cacheDamageNote{}
-	// Setup has already pinned a complete, non-derived entry. Use the
-	// same validating reader as queries without repeating HEAD and key discovery.
+	options.cacheDamage = damage
+	load := func() bool {
+		// Neither a digest nor a validated store survives a generation change.
+		hitCtx = withEntryDigestMemo(ctx)
+		cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx)
+		if !ok || cached.DerivedFrom != "" {
+			return false
+		}
+		snapshot = cached.Snapshot
+		return true
+	}
 	if !options.ForceRebuild {
-		options.cacheDamage = damage
-		if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
-			snapshot, cacheHit = cached.Snapshot, true
+		// The lock file survives eviction. Check the snapshot itself across
+		// the optimistic load, including when a busy key prevents pinning.
+		before := searchEntryGeneration(entry)
+		if before != nil && load() {
+			if beforeSearchHitPin != nil {
+				beforeSearchHitPin()
+			}
+			pin = tryPinSearchEntry(entry, key)
+			after := searchEntryGeneration(entry)
+			cacheHit = after != nil && os.SameFile(before, after) &&
+				before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
 		}
 	}
 	if !cacheHit {
-		// Publish under the same lock as cold queries. A waiter checks
-		// the complete entry again before interpreting a leftover journal.
-		lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion(), key)
-		if lockErr != nil {
-			return ProviderSnapshot{}, false, lockErr
-		}
-		defer lock.release()
-		if !options.ForceRebuild && lock != nil {
-			if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
-				snapshot, cacheHit = cached.Snapshot, true
+		if pin == nil {
+			lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion(), key)
+			if lockErr != nil {
+				return ProviderSnapshot{}, false, lockErr
 			}
+			pin = lock
 		}
+		// A replacement is a fresh load under the lock. A missing or
+		// invalid generation follows the normal verified build path.
+		cacheHit = !options.ForceRebuild && pin != nil && load()
 	}
+	defer pin.release()
 	if !cacheHit {
 		if options.extraction != nil {
 			defer func() { options.extraction.fragments.close() }()
@@ -1019,11 +1053,22 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// start failing on, say, a full disk. The complete entry is durable and
 		// every lookup falls back to it. The failure is surfaced as a header
 		// warning instead, never dropped.
+		if options.IndexFilesReused != nil {
+			*options.IndexFilesReused = snapshot.Header.Stats.Files
+		}
+		// Only a pinned hit can change ownership or repair the store.
+		// A busy hit still has the same validated read as any other hit.
+		var newGroup bool
+		if pin != nil {
+			newGroup, _ = updateSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot, Tree: tree, RepoScope: options.indexScope}, hitCtx)
+		} else if err := ctx.Err(); err != nil {
+			return ProviderSnapshot{}, false, err
+		}
 		repairStart := time.Now()
 		if searchStoreEnabled() {
 			pub.stats.Mode = "cache_hit"
 		}
-		repairErr := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey, pub)
+		repairErr := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey, pub, pin != nil)
 		if repairErr != nil {
 			pub.stats = IndexStoreStats{Mode: "failed"}
 		}
@@ -1036,15 +1081,16 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 			}
 			snapshot = withSearchStoreUnavailable(snapshot, err)
 		}
-		// The counts file holds what this run reports. It may be missing (an entry from an
-		// earlier build) or differ: the key covers the tree, but a full-profile hit recomputes
-		// Stats.Relations from this commit's history. Best effort, like every counts write.
-		stats := snapshot.Header.Stats
-		if symbols, relations, ok := readSearchSnapshotCounts(entry); !ok || symbols != stats.Symbols || relations != stats.Relations {
-			_ = writeSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot})
+		if pin == nil {
+			return snapshot, true, nil
 		}
-		if options.IndexFilesReused != nil {
-			*options.IndexFilesReused = stats.Files
+		// All repairs have landed. A retired projection needs to probe
+		// this same parent key during the warm reclamation pass.
+		pin.release()
+		if strings.HasPrefix(repositoryKey, "local/") || !searchStoreEnabled() {
+			// A first claim publishes an entry into a new repository's
+			// window, even if its local ID prefix needs no private store.
+			retainSearchSnapshot(ctx, entry, &cachedSearchSnapshot{Snapshot: snapshot, Tree: tree, RepoScope: options.indexScope}, !newGroup)
 		}
 		return snapshot, true, nil
 	}
@@ -1136,6 +1182,7 @@ func persistVerifiedSearchSnapshot(
 		return nil, err
 	}
 	cache.encodeContext = ctx
+	cache.priorCounts = snapshotClaims(ctx, entry, cache)
 	var verifyErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		written, err := entry.writeDigest("snapshot", cache)
@@ -1157,6 +1204,9 @@ func persistVerifiedSearchSnapshot(
 			// writeSearchSnapshotAndStore; it is returned as storeErr.
 			start := time.Now()
 			storeErr = writeSearchStoreSidecar(ctx, entry, written.String(), &cache)
+			if !searchStoreEnabled() || storeErr != nil {
+				retainSearchSnapshot(ctx, entry, &cache, false)
+			}
 			if timings != nil {
 				timings.StorePublication = time.Since(start).Seconds() * 1000
 			}
@@ -1671,6 +1721,7 @@ func deriveSearchView(ctx context.Context, sc sourceContext, providerVersion str
 		Relations: relationsByType,
 		Health:    calculateGraphHealth(selective.Files, failures, selective.Header.Stats),
 	}
+	degradeForIgnorePolicy(&selective.Header.Completeness, selective.Header.Warnings)
 	selective.Header.Stats.CompletenessLevel = selective.Header.Completeness.Health.Status
 	selective.Header.TotalsInSummary = false
 	return selective, nil
@@ -2388,8 +2439,10 @@ const searchSnapshotCountsMaxBytes = 4 << 10
 // and relations. It is stored beside the entry as raw JSON, so the status line reads it without
 // decoding the entry.
 type searchSnapshotCounts struct {
-	Symbols   *int `json:"symbols"`
-	Relations *int `json:"relations"`
+	External  bool               `json:"external_retention,omitempty"`
+	Retention *snapshotRetention `json:"retention,omitempty"`
+	Symbols   *int               `json:"symbols"`
+	Relations *int               `json:"relations"`
 }
 
 // searchSnapshotCountsEntryFor is the ONE place the counts file's name is derived from its entry:
@@ -2412,46 +2465,171 @@ func searchSnapshotCountsEntryFor(entry cacheEntry) cacheEntry {
 // without a size (on Windows a render holding the old file open can make the replacing rename
 // fail).
 func writeSearchSnapshotCounts(entry cacheEntry, cache cachedSearchSnapshot) error {
+	_, err := updateSearchSnapshotCounts(entry, cache, nil)
+	return err
+}
+
+// A forced rewrite replaces both sources of the original checkout. Read
+// its claims under the key lock before either rename, just as on a hit.
+// Recovered records have no totals so publication always repairs the pair.
+func snapshotClaims(ctx context.Context, entry cacheEntry, cache cachedSearchSnapshot) *searchSnapshotCounts {
+	if !strings.HasPrefix(cache.Snapshot.Header.RepoKey, "local/") {
+		return nil
+	}
+	dir, err := openCacheEntryDirectory(entry)
+	if err != nil {
+		return nil
+	}
+	defer dir.Close()
+	key := strings.TrimSuffix(filepath.Base(entry.relative), ".json.gz")
+	if _, err := dir.Lstat(key + ".json.gz"); errors.Is(err, fs.ErrNotExist) {
+		if _, err := dir.Lstat(key + ".sqlite"); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+	return recoverSnapshotClaims(ctx, dir, key, cache.Tree)
+}
+
+func recoverSnapshotClaims(ctx context.Context, dir *os.Root, key, tree string) *searchSnapshotCounts {
+	name := key + ".counts.json"
+	prior := readRetentionCounts(dir, name)
+	if !prior.needsOwnership() && prior.Retention.Tree == tree && strings.HasPrefix(prior.Retention.Header.RepoKey, "local/") {
+		return prior
+	}
+	if saved := savedLocalClaims(dir, key, tree); saved != nil {
+		return &searchSnapshotCounts{Retention: saved}
+	}
+	meta := legacyRetention(ctx, dir, key)
+	if meta != nil && meta.Tree == tree && strings.HasPrefix(meta.Header.RepoKey, "local/") {
+		return &searchSnapshotCounts{Retention: meta}
+	}
+	return nil
+}
+
+func savedLocalClaims(dir *os.Root, key, tree string) *snapshotRetention {
+	// An unreadable pointer need not mean the separate list was lost.
+	// A padded record may also contain intact claims. Keep reads bounded.
+	for _, file := range []string{key + ".counts.json", key + ".owners.json"} {
+		saved := readCountsFile(dir, file, maxRetentionBytes)
+		if !saved.needsOwnership() && saved.Retention.Tree == tree && strings.HasPrefix(saved.Retention.Header.RepoKey, "local/") {
+			return saved.Retention
+		}
+	}
+	return nil
+}
+
+// Report a new repository claim separately from a change to totals or
+// another checkout joining the same common directory.
+func updateSearchSnapshotCounts(entry cacheEntry, cache cachedSearchSnapshot, hit context.Context) (bool, error) {
 	if err := refuseTruncatedSnapshot(cache); err != nil {
-		return err
+		return false, err
 	}
 	stats := cache.Snapshot.Header.Stats
-	data, err := json.Marshal(searchSnapshotCounts{Symbols: &stats.Symbols, Relations: &stats.Relations})
-	if err != nil {
-		return err
-	}
 	counts := searchSnapshotCountsEntryFor(entry)
 	directory, err := openCacheEntryDirectory(counts)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer directory.Close()
+	record := searchSnapshotCounts{Symbols: &stats.Symbols, Relations: &stats.Relations}
+	name := filepath.Base(counts.relative)
+	prior := cache.priorCounts
+	if hit != nil && strings.HasPrefix(cache.Snapshot.Header.RepoKey, "local/") {
+		prior = recoverSnapshotClaims(hit, directory, name[:64], cache.Tree)
+	} else if prior == nil {
+		prior = readRetentionCounts(directory, name)
+	}
+	var meta *snapshotRetention
+	if prior != nil {
+		meta = prior.Retention
+	}
+	header := cache.Snapshot.Header
+	newGroup := false
+	if strings.HasPrefix(header.RepoKey, "local/") {
+		if hit != nil && meta == nil {
+			return false, errors.New("cannot recover original snapshot ownership")
+		}
+		owner, ok := localConsumer(header.RepoRoot, cache.RepoScope, header.RepoKey)
+		if !ok {
+			return false, errors.New("cannot identify checkout")
+		}
+		if meta == nil || meta.Tree != cache.Tree {
+			meta = &snapshotRetention{Tree: cache.Tree, Header: retentionHeader{RepoKey: header.RepoKey, RepoRoot: header.RepoRoot}}
+		}
+		updated := *meta
+		updated.Scope = cache.RepoScope
+		if !slices.Contains(meta.Consumers, owner) {
+			newGroup = hit != nil && !slices.ContainsFunc(meta.Consumers, func(old snapshotConsumer) bool { return old.Group == owner.Group })
+			updated.Consumers = append(meta.Consumers, owner)
+		}
+		record.Retention = &updated
+	} else if cache.Tree != "" && header.RepoKey != "" {
+		record.Retention = &snapshotRetention{Tree: cache.Tree, Scope: cache.RepoScope, Header: retentionHeader{RepoKey: header.RepoKey, RepoRoot: header.RepoRoot}}
+	}
+	if reflect.DeepEqual(prior, &record) {
+		return false, nil
+	}
+	if err := publishCounts(directory, name, record); err != nil {
+		return false, err
+	}
+	return newGroup, nil
+}
+
+// Counts have a fixed read limit. Keep a complete list even when many
+// checkouts share an entry. Never turn a partial list into ownership.
+func publishCounts(dir *os.Root, name string, record searchSnapshotCounts) error {
+	record.External = false
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	// A snapshot header names only one checkout. Keep the shared list
+	// recoverable even if the small counts record is damaged. When it
+	// fits, the inline record remains authoritative if the list is lost.
+	shared := record.Retention != nil && len(record.Retention.Consumers) > 1
+	if record.Retention != nil && len(record.Retention.Consumers) == 1 {
+		// Refresh the saved list when a shared entry loses its penultimate
+		// owner. The snapshot itself may still name the departed checkout.
+		_, err := dir.Lstat(name[:64] + ".owners.json")
+		shared = err == nil
+	}
+	if len(data) > searchSnapshotCountsMaxBytes || shared {
+		if len(data) > maxRetentionBytes {
+			return errors.New("cache ownership exceeds limit")
+		}
+		if err := writeCacheMetadata(dir, name[:64]+".owners.json", data); err != nil {
+			return err
+		}
+	}
+	if len(data) > searchSnapshotCountsMaxBytes {
+		record.External = true
+		record.Retention = nil
+		data, err = json.Marshal(record)
+		if err != nil {
+			return err
+		}
+	}
+	return writeCacheMetadata(dir, name, data)
+}
+
+func writeCacheMetadata(directory *os.Root, name string, data []byte) error {
 	temporary, temporaryName, err := createRootTemp(directory, "counts")
 	if err != nil {
 		return err
 	}
-	removeTemporary := true
-	defer func() {
-		if removeTemporary {
-			_ = directory.Remove(temporaryName)
-		}
-	}()
-	if err := temporary.Chmod(0o600); err != nil {
-		_ = temporary.Close()
+	defer directory.Remove(temporaryName)
+	if err := temporary.Chmod(0600); err != nil {
+		temporary.Close()
 		return err
 	}
 	if _, err := temporary.Write(data); err != nil {
-		_ = temporary.Close()
+		temporary.Close()
 		return err
 	}
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := directory.Rename(temporaryName, filepath.Base(counts.relative)); err != nil {
-		return err
-	}
-	removeTemporary = false
-	return nil
+	return directory.Rename(temporaryName, name)
 }
 
 // readSearchSnapshotCounts reads the counts file beside entry through the cache root, bounded at
@@ -2501,6 +2679,7 @@ func writeSearchSnapshotAndStore(ctx context.Context, entry cacheEntry, cache ca
 	if err := refuseTruncatedSnapshot(cache); err != nil {
 		return nil, err
 	}
+	cache.priorCounts = snapshotClaims(ctx, entry, cache)
 	digest, err := entry.writeDigest("snapshot", cache)
 	if err != nil {
 		return nil, err
@@ -2508,6 +2687,9 @@ func writeSearchSnapshotAndStore(ctx context.Context, entry cacheEntry, cache ca
 	// Best effort, and only once the entry has landed (see writeSearchSnapshotCounts).
 	_ = writeSearchSnapshotCounts(entry, cache)
 	storeErr = writeSearchStoreSidecar(ctx, entry, digest.String(), &cache)
+	if !searchStoreEnabled() || storeErr != nil {
+		retainSearchSnapshot(ctx, entry, &cache, false)
+	}
 	if storeErr == nil && cache.indexSpool.active() {
 		cache.indexSpool.published = digest.String()
 	}

@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/commandlimit"
 )
 
 // rustProviderProtocol is the provider request version this host speaks (graph_core::provider).
@@ -57,7 +59,7 @@ func ProbeRustEngine(ctx context.Context) (RustEngineStatus, error) {
 			return status, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, rustEngineProbeTimeout)
+	ctx, cancel := commandlimit.Bound(ctx, path, rustEngineProbeTimeout)
 	defer cancel()
 	var request bytes.Buffer
 	encoder := json.NewEncoder(&request)

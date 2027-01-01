@@ -88,7 +88,7 @@ resolution the Rust engine emits.
 | `package` | 0.7 | 0.8 | The one matching target in the same package. |
 | `type_inferred` | 0.7 | 0.9 | The target was chosen from an inferred receiver or value type. |
 | `name_only` | 0.55 | 0.85 | Only the name matched; the target may be wrong, or external. |
-| `pattern` | 0.65 | 1 | A pattern pass found the association (configuration keys, routes, similarity), whatever its target resolution. |
+| `pattern` | 0.6 | 1 | A pattern pass found the association (configuration keys, routes, similarity), whatever its target resolution. |
 
 `TestConfidenceTableMatchesCorpus` in `internal/cli` fails when a resolution in
 the corpus goldens has no row, a row names a resolution the corpus never
