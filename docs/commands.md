@@ -493,7 +493,7 @@ that override it: a sibling override and its own callers do not depend on the fo
 `impact` lists uses of a function as a value under `References` (the optional
 `references` section in JSON). The Rust engine reports JavaScript, TypeScript
 and Vue, Svelte and Astro scripts in fast and full profiles. The full profile
-also includes Python and Go. For example, `items.map(fn)`, `{ handler: fn }`,
+also includes Java method references, Python and Go. For example, `items.map(fn)`, `{ handler: fn }`,
 `opts.fn ?? fn` and Python's `map(fn, items)` reference `fn`. An invocation
 such as `fn(item)` also appears in `Callers` if the same function uses both
 forms. To inspect individual edges, use
@@ -505,6 +505,10 @@ For a Go function or method, `neighbors` (direction `in` or `both`) and
 uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
+
+For Java methods, incoming `neighbors` queries for callers or references and
+`impact` warn outside the full profile that method references are missing
+(`W_JAVA_METHOD_REFERENCES_NOT_READ` in JSON).
 
 For a Swift symbol, `neighbors` warns when a search for incoming `CALLS`
 returns no results. JSON includes `W_SWIFT_CALLERS_MAY_BE_MISSING`.
