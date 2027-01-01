@@ -74,7 +74,7 @@ impl Source {
         // Preserve frame order through the file response. An unclassified
         // ambiguous extension has no public file or resolver entry.
         // For skipped .inc files the host sends the minified source or
-        // the bounded prefix retained when streaming an oversized blob.
+        // a bounded prefix for binary or oversized input.
         let unclassified = if !failures.is_empty() || self.cached.is_some() {
             false
         } else if self.language == "Pascal" {
@@ -256,6 +256,7 @@ pub(crate) fn run() -> io::Result<()> {
     let mut stream = Records::new(out, req.compact_relations && !req.scip_sites);
     if syntax_only {
         crate::symbols::syntax_only(&inv, &mut |r| stream.relation(r));
+        crate::syntax::isolation::check_workers(workers_before, &mut inv);
     } else {
         let initial_failures = inv.failures.len();
         if req.scip_sites {
@@ -269,6 +270,7 @@ pub(crate) fn run() -> io::Result<()> {
         } else {
             crate::next::link::resolve_with_sites(&mut inv, |r| stream.relation(r), None);
         }
+        crate::syntax::isolation::check_workers(workers_before, &mut inv);
         if inv.full && !stream.failed() {
             if let Some(stats) = &mut summary {
                 // Resolution can be invalidated by late registration or
@@ -292,6 +294,5 @@ pub(crate) fn run() -> io::Result<()> {
         }
     }
     restore.check()?;
-    crate::syntax::isolation::check_workers(workers_before, &mut inv.failures);
     stream.finish(&inv, captured, summary.as_ref())
 }

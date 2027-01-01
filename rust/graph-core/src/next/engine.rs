@@ -523,7 +523,7 @@ fn project(
     } else {
         out.externals(&inv, external)?;
     }
-    syntax::isolation::check_workers(workers_before, &mut inv.failures);
+    syntax::isolation::check_workers(workers_before, &mut inv);
     out.summary(&inv, counts)?;
     out.flush()?;
     if let (Some(idx), Some(dest)) = (index, destination) {

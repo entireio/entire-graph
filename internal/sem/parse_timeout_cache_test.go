@@ -406,6 +406,7 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 			{"filler.ts", filler.String(), "TypeScript", "E_BINARY"},
 			{"bad.ts", "\x00\xff\x01\x02", "TypeScript", "E_BINARY"},
 			{"video.ts", strings.Repeat(string(packet), 128), "TypeScript", "E_BINARY"},
+			{"broken.inc", "procedure Foo;\n" + strings.Repeat("\x00", 100), "Pascal", "E_BINARY"},
 			{"zeros.ts", strings.Repeat("\x00", 900000), "TypeScript", "E_BINARY"},
 		} {
 			t.Run(route+"/"+tc.path, func(t *testing.T) {
@@ -413,6 +414,7 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 				initRepo(t, repo)
 				writeFile(t, repo, "live.py", "def target():\n    return 1\n\ndef caller():\n    return target()\n")
 				writeFile(t, repo, "real.ts", "export function real() { return 1 }\n")
+				writeFile(t, repo, "other.inc", "unrelated\n"+strings.Repeat("\x00", 100))
 				writeFile(t, repo, "disk.vhd", "conectix"+strings.Repeat("\x00", 64))
 				writeFile(t, repo, tc.path, tc.body)
 				git(t, repo, "add", ".")
@@ -479,6 +481,10 @@ func TestBinaryContentEvidence(t *testing.T) {
 		{"\x00\xff\x01\x02\x03", true},
 		{"\x01\x02\x03\x04text", true},
 		{"a\x00b\x00c\x00", false},
+		{"a\x00\xe9\x00c\x00", false},
+		{"\x00a\x00\xe9\x00c", false},
+		{"\x00a\x00\x81\x00c", true},
+		{"\x00\xff\x00\xff", true},
 		{"\x00a\x00b\x00c", false},
 		{"readable line\ntext\n\xff\x00", false},
 		{"\x00\x00\x00\x00", true},

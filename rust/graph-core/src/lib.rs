@@ -672,7 +672,7 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
             effect_scope:"snapshot".into(),detail:err.to_string(),..Default::default()});
     }
     out.externals(&inv, external)?;
-    syntax::isolation::check_workers(workers_before, &mut inv.failures);
+    syntax::isolation::check_workers(workers_before, &mut inv);
     out.summary(&inv, counts)?;
     out.flush()
 }

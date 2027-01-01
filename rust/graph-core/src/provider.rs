@@ -249,7 +249,7 @@ pub(crate) fn run() -> io::Result<()> {
                 // Preserve frame order through the file response. An unclassified
                 // ambiguous extension has no public file or resolver entry.
                 // For skipped .inc files the host sends the minified source or
-                // the bounded prefix retained when streaming an oversized blob.
+                // a bounded prefix for binary or oversized input.
                 let unclassified = if src.cached.is_some() || !failures.is_empty() {
                     false
                 } else if src.language == "Pascal" {
@@ -417,6 +417,7 @@ pub(crate) fn run() -> io::Result<()> {
     };
     if syntax_only {
         crate::symbols::syntax_only(&inv, &mut |r| stream.relation(r));
+        crate::syntax::isolation::check_workers(workers_before, &mut inv);
     } else {
         if req.scip_sites {
             // Both synchronous callbacks write to the same stream. Only the
@@ -454,6 +455,7 @@ pub(crate) fn run() -> io::Result<()> {
                 }
             }
         }
+        crate::syntax::isolation::check_workers(workers_before, &mut inv);
         if inv.full {
             if let Some(summary) = &mut summary {
                 summary.files_resolved = inv
@@ -482,7 +484,6 @@ pub(crate) fn run() -> io::Result<()> {
         }
     }
     stream.status?;
-    crate::syntax::isolation::check_workers(workers_before, &mut inv.failures);
     for (path, facts) in captured {
         row(
             &mut out,

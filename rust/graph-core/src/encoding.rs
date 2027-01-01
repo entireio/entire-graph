@@ -30,13 +30,14 @@ pub(crate) fn binary(data: &[u8]) -> bool {
     }
     let control = |b: &u8| matches!(*b, 0..=8 | 14..=26 | 28..=31 | 127);
     if data.contains(&0) {
-        // An unmarked wide ASCII stream is text. Leave its decoding
+        // An unmarked wide Latin-1 stream is text. Leave its decoding
         // and diagnostics unchanged.
         let low = usize::from(data[0] == 0);
         if data.len() % 2 == 0
-            && data
-                .chunks_exact(2)
-                .all(|pair| pair[1 - low] == 0 && matches!(pair[low], 9..=13 | 32..=126))
+            && data.chunks_exact(2).any(|pair| pair[low].is_ascii())
+            && data.chunks_exact(2).all(|pair| {
+                pair[1 - low] == 0 && matches!(pair[low], 9..=13 | 32..=126 | 160..=255)
+            })
         {
             return false;
         }
@@ -420,6 +421,19 @@ mod tests {
             .detail
             .contains("unpaired surrogate"));
     }
+}
+
+#[test]
+fn wide_text_keeps_its_encoding_warning() {
+    for data in [b"a\0\xe9\0c\0", b"\0a\0\xe9\0c"] {
+        assert!(!binary(data));
+        assert!(matches!(
+            decode(data),
+            Err(Undecodable { marked: false, .. })
+        ));
+    }
+    assert!(binary(b"\0a\0\x81\0c"));
+    assert!(binary(b"\0\xff\0\xff"));
 }
 
 #[test]

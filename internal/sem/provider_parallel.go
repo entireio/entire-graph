@@ -26,7 +26,7 @@ func transportStream(raw string) bool {
 }
 
 // Keep a text file with localized corruption recoverable. Complete clean
-// lines must account for a majority of bytes. An unmarked wide ASCII
+// lines must account for a majority of bytes. An unmarked wide Latin-1
 // stream retains its normal encoding policy, without guessing a decoder.
 func binarySource(text string) bool {
 	control := func(b byte) bool { return b < 9 || (b > 13 && b < 32 && b != 27) || b == 127 }
@@ -46,15 +46,16 @@ func binarySource(text string) bool {
 		if text[0] == 0 {
 			low = 1
 		}
-		wide := true
+		wide, ascii := true, false
 		for i := 0; i < len(text); i += 2 {
 			b := text[i+low]
-			if text[i+1-low] != 0 || !(b >= 32 && b < 127 || b >= 9 && b <= 13) {
+			ascii = ascii || b < 128
+			if text[i+1-low] != 0 || !(b >= 32 && b < 127 || b >= 9 && b <= 13 || b >= 160) {
 				wide = false
 				break
 			}
 		}
-		if wide {
+		if wide && ascii {
 			return false
 		}
 	}
@@ -386,7 +387,10 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	// Test the decoded view before minification, import scans or parser
 	// dispatch. Invalid marked input keeps its encoding diagnostic.
 	if !file.ByteOrderMarked && (transportStream(content) || binarySource(view)) {
-		if !scriptContentMatches(path, language, view) {
+		if pascalInclude(path, language) {
+			// The companion still needs evidence to classify this shared extension.
+			result.source = content[:min(len(content), shebangSniffLimit)]
+		} else if !scriptContentMatches(path, language, view) {
 			return providerFileResult{index: index, path: path}
 		}
 		result.language, result.file = language, &file

@@ -428,10 +428,11 @@ sync bytes, adaptation or payload flags and evidence of non-text data.
 After decoding, a NUL or at least four non-text control bytes making up
 more than 5% of the input indicates binary content. These files retain
 inventory records with `E_BINARY`. Whitespace and escape bytes are allowed.
-An unmarked stream of ASCII characters in two-byte code units retains its
-usual encoding diagnostics. When complete, clean UTF-8 lines account for
-more than half the bytes, the file is treated as text with localized
-damage so declarations on unaffected lines remain available.
+Unmarked two-byte code units with a consistent zero high byte and printable
+Latin-1 characters or whitespace retain their usual encoding diagnostics
+when at least one character is ASCII. If complete, clean UTF-8 lines
+account for more than half the bytes, the file is treated as text with
+localized damage so declarations on unaffected lines remain available.
 
 A file-level timeout, crash or memory limit leaves a path-specific diagnostic
 in the cached result. The affected language reports `status: degraded` in

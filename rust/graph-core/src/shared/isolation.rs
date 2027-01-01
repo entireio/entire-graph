@@ -112,7 +112,29 @@ pub(crate) fn worker_failures() -> usize {
     WORKER_FAILURES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-pub(crate) fn check_workers(before: usize, failures: &mut Vec<Diagnostic>) {
+pub(crate) fn check_workers(before: usize, inv: &mut Inventory) {
+    // Secondary scans can parse an embedded grammar and only carry a path.
+    // Use the inventory language before similarity consumes the files.
+    let failures = &mut inv.failures;
+    let mut languages = None;
+    for d in failures.iter_mut().filter(|d| {
+        d.language.is_empty()
+            && d.effect_scope == "file"
+            && matches!(
+                d.code.as_str(),
+                "E_PARSE_WORKER" | "E_PARSE_CRASH" | "E_PARSE_MEMORY"
+            )
+    }) {
+        let by_path = languages.get_or_insert_with(|| {
+            inv.files
+                .iter()
+                .map(|f| (f.path.as_str(), f.language.as_str()))
+                .collect::<std::collections::HashMap<_, _>>()
+        });
+        if let Some(language) = by_path.get(d.file_path.as_str()) {
+            d.language = (*language).into();
+        }
+    }
     if worker_failures() != before && !failures.iter().any(|d| d.code == "E_PARSE_WORKER") {
         failures.push(Diagnostic {
             code: "E_PARSE_WORKER".into(),
@@ -588,19 +610,53 @@ fn grouped_native_deadline_enters_retry_queue() {
 #[test]
 fn secondary_start_failure_is_not_a_timeout() {
     let before = worker_failures();
+    let mut inv = Inventory::default();
+    inv.files.push(File {
+        path: "scan.py".into(),
+        language: "Python".into(),
+        ..Default::default()
+    });
     INJECT.set(3);
     assert!(Parser::new(unsafe { tree_sitter_python() })
         .parse(b"pass")
         .is_none());
-    let diagnostic = super::diagnostic("scan.py", "E_PARSE_TIMEOUT", "expired".into());
+    inv.failures.push(super::diagnostic(
+        "scan.py",
+        "E_PARSE_TIMEOUT",
+        "expired".into(),
+    ));
+    check_workers(before, &mut inv);
+    assert_eq!(inv.failures.len(), 1);
+    let diagnostic = &inv.failures[0];
     assert_eq!(diagnostic.code, "E_PARSE_WORKER");
     assert_eq!(diagnostic.file_path, "scan.py");
+    assert_eq!(diagnostic.language, "Python");
     assert!(diagnostic.detail.contains("spawn failed"));
-    let mut failures = vec![diagnostic];
-    check_workers(before, &mut failures);
-    assert_eq!(failures.len(), 1);
-    failures.clear();
-    check_workers(before, &mut failures);
-    assert_eq!(failures[0].code, "E_PARSE_WORKER");
-    assert_eq!(failures[0].effect_scope, "snapshot");
+    inv.failures.clear();
+    check_workers(before, &mut inv);
+    assert_eq!(inv.failures[0].code, "E_PARSE_WORKER");
+    assert_eq!(inv.failures[0].effect_scope, "snapshot");
+}
+
+#[test]
+fn receiver_worker_failure_uses_the_inventory_language() {
+    let before = worker_failures();
+    let mut inv = Inventory::default();
+    inv.files.push(File {
+        path: "scan".into(),
+        language: "Ruby".into(),
+        ..Default::default()
+    });
+    INJECT.set(3);
+    let Err(failure) = super::receiver_tree(&inv.files[0], "puts 1", None) else {
+        panic!("injected worker startup failure was ignored");
+    };
+    inv.failures.push(failure);
+    check_workers(before, &mut inv);
+    assert_eq!(inv.failures.len(), 1);
+    let d = &inv.failures[0];
+    assert_eq!(d.code, "E_PARSE_WORKER");
+    assert_eq!(d.file_path, "scan");
+    assert_eq!(d.language, "Ruby");
+    assert_eq!(d.effect_scope, "file");
 }
