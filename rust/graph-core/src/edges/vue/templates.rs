@@ -382,7 +382,7 @@ impl<'a> Vue<'a> {
                 let bare = value.trim();
                 let passed = name.starts_with(':') || name.starts_with("v-bind:");
                 if (listener.is_some() || passed)
-                    && re!(r"^[A-Za-z_$][\w$]*$").is_match(bare)
+                    && crate::syntax::js_scopes::template_identifier(bare)
                     && !scope.shadows(bare, name)
                 {
                     let target = handlers.get(bare).copied();

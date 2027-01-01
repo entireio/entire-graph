@@ -548,8 +548,9 @@ func buildNeighborResponseFromReader(
 	requested := flags.relations()
 	valueReferences := make(map[string][]neighborEdge)
 	valueReferenceTotals := make(map[string]int)
+	countValues := flags.countsValueReferences()
 	for _, relation := range snapshot.Relations {
-		if relation.Type == valueReferenceRelation && focusIDs[relation.ToID] && flags.countsValueReferences() {
+		if relation.Type == valueReferenceRelation && focusIDs[relation.ToID] && countValues {
 			// A function that passes itself on is not a use by anyone else.
 			if endpoint, ok := endpoints[relation.FromID]; ok && relation.FromID != relation.ToID && neighborEndpointAllowed(endpoint, flags) {
 				valueReferenceTotals[relation.ToID]++
@@ -642,10 +643,6 @@ func buildNeighborResponseFromReader(
 				Detail:               swiftCallerNote,
 			})
 		}
-	}
-	if len(focuses) == 1 && neighborDirectionQueried(flags.Direction, "in") &&
-		(slices.Contains(requested, "CALLS") || slices.Contains(requested, valueReferenceRelation)) {
-		response.Warnings = withValueReferenceProfileWarning(response.Warnings, response.Profile, endpointForSymbol(focuses[0]))
 	}
 	finalizeNeighborEvidence(&response, focuses, &snapshot.Header)
 	return response
@@ -1046,9 +1043,6 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 			if note := valueReferenceSummary(match); note != "" {
 				fmt.Fprintln(out, note)
 			}
-			if note := valueReferenceProfileNote(response.Warnings); note != "" {
-				fmt.Fprintln(out, note)
-			}
 			if note := valueReferenceNote(response.Warnings, match.Symbol.Name); note != "" {
 				fmt.Fprintln(out, note)
 			}
@@ -1194,9 +1188,6 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		}
 		if note := valueReferenceSummary(match); note != "" {
 			appendVariant(note+"\n", fmt.Sprintf("!value-references: %d\n", match.ValueReferencesTotal))
-		}
-		if note := valueReferenceProfileNote(response.Warnings); note != "" {
-			appendVariant(note+"\n", "!value-references-unread; use --profile full\n")
 		}
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")

@@ -91,12 +91,24 @@ msrow mstack none
 }
 
 #[derive(Default)]
-pub(crate) struct Renders {
+pub(crate) struct Renders<'a> {
     index: HashMap<String, usize>,
     edges: Vec<Relation>,
     handlers: Vec<Relation>,
+    pub(crate) values: Vec<TemplateValue<'a>>,
 }
-impl Renders {
+
+/// A name a template passes on without calling it, as in `:format="money"`.
+pub(crate) struct TemplateValue<'a> {
+    pub(crate) name: String,
+    pub(crate) line: usize,
+    /// The name's offset in the file, when the markup spells it literally.
+    pub(crate) at: Option<usize>,
+    /// The method or function of the component the name is, None for a name
+    /// the setup script may import.
+    pub(crate) target: Option<&'a Symbol>,
+}
+impl Renders<'_> {
     fn add(&mut self, from: &Symbol, to: &Symbol, tag: &str, line: usize, full: bool) -> &Relation {
         let idx = self.index.entry(to.id.clone()).or_insert_with(|| {
             let mut r = script_relation(
@@ -189,7 +201,7 @@ impl<'a> Vue<'a> {
         scripts: &HashMap<&str, crate::syntax::js_scopes::VueScript>,
         emit: &mut dyn FnMut(Relation),
         positions: Option<&scip::Sites<'_>>,
-    ) -> Renders {
+    ) -> Renders<'a> {
         let mut renders = Renders::default();
         let Some(owner) = component(f) else {
             return renders;
@@ -370,6 +382,28 @@ impl<'a> Vue<'a> {
                 } else {
                     value
                 };
+                let bare = value.trim();
+                let passed = name.starts_with(':') || name.starts_with("v-bind:");
+                if (listener.is_some() || passed)
+                    && crate::syntax::js_scopes::template_identifier(bare)
+                    && !scope.shadows(bare, name)
+                {
+                    let target = handlers.get(bare).copied();
+                    // The component's own listeners are calls below. Only a
+                    // setup script exposes its imports to the template.
+                    if target.map_or(file.vue_setup.is_some() && file.path == f.path, |_| passed) {
+                        let trimmed = raw.trim();
+                        let start = (trimmed.as_ptr() as usize)
+                            .checked_sub(markup.as_ptr() as usize)
+                            .filter(|_| trimmed == bare);
+                        renders.values.push(TemplateValue {
+                            name: bare.to_owned(),
+                            line,
+                            at: start,
+                            target,
+                        });
+                    }
+                }
                 let expr = resolver::masked(value);
                 let inline = if re!(r"=>|[{/]|\b(?:function|const|let|var|catch|class|new)\b")
                     .is_match(&expr)

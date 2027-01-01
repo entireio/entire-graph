@@ -32,7 +32,6 @@ pub(crate) mod full_go;
 mod haskell;
 mod julia;
 mod markdown;
-mod member_values;
 mod members;
 mod ocaml;
 mod powershell;
@@ -525,7 +524,6 @@ pub(crate) fn resolve_masked_with_sites(
     let rust_facts = std::cell::RefCell::new(HashMap::new());
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
-    let declarations = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -808,14 +806,6 @@ pub(crate) fn resolve_masked_with_sites(
         }
         if inv.full && f.language == "Python" {
             calls.python_value_references(emit);
-        }
-        if inv.full {
-            let declared = || {
-                declarations.get_or_init(|| {
-                    member_values::Declared::new(&inv.files, &global, type_imports, extra.as_ref())
-                })
-            };
-            calls.member_values(&source, &declared, emit);
         }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);
@@ -2298,12 +2288,8 @@ mod tests {
             &HashMap::new(),
             &HashSet::new(),
         );
-        let selves: Vec<_> = rows
-            .iter()
-            .filter(|r| r.from_id == r.to_id)
-            .map(|r| (r.kind.as_str(), r.from_id.as_str()))
-            .collect();
-        assert_eq!(selves, [("X-ENTIRE:REFERENCES", ":Rust:v.rs:function:v")]);
+        let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+        assert!(selves.is_empty(), "{selves:?}");
     }
 
     // A generated body with many self-calls and nested declarations is

@@ -259,7 +259,7 @@ to see those uses separately from callers. A direct `fn()` still produces
 `CALLS`. Recognized Go route registrations retain their own handler call
 edges and route evidence.
 
-## Functions used as values in other languages
+## Functions used as values in JavaScript and TypeScript
 
 A function that is passed, stored or returned without being called gets an
 `X-ENTIRE:REFERENCES` edge from the function or component that uses it, or
@@ -267,36 +267,22 @@ from the file for a use outside any function, such as a field or `static`
 initializer. A call of the same function
 stays a `CALLS` edge, and `run(fn())` is a call, not a value. JavaScript and
 TypeScript references, including Vue and Svelte components, are recorded in
-the fast and full profiles. The other languages need the full profile.
+the fast and full profiles.
 
 | Language | Recorded |
 | --- | --- |
 | JavaScript, TypeScript | arguments, object and array members, assignments, defaults such as `{fn = work}`, returns, JSX attributes (`onClick={save}`), the branches of `a ? f : g`, both sides of `\|\|` and `??`, the right side of `&&`, `this.method` |
 | Vue | `:format="money"` and `v-bind:format="money"` for a method or setup function, also under another name from `setup() { return { handle: save } }`, and `@blur="onSave"` for a function imported by `<script setup>` |
 | Svelte | `on:click={save}`, `onclick={save}` and the shorthand `{save}` |
-| Python | arguments, assignments, returns, both sides of `or`, the right side of `and`, the branches of `f if test else g`, `self.method` |
-| Java | `Type::method` and `this::method` |
-| C# | method groups by name (`items.Select(Twice)`, `Changed += OnEvent`), `this.Method` and `Type.StaticMethod` |
-| Rust | function items (`map(twice)`, `Hooks { run: twice }`), `Type::method`, `Self::method` and `module::function`, also through `use super::twice as t` in an inline module |
 
 A name must mean exactly one function of the repository. There is no edge for
 a name that a parameter, a local or a loop hides, for a variable that is
 assigned again, for a property or accessor, for a method a class overloads,
-inherits or replaces, or for a function of an external package. In Java and C#,
-an overload in a base type or another part of the class also prevents the edge.
-When a base type is outside the repository, it may add an overload unseen, so
-the edge has confidence 0.75 or less. These forms
-are not recorded: `super::method`, `Type::new` and `variable::method` in Java,
-`variable.Method` in C#, function names inside Rust macro arguments or brought
-by a `use` inside a function, and
-methods a partial C# class declares in another file. Kotlin, Swift, Ruby, PHP
-and the remaining languages have no value references.
+inherits or replaces, or for a function of an external package.
 
 `entire graph neighbors` lists such uses with
 `--relation X-ENTIRE:REFERENCES`. Its default caller answer counts them below
-the callers, and `entire graph impact` lists them under `References`. Both say
-when the profile does not read them for the language
-(`W_VALUE_REFERENCES_NOT_READ` in JSON).
+the callers, and `entire graph impact` lists them under `References`.
 
 ## C# calls through nested types
 

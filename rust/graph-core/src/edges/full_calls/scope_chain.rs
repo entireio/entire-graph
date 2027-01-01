@@ -176,18 +176,6 @@ impl Calls<'_> {
             .is_none_or(|scopes| scopes.declares(name, at))
     }
 
-    /// The name and start of the innermost inline module around `at` in a
-    /// Rust file.
-    pub(in crate::edges) fn rust_inline_module(
-        &self,
-        path: &str,
-        at: usize,
-    ) -> Option<(String, usize)> {
-        let scopes = self.lexical(path)?;
-        let module = scopes.enclosing(at).find(|c| c.module)?;
-        Some((module.name.clone(), module.span.start))
-    }
-
     /// How many inline modules enclose `at` in a Rust file.
     pub(in crate::edges) fn rust_module_depth(&self, path: &str, at: usize) -> usize {
         self.lexical(path).map_or(0, |scopes| {

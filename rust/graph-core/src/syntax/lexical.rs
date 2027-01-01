@@ -146,16 +146,6 @@ impl Scopes {
             .any(|(span, n)| n == name && span.contains(&at))
     }
 
-    /// Every name a scope of the file declares.
-    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
-        self.decls.iter().map(|(_, name)| name.as_str())
-    }
-
-    /// Whether the file has an inline module.
-    pub(crate) fn has_modules(&self) -> bool {
-        self.containers.iter().any(|c| c.module)
-    }
-
     /// Whether a declaration of `name` is visible anywhere in `span`, for
     /// call sites known only by their enclosing function.
     pub(crate) fn declares_in(&self, name: &str, span: &Range<usize>) -> bool {

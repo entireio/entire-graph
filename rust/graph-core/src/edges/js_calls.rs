@@ -691,6 +691,17 @@ impl<'c> Calls<'c> {
             .iter()
             .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
             .collect();
+        // Many classes may use the same method name. Index the declarations
+        // once instead of scanning every namesake at each use of this.method.
+        let mut methods = HashMap::new();
+        if !members.is_empty() {
+            for &method in owners.iter().filter(|s| s.kind == "method") {
+                methods
+                    .entry((method.source_start_byte, method.name.as_str()))
+                    .and_modify(|target| *target = None)
+                    .or_insert(Some(method));
+            }
+        }
         owners.sort_by_key(|s| (s.source_start_byte, std::cmp::Reverse(s.source_end_byte)));
         let mut owners = owners.into_iter().peekable();
         let mut active = Vec::new();
@@ -699,7 +710,7 @@ impl<'c> Calls<'c> {
             let at = *at;
             let member = members.get(&at);
             let target = if let Some(start) = member {
-                self.local_method(name, *start)
+                methods.get(&(*start, name.as_str())).copied().flatten()
             } else if let Some(start) = locals.get(&at) {
                 self.local_callable(name, *start)
             } else {
@@ -997,18 +1008,6 @@ impl Calls<'_> {
             .iter()
             .copied()
             .find(|s| (s.kind == "function" || is_type(s)) && s.source_start_byte == start)
-    }
-
-    /// The method or function-valued field declared at `start`.
-    fn local_method(&self, name: &str, start: usize) -> Option<&Symbol> {
-        let mut found = self
-            .file
-            .get(name)?
-            .iter()
-            .copied()
-            .filter(|s| s.kind == "method" && s.source_start_byte == start);
-        let to = found.next()?;
-        found.next().is_none().then_some(to)
     }
 
     pub(super) fn restore_local_calls<'a>(

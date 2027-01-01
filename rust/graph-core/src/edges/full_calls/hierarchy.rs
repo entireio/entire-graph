@@ -589,7 +589,6 @@ impl<'a> Index<'a> {
                     && candidates.clone().next().is_some()
                     && aliased.is_none()
                 {
-                    index.unsettled.push(&from.id);
                     continue;
                 }
                 let visible = kotlin
@@ -664,25 +663,6 @@ impl<'a> Index<'a> {
         );
         index.objc = super::objc::Methods::new(inv, &index.parent);
         index
-    }
-
-    /// The bases each type declares, with None for one the repository does
-    /// not declare or that names no one type.
-    pub(in crate::edges) fn declared_bases(&self) -> HashMap<&'a str, Vec<Option<&'a Symbol>>> {
-        let mut found: HashMap<&str, Vec<_>> = HashMap::new();
-        for base in self.bases.values().flatten() {
-            // A C# class does not take over the members of an interface.
-            let interface = base.from.language == "C#"
-                && base.from.kind != "interface"
-                && base.extends == Some(false);
-            if base.to.is_some() || !interface {
-                found.entry(&base.from.id).or_default().push(base.to);
-            }
-        }
-        for &id in &self.unsettled {
-            found.entry(id).or_default().push(None);
-        }
-        found
     }
 
     pub(in crate::edges) fn finish(&self, emit: &mut dyn FnMut(Relation)) {

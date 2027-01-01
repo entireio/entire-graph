@@ -520,7 +520,7 @@ impl TemplateLocals {
             if (next.is_empty()
                 || next.starts_with(['/', '>'])
                 || next.starts_with(char::is_whitespace))
-                && re!(r"^[A-Za-z_$][\w$]*$").is_match(name)
+                && crate::syntax::js_scopes::template_identifier(name)
                 && !self.active.contains_key(name)
                 && (attribute().is_empty() || attribute().ends_with('='))
                 && !attribute().starts_with("let:")

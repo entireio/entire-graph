@@ -751,6 +751,15 @@ fn class_extends(class: Node) -> (std::ops::Range<usize>, Option<std::ops::Range
     (class.start()..class.end(), name)
 }
 
+/// A template attribute can pass a bare binding from its script scope.
+pub(crate) fn template_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| matches!(c, '$' | '_') || unicode_ident::is_xid_start(c))
+        && chars.all(|c| c == '$' || unicode_ident::is_xid_continue(c))
+}
+
 /// Record each identifier and each `this.member` that `value` can evaluate
 /// to, never a property name, a declaration pattern, a callee or the
 /// receiver of another member expression. A tested condition is not a value.
@@ -874,10 +883,7 @@ struct ClassMembers {
 impl ClassMembers {
     fn declare(&mut self, body: Node, class: usize, src: &[u8]) {
         for member in body.children() {
-            // An overload signature stands beside its implementation.
-            if member.ty() == b"method_signature" {
-                continue;
-            }
+            // A signature beside the implementation makes an overload set.
             let Some(name) = member
                 .field(b"name")
                 .or_else(|| member.field(b"property"))
