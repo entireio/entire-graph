@@ -578,11 +578,12 @@ impl<'a> Calls<'a> {
         let csharp = (from.language == "C#")
             .then(|| self.lexical(&from.file_path))
             .flatten();
-        if let Some(scopes) = &csharp {
+        let local_types = csharp.as_deref().and_then(|s| self.csharp_local_types(s));
+        if let Some(locals) = local_types {
             self.csharp_locals(
                 idx,
                 from,
-                scopes,
+                locals,
                 offset..offset + stripped.len(),
                 &mut vars,
             );
@@ -1462,7 +1463,7 @@ impl<'a> Calls<'a> {
                         let declaration = call
                             .arg_open
                             .filter(|p| !this_dotted.contains(p) && !dotted.contains(p))
-                            .and_then(|p| csharp.as_ref()?.declared_receiver(name, offset + p))
+                            .and_then(|p| local_types?.declared_receiver(name, offset + p))
                             .and_then(|ty| self.receiver_owner(idx, from, ty, Some(call.method)))
                             .and_then(|owner| self.csharp_method(idx, &owner.id, call.method));
                         let target = match declaration {

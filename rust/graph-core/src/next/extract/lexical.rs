@@ -13,6 +13,7 @@ use std::ops::Range;
 
 #[path = "../lang/dotnet/local_types.rs"]
 mod csharp_locals;
+pub(crate) use csharp_locals::LocalTypes;
 
 /// A type (C#) or an inline module (Rust) that encloses code.
 pub(crate) struct Container {

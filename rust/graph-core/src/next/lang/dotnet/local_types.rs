@@ -18,7 +18,7 @@ pub(super) struct LocalFacts {
     globals: Option<(Range<usize>, usize)>,
     results: HashMap<usize, String>,
     /// Locals sorted by start position and indexed by scope.
-    locals: (Vec<TypedLocal>, Spans),
+    locals: Option<LocalTypes>,
 
     loop_statements: HashSet<usize>,
     arguments: HashMap<usize, usize>,
@@ -89,7 +89,7 @@ fn transparent(mut value: Node) -> Node {
 }
 
 enum TaskOrigin {
-    Ready(String, usize),
+    Candidate(String, bool, usize),
     Local(String, usize),
 }
 
@@ -130,8 +130,8 @@ fn awaited_operation(mut value: Node, source: &str) -> (Node, bool) {
     (value, preserves_ready)
 }
 
-// Match the owner and member of a completed task, not an arbitrary
-// property with a similar name. Check lexical shadowing after the walk.
+// Keep the complete owner path. Even a single identifier can be an
+// alias whose target is declared in another file.
 fn task_origin(value: Node, source: &str) -> Option<TaskOrigin> {
     if value.ty() == b"identifier" {
         return Some(TaskOrigin::Local(
@@ -161,21 +161,25 @@ fn task_origin(value: Node, source: &str) -> Option<TaskOrigin> {
     }
     let mut owner = member.field(b"expression")?;
     let mut path = Vec::new();
-    while owner.ty() == b"member_access_expression" && path.len() < 4 {
-        path.push(csharp_name(owner.field(b"name")?, source)?);
+    // The longest framework owner has four segments. An alias may
+    // substitute a type or any namespace prefix.
+    while owner.ty() == b"member_access_expression" {
+        if path.len() == 3 {
+            return None;
+        }
+        let id = owner.field(b"name").filter(|n| n.ty() == b"identifier")?;
+        path.push(csharp_name(id, source)?);
         owner = owner.field(b"expression")?;
     }
-    if owner.ty() != b"identifier" {
+    let global = owner.ty() == b"alias_qualified_name"
+        && owner.field(b"alias").and_then(csharp_keyword) == Some("global");
+    let root = if global { owner.field(b"name")? } else { owner };
+    if root.ty() != b"identifier" {
         return None;
     }
-    let root = csharp_name(owner, source)?;
-    path.push(root);
-    match path.as_slice() {
-        ["Task" | "ValueTask"] | ["Task" | "ValueTask", "Tasks", "Threading", "System"] => {
-            Some(TaskOrigin::Ready(root.to_owned(), owner.start()))
-        }
-        _ => None,
-    }
+    path.push(csharp_name(root, source)?);
+    path.reverse();
+    Some(TaskOrigin::Candidate(path.join("."), global, owner.start()))
 }
 
 fn callback_value(value: Node) -> Node {
@@ -324,8 +328,48 @@ impl Scopes {
             .map(|&(_, _, arity)| arity)
     }
 
+    pub(crate) fn local_types(&self) -> Option<&LocalTypes> {
+        self.csharp.locals.as_ref()
+    }
+
+    pub(crate) fn resolve_locals(
+        &self,
+        framework: &dyn Fn(&str, bool, usize) -> bool,
+    ) -> LocalTypes {
+        csharp_locals(self, framework)
+    }
+
+    pub(super) fn finish_locals(&mut self) {
+        // A projected file can be shared by inventories with different
+        // global aliases. Bind task-dependent locals in the relation pass.
+        let callbacks = &self.csharp.callbacks;
+        if callbacks
+            .suspensions
+            .iter()
+            .any(|(_, _, origin)| match origin {
+                Some(TaskOrigin::Candidate(..)) => true,
+                Some(TaskOrigin::Local(..)) => !callbacks.initial_tasks.is_empty(),
+                None => false,
+            })
+        {
+            return;
+        }
+        self.csharp.locals = Some(self.resolve_locals(&|_, _, _| false));
+        self.csharp.typed = Vec::new();
+        self.csharp.writes = Vec::new();
+        self.csharp.callbacks = Callbacks::default();
+        self.csharp.repeated = Vec::new();
+        self.csharp.methods = HashMap::new();
+        self.csharp.direct = HashMap::new();
+        self.csharp.type_parameters = HashMap::new();
+    }
+}
+
+pub(crate) struct LocalTypes(Vec<TypedLocal>, Spans);
+
+impl LocalTypes {
     pub(crate) fn declared_receiver(&self, name: &str, at: usize) -> Option<&str> {
-        let (locals, spans) = &self.csharp.locals;
+        let Self(locals, spans) = self;
         let i = spans.around(at).find(|&i| locals[i].name == name)?;
         locals[i].declared.as_deref()
     }
@@ -334,24 +378,13 @@ impl Scopes {
     /// different declaration. Each has the
     /// span it is visible in, outer declarations first.
     pub(crate) fn typed_locals(&self, span: &Range<usize>) -> Vec<&TypedLocal> {
-        let (locals, spans) = &self.csharp.locals;
+        let Self(locals, spans) = self;
         let from = locals.partition_point(|l| l.span.start <= span.start);
         let to = locals.partition_point(|l| l.span.start < span.end);
         let mut found: Vec<_> = spans.around(span.start).collect();
         found.reverse();
         found.extend(from..to.max(from));
         found.into_iter().map(|i| &locals[i]).collect()
-    }
-
-    pub(super) fn finish_locals(&mut self) {
-        self.csharp.locals = csharp_locals(self);
-        self.csharp.typed = Vec::new();
-        self.csharp.writes = Vec::new();
-        self.csharp.callbacks = Callbacks::default();
-        self.csharp.repeated = Vec::new();
-        self.csharp.methods = HashMap::new();
-        self.csharp.direct = HashMap::new();
-        self.csharp.type_parameters = HashMap::new();
     }
 }
 
@@ -781,7 +814,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                 if let Some(v) = value {
                     callbacks.initializers.insert(declared.start());
                     callbacks.bind(declared, v, source);
-                    if let Some(ready @ TaskOrigin::Ready(..)) = task_origin(v, source) {
+                    if let Some(ready @ TaskOrigin::Candidate(..)) = task_origin(v, source) {
                         callbacks
                             .initial_tasks
                             .insert(out.csharp.typed.len(), ready);
@@ -951,7 +984,7 @@ impl<'a> ReceiverState<'a> {
 }
 
 // Bind writes by lexical declaration before splitting the visible range.
-fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
+fn csharp_locals<'a>(out: &'a Scopes, framework: &dyn Fn(&str, bool, usize) -> bool) -> LocalTypes {
     let mut names: HashMap<&str, Vec<Range<usize>>> = HashMap::new();
     for (span, name) in &out.decls {
         names.entry(name).or_default().push(span.clone());
@@ -991,17 +1024,18 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
     let mut resumes: HashMap<usize, Vec<usize>> = HashMap::new();
     // A captured local proves readiness only if its initializer is known
     // and no assignment, deconstruction or by-reference write can replace it.
-    let unshadowed = |root: &str, pos| {
-        around(root, pos).is_none() && !out.containers.iter().any(|c| c.name == root)
+    let ready_task = |path: &str, global, pos| {
+        let root = path.split_once('.').map_or(path, |(root, _)| root);
+        (global || around(root, pos).is_none()) && framework(path, global, pos)
     };
     let mut ready_locals: HashSet<_> = callbacks
         .initial_tasks
         .iter()
         .filter_map(|(&i, origin)| {
-            let TaskOrigin::Ready(root, at) = origin else {
+            let TaskOrigin::Candidate(path, global, at) = origin else {
                 return None;
             };
-            (unshadowed(root, *at) && out.csharp.typed[i].local).then_some(i)
+            (ready_task(path, *global, *at) && out.csharp.typed[i].local).then_some(i)
         })
         .collect();
     if !ready_locals.is_empty() {
@@ -1013,7 +1047,7 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
     }
     for &(at, after, ref origin) in &callbacks.suspensions {
         let ready = match origin {
-            Some(TaskOrigin::Ready(root, pos)) => unshadowed(root, *pos),
+            Some(TaskOrigin::Candidate(path, global, pos)) => ready_task(path, *global, *pos),
             Some(TaskOrigin::Local(name, pos)) => {
                 read(name, *pos).is_some_and(|i| ready_locals.contains(&i))
             }
@@ -1712,7 +1746,7 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
     }
     locals.sort_by_key(|l| (l.span.start, std::cmp::Reverse(l.span.end)));
     let spans = Spans::new(locals.iter().map(|l| l.span.clone()));
-    (locals, spans)
+    LocalTypes(locals, spans)
 }
 
 // The name of a written C# type, with the number of its type arguments if

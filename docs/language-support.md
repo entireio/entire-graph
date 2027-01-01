@@ -954,7 +954,10 @@ a delegate for equality or null leaves the receiver unchanged. When a
 standalone call has one known target and that callback writes the local
 on every return path, the caller sees the new value. For an unawaited
 call, only writes before the first possible suspension are guaranteed.
-A known completed task can continue immediately. An unknown task can
+A known completed task can continue immediately. `CompletedTask` and
+`FromResult` provide that guarantee only when their owner resolves to
+`System.Threading.Tasks.Task` or `System.Threading.Tasks.ValueTask`.
+Local and global aliases participate in that lookup. An unknown task can
 either complete immediately or resume later, including after a reassignment.
 A direct await includes the callback's completion through `ConfigureAwait`
 and `AsTask`. Parentheses and postfix `!` preserve a constructed receiver.

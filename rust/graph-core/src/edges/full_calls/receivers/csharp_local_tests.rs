@@ -436,3 +436,78 @@ class Steps {
         ],
     );
 }
+
+#[test]
+fn csharp_ready_await_depends_on_the_bound_task_owner() {
+    let body = r#"class Base { public virtual void Run() {} }
+class Child : Base { public override void Run() {} }
+class Use {
+    void Read() {
+        Base x = new Child();
+        System.Action read = async () => { await Task.CompletedTask; x.Run(); };
+        read();
+        x = new Base();
+    }
+    void Factory() {
+        Base x = new Child();
+        var pending = Task.FromResult(1);
+        System.Action read = async () => { await pending.ConfigureAwait(false); x.Run(); };
+        read();
+        x = new Base();
+    }
+}"#;
+    let gates = r#"class Gates {
+    public static System.Threading.Tasks.Task CompletedTask => System.Threading.Tasks.Task.Delay(1);
+    public static System.Func<int, System.Threading.Tasks.Task> FromResult = n => CompletedTask;
+}"#;
+    let delayed = [("Use.Read", "Base.Run"), ("Use.Factory", "Base.Run")];
+    let ready = [("Use.Read", "Child.Run"), ("Use.Factory", "Child.Run")];
+    check(
+        &[
+            ("Use.cs", &format!("using Task = Gates;\n{body}")),
+            ("Gates.cs", gates),
+        ],
+        &delayed,
+    );
+    check(
+        &[
+            ("Use.cs", body),
+            ("Gates.cs", &format!("global using Task = Gates;\n{gates}")),
+        ],
+        &delayed,
+    );
+    check(
+        &[
+            ("Use.cs", body),
+            ("Imports.cs", "global using System.Threading.Tasks;"),
+        ],
+        &ready,
+    );
+    check(
+        &[(
+            "Use.cs",
+            &format!("using Task = global::System.Threading.Tasks.ValueTask;\n{body}"),
+        )],
+        &ready,
+    );
+    check(
+        &[
+            (
+                "Use.cs",
+                &format!("namespace Inner {{ using System.Threading.Tasks;\n{body} }}"),
+            ),
+            ("Imports.cs", "global using System;"),
+        ],
+        &ready,
+    );
+    check(
+        &[(
+            "Use.cs",
+            &format!(
+                "using System.Threading.Tasks;\n{body}\n{}",
+                gates.replace("class Gates", "class Task")
+            ),
+        )],
+        &delayed,
+    );
+}

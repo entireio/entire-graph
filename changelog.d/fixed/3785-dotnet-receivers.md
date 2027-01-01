@@ -18,5 +18,7 @@ can continue immediately. Parentheses and postfix `!` preserve constructor
 types. In a `foreach` loop, iteration variables shadow fields only in the
 body, including when the loop deconstructs a tuple. In an incomplete loop
 with a bare tuple target, the collection keeps its earlier receiver and
-the body falls back to the local’s declared type. C# revision 14 refreshes
-cached graphs with these targets.
+the body falls back to the local’s declared type. Only a verified framework
+task owner establishes immediate completion, including through local
+and global aliases. C# revision 15 refreshes cached graphs with these
+targets.

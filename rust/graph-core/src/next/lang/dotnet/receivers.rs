@@ -68,7 +68,9 @@
 //! verbatim is uncertain and gives no edge (the verbatim guard, see
 //! `csharp_names`).
 use super::*;
-use crate::syntax::lexical::{Access, BaseName, Container, ReceiverChain, Rooted, Scopes};
+use crate::syntax::lexical::{
+    Access, BaseName, Container, LocalTypes, ReceiverChain, Rooted, Scopes,
+};
 use crate::syntax::{path_key, same_name, same_path, spellings, UsingKind, UsingLevel};
 use std::rc::Rc;
 
@@ -131,6 +133,8 @@ enum Base {
 // What a lookup asks a type for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Want {
+    // An expression whose owner may be a known framework task type.
+    TaskOwner,
     // In an expression: values and nested types.
     Any,
     // In a base list: nested types only.
@@ -158,6 +162,10 @@ pub(in crate::edges) struct CsharpFacts {
     // and so may hold one; and whether such a directive spells a name
     // verbatim.
     global_usings: bool,
+    // Global directives participate at compilation-unit scope, including
+    // aliases declared in a different file.
+    globals: UsingLevel,
+    task_locals: HashMap<String, std::cell::OnceCell<LocalTypes>>,
     global_verbatim: bool,
     // Whether a C# file cannot be parsed, so its namespaces are unknown.
     unread: bool,
@@ -513,6 +521,11 @@ impl<'a> Calls<'a> {
                 facts.uncertain_files.insert(path.to_owned());
                 continue;
             };
+            if scopes.local_types().is_none() {
+                facts
+                    .task_locals
+                    .insert(path.to_owned(), Default::default());
+            }
             let levels = scopes.usings();
             let declared: HashSet<&str> = levels
                 .iter()
@@ -525,6 +538,7 @@ impl<'a> Calls<'a> {
             for level in levels {
                 for directive in level.directives.iter().filter(|d| d.global) {
                     facts.global_usings = true;
+                    facts.globals.directives.push(directive.clone());
                     facts.global_verbatim |= directive.verbatim;
                 }
                 if level.verbatim_namespace || level.unreadable {
@@ -532,7 +546,8 @@ impl<'a> Calls<'a> {
                 }
                 // A compilation unit that cannot be read whole, such as a
                 // directive under `#if`, may hide a `global using`.
-                facts.global_usings |= level.unreadable && level.namespace.is_empty();
+                facts.globals.unreadable |= level.unreadable && level.namespace.is_empty();
+                facts.global_usings |= facts.globals.unreadable;
                 let mut namespace = level.namespace.as_str();
                 while !namespace.is_empty() {
                     facts.namespaces.insert(namespace.to_owned());
@@ -548,22 +563,34 @@ impl<'a> Calls<'a> {
 
     // The level `level` as a lookup of `name` reads it (see `Level`).
     // `outer` holds the levels outside it, innermost first.
-    fn csharp_level(&self, level: &UsingLevel, outer: &[&UsingLevel], name: &str) -> Level {
+    fn csharp_level(
+        &self,
+        level: &UsingLevel,
+        outer: &[&UsingLevel],
+        name: &str,
+        globals: Option<&UsingLevel>,
+    ) -> Level {
         let mut out = Level {
             namespace: level.namespace.clone(),
             alias: None,
             opened: vec![],
             statics: vec![],
-            unreadable: level.unreadable,
+            unreadable: level.unreadable || globals.is_some_and(|g| g.unreadable),
         };
         // A target whose first segment an outer level's alias, import or
         // static import, or a `global using` of the compilation unit, may
         // answer before a namespace member does, as C# reads it, is one the
         // engine does not follow: None.
         let resolve = |target: &str, absolute: bool, types: bool| {
-            self.csharp_relative(&level.namespace, target, absolute, types, outer)
+            self.csharp_relative(&level.namespace, target, absolute, types, outer, globals)
         };
-        for directive in &level.directives {
+        let globals = globals.filter(|_| level.namespace.is_empty());
+        for directive in level
+            .directives
+            .iter()
+            .filter(|d| globals.is_none() || !d.global)
+            .chain(globals.into_iter().flat_map(|g| &g.directives))
+        {
             let types = !matches!(directive.kind, UsingKind::Open);
             let target = match directive.target.as_deref() {
                 Some(t) => match resolve(t, directive.absolute, types) {
@@ -609,6 +636,7 @@ impl<'a> Calls<'a> {
         absolute: bool,
         types: bool,
         outer: &[&UsingLevel],
+        globals: Option<&UsingLevel>,
     ) -> Option<String> {
         if absolute {
             return Some(target.to_owned());
@@ -634,7 +662,11 @@ impl<'a> Calls<'a> {
             }
             namespace = parent_namespace(namespace);
         }
-        let global = !outer.is_empty() && self.csharp_facts().global_usings;
+        let global = !outer.is_empty()
+            && globals.map_or_else(
+                || self.csharp_facts().global_usings,
+                |g| g.unreadable || self.csharp_answers(g, first, types),
+            );
         (!global && !answered("")).then(|| target.to_owned())
     }
 
@@ -648,7 +680,7 @@ impl<'a> Calls<'a> {
                 (UsingKind::Alias(alias), _) => same_name(alias, first),
                 (UsingKind::Open, Some(t)) => {
                     let Some(opened) =
-                        self.csharp_relative(&o.namespace, t, d.absolute, false, &[])
+                        self.csharp_relative(&o.namespace, t, d.absolute, false, &[], None)
                     else {
                         return true;
                     };
@@ -673,6 +705,8 @@ impl<'a> Calls<'a> {
         caller: &Caller,
         want: Want,
     ) -> Found {
+        let task = want == Want::TaskOwner;
+        let want = if task { Want::Any } else { want };
         // 2. The enclosing types, innermost first, each with its bases.
         for path in &caller.types {
             match self.csharp_member(path, name, caller, want) {
@@ -709,7 +743,10 @@ impl<'a> Calls<'a> {
         let levels: Vec<_> = raw
             .iter()
             .enumerate()
-            .map(|(k, level)| self.csharp_level(level, &raw[k + 1..], name))
+            .map(|(k, level)| {
+                let globals = task.then(|| &self.csharp_facts().globals);
+                self.csharp_level(level, &raw[k + 1..], name, globals)
+            })
             .collect();
         for (k, level) in levels.iter().enumerate() {
             // A directive the engine cannot read may be an alias of the
@@ -730,9 +767,8 @@ impl<'a> Calls<'a> {
                 Some(None) => return Found::Unknown,
                 None => {}
             }
-            // The compilation unit also holds every file's `global using`
-            // directives, which are not read here.
-            if level.namespace.is_empty() && self.csharp_facts().global_usings {
+            // Only the task-owner lookup includes the global directives.
+            if !task && level.namespace.is_empty() && self.csharp_facts().global_usings {
                 return Found::Unknown;
             }
             // A static import whose target is named like a repository type
@@ -754,7 +790,16 @@ impl<'a> Calls<'a> {
                 .opened
                 .iter()
                 .filter_map(|namespace| {
-                    top(namespace).map(|ty| ty.map_or(Member::Value, Member::Type))
+                    top(namespace)
+                        .map(|ty| ty.map_or(Member::Value, Member::Type))
+                        .or_else(|| {
+                            // Count the framework import alongside repository
+                            // imports, so competing declarations remain ambiguous.
+                            (task
+                                && namespace == "System.Threading.Tasks"
+                                && matches!(name, "Task" | "ValueTask"))
+                            .then(|| Member::Type(format!("{namespace}.{name}")))
+                        })
                 })
                 .chain(
                     level
@@ -1061,16 +1106,73 @@ impl<'a> Calls<'a> {
         Some(first.id == owner.id)
     }
 
+    pub(super) fn csharp_local_types<'s>(&'s self, scopes: &'s Scopes) -> Option<&'s LocalTypes> {
+        if let Some(locals) = scopes.local_types() {
+            return Some(locals);
+        }
+        // Cache only in this inventory. Another snapshot can reuse the
+        // same source tree with a different set of imports and types.
+        let cell = self.csharp_facts().task_locals.get(&self.source.path)?;
+        Some(cell.get_or_init(|| {
+            scopes.resolve_locals(&|path, global, at| {
+                let previous = self.csharp_verbatim.replace(false);
+                let ready = self.csharp_framework_task(scopes, path, global, at);
+                !self.csharp_verbatim.replace(previous) && ready
+            })
+        }))
+    }
+
+    fn csharp_framework_task(&self, scopes: &Scopes, path: &str, global: bool, at: usize) -> bool {
+        if self.csharp_facts().unread {
+            return false;
+        }
+        let mut owner = path.to_owned();
+        if !global {
+            let Some(caller) = self.csharp_caller(self.source, scopes, at) else {
+                return false;
+            };
+            let (root, rest) = path.split_once('.').unwrap_or((path, ""));
+            match self.csharp_lookup(&caller.file, at, root, 0, &caller, Want::TaskOwner) {
+                Found::Alias(target) | Found::Type(target) | Found::Namespace(target) => {
+                    owner = if rest.is_empty() {
+                        target
+                    } else {
+                        format!("{target}.{rest}")
+                    };
+                }
+                Found::Path if root == "System" => {}
+                _ => return false,
+            }
+        }
+        // A repository type at any prefix can supply a nested lookalike.
+        if !matches!(
+            owner.as_str(),
+            "System.Threading.Tasks.Task" | "System.Threading.Tasks.ValueTask"
+        ) {
+            return false;
+        }
+        let mut prefix = owner.as_str();
+        loop {
+            if self.type_imports.csharp_type(prefix) {
+                return false;
+            }
+            let Some((parent, _)) = prefix.rsplit_once('.') else {
+                return true;
+            };
+            prefix = parent;
+        }
+    }
+
     pub(super) fn csharp_locals(
         &self,
         idx: &Index<'a>,
         from: &Symbol,
-        scopes: &Scopes,
+        locals: &LocalTypes,
         body: std::ops::Range<usize>,
         vars: &mut Variables,
     ) {
         let offset = body.start;
-        for local in scopes.typed_locals(&body) {
+        for local in locals.typed_locals(&body) {
             // Only the lexical ranges can supply this local. Leaving a
             // method-wide constructor or factory inference here would
             // hide the field even before or after a nested declaration.
@@ -1376,7 +1478,7 @@ impl<'a> Calls<'a> {
                 .filter(|m| same_name(&m.name, name) && !m.explicit)
             {
                 let value = match want {
-                    Want::Any => true,
+                    Want::Any | Want::TaskOwner => true,
                     Want::Types => false,
                     Want::Statics => m.is_static && !m.extension,
                 };

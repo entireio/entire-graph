@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 mod csharp_locals;
+pub(crate) use csharp_locals::LocalTypes;
 
 /// A type (C#) or an inline module (Rust) that encloses code.
 pub(crate) struct Container {
