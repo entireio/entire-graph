@@ -171,41 +171,63 @@ func TestHealthFamilyEngines(t *testing.T) {
 	write(t, repo, "gate.zig", "pub fn open() bool { return true; }\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "fixture")
-	run := func(format string) string {
+	invoke := func(format string) (string, error) {
 		t.Helper()
 		var out, stderr bytes.Buffer
 		opts := Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: cache}, Stdout: &out, Stderr: &stderr}
-		if err := Run(t.Context(), opts, []string{"health", "--format", format}); err != nil {
-			t.Fatalf("health: %v, %s", err, stderr.String())
+		err := Run(t.Context(), opts, []string{"health", "--format", format})
+		if err != nil {
+			return out.String(), fmt.Errorf("%w: %s", err, stderr.String())
 		}
-		return out.String()
+		return out.String(), nil
+	}
+	run := func(format string) string {
+		t.Helper()
+		out, err := invoke(format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
 	}
 	names, err := identity.FamilyNames()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	for _, route := range []string{"", "off", "shell, apex,shell", "all"} {
-		t.Setenv("ENTIRE_GRAPH_NEXT", route)
-		var result struct {
-			Engines map[string]string `json:"family_engines"`
-		}
-		if err := json.Unmarshal([]byte(run("json")), &result); err != nil {
-			t.Fatal(err)
-		}
-		if len(result.Engines) != len(names) || len(names) == 0 {
-			t.Fatalf("%q: incomplete family report: %v", route, result.Engines)
-		}
-		for _, name := range names {
-			want := "old"
-			if route == "all" || route == "shell, apex,shell" && (name == "shell" || name == "apex") {
-				want = "next"
+	for _, tc := range []struct{ engine, route, fallback string }{
+		{"rust", "", "old"},
+		{"rust", "off", "old"},
+		{"rust", "shell, apex,shell", "old"},
+		{"rust", "all", "next"},
+		{"go", "", "go"},
+		{"go", "off", "go"},
+	} {
+		t.Run(tc.engine+"/"+tc.route, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
+			t.Setenv("ENTIRE_GRAPH_NEXT", tc.route)
+			var result healthResponse
+			if err := json.Unmarshal([]byte(run("json")), &result); err != nil {
+				t.Fatal(err)
 			}
-			if got := result.Engines[name]; got != want {
-				t.Errorf("route %q: %s served by %q, want %q", route, name, got, want)
+			if len(result.FamilyEngines) != len(names) || len(names) == 0 {
+				t.Fatalf("incomplete family report: %v", result.FamilyEngines)
 			}
-		}
+			for _, name := range names {
+				want := tc.fallback
+				if tc.route == "shell, apex,shell" && (name == "shell" || name == "apex") {
+					want = "next"
+				}
+				if got := result.FamilyEngines[name]; got != want {
+					t.Errorf("%s served by %q, want %q", name, got, want)
+				}
+			}
+		})
 	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	t.Setenv("ENTIRE_GRAPH_NEXT", "shell")
+	if out, err := invoke("json"); err == nil || !strings.Contains(err.Error(), "ENTIRE_GRAPH_NEXT requires the Rust graph engine") || out != "" {
+		t.Fatalf("Go rollback with explicit Rust family: output %q, error %v", out, err)
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_NEXT", "shell,apex")
 	if text := run("text"); !strings.Contains(text, "  Family engine next: apex, shell\n") {
 		t.Fatalf("missing sorted family selection: %s", text)

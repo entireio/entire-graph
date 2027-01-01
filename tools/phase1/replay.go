@@ -113,9 +113,11 @@ func inspect(s stream) summary {
 	return end
 }
 
-func run(dir, profile, route string) (stream, stream) {
-	check(os.Setenv("ENTIRE_GRAPH_NEXT", route))
-	opts := []string{"--profile", profile, "--cache-dir", filepath.Join(filepath.Dir(dir), route, profile)}
+const referenceLabel = "unset"
+
+func run(dir, profile, label, selection string) (stream, stream) {
+	check(os.Setenv("ENTIRE_GRAPH_NEXT", selection))
+	opts := []string{"--profile", profile, "--cache-dir", filepath.Join(filepath.Dir(dir), label, profile)}
 	snapshot := func(flag string) stream {
 		return command(dir, append([]string{"snapshot", "--format", "ndjson", flag}, opts...)...)
 	}
@@ -176,7 +178,7 @@ func selectorResult(a, b, selected stream) any {
 	case got == off && got == all:
 		return "same"
 	case got == off:
-		return "unset"
+		return referenceLabel
 	case got == all:
 		return "all"
 	default:
@@ -295,10 +297,8 @@ func replay(in input, enc *json.Encoder) {
 				entry = &result{ID: in.ID, Family: in.Family, Profile: profile, Runs: map[string]observation{}, Cached: map[string]observation{}}
 				results[profile] = entry
 			}
-			// Keep the ledger label "unset" for the original engine, even
-			// when the host defaults include selected families.
-			a, b := run(dir, profile, "off")
-			c, d := run(dir, profile, "all")
+			a, b := run(dir, profile, referenceLabel, "off")
+			c, d := run(dir, profile, "all", "all")
 			fresh, warm := "fresh", "warm"
 			if edited {
 				fresh, warm = "edit_fresh", "edit"
@@ -337,7 +337,7 @@ func replay(in input, enc *json.Encoder) {
 				}
 				entry.Selectors[fresh] = map[string]any{}
 				for _, route := range routes {
-					selected, cached := run(dir, profile, route)
+					selected, cached := run(dir, profile, route, route)
 					if digest(selected) != digest(cached) {
 						panic(fmt.Sprintf("%s %s %s selector differs from cache replay", route, profile, fresh))
 					}
@@ -347,7 +347,7 @@ func replay(in input, enc *json.Encoder) {
 			entry.Runs[fresh] = compare(a, c)
 			entry.Runs[warm] = compare(b, d)
 			if x := compare(a, b); x.Difference != nil {
-				entry.Cached["unset-"+warm] = x
+				entry.Cached[referenceLabel+"-"+warm] = x
 			}
 			if x := compare(c, d); x.Difference != nil {
 				entry.Cached["all-"+warm] = x
