@@ -23,12 +23,6 @@ fn ruby(mut src: String) -> String {
     replace(
         &mut src,
         "static inline void reset(",
-        "static inline unsigned serialize(",
-        "",
-    );
-    replace(
-        &mut src,
-        "    buffer[size++] = (char)scanner->open_heredocs.size;",
         "static inline bool scan_whitespace",
         include_str!("ruby_state.h"),
     );

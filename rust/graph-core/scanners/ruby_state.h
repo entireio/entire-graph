@@ -1,3 +1,20 @@
+static inline unsigned serialize(Scanner *scanner, char *buffer) {
+    unsigned size = 0;
+
+    if (scanner->literal_stack.size * 5 + 2 >= TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+        return 0;
+    }
+
+    buffer[size++] = (char)scanner->literal_stack.size;
+    for (uint32_t i = 0; i < scanner->literal_stack.size; i++) {
+        Literal *literal = array_get(&scanner->literal_stack, i);
+        buffer[size++] = literal->type;
+        buffer[size++] = (char)literal->open_delimiter;
+        buffer[size++] = (char)literal->close_delimiter;
+        buffer[size++] = (char)literal->nesting_depth;
+        buffer[size++] = (char)literal->allows_interpolation;
+    }
+
     // Four bytes for the spelling index and one for all three flags.
     if (scanner->open_heredocs.size > (TREE_SITTER_SERIALIZATION_BUFFER_SIZE - size - 1) / 5)
         return 0;
