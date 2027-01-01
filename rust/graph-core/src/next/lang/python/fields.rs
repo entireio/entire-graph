@@ -73,6 +73,65 @@ pub(crate) enum Access {
     Write,
 }
 
+// A target carries the statement's operation down to its terminal name.
+// The receiver of an attribute and the parts of a subscript are expressions.
+#[derive(Clone, Copy)]
+enum Operation {
+    Read,
+    Annotate(Node),
+    Assign {
+        annotation: Option<Node>,
+        value: Option<Node>,
+    },
+    Augment,
+    Delete,
+}
+
+impl Operation {
+    const STORE: Self = Self::Assign {
+        annotation: None,
+        value: None,
+    };
+
+    fn assignment(n: Node) -> Self {
+        if is_named(n, b"augmented_assignment") {
+            return Self::Augment;
+        }
+        match (n.field(b"type"), n.field(b"right")) {
+            (Some(ty), None) => Self::Annotate(ty),
+            (annotation, value) => Self::Assign { annotation, value },
+        }
+    }
+
+    fn access(self) -> Option<Access> {
+        match self {
+            Self::Read => Some(Access::Read),
+            Self::Annotate(_) => None,
+            Self::Assign { .. } | Self::Augment | Self::Delete => Some(Access::Write),
+        }
+    }
+
+    // Grouping preserves the assigned value. Unpacking assigns individual
+    // elements, never the whole right-hand side, to the nested targets.
+    fn child(self, n: Node) -> Option<Self> {
+        match n.ty() {
+            b"parenthesized_expression" | b"as_pattern_target" => Some(self),
+            b"tuple_pattern" if !n.all_children().iter().any(|c| c.ty() == b",") => Some(self),
+            b"pattern_list"
+            | b"tuple_pattern"
+            | b"list_pattern"
+            | b"list_splat_pattern"
+            | b"expression_list"
+            | b"tuple"
+            | b"list" => Some(match self {
+                Self::Assign { .. } => Self::STORE,
+                other => other,
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// How an access knows the class of its receiver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Receiver {
@@ -563,21 +622,6 @@ impl<'t> Walker<'t> {
         path
     }
 
-    // The attributes a target assigns, at any depth of a pattern.
-    fn assigns(&mut self, scope: usize, target: Node) {
-        let mut stack = vec![target];
-        while let Some(n) = stack.pop() {
-            match n.ty() {
-                b"attribute" => {
-                    let path = self.attribute_path(n);
-                    self.scopes[scope].assigned.insert(path);
-                }
-                b"identifier" | b"subscript" | b"call" => {}
-                _ => stack.extend(parts(n)),
-            }
-        }
-    }
-
     fn put(&mut self, scope: usize, name: &'t str, at: usize, bind: Bind) {
         if !name.is_empty() {
             self.scopes[scope]
@@ -597,27 +641,36 @@ impl<'t> Walker<'t> {
         scope
     }
 
-    // The plain names a target binds, at any depth of a pattern.
-    fn targets(&mut self, scope: usize, target: Node, at: usize, value: Option<Bind>) {
-        let mut stack = vec![(target, value)];
-        while let Some((n, value)) = stack.pop() {
+    // Collect bindings and mutations separately. An annotation can supply
+    // a type without replacing the object reached through an attribute.
+    fn targets(&mut self, scope: usize, target: Node, at: usize, operation: Operation) {
+        let mut stack = vec![(target, operation)];
+        while let Some((n, op)) = stack.pop() {
             match n.ty() {
                 b"identifier" => {
-                    let bind = value.unwrap_or(Bind::Unknown);
+                    let bind = match op {
+                        Operation::Annotate(ty)
+                        | Operation::Assign {
+                            annotation: Some(ty),
+                            ..
+                        } => Bind::Annotated(ty),
+                        Operation::Assign {
+                            value: Some(value), ..
+                        } => self.given(value),
+                        Operation::Augment | Operation::Assign { .. } => Bind::Unknown,
+                        Operation::Delete | Operation::Read => continue,
+                    };
                     self.put(scope, self.text(n), at, bind);
                 }
-                b"pattern_list"
-                | b"tuple_pattern"
-                | b"list_pattern"
-                | b"list_splat_pattern"
-                | b"as_pattern_target"
-                | b"expression_list"
-                | b"tuple"
-                | b"list"
-                | b"parenthesized_expression" => {
-                    stack.extend(parts(n).into_iter().map(|c| (c, None)));
+                b"attribute" if op.access() == Some(Access::Write) => {
+                    let path = self.attribute_path(n);
+                    self.scopes[scope].assigned.insert(path);
                 }
-                _ => {}
+                _ => {
+                    if let Some(child) = op.child(n) {
+                        stack.extend(parts(n).into_iter().map(|c| (c, child)));
+                    }
+                }
             }
         }
     }
@@ -688,44 +741,40 @@ impl<'t> Walker<'t> {
                 }
                 b"for_in_clause" => {
                     if let Some(left) = n.field(b"left") {
-                        self.targets(scope, left, n.start(), None);
+                        self.targets(scope, left, n.start(), Operation::STORE);
                     }
                 }
-                b"assignment" => {
+                b"assignment" | b"augmented_assignment" => {
                     if let Some(left) = n.field(b"left") {
-                        let bind = match (n.field(b"type"), n.field(b"right")) {
-                            (Some(ty), _) => Bind::Annotated(ty),
-                            (None, Some(right)) => self.given(right),
-                            _ => Bind::Neutral,
-                        };
-                        self.targets(holder, left, n.start(), Some(bind));
-                        self.assigns(holder, left);
-                        self.class_body(holder, n, left);
-                    }
-                }
-                b"augmented_assignment" => {
-                    if let Some(left) = n.field(b"left") {
-                        self.targets(holder, left, n.start(), None);
-                        self.assigns(holder, left);
-                        if let Level::Class(owner) = self.scopes[holder].kind {
-                            let name = unwrap_parens(left);
-                            if is_named(name, b"identifier") {
-                                let name = self.text(name).to_owned();
-                                self.classes[owner].updates.insert(name);
+                        let op = Operation::assignment(n);
+                        self.targets(holder, left, n.start(), op);
+                        if matches!(op, Operation::Augment) {
+                            if let Level::Class(owner) = self.scopes[holder].kind {
+                                let name = unwrap_parens(left);
+                                if is_named(name, b"identifier") {
+                                    let name = self.text(name).to_owned();
+                                    self.classes[owner].updates.insert(name);
+                                }
                             }
+                        } else {
+                            self.class_body(holder, n, left);
                         }
+                    }
+                }
+                b"delete_statement" => {
+                    for target in parts(n) {
+                        self.targets(holder, target, n.start(), Operation::Delete);
                     }
                 }
                 b"named_expression" => {
                     if let (Some(name), Some(value)) = (n.field(b"name"), n.field(b"value")) {
                         let bind = self.given(value);
-                        self.targets(holder, name, n.start(), Some(bind));
+                        self.put(holder, self.text(name), n.start(), bind);
                     }
                 }
                 b"for_statement" => {
                     if let Some(left) = n.field(b"left") {
-                        self.targets(holder, left, n.start(), None);
-                        self.assigns(holder, left);
+                        self.targets(holder, left, n.start(), Operation::STORE);
                         self.blocked(holder, left);
                     }
                     self.repeats(holder, n);
@@ -734,8 +783,7 @@ impl<'t> Walker<'t> {
                 b"as_pattern" => {
                     // `with`, `except` and `case ... as name`.
                     for c in parts(n).into_iter().skip(1) {
-                        self.targets(holder, c, n.start(), None);
-                        self.assigns(holder, c);
+                        self.targets(holder, c, n.start(), Operation::STORE);
                         self.blocked(holder, c);
                     }
                 }
@@ -1766,23 +1814,16 @@ impl<'t> Walker<'t> {
     // Second pass: each `receiver.name`, and the fields that methods give
     // their own object. Without `wanted` only the latter are read.
     fn accesses(&mut self, root: Node, wanted: Option<&dyn Fn(&str) -> bool>) -> Vec<Site> {
-        #[derive(Clone, Copy, PartialEq)]
-        enum Use {
-            Read,
-            // An assignment target, and what it is given.
-            Write,
-            Update,
-        }
         let mut sites = Vec::new();
-        // An assignment's annotation and value, for its plain target only.
-        let mut stack = vec![(
-            root,
-            0usize,
-            Use::Read,
-            None::<(Option<Node>, Option<Node>)>,
-        )];
-        while let Some((n, mut scope, context, given)) = stack.pop() {
+        let mut stack = vec![(root, 0usize, Operation::Read)];
+        while let Some((n, mut scope, op)) = stack.pop() {
             let ty = n.ty();
+            if !matches!(op, Operation::Read) {
+                if let Some(child) = op.child(n) {
+                    stack.extend(parts(n).into_iter().rev().map(|c| (c, scope, child)));
+                    continue;
+                }
+            }
             match ty {
                 b"attribute" => {
                     let (Some(object), Some(attribute)) =
@@ -1792,10 +1833,15 @@ impl<'t> Walker<'t> {
                     };
                     let name = self.text(attribute);
                     let base = unwrap_parens(object);
-                    if is_named(base, b"identifier") && context != Use::Read {
-                        self.declare(scope, n, base, attribute, given, context == Use::Update);
+                    if is_named(base, b"identifier")
+                        && !matches!(op, Operation::Read | Operation::Delete)
+                    {
+                        self.declare(scope, n, base, attribute, op);
                     }
-                    if wanted.is_some_and(|wanted| wanted(name)) {
+                    if let Some(access) = op
+                        .access()
+                        .filter(|_| wanted.is_some_and(|wanted| wanted(name)))
+                    {
                         if let Some(receiver) = self.expr(scope, object, 0) {
                             sites.push(Site {
                                 receiver,
@@ -1803,69 +1849,46 @@ impl<'t> Walker<'t> {
                                 object: object.start()..object.end(),
                                 name: attribute.start()..attribute.end(),
                                 class: self.class_of(scope, name),
-                                access: if context == Use::Read {
-                                    Access::Read
-                                } else {
-                                    Access::Write
-                                },
+                                access,
                             });
                         }
                     }
-                    stack.push((object, scope, Use::Read, None));
+                    stack.push((object, scope, Operation::Read));
                     continue;
                 }
                 b"assignment" | b"augmented_assignment" => {
-                    let (left, right) = (n.field(b"left"), n.field(b"right"));
-                    let annotation = n.field(b"type");
-                    let plain = ty == b"assignment";
-                    // `a = b = value` nests: every target gets the value.
-                    let mut value = right;
-                    while let Some(inner) = value.filter(|v| is_named(*v, b"assignment")) {
-                        value = inner.field(b"right");
+                    stack.extend(n.field(b"right").map(|r| (r, scope, Operation::Read)));
+                    // Local variable annotations supply types but their
+                    // expressions do not run in a function body.
+                    if !matches!(self.scopes[scope].kind, Level::Function) {
+                        stack.extend(n.field(b"type").map(|ty| (ty, scope, Operation::Read)));
                     }
-                    stack.extend(right.map(|r| (r, scope, Use::Read, None)));
-                    stack.extend(annotation.map(|r| (r, scope, Use::Read, None)));
-                    let target = if plain { Use::Write } else { Use::Update };
-                    stack.extend(left.map(|l| (l, scope, target, Some((annotation, value)))));
+                    stack.extend(
+                        n.field(b"left")
+                            .map(|l| (l, scope, Operation::assignment(n))),
+                    );
                     continue;
                 }
                 b"for_statement" | b"for_in_clause" => {
                     let left = n.field(b"left");
                     for c in n.children().into_iter().rev() {
                         let target = left.is_some_and(|l| l.id == c.id);
-                        let context = if target { Use::Write } else { Use::Read };
-                        stack.push((c, scope, context, None));
+                        let op = if target {
+                            Operation::STORE
+                        } else {
+                            Operation::Read
+                        };
+                        stack.push((c, scope, op));
                     }
                     continue;
                 }
-                b"as_pattern_target" => {
-                    stack.extend(parts(n).into_iter().map(|c| (c, scope, Use::Write, None)));
-                    continue;
-                }
-                b"delete_statement" => {
-                    let mut targets = parts(n);
-                    if let [list] = targets[..] {
-                        if matches!(list.ty(), b"expression_list" | b"tuple" | b"list") {
-                            targets = parts(list);
-                        }
-                    }
-                    stack.extend(
-                        targets
-                            .into_iter()
-                            .rev()
-                            .map(|c| (unwrap_parens(c), scope, Use::Update, None)),
-                    );
-                    continue;
-                }
-                b"pattern_list" | b"tuple_pattern" | b"list_pattern" | b"list_splat_pattern"
-                    if context != Use::Read =>
-                {
-                    stack.extend(
-                        parts(n)
-                            .into_iter()
-                            .rev()
-                            .map(|c| (c, scope, context, Some((None, None)))),
-                    );
+                b"as_pattern_target" | b"delete_statement" => {
+                    let target = if ty == b"delete_statement" {
+                        Operation::Delete
+                    } else {
+                        Operation::STORE
+                    };
+                    stack.extend(parts(n).into_iter().rev().map(|c| (c, scope, target)));
                     continue;
                 }
                 b"case_pattern" => {
@@ -1892,7 +1915,7 @@ impl<'t> Walker<'t> {
                                 .into_iter()
                                 .rev()
                                 .filter(|c| is_named(*c, b"interpolation"))
-                                .map(|c| (c, scope, Use::Read, None)),
+                                .map(|c| (c, scope, Operation::Read)),
                         );
                     }
                     continue;
@@ -1904,7 +1927,7 @@ impl<'t> Walker<'t> {
                     for c in n.children().into_iter().rev() {
                         let inside = body.is_some_and(|b| b.id == c.id);
                         let at = if inside { scope } else { outer };
-                        stack.push((c, at, Use::Read, None));
+                        stack.push((c, at, Operation::Read));
                     }
                     continue;
                 }
@@ -1920,7 +1943,7 @@ impl<'t> Walker<'t> {
                 n.children()
                     .into_iter()
                     .rev()
-                    .map(|c| (c, scope, Use::Read, None)),
+                    .map(|c| (c, scope, Operation::Read)),
             );
         }
         sites
@@ -1976,15 +1999,7 @@ impl<'t> Walker<'t> {
     }
 
     // `self.name = ...` in a method declares a field of the class.
-    fn declare(
-        &mut self,
-        scope: usize,
-        n: Node,
-        object: Node,
-        attribute: Node,
-        given: Option<(Option<Node>, Option<Node>)>,
-        update: bool,
-    ) {
+    fn declare(&mut self, scope: usize, n: Node, object: Node, attribute: Node, op: Operation) {
         // Every object has these.
         if matches!(self.text(attribute), "__class__" | "__dict__") {
             return;
@@ -2016,20 +2031,25 @@ impl<'t> Walker<'t> {
         } else {
             Origin::Method
         };
-        let (annotation, value) = given.unwrap_or_default();
         // `__name` in a class within the method belongs to that class.
         let inner = self.class_of(scope, self.text(attribute));
         if inner.is_some_and(|class| class != owner) {
             return;
         }
-        if update {
-            // A deletion has no value. An augmented assignment has an
-            // operand, but its result depends on the operator implementation.
-            if value.is_some() {
+        let (annotation, mut value) = match op {
+            Operation::Annotate(ty) => (Some(ty), None),
+            Operation::Assign { annotation, value } => (annotation, value),
+            Operation::Augment => {
+                // An in-place operator can return a different object.
                 let name = self.text(attribute).to_owned();
                 self.classes[owner].updates.insert(name);
+                return;
             }
-            return;
+            Operation::Read | Operation::Delete => return,
+        };
+        // Chained assignments give every target the final value.
+        while let Some(inner) = value.filter(|v| is_named(*v, b"assignment")) {
+            value = inner.field(b"right");
         }
         let given = match (annotation, value.map(unwrap_parens)) {
             (Some(ty), _) => Given::Annotated(ty, scope),

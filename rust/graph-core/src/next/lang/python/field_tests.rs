@@ -1494,3 +1494,140 @@ class Shadow:
         .iter()
         .all(|f| !f.contains("extra")));
 }
+
+#[test]
+fn local_annotations_collect_types_without_accessing_the_target_or_the_type() {
+    let files = [(
+        "annotations.py",
+        r#"class Hint:
+    kind = int
+class Child:
+    x = 1
+class Account:
+    balance = 0
+    child = Child()
+    def describe(self):
+        self.extra: Child
+    def read(self): return self.extra.x
+def describe(a: Account): a.balance: Hint.kind
+def local(a: Account):
+    number: Hint.kind = a.balance
+def annotated(a: Account): a.balance: Hint.kind = a.child.x
+def nested(a: Account): a.child.x: Hint.kind
+def kept(a: Account):
+    a.child: Child
+    return a.child.x
+def replaced(a: Account, value):
+    a.child: Child = value
+    return a.child.x
+"#,
+    )];
+    assert!(fields(&inventory(&files)).contains("9:Account.extra Child"));
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "Account.read > Account.extra",
+            "Account.read > Child.x",
+            "local > Account.balance",
+            "annotated = Account.balance",
+            "annotated > Account.child",
+            "annotated > Child.x",
+            "nested > Account.child",
+            "kept > Account.child",
+            "kept > Child.x",
+            "replaced = Account.child",
+            "replaced > Account.child",
+        ])
+    );
+}
+
+#[test]
+fn nested_targets_apply_the_operation_only_to_the_terminal_attribute() {
+    let files = [(
+        "targets.py",
+        r#"class Child:
+    x = 1
+class Box:
+    child = Child()
+    items = [0]
+    index = 0
+    value = 2
+    def remove(self):
+        del (self.missing, [self.other])
+def erase(a: Box, b: Box):
+    del ((a.value, [a.child.x, (a.items[b.index],)]),)
+def store(a: Box):
+    (a.child.x) = a.value
+def unpack(a: Box, values):
+    (a.value, [a.child.x, *a.items]) = values
+def indexed(a: Box, b: Box):
+    a.items[b.index] = 1
+def note(a: Box, b: Box):
+    a.items[b.index]: int
+def update(a: Box, b: Box):
+    (a.items[b.index]) += a.value
+"#,
+    )];
+    assert!(fields(&inventory(&files))
+        .iter()
+        .all(|f| !f.contains("missing") && !f.contains("other")));
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "erase = Box.value",
+            "erase > Box.child",
+            "erase = Child.x",
+            "erase > Box.items",
+            "erase > Box.index",
+            "store > Box.child",
+            "store = Child.x",
+            "store > Box.value",
+            "unpack = Box.value",
+            "unpack > Box.child",
+            "unpack = Child.x",
+            "unpack = Box.items",
+            "indexed > Box.items",
+            "indexed > Box.index",
+            "note > Box.items",
+            "note > Box.index",
+            "update > Box.items",
+            "update > Box.index",
+            "update > Box.value",
+        ])
+    );
+}
+
+#[test]
+fn grouped_targets_keep_the_assignment_and_operator_on_the_correct_branch() {
+    let files = [(
+        "grouped.py",
+        r#"class Child:
+    x = 1
+    def __iadd__(self, other): return other
+class Root:
+    def __init__(self):
+        ((self.child)) = Child()
+class Derived(Root):
+    def replace(self, other): ((self.child)) += other
+class Own:
+    def __init__(self): self.child = Child()
+    def replace(self, other): (self.child) += other
+def original(a: Root): return a.child.x
+def derived(a: Derived): return a.child.x
+def own(a: Own): return a.child.x
+"#,
+    )];
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "Root.__init__ = Root.child",
+            "Derived.replace = Root.child",
+            "Own.__init__ = Own.child",
+            "Own.replace = Own.child",
+            "original > Root.child",
+            "original > Child.x",
+            "derived > Root.child",
+            "own > Own.child",
+        ])
+    );
+}
