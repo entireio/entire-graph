@@ -2481,9 +2481,13 @@ fn inherited_declarations_use_the_binding_at_the_class_header() {
         (
             "use.py",
             r#"class Base:
-    def __init__(self): self.x = 1
+    def __init__(self):
+        self.x: int = 1
+        self.y = 10
 class Child(Base):
-    def __init__(self): self.x = 2
+    def __init__(self):
+        self.x = 2
+        self.y = 20
     def read(self): return self.x
 from extra import *
 class Later(Base):
@@ -2491,12 +2495,19 @@ class Later(Base):
 "#,
         ),
     ];
-    assert_eq!(fields(&inventory(&files)), set(&["2:Base.x", "8:Later.x"]));
+    // Only x has an explicit declaration. Two unannotated initializers
+    // still declare separate fields for y.
+    assert_eq!(
+        fields(&inventory(&files)),
+        set(&["3:Base.x int", "4:Base.y", "8:Child.y", "12:Later.x"])
+    );
     assert_eq!(
         accesses(&files),
         set(&[
             "Base.__init__ = Base.x",
+            "Base.__init__ = Base.y",
             "Child.__init__ = Base.x",
+            "Child.__init__ = Child.y",
             "Child.read > Base.x",
             "Later.__init__ = Later.x",
         ])
