@@ -58,14 +58,12 @@ pub(super) struct BaseRules {
 pub(super) struct BaseView<'a> {
     pub dialect: SqlDialect,
     /// The text as written, apart from template tags.
-    #[expect(dead_code)]
     pub src: &'a [u8],
     /// The text with comments blanked.
     pub masked: &'a mut [u8],
     /// Declarations read from text that the grammar cannot parse.
     pub declarations: &'a mut Vec<Entity>,
     /// Statements that the reader accepts without reading every part of them.
-    #[expect(dead_code)]
     pub skipped: &'a mut Vec<Range<usize>>,
     /// Whether this is the body of a DO block. A block cannot hold another.
     pub in_do_block: bool,
@@ -306,6 +304,7 @@ impl SqlDialect {
             Self::Generic
                 | Self::PostgreSql
                 | Self::Sqlite
+                | Self::SqlServer
         )
     }
 
@@ -318,7 +317,7 @@ impl SqlDialect {
             Self::Generic => &GENERIC,
             Self::PostgreSql => &postgresql::PIPELINE,
             Self::Sqlite => &sqlite::PIPELINE,
-            Self::SqlServer => &GENERIC,
+            Self::SqlServer => &sqlserver::PIPELINE,
             Self::MySql => &GENERIC,
             Self::MariaDb => &GENERIC,
             Self::Oracle => &GENERIC,

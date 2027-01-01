@@ -1,0 +1,302 @@
+# T-SQL statements as a parsing expression grammar, after the rules of
+# microsoft/SqlScriptDOM (TSql170.g) and the syntax blocks of sql-docs.
+#
+# WORD    that keyword             name   a name: quoted, or not reserved
+# 'x'     that character           any    any word without quotes
+# rule    another rule             known  any word of sqlserver_words.txt
+# a b     a, then b                var str num   a variable or literal
+# a / b   a, else b                query  before a parenthesized query
+# a? a* a+  optional, repeated     tight  no space before the next token
+# a%      a list with commas       &a !a  a follows, a does not follow
+# [B] [S] the expression just read is a condition, or a value
+# {B} {S} require that it is one
+#
+# A list of options that few scripts use accepts any words of the vocabulary
+# in the shape `WORD = value`, so a misspelled word still fails.
+
+# Names and types
+object = '.'* name ('.' '.'? '.'? name)*
+alias = !(name ':' !':') !(THROW / OUTPUT / USING (!')' any / '(') / WINDOW name AS / QUALIFY / OFFSET / APPLY / HASH / LOOP / REMOTE / REDUCE / REPLICATE / REDISTRIBUTE / MATCHED / ENABLE TRIGGER / DISABLE TRIGGER / SEND ON / RECEIVE / GET CONVERSATION / MOVE CONVERSATION / COPY INTO / LOCK TABLE / RENAME OBJECT) name
+as_alias = AS name / alias
+column_alias = AS (name / str) / str / alias
+label_free = !(name ':' !':') name
+columns = '(' name% ')'
+size = '(' (MAX / num (',' (num / name))? / (CONTENT / DOCUMENT)? object) ')'
+type = DOUBLE PRECISION size? / NATIONAL object VARYING? size?  / CURSOR VARYING? / object VARYING? size?
+
+# Expressions
+value = either {S}
+condition = either {B}
+either = both (OR {B} both {B})*
+both = negated (AND {B} negated {B})*
+negated = NOT negated {B} / comparison
+comparison = sum compared?
+compared = {S} (compare ((ANY / SOME / ALL) subquery / sum {S}) / IS NOT? (NULL / DISTINCT FROM ((ANY / SOME / ALL) subquery / sum {S})) / NOT? (IN (subquery / '(' value% ')') / LIKE sum {S} escape? / BETWEEN sum {S} AND sum {S})) [B]
+escape = ESCAPE sum / '{' ESCAPE sum '}'
+compare = '<' '=' '>' / '<' '=' / '<' '>' / '>' '=' / '!' '=' / '!' '<' / '!' '>' / '=' '*' / '*' '=' / '=' / '<' / '>'
+sum = unary (operator {S} unary {S})*
+operator = '|' '|' !'=' / '<' '<' / '>' '>' / '+' !'=' / '-' !'=' / '*' !'=' / '/' !'=' / '%' !'=' / '&' !'=' / '|' !'=' / '^' !'='
+unary = ('+' / '-' / '~') unary {S} / primary suffix*
+suffix = COLLATE name / AT TIME ZONE unary / '.' name arguments? [S] / ':' ':' name arguments? [S] / over
+primary = subquery [S] / '(' either ')' / truth [B] / atom [S]
+truth = EXISTS subquery / UPDATE '(' name ')' / (CONTAINS / FREETEXT) '(' searched ',' (str / var) (',' LANGUAGE (num / str / var))? ')' / MATCH '(' pattern ')' / CURRENT OF GLOBAL? (name / var) / (REGEXP_LIKE / TSEQUAL) arguments
+searched = PROPERTY '(' object ',' str ')' / '(' searched% ')' / '*' / object ('.' '*')?
+atom = num / str / case / conversion / NEXT VALUE FOR object over? / reserved_call / '{' odbc '}' / (NULL / CURRENT_TIMESTAMP / CURRENT_USER / CURRENT_DATE / CURRENT_TIME / SESSION_USER / SYSTEM_USER / USER / IDENTITYCOL / ROWGUIDCOL) / var / special / object ('.' (IDENTITYCOL / ROWGUIDCOL) / arguments call_suffix* / '(' '+' ')')?
+case = CASE !WHEN value (WHEN value THEN value)+ (ELSE value)? END / CASE (WHEN condition THEN value)+ (ELSE value)? END
+conversion = (CAST / TRY_CAST) '(' value AS type ')' / (CONVERT / TRY_CONVERT) '(' type ',' value (',' value)? ')' / (PARSE / TRY_PARSE) '(' value AS type (USING value)? ')'
+reserved_call = (COALESCE / NULLIF / LEFT / RIGHT / IDENTITY / USER) '(' value% ')' / IDENTITY '(' type (',' signed ',' signed)? ')'
+signed = ('-' / '+')? num / var
+odbc = FN any (arguments / '(' value IN value ')' / '(' value ',' any ')') / (D / T / TS / GUID) str / any str
+on_error = (ERROR / NULL / DEFAULT value) ON ERROR
+special = IIF '(' condition ',' value ',' value ')' / TRIM '(' (LEADING / TRAILING / BOTH)? value FROM value ')' / (JSON_OBJECT / JSON_OBJECTAGG) '(' ((value ':' value)%)? json_null? (RETURNING type)? ')' call_suffix* / (JSON_ARRAY / JSON_ARRAYAGG) '(' ((!json_null value)%)? order? json_null? (RETURNING type)? ')' call_suffix* / (JSON_VALUE / JSON_QUERY) '(' value ',' value (RETURNING type)? (WITH ARRAY? WRAPPER)? ')' / JSON_EXISTS arguments / AI_GENERATE_EMBEDDINGS '(' value USE MODEL object (PARAMETERS value)? ')' / AI_GENERATE_CHUNKS '(' (any '=' value)% ')' / EXTRACT '(' any FROM value ')'
+json_null = (NULL / ABSENT) ON NULL
+arguments = '(' ((ALL / DISTINCT)? argument%)? order? on_error? ')'
+order = ORDER BY (ALL (ASC / DESC)? / ordered%)
+argument = '*' / DEFAULT / object '.' '*' / value
+call_suffix = WITHIN GROUP '(' (order / GRAPH PATH) ')' / (IGNORE / RESPECT) NULLS &(WITHIN / OVER / FROM / ')' / ',') / over
+over = OVER ('(' window ')' / name)
+window = (!(PARTITION BY / ROWS / RANGE) name)? (PARTITION BY value%)? order? ((ROWS / RANGE) (BETWEEN bound AND bound / bound))?
+bound = UNBOUNDED (PRECEDING / FOLLOWING) / CURRENT ROW / value (PRECEDING / FOLLOWING)
+ordered = value (ASC / DESC)? (NULLS (FIRST / LAST))?
+pattern = pattern_part (AND pattern_part)* / (OR / NOT) pattern
+pattern_part = NOT? '(' pattern ')' (OR pattern)? / SHORTEST_PATH '(' hops ')' / LAST_NODE '(' name ')' '=' LAST_NODE '(' name ')' / hops (OR hops)*
+hops = (node / hop_group) (edge node / hop_group node?)*
+hop_group = '(' ((edge node)+ / (node edge)+) ')' ('+' / '{' num ',' num '}')
+node = LAST_NODE '(' name ')' / name
+edge = '-' '(' name ')' '-' '>' / '<' '-' '(' name ')' '-'
+
+# Queries
+subquery = query '(' with? select ')'
+with = WITH (XMLNAMESPACES '(' (str AS name / DEFAULT str)% ')' / CHANGE_TRACKING_CONTEXT '(' value ')' / cte)%
+cte = name columns? AS '(' (with? select / change) ')'
+select = terms (order offset?)? compute* for_output* options?
+compute = COMPUTE (any '(' value ')')% (BY value%)?
+offset = OFFSET value (ROW / ROWS) fetch_rows? / fetch_rows
+fetch_rows = FETCH (APPROX / APPROXIMATE)? (FIRST / NEXT) value (ROW / ROWS) ONLY (WITH (APPROX / APPROXIMATE))?
+terms = term (((UNION / EXCEPT / INTERSECT) ALL?) term)*
+term = query '(' with? select ')' / specification
+specification = from where? (specification_body / after_from) / specification_body_from
+specification_body = SELECT (ALL / DISTINCT)? top? item% into? after_from
+specification_body_from = SELECT (ALL / DISTINCT)? top? item% into? from? after_from
+after_from = where? group? (HAVING condition)? (QUALIFY condition)? (WINDOW (name AS '(' window ')')%)? group? (HAVING condition)?
+top = TOP (subquery / '(' value ')' / num / var) PERCENT? (WITH (TIES / APPROX / APPROXIMATE))?
+item = var assign value / name '=' !'*' value / str '=' value / (object '.')? '*' / value column_alias?
+assign = ('+' / '-' / '*' / '/' / '%' / '&' / '^' / '|' '|' / '|')? '='
+into = INTO object (ON name)?
+where = WHERE condition
+group = GROUP BY (ALL? grouping% / ALL) (WITH (CUBE / ROLLUP))?
+grouping = GROUPING SETS '(' grouping% ')' / (CUBE / ROLLUP) '(' grouping% ')' / '(' ')' / value (WITH '(' DISTRIBUTED_AGG ')')? / '(' grouping% ')'
+for_output = FOR (BROWSE / READ ONLY / UPDATE (OF object%)? / XML (RAW / AUTO / EXPLICIT / PATH) ('(' str ')')? (',' (ELEMENTS (XSINIL / ABSENT)? / BINARY BASE64 / TYPE / ROOT ('(' str ')')? / XMLDATA / XMLSCHEMA ('(' str ')')?))* / JSON (AUTO / PATH) (',' (ROOT ('(' str ')')? / INCLUDE_NULL_VALUES / WITHOUT_ARRAY_WRAPPER))*)
+options = OPTION '(' query_hint% ')'
+query_hint = LABEL '=' str / USE HINT '(' str% ')' / USE PLAN str / OPTIMIZE FOR (UNKNOWN / '(' (var (UNKNOWN / '=' ('-'? num / str / NULL / value)))% ')') / FOR TIMESTAMP AS OF str / TABLE HINT '(' object (',' table_hint)* ')' / (MAX_GRANT_PERCENT / MIN_GRANT_PERCENT) '=' num / (MAXDOP / MAXRECURSION / FAST / QUERYTRACEON / USEPLAN / CARDINALITY_TUNER_LIMIT) num / (HASH / ORDER) GROUP / (CONCAT / HASH / MERGE / KEEP) UNION / (LOOP / MERGE / HASH) JOIN / FORCE known+ / DISABLE (EXTERNALPUSHDOWN / SCALEOUTEXECUTION) / EXPAND VIEWS / (KEEP / KEEPFIXED / ROBUST / SHRINKDB / ALTERCOLUMN) PLAN / BYPASS any / PARAMETERIZATION (SIMPLE / FORCED) / RECOMPILE / known+ ('=' value)?
+
+# Tables
+from = FROM source%
+source = table join*
+join = CROSS JOIN table / (CROSS / OUTER) APPLY table / (INNER / (LEFT / RIGHT / FULL) OUTER?)? (LOCAL? (LOOP / HASH / MERGE / REMOTE) / REDUCE / REPLICATE / REDISTRIBUTE ('(' num ')')?)? JOIN source ON condition / (pivot / unpivot) as_alias
+table = '{' OJ source '}' / table_base table_part* (as_alias columns?)? table_part* ((pivot / unpivot) as_alias)*
+table_base = query '(' with? select ')' / '(' (VALUES row% / change) ')' / '(' source ')' / rowset / ':' ':' name arguments / CHANGETABLE '(' (CHANGES object ',' value / VERSION object ',' columns ',' '(' value% ')') (',' any)* ')' / (CONTAINSTABLE / FREETEXTTABLE) '(' object ',' searched ',' value (',' (LANGUAGE value / value))* ')' / (SEMANTICKEYPHRASETABLE / SEMANTICSIMILARITYTABLE / SEMANTICSIMILARITYDETAILSTABLE) '(' object ',' searched (',' value)* ')' / (PREDICT / VECTOR_SEARCH / AI_GENERATE_CHUNKS) '(' named% ')' with_columns? / var ('.' name arguments)? / object (!index_hint arguments ('.' name arguments)?)?
+with_columns = WITH '(' (name type)% ')'
+named = known '=' (TABLE? '(' with? select ')' / object AS name / value)
+index_hint = '(' (num / table_hint !'(' !'.') (',' (num / table_hint))* ')'
+table_part = FOR SYSTEM_TIME (AS OF value / FROM value TO value / BETWEEN value AND value / CONTAINED IN '(' value ',' value ')' / ALL) / FOR TIMESTAMP AS OF str / FOR PATH / TABLESAMPLE SYSTEM? '(' value (PERCENT / ROWS)? ')' (REPEATABLE '(' value ')')? / table_with / index_hint / HOLDLOCK / NOLOCK
+table_with = WITH '(' (table_hint ','?)+ ')'
+table_hint = INDEX ('=' ('(' (name / num) ')' / name / num) / '(' (name / num)% ')') / FORCESEEK ('(' (name / num) columns ')')? / SPATIAL_WINDOW_MAX_CELLS '=' num / NOEXPAND / NOLOCK / HOLDLOCK / NOWAIT / PAGLOCK / READCOMMITTED / READCOMMITTEDLOCK / READPAST / READUNCOMMITTED / REPEATABLEREAD / ROWLOCK / SERIALIZABLE / SNAPSHOT / TABLOCK / TABLOCKX / UPDLOCK / XLOCK / FORCESCAN / FASTFIRSTROW / KEEPIDENTITY / KEEPDEFAULTS / IGNORE_CONSTRAINTS / IGNORE_TRIGGERS / FORCE_ANN_ONLY / num
+pivot = PIVOT '(' (object arguments (AS? name)?)% FOR object IN columns ')'
+unpivot = UNPIVOT '(' name FOR name IN '(' object% ')' ')'
+rowset = OPENJSON '(' value (',' value)? ')' (WITH '(' (name type (COLLATE name)? str? (AS JSON)?)% ')')? / OPENXML '(' value ',' value (',' value)? ')' (WITH ('(' (name type str?)% ')' / object))? / OPENQUERY '(' name ',' (str / var) ')' / OPENDATASOURCE '(' str ',' str ')' '.' (object / str) / OPENROWSET '(' openrowset ')' (WITH '(' (name type (COLLATE name)? (num / str)?)% ')')?
+openrowset = BULK (str / '(' str% ','? ')' / var) (',' (ORDER '(' (name (ASC / DESC)?)% ')' UNIQUE? / any ('=' value)?))* / any '=' value (',' any '=' value)* / (str / var) ',' (str ';' str ';' str / str / var) ',' (str / object) / name ',' var / str ',' object
+
+# Statements that change tables
+row = '(' ((DEFAULT !'(' / value)%)? ')'
+change = insert / update / delete / merge
+target = rowset / var / object (!'=' &'(' !index_hint !columns_then arguments)?
+columns_then = columns (VALUES / SELECT / WITH / OUTPUT / EXEC / EXECUTE / DEFAULT / FROM / query)
+target_hints = (table_with / index_hint / HOLDLOCK / NOLOCK)*
+output = OUTPUT item% (INTO (var / object) columns?)?
+insert = INSERT top? (INTO / OVER)? target target_hints ('(' object% ')')? output* (VALUES row% / DEFAULT VALUES / execute / with? select) options?
+update = UPDATE top? target target_hints SET setting% output* from? where? options?
+setting = var '=' object assign (DEFAULT / value) / (var / object) assign (DEFAULT / value) / object arguments
+delete = DELETE top? FROM? target target_hints output* from? where? options?
+merge = MERGE top? INTO? target target_hints as_alias? target_hints USING source ON condition merged+ output* options?
+merged = WHEN NOT? MATCHED (BY (TARGET / SOURCE))? (AND condition)? THEN (UPDATE SET setting% / DELETE / INSERT columns_any? (VALUES row / DEFAULT VALUES))
+columns_any = '(' object% ')'
+truncate = TRUNCATE TABLE object (WITH '(' PARTITIONS '(' (value (TO value)?)% ')' ')')?
+bulk_insert = BULK INSERT object FROM (str / var / name / num) (WITH '('? bulk_option% ')'? )?
+insert_bulk = INSERT BULK object ('(' (name type? (COLLATE name)? (NOT? NULL)?)% ')')? (WITH '(' bulk_option% ')')?
+bulk_option = ORDER '(' (name (ASC / DESC)?)% ')' / known ('=' (value / known))?
+copy = COPY INTO object ('(' (name (DEFAULT value)? num?)% ')')? FROM str% (WITH setting_group)?
+text = (READTEXT / WRITETEXT / UPDATETEXT) BULK? object value (WITH LOG)? (value)* (WITH LOG)? (HOLDLOCK / TIMESTAMP '=' value value* / object value / value)?
+
+# Calls
+execute = (EXEC / EXECUTE) (!AS) (('(' value (',' (value output_word?))* ')' (AS (USER / LOGIN) ('=' value)?)? (AT DATA_SOURCE? name)?) / (var '=')? called) execute_with?
+called = (var / (OPENDATASOURCE '(' str ',' str ')' '.')? object) (';' num)? argument_list?
+argument_list = ((var '=')? passed)%
+passed = var output_word? / '-'? num / str / DEFAULT / NULL / '{' odbc '}' / !(WITH) name / (ON / OFF)
+output_word = OUTPUT / OUT
+execute_with = WITH (RECOMPILE / RESULT SETS (UNDEFINED / NONE / '(' result% ')'))%
+result = '(' (name type (COLLATE name)? (NOT? NULL)?)% ')' / AS (OBJECT object / TYPE object / FOR XML)
+bare_call = !(SELECT / WITH / GO) !((ROLE / LOGIN / SEQUENCE / TYPE / SYNONYM / CERTIFICATE / ASSEMBLY / PARTITION / QUEUE / SERVICE / MASTER / SYMMETRIC / ASYMMETRIC / EXTERNAL / FULLTEXT / SECURITY / ENDPOINT / RESOURCE / WORKLOAD / AVAILABILITY / EVENT / MESSAGE) any) object (';' num)? argument_list? execute_with?
+execute_as = (EXEC / EXECUTE) AS (CALLER / (USER / LOGIN) '=' value) (WITH (NO REVERT / COOKIE INTO var))?
+revert = REVERT (WITH COOKIE '=' (var / num))?
+
+# Variables, cursors and settings
+declare = DECLARE ((var AS? (TABLE '(' table_items ')' / type !CURSOR (NOT? NULL)? ('=' value)?))% / cursor)
+cursor = name (INSENSITIVE / SCROLL)* cursor_for
+cursor_for = CURSOR (LOCAL / GLOBAL / FORWARD_ONLY / SCROLL / STATIC / KEYSET / DYNAMIC / FAST_FORWARD / READ_ONLY / SCROLL_LOCKS / OPTIMISTIC / TYPE_WARNING / INSENSITIVE)* FOR with? select (FOR (READ ONLY / READ_ONLY / UPDATE (OF object%)?))?
+set = SET (var ('.' / ':' ':') name (arguments / assign value) / var '=' cursor_for / var assign value / set_option%)
+set_option = (TIME ZONE (LOCAL / str) / TRANSACTION ISOLATION LEVEL (READ (UNCOMMITTED / COMMITTED) / REPEATABLE READ / SNAPSHOT / SERIALIZABLE) / IDENTITY_INSERT object on_off / STATISTICS (IO / TIME / PROFILE / XML)% on_off / OFFSETS (SELECT / FROM / ORDER / COMPUTE / TABLE / PROCEDURE / EXECUTE / STATEMENT / PARAM)% on_off / (ROWCOUNT / TEXTSIZE / ERRLVL) (var / '-'? num) / FIPS_FLAGGER (str / OFF) / toggle% on_off / (LANGUAGE / DATEFIRST / DATEFORMAT / DEADLOCK_PRIORITY / LOCK_TIMEOUT / CONTEXT_INFO / QUERY_GOVERNOR_COST_LIMIT) ('-'? num / str / var / any))
+toggle = AUTOCOMMIT / ANSI_DEFAULTS / ANSI_NULLS / ANSI_NULL_DFLT_OFF / ANSI_NULL_DFLT_ON / ANSI_PADDING / ANSI_WARNINGS / ARITHABORT / ARITHIGNORE / CONCAT_NULL_YIELDS_NULL / CURSOR_CLOSE_ON_COMMIT / FMTONLY / FORCEPLAN / IMPLICIT_TRANSACTIONS / NOCOUNT / NOEXEC / NUMERIC_ROUNDABORT / PARSEONLY / QUOTED_IDENTIFIER / REMOTE_PROC_TRANSACTIONS / SHOWPLAN_ALL / SHOWPLAN_TEXT / SHOWPLAN_XML / XACT_ABORT / NO_BROWSETABLE / RESULT_SET_CACHING / RECOMMENDATIONS / DISABLE_DEF_CNST_CHK
+on_off = ON / OFF
+open = OPEN (SYMMETRIC KEY name DECRYPTION BY key_source / MASTER KEY DECRYPTION BY PASSWORD '=' str / GLOBAL? (name / var))
+key_source = (CERTIFICATE / ASYMMETRIC KEY / SYMMETRIC KEY) name (WITH PASSWORD '=' str)? / PASSWORD '=' str
+close = CLOSE (ALL SYMMETRIC KEYS / SYMMETRIC KEY name / MASTER KEY / GLOBAL? (name / var))
+deallocate = DEALLOCATE CURSOR? GLOBAL? (name / var)
+fetch = FETCH ((NEXT / PRIOR / FIRST / LAST / (ABSOLUTE / RELATIVE) (var / '-'? num))? FROM)? GLOBAL? (name / var) (INTO var%)?
+
+# Flow and transactions
+if = IF condition
+while = WHILE condition
+return = RETURN value?
+function_return = RETURN (&(SELECT / WITH / FROM) with? select / value?)
+print = PRINT value
+raise = RAISERROR ('(' value% ')' (WITH (LOG / NOWAIT / SETERROR)%)? / signed (str / var)?)
+throw = THROW ((num / var) ',' (str / var) ',' (num / var))?
+goto = GOTO name
+waitfor = WAITFOR ((DELAY / TIME) (str / var) / '(' (receive / get_group / select) ')' (',' TIMEOUT value)?)
+transaction = BEGIN DISTRIBUTED? (TRAN / TRANSACTION) tran_name? (WITH MARK (str / var)?)? / COMMIT ((TRAN / TRANSACTION / WORK) tran_name?)? (WITH '(' DELAYED_DURABILITY '=' on_off ')')? / ROLLBACK ((TRAN / TRANSACTION / WORK) tran_name?)? / SAVE (TRAN / TRANSACTION) tran_name
+tran_name = label_free / var / str / '-'? num (':' object)?
+simple = BREAK / CONTINUE / CHECKPOINT value? / RECONFIGURE (WITH OVERRIDE)? / SHUTDOWN (WITH NOWAIT)? / USE FEDERATION words / USE name / SETUSER ((str / var) (WITH NORESET)?)? / KILL (STATS JOB signed / QUERY NOTIFICATION SUBSCRIPTION (ALL / num) / ('-'? num / str / var)) (WITH (STATUSONLY / COMMIT / ROLLBACK))? / LINENO num
+
+# Service Broker
+receive = RECEIVE top? item% FROM object (INTO var)? where?
+get_group = GET CONVERSATION GROUP var FROM object
+broker = receive / get_group / BEGIN DIALOG CONVERSATION? var FROM SERVICE name TO SERVICE (str / var) (',' (str / var))? (ON CONTRACT name)? (WITH ((RELATED_CONVERSATION / RELATED_CONVERSATION_GROUP / LIFETIME) '=' value / ENCRYPTION '=' on_off)%)? / BEGIN CONVERSATION TIMER '(' var ')' TIMEOUT '=' value / END CONVERSATION value (WITH (CLEANUP / ERROR '=' value DESCRIPTION '=' value))? / SEND ON CONVERSATION ('(' value% ')' / var) (MESSAGE TYPE (name / var))? ('(' value ')')? / MOVE CONVERSATION var TO var
+
+# Tables, types and indexes
+table_items = table_item (',' table_item)* ','?
+added_items = table_item (',' table_item)*
+table_item = PERIOD FOR SYSTEM_TIME '(' name ',' name ')' / constraint / index_item / column
+column = name (AS value PERSISTED? / !(CONSTRAINT / PRIMARY / UNIQUE / CHECK / DEFAULT / NOT / NULL) type) column_part* / TIMESTAMP column_part*
+column_part = (CONSTRAINT name)? NOT? NULL !NULL / COLLATE name / SPARSE / FILESTREAM / ROWGUIDCOL / HIDDEN / PERSISTED / IDENTITY ('(' signed ',' signed ')')? / NOT FOR REPLICATION / GENERATED ALWAYS AS (ROW / TRANSACTION_ID / SEQUENCE_NUMBER / SUSER_SID / SUSER_SNAME) (START / END) / MASKED WITH '(' FUNCTION '=' str ')' / ENCRYPTED WITH setting_group / COLUMN_SET FOR ALL_SPARSE_COLUMNS / (CONSTRAINT name)? column_constraint / index_item
+column_constraint = (PRIMARY KEY / UNIQUE) (CLUSTERED / NONCLUSTERED)? HASH? key_columns? index_end* / (FOREIGN KEY columns?)? REFERENCES object columns? key_action* / CHECK (NOT FOR REPLICATION)? '(' condition ')' / DEFAULT value (WITH VALUES)?
+constraint = (CONSTRAINT name)? ((PRIMARY KEY / UNIQUE) (CLUSTERED / NONCLUSTERED)? HASH? key_columns index_end* / FOREIGN KEY columns? REFERENCES object columns? key_action* / CHECK (NOT FOR REPLICATION)? '(' condition ')' key_action* / DEFAULT value FOR name (WITH VALUES)? / CONNECTION '(' (object TO object)% ')' key_action*)
+key_action = ON (DELETE / UPDATE) (NO ACTION / CASCADE / SET (NULL / DEFAULT)) / NOT FOR REPLICATION / NOT? ENFORCED
+key_columns = '(' (object arguments? (ASC / DESC)?)% ')'
+index_item = INDEX name UNIQUE? (CLUSTERED / NONCLUSTERED)? (COLUMNSTORE / HASH)? key_columns? index_end*
+index_end = INCLUDE columns / ORDER columns / where / WITH (setting_group / legacy_setting (','? legacy_setting)*) / ON (object columns? / DEFAULT / str) / FILESTREAM_ON (object columns? / str) / NOT? ENFORCED
+starter = SELECT / INSERT / UPDATE / DELETE / MERGE / WITH / EXEC / EXECUTE / DECLARE / SET / IF / ELSE / WHILE / BEGIN / END / RETURN / PRINT / RAISERROR / CREATE / ALTER / DROP / TRUNCATE / OPEN / CLOSE / FETCH / DEALLOCATE / COMMIT / ROLLBACK / SAVE / USE / GRANT / REVOKE / DENY / GOTO / WAITFOR / BREAK / CONTINUE / DBCC / BACKUP / RESTORE / KILL / CHECKPOINT / BULK / RECONFIGURE / SHUTDOWN
+legacy_setting = (FILLFACTOR / PAD_INDEX / IGNORE_DUP_KEY / DROP_EXISTING / STATISTICS_NORECOMPUTE / SORT_IN_TEMPDB / SORTED_DATA / SORTED_DATA_REORG / ALLOW_ROW_LOCKS / ALLOW_PAGE_LOCKS / ONLINE / MAXDOP / DATA_COMPRESSION) ('=' value)?
+create_table = CREATE EXTERNAL? TABLE object ((AS FILETABLE / AS (NODE / EDGE))? '(' table_items ')' table_end* / '(' name% ')' table_end+ / table_end+)
+table_end = ON (object columns? / DEFAULT / str) / (TEXTIMAGE_ON / FILESTREAM_ON) (name columns? / DEFAULT / str) / FEDERATED ON '(' name '=' name ')' / WITH setting_group / AS (NODE / EDGE / FILETABLE / CLONE OF object (AT str)?) / AS with? select
+alter_table = ALTER TABLE object alteration
+alteration = ALTER COLUMN name ((ADD / DROP) (ROWGUIDCOL / PERSISTED / NOT FOR REPLICATION / SPARSE / HIDDEN / MASKED (WITH '(' FUNCTION '=' str ')')?) (WITH setting_group)? / type column_part* (WITH setting_group)?) / ALTER INDEX name REBUILD (NONCLUSTERED? HASH? WITH setting_group)? / (WITH (CHECK / NOCHECK))? ADD added_items / (WITH (CHECK / NOCHECK))? (CHECK / NOCHECK) CONSTRAINT (ALL / name%) / DROP dropped% / (ENABLE / DISABLE) (TRIGGER (ALL / name%) / CHANGE_TRACKING (WITH setting_group)? / FILETABLE_NAMESPACE) / SWITCH (PARTITION value)? TO object (PARTITION value)? (WITH setting_group)? / SET setting_group / WITH setting_group / REBUILD (PARTITION '=' (ALL / value))? (WITH setting_group)? / (SPLIT / MERGE) RANGE '(' value ')'
+dropped = PERIOD FOR SYSTEM_TIME / (CONSTRAINT / COLUMN / INDEX)? (IF EXISTS)? name (WITH setting_group)?
+create_index = CREATE UNIQUE? (CLUSTERED / NONCLUSTERED)? HASH? COLUMNSTORE? INDEX name ON object key_columns? index_end* / CREATE PRIMARY? XML INDEX name ON object '(' name ')' (USING XML INDEX name (FOR (VALUE / PATH / PROPERTY / '(' name ')'))?)? index_end* / CREATE SELECTIVE XML INDEX name ON object '(' name ')' (WITH XMLNAMESPACES '(' (str AS name / DEFAULT str)% ')')? FOR '(' (name '=' str (AS (XQUERY str? / SQL type) (MAXLENGTH '(' num ')')? SINGLETON?)?)% ')' index_end* / CREATE SPATIAL INDEX name ON object '(' name ')' (USING known)? index_end* / CREATE JSON INDEX name ON object '(' name ')' (FOR '(' str% ')')? index_end* / CREATE (VECTOR / SEMANTIC) INDEX name ON object '(' words ')' index_end*
+alter_index = ALTER INDEX (ALL / name) ON object (REBUILD / DISABLE / REORGANIZE / SET setting_group / RESUME / PAUSE / ABORT / (ADD / FOR / WITH) words) (PARTITION '=' (ALL / value))? (WITH setting_group)?
+statistics = CREATE STATISTICS name ON object columns where? statistics_with? / UPDATE STATISTICS object (name / columns)? statistics_with? / DROP STATISTICS object%
+statistics_with = WITH (FULLSCAN / SAMPLE value (PERCENT / ROWS) / RESAMPLE (ON PARTITIONS '(' (value (TO value)?)% ')')? / (NORECOMPUTE / INCREMENTAL / MAXDOP / AUTO_DROP / PERSIST_SAMPLE_PERCENT / STATS_STREAM / ROWCOUNT / PAGECOUNT / COLUMNS) ('=' (on_off / num / var))? / INDEX / ALL)%
+create_type = CREATE TYPE object (FROM type (NOT? NULL)? / EXTERNAL NAME object / AS TABLE '(' table_items ')' (WITH setting_group)?)
+sequence = (CREATE / ALTER) SEQUENCE object (AS type / START WITH signed / RESTART (WITH signed)? / INCREMENT BY signed / (MINVALUE / MAXVALUE) signed / CACHE signed? / CYCLE / NO (MINVALUE / MAXVALUE / CYCLE / CACHE))*
+create_schema = CREATE SCHEMA (AUTHORIZATION name / name (AUTHORIZATION name)?)
+create_synonym = CREATE SYNONYM object FOR object
+create_rule = CREATE RULE object AS condition / CREATE DEFAULT object AS value
+security_policy = (CREATE / ALTER) SECURITY POLICY object (predicate%)? (WITH setting_group)? ((ADD / DROP)? NOT FOR REPLICATION)?
+predicate = (ADD / ALTER) (FILTER / BLOCK)? PREDICATE object arguments ON object (AFTER (INSERT / UPDATE) / BEFORE (UPDATE / DELETE))? / DROP (FILTER / BLOCK)? PREDICATE ON object (AFTER (INSERT / UPDATE) / BEFORE (UPDATE / DELETE))?
+drop = DROP (SCHEMA (IF EXISTS)? object (RESTRICT / CASCADE)? / TRIGGER (IF EXISTS)? object% (ON (DATABASE / ALL SERVER))? / INDEX (IF EXISTS)? (object (ON object)? (WITH setting_group)?)% / DATABASE ENCRYPTION KEY / MASTER KEY / FULLTEXT INDEX ON object / EVENT NOTIFICATION name% ON (SERVER / DATABASE / QUEUE object) / EVENT SESSION name ON (SERVER / DATABASE) / (ASYMMETRIC / SYMMETRIC) KEY name (REMOVE PROVIDER KEY)? / dropped_kind (IF EXISTS)? object% (WITH NO DEPENDENTS)? owner?)
+dropped_kind = EXTERNAL (TABLE / DATA SOURCE / FILE FORMAT / RESOURCE POOL / LIBRARY / LANGUAGE / MODEL / STREAM / STREAMING JOB) / DATABASE (AUDIT SPECIFICATION / SCOPED CREDENTIAL) / SERVER (AUDIT SPECIFICATION / AUDIT / ROLE) / PARTITION (FUNCTION / SCHEME) / SECURITY POLICY / FULLTEXT (CATALOG / STOPLIST) / SEARCH PROPERTY LIST / XML SCHEMA COLLECTION / REMOTE SERVICE BINDING / MESSAGE TYPE / BROKER PRIORITY / CRYPTOGRAPHIC PROVIDER / COLUMN (MASTER / ENCRYPTION) KEY / AVAILABILITY GROUP / APPLICATION ROLE / RESOURCE POOL / WORKLOAD (GROUP / CLASSIFIER) / MATERIALIZED VIEW / TABLE / VIEW / PROCEDURE / PROC / FUNCTION / SEQUENCE / SYNONYM / TYPE / DEFAULT / RULE / DATABASE / USER / ROLE / LOGIN / AGGREGATE / ASSEMBLY / CERTIFICATE / CREDENTIAL / CONTRACT / SERVICE / QUEUE / ROUTE / ENDPOINT / FEDERATION
+trigger_switch = (ENABLE / DISABLE) TRIGGER (ALL / object%) ON (DATABASE / ALL SERVER / object)
+partition = (CREATE / ALTER) PARTITION (FUNCTION name '(' (type (COLLATE name)?)? ')' (AS RANGE (LEFT / RIGHT)? FOR VALUES '(' (value%)? ')' / (SPLIT / MERGE) (RANGE ('(' value ')')?)?) / SCHEME name (AS PARTITION name ALL? TO '(' (name / PRIMARY / str)% ')' / NEXT USED (name / PRIMARY / str)?))
+
+# Modules
+procedure = module_start (PROCEDURE / PROC) object (';' num)? ('(' (parameter%)? ')' / parameter%)? (WITH module_option%)? (FOR REPLICATION)? AS (EXTERNAL NAME object)?
+parameter = var AS? type VARYING? (NOT? NULL)? ('=' ('-'? num / str / NULL / DEFAULT / var / name / value))? (OUTPUT / OUT / READONLY)*
+module_start = CREATE (OR ALTER)? / ALTER
+module_option = EXECUTE AS (CALLER / SELF / OWNER / str) / EXEC AS (CALLER / SELF / OWNER / str) / RECOMPILE / ENCRYPTION / SCHEMABINDING / VIEW_METADATA / NATIVE_COMPILATION / (RETURNS NULL / CALLED) ON NULL INPUT / INLINE '=' (on_off / AUTO) / DISTRIBUTION '=' (ROUND_ROBIN / REPLICATE / HASH columns) / FOR_APPEND
+function = module_start FUNCTION object ('(' (parameter%)? ')')? (RETURNS (var TABLE '(' table_items ')' function_end &BEGIN / TABLE ('(' table_items ')')? function_end (EXTERNAL (NAME / FUNCTION) object / &RETURN) / type (NOT? NULL)? function_end (EXTERNAL (NAME / FUNCTION) object / &BEGIN)) / function_end EXTERNAL (NAME / FUNCTION) object)
+function_end = (WITH module_option%)? (ORDER '(' (name (ASC / DESC)?)% ')')? AS?
+trigger = module_start TRIGGER object ON (DATABASE / ALL SERVER / object) (WITH module_option%)? ((FOR / AFTER / INSTEAD OF) event%) (WITH APPEND)? (NOT FOR REPLICATION)? AS (EXTERNAL NAME object)?
+event = INSERT / UPDATE / DELETE / known
+view = module_start MATERIALIZED? VIEW object columns? (WITH ('(' module_option% ')' / setting_group / module_option%))? AS
+view_body = with? select (WITH CHECK OPTION)?
+atomic = BEGIN ATOMIC WITH '(' (known+ '=' (any+ / str / num))% ')'
+
+# Permissions and everything else
+permission = (GRANT / DENY / REVOKE (GRANT OPTION FOR)?) privilege% (ON class? object columns?)? (TO / FROM) principal% (WITH GRANT OPTION / CASCADE)* (AS principal)?
+privilege = (ALL PRIVILEGES? / (SELECT / INSERT / UPDATE / DELETE / REFERENCES) &(',' / '(' / ON / TO / FROM) / (EXECUTE / EXEC) (!(ON / TO / FROM / EXECUTE) known)* / (!(ON / TO / FROM) known)+) columns?
+principal = name / PUBLIC / NULL
+signature = (ADD / DROP) COUNTER? SIGNATURE (TO / FROM) class? object BY signer%
+signer = PASSWORD '=' str / (CERTIFICATE / ASYMMETRIC KEY / SYMMETRIC KEY) name (WITH (PASSWORD / SIGNATURE) '=' (str / num))?
+classification = ADD SENSITIVITY CLASSIFICATION TO object% WITH setting_group / DROP SENSITIVITY CLASSIFICATION FROM object%
+rename = RENAME (OBJECT / DATABASE) (any? ':' ':')? object TO name / RENAME OBJECT (any? ':' ':')? object COLUMN name TO name
+lock = LOCK TABLE object IN (SHARE / EXCLUSIVE) MODE (WAIT num / NOWAIT)?
+dbcc = DBCC any ('(' (dbcc_item%)? ')')? (WITH (known ('=' value / (JOIN known)+)?)%)?
+dbcc_item = name '=' plain+ / plain
+
+# Server and database objects
+make = CREATE / ALTER
+owner = AUTHORIZATION object
+class = (SERVER ROLE / APPLICATION ROLE / (ASYMMETRIC / SYMMETRIC) KEY / AVAILABILITY GROUP / MESSAGE TYPE / REMOTE SERVICE BINDING / FULLTEXT (CATALOG / STOPLIST) / SEARCH PROPERTY LIST / XML SCHEMA COLLECTION / EXTERNAL (DATA SOURCE / FILE FORMAT / LIBRARY / LANGUAGE / MODEL / RESOURCE POOL) / DATABASE SCOPED CREDENTIAL / SECURITY POLICY / known) ':' ':'
+password = PASSWORD '=' (str / var)
+key_option = !(WITH / FROM / ENCRYPTION) known '=' (str / num / var / on_off / known / name)
+private_key = PRIVATE KEY '(' ((FILE / BINARY / FORMAT / (ENCRYPTION / DECRYPTION) BY PASSWORD / known) '=' (str / num / var / known))% ')'
+key_change = REMOVE (PRIVATE KEY / ATTESTED OPTION) / WITH private_key / WITH ACTIVE FOR BEGIN_DIALOG '='? on_off / ATTESTED BY str
+authorization = ALTER AUTHORIZATION ON class? object TO (SCHEMA OWNER / name)
+master_key = CREATE MASTER KEY (ENCRYPTION BY password)? / ALTER MASTER KEY (FORCE? REGENERATE WITH ENCRYPTION BY password / (ADD / DROP) ENCRYPTION BY (SERVICE MASTER KEY / password)) / ALTER SERVICE MASTER KEY (FORCE? REGENERATE / WITH key_option%)
+certificate = CREATE CERTIFICATE name owner? (FROM (ASSEMBLY name / BINARY '=' (num / var) / EXECUTABLE? FILE '=' str) (WITH (FORMAT '=' str ','?)? private_key?)? / (ENCRYPTION BY password)? WITH key_option%) (ACTIVE FOR BEGIN_DIALOG '='? on_off)? / ALTER CERTIFICATE name key_change
+asymmetric_key = CREATE ASYMMETRIC KEY name owner? (FROM (ASSEMBLY name / PROVIDER name / EXECUTABLE? FILE '=' str))? (WITH key_option%)? (ENCRYPTION BY password)? / ALTER ASYMMETRIC KEY name key_change
+symmetric_key = CREATE SYMMETRIC KEY name owner? (FROM PROVIDER name)? (WITH key_option%)? (ENCRYPTION BY key_source%)? / ALTER SYMMETRIC KEY name (ADD / DROP) ENCRYPTION BY key_source%
+column_key = CREATE COLUMN (MASTER KEY name WITH setting_group / ENCRYPTION KEY name WITH VALUES setting_group%) / ALTER COLUMN ENCRYPTION KEY name (ADD / DROP) VALUE setting_group
+database_key = make DATABASE ENCRYPTION KEY (REGENERATE? WITH ALGORITHM '=' known)? (ENCRYPTION BY SERVER (CERTIFICATE / ASYMMETRIC KEY) name)?
+provider = CREATE CRYPTOGRAPHIC PROVIDER name FROM FILE '=' str / ALTER CRYPTOGRAPHIC PROVIDER name (FROM FILE '=' str / SET ENABLED '=' on_off / ENABLE / DISABLE)
+credential = make (DATABASE SCOPED)? CREDENTIAL name WITH IDENTITY '=' (str / var) (',' SECRET '=' (str / var))? (FOR CRYPTOGRAPHIC PROVIDER name)?
+keys = master_key / certificate / asymmetric_key / symmetric_key / column_key / database_key / provider / credential
+account_option = PASSWORD '=' (str / num / var) (OLD_PASSWORD '=' str / HASHED / MUST_CHANGE / UNLOCK)* / NO CREDENTIAL / !PASSWORD known '=' (on_off / num / str / NULL / name / var)
+account = CREATE LOGIN name (WITH account_option% / FROM (WINDOWS / EXTERNAL PROVIDER / CERTIFICATE name / ASYMMETRIC KEY name) (WITH account_option%)?) / ALTER LOGIN name (ENABLE / DISABLE / WITH account_option% / (ADD / DROP) CREDENTIAL name) / CREATE USER name ((FOR / FROM) (LOGIN name / CERTIFICATE name / ASYMMETRIC KEY name / EXTERNAL PROVIDER) / WITHOUT LOGIN)? (WITH account_option%)? / ALTER USER name (WITH account_option% / FROM EXTERNAL PROVIDER) / make APPLICATION ROLE name WITH account_option% / CREATE SERVER? ROLE name owner? / ALTER SERVER? ROLE name ((ADD / DROP) MEMBER name / WITH NAME '=' name) / ALTER SCHEMA name TRANSFER class? object
+message_type = make MESSAGE TYPE name owner? (VALIDATION '=' (NONE / EMPTY / WELL_FORMED_XML / VALID_XML WITH SCHEMA COLLECTION object))?
+contract = CREATE CONTRACT name owner? '(' ((DEFAULT / name) SENT BY (INITIATOR / TARGET / ANY))% ')'
+service = CREATE SERVICE name owner? ON QUEUE object ('(' (DEFAULT / name)% ')')? / ALTER SERVICE name (ON QUEUE object)? '(' ((ADD / DROP) CONTRACT (DEFAULT / name))% ')' / ALTER SERVICE name ON QUEUE object
+queue = make QUEUE object (REBUILD (WITH setting_group)? / REORGANIZE (WITH setting_group)? / MOVE TO (DEFAULT / name) / WITH free_setting%)? (ON (DEFAULT / object / str))?
+route = make ROUTE name owner? WITH key_option%
+binding = make REMOTE SERVICE BINDING name owner? (TO SERVICE str)? WITH key_option%
+priority = make BROKER PRIORITY name FOR CONVERSATION (SET setting_group)?
+notification = CREATE EVENT NOTIFICATION name ON (SERVER / DATABASE / QUEUE object) (WITH FAN_IN)? FOR known% TO SERVICE str ',' str
+endpoint = make ENDPOINT name owner? ((STATE '=' (STARTED / STOPPED / DISABLED) / AFFINITY '=' (NONE / ADMIN / num)) ','?)* (AS (TCP / HTTP) '(' words ')')? (FOR (SOAP / TSQL / SERVICE_BROKER / DATABASE_MIRRORING / DATA_MIRRORING) '(' words ')')?
+messaging = message_type / contract / service / queue / route / binding / priority / notification / endpoint
+file_group = (PRIMARY / FILEGROUP name (CONTAINS (FILESTREAM / MEMORY_OPTIMIZED_DATA))? DEFAULT?)? setting_group
+create_database = CREATE DATABASE name (CONTAINMENT '=' (NONE / PARTIAL))? (ON file_group%)? (LOG ON setting_group%)? (COLLATE name / FOR (ATTACH / ATTACH_REBUILD_LOG / ATTACH_FORCE_REBUILD_LOG) / AS SNAPSHOT OF name / AS COPY OF object / setting_group / WITH (setting_group / free_setting%))*
+alter_database = ALTER DATABASE SCOPED CONFIGURATION (FOR SECONDARY)? (SET name '=' (on_off / value / any) / CLEAR PROCEDURE_CACHE num?) / ALTER DATABASE (CURRENT / name) (ADD LOG? FILE setting_group% (TO FILEGROUP (DEFAULT / name))? / ADD FILEGROUP name (CONTAINS (FILESTREAM / MEMORY_OPTIMIZED_DATA))? / REMOVE (FILE / FILEGROUP) (name / str) / MODIFY FILE setting_group / MODIFY NAME '=' name / MODIFY FILEGROUP (DEFAULT / name) (DEFAULT / READONLY / READWRITE / READ_ONLY / READ_WRITE / AUTOGROW_SINGLE_FILE / AUTOGROW_ALL_FILES / NAME '=' name) ending? / MODIFY setting_group (WITH MANUAL_CUTOVER)? / MODIFY BACKUP_STORAGE_REDUNDANCY '=' str / PERFORM_CUTOVER / COLLATE name / SET (database_option ','?)+ ending? / (ADD / REMOVE) SECONDARY ON SERVER name WITH? setting_group? / FAILOVER / FORCE_FAILOVER_ALLOW_DATA_LOSS / REBUILD LOG (ON setting_group%)?)
+ending = WITH (ROLLBACK (AFTER num SECONDS? / IMMEDIATE) / NO_WAIT)
+database_option = PARTNER ('=' str / FAILOVER / FORCE_SERVICE_ALLOW_DATA_LOSS / OFF / RESUME / SAFETY (FULL / OFF) / SUSPEND / TIMEOUT num) / WITNESS ('=' str / OFF) / HADR (AVAILABILITY GROUP '=' name / OFF / SUSPEND / RESUME) / QUERY_STORE (CLEAR ALL? / '='? (ON / OFF) setting_group? / OFF '(' FORCED ')' / setting_group) / RECOVERY (FULL / BULK_LOGGED / SIMPLE) / PAGE_VERIFY (CHECKSUM / TORN_PAGE_DETECTION / NONE) / CURSOR_DEFAULT (LOCAL / GLOBAL) / PARAMETERIZATION (SIMPLE / FORCED) / ONLINE / OFFLINE / EMERGENCY / SINGLE_USER / RESTRICTED_USER / MULTI_USER / READ_ONLY / READ_WRITE / ENABLE_BROKER / DISABLE_BROKER / NEW_BROKER / ERROR_BROKER_CONVERSATIONS / known ('=' setting_value / on_off setting_group? / setting_group)
+device = (DISK / TAPE / URL / PIPE / VIRTUAL_DEVICE / DATABASE_SNAPSHOT) '=' (str / var) / name / var
+backup_file = (FILE / FILEGROUP / PAGE) '=' (str / var / '(' (str / var)% ')') / READ_WRITE_FILEGROUPS
+backup_option = MOVE (str / var / name) TO (str / var) / known ('=' setting_value)? setting_group? (AFTER value)?
+backup = (BACKUP / DUMP) SERVICE? MASTER KEY TO (FILE / URL) '=' str ENCRYPTION BY password / (RESTORE / LOAD) SERVICE? MASTER KEY FROM (FILE / URL) '=' str DECRYPTION BY password (ENCRYPTION BY password)? FORCE? / !((BACKUP / DUMP / RESTORE / LOAD) SERVICE? MASTER) (BACKUP / DUMP / RESTORE / LOAD) (CERTIFICATE name TO FILE '=' str (WITH (FORMAT '=' str ','?)? private_key)? / SYMMETRIC KEY name (TO / FROM) (FILE / URL) '=' str (DECRYPTION BY password)? (ENCRYPTION BY password)? / (DATABASE / LOG / TRAN / TRANSACTION / GROUP / SERVER / FILELISTONLY / HEADERONLY / LABELONLY / VERIFYONLY / REWINDONLY) (!(TO / FROM) (name / var)%)? (backup_file%)? ((TO / FROM) device%)? (MIRROR TO device%)* (WITH backup_option%)?)
+audit = make (SERVER / DATABASE) AUDIT SPECIFICATION name (FOR SERVER AUDIT name)? ((ADD / DROP) '(' (known !(',' / ON) / known% ON class? object BY principal%) ')' ','?)* (WITH setting_group)? / make SERVER AUDIT name (TO (FILE / APPLICATION_LOG / SECURITY_LOG / URL / EXTERNAL_MONITOR) setting_group?)? (WITH setting_group)? where? (MODIFY NAME '=' name / REMOVE WHERE)?
+session = make EVENT SESSION name ON (SERVER / DATABASE) ((ADD / DROP) (EVENT / TARGET) object session_part? ','?)* (WITH setting_group)? (STATE '=' (START / STOP))?
+session_part = '(' ((SET (name '=' value)% / ACTION '(' object% ')' / WHERE event_test) ','?)* ')'
+event_test = event_term ((AND / OR) event_term)*
+event_term = NOT? (comparison {B} / object arguments / '(' event_test ')')
+server_settings = ALTER SERVER CONFIGURATION SET (PROCESS AFFINITY (CPU / NUMANODE) '=' (AUTO / (num (TO num)?)%) / DIAGNOSTICS LOG (on_off / (PATH / MAX_SIZE / MAX_FILES) '=' (str / DEFAULT / num MB?)) / FAILOVER CLUSTER PROPERTY any '=' (str / num / DEFAULT / name) / HADR CLUSTER CONTEXT '=' (str / LOCAL) / BUFFER POOL EXTENSION (OFF / ON setting_group) / SOFTNUMA on_off / MEMORY_OPTIMIZED (on_off / (TEMPDB_METADATA / HYBRID_BUFFER_POOL) '=' on_off setting_group?) / (EXTERNAL AUTHENTICATION / HARDWARE_OFFLOAD / known known?) '='? on_off setting_group?)
+governor = ALTER RESOURCE GOVERNOR (RECONFIGURE / DISABLE / RESET STATISTICS / WITH setting_group) / make EXTERNAL? RESOURCE POOL (DEFAULT / name / str) (WITH setting_group)? / make WORKLOAD GROUP (DEFAULT / name / str) (WITH setting_group)? (USING ((EXTERNAL (DEFAULT / name) / DEFAULT / name / str)%))? / make WORKLOAD CLASSIFIER name WITH setting_group
+external = make EXTERNAL (DATA SOURCE name (WITH setting_group / SET free_setting%) / FILE FORMAT name WITH setting_group / (LIBRARY / LANGUAGE) name owner? ((FROM / SET / ADD / REMOVE PLATFORM) (setting_group / value)%)? (WITH setting_group)? / MODEL name owner? (WITH / SET) setting_group / STREAM name WITH setting_group / STREAMING JOB words)
+fulltext = CREATE FULLTEXT CATALOG name (ON FILEGROUP name / IN PATH str / WITH ACCENT_SENSITIVITY '=' on_off / AS DEFAULT / owner)* / ALTER FULLTEXT CATALOG name (REBUILD (WITH ACCENT_SENSITIVITY '=' on_off)? / REORGANIZE / AS DEFAULT) / CREATE FULLTEXT INDEX ON object ('(' search_column% ')')? KEY INDEX name (ON ('(' (FILEGROUP? name)% ')' / name))? (WITH ('(' search_option% ')' / search_option%))? / ALTER FULLTEXT INDEX ON object (ENABLE / DISABLE / SET search_option (WITH NO POPULATION)? / (ADD '(' search_column% ')' / DROP '(' name% ')' / ALTER COLUMN name (ADD / DROP) STATISTICAL_SEMANTICS) (WITH NO POPULATION)? / START (FULL / INCREMENTAL / UPDATE) POPULATION / (STOP / PAUSE / RESUME) POPULATION) / CREATE FULLTEXT STOPLIST name (FROM (SYSTEM STOPLIST / object))? owner? / ALTER FULLTEXT STOPLIST name (ADD str LANGUAGE value / DROP (str LANGUAGE value / ALL (LANGUAGE value)?)) / CREATE SEARCH PROPERTY LIST name (FROM object)? owner? / ALTER SEARCH PROPERTY LIST name (ADD str (WITH setting_group)? / DROP str)
+search_column = name (TYPE COLUMN name)? (LANGUAGE (num / str / name))? STATISTICAL_SEMANTICS?
+search_option = CHANGE_TRACKING '='? (MANUAL / AUTO / OFF (',' NO POPULATION)?) / STOPLIST '='? (OFF / SYSTEM / name) / SEARCH PROPERTY LIST '='? (OFF / name)
+assembly = CREATE ASSEMBLY name owner? FROM value% (WITH key_option%)? / ALTER ASSEMBLY name (FROM value)? (WITH (key_option / UNCHECKED DATA)%)? (DROP FILE (ALL / str%))? (ADD FILE FROM (value (AS str)?)%)? / CREATE AGGREGATE object '(' (var AS? type (NOT? NULL)?)% ')' RETURNS type EXTERNAL NAME object / CREATE XML SCHEMA COLLECTION object AS value / ALTER XML SCHEMA COLLECTION object ADD value
+group_replica = (ADD / MODIFY) REPLICA ON (str (WITH setting_group)?)% / REMOVE REPLICA ON str% / (ADD / MODIFY) LISTENER (str / name) setting_group / (RESTART / REMOVE) LISTENER (str / name) / (ADD / REMOVE) DATABASE name% / JOIN (AVAILABILITY GROUP ON (str WITH setting_group)%)? / (ADD / MODIFY) AVAILABILITY GROUP ON (str WITH setting_group)% / (GRANT / DENY) CREATE ANY DATABASE / FAILOVER (WITH setting_group)? / FORCE_FAILOVER_ALLOW_DATA_LOSS / SET setting_group / WITH setting_group / ONLINE / OFFLINE
+availability = CREATE AVAILABILITY GROUP name ((WITH / SET) setting_group)? (FOR (DATABASE name%)? (REPLICA ON (str (WITH setting_group)?)%)?)? (AVAILABILITY GROUP ON (str WITH setting_group)%)? (LISTENER (str / name) setting_group)? / ALTER AVAILABILITY GROUP name group_replica
+other = make FEDERATION words / CREATE REMOTE TABLE object AT '(' str ')' (WITH setting_group)? AS with? select / ALTER MATERIALIZED VIEW object (REBUILD / DISABLE)
+server = authorization / keys / account / messaging / audit / session / server_settings / governor / external / fulltext / assembly / availability / create_database / alter_database / backup / other
+free_setting = !(ON / WITH / EXECUTE) known ('=' setting_value / on_off)? setting_group?
+
+words = (word_part ','?)*
+word_part = '(' words ')' / known ('=' plain / &name object)? / '=' plain / plain
+plain = '-'? num (known / '%')? / str / var / object / known / '(' words ')' / ':' / '.' / '+'
+setting_group = '(' (setting_item%)? ')'
+setting_item = EXECUTE AS (SELF / OWNER / CALLER / str) / PARTITION '(' name RANGE (LEFT / RIGHT)? FOR VALUES '(' (value%)? ')' ')' / (MOVE TO / FILESTREAM_ON) '='? (object / DEFAULT / str) columns? / (known+ '=' setting_value / CLUSTERED (COLUMNSTORE INDEX (ORDER columns)? / INDEX) / CLUSTER BY / WITH IP / known) setting_group? &(',' / ')') / setting_group / value (ASC / DESC)?
+setting_value = setting_group / setting_range / ON setting_group? (ON PARTITIONS setting_range)? / OFF setting_group? (ON PARTITIONS setting_range)? / known (!(ON PARTITIONS / starter) known)* setting_group? (ON PARTITIONS setting_range)? / value ('%' / unit)?
+unit = KB / MB / GB / TB / PERCENT / SECOND / SECONDS / MINUTE / MINUTES / HOUR / HOURS / DAY / DAYS / WEEK / WEEKS / MONTH / MONTHS / YEAR / YEARS
+setting_range = '(' (value (TO value)?)% ')'
+
+statement = with (select / change) / select / change / declare / set / execute_as / execute / if / while / return / print / raise / throw / goto / waitfor / broker / transaction / open / close / deallocate / fetch / simple / create_table / alter_table / create_index / alter_index / statistics / create_type / sequence / create_schema / create_synonym / create_rule / security_policy / signature / classification / drop / trigger_switch / partition / permission / rename / lock / dbcc / truncate / bulk_insert / insert_bulk / copy / text / revert / server 
