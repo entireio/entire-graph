@@ -1,0 +1,238 @@
+# DuckDB, after src/parser/peg/grammar/statements in duckdb/duckdb.
+
+reserved: ALL ANALYSE ANALYZE AND ANY ARRAY AS ASC ASYMMETRIC BOTH CASE CAST CHECK
+  COLLATE COLUMN CONSTRAINT CREATE DEFAULT DEFERRABLE DESC DESCRIBE DISTINCT DO ELSE
+  END EXCEPT FALSE FETCH FOR FOREIGN FROM GROUP HAVING IN INITIALLY INTERSECT INTO
+  LAMBDA LATERAL LEADING LIMIT MATCH_RECOGNIZE NOT NULL OFFSET ON ONLY OR ORDER PIVOT
+  PIVOT_LONGER PIVOT_WIDER PLACING PRIMARY QUALIFY REFERENCES RETURNING SELECT SHOW
+  SOME SUMMARIZE SYMMETRIC TABLE THEN TO TRAILING TRUE UNION UNIQUE UNPIVOT USING
+  VARIADIC WHEN WHERE WINDOW WITH
+lists: trailing
+functions: ASOF AT AUTHORIZATION BINARY BY COLLATION CONCURRENTLY CROSS FREEZE FULL
+  GLOB ILIKE INNER IS ISNULL JOIN LEFT LIKE NATURAL NOTNULL OUTER OVERLAPS POSITIONAL
+  RIGHT SIMILAR TABLESAMPLE VERBOSE SEMI ANTI
+operators: = == != <> < > <= >= + - * / // % ^ ** || & | << >> ~ ~~ ~~* ~~~ ~* !~ !~*
+  !~~ !~~* -> ->> @> <@ && ^@ <-> <=> @
+
+top: statement
+name: id ('.' word)*
+new_name: str | name
+label: word | str
+columns: <{column}>
+column: !reserved_word word | str
+reserved_word: !fn word
+
+statement: create | query | insert | update | delete | merge | drop | alter | copy
+  | EXPLAIN [ANALYZE | ANALYSE] (statement | <{explain_option}> statement)
+  | external | settings | transaction | other
+explain_option: word [expr]
+settings: SET [scope] (SCHEMA str | TIME ZONE (INTERVAL [<num>] str [unit] | LOCAL | DEFAULT | expr))
+  | SET (VARIABLE | scope)  word ('=' | TO) {ON | expr}
+  | SET word ('=' | TO) {ON | expr}
+  | RESET [VARIABLE | scope] (TIME ZONE | word)
+  | word ':=' expr
+scope: LOCAL | SESSION | GLOBAL
+transaction: (START | BEGIN) [WORK | TRANSACTION] [READ (ONLY | WRITE)]
+  | (ABORT | ROLLBACK | COMMIT | END) [WORK | TRANSACTION] | JOIN TRANSACTION str
+other: PRAGMA word ['=' {ON | expr} | <{expr}>]
+  | CALL function '(' [{argument}] ')'
+  | PREPARE label [<{type}>] AS statement
+  | EXECUTE label ['(' [{argument}] ')']
+  | DEALLOCATE [PREPARE] label
+  | ATTACH [OR REPLACE] [IF NOT EXISTS] [DATABASE] expr [AS word] [options]
+  | DETACH [DATABASE] [IF EXISTS] id
+  | USE ([id '.'] word ('.' word)* | str)
+  | [FORCE] CHECKPOINT [id]
+  | VACUUM [<{word}> | [FULL] [FREEZE] [VERBOSE] [ANALYZE | ANALYSE]] [name [columns]]
+  | (ANALYZE | ANALYSE) [VERBOSE] [name [columns]]
+  | EXPORT DATABASE [id TO] str [options | copy_word*]
+  | IMPORT DATABASE str
+  | COMMENT ON (MACRO TABLE | TABLE | SEQUENCE | FUNCTION | MACRO | VIEW | DATABASE | INDEX
+    | SCHEMA | TYPE | COLUMN) (str | name) IS (NULL | [E] str)
+  | LOAD label [FROM (str | host)] [AS id]
+  | [FORCE] INSTALL [AND LOAD] (str | id) [FROM (str | host)] [VERSION (str | id)]
+  | UPDATE EXTENSIONS [<{id}>]
+  | TRUNCATE [TABLE] name [CASCADE | RESTRICT | [AS] id [CASCADE | RESTRICT]]
+  | CONNECT [LOCAL | str [options] | id] | DISCONNECT
+  | (CREATE [OR REPLACE] | DROP) EXTENSION REPOSITORY [IF [NOT] EXISTS] (str | host)
+    [[WITH] PREFIX str [[USING] PUBLIC (KEYS | KEY) {str}]]
+host: word (('.' | '-') (word | num))*
+external: CREATE EXTERNAL RESOURCE resource [AS word] [options]
+  | REGISTER EXTERNAL RESOURCE resource [AS word] FROM expr
+  | DESTROY EXTERNAL RESOURCE word
+  | (ATTACH | CONNECT) TO (NEW TEMPORARY EXTERNAL RESOURCE resource [options] | EXTERNAL RESOURCE word)
+    [AS word] [options]
+resource: str | path
+options: <{option}>
+option: (ORDER | PARTITION | PARTITIONED) BY [option_value] | word [option_value]
+option_value: <{ordered}> | expr | word
+
+copy: COPY (<query> TO file | FROM DATABASE word TO word [<SCHEMA | DATA>]
+  | name [columns] (FROM | TO) file [[USING] DELIMITERS str]) [[WITH] (options | copy_word ([','] copy_word)*)]
+file: parameter | <expr> | str | path
+copy_word: BINARY | FREEZE | OIDS | CSV | HEADER | (NULL | DELIMITER | ESCAPE) [AS] str | ENCODING str
+  | QUOTE [AS] str | [FORCE] QUOTE ('*' | {id}) | (PARTITION | PARTITIONED) BY ('*' | columns | id)
+  | FORCE [NOT] NULL {id}
+
+create: CREATE [OR REPLACE] [LOCAL (TEMP | TEMPORARY) | PERSISTENT | TEMP | TEMPORARY] created
+created: TABLE [IF NOT EXISTS] new_name table_body [ON COMMIT (PRESERVE | DELETE) ROWS]
+  | [SECURE] [RECURSIVE] VIEW [IF NOT EXISTS] new_name [columns] [WITH relation_options] AS query
+  | (MACRO | FUNCTION) [IF NOT EXISTS] new_name {macro}
+  | [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] [id] ON name [USING id] <{ordered}> [WITH relation_options] [where]
+  | TRIGGER [IF NOT EXISTS] id (BEFORE | AFTER | INSTEAD OF) (UPDATE OF {word} | INSERT | DELETE | UPDATE)
+    ON name [REFERENCING transition [transition]] [FOR EACH (ROW | STATEMENT)] (insert | update | delete | merge)
+  | SEQUENCE [IF NOT EXISTS] new_name sequence_option*
+  | TYPE [IF NOT EXISTS] new_name AS (ENUM (<query> | '(' [{str}] ')') array* | type)
+  | SCHEMA [IF NOT EXISTS] new_name [WITH relation_options]
+  | SECRET [IF NOT EXISTS] [!IN word] [IN id] options
+transition: (NEW | OLD) TABLE AS word
+sequence_option: [NO] CYCLE | INCREMENT [BY] expr | NO (MINVALUE | MAXVALUE) | (MINVALUE | MAXVALUE) expr
+  | START [WITH] expr | OWNED BY name
+macro: '(' [{parameter_item}] ')' [RETURNS type] AS (TABLE query | expr)
+parameter_item: fn [!':=' !'=>' type] [(':=' | '=>') expr]
+relation_options: <{(path | str) ['=' (NONE | expr | word)]}>
+table_body: [<{id}>] sorting* [WITH relation_options] AS statement [WITH [NO] DATA]
+  | '(' [{element}] ')' sorting* [WITH relation_options]
+sorting: (PARTITIONED | SORTED) BY <{expr}>
+element: [CONSTRAINT label] (PRIMARY KEY columns [timing] | UNIQUE columns [timing] | CHECK <expr>
+    | FOREIGN KEY columns reference_to)
+  | column_definition
+column_definition: !((PRIMARY | FOREIGN) KEY) id (!(GENERATED (ALWAYS | BY)) !(USING COMPRESSION) type [generated] | generated) column_option*
+generated: [GENERATED (ALWAYS | BY DEFAULT)] AS <expr> [VIRTUAL | STORED]
+column_option: COLLATE path
+  | [CONSTRAINT label] (NOT NULL | NULL | UNIQUE [timing] | PRIMARY KEY [timing] | DEFAULT default
+    | CHECK <expr> | reference_to | USING COMPRESSION label)
+default: operand (op operand | IS [NOT] DISTINCT FROM operand)*
+timing: IMMEDIATE | DEFERRED
+reference_to: REFERENCES name [columns] (ON (UPDATE | DELETE) (NO ACTION | RESTRICT | CASCADE | SET NULL | SET DEFAULT))*
+
+drop: DROP (TRIGGER [IF EXISTS] id ON name
+  | (TABLE | VIEW | MATERIALIZED VIEW | MACRO TABLE | MACRO | FUNCTION) [IF EXISTS] !IF {name ['(' [{ANY | type}] ')']}
+  | (SCHEMA | INDEX | SEQUENCE | COLLATION | TYPE) [IF EXISTS] !IF {new_name}
+  | [PERSISTENT | TEMP | TEMPORARY] SECRET [IF EXISTS] word [FROM id]) [CASCADE | RESTRICT]
+alter: ALTER TABLE [IF EXISTS] name {alteration}
+  | ALTER (VIEW | SCHEMA | DATABASE) [IF EXISTS] new_name (RENAME TO label | (SET | RESET) relation_options | SET ALIAS TO label)
+  | ALTER SEQUENCE [IF EXISTS] new_name sequence_option+
+alteration: ADD [CONSTRAINT label] (PRIMARY KEY columns [timing] | UNIQUE columns [timing] | CHECK <expr>
+    | FOREIGN KEY columns reference_to)
+  | ADD [COLUMN] [IF NOT EXISTS] !((PRIMARY | FOREIGN) KEY | CONSTRAINT) path [type] [generated] column_option*
+  | DROP CONSTRAINT [IF EXISTS] label [CASCADE | RESTRICT]
+  | DROP [COLUMN] [IF EXISTS] !(IF | CONSTRAINT | COLUMN) path [CASCADE | RESTRICT]
+  | ALTER [COLUMN] path (SET DEFAULT expr | DROP DEFAULT | (SET | DROP) NOT NULL
+    | [SET [DATA]] TYPE (type [COLLATE path] [USING expr] | USING expr))
+  | RENAME TO label | RENAME [COLUMN] path TO label
+  | (SET | RESET) relation_options
+  | SET (PARTITIONED BY <{expr}> | SORTED BY <{ordered}>) | RESET (PARTITIONED | SORTED) BY
+
+insert: [with] INSERT [OR (REPLACE | IGNORE)] INTO name [AS id] [BY (NAME | POSITION)] [columns]
+  [OVERRIDING (USER | SYSTEM) VALUE] (DEFAULT VALUES | query) [conflict] [returning]
+conflict: ON CONFLICT [columns [where] | ON CONSTRAINT label] DO (NOTHING | UPDATE SET set_list [where])
+returning: RETURNING items
+update: [with] UPDATE name [[AS] !SET word] SET set_list [from] [where] [returning]
+delete: [with] DELETE FROM name [[AS] id] [USING {table}] [where] [returning]
+merge: [with] MERGE INTO name [[AS] id] USING table on
+  (WHEN [NOT] MATCHED [BY (SOURCE | TARGET)] [AND expr] THEN merge_action)+ [returning]
+merge_action: UPDATE [SET ('*' | set_list) | BY (NAME | POSITION)]
+  | INSERT [[columns] VALUES <{expr}> | DEFAULT VALUES | [BY (NAME | POSITION)] ['*']]
+  | DELETE | DO NOTHING | ERROR [!WHEN expr]
+
+query: [with] chain [order] [LIMIT expr [OFFSET expr [ROWS | ROW]] BY {expr}] limit* [USING SAMPLE sample]
+chain: atom ((UNION | INTERSECT | EXCEPT) [ALL | DISTINCT] [BY NAME] atom)*
+atom: <query> | select | values | describe | pivot | TABLE name
+values: VALUES {<{expr}>} [',']
+with: WITH [RECURSIVE] {cte}
+cte: (MACRO | FUNCTION) label macro (',' macro)*
+  | label [columns] [USING KEY <{item}>] AS [[NOT] MATERIALIZED] <query | statement>
+select: (SELECT [distinct] items [from] | from [SELECT [distinct] items])
+  [where] [group] [having] [windows] [QUALIFY expr] [USING SAMPLE sample]
+describe: (SHOW | DESCRIBE | DESC | SUMMARIZE) (ALL TABLES | [ALL] EXTERNAL RESOURCES [WITH TYPE resource] | ALL | TABLES FROM new_name
+  | EXTERNAL RESOURCE TYPES | query | name | str | TABLES)
+  | (DESCRIBE | DESC | SUMMARIZE) TABLE (str | name) | DESCRIBE | DESC | SUMMARIZE | SHOW
+pivot: (PIVOT | PIVOT_WIDER) table [ON {pivot_column}] [USING items] [GROUP BY names]
+  | (UNPIVOT | PIVOT_LONGER) table ON items [INTO NAME label (VALUES | VALUE) names]
+pivot_column: operand IN <query> | operand IN (<items> | id) | expr
+names: columns | {label}
+item: word ':' expr | !(star id) expr [AS label | bare_alias]
+bare_alias: !(ESCAPE | OVER) id | str
+group: GROUP BY (ALL | {grouping})
+grouping: '(' ')' | (ROLLUP | CUBE) '(' [{expr}] ')' | GROUPING SETS <{grouping}> | expr
+windows: WINDOW {id AS window}
+order: ORDER BY (ALL [ASC | DESC] [NULLS (FIRST | LAST)] | {ordered})
+ordered: expr [ASC | DESC | ASCENDING | DESCENDING] [NULLS (FIRST | LAST)]
+limit: LIMIT (ALL | num (PERCENT | '%') !(num | id | '(') | expr ['%']) | OFFSET expr [ROWS | ROW]
+  | FETCH (FIRST | NEXT) [!(ROWS | ROW) expr] (ROWS | ROW) ONLY
+sample: [!(num | parameter) id] <amount> [REPEATABLE <num>] | amount [<word [',' num]>]
+amount: (num | parameter) ['%' | PERCENT | ROWS]
+
+table: source joining*
+joining: NATURAL [kind] JOIN source
+  | [kind] JOIN source [APPROX | EXACT] NEAREST [num] BY (DISTANCE | SIMILARITY) expr
+  | [ASOF] [kind] JOIN table on
+  | (CROSS | POSITIONAL) JOIN source
+  | JOIN BY <TYPE word> source on
+  | PIVOT <items FOR pivot_in+ [GROUP BY names]> [table_alias]
+  | UNPIVOT [(INCLUDE | EXCLUDE) NULLS] <unpivot_name FOR pivot_in+> [table_alias]
+  | MATCH_RECOGNIZE <match+> [table_alias]
+kind: INNER | (LEFT | RIGHT | FULL) [OUTER] | SEMI | ANTI
+pivot_in: operand IN (<items> | id) | unpivot_name IN <items>
+unpivot_name: <{label}> | label
+source: [label ':'] (<values> | values | [LATERAL] <query> | <table>
+    | [LATERAL] function '(' [{argument}] ')' [WITH ORDINALITY] | name | str)
+  [AT <(VERSION | TIMESTAMP) '=>' expr>] [table_alias] [AT <(VERSION | TIMESTAMP) '=>' expr>] [TABLESAMPLE sample]
+table_alias: AS label [columns] | !(AT | NEAREST !NEAREST | APPROX | EXACT) id [columns]
+on: ON expr | USING columns
+
+match: PARTITION BY {expr} | order | MEASURES {expr AS label}
+  | ONE ROW PER MATCH | ALL ROWS PER MATCH [(SHOW | OMIT) EMPTY MATCHES | WITH UNMATCHED ROWS]
+  | AFTER MATCH SKIP (PAST LAST ROW | TO (NEXT ROW | FIRST label | LAST label | label))
+  | PATTERN <pattern> | SUBSET {label '=' <{label}>} | (DEFINE | DEFINES) (AUTO | {label AS expr})
+pattern: pattern_part+ ('|' pattern_part+)*
+pattern_part: (PERMUTE <{pattern}> | '{' '-' pattern '-' '}' | '(' [pattern] ')' | '^' | '$' | label)
+  [('*' | '+' | '?' | '{' [num] [','] [num] '}') ['?']]
+
+operand: prefix* primary suffix*
+prefix: '-' | '+' | '~' | '@' | '!' '~' | OPERATOR <[path '.'] op> | NOT
+like: LIKE | ILIKE | GLOB | SIMILAR TO
++tail: op operand ESCAPE operand | '::' type | ISNULL | NOTNULL | NOT NULL | OVERLAPS [ROW] <{expr}> | OPERATOR <[path '.'] op> operand
+suffix: '::' type | '[' !']' slice ']' | '.' word '(' [arguments] ')' call_suffix* | '.' (word | '*') | '!' !'='
+slice: [expr] [':' ['-' &':' | expr]] [':' [expr]]
+when: WHEN {expr | op operand tail*} THEN expr
+special: TRUE | FALSE | NULL | DEFAULT
+  | (CAST | TRY_CAST) <expr AS type>
+  | [ARRAY] '[' expr FOR {label} IN expr [IF expr] ']' | [ARRAY] '[' [{expr}] ']' | ARRAY <query>
+  | [MAP] '{' [{map_item}] '}'
+  | LAMBDA {label} ':' expr
+  | EXTRACT <(str | word) FROM expr> | POSITION <plain IN expr>
+  | SUBSTRING <expr (FROM expr [FOR expr] | FOR expr)>
+  | TRIM <[BOTH | LEADING | TRAILING] [[expr] FROM] {expr}>
+  | OVERLAY <expr PLACING expr FROM expr [FOR expr]>
+  | (GROUPING | GROUPING_ID) '(' [{expr}] ')'
+  | (RUNNING | FINAL) call
+  | ROW '(' [{expr}] ')'
+  | '#' num
+map_item: (word | str) ':' expr | expr ':' expr
+star: [(id '.')+] '*' [COLUMNS <expr>] star_option*
+star_option: (EXCLUDE | EXCEPT) (<{path_or_string}> | path_or_string)
+  | REPLACE (<{expr AS path}> | expr AS path) | RENAME (<{path_or_string AS word}> | path_or_string AS word)
+path_or_string: path | str
+# NULLIF is no type, though any other name can be one.
+typed: !NULLIF type str
+parameter: '?' [num] | '$' (num | word)
+reference: !(INTERVAL (str | num | '(' | id | !any)) id ('.' word)*
+argument: fn ('=>' | ':=') expr | expr
+arguments: [DISTINCT | ALL] {argument} [order] [nulls] | [DISTINCT | ALL] order
+call_suffix: WITHIN GROUP <order> | FILTER <[WHERE] expr> | EXPORT_STATE | OVER over
+over: id | window
+unit: (YEARS | YEAR) TO (MONTHS | MONTH) | (DAYS | DAY | HOURS | HOUR | MINUTES | MINUTE) TO (HOURS | HOUR | MINUTES | MINUTE | SECONDS | SECOND)
+  | YEARS | YEAR | MONTHS | MONTH | WEEKS | WEEK | DAYS | DAY | HOURS | HOUR
+  | MINUTES | MINUTE | SECONDS | SECOND | QUARTERS | QUARTER | DECADES | DECADE
+  | CENTURIES | CENTURY | MILLENNIA | MILLENNIUM
+  | MILLISECONDS | MILLISECOND | MICROSECONDS | MICROSECOND
+type: type_base array*
+array: ARRAY ['[' [expr] ']'] | '[' [expr] ']'
+type_base: (TIMESTAMP | TIME) [<{expr}>] [(WITH | WITHOUT) TIME ZONE]
+  | INTERVAL [<num> | unit]
+  | (ROW | STRUCT | UNION) <{word type}> | MAP <{type}> | TUPLE <{type}> | DOUBLE PRECISION
+  | [NATIONAL] (CHARACTER | CHAR | NCHAR) [VARYING] [<{expr}>] | BIT [VARYING] [<{expr}>]
+  | SETOF type
+  | !INTERVAL fn ('.' word)* ['(' [{expr}] ')']

@@ -63,7 +63,8 @@ pub(super) struct BaseView<'a> {
     pub masked: &'a mut [u8],
     /// Declarations read from text that the grammar cannot parse.
     pub declarations: &'a mut Vec<Entity>,
-    /// Statements that the reader accepts without reading every part of them.
+    /// Statements that the reader accepts without reading every part of them,
+    /// for `skipped::stand`.
     pub skipped: &'a mut Vec<Range<usize>>,
     /// Whether this is the body of a DO block. A block cannot hold another.
     pub in_do_block: bool,
@@ -308,6 +309,17 @@ impl SqlDialect {
                 | Self::MySql
                 | Self::MariaDb
                 | Self::Oracle
+                | Self::BigQuery
+                | Self::Snowflake
+                | Self::Redshift
+                | Self::Databricks
+                | Self::Hive
+                | Self::Trino
+                | Self::ClickHouse
+                | Self::DuckDb
+                | Self::Db2
+                | Self::Teradata
+                | Self::CockroachDb
         )
     }
 
@@ -324,17 +336,17 @@ impl SqlDialect {
             Self::MySql => &mysql::MYSQL,
             Self::MariaDb => &mysql::MARIADB,
             Self::Oracle => &oracle::PIPELINE,
-            Self::BigQuery => &GENERIC,
-            Self::Snowflake => &GENERIC,
-            Self::Redshift => &GENERIC,
-            Self::Databricks => &GENERIC,
-            Self::Hive => &GENERIC,
-            Self::Trino => &GENERIC,
-            Self::ClickHouse => &GENERIC,
-            Self::DuckDb => &GENERIC,
-            Self::Db2 => &GENERIC,
-            Self::Teradata => &GENERIC,
-            Self::CockroachDb => &GENERIC,
+            Self::BigQuery => &bigquery::PIPELINE,
+            Self::Snowflake => &snowflake::PIPELINE,
+            Self::Redshift => &redshift::PIPELINE,
+            Self::Databricks => &databricks::PIPELINE,
+            Self::Hive => &hive::PIPELINE,
+            Self::Trino => &trino::PIPELINE,
+            Self::ClickHouse => &clickhouse::PIPELINE,
+            Self::DuckDb => &duckdb::PIPELINE,
+            Self::Db2 => &db2::PIPELINE,
+            Self::Teradata => &teradata::PIPELINE,
+            Self::CockroachDb => &cockroachdb::PIPELINE,
         }
     }
 
@@ -351,16 +363,16 @@ impl SqlDialect {
             Self::MySql => &mysql::MYSQL_RULES,
             Self::MariaDb => &mysql::MARIADB_RULES,
             Self::Oracle => &oracle::RULES,
-            Self::BigQuery => &SqlRules::DEFAULT,
-            Self::Snowflake => &SqlRules::DEFAULT,
-            Self::Redshift => &SqlRules::DEFAULT,
-            Self::Databricks => &SqlRules::DEFAULT,
-            Self::Hive => &SqlRules::DEFAULT,
-            Self::Trino => &SqlRules::DEFAULT,
-            Self::ClickHouse => &SqlRules::DEFAULT,
-            Self::DuckDb => &SqlRules::DEFAULT,
-            Self::Db2 => &SqlRules::DEFAULT,
-            Self::Teradata => &SqlRules::DEFAULT,
+            Self::BigQuery => &bigquery::RULES,
+            Self::Snowflake => &snowflake::RULES,
+            Self::Redshift => &redshift::RULES,
+            Self::Databricks => &databricks::RULES,
+            Self::Hive => &hive::RULES,
+            Self::Trino => &trino::RULES,
+            Self::ClickHouse => &clickhouse::RULES,
+            Self::DuckDb => &duckdb::RULES,
+            Self::Db2 => &db2::RULES,
+            Self::Teradata => &teradata::RULES,
             Self::CockroachDb => &cockroachdb::RULES,
         }
     }

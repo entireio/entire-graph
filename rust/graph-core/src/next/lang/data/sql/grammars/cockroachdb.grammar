@@ -1,0 +1,323 @@
+# CockroachDB, after pkg/sql/parser/sql.y and docs/generated/sql/bnf in
+# cockroachdb/cockroach.
+
+reserved: ALL ANALYSE ANALYZE AND ANY ARRAY AS ASC ASYMMETRIC BOTH CASE CAST CHECK COLLATE
+  COLUMN CONCURRENTLY CONSTRAINT CREATE CURRENT_CATALOG CURRENT_DATE CURRENT_ROLE
+  CURRENT_SCHEMA CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER DEFAULT DEFERRABLE DESC
+  DISTINCT DO ELSE END EXCEPT FALSE FETCH FOR FOREIGN FROM GRANT GROUP HAVING IN INITIALLY
+  INTERSECT INTO LATERAL LEADING LIMIT LOCALTIME LOCALTIMESTAMP NOT NULL OFFSET ON ONLY
+  OR ORDER PLACING PRIMARY REFERENCES RETURNING SELECT SESSION_USER SOME SYMMETRIC TABLE
+  THEN TO TRAILING TRUE UNION UNIQUE USER USING VARIADIC WHEN WHERE WINDOW WITH
+functions: AUTHORIZATION COLLATION CROSS FULL INNER ILIKE IS ISNULL JOIN LEFT LIKE NATURAL
+  NONE NOTNULL OUTER OVERLAPS RIGHT SIMILAR FAMILY
+operators: = == != <> < > <= >= + - * / // % ^ || && & | # << >> << ~ ~* !~ !~* @> <@ ? ?| ?&
+  -> ->> #> #>> #- <<= >>= ?@> ?<@ |/ ||/ <-> <=> <#> @@ %> % <% ~~ ~~* !~~ !~~*
+
+top: statement
+statement: query | dml | explain | create | drop | alter | routine
+  | transaction | cursor | setting | grant | job | show | other
+dml: insert | update | delete | merge
+explain: EXPLAIN [ANALYZE | ANALYSE] [<{word+,}>] statement
+name: (id | FAMILY) ('.' word)*
+column: id
+columns: <{column}>
+
+# Queries
+query: [with] chain [order] (limit | locking)* [as_of]
+as_of: AS OF SYSTEM TIME expr
+locking: FOR (UPDATE | NO KEY UPDATE | SHARE | KEY SHARE) [OF {name}] [SKIP LOCKED | NOWAIT] | FOR READ ONLY
+with: WITH [RECURSIVE] {cte}
+cte: column [columns] AS [[NOT] MATERIALIZED] <statement>
+atom: <query> | select | values | TABLE ('[' statement ']' | by_number | name)
+values: VALUES {<{DEFAULT | expr}>}
+select: SELECT &any (distinct items | [ALL] [items]) [into] [from] [where] [group] [having] [windows]
+into: INTO [STRICT] {name}
+items: {item}
+item: '*' | expr [AS word | bare_alias]
+bare_alias: !(ESCAPE | OVER | WITHIN | FILTER | DAY | HOUR | MINUTE | MONTH | SECOND | YEAR) id
+from: FROM {table} [as_of]
+having: HAVING expr
+windows: WINDOW {id AS window}
+ordered: (PRIMARY KEY name | INDEX name '@' word) [ASC | DESC] | expr [ASC | DESC] [NULLS (FIRST | LAST)]
+hinted: HASH | MERGE | LOOKUP | INVERTED | STRAIGHT
+join: CROSS [hinted] JOIN | NATURAL [kind] [hinted] JOIN
+kind: INNER | (LEFT | RIGHT | FULL) [OUTER]
+table: source (join source | [kind] [hinted] JOIN table on)*
+source: [LATERAL] (rows_from | !(SELECT | VALUES | WITH) call | special) [WITH ORDINALITY] [table_alias]
+  | ([LATERAL] <query> | '[' statement ']' | joined_table | by_number [hint] | '[' FUNCTION numeric ']' '(' [arguments] ')' | [ONLY] name ['*'] [hint])
+  [WITH ORDINALITY] [name_alias]
+joined_table: '(' (joined_table | source (join source | [kind] [hinted] JOIN table on)*) ')'
+rows_from: ROWS FROM <{special | call}>
+numeric: num | parameter | '$' word | word
+by_number: '[' numeric [<[{num}]>] [[AS] word [columns]] ']'
+hint: '@' (word | '[' numeric ']' | '{' {hint_option} '}' | PRIMARY)
+hint_option: FORCE_INDEX '=' (word | '[' num ']') | FORCE_ZIGZAG ['=' (word | '[' num ']')] | NO_INDEX_JOIN | NO_ZIGZAG_JOIN
+  | NO_FULL_SCAN | IGNORE_FOREIGN_KEYS | AVOID_FULL_SCAN | (ASC | DESC) | FAMILY '=' '[' num ']' | INDEX_ALLOW_LIST '=' <{word}> | word ['=' (word | <{word}>)]
+name_alias: !(AS OF SYSTEM) AS word [<{word}>] | !(HASH | MERGE | LOOKUP | INVERTED | STRAIGHT | SET) id [<{word}>]
+table_alias: !(AS OF SYSTEM) AS word [<{word type}> | <{word}>] | !(HASH | MERGE | LOOKUP | INVERTED | STRAIGHT | SET) id [<{word type}> | <{word}>]
+  | AS <{word type}>
+on: ON expr | USING columns [AS word]
+
+# Changes to data
+insert: [with] (INSERT | UPSERT) INTO (by_number | any_name) [hint] [AS id] [columns | '(' ')'] [OVERRIDING (USER | SYSTEM) VALUE] (DEFAULT VALUES | query) [conflict] [returning]
+conflict: ON CONFLICT [<{column}> [where] | ON CONSTRAINT word] DO (NOTHING | UPDATE SET set_list [where])
+returning: RETURNING (NOTHING | items)
+any_name: word ('.' word)*
+target: [ONLY] (by_number | name) ['*'] [hint] [AS word | !SET id]
+update: [with] UPDATE target SET set_list [from] [where] [order] limit* [returning]
+set_item: columns '=' (<query> | ROW '(' [{DEFAULT | expr}] ')' | '(' [{DEFAULT | expr,}] ')' | expr) | word '=' (DEFAULT | expr)
+  | <word> '.' word '=' expr | word suffix '=' expr
+delete: [with] DELETE [BATCH [<SIZE expr>]] FROM target [USING {table}] [where] [order] limit* [returning]
+merge: [with] MERGE INTO target USING table on
+  (WHEN [NOT] MATCHED [BY (SOURCE | TARGET)] [AND expr] THEN (UPDATE SET set_list | DELETE | DO NOTHING | INSERT [columns] (values | DEFAULT VALUES)))+ [returning]
+
+# Objects
+create: CREATE created
+created: [(LOCAL | GLOBAL) [TEMPORARY | TEMP] | TEMPORARY | TEMP | UNLOGGED] TABLE [IF NOT EXISTS] any_name table_body
+  | LOGICALLY REPLICATED (TABLE name | TABLES <{name}>) FROM (TABLE name | TABLES <{name}>) ON expr [WITH ({option} | <{option}> | OPTIONS <{option}>)]
+  | LOGICAL REPLICATION STREAM FROM (DATABASE name | TABLE name | TABLES <{name}>) ON expr INTO (DATABASE name | TABLE name | TABLES <{name}>) [WITH ({option} | <{option}> | OPTIONS <{option}>)]
+  | [OR REPLACE] [TEMPORARY | TEMP] VIEW [IF NOT EXISTS] name [columns] [WITH <{option}>] AS query
+  | MATERIALIZED VIEW [IF NOT EXISTS] name [columns] AS query [WITH [NO] DATA]
+  | [UNIQUE] [INVERTED | VECTOR] INDEX [CONCURRENTLY] [IF NOT EXISTS] [!ON word] ON name [USING id] <{index_item}> index_tail
+  | [OR REPLACE] TRIGGER word (BEFORE | AFTER | INSTEAD OF) event (OR event)* ON name trigger_tail
+  | [TEMPORARY | TEMP] SEQUENCE [IF NOT EXISTS] name sequence_option*
+  | TYPE [IF NOT EXISTS] name AS (ENUM '(' [{str}] ')' | '(' [{word type}] ')')
+  | DATABASE [IF NOT EXISTS] name [WITH] database_option*
+  | DOMAIN [IF NOT EXISTS] name [AS] type domain_option*
+  | SCHEMA [IF NOT EXISTS] (name [AUTHORIZATION role] | AUTHORIZATION role)
+  | (ROLE | USER) [IF NOT EXISTS] role [WITH] role_option*
+  | POLICY [IF NOT EXISTS] word ON name policy
+  | STATISTICS word [ON {word}] FROM (name | '[' numeric ']') [as_of] statistics_option*
+  | EXTENSION [IF NOT EXISTS] (word | str)
+  | EXTERNAL CONNECTION [IF NOT EXISTS] label AS expr
+  | RESOURCE GROUP [IF NOT EXISTS] word [WITH <{option}>]
+  | [OR REPLACE] [TRUSTED] [PROCEDURAL] LANGUAGE label [HANDLER name] [INLINE name] [VALIDATOR name | NO VALIDATOR]
+  | (VIRTUAL CLUSTER | TENANT) [IF NOT EXISTS] cluster [LIKE cluster] [FROM [REPLICATION OF] cluster ON expr] [WITH options]
+  | CHANGEFEED [FOR {[TABLE | DATABASE | DATABASES] name [FAMILY word]} [(EXCLUDE | INCLUDE) TABLES {name}]] [INTO expr] [WITH ({option} | OPTIONS [<{option}>])] [AS select]
+  | SCHEDULE [IF NOT EXISTS] [!FOR label] FOR (BACKUP [backup_targets] INTO places [WITH options]
+      | CHANGEFEED ([{[TABLE | DATABASE] name [FAMILY word]}] INTO expr [WITH options] [AS select] | {[TABLE] name}))
+    RECURRING expr [FULL BACKUP (ALWAYS | expr)] [WITH SCHEDULE OPTIONS settings]
+label: str | word
+statistics_option: USING (EXTREMES | HISTOGRAM) | WITH OPTIONS | THROTTLING num | as_of | where
+domain_option: [CONSTRAINT word] (NOT NULL | NULL | CHECK <expr> | DEFAULT default) | COLLATE path
+table_body: '(' [{element}] ')' table_tail* [AS query]
+  | ['(' {constraint | FAMILY [!'(' word] columns | column column_option*} ')'] table_tail* AS query table_tail*
+table_tail: WITH [NO] DATA | PARTITION [ALL] BY partition | WITH <{option}> | ON COMMIT (PRESERVE | DELETE) ROWS | INTERLEAVE IN PARENT name columns
+  | LOCALITY locality
+locality: GLOBAL | REGIONAL [BY (TABLE | ROW [AS word])] [IN (PRIMARY REGION | label)]
+partition: NOTHING | (LIST | RANGE | HASH) columns '(' [{PARTITION label VALUES (IN <{expr}> | FROM <{expr}> TO <{expr}>) [PARTITION BY partition]}] ')'
+element: LIKE name ((INCLUDING | EXCLUDING) word)*
+  | [UNIQUE] [INVERTED | VECTOR] INDEX [!'(' word] <{index_item}> index_tail
+  | FAMILY [!'(' word] columns
+  | constraint
+  | !(CONSTRAINT | UNIQUE | PRIMARY KEY | CHECK | FOREIGN) column !(AS <expr> | INDEX | KEY) type column_option*
+constraint: [CONSTRAINT [IF NOT EXISTS] word] (CHECK <expr> | UNIQUE [WITHOUT INDEX] <{index_item}> constraint_tail
+    | PRIMARY KEY <{index_item}> constraint_tail
+    | FOREIGN KEY columns reference_to) [NOT VALID] [NOT DEFERRABLE | DEFERRABLE | INITIALLY (DEFERRED | IMMEDIATE)]
+index_item: (<expr> | special | call | column) [COLLATE path] [word_opclass] [ASC | DESC] [NULLS (FIRST | LAST)]
+word_opclass: !(ASC | DESC | NULLS) id
+constraint_tail: !(index_part* [NOT] (VISIBLE | INVISIBLE)) index_part*
+index_tail: (index_part | [NOT] VISIBLE | INVISIBLE | VISIBILITY num)*
+index_part: ((STORING | COVERING | INCLUDE) columns | USING HASH [WITH BUCKET_COUNT '=' expr] | WITH <{option}> | PARTITION [ALL] BY partition
+  | INTERLEAVE IN PARENT name columns | where | NULLS [NOT] DISTINCT)
+column_option: [CONSTRAINT word] (NOT NULL | NULL | [NOT] VISIBLE | NOT VISIBLE | UNIQUE [WITHOUT INDEX]
+    | PRIMARY KEY [USING HASH [WITH BUCKET_COUNT '=' expr]] [WITH <{option}>] | CHECK <expr> | DEFAULT default | ON UPDATE default
+    | reference_to | [GENERATED (ALWAYS | BY DEFAULT)] AS <expr> [STORED | VIRTUAL] | AS <expr> [STORED | VIRTUAL]
+    | GENERATED (ALWAYS | BY DEFAULT) AS IDENTITY ['(' sequence_option* ')'])
+  | COLLATE path | [CREATE [IF NOT EXISTS]] FAMILY [!(NOT | NULL | PRIMARY | UNIQUE | DEFAULT | CHECK | REFERENCES) word]
+default: operand (op operand | COLLATE path)*
+reference_to: REFERENCES name [columns] [MATCH (SIMPLE | FULL | PARTIAL)] (ON (UPDATE | DELETE) (NO ACTION | RESTRICT | CASCADE | SET (NULL | DEFAULT) [columns]))*
+option: SKIP FOREIGN KEYS | BIDIRECTIONAL ON expr | DEFAULT FUNCTION '=' expr | FUNCTION name FOR TABLE name | (path | str) ['=' (ON | expr | word)]
+event: (INSERT | DELETE | UPDATE [OF {word}] | UPSERT | TRUNCATE)
+trigger_tail: [REFERENCING ((NEW | OLD) (TABLE | ROW) [AS] word)+] [FOR [EACH] (ROW | STATEMENT)] [WHEN expr] EXECUTE (FUNCTION | PROCEDURE) name '(' [{expr}] ')'
+sequence_option: SEQUENCE NAME name | AS type | [NO] CYCLE | OWNED BY (NONE | name) | [PER (NODE | SESSION)] CACHE num | INCREMENT [BY] signed
+  | NO (MINVALUE | MAXVALUE) | (MINVALUE | MAXVALUE) signed | START [WITH] signed | RESTART [[WITH] signed] | VIRTUAL
+signed: ['-'] num
+database_option: TEMPLATE ['='] label | ENCODING ['='] label | (LC_COLLATE | LC_CTYPE) ['='] label | CONNECTION LIMIT ['='] signed
+  | [PRIMARY] REGION ['='] label | SECONDARY REGION ['='] label | REGIONS ['='] {label} | SUPER REGION label VALUES {label}
+  | SURVIVE ['='] (REGION | ZONE | AVAILABILITY ZONE | DEFAULT) [FAILURE] | PLACEMENT ['='] (RESTRICTED | DEFAULT) | OWNER ['='] role
+# Administration
+cluster: '[' expr ']' | INTERVAL str [unit] | str | num | parameter | <query> | <expr> | word
+options: OPTIONS '(' [{setting_option}] ')' | <{setting_option}> | {setting_option}
+setting_option: word [!(WHEN | AS | FROM | FULL | RECURRING) word+] ['=' (<{expr}> | expr | word)] | str ['=' expr] | option
+settings: {option} | <{option}>
+places: <{expr}> | {expr}
+backup_targets: DATABASE {name} | TABLE {pattern} | [VIRTUAL CLUSTER | TENANT] num | !INTO !FROM {pattern}
+pattern: '*' | name ['.' '*']
+zone: CONFIGURE ZONE ('=' expr | DISCARD | USING (DEFAULT | {path '=' (COPY FROM PARENT | expr)}))
+role: word | str
+role_option: PASSWORD (str | NULL | parameter) | VALID UNTIL (str | NULL | parameter) | SUBJECT (str | NULL | parameter) | PROVISIONSRC (str | NULL | parameter)
+  | !(PASSWORD | VALID | SUBJECT | PROVISIONSRC | SET | RESET | IN) id [ONLY | ALL]
+policy: [AS (PERMISSIVE | RESTRICTIVE)] [FOR (ALL | SELECT | INSERT | UPDATE | DELETE)] [TO {word}] (USING <expr> | WITH CHECK <expr>)*
+drop: DROP (INDEX [CONCURRENTLY] [IF EXISTS] {index_name}
+  | (FUNCTION | PROCEDURE | ROUTINE) [IF EXISTS] {signature}
+  | TRIGGER [IF EXISTS] word ON name | POLICY [IF EXISTS] word ON name
+  | OWNED BY {role} | (ROLE | USER) [IF EXISTS] {role}
+  | (TABLE | VIEW | MATERIALIZED VIEW | DOMAIN | SEQUENCE | DATABASE | TYPE | SCHEMA) [IF EXISTS] !IF {name}
+  | SCHEDULE expr | SCHEDULES query | EXTERNAL CONNECTION label
+  | (TENANT | VIRTUAL CLUSTER) [IF EXISTS] cluster [IMMEDIATE]
+  | RESOURCE GROUP [IF EXISTS] word | PROVISIONED ROLES [WITH {SOURCE '=' expr | LAST LOGIN BEFORE expr}] [limit]) [CASCADE | RESTRICT]
+index_name: name ['@' word]
+signature: name ['(' [{[IN | OUT | INOUT | VARIADIC] (word [IN | OUT | INOUT | VARIADIC] type | type) [DEFAULT expr | '=' expr]}] ')']
+alter: ALTER TABLE [IF EXISTS] target_table (RENAME TO name | SET SCHEMA word | (SPLIT | UNSPLIT) AT query [WITH EXPIRATION expr] | UNSPLIT ALL
+    | SCATTER [FROM <{expr}> TO <{expr}>] | (EXPERIMENTAL_RELOCATE | RELOCATE) [LEASE | VOTERS | NONVOTERS] query | {alteration})
+  | ALTER INDEX [IF EXISTS] index_name (RENAME TO word | (SPLIT | UNSPLIT) AT query [WITH EXPIRATION expr] | UNSPLIT ALL | SCATTER [FROM <{expr}> TO <{expr}>]
+    | zone | [NOT] VISIBLE | INVISIBLE | VISIBILITY num | {PARTITION [ALL] BY partition | SET <{option}> | RESET <{label}>}
+    | (EXPERIMENTAL_RELOCATE | RELOCATE) [LEASE | VOTERS | NONVOTERS] query)
+  | ALTER (FUNCTION | PROCEDURE) signature (RENAME TO word | OWNER TO role | SET SCHEMA word | [NOT] LEAKPROOF | IMMUTABLE | STABLE | VOLATILE | STRICT
+    | CALLED ON NULL INPUT | RETURNS NULL ON NULL INPUT | [EXTERNAL] SECURITY (DEFINER | INVOKER) | RESTRICT
+    | [NO] DEPENDS ON EXTENSION word)+
+  | ALTER SEQUENCE [IF EXISTS] name (RENAME TO word | OWNER TO role | SET SCHEMA word | sequence_option+)
+  | ALTER TYPE name (ADD VALUE [IF NOT EXISTS] str [(BEFORE | AFTER) str] | DROP VALUE str | RENAME VALUE str TO str | RENAME TO word | SET SCHEMA word | OWNER TO role)
+  | ALTER [MATERIALIZED] VIEW [IF EXISTS] name (RENAME TO name | SET SCHEMA word | OWNER TO role | SET <{option}> | RESET <{word}>)
+  | ALTER DOMAIN name ((SET | DROP) (NOT NULL | DEFAULT [default]) | ADD domain_option [NOT VALID] | DROP CONSTRAINT [IF EXISTS] word [CASCADE | RESTRICT]
+    | VALIDATE CONSTRAINT word | RENAME CONSTRAINT word TO word | RENAME TO word | SET SCHEMA word | OWNER TO role)
+  | ALTER POLICY [IF EXISTS] word ON name (RENAME TO word | policy)
+  | ALTER DATABASE name (RENAME TO word | zone | OWNER TO role | CONVERT TO SCHEMA WITH PARENT word | ADD REGION [IF NOT EXISTS] label
+    | DROP REGION [IF EXISTS] label | DROP SECONDARY REGION [IF EXISTS] | (ADD | ALTER) SUPER REGION label VALUES {label} | DROP SUPER REGION label
+    | ALTER SUPER REGION label database_option | [SET] database_option | [SET] PRIMARY REGION label
+    | ALTER LOCALITY (GLOBAL | REGIONAL [IN label] | SUPER REGION label) zone | set_or_reset)
+  | ALTER (ROLE | USER) (ALL | [IF EXISTS] role) (set_or_reset | IN DATABASE word set_or_reset | [WITH] role_option*)
+  | ALTER SCHEMA name (RENAME TO word | OWNER TO role)
+  | ALTER RANGE ((EXPERIMENTAL_RELOCATE | RELOCATE) relocation FOR query | expr (zone | (EXPERIMENTAL_RELOCATE | RELOCATE) relocation))
+  | ALTER PARTITION label OF (TABLE name | INDEX name ['@' (word | '*')]) zone
+  | ALTER DEFAULT PRIVILEGES [FOR (ALL ROLES | (ROLE | USER) {role})] [IN SCHEMA {name}]
+    (GRANT {privilege} ON kinds TO {role} [WITH GRANT OPTION] | REVOKE [GRANT OPTION FOR] {privilege} ON kinds FROM {role})
+  | ALTER (TENANT | VIRTUAL CLUSTER) (ALL | [IF EXISTS] cluster) (SET CLUSTER SETTING path (TO | '=') (DEFAULT | expr | ON) | RESET CLUSTER SETTING path
+    | (PAUSE | RESUME) REPLICATION | COMPLETE REPLICATION TO (SYSTEM TIME expr | LATEST) | RESET DATA TO SYSTEM TIME expr | SET REPLICATION [SOURCE !'='] (EXPIRATION WINDOW '=' expr | settings)
+    | (GRANT | REVOKE) (ALL CAPABILITIES | CAPABILITY {option}) | RENAME TO cluster | START SERVICE (SHARED | EXTERNAL) | STOP SERVICE
+    | START REPLICATION OF cluster ON expr [WITH settings] | SET EXPIRATION WINDOW '=' expr | set_or_reset)
+  | ALTER BACKUP SCHEDULE num {SET LABEL expr | SET INTO places | SET WITH option | SET RECURRING expr | SET FULL BACKUP (ALWAYS | expr)
+    | SET SCHEDULE OPTION option | EXECUTE [FULL] IMMEDIATELY}
+  | ALTER BACKUP expr [IN expr] (ADD NEW_KMS '=' places WITH OLD_KMS '=' places)+
+  | ALTER CHANGEFEED num (ADD {[TABLE] name [FAMILY word]} [WITH options] | DROP {[TABLE] name [FAMILY word]} | SET (INCLUDE | EXCLUDE) TABLES {name}
+    | SET {option} | UNSET (INCLUDE | EXCLUDE) TABLES | UNSET {word})+
+  | ALTER JOB expr OWNER TO role | ALTER EXTERNAL CONNECTION [IF EXISTS] label AS expr
+  | ALTER RESOURCE GROUP [IF EXISTS] word [WITH] <{option}> | ALTER LOGICAL REPLICATION STREAM expr SKIP expr
+kinds: TABLES | SEQUENCES | TYPES | SCHEMAS | FUNCTIONS | ROUTINES
+set_or_reset: SET TIME ZONE (LOCAL | DEFAULT | expr) | SET SCHEMA (DEFAULT | expr) | SET path (TO | '=') {DEFAULT | ON | expr | word} | RESET (ALL | TIME ZONE | CLUSTER SETTING path | path)
+relocation: LEASE TO expr | [VOTERS | NONVOTERS] FROM expr TO expr
+target_table: [ONLY] name
+alteration: ADD constraint
+  | ADD [COLUMN] [IF NOT EXISTS] column type column_option*
+  | DROP CONSTRAINT [IF EXISTS] word [CASCADE | RESTRICT] | DROP [COLUMN] [IF EXISTS] !(IF | COLUMN | CONSTRAINT) column [CASCADE | RESTRICT]
+  | ALTER PRIMARY KEY USING COLUMNS <{index_item}> index_tail
+  | ALTER [COLUMN] column (SET DEFAULT expr | DROP DEFAULT | SET ON UPDATE expr | DROP ON UPDATE | (SET | DROP) NOT (NULL | VISIBLE) | SET VISIBLE
+    | DROP (STORED | IDENTITY [IF EXISTS] | EXPRESSION) | ADD GENERATED (ALWAYS | BY DEFAULT) AS IDENTITY ['(' sequence_option* ')']
+    | [SET DATA] TYPE type [COLLATE path] [USING expr] | SET GENERATED (ALWAYS | BY DEFAULT) | (SET sequence_option | RESTART [[WITH] signed])+)
+  | RENAME CONSTRAINT word TO word | RENAME [COLUMN] column TO word | VALIDATE CONSTRAINT word
+  | PARTITION [ALL] BY partition | (INJECT | PUSH) STATISTICS [WITH EXPLICIT COLUMNS] expr | SET LOCALITY locality | SET (LOGGED | UNLOGGED) | SET <{option}> | RESET <{label}> | OWNER TO role
+  | zone | EXPERIMENTAL_AUDIT SET (READ WRITE | OFF) | (ENABLE | DISABLE | FORCE | NO FORCE) (ROW LEVEL SECURITY | TRIGGER word)
+    [{(ENABLE | DISABLE | FORCE | NO FORCE) ROW LEVEL SECURITY}]
+  | (ENABLE | DISABLE) TRIGGER (word | ALL)
+
+# Routines. The rules for PostgreSQL read a body in a literal.
+routine: EXPERIMENTAL CHANGEFEED FOR {[TABLE] name [FAMILY word]} [WITH options]
+  | CREATE [OR REPLACE] (FUNCTION | PROCEDURE) any_name '(' [{argument_item}] ')' [RETURNS (TABLE <{word type}> | [SETOF] type)] routine_option+
+  | CALL any_name '(' [arguments] ')'
+  | DO (LANGUAGE word | str)+
+argument_item: [IN [OUT] | OUT | INOUT | VARIADIC] (word [IN [OUT] | OUT | INOUT | VARIADIC] type | type) [(DEFAULT | '=') expr]
+routine_option: LANGUAGE label | AS str [',' str] | IMMUTABLE | STABLE | VOLATILE | [NOT] LEAKPROOF | STRICT | CALLED ON NULL INPUT
+  | RETURNS NULL ON NULL INPUT | [EXTERNAL] SECURITY (DEFINER | INVOKER) | RETURN expr | BEGIN ATOMIC (body_statement ';')* END
+ 
+body_statement: RETURN expr | statement
+
+# Sessions and administration
+transaction: PREPARE TRANSACTION str | (COMMIT | ROLLBACK) PREPARED str | ROLLBACK [TRANSACTION | WORK] TO [SAVEPOINT] word
+  | (BEGIN | END | COMMIT | ROLLBACK | ABORT) [TRANSACTION | WORK] [AND [NO] CHAIN] [modes]
+  | START TRANSACTION [modes] | SAVEPOINT word | RELEASE [SAVEPOINT] word
+modes: mode ([','] mode)*
+mode: PRIORITY (LOW | NORMAL | HIGH) | ISOLATION LEVEL (READ (COMMITTED | UNCOMMITTED) | SNAPSHOT | SERIALIZABLE | REPEATABLE READ) | READ (ONLY | WRITE)
+  | as_of | [NOT] DEFERRABLE
+cursor: CLOSE (ALL | word) | DECLARE word (BINARY | INSENSITIVE | ASENSITIVE | NO SCROLL | SCROLL)* CURSOR [(WITH | WITHOUT) HOLD] FOR query
+  | (FETCH | MOVE) [FROM | IN] id !(word | num | '-') | (FETCH | MOVE) [(NEXT | PRIOR | FIRST | LAST | ALL | (ABSOLUTE | RELATIVE) signed | (FORWARD | BACKWARD) [ALL | signed] | signed) [FROM | IN]] word
+setting: SET SESSION AUTHORIZATION (DEFAULT | role)
+  | SET [SESSION | LOCAL] (TRANSACTION [modes] | TIME ZONE (INTERVAL str [unit] | LOCAL | DEFAULT | expr) | TRACING (TO | '=') {expr | word}
+    | SCHEMA expr | NAMES [expr] | ROLE [TO | '='] (NONE | role | expr) | CHARACTERISTICS AS TRANSACTION modes
+    | path (TO | '=') {ON | expr | word})
+  | SET (CLUSTER SETTING path (TO | '=') | path (TO | '=')) (DEFAULT | expr | ON)
+  | RESET (ALL | TIME ZONE | CLUSTER SETTING path | [SESSION] path) | USE expr | DISCARD (ALL | SEQUENCES | TEMP | TEMPORARY)
+grant: GRANT !((SELECT | INSERT | UPDATE | DELETE) id TO) (SYSTEM {privilege} | {privilege} [ON objects]) TO {role} [WITH (ADMIN | GRANT) OPTION]
+  | REVOKE !((SELECT | INSERT | UPDATE | DELETE) id FROM) [(ADMIN | GRANT) OPTION FOR] (SYSTEM {privilege} | {privilege} [ON objects]) FROM {role} [CASCADE | RESTRICT]
+privilege: word id* [columns]
+objects: ALL (TABLES | SEQUENCES | FUNCTIONS | PROCEDURES | ROUTINES) IN SCHEMA {name} | (TYPE | SCHEMA | DATABASE | SEQUENCE | EXTERNAL CONNECTION | VIRTUAL CLUSTER) {name !'.'}
+  | (FUNCTION | PROCEDURE | ROUTINE) {signature} | [TABLE] {'*' | name ['.' '*']}
+job: (PAUSE | RESUME | CANCEL) ((JOB | SCHEDULE | (QUERY | SESSION) [IF EXISTS]) expr | (JOBS | SCHEDULES | (QUERIES | SESSIONS) [IF EXISTS]) (query | FOR (SCHEDULE expr | SCHEDULES query))
+    | ALL word JOBS) [WITH REASON '=' expr]
+  | BACKUP [backup_targets] INTO (location IN places | places) [as_of] [WITH options]
+  | RESTORE [SYSTEM USERS | backup_targets] FROM location IN places [as_of] [WITH options]
+  | EXPORT INTO word expr [WITH options] FROM query
+  | IMPORT INTO name [columns] word DATA <{expr}> [WITH options]
+  | INSPECT (TABLE | DATABASE) name [as_of] [WITH OPTIONS {inspected}]
+  | EXPERIMENTAL SCRUB (TABLE | DATABASE) name [as_of] [WITH OPTIONS {inspected}]
+  | EXECUTE (SCHEDULES query | SCHEDULE expr)
+location: LATEST | operand
+inspected: (INDEX | CONSTRAINT) (ALL | <{index_name}>) | PHYSICAL | DETACHED ['=' expr]
+show: SHOW shown
+shown: COMMIT TIMESTAMP | BACKUPS IN places [(NEWER | OLDER) THAN expr | AFTER expr | BEFORE expr]* [WITH options]
+  | BACKUP (SCHEMAS FROM | FILES FROM | RANGES FROM | VALIDATE FROM | CONNECTION) expr [IN places] [WITH options] | BACKUP [FROM] location IN places [WITH (SKIP SIZE | NOWAIT | options)]
+  | (COLUMNS | CONSTRAINT | CONSTRAINTS | INDEX | INDEXES | KEYS) FROM [DATABASE] name [WITH COMMENT] | TRIGGERS FROM name | POLICIES FOR [TABLE] name
+  | CREATE ALL (SCHEMAS | TABLES | TRIGGERS | TYPES | ROUTINES | SCHEDULES | EXTERNAL CONNECTIONS)
+  | CREATE (SCHEDULE expr | TRIGGER word ON name | EXTERNAL CONNECTION expr | (FUNCTION | PROCEDURE) name | INDEXES FROM name | SECONDARY INDEXES FROM name
+    | [TABLE | VIEW | SEQUENCE | DATABASE] name [WITH (REDACT | IGNORE_FOREIGN_KEYS | id)])
+  | RESOURCE (GROUP word | GROUPS) | DATABASES [WITH COMMENT] | TYPES [WITH COMMENT] | (ENUMS | FUNCTIONS | PROCEDURES) [FROM name]
+  | EXTERNAL (CONNECTIONS | CONNECTION expr) | SYSTEM GRANTS [FOR {role}] | GRANTS [ON (SCHEMA name '.' '*' | ROLE !'.' [!FOR {role}] | objects)] [FOR {role}]
+  | PARTITIONS FROM (TABLE | DATABASE | INDEX) name ['@' (word | '*')]
+  | AUTOMATIC JOBS | CHANGEFEED (JOB expr | JOBS [query]) [WITH word] | JOBS [WHEN COMPLETE] [FOR (SCHEDULE expr | SCHEDULES query) | query] [WITH {job_detail}] | JOB [WHEN COMPLETE] expr [WITH {job_detail}]
+  | LOCALITY | [RUNNING | PAUSED] SCHEDULES [FOR (BACKUP | SQL STATISTICS | CHANGEFEED)] | SCHEDULE expr
+  | [ALL] [CLUSTER | LOCAL] (STATEMENTS | QUERIES | SESSIONS | TRANSACTIONS)
+  | [CLUSTER] (RANGES | EXPERIMENTAL_RANGES) [FROM (INDEX index_name | TABLE name | DATABASE name | CURRENT_CATALOG)] [WITH {TABLES | INDEXES | DETAILS | KEYS | ZONE | EXPLAIN}]
+  | RANGE FROM (TABLE name | INDEX index_name) FOR ROW <{expr}> | SUPER REGIONS FROM DATABASE word
+  | REGIONS [FROM (CLUSTER | ALL DATABASES | DATABASE [word])] | SURVIVAL GOAL FROM DATABASE [word]
+  | (ROLES | USERS) [WITH {SOURCE '=' expr | LAST LOGIN BEFORE expr}] [limit] | SAVEPOINT STATUS | SCHEMAS [FROM name] [WITH COMMENT] | SEQUENCES [FROM name] | TABLES [FROM name] [WITH COMMENT]
+  | STATISTICS [USING JSON] FOR TABLE name [WITH options] | HISTOGRAM numeric | [COMPACT] [KV | EXPERIMENTAL_REPLICA] TRACE FOR SESSION [query]
+  | TRANSFER STATE [WITH str] | DEFAULT SESSION VARIABLES FOR (ALL | (ROLE | USER) (ALL | role))
+  | ZONE (CONFIGURATION (FROM | FOR) (RANGE word | DATABASE name | PARTITION label OF (TABLE name | INDEX index_name) | TABLE name [PARTITION label] | INDEX index_name [PARTITION label]) | CONFIGURATIONS) | ALL ZONE CONFIGURATIONS
+  | FULL TABLE SCANS | STATEMENT HINTS FOR expr [WITH (DETAILS | OPTIONS <DETAILS>)]
+  | DEFAULT PRIVILEGES [FOR (ALL ROLES | GRANTEE {role} | (ROLE | USER) {role})] [IN SCHEMA name]
+  | INSPECT ERRORS [FOR TABLE name] [FOR JOB num] [WITH DETAILS] | (EXPERIMENTAL_FINGERPRINTS | FINGERPRINTS) FROM (TABLE name | VIRTUAL CLUSTER cluster | TENANT cluster) [as_of] [WITH options]
+  | VIRTUAL (CLUSTERS | CLUSTER cluster) [WITH {word+}] | TENANTS [WITH {word+}] | TENANT cluster [WITH {word+}] | LOGICAL REPLICATION JOBS [WITH DETAILS] | TIME ZONE | TRANSACTION (ISOLATION LEVEL | PRIORITY | STATUS)
+  | CLUSTER SETTING path [FOR (VIRTUAL CLUSTER | TENANT) cluster] | [ALL | PUBLIC] CLUSTER SETTINGS [FOR (VIRTUAL CLUSTER | TENANT) cluster] | LAST QUERY STATISTICS [RETURNING {word}]
+  | SYNTAX str | COMPLETIONS AT OFFSET num FOR expr | ALL | SESSION TIME ZONE | !CREATE [SESSION] path
+job_detail: EXECUTION DETAILS | RESOLVED TIMESTAMP
+other: TRUNCATE [TABLE] {name} [CASCADE | RESTRICT] | (ANALYZE | ANALYSE) name
+  | COMMENT ON (CONSTRAINT word ON name | (FUNCTION | PROCEDURE | ROUTINE) signature | INDEX index_name
+    | (DATABASE | SCHEMA | TYPE | TABLE | VIEW | SEQUENCE | COLUMN) name) IS (str | NULL)
+  | PREPARE word [<{type}>] AS (statement | OPT PLAN str) | EXECUTE word ['(' [{expr}] ')'] [DISCARD ROWS] | DEALLOCATE [PREPARE] (ALL | word)
+  | COPY (name [columns] | <statement>) (FROM | TO) (STDIN | STDOUT) [[WITH] (<{option_or_value}> | option_or_value+)] [where]
+  | REASSIGN OWNED BY {role} TO role | REFRESH MATERIALIZED VIEW [CONCURRENTLY] name [as_of] [WITH [NO] DATA]
+  | LOCK [TABLE] {[ONLY] name ['*']} [IN lock_mode MODE] [NOWAIT] | UNLISTEN ('*' | name) | CHECK EXTERNAL CONNECTION expr [WITH options]
+lock_mode: ACCESS (SHARE | EXCLUSIVE) | ROW (SHARE | EXCLUSIVE) | SHARE [UPDATE EXCLUSIVE | ROW EXCLUSIVE] | EXCLUSIVE
+option_or_value: FORMAT label | word ['='] [!(CSV | BINARY | HEADER | DELIMITER | NULL | ESCAPE | QUOTE | ENCODING) expr]
+# Expressions
+operand: prefix* primary suffix*
+prefix: '-' | '+' | '~' | '@' | '|' '/' | '||' '/' | OPERATOR <[word '.'] op> | NOT
++tail: '::' type | ':::' type | ISNULL | NOTNULL | IS [NOT] (NAN | OF <{type}>) | OVERLAPS <{expr}> | OPERATOR <[word '.'] op> operand
+  | COLLATE path
+like: LIKE | ILIKE | SIMILAR TO
+slice: [expr] [':' [expr]]
+suffix: '::' type | ':::' type | '[' slice ']' | '.' (word | '*' | '@' num)
+special: TRUE | FALSE | NULL | DEFAULT | CAST <expr AS type> | ANNOTATE_TYPE <expr ',' type> | ARRAY array | ARRAY <query> | ARRAY <{expr}> | IF <expr ',' expr ',' expr> | '[' FUNCTION numeric ']' '(' [arguments] ')' call_suffix*
+  | ROW '(' [{expr}] ')' | (IFERROR | ISERROR) <{expr}>
+  | (EXTRACT | EXTRACT_DURATION) <(str | word) FROM expr>
+  | POSITION <plain IN expr> | SUBSTRING <expr (FROM expr [FOR expr] | FOR expr [FROM expr])>
+  | TRIM <[BOTH | LEADING | TRAILING] [[expr] FROM] {expr}> | OVERLAY <expr PLACING expr FROM expr [FOR expr]>
+  | (CURRENT_DATE | CURRENT_TIME | CURRENT_TIMESTAMP | LOCALTIME | LOCALTIMESTAMP | CURRENT_USER | CURRENT_ROLE | SESSION_USER | CURRENT_SCHEMA | CURRENT_CATALOG | USER) ['(' [expr] ')']
+  | COLLATION FOR <expr> | '@' num | '(' {expr} [','] AS {word} ')'
+primary: <query> | '(' {expr} [','] ')' | '(' ')' | str | num | parameter | special
+  | EXISTS <query> | CASE [!WHEN expr] when+ [ELSE expr] END
+  | INTERVAL [<num>] str [unit] | typed | call | star | reference
+typed: !(SELECT | IN | LIKE | AND | OR | word '[') type str
+star: [(id '.')+] '*'
+parameter: '$' num | '?'
+reference: !INTERVAL id ('.' word)*
+call: function '(' [arguments] ')' call_suffix*
+arguments: ALL {argument} [order] | '*' | [DISTINCT | ALL] {argument} [order] | VARIADIC expr
+argument: VARIADIC expr | word ('=>' | ':=') expr | expr
+call_suffix: WITHIN GROUP <order> | FILTER <WHERE expr> | OVER over | (IGNORE | RESPECT) NULLS
+unit: YEAR TO MONTH | DAY TO (HOUR | MINUTE | SECOND [<num>]) | HOUR TO (MINUTE | SECOND [<num>]) | MINUTE TO SECOND [<num>]
+  | YEAR | MONTH | DAY | HOUR | MINUTE | SECOND [<num>]
+array: '[' [{array | expr}] ']'
+type: type_base ('[' [num] ']' | ARRAY)*
+type_base: (TIMESTAMP | TIME) [<num>] [(WITH | WITHOUT) TIME ZONE] | INTERVAL [<num> | unit] | DOUBLE PRECISION
+  | (CHARACTER | CHAR) [VARYING] [<num>] | BIT [VARYING] [<num>] | '@' num | fn ('.' word)* ['(' {word | signed} ')']

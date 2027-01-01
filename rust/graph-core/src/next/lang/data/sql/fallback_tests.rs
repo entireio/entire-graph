@@ -120,6 +120,30 @@ fn a_rejected_guess_goes_back_to_the_generic_rules() {
     assert!(!inv.files[2].symbols.is_empty());
 }
 
+#[test]
+fn a_trial_decides_where_every_reader_that_accepts_agrees() {
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    let inv = read_all(&[("x.sql", "CREATE FUNCTION hr.f() AS (1);")]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(recorded(&inv, "x.sql").ends_with(":trial"));
+    assert_eq!(inv.files[0].symbols.len(), 1);
+    // Some readers count the body of this one as its signature.
+    let inv = read_all(&[(
+        "x.sql",
+        "CREATE FUNCTION f() RETURNS INT RETURN 1;\nCREATE FUNCTION g() RETURNS INT RETURN f();",
+    )]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    // Quoted capitals are one name to some of the readers and not to others.
+    let inv = read_all(&[("x.sql", "CREATE FUNCTION \"F\"() RETURNS INT RETURN 1;\nCREATE FUNCTION g() RETURNS INT RETURN f();")]);
+    assert_eq!(inv.failures.len(), 1);
+    // None accepts a damaged statement.
+    let inv = read_all(&[("x.sql", "CREATE FUNCTION hr.f( AS (1);")]);
+    assert_eq!(inv.failures.len(), 1);
+    assert_eq!(recorded(&inv, "x.sql"), "");
+}
+
 /// The files as a cache returns them: what was read and decided, no more.
 fn cached(inv: Inventory, edit: impl FnOnce(&mut Vec<File>)) -> Inventory {
     let mut files: Vec<File> = inv
@@ -271,14 +295,14 @@ fn no_reader_takes_a_returned_type_for_a_table() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A body on the first line is a part of the signature in every dialect that has a reader.
+/// A body on the first line is a part of the signature in every dialect.
 #[test]
 fn a_signature_keeps_the_body_on_its_line() {
     if !crate::next::use_family("SQL") {
         return;
     }
     let sql = "CREATE FUNCTION hr.fn() RETURNS INT RETURN 1;";
-    for dialect in SqlDialect::ALL.into_iter().filter(|d| d.handled()) {
+    for dialect in SqlDialect::ALL {
         let path = format!("{}/a.sql", dialect.names().map_or("", |n| n.0));
         let inv = read_all(&[(&path, sql)]);
         let parsed = &inv.files[0].symbols;
@@ -288,10 +312,169 @@ fn a_signature_keeps_the_body_on_its_line() {
     }
 }
 
+/// The caller and the callee can share their name without a schema. A quoted
+/// name with a dot has capitals that no reader could confuse.
+#[test]
+fn a_trial_compares_every_call_of_a_routine() {
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    for sql in [
+        "CREATE FUNCTION a.f() RETURNS INT RETURN 2;\nCREATE FUNCTION b.f() RETURNS INT RETURN a.f();",
+        "CREATE FUNCTION a.f() RETURNS INT DETERMINISTIC RETURN 2;\nCREATE FUNCTION b.f() RETURNS INT DETERMINISTIC RETURN a.f();",
+        "CREATE FUNCTION `a.b`.f() RETURNS INT DETERMINISTIC RETURN 2;\nCREATE FUNCTION b.g() RETURNS INT DETERMINISTIC RETURN `a.b`.f();",
+        "CREATE FUNCTION \"A.B\".f() RETURNS INTEGER LANGUAGE SQL RETURN 2;\nCREATE FUNCTION b.g() RETURNS INTEGER LANGUAGE SQL RETURN \"A.B\".f();",
+        "CREATE FUNCTION \"a.b\".f() RETURNS INTEGER LANGUAGE SQL CONTAINS SQL RETURN 2;\nCREATE FUNCTION b.g() RETURNS INTEGER LANGUAGE SQL CONTAINS SQL RETURN \"a.b\".f();",
+    ] {
+        let mut inv = read_all(&[("x.sql", sql)]);
+        assert!(inv.failures.is_empty(), "{sql}: {:?}", inv.failures);
+        assert!(recorded(&inv, "x.sql").ends_with(":trial"), "{sql}");
+        let mut calls = 0;
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| calls += usize::from(r.kind == "CALLS"),
+            None,
+        );
+        assert_eq!(calls, 1, "{sql}");
+    }
+}
+
+/// BigQuery, Snowflake and Redshift write the body of a function after AS.
+#[test]
+fn a_function_returns_a_value_only_where_the_dialect_has_it() {
+    let sql = b"CREATE FUNCTION f() RETURNS INT RETURN 1;";
+    for (dialect, valid) in [
+        (SqlDialect::BigQuery, false),
+        (SqlDialect::Snowflake, false),
+        (SqlDialect::Redshift, false),
+        (SqlDialect::Databricks, true),
+        (SqlDialect::Trino, true),
+    ] {
+        let parsed = prepare(sql, dialect);
+        let hidden = parsed.masked.iter().all(u8::is_ascii_whitespace);
+        assert_eq!(hidden, valid, "{dialect:?}");
+    }
+}
+
+/// Without its semicolon a statement must not take in the next one, whose
+/// calls and tables would become its own.
+#[test]
+fn a_lost_semicolon_is_reported() {
+    use SqlDialect::*;
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    let value = "CREATE FUNCTION a.f() RETURNS INT RETURN 1";
+    let literal = "CREATE FUNCTION a.f() RETURNS INT LANGUAGE SQL AS '1'";
+    for (dialect, routine) in [
+        (BigQuery, "CREATE FUNCTION a.f() AS (1)"),
+        (Snowflake, literal),
+        (
+            Redshift,
+            "CREATE FUNCTION a.f() RETURNS INT STABLE AS $$ SELECT 1 $$ LANGUAGE sql",
+        ),
+        (Databricks, value),
+        (Hive, "CREATE FUNCTION a.f AS 'com.example.F'"),
+        (Trino, value),
+    ] {
+        let path = format!("{}/a.sql", dialect.names().map_or("", |n| n.0));
+        for first in [
+            routine,
+            "ALTER TABLE a.t ADD COLUMN b INT",
+            "GRANT SELECT ON a.t TO r",
+        ] {
+            for next in [
+                "CREATE VIEW a.v AS SELECT a.g(1) AS x;",
+                "INSERT INTO a.t SELECT a.g(1);",
+                "SELECT a.g(1);",
+                "DROP TABLE a.t;",
+            ] {
+                let lost = read_all(&[(&path, &format!("{first}\n{next}"))]);
+                assert_eq!(lost.failures.len(), 1, "{path} {first} {next}");
+                let whole = read_all(&[(&path, &format!("{first};\n{next}"))]);
+                assert!(whole.failures.is_empty(), "{path} {first} {next}");
+            }
+        }
+    }
+    for (path, whole) in [
+        (
+            "snowflake/a.sql",
+            "ALTER ALERT a MODIFY ACTION INSERT INTO t VALUES (1);",
+        ),
+        (
+            "snowflake/a.sql",
+            "GRANT INHERITED SELECT ON ALL TABLES IN SCHEMA a.b TO ROLE r;",
+        ),
+        (
+            "databricks/a.sql",
+            "ALTER SHARE s ALTER TABLE t WITHOUT HISTORY;",
+        ),
+        ("databricks/a.sql", "CREATE TABLE t (a INT) SELECT 1;"),
+        ("hive/a.sql", "SHOW CREATE TABLE t;"),
+        ("hive/a.sql", "CREATE TABLE t STORED AS ORC AS SELECT 1;"),
+    ] {
+        let inv = read_all(&[(path, whole)]);
+        assert!(inv.failures.is_empty(), "{whole}: {:?}", inv.failures);
+    }
+    let misspelt = "CREATE TABLE t STORED AS ORC AS slect a FROM b;";
+    let inv = read_all(&[("hive/a.sql", misspelt)]);
+    assert_eq!(inv.failures.len(), 1, "{misspelt}");
+}
+
 // Each reader takes the second statement and not the first.
 #[test]
 fn a_strict_grammar_reads_a_command_to_its_end() {
     for (dialect, broken, whole) in [
+        (
+            SqlDialect::Db2,
+            "SELECT 1 FROM a INNER JOIN b;",
+            "SELECT 1 FROM a JOIN b JOIN c ON b.d = c.d ON a.d = b.d, e CROSS JOIN f;",
+        ),
+        (
+            SqlDialect::Db2,
+            "SELECT i. .b FROM a i;",
+            "SELECT i..b() FROM a i;",
+        ),
+        (
+            SqlDialect::Db2,
+            "GET CONVERSATION GROUP;",
+            "GET CONTACTGROUPS;",
+        ),
+        (
+            SqlDialect::Db2,
+            "ALTER USER a 'b';",
+            "ALTER USER MAPPING FOR a SERVER b OPTIONS (ADD c 'd');",
+        ),
+        (
+            SqlDialect::Db2,
+            "SET INTEGRITY FOR a IMMEDIATE;",
+            "SET INTEGRITY FOR a ALLOW READ ACCESS, b IMMEDIATE CHECKED FOR EXCEPTION IN a USE c;",
+        ),
+        (
+            SqlDialect::Teradata,
+            "SELECT 1 FROM a LEFT JOIN b;",
+            "SELECT 1 FROM a LEFT JOIN b ON a.c = b.c;",
+        ),
+        (
+            SqlDialect::Teradata,
+            "SHOW CREATE TABLE a;",
+            "SHOW TABLE a.b;",
+        ),
+        (
+            SqlDialect::Teradata,
+            "HELP FROM a;",
+            "HELP COLUMN b FROM a;",
+        ),
+        (
+            SqlDialect::Teradata,
+            "CREATE VOLATILE TABLE a AS (SELECT 1 AS b);",
+            "CREATE VOLATILE TABLE a AS (SELECT 1 AS b) WITH DATA;",
+        ),
+        (
+            SqlDialect::ClickHouse,
+            "SHOW FROM a;",
+            "SHOW TABLES FROM a;",
+        ),
         (
             SqlDialect::SqlServer,
             "BACKUP MASTER KEY TO FILE = 'a';",
@@ -309,6 +492,16 @@ fn a_strict_grammar_reads_a_command_to_its_end() {
             "SELECT * FROM ((a JOIN f(1) ON TRUE)) b;",
         ),
         (
+            SqlDialect::DuckDb,
+            "SELECT NULLIF(NULLIF('a', 'b') 'c');",
+            "SELECT NULLIF(NULLIF('a', 'b'), 'c'), numeric(1, 2) '3';",
+        ),
+        (
+            SqlDialect::CockroachDb,
+            "SELECT 1 FROM a AS t (b c);",
+            "SELECT 1 FROM f() AS t (b INT), a AS u (c, d);",
+        ),
+        (
             SqlDialect::PostgreSql,
             "SELECT 1 AS a \\",
             "SELECT 1 AS a \\gset\n",
@@ -318,4 +511,40 @@ fn a_strict_grammar_reads_a_command_to_its_end() {
         let masked = super::super::prepare(whole.as_bytes(), dialect).masked;
         assert!(super::super::clean_tree(&masked).is_some(), "{whole}");
     }
+}
+
+#[test]
+fn the_generic_rules_judge_what_a_reader_skips() {
+    // The Snowflake reader takes any known word after DROP ROLE.
+    for (broken, whole) in [
+        (
+            "DROP MATERIALIZED VIEW VIEW a;",
+            "DROP MATERIALIZED VIEW a;",
+        ),
+        ("DROP ROLE ROLE ROLE;", "DROP ROLE a;"),
+    ] {
+        let inv = read_all(&[("snowflake/a.sql", broken)]);
+        assert_eq!(inv.failures.len(), 1, "{broken}");
+        let inv = read_all(&[("snowflake/a.sql", whole)]);
+        assert!(inv.failures.is_empty(), "{whole}: {:?}", inv.failures);
+    }
+    // The last statement of a file needs no semicolon.
+    let copy = "COPY a FROM 's3://b' IAM_ROLE 'c' FORMAT ORC";
+    for (text, failures) in [(copy, 0), ("COPY a a FROM 's3://b' IAM_ROLE 'c' CSV", 1)] {
+        let inv = read_all(&[("redshift/a.sql", text)]);
+        assert_eq!(inv.failures.len(), failures, "{text}: {:?}", inv.failures);
+    }
+    // They know no SHOW PARTITIONS, so their verdict on it does not count.
+    let inv = read_all(&[("hive/a.sql", "SHOW PARTITIONS a;")]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+}
+
+#[test]
+fn a_trial_needs_a_reader_that_skipped_nothing() {
+    // Only Trino has it, and its reader reads it to the end.
+    let inv = read_all(&[("a.sql", "RESET SESSION a.b;")]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    // Several readers take any words after START and none reads them.
+    let inv = read_all(&[("a.sql", "START WAREHOUSE a;")]);
+    assert_eq!(inv.failures.len(), 1);
 }

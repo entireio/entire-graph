@@ -3,18 +3,32 @@
 use super::*;
 use std::ops::Range;
 use std::sync::LazyLock;
+#[path = "sql/bigquery.rs"]
+mod bigquery;
+#[path = "sql/clickhouse.rs"]
+mod clickhouse;
 #[path = "sql/cockroachdb.rs"]
 mod cockroachdb;
 #[path = "sql/damage.rs"]
 mod damage;
+#[path = "sql/databricks.rs"]
+mod databricks;
+#[path = "sql/db2.rs"]
+mod db2;
 #[path = "sql/detect.rs"]
 mod detect;
 #[path = "sql/dialects.rs"]
 mod dialects;
+#[path = "sql/duckdb.rs"]
+mod duckdb;
+#[path = "sql/engines.rs"]
+mod engines;
 #[path = "sql/fallback.rs"]
 pub(crate) mod fallback;
 #[path = "sql/grammar.rs"]
 mod grammar;
+#[path = "sql/hive.rs"]
+mod hive;
 #[path = "sql/lists.rs"]
 mod lists;
 #[path = "sql/mysql.rs"]
@@ -27,8 +41,14 @@ mod oracle;
 pub(crate) mod passes;
 #[path = "sql/postgresql.rs"]
 mod postgresql;
+#[path = "sql/redshift.rs"]
+mod redshift;
 #[path = "sql/shared.rs"]
 mod shared;
+#[path = "sql/skipped.rs"]
+mod skipped;
+#[path = "sql/snowflake.rs"]
+mod snowflake;
 #[path = "sql/sqlite.rs"]
 mod sqlite;
 #[path = "sql/sqlserver.rs"]
@@ -37,6 +57,12 @@ mod sqlserver;
 mod statements;
 #[path = "tables.rs"]
 pub(crate) mod tables;
+#[path = "sql/teradata.rs"]
+mod teradata;
+#[path = "sql/trino.rs"]
+mod trino;
+#[path = "sql/warehouse.rs"]
+mod warehouse;
 pub(crate) use detect::Detected;
 pub(crate) use dialects::SqlDialect;
 use dialects::{BaseRules, BaseView, SqlRules, SqlView, TableSites, Template, TemplateRules};
@@ -127,6 +153,28 @@ pub(super) fn calls(f: &File, src: &str) -> String {
         .ok()
         .filter(|code| code.len() == src.len())
         .unwrap_or_else(|| src.to_owned())
+}
+
+/// The grammar ends the signature of a routine before `RETURN 1`. Every reader
+/// of a dialect keeps what is on the first line, so this does too for the one
+/// that leaves routines to the grammar.
+pub(super) fn complete_signatures(detected: Detected, src: &[u8], entities: &mut [Entity]) {
+    if detected.dialect != SqlDialect::CockroachDb {
+        return;
+    }
+    for e in entities.iter_mut().filter(|e| e.kind == "function") {
+        let Some(block) = src.get(e.source_start_byte..e.source_end_byte) else {
+            continue;
+        };
+        let block = String::from_utf8_lossy(block);
+        let line = normalize(block.lines().next().unwrap_or_default());
+        let body = line.strip_prefix(&e.signature).map(str::trim_start);
+        let word = body.and_then(|b| b.split_ascii_whitespace().next());
+        if word.is_some_and(|w| w.eq_ignore_ascii_case("return")) {
+            e.signature = line.trim_end_matches([';', ' ']).to_owned();
+            e.fingerprint = fingerprint(e, &block);
+        }
+    }
 }
 
 /// Report a file the grammar rejects by its dialect, where no rules read that
@@ -232,6 +280,7 @@ fn prepared(src: &[u8], mut raw: Vec<u8>, dialect: SqlDialect, in_do_block: bool
         skipped: &mut skipped,
         in_do_block,
     });
+    skipped::stand(dialect, src, &mut masked, &skipped);
     // The grammar's identifiers stop at Latin Extended-A.
     if !masked.is_ascii() {
         super::mask::identifiers(&mut masked, super::mask::Names::Sql);

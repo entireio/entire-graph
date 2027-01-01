@@ -130,8 +130,7 @@ const FROM: [&str; 21] = [
 /// `src` is the text that `code` was made from, as long as it.
 pub(super) fn drop_lists(code: &mut [u8], src: &[u8], dialect: SqlDialect) {
     use SqlDialect::*;
-    // What DDL names is the same in all. Other lists of these dialects stay
-    // until they have readers.
+    // These readers drop their own lists. What DDL names is the same in all.
     let own = matches!(dialect, ClickHouse | DuckDb | Db2 | Teradata | CockroachDb);
     let t = tokens(code);
     let mut dropped = Vec::new();

@@ -1,0 +1,95 @@
+# Expressions and queries as most dialects write them. A dialect's own file
+# replaces or extends these rules. See grammar.rs for the notation.
+
+top: statement
+
+# Names
+name: id ('.' word)*
+column: id
+columns: <{column}>
+path: word ('.' word)*
+
+# Expressions. Precedence does not matter here, only what can follow what.
+expr: NOT* operand tail*
+tail: [NOT] like (ANY | SOME | ALL) (<query> | <{expr}> | operand)
+  | op (ANY | SOME | ALL) (<query> | <{expr}> | operand)
+  | op NOT* operand
+  | (AND | OR) NOT* operand
+  | [NOT] IN in_list
+  | [NOT] BETWEEN [ASYMMETRIC | SYMMETRIC] plain AND plain
+  | [NOT] like plain [ESCAPE operand]
+  | IS [NOT] (NULL | TRUE | FALSE | UNKNOWN | DISTINCT FROM operand)
+  | COLLATE path
+  | AT TIME ZONE operand
+plain: operand (op operand)*
+like: LIKE | ILIKE | SIMILAR TO
+in_list: <query> | <{expr}> | operand
+operand: prefix* primary suffix*
+prefix: '-' | '+' | '~'
+suffix: '::' type | '[' !']' slice ']' | '.' word
+slice: [expr] [':' [expr]] [':' [expr]]
+primary: <query> | '(' {expr} [','] ')' | '(' ')'
+  | str | num | parameter | special
+  | EXISTS <query> | NOT EXISTS <query>
+  | CASE [!WHEN expr] when+ [ELSE expr] END
+  | CAST <expr AS type>
+  | INTERVAL (str | num | <expr>) [unit]
+  | typed | call | star | reference
+special: NOTHING_SPECIAL
+when: WHEN expr THEN expr
+parameter: '?' [num] | '$' (num | word) | ':' word
+reference: id ('.' word)*
+star: [(id '.')+] '*'
+typed: type str
+call: function '(' [arguments] ')' call_suffix*
+function: fn ('.' word)*
+arguments: [DISTINCT | ALL] {argument} [order] [nulls]
+  | '*' | order
+argument: word ('=>' | ':=') expr | expr
+nulls: (IGNORE | RESPECT) NULLS
+call_suffix: WITHIN GROUP <order> | FILTER <WHERE expr> | nulls | OVER over
+over: id | window
+window: '(' [!(PARTITION BY | ORDER BY | ROWS | RANGE | GROUPS) id] [PARTITION BY {expr}] [order] [frame] ')'
+frame: (ROWS | RANGE | GROUPS) (BETWEEN bound AND bound | bound)
+  [EXCLUDE (CURRENT ROW | GROUP | TIES | NO OTHERS)]
+bound: UNBOUNDED (PRECEDING | FOLLOWING) | CURRENT ROW | expr (PRECEDING | FOLLOWING)
+unit: YEARS | YEAR | MONTHS | MONTH | WEEKS | WEEK | DAYS | DAY | HOURS | HOUR
+  | MINUTES | MINUTE | SECONDS | SECOND | QUARTERS | QUARTER | DECADES | DECADE
+  | MILLISECONDS | MILLISECOND | MICROSECONDS | MICROSECOND
+type: path [<{expr}>]
+
+# Queries
+query: [with] chain [order] limit*
+chain: atom ((UNION | INTERSECT | EXCEPT) [ALL | DISTINCT] atom)*
+atom: <query> | select | values
+with: WITH [RECURSIVE] {cte}
+cte: column [columns] AS [[NOT] MATERIALIZED] <query>
+values: VALUES {<{expr}>}
+select: SELECT [distinct] [items] [from] [where] [group] [having] [windows]
+distinct: DISTINCT [ON <{expr}>] | ALL
+items: {item}
+item: expr [AS alias | bare_alias]
+alias: word
+bare_alias: id
+from: FROM {table}
+where: WHERE expr
+group: GROUP BY {grouping}
+grouping: '(' ')' | (ROLLUP | CUBE) <{expr}> | GROUPING SETS <{grouping}> | expr
+having: HAVING expr
+windows: WINDOW {id AS window}
+order: ORDER BY {ordered}
+ordered: expr [ASC | DESC] [NULLS (FIRST | LAST)]
+limit: LIMIT (ALL | expr) | OFFSET expr [ROWS | ROW] | FETCH (FIRST | NEXT) [!(ROWS | ROW) expr] (ROWS | ROW) ONLY
+table: joined (join joined [on])*
+joined: source
+join: CROSS JOIN | [NATURAL] [INNER | (LEFT | RIGHT | FULL) [OUTER]] JOIN
+on: ON expr | USING columns
+source: [LATERAL] <query> [table_alias]
+  | <table> [table_alias]
+  | [LATERAL] function '(' [arguments] ')' [WITH ORDINALITY] [table_alias]
+  | name [table_alias]
+table_alias: AS word [columns] | id [columns]
+
+# Changes to data
+set_list: {set_item}
+set_item: columns '=' expr | path '=' (DEFAULT | expr)
