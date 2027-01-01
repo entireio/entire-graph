@@ -226,6 +226,8 @@ struct Scope<'t> {
     loops: Vec<Range<usize>>,
     // `isinstance(name, Type)` holds within the span.
     narrowed: HashMap<&'t str, Vec<Narrowing>>,
+    // A global declaration also redirects reads with no assignment here.
+    globals: HashSet<&'t str>,
     outer: Vec<&'t str>,
     // Attribute names from the leaf back to the receiver, ignoring grouping.
     assigned: HashSet<Vec<&'t str>>,
@@ -307,7 +309,7 @@ pub(crate) fn facts(
     let mut parser = Parser::new(unsafe { tree_sitter_python() });
     if let Some(micros) = timeout_us {
         // Tree-sitter reads zero as unlimited, even for an expired budget.
-        unsafe { ts_parser_set_timeout_micros(parser.0, micros.max(1)) };
+        parser.micros = micros.max(1);
     }
     let tree = parser.parse(source.as_bytes())?;
     let tree = reparse::recover(&mut parser, tree, source.as_bytes(), Language::Python);
@@ -482,6 +484,7 @@ impl<'t> Walker<'t> {
                 method: None,
                 loops: Vec::new(),
                 narrowed: HashMap::new(),
+                globals: HashSet::new(),
                 outer: Vec::new(),
                 assigned: HashSet::new(),
             }],
@@ -512,6 +515,7 @@ impl<'t> Walker<'t> {
             method: None,
             loops: Vec::new(),
             narrowed: HashMap::new(),
+            globals: HashSet::new(),
             outer: Vec::new(),
             assigned: HashSet::new(),
         });
@@ -744,6 +748,9 @@ impl<'t> Walker<'t> {
                 b"global_statement" | b"nonlocal_statement" => {
                     for c in parts(n) {
                         let name = self.text(c);
+                        if is_named(n, b"global_statement") {
+                            self.scopes[holder].globals.insert(name);
+                        }
                         self.scopes[holder].outer.push(name);
                     }
                 }
@@ -769,11 +776,8 @@ impl<'t> Walker<'t> {
                 if self.scopes[scope].binds.remove(name).is_none() {
                     continue;
                 }
-                let mut at = self.scopes[scope].parent;
-                while at != 0 && !self.scopes[at].binds.contains_key(name) {
-                    at = self.scopes[at].parent;
-                }
-                self.put(at, name, 0, Bind::Unknown);
+                let home = self.binding(scope, name).unwrap_or(0);
+                self.put(home, name, 0, Bind::Unknown);
             }
         }
         // Only the builtin `isinstance` says what a name is, and all that
@@ -1218,34 +1222,43 @@ impl<'t> Walker<'t> {
         }
     }
 
-    // The scope whose binding a name in `scope` reaches: a class body is
-    // visible only to the code directly in it.
-    fn binding(&self, scope: usize, name: &str) -> Option<usize> {
-        let mut at = scope;
+    // Bindings and type guards follow the same lexical path. A class body
+    // is visible only to code directly in it. A global skips straight to
+    // the module, even when only a wildcard import might supply the name.
+    fn lookup_scopes<'a>(
+        &'a self,
+        scope: usize,
+        name: &'a str,
+    ) -> impl Iterator<Item = usize> + use<'a, 't> {
+        let mut next = Some(scope);
         let mut direct = true;
-        loop {
+        std::iter::from_fn(move || loop {
+            let at = next?;
             let s = &self.scopes[at];
             let visible = direct || !matches!(s.kind, Level::Class(_));
-            if visible && s.binds.contains_key(name) {
+            next = match s.kind {
+                Level::Module => None,
+                _ if visible && s.globals.contains(name) => Some(0),
+                _ => Some(s.parent),
+            };
+            direct &= s.kind == Level::Inner;
+            if visible {
                 return Some(at);
             }
-            if s.kind == Level::Module {
-                return None;
-            }
-            if s.kind != Level::Inner {
-                direct = false;
-            }
-            at = s.parent;
-        }
+        })
+    }
+
+    fn binding(&self, scope: usize, name: &str) -> Option<usize> {
+        self.lookup_scopes(scope, name)
+            .find(|&at| self.scopes[at].binds.contains_key(name))
     }
 
     // The value of the variable `name` at `at`, when every assignment that
     // can reach the place leads somewhere. All must agree.
     fn variable(&self, scope: usize, name: &str, at: usize, depth: usize) -> Option<Expr> {
-        let mut inner = scope;
         let found = self.binding(scope, name);
         // The innermost check around the use says more than a declaration.
-        loop {
+        for inner in self.lookup_scopes(scope, name) {
             let s = &self.scopes[inner];
             if let Some(checks) = s.narrowed.get(name) {
                 let check = checks
@@ -1264,10 +1277,9 @@ impl<'t> Walker<'t> {
                     }
                 }
             }
-            if Some(inner) == found || s.kind == Level::Module {
+            if Some(inner) == found {
                 break;
             }
-            inner = s.parent;
         }
         let Some(home) = found else {
             // Unbound here: a builtin, or a name `import *` brings in.

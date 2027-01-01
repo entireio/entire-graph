@@ -299,6 +299,99 @@ def text(a: Account): return f"{a.balance}"
 }
 
 #[test]
+fn global_receivers_skip_enclosing_bindings() {
+    let rows = accesses(&[(
+        "reader.py",
+        r#"class Local: ink = 11
+class Module: ink = 22
+item = Module()
+def direct():
+    global item
+    return item.ink
+def factory():
+    item = Local()
+    def nested():
+        global item
+        item.ink += 1
+        def deeper(): return item.ink
+        return item.ink, deeper()
+    def closure(): return item.ink
+    def captured():
+        nonlocal item
+        return item.ink
+    if isinstance(item, Local):
+        def guarded():
+            global item
+            return item.ink
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&[
+            "direct > Module.ink",
+            "nested > Module.ink",
+            "nested = Module.ink",
+            "deeper > Module.ink",
+            "closure > Local.ink",
+            "captured > Local.ink",
+            "guarded > Module.ink",
+        ])
+    );
+}
+
+#[test]
+fn global_imports_follow_module_exports_even_when_missing() {
+    let palette = "class Cyan: ink = 11\nclass Pink: ink = 22\n";
+    let reader = r#"from palette import Cyan
+def factory():
+    Current = Cyan
+    def use_import():
+        global Current
+        return Current.ink
+    def use_local(): return Current.ink
+    return use_import(), use_local()
+"#;
+    for (import, exports, visible) in [
+        ("from palette import Pink as Current", "[]", true),
+        ("from public import *", "['Current']", true),
+        ("from public import *", "[]", false),
+        ("", "[]", false),
+    ] {
+        let public = format!("from palette import Pink as Current\n__all__ = {exports}\n");
+        let code = format!("{import}\n{reader}");
+        let rows = accesses(&[
+            ("palette.py", palette),
+            ("public.py", &public),
+            ("reader.py", &code),
+        ]);
+        let mut expected = set(&["use_local > Cyan.ink"]);
+        if visible {
+            expected.insert("use_import > Pink.ink".into());
+        }
+        assert_eq!(rows, expected, "{import} with {exports}");
+    }
+}
+
+#[test]
+fn global_rebinding_invalidates_only_the_module_receiver() {
+    let rows = accesses(&[(
+        "reader.py",
+        r#"class Local: ink = 11
+class Module: ink = 22
+item = Module()
+def factory():
+    item = Local()
+    def change():
+        global item
+        item = Local()
+    def closure(): return item.ink
+def read_module(): return item.ink
+"#,
+    )]);
+    assert_eq!(rows, set(&["closure > Local.ink"]));
+}
+
+#[test]
 fn unknown_or_changing_receivers_give_nothing() {
     let rows = accesses(&[(
         "m.py",
