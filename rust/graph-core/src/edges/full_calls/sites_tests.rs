@@ -492,3 +492,309 @@ fn overloaded_methods_are_not_callback_targets() {
         "Menu.open",
     );
 }
+
+#[test]
+fn java_overloads_whose_parameter_types_only_share_a_name() {
+    let code = "class Base {\n static class Arg {}\n void take(Arg v) {}\n void put(Arg v) {}\n void one(Other v) {}\n}\nclass Other {}\nclass Child extends Base {\n static class Arg {}\n void take(Arg v) {}\n @Override void put(Arg v) {}\n void one(Other v) {}\n void go() { run(this::NAME); }\n}";
+    for (name, linked) in [("take", false), ("put", true), ("one", true)] {
+        let found = value_edges(
+            "Java",
+            &sources(&[("Child.java", &code.replace("NAME", name))]),
+        );
+        assert_eq!(!found.is_empty(), linked, "{name}: {found:?}");
+    }
+}
+
+#[test]
+fn java_method_references() {
+    let tool = (
+        "lib/Tool.java",
+        "package lib;\npublic class Tool { public static int work(int x) { return x; } }",
+    );
+    values("Java", &[tool, ("app/A.java", "package app;\nimport lib.Tool;\nclass A { void f() { run(Tool::@work); Tool.work(1); } void g(Fn Tool2) { run(Tool2::work); } }")], "lib/Tool.java", "Tool.work");
+    values("Java", &[tool, ("app/A.java", "package app;\nimport lib.*;\nclass A { void f() { run(Tool::@work); run(lib.Tool::@work); } }")], "lib/Tool.java", "Tool.work");
+    values(
+        "Java",
+        &[
+            tool,
+            (
+                "app/A.java",
+                "package app;\nimport other.Tool;\nclass A { void f() { run(Tool::work); } }",
+            ),
+        ],
+        "lib/Tool.java",
+        "Tool.work",
+    );
+    values(
+        "Java",
+        &[
+            tool,
+            (
+                "app/A.java",
+                "package app;\nclass A { void f() { run(Tool::work); } }",
+            ),
+        ],
+        "lib/Tool.java",
+        "Tool.work",
+    );
+    values("Java", &[("A.java", "class A { int work(int x) { return x; } void f() { run(this::@work); run(A::@work); new Object() { void g() { run(this::work); } }; } }")], "A.java", "A.work");
+    values("Java", &[("A.java", "class A { int work(int x) { return x; } int work(String x) { return 1; } void f() { run(this::work); } }")], "A.java", "A.work");
+}
+
+mod java_bindings {
+    use super::{sources, value_edges};
+
+    fn none(language: &str, files: &[(&str, &str)]) {
+        let found = value_edges(language, &sources(files));
+        assert!(found.is_empty(), "{files:?}: {found:?}");
+    }
+
+    #[test]
+    fn java_names_that_hide_a_type() {
+        let tool = ("Tool.java", "class Tool { static void work() {} }");
+        for member in [
+            "void f(){ for (O Tool : xs) run(Tool::work); }",
+            "void f(){ for (final var Tool : xs) { run(Tool::work); } }",
+            "void f(){ for (O Tool = x;;) run(Tool::work); }",
+            "void f(){ O Tool = x; run(Tool::work); }",
+            "void f(){ O a = y, Tool = x; run(Tool::work); }",
+            "void f(){ O Tool[] = x; run(Tool::work); }",
+            "void f(O Tool){ run(Tool::work); }",
+            "void f(O Tool[]){ run(Tool::work); }",
+            "void f(O... Tool){ run(Tool::work); }",
+            "void f(@X final O Tool){ run(Tool::work); }",
+            "A(O Tool){ run(Tool::work); }",
+            "O Tool; void f(){ run(Tool::work); }",
+            "O a, Tool = z; void f(){ run(Tool::work); }",
+            "void f(){ try {} catch (E Tool) { run(Tool::work); } }",
+            "void f(){ try {} catch (final E | F Tool) { run(Tool::work); } }",
+            "void f(){ try (R Tool = x) { run(Tool::work); } }",
+            "void f(){ try (R a = b; var Tool = x) { run(Tool::work); } }",
+            "void f(){ run(Tool -> run(Tool::work)); }",
+            "void f(){ run((a, Tool) -> run(Tool::work)); }",
+            "void f(){ run((O a, O Tool) -> run(Tool::work)); }",
+            "void f(){ run((var a, var Tool) -> { run(Tool::work); }); }",
+            "void f(){ if (x instanceof O Tool) run(Tool::work); }",
+            "void f(){ if (x instanceof final O Tool) run(Tool::work); }",
+            "void f(){ if (x instanceof P(O Tool, var b)) run(Tool::work); }",
+            "void f(){ if (x instanceof P(Q(var Tool), var b)) run(Tool::work); }",
+            "void f(){ switch (x) { case O Tool -> run(Tool::work); default -> {} } }",
+            "void f(){ switch (x) { case O Tool when Tool.ok() -> run(Tool::work); default -> {} } }",
+            "void f(){ switch (x) { case P(O Tool) -> run(Tool::work); default -> {} } }",
+            "void f(){ switch (x) { case O Tool: run(Tool::work); break; default: } }",
+            "Object f(){ return switch (x) { case P(var Tool) -> g(Tool::work); default -> 1; }; }",
+            "<Tool> void f(){ run(Tool::work); }",
+            "<@X Tool extends B & C> void f(){ run(Tool::work); }",
+            "<Tool> A(){ run(Tool::work); }",
+            "void f(){ class Tool {} run(Tool::work); }",
+            "void f(){ record Tool(int a) {} run(Tool::work); }",
+            "void f(){ enum Tool { X } run(Tool::work); }",
+            "void f(){ interface Tool {} run(Tool::work); }",
+            "class Tool {} void f(){ run(Tool::work); }",
+            "@interface Tool {} void f(){ run(Tool::work); }",
+            "void f(){ record R(O Tool) { R { run(Tool::work); } } }",
+            "void f(){ new O(){ O Tool; void g(){ run(Tool::work); } }; }",
+        ] {
+            none("Java", &[tool, ("A.java", &format!("class A {{\n{member}\n}}"))]);
+        }
+        for file in [
+            "class A<Tool> { void f(){ run(Tool::work); } }",
+            "interface A<Q, Tool extends B> { default void f(){ run(Tool::work); } }",
+            "record A<Tool>(int a) { void f(){ run(Tool::work); } }",
+            "record A(int a, O Tool) { void f(){ run(Tool::work); } }",
+            "record A(O Tool) { A { run(Tool::work); } }",
+            "record A(O... Tool) { void f(){ run(Tool::work); } }",
+            "interface A { O Tool = x; default void f(){ run(Tool::work); } }",
+            "@interface A { O Tool = x; Q q = run(Tool::work); }",
+            "enum A { Tool(1); void f(){ run(Tool::work); } }",
+            "enum A { X { void g(){ run(Tool::work); } }, Tool; }",
+            "import static p.C.Tool;\nclass A { void f(){ run(Tool::work); } }",
+            "import p.Tool;\nclass A { void f(){ run(Tool::work); } }",
+            "class A extends B { void f(){ run(Tool::work); } }\nclass B { O Tool; }",
+            "class A { void f(){ run(Tool::work); } }\nclass Tool {}",
+        ] {
+            none("Java", &[tool, ("A.java", file)]);
+        }
+        let user = "{ void f() { run(Tool::work); } }";
+        for (head, base) in [
+            (
+                "class A extends B",
+                "class B extends C {} class C { O a, Tool; }",
+            ),
+            ("class A implements B", "interface B { O Tool = x; }"),
+        ] {
+            none(
+                "Java",
+                &[
+                    tool,
+                    ("A.java", &format!("{head} {user}")),
+                    ("B.java", base),
+                ],
+            );
+        }
+        let used = "class A extends B { void f() { for (O x : Tool.all()) run(Tool::work); } }";
+        let base = "/** put(Tool, x) */ class B { O x = Tool.first(); // Tool;\n }";
+        let files = sources(&[tool, ("A.java", used), ("B.java", base)]);
+        assert_eq!(value_edges("Java", &files).len(), 1);
+    }
+}
+#[test]
+fn java_nested_types_hide_package_types() {
+    let tool = ("Tool.java", "class Tool { static void work() {} }");
+    let user = (
+        "A.java",
+        "class A extends B { void f() { run(Tool::work); } }",
+    );
+    values(
+        "Java",
+        &[
+            tool,
+            user,
+            (
+                "B.java",
+                "class B extends C {}\nclass C { static class Tool {} }",
+            ),
+        ],
+        "Tool.java",
+        "Tool.work",
+    );
+    values(
+        "Java",
+        &[
+            tool,
+            (
+                "A.java",
+                "class A extends B { void f() { run(Tool::@work); } }",
+            ),
+            ("B.java", "class B { static class Other {} }"),
+        ],
+        "Tool.java",
+        "Tool.work",
+    );
+}
+
+#[test]
+fn java_field_initializer() {
+    values(
+        "Java",
+        &[
+            ("Cmds.java", "class Cmds { static void go() {} }"),
+            (
+                "A.java",
+                "class A { static final Runnable RUN = Cmds::@go; }",
+            ),
+        ],
+        "Cmds.java",
+        "Cmds.go",
+    );
+}
+#[test]
+fn java_overloads_beyond_one_declaration_give_no_edge() {
+    let edges = |language: &str, files: &[(&str, &str)]| -> Vec<(String, f64)> {
+        let mut found = value_edges(language, &sources(files));
+        // The uses of one function become one record later.
+        found.dedup();
+        found.into_iter().map(|(_, to, c)| (to, c)).collect()
+    };
+    assert_eq!(
+        edges(
+            "Java",
+            &[
+                (
+                    "A.java",
+                    "class A extends Base { void go(int x) {} void f() { run(this::go); } }"
+                ),
+                ("Base.java", "class Base { void go(String x) {} }")
+            ]
+        ),
+        []
+    );
+    assert_eq!(
+        edges(
+            "Java",
+            &[
+                ("A.java", "class A { void f() { run(T::go); } }"),
+                (
+                    "T.java",
+                    "class T extends Base { static void go(int x) {} }"
+                ),
+                ("Base.java", "class Base { static void go(String x) {} }")
+            ]
+        ),
+        []
+    );
+    // A replaced method is no overload, also with a generic base's types.
+    for (code, base) in [
+        ("class A extends Base { void go(int y) {} void f() { run(this::go); } }", "class Base { void go(final int x) {} }"),
+        ("class A extends Base<String> { @Override void go(String y) {} void f() { run(this::go); } }", "class Base<T> { void go(T x) {} }"),
+        ("class A extends Base { void go(int y) {} void f() { run(this::go); } }", "class Base { void other(String x) {} }"),
+    ] {
+        assert_eq!(edges("Java", &[("A.java", code), ("Base.java", base)]), [("A.go".to_owned(), 1.0)], "{code}");
+    }
+    // A base outside the repository can add an overload.
+    assert_eq!(
+        edges(
+            "Java",
+            &[(
+                "A.java",
+                "class A extends Outside { void go() {} void f() { run(this::go); } }"
+            )]
+        ),
+        [("A.go".to_owned(), 0.75)]
+    );
+    assert_eq!(
+        edges("Java", &[("A.java", "class A { void go(int x) {} void f() { run(this::go); } Object g() { return new Object() { void go() {} }; } }")]).len(),
+        1
+    );
+}
+
+#[test]
+fn java_lexical_shadowing_and_excluded_receivers() {
+    values("Java", &[("Tool.java","class Tool { static void work() {} }"), ("Use.java", "class Use extends Tool { void f(){ run(Tool::@work); for (Other Tool: items) run(Tool::work); run(Tool::@work); run(super::work); run(Tool::new); run(make()::work); } }")],"Tool.java","Tool.work");
+}
+
+#[test]
+fn java_package_identity_and_ambiguous_imports() {
+    let left = (
+        "left/Tool.java",
+        "package left;\npublic class Tool { public static void task() {} }",
+    );
+    let right = (
+        "right/Tool.java",
+        "package right;\npublic class Tool { public static void task() {} }",
+    );
+    let file = (
+        "app/A.java",
+        "package app;\nimport left.Tool;\nclass A { Runnable r = Tool::@task; }",
+    );
+    values("Java", &[left, right, file], "left/Tool.java", "Tool.task");
+    for imports in [
+        "import left.*;\nimport right.*;",
+        "import missing.Tool;",
+        "import left.Tool;\nimport right.Tool;",
+    ] {
+        let code = format!("package app;\n{imports}\nclass A {{ Runnable r = Tool::task; }}");
+        assert!(
+            value_edges("Java", &sources(&[left, right, ("app/A.java", &code)])).is_empty(),
+            "{imports}"
+        );
+    }
+}
+
+#[test]
+fn java_same_name_in_many_packages() {
+    // Repeated names must select the declaration in each reader's package.
+    let files:Vec<_>=(0..80).map(|i|(format!("p{i}/A.java"),format!("package p{i};\nclass Helper {{ static void run() {{}} }}\nclass A {{ Runnable use() {{ return Helper::run; }} }}"))).collect();
+    let mut inv = inventory("Java", &files);
+    let mut count = 0;
+    crate::resolve_base_relations(&mut inv, |edge: Relation| {
+        if edge.kind == "X-ENTIRE:REFERENCES" {
+            count += 1;
+            assert_eq!(
+                edge.from_id.split(":method:").next(),
+                edge.to_id.split(":method:").next()
+            );
+        }
+    });
+    assert_eq!(count, files.len());
+}

@@ -50,6 +50,8 @@ mod julia;
 mod legacy_erlang;
 #[path = "../lang/markup/links.rs"]
 mod markdown;
+#[path = "../lang/jvm/method_values.rs"]
+mod member_values;
 #[path = "members.rs"]
 mod members;
 #[path = "../lang/functional/ocaml.rs"]
@@ -577,6 +579,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     let rust_facts = std::cell::RefCell::new(HashMap::new());
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
+    let java_declarations = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     let reader = reader_calls::Index::default();
     // Resolve each Svelte script independently. Keep a single file ordinal
@@ -874,6 +877,14 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         }
         if inv.full && rules.names == Names::Python {
             calls.python_value_references(emit);
+        }
+        if inv.full && f.language == "Java" {
+            let declared = || {
+                java_declarations.get_or_init(|| {
+                    member_values::Declared::new(&global, type_imports, extra.as_ref())
+                })
+            };
+            calls.member_values(&source, &declared, emit);
         }
         if rules.pass == FilePass::ObjCpp {
             calls.objcpp_calls(extra.as_ref(), emit);

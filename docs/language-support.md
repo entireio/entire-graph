@@ -259,6 +259,16 @@ to see those uses separately from callers. A direct `fn()` still produces
 `CALLS`. Recognized Go route registrations retain their own handler call
 edges and route evidence.
 
+## Java method references
+
+In the full profile, `Tool::clean` and `this::clean` link to a single declared
+method through `X-ENTIRE:REFERENCES`. A direct call still produces `CALLS`.
+The lookup follows imports, packages and nested types. A shadowed type name
+or a known overload, including one in a base type, prevents the link.
+An unresolved base may supply an unseen overload, so confidence is at most
+0.75. Constructors, `super::method`, variable receivers and methods declared
+only in a base type are outside this lookup.
+
 ## Functions used as values in JavaScript and TypeScript
 
 A function that is passed, stored or returned without being called gets an

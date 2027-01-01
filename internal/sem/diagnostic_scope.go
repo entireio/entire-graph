@@ -95,6 +95,7 @@ var snapshotDiagnosticPreservesInventory = map[string]bool{
 	TSConfigParseCode:                     true,
 	RubySelfClassUnboundCode:              true,
 	TSConfigPatternLimitCode:              true,
+	"W_VALUE_REFERENCES_NOT_READ":         true,
 	"W_VALUE_REFERENCES_UNMODELLED":       true,
 	"W_WALK_MOUNT_SKIPPED":                false,
 	"W_WALK_UNREADABLE_DIRECTORY":         false,

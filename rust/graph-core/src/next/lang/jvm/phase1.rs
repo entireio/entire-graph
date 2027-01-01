@@ -677,3 +677,50 @@ fn phase1_jvm_annotation_static_import() {
     assert_eq!(owners.len(), 1);
     assert!(owners[0].ends_with("Flag.Processor.process"));
 }
+
+#[test]
+fn java_reference_sites_keep_calls_and_reject_hidden_methods() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:Task.java".into(),
+            path: "Task.java".into(),
+            language: "Java".into(),
+            content: br#"class Task {
+    static void run() {}
+    static void choose(int x) {}
+    static void choose(String x) {}
+}
+class Use {
+    Runnable pick(Other[] items) {
+        for (Other Task : items) { Runnable hidden = Task::run; }
+        Task.run();
+        return Task::run;
+    }
+    void other() { accept(Task::choose); }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut uses = Vec::new();
+    let mut called = false;
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "X-ENTIRE:REFERENCES" {
+                uses.push((r.to_id, r.evidence));
+            } else if r.kind == "CALLS" && r.to_id.ends_with("Task.run") {
+                called = true;
+            }
+        },
+        None,
+    );
+    assert!(called);
+    assert_eq!(uses.len(), 1);
+    assert!(uses[0].0.ends_with("Task.run"));
+    assert_eq!(uses[0].1.len(), 1);
+    assert_eq!(uses[0].1[0].start_line, 10);
+}

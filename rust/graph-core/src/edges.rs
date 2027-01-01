@@ -32,6 +32,8 @@ pub(crate) mod full_go;
 mod haskell;
 mod julia;
 mod markdown;
+#[path = "next/lang/jvm/method_values.rs"]
+mod member_values;
 mod members;
 mod ocaml;
 mod powershell;
@@ -524,6 +526,7 @@ pub(crate) fn resolve_masked_with_sites(
     let rust_facts = std::cell::RefCell::new(HashMap::new());
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
+    let java_declarations = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -806,6 +809,14 @@ pub(crate) fn resolve_masked_with_sites(
         }
         if inv.full && f.language == "Python" {
             calls.python_value_references(emit);
+        }
+        if inv.full && f.language == "Java" {
+            let declared = || {
+                java_declarations.get_or_init(|| {
+                    member_values::Declared::new(&global, type_imports, extra.as_ref())
+                })
+            };
+            calls.member_values(&source, &declared, emit);
         }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);
