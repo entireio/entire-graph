@@ -88,7 +88,7 @@ spaces do not matter.
 | snowflake | Snowflake |
 | redshift | Redshift |
 | databricks, spark, sparksql | Databricks |
-| hive | Hive |
+| hive, hplsql | Hive |
 | trino, presto | Trino |
 | clickhouse | ClickHouse |
 | duckdb | DuckDB |
@@ -120,10 +120,11 @@ There are four kinds of construct, and each is a table in `detect_cues.rs`:
 - **Strong** (`PHRASES`, `PREFIXES`), as above.
 - **Led** (`LED`). One dialect defines the syntax, and others accept it in a
   compatibility mode or a copy. `CREATE PACKAGE` is Oracle's, and MariaDB, Db2
-  and Hive's HPL/SQL take it. All of them stay possible. If nothing narrows them
-  to one, the dialect that defines it is the answer, and neighbours can still say
-  otherwise. A dialect that merely remains, without a construct of its own, is
-  not an answer.
+  and Hive's HPL/SQL take it. `NO FALLBACK`, `PRIMARY INDEX (a)` and `SEL` are
+  Teradata's, and HPL/SQL takes them too. All of them stay possible. If nothing
+  narrows them to one, the dialect that defines it is the answer, and neighbours
+  can still say otherwise. A dialect that merely remains, without a construct of
+  its own, is not an answer.
 - **Weak** (`WEAK`). Common syntax such as `x::type`, `ILIKE` or `getdate()`. It
   is intersected after everything above and ignored where it would contradict
   that. So it can settle a tie and never overrides a stronger construct.

@@ -21,6 +21,9 @@ pub(super) const PLSQL: Set = {
     set(&[Oracle, MariaDb, Db2, Hive])
 };
 
+/// What HPL/SQL takes from Teradata's SQL and its client.
+pub(super) const TERADATA: Set = set(&[SqlDialect::Teradata, SqlDialect::Hive]);
+
 /// Names in square brackets. SQLite reads them for compatibility.
 pub(super) const BRACKETS: Set = set(&[SqlDialect::SqlServer, SqlDialect::Sqlite]);
 
@@ -86,6 +89,20 @@ pub(super) const LED: &[(SqlDialect, Set, &[&str])] = {
             set(&[SqlServer, Snowflake]),
             &["^ create or alter view|function|procedure"],
         ),
+        // HPL/SQL runs scripts of Teradata, and their BTEQ commands.
+        (
+            Teradata,
+            TERADATA,
+            &[
+                "create set|multiset volatile table",
+                "no fallback",
+                "table: primary index (",
+                "^ replace procedure",
+                "^ collect statistics|stats",
+                "query_band",
+                "^ sel *",
+            ],
+        ),
         // HPL/SQL runs scripts of Transact-SQL too.
         (
             SqlServer,
@@ -125,7 +142,7 @@ pub(super) const PHRASES: Cues = {
         (set(&[MySql, MariaDb, CockroachDb]), &["on update current_timestamp"]),
         (set(&[Databricks, Db2]), &["^ refresh table"]),
         (set(&[SqlServer, Oracle]), &["filegroup"]),
-        (set(&[Teradata, Snowflake]), &["create volatile table"]),
+        (set(&[Teradata, Snowflake, Hive]), &["create volatile table"]),
         (set(&[Snowflake, Databricks, ClickHouse, BigQuery]), &["^ undrop"]),
         (set(&[Snowflake, Databricks, SqlServer]), &["^ copy into"]),
         (set(&[Hive, Databricks, ClickHouse]), &["select transform ("]),
@@ -872,25 +889,22 @@ pub(super) const PHRASES: Cues = {
         (
             set(&[Teradata]),
             &[
-                "create multiset",
+                "create multiset table|global",
 
                 "create set table",
-                "no fallback",
-                "table: primary index (",
-                "^ replace view|macro|procedure",
-                "^ collect statistics|stats",
+                "^ replace view|macro",
+                "^ collect statistics|stats column|index|unique|using",
+                "^ collect statistics|stats (",
                 "locking row for",
-                "query_band",
                 "td_sysfnlib .",
                 "permanent|perm|spool = #",
                 "no before journal",
                 "^ create join index",
-                "^ sel *",
                 "^ create foreign table * , external",
             ],
         ),
         (
-            set(&[Teradata, Db2]),
+            set(&[Teradata, Db2, Hive]),
             &["casespecific"],
         ),
     ]

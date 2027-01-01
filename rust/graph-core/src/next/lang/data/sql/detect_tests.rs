@@ -801,3 +801,54 @@ fn a_table_expression_says_nothing_about_its_routine() {
         set(&[SqlDialect::BigQuery, SqlDialect::DuckDb])
     );
 }
+
+/// HPL/SQL runs scripts that were written for Teradata.
+#[test]
+fn hplsql_shares_what_it_takes_from_teradata() {
+    let open = |src: &str| {
+        let found = detect("a.sql", src.as_bytes());
+        (found.dialect, found.possible)
+    };
+    for src in [
+        "CREATE TABLE a, NO LOG, NO FALLBACK AS (SELECT b FROM c);",
+        "CREATE SET VOLATILE TABLE a AS (SELECT b FROM c) WITH DATA;",
+        "CREATE MULTISET VOLATILE TABLE a (b INT);",
+        "CREATE TABLE a (b INT) PRIMARY INDEX (b);",
+        "REPLACE PROCEDURE p() BEGIN END;",
+        "COLLECT STATISTICS ON a COLUMN (b);",
+        "SET QUERY_BAND = 'a=b;' FOR SESSION;",
+        "SEL b FROM a;",
+        ".IF ERRORCODE = 0 THEN .QUIT ERRORCODE",
+    ] {
+        assert_eq!(open(src), (Teradata, set(&[Teradata, Hive])), "{src}");
+    }
+    for src in [
+        "CREATE MULTISET TABLE a (b INT);",
+        "REPLACE VIEW a AS SELECT 1;",
+        "COLLECT STATISTICS COLUMN (b) ON a;",
+        "COLLECT STATS (b) ON a;",
+        "LOCKING ROW FOR ACCESS SELECT 1;",
+    ] {
+        assert_eq!(open(src), (Teradata, set(&[Teradata])), "{src}");
+    }
+    let volatile = open("CREATE VOLATILE TABLE a (b INT);").1;
+    assert_eq!(volatile, set(&[Teradata, Snowflake, Hive]));
+}
+
+/// `hplsql/` names Hive's language as `plsql/` names Oracle's.
+#[test]
+fn a_directory_of_hplsql_is_hives() {
+    for src in [
+        "CREATE TABLE a, NO LOG, NO FALLBACK AS (SELECT b FROM c);",
+        "CREATE TABLE a (b VARCHAR2(3));",
+    ] {
+        assert_eq!(of("hplsql/queries/a.sql", src), Hive, "{src}");
+    }
+    assert_eq!(
+        of(
+            "hplsql/queries/a.sql",
+            "REPLACE VIEW a AS SEL 1; CREATE MULTISET TABLE b (c INT);"
+        ),
+        Teradata
+    );
+}

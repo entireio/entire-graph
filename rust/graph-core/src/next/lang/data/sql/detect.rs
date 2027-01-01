@@ -11,7 +11,7 @@
 //! construct. `detect_cues.rs` lists the constructs with their dialects.
 use super::fallback::Basis;
 use super::{keyword_char, SqlDialect};
-use cues::{BRACKETS, FOREIGN, LED, PHRASES, PLSQL, WEAK};
+use cues::{BRACKETS, FOREIGN, LED, PHRASES, PLSQL, TERADATA, WEAK};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -206,7 +206,7 @@ fn named(name: &str) -> Option<SqlDialect> {
         "snowflake" => Snowflake,
         "redshift" => Redshift,
         "databricks" | "spark" | "sparksql" => Databricks,
-        "hive" => Hive,
+        "hive" | "hplsql" => Hive,
         "trino" | "presto" => Trino,
         "clickhouse" => ClickHouse,
         "duckdb" => DuckDb,
@@ -1199,7 +1199,8 @@ impl<'a> Reader<'a> {
                     s.starts_with(b"errorcode") || s.starts_with(b"activitycount")
                 }) =>
             {
-                &[Teradata]
+                self.cue(Cue::Led(Teradata), TERADATA, std::ptr::null());
+                return true;
             }
             b".logon" | b".logoff" | b".goto" | b".label" | b".remark" | b".compile" | b".set"
             | b".run" | b".sessions" | b".repeat" | b".tdp" | b".layout" | b".begin" => &[Teradata],
