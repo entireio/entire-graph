@@ -98,7 +98,14 @@ const commonGuide = verificationGuide + fallbackGuide
 // source-inspection sentence is replaced by the [complete]-marker doctrine, which
 // only makes sense where Graph output is in play. A Brain-only guide keeps the
 // neutral opener.
-const graphCommonGuide = graphVerificationGuide + graphExitStatusGuide + fallbackGuide
+const graphCommonGuide = graphVerificationGuide + graphExitStatusGuide + graphLoggingGuide + fallbackGuide
+
+const graphLoggingGuide = `
+Only change logging at the user's request. Local logs can contain secrets.
+The command entire graph configure --log=true enables logging across repositories
+for this user. Use --log=false to disable it. ENTIRE_GRAPH_LOG=1 or 0 overrides
+the setting for one process. Logging defaults to off.
+`
 
 // graphExitStatusGuide is SHIPPED text, and it sits directly above the fallback rule on
 // purpose. query, def, neighbors and impact exit 2 on a miss and 3 on an ambiguous name

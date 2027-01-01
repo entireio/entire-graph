@@ -131,8 +131,9 @@ func serve(dir, addr string, ready io.Writer, open DirectoryOpener, idle time.Du
 	if _, err = ready.Write([]byte{1}); err != nil {
 		return err
 	}
-	timer := time.NewTimer(idle)
-	defer timer.Stop()
+	// Only an empty writer has an idle deadline. Disable the select case
+	// while connected and give each idle period its own timer channel.
+	deadline := time.After(idle)
 	queue := make(chan submission)
 	done := make(chan struct{})
 	active := 0
@@ -142,17 +143,17 @@ func serve(dir, addr string, ready io.Writer, open DirectoryOpener, idle time.Du
 			if c == nil {
 				return errors.New("log listener stopped")
 			}
-			timer.Stop()
+			deadline = nil
 			active++
 			go readEvents(c, queue, done)
 		case <-done:
 			active--
 			if active == 0 {
-				timer.Reset(idle)
+				deadline = time.After(idle)
 			}
 		case event := <-queue:
 			event.ack <- j.append(event.line, time.Now())
-		case <-timer.C:
+		case <-deadline:
 			return j.close()
 		}
 	}

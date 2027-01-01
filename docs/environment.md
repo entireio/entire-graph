@@ -24,6 +24,14 @@ tree and the current commit, and builds other revisions without that cache.
 `risk` runs change analysis and can also load the current committed snapshot
 for impact evidence. `snapshot-query` reads a saved compact snapshot directly.
 
+## Invocation logging
+
+`ENTIRE_GRAPH_LOG=1` enables [local invocation logging](operations.md#invocation-logging)
+for one Graph process. `ENTIRE_GRAPH_LOG=0` disables it. Both override the
+user setting written by `entire graph configure --log=true` or `--log=false`.
+Logging defaults to off. Other nonempty values fail the command.
+Logs under `$ENTIRE_PLUGIN_DATA_DIR/log` may contain secrets and source code.
+
 ## Repository and cache
 
 | Variable | Commands | Behavior |

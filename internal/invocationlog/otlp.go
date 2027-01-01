@@ -3,6 +3,7 @@ package invocationlog
 import (
 	"encoding/json"
 	"strconv"
+	"unicode/utf8"
 )
 
 // One OTLP Logs ExportLogsServiceRequest per line. The single-element arrays
@@ -84,9 +85,17 @@ func marshalOTLP(e event) ([]byte, error) {
 			attrs = append(attrs, attribute{"argv_base64", anyValue{Array: &arrayValue{raw}}})
 		}
 		for _, kv := range [][2]string{{"agent", e.Agent}, {"session_id", e.Session}, {"thread_id", e.Thread}, {"version", e.Version}, {"repo", e.Repo}} {
-			if kv[1] != "" {
-				attrs = append(attrs, stringAttr(kv[0], kv[1]))
+			key, value := kv[0], kv[1]
+			if value == "" {
+				continue
 			}
+			if !utf8.ValidString(value) {
+				// Keep the attribute name stable and use OTLP's byte representation.
+				raw := []byte(value)
+				attrs = append(attrs, attribute{key, anyValue{Bytes: &raw}})
+				continue
+			}
+			attrs = append(attrs, stringAttr(key, value))
 		}
 	}
 	if e.Exit != nil {

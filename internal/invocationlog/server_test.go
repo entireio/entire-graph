@@ -324,3 +324,35 @@ func TestLostAcknowledgment(t *testing.T) {
 		t.Fatalf("replayed %q, wanted %q and a completion", data, first)
 	}
 }
+
+func TestOTLPNonUTF8Metadata(t *testing.T) {
+	raw := string([]byte{'p', 0xff})
+	b, err := marshalOTLP(event{ID: "id", Kind: "request", Time: time.Now(), Repo: raw, Session: raw, Thread: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, attrs := readRecord(t, b)
+	for _, k := range []string{"repo", "session_id", "thread_id"} {
+		if string(attrs[k].Bytes) != raw {
+			t.Errorf("%s did not preserve bytes", k)
+		}
+	}
+}
+
+func TestWriterStaysAliveWithIdleClient(t *testing.T) {
+	cfg := startTestWriter(t, testDirectory)
+	conn, err := connect(cfg.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// Exercise the same connection directly so a reconnect cannot mask expiry.
+	line := []byte("{}\n")
+	if err := exchange(conn, line); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(650 * time.Millisecond)
+	if err := exchange(conn, line); err != nil {
+		t.Fatal(err)
+	}
+}

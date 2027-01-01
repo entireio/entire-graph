@@ -1020,7 +1020,9 @@ and sequence. Deduplicate by that pair if the acknowledgment was lost.
 
 - `graph.request` includes `argv` and available agent identifiers. For
   non-UTF-8 arguments, `argv_base64` contains a parallel array of the
-  original arguments as OTLP byte values.
+  original arguments as OTLP byte values. When a repository path or session
+  identifier contains invalid UTF-8, its attribute uses `bytesValue` instead
+  of `stringValue` to preserve the original bytes.
 - `graph.input` records input consumed from query, context and explain files
   or stdin, as well as hook and status line payloads.
 - `graph.stdout` and `graph.stderr` record what Graph attempted to deliver
