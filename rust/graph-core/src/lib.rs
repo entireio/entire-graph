@@ -30,6 +30,9 @@ mod similarity;
 mod stream;
 mod symbols;
 mod syntax;
+#[doc(hidden)]
+pub use syntax::isolation::serve as serve_parser_worker;
+pub use syntax::isolation::PARSER_EXECUTABLE;
 mod unicode;
 mod yaml;
 use model::*;
@@ -253,12 +256,6 @@ fn apply_declarations(
 /// the extra wall time to this many parse budgets.
 const RETRY_ALONE_LIMIT: usize = 8;
 
-fn retryable_timeout(parsed: &Parsed) -> bool {
-    // A second first parse could lose the original declarations and syntax
-    // error. Keep that tree when only the recovery pass exhausted its budget.
-    !parsed.recovery_timed_out && parsed.failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT")
-}
-
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
     populate_for_provider(inv, workers, syntax_only, false)
 }
@@ -372,7 +369,8 @@ fn populate_stream<R>(
                 }
                 return (Vec::new(), None);
             }
-            let parsed = parse_declarations(f, full, scip_sites);
+            let parsed =
+                grouped_declarations(grouped, f, |f| parse_declarations(f, full, scip_sites));
             #[cfg(test)]
             let parsed = timeout_hook::apply(f, parsed, grouped);
             if (grouped || f.cached) && retryable_timeout(&parsed.0) {
@@ -474,34 +472,7 @@ fn map_files<T: Send + Default, R>(
     })
 }
 
-fn process_guarded<T: Default>(f: &mut File, parse: impl FnOnce(&mut File) -> T) -> T {
-    if let Ok(items) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(f))) {
-        return items;
-    }
-    // Discard all partially rewritten source views, cached symbols and
-    // resolver inputs. Only the file's inventory record survives an unwind.
-    let failure = Diagnostic {
-        code: "E_PARSE_ERROR".into(),
-        severity: "warning".into(),
-        file_path: f.path.clone(),
-        language: f.language.clone(),
-        effect_scope: "file".into(),
-        effect_on_semantic_completeness: "file worker failed; semantic facts may be missing".into(),
-        detail: "file worker panicked".into(),
-    };
-    *f = File {
-        record_type: f.record_type,
-        id: std::mem::take(&mut f.id),
-        path: std::mem::take(&mut f.path),
-        blob: std::mem::take(&mut f.blob),
-        language: std::mem::take(&mut f.language),
-        bytes: f.bytes,
-        skip: true,
-        failures: vec![failure],
-        ..Default::default()
-    };
-    T::default()
-}
+include!("shared/guard.rs");
 
 #[test]
 fn parser_panic_loses_only_its_file() {
@@ -596,6 +567,7 @@ pub fn run() -> io::Result<()> {
 /// The caller supplies the output sink. Analysis uses the local Git repository.
 pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result<()> {
     let full = profile == Profile::Full;
+    let workers_before = syntax::isolation::worker_failures();
     let mut inv = inventory::load(repo)?;
     inv.full = full;
     let mut out = stream::Stream::new(BufWriter::with_capacity(256 * 1024, output));
@@ -700,6 +672,7 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
             effect_scope:"snapshot".into(),detail:err.to_string(),..Default::default()});
     }
     out.externals(&inv, external)?;
+    syntax::isolation::check_workers(workers_before, &mut inv);
     out.summary(&inv, counts)?;
     out.flush()
 }

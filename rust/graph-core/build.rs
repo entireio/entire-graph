@@ -159,6 +159,12 @@ fn main() {
     // Each grammar ships its own Tree-sitter parser.h. Build the vendored
     // grammars with their own include root so angle-bracket includes (Dart)
     // and quoted includes both resolve to the pinned header.
+    println!("cargo:rerun-if-changed=parser_worker.c");
+    cc::Build::new()
+        .include(&path)
+        .flag_if_supported("-std=gnu11")
+        .file("parser_worker.c")
+        .compile("parser_worker");
     let mut vendored = Vec::new();
     let mut native = cc::Build::new();
     // The Go host builds the topology probe from its package directory, where

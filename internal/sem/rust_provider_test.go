@@ -6,11 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Exercise the production host and its companion directly, avoiding all
@@ -344,4 +348,133 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	}
 
 	checkStreamExpectation(t, h.Profile, stream)
+}
+
+// The child is this cgo test executable. On Windows it needs the build
+// toolchain DLLs on PATH. The distributed companion remains self-contained.
+func providerProbeEnv(env []string, mode string) []string {
+	if runtime.GOOS == "windows" {
+		env = append(env, "PATH="+os.Getenv("PATH"))
+	}
+	return append(env, mode)
+}
+
+// The child finishes a header, then either starts a frame or closes the
+// stream. Keep stdin open until the parent terminates the child.
+func TestRustProviderInterruptedStream(t *testing.T) {
+	const mode = "GRAPH_TEST_INTERRUPTED_STREAM"
+	if child := os.Getenv(mode); child != "" {
+		header := "[2,0]\n"
+		if child == "partial" {
+			header += "{"
+		}
+		fmt.Fprint(os.Stdout, header)
+		switch child {
+		case "clean":
+			os.Exit(0)
+		case "closed":
+			os.Stdout.Close()
+		}
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"killed", "partial", "clean", "closed"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := rustCommand(ctx, binary, "-test.run=^TestRustProviderInterruptedStream$")
+			cmd.Raw.Env = providerProbeEnv(cmd.Raw.Env, mode+"="+name)
+			in, err := cmd.Raw.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			out, err := cmd.Raw.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			p := &rustProvider{cmd: cmd, decoder: json.NewDecoder(out)}
+			defer p.close()
+			if err := p.files(ctx, nil); err != nil {
+				t.Fatal(err)
+			}
+			killed := name == "killed" || name == "partial"
+			if killed {
+				if err := cmd.Raw.Process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = p.relations(ctx, nil)
+			if !killed {
+				if !errors.Is(err, io.EOF) {
+					t.Fatalf("expected original EOF, got %v", err)
+				}
+				return
+			}
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || !strings.Contains(err.Error(), exit.Error()) {
+				t.Fatalf("missing child exit status: %v", err)
+			}
+			if runtime.GOOS != "windows" && !strings.Contains(err.Error(), os.Kill.String()) {
+				t.Fatalf("missing termination signal: %v", err)
+			}
+		})
+	}
+}
+
+// Synchronize on stdout after closing stdin so even a small request fails
+// on its first write. Exercise both owners of the child wait.
+func TestRustProviderInterruptedInput(t *testing.T) {
+	const mode = "GRAPH_TEST_INTERRUPTED_INPUT"
+	if os.Getenv(mode) != "" {
+		if err := os.Stdin.Close(); err != nil {
+			os.Exit(1)
+		}
+		fmt.Fprint(os.Stdout, "!")
+		os.Exit(42)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"direct", "checkpoints"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := rustCommand(ctx, binary, "-test.run=^TestRustProviderInterruptedInput$")
+			cmd.Raw.Env = providerProbeEnv(cmd.Raw.Env, mode+"=1")
+			in, err := cmd.Raw.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := cmd.Raw.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			p := &rustProvider{cmd: cmd, decoder: json.NewDecoder(out)}
+			defer p.close()
+			var ready [1]byte
+			if _, err := io.ReadFull(out, ready[:]); err != nil || ready[0] != '!' {
+				t.Fatalf("child did not close stdin: %v", err)
+			}
+			if name == "checkpoints" {
+				p.extraction = &indexExtraction{partial: &partialIndex{}}
+			}
+			err = p.sendRequest(ctx, in, sourceContext{}, profileSpec{name: ProfileSyntaxOnly}, defaultMaxParseBytes, 1)
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 42 {
+				t.Fatalf("expected child exit status 42, got %v", err)
+			}
+		})
+	}
 }

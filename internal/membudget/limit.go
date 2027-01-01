@@ -46,6 +46,15 @@ func (l *limit) usage(resident func(int) int64) int64 {
 	defer l.mu.Unlock()
 	for pid := range l.children {
 		n += resident(pid)
+		// Each companion starts its own native parsers. Their resident
+		// pages are absent from the companion's process counters.
+		if pid > 0 {
+			for _, child := range childPIDs(pid) {
+				if _, tracked := l.children[child]; !tracked {
+					n += resident(child)
+				}
+			}
+		}
 	}
 	return n
 }

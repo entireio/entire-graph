@@ -297,7 +297,7 @@ pub(super) fn declarations(
             *byte = b' ';
         }
     }
-    unsafe { ts_parser_set_timeout_micros(parser.0, retry_micros) };
+    parser.micros = retry_micros;
     let tree = parser.parse(&masked).ok_or(())?;
     let next = unsafe { ts_tree_root_node(tree.0) };
     // A second broken declaration can look like a newly recovered symbol.

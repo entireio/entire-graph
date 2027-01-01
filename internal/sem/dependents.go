@@ -99,7 +99,8 @@ func dependentsEvidenceState(warnings []ProviderWarning) EvidenceState {
 	for _, warning := range warnings {
 		switch warning.Code {
 		case "W_ANALYSIS_BUDGET_EXCEEDED", "E_FILE_TOO_LARGE", "E_FILE_READ",
-			"E_PARSE_ERROR", "E_PARSE_TIMEOUT", "E_PARSE_DEPTH_EXCEEDED":
+			"E_PARSE_ERROR", "E_PARSE_TIMEOUT", "E_PARSE_DEPTH_EXCEEDED",
+			"E_PARSE_CRASH", "E_PARSE_MEMORY", "E_PARSE_BUDGET", "E_PARSE_WORKER", "E_BINARY":
 			return EvidenceRequiresVerification
 		}
 	}

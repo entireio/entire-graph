@@ -433,7 +433,7 @@ fn parse(file: &File, lang: Lang, timeout_us: Option<u64>) -> Option<Tree> {
     let mut parser = Parser::new(grammar);
     if let Some(micros) = timeout_us {
         // Tree-sitter reads zero as unlimited, even for an expired budget.
-        unsafe { ts_parser_set_timeout_micros(parser.0, micros.max(1)) };
+        parser.micros = micros.max(1);
     }
     parser.parse(input)
 }
