@@ -262,7 +262,8 @@ pub(crate) struct Facts {
 // What binds a name in one scope.
 #[derive(Clone)]
 enum Bind {
-    Class(usize),
+    /// A class declaration whose exposed value may have been replaced.
+    Class(Option<usize>),
     Function(Node),
     Import(String, Option<String>),
     /// The instance or the class a method runs on.
@@ -747,9 +748,16 @@ impl<'t> Walker<'t> {
                     });
                     let around = self.generic(n, scope);
                     self.headers.push((around, n));
-                    self.put(holder, name, n.start(), Bind::Class(id));
+                    // The body still belongs to this class. Only the name
+                    // and the enclosing class member see the decorated value.
+                    let exposed = self.preserves_class(holder, n).then_some(id);
+                    self.put(holder, name, n.start(), Bind::Class(exposed));
                     if let Level::Class(owner) = self.scopes[holder].kind {
-                        self.others.push((owner, name, Member::Class(id)));
+                        self.others.push((
+                            owner,
+                            name,
+                            exposed.map_or(Member::Other, Member::Class),
+                        ));
                     }
                     let Some(body) = n.field(b"body") else {
                         continue;
@@ -1055,6 +1063,45 @@ impl<'t> Walker<'t> {
             })
     }
 
+    fn decorators(n: Node) -> impl Iterator<Item = Node> {
+        let parent = unsafe { wrapper::ts_node_parent(n) };
+        (!parent.id.is_null() && parent.ty() == b"decorated_definition")
+            .then(|| parts(parent))
+            .into_iter()
+            .flatten()
+            .filter(|d| d.ty() == b"decorator")
+    }
+
+    // Any wrapper in the stack can replace the class. Resolve the
+    // decorators in the enclosing scope before binding the class name.
+    fn preserves_class(&self, scope: usize, n: Node) -> bool {
+        Self::decorators(n).all(|d| {
+            let [value] = parts(d)[..] else { return false };
+            let value = unwrap_parens(value);
+            if value.ty() == b"call" {
+                let (Some(factory), Some(args)) =
+                    (value.field(b"function"), value.field(b"arguments"))
+                else {
+                    return false;
+                };
+                // dataclass(C) decorates C immediately. Only the keyword
+                // configuration form returns a decorator for this class.
+                return self.origin(scope, factory, 0) == Some(("dataclasses", "dataclass"))
+                    && args.ty() == b"argument_list"
+                    && parts(args).into_iter().all(|arg| {
+                        arg.ty() == b"keyword_argument"
+                            && arg
+                                .field(b"name")
+                                .is_some_and(|name| self.text(name) != "cls")
+                    });
+            }
+            matches!(
+                self.origin(scope, value, 0),
+                Some(("dataclasses", "dataclass") | ("typing", "final") | ("enum", "unique"))
+            )
+        })
+    }
+
     // One unresolved wrapper can change both the receiver and the result.
     fn decoration(&self, scope: usize, n: Node, name: &str) -> Decoration {
         let implicit = if matches!(self.scopes[scope].kind, Level::Class(_))
@@ -1064,16 +1111,9 @@ impl<'t> Walker<'t> {
         } else {
             Decoration::Plain
         };
-        let parent = unsafe { wrapper::ts_node_parent(n) };
-        if parent.id.is_null() || parent.ty() != b"decorated_definition" {
-            return implicit;
-        }
         let mut kind = implicit;
         let mut descriptor = false;
-        for d in parts(parent) {
-            if d.ty() != b"decorator" {
-                continue;
-            }
+        for d in Self::decorators(n) {
             let [value] = parts(d)[..] else {
                 return Decoration::Unknown;
             };
@@ -1175,7 +1215,8 @@ impl<'t> Walker<'t> {
                 .get(self.text(value))
                 .and_then(|b| b.last())
             {
-                Some((_, Bind::Function(_) | Bind::Class(_))) => Callable,
+                Some((_, Bind::Function(_) | Bind::Class(Some(_)))) => Callable,
+                Some((_, Bind::Class(None))) => Unknown,
                 Some((_, Bind::Value(v))) => aliases.get(&v.start()).copied().unwrap_or(Data),
                 _ => Data,
             },
@@ -1517,7 +1558,7 @@ impl<'t> Walker<'t> {
             }
             values.push(match bind {
                 Bind::Neutral => continue,
-                Bind::Class(id) => Expr::Class(*id),
+                Bind::Class(id) => Expr::Class((*id)?),
                 Bind::Function(f) => Expr::Returns(Box::new(self.result(*f, depth)?)),
                 Bind::Import(module, member) => Expr::Import(module.clone(), member.clone()),
                 Bind::Own(id, class) => {
@@ -1675,7 +1716,7 @@ impl<'t> Walker<'t> {
     fn named(&self, scope: usize, name: &str, at: usize) -> Option<Expr> {
         match self.binding(scope, name) {
             Some(home) if home != 0 => match &self.scopes[home].binds[name][..] {
-                [(_, Bind::Class(id))] => Some(Expr::Class(*id)),
+                [(_, Bind::Class(id))] => id.map(Expr::Class),
                 [(_, Bind::Import(module, member))] => {
                     Some(Expr::Import(module.clone(), member.clone()))
                 }
@@ -1945,7 +1986,7 @@ impl<'t> Walker<'t> {
                 let Some(home) = self.binding(scope, name) else {
                     return false;
                 };
-                let [(_, Bind::Class(parent))] = self.scopes[home].binds[name][..] else {
+                let [(_, Bind::Class(Some(parent)))] = self.scopes[home].binds[name][..] else {
                     return false;
                 };
                 let Some(&body) = self.opened.get(&(self.headers[parent].1.id as usize)) else {
@@ -2013,7 +2054,7 @@ impl<'t> Walker<'t> {
                 let id = match self.expr(scope, *class, depth + 1)? {
                     Expr::Class(id) => id,
                     Expr::Name(name) => match &self.scopes[0].binds.get(name.as_str())?[..] {
-                        [(_, Bind::Class(id))] => *id,
+                        [(_, Bind::Class(id))] => (*id)?,
                         _ => return None,
                     },
                     _ => return None,
@@ -2324,7 +2365,7 @@ impl<'t> Walker<'t> {
                 .iter()
                 .filter_map(|(_, bind)| {
                     Some(match bind {
-                        Bind::Class(id) => Bound::Class(*id),
+                        Bind::Class(Some(id)) => Bound::Class(*id),
                         Bind::Function(f) => Bound::Function(self.result(*f, 0)),
                         Bind::Import(module, member) => {
                             Bound::Import(module.clone(), member.clone())

@@ -2223,3 +2223,116 @@ def confirmed(e: Explicit): return e.ordinary
         );
     }
 }
+
+#[test]
+fn a_replaced_class_keeps_its_fields_but_does_not_expose_its_identity() {
+    let files = [
+        (
+            "model.py",
+            r#"class Other:
+    balance = 22
+def replace(cls): return Other
+@replace
+class Account:
+    balance = 11
+    def own(self): return self.balance
+Alias = Account
+def read(): return Account().balance
+def write(): Account.balance = 5
+def typed(a: Account): return a.balance
+def quoted(a: "Account"): return a.balance
+def via_alias(): return Alias().balance
+class Sub(Account): pass
+def inherited(): return Sub().balance
+def plain(): return Other().balance
+def local():
+    @replace
+    class Local:
+        balance = 44
+    return Local().balance
+class Outer:
+    @replace
+    class Inner:
+        balance = 55
+    Copy = Inner
+def nested(): return Outer.Inner().balance
+"#,
+        ),
+        (
+            "use.py",
+            "from model import Account as A\ndef imported(): return A().balance\n",
+        ),
+    ];
+    assert_eq!(
+        fields(&inventory(&files)),
+        set(&[
+            "2:Other.balance",
+            "6:Account.balance",
+            "20:Local.balance",
+            "25:Outer.Inner.balance",
+        ])
+    );
+    assert_eq!(
+        accesses(&files),
+        set(&["Account.own > Account.balance", "plain > Other.balance"])
+    );
+}
+
+#[test]
+fn preserving_class_decorators_require_the_whole_resolved_stack() {
+    let files = [
+        (
+            "model.py",
+            r#"from dataclasses import dataclass as record
+import dataclasses as dc
+from typing import final
+@final
+@record(frozen=True)
+class Entry:
+    balance: int = 1
+@dc.dataclass()
+class Holder:
+    entry: Entry
+def known(h: Holder): return h.entry.balance
+def built(): return Entry().balance
+def replace(cls): return Entry
+@final
+@replace
+class First:
+    balance = 2
+@replace
+@record
+class Second:
+    balance: int = 3
+def dataclass(cls): return Entry
+@dataclass
+class Shadow:
+    balance = 4
+class Capture:
+    target: object
+    balance = 7
+@record(Capture)
+class Applied:
+    balance = 5
+def unknown(): return First().balance, Second().balance, Shadow().balance, Applied.balance
+"#,
+        ),
+        (
+            "wild.py",
+            r#"from model import *
+@dataclass
+class Wrapped:
+    balance = 6
+def wildcard(): return Wrapped().balance
+"#,
+        ),
+    ];
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "known > Holder.entry",
+            "known > Entry.balance",
+            "built > Entry.balance",
+        ])
+    );
+}

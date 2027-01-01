@@ -7,10 +7,12 @@ a field through `self`, a class, an annotated parameter or a variable with a
 known class. Constructor calls follow the return type of a custom
 `__new__`, including one inherited from a base. When the allocator returns
 the object it allocated for `cls`, field links keep the constructed class.
-An unknown decorator leaves the receiver and result uncertain. Explicit
-parameter types use the scope where the function is defined, even when a
-local variable reuses a type name. A replacement property getter supplies
-the new return type, which setters and deleters preserve.
+If a decorator can replace a class, the class keeps its field declarations
+but accesses through the decorated name have no field link.
+An unknown method decorator leaves the receiver and result uncertain.
+Explicit parameter types use the scope where the function is defined,
+even when a local variable reuses a type name. A replacement property
+getter supplies the new return type, which setters and deleters preserve.
 An annotation without a value declares a type without writing the field.
 Assignments, updates and deletions count as writes. The objects and indices
 used to reach a target count as reads.
