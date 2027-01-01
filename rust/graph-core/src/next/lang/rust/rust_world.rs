@@ -205,6 +205,10 @@ struct Bound {
 }
 
 impl Bound {
+    fn external_marker(&self) -> bool {
+        self.at.is_none() && MARKERS.contains(&self.name.as_str())
+    }
+
     /// Whether no type argument known on both sides differs.
     fn agrees(&self, arguments: &[Option<Key>]) -> bool {
         agree(&self.arguments, arguments)
@@ -218,7 +222,7 @@ fn agree(a: &[Option<Key>], b: &[Option<Key>]) -> bool {
 }
 
 /// A type as far as the repository tells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Val {
     Type(At, Rc<[Val]>),
     /// A named type this repository does not declare.
@@ -311,7 +315,7 @@ struct Impl {
     /// The type parameter at each position of the implementing type, and
     /// the type written there instead.
     params: Vec<Option<String>>,
-    on: Vec<Option<Key>>,
+    on: Rc<[Val]>,
     methods: HashMap<String, At>,
 }
 
@@ -323,7 +327,7 @@ struct Traits {
     /// What the `impl` blocks of each type give each method name: its own
     /// method, or else those of its traits.
     given: HashMap<At, HashMap<String, Given>>,
-    /// The traits each type implements, in order, each once.
+    /// Trait impl indices for each type, including distinct specializations.
     implemented: HashMap<Key, Vec<usize>>,
     /// The `impl` blocks of each trait, for every type and for each.
     groups: HashMap<(usize, Option<Key>), Group>,
@@ -943,7 +947,7 @@ impl<'r> Resolver<'r> {
                         _ => None,
                     };
                     let mut params = Vec::new();
-                    let mut on = Vec::new();
+                    let mut on = Rc::default();
                     let mut pointer = None;
                     let key = match &*ty {
                         Val::Foreign(name) => Some(match named {
@@ -955,7 +959,7 @@ impl<'r> Resolver<'r> {
                                 Val::Bounds { param, .. } => param.clone(),
                                 _ => None,
                             }));
-                            on.extend(arguments.iter().map(Val::key));
+                            on = arguments.clone();
                             Some(Key::Type(*at))
                         }
                         // `impl<T: X> Tr for T` and `for &T`.
@@ -980,7 +984,10 @@ impl<'r> Resolver<'r> {
                         }
                         Val::Held(Holder::Pointer(name), held) => {
                             pointer = match &**held {
-                                Val::Type(at, _) => Some(((*name, Some(*at)), Vec::new(), false)),
+                                Val::Type(at, args) => {
+                                    on = args.clone();
+                                    Some(((*name, Some(*at)), Vec::new(), false))
+                                }
                                 Val::Bounds {
                                     traits,
                                     param,
@@ -1033,8 +1040,8 @@ impl<'r> Resolver<'r> {
                             }
                         }
                     }
-                    if let (Some(key), Some(Ok(of))) = (&key, &of) {
-                        out.implemented.entry(key.clone()).or_default().push(*of);
+                    if let (Some(key), Some(Ok(_))) = (&key, &of) {
+                        out.implemented.entry(key.clone()).or_default().push(index);
                     }
                     out.impls.push(Impl {
                         of,
@@ -1045,10 +1052,6 @@ impl<'r> Resolver<'r> {
                         methods,
                     });
                 }
-            }
-            for of in out.implemented.values_mut() {
-                of.sort_unstable();
-                of.dedup();
             }
             // The methods of an `impl` a macro's arguments hold are symbols
             // the walk did not see. Whether one is its type's own or a
@@ -1075,104 +1078,176 @@ impl<'r> Resolver<'r> {
         })
     }
 
-    /// The method `name` of a type: its own before one of the traits it
-    /// implements, before the one default method those traits give it.
-    fn type_method(&self, ty: At, arguments: &[Val], name: &str) -> Member {
-        let traits = self.traits();
-        if let Some(given) = traits.given.get(&ty).and_then(|g| g.get(name)) {
-            return match (self.own(given, arguments), given.of_traits.as_slice()) {
-                (Err(()), _) => Member::Several,
-                (Ok(Some(method)), _) | (Ok(None), &[method]) => Member::Own(method),
-                // Two traits of one method name, or one trait implemented
-                // for several arguments: the scope or the arguments decide.
-                _ => Member::Several,
+    /// Check the entire receiver pattern before giving any method priority.
+    /// Each nested constraint consumes part of the same lookup budget.
+    fn matches_arguments(
+        &self,
+        pattern: &[Val],
+        actual: &[Val],
+        budget: &mut usize,
+    ) -> Option<bool> {
+        if pattern.len() != actual.len() {
+            // An omitted argument may be inferred or have a default.
+            return None;
+        }
+        let mut bindings = HashMap::new();
+        for (expected, value) in pattern.iter().zip(actual) {
+            let fits = match (expected, value) {
+                (
+                    Val::Bounds {
+                        traits,
+                        param: Some(p),
+                        ..
+                    },
+                    _,
+                ) => {
+                    if bindings.insert(p, value).is_some_and(|prev| prev != value) {
+                        return Some(false);
+                    }
+                    self.meets(value, traits, false, budget)?
+                }
+                (Val::Type(a, left), Val::Type(b, right)) if a == b => {
+                    self.matches_arguments(left, right, budget)?
+                }
+                (Val::Unknown, _) | (_, Val::Unknown) => return None,
+                _ => expected == value,
             };
+            if !fits {
+                return Some(false);
+            }
         }
-        let of = traits.implemented.get(&Key::Type(ty));
-        let defaults: Vec<At> = of
-            .into_iter()
-            .flatten()
-            .filter_map(|&t| traits.all[t].methods.get(name).copied())
-            .collect();
-        match defaults[..] {
-            [only] if !self.symbol(only).bodyless => Member::Inherited(only),
-            [] | [_] => Member::Missing,
-            _ => Member::Several,
-        }
+        Some(true)
     }
 
-    // The type's own method among those of its `impl` blocks: the one for
-    // the type arguments, when several blocks declare it.
-    fn own(&self, given: &Given, arguments: &[Val]) -> Found {
+    /// A local trait is a constraint even if it has a standard marker's name.
+    /// Check both the trait arguments and the implementing type's arguments.
+    fn meets(
+        &self,
+        value: &Val,
+        required: &[Bound],
+        unsized_parameter: bool,
+        budget: &mut usize,
+    ) -> Option<bool> {
+        if let Val::Bounds {
+            traits,
+            dynamic,
+            param,
+        } = value
+        {
+            return self.bounds_meet(
+                traits,
+                *dynamic,
+                param.as_deref(),
+                required,
+                unsized_parameter,
+            );
+        }
         let traits = self.traits();
-        let [_, _, ..] = given.own[..] else {
-            return Ok(given.own.first().copied());
+        let args = match value {
+            Val::Type(_, args) => args.as_ref(),
+            _ => &[],
         };
-        if given.own.len() > MAX_TRAITS {
-            return Err(());
+        for bound in required.iter().filter(|b| !b.external_marker()) {
+            let &t = traits.by_symbol.get(&bound.at?)?;
+            let group = traits.groups.get(&(t, Some(value.key()?)));
+            let mut found = false;
+            for i in group.into_iter().flat_map(|g| g.near(bound)) {
+                *budget = budget.checked_sub(1)?;
+                let im = &traits.impls[i];
+                if bound.agrees(&im.arguments) && self.matches_arguments(&im.on, args, budget)? {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return (!traits.all[t].blanket).then_some(false);
+            }
         }
-        let arguments: Vec<_> = arguments.iter().map(Val::key).collect();
-        let mut fits = given.own.iter().copied().filter(|m| {
-            let i = traits.owner.get(m).map(|&i| &traits.impls[i]);
-            i.is_none_or(|i| agree(&i.on, &arguments))
-        });
-        match (fits.next(), fits.next()) {
-            (Some(only), None) => Ok(Some(only)),
-            _ => Err(()),
-        }
+        Some(true)
     }
 
-    /// The method a call of `name` on a value of the type runs. Rust tries
-    /// those that take the value before those that borrow it, and of one kind
-    /// the type's own first. Which is not told where a trait's comes before
-    /// the own one: a reference to the value has them in another order.
+    fn type_method(&self, ty: At, arguments: &[Val], name: &str) -> Member {
+        self.select_method(ty, arguments, name, false)
+            .unwrap_or(Member::Missing)
+    }
+
     fn value_method(&self, ty: At, arguments: &[Val], name: &str) -> Member {
-        let given = self.traits().given.get(&ty).and_then(|g| g.get(name));
-        if given.is_some_and(|g| g.own.len() > 1) {
-            return self.find_value_method(ty, arguments, name);
+        let find = || {
+            self.select_method(ty, arguments, name, true)
+                .unwrap_or(Member::Missing)
+        };
+        // Only argument-free receivers share a (type, name) cache entry.
+        if !arguments.is_empty() {
+            return find();
         }
         let key = (ty, name.to_owned());
         if let Some(&found) = self.world.methods.borrow().get(&key) {
             return found;
         }
-        let found = self.find_value_method(ty, arguments, name);
+        let found = find();
         self.world.methods.borrow_mut().insert(key, found);
         found
     }
 
-    fn find_value_method(&self, ty: At, arguments: &[Val], name: &str) -> Member {
+    /// Paths prefer inherent functions. Dot calls also consider how each
+    /// applicable method takes its receiver. An unknown constraint leaves
+    /// the call undecided without falling back to a name-only match.
+    fn select_method(&self, ty: At, arguments: &[Val], name: &str, dot: bool) -> Option<Member> {
         let traits = self.traits();
         let given = traits.given.get(&ty).and_then(|g| g.get(name));
-        let own = given.map(|g| (g, self.own(g, arguments)));
-        let (given, own) = match own {
-            Some((given, Ok(Some(own)))) => (given, own),
-            _ => return self.type_method(ty, arguments, name),
-        };
         let takes = |m: At| traits.takes.get(&m).copied().unwrap_or_default();
-        let implements = |t: usize| {
-            let mut impls = given.of_traits.iter().filter_map(|m| traits.owner.get(m));
-            impls.any(|&i| traits.impls[i].of == Some(Ok(t)))
+        let mut budget = MAX_TRAITS;
+        let mut applies = |i: usize| {
+            budget = budget.checked_sub(1)?;
+            self.matches_arguments(&traits.impls[i].on, arguments, &mut budget)
         };
-        let of = traits.implemented.get(&Key::Type(ty));
-        let defaults = of.into_iter().flatten().filter_map(|&t| {
-            let &method = traits.all[t].methods.get(name)?;
-            (!self.symbol(method).bodyless && !implements(t)).then_some(Member::Inherited(method))
-        });
-        if takes(own) == Takes::Pointer {
-            return Member::Own(own);
+        let mut own = None;
+        for &m in given.into_iter().flat_map(|g| &g.own) {
+            if applies(*traits.owner.get(&m)?)? && (!dot || takes(m) != Takes::None) {
+                if own.replace(m).is_some() {
+                    return Some(Member::Several);
+                }
+            }
         }
-        let others = given.of_traits.iter().map(|&m| Member::Own(m));
-        let mut others = others.chain(defaults).filter(|m| match m {
-            Member::Own(m) | Member::Inherited(m) => takes(*m) < takes(own),
-            _ => false,
-        });
-        match (others.next(), others.next()) {
-            // An associated function is no method.
-            (None, _) if takes(own) == Takes::None => Member::Missing,
-            (None, _) => Member::Own(own),
-            (Some(only), None) if takes(own) == Takes::None => only,
-            _ => Member::Several,
+        if own.is_some_and(|m| !dot || takes(m) == Takes::Pointer) {
+            return own.map(Member::Own);
         }
+        let relevant = |m| !dot || own.is_none_or(|o| takes(m) < takes(o));
+        let mut other = None;
+        for &m in given.into_iter().flat_map(|g| &g.of_traits) {
+            if !relevant(m) {
+                continue;
+            }
+            if let Some(&i) = traits.owner.get(&m) {
+                if (dot && takes(m) == Takes::None) || !applies(i)? {
+                    continue;
+                }
+            }
+            if other.replace(Member::Own(m)).is_some() {
+                return Some(Member::Several);
+            }
+        }
+        for &i in traits.implemented.get(&Key::Type(ty)).into_iter().flatten() {
+            let im = &traits.impls[i];
+            let Some(Ok(t)) = im.of else { continue };
+            let Some(&m) = traits.all[t].methods.get(name) else {
+                continue;
+            };
+            if !im.methods.contains_key(name)
+                && !self.symbol(m).bodyless
+                && (!dot || takes(m) != Takes::None)
+                && relevant(m)
+                && applies(i)?
+                && other.replace(Member::Inherited(m)).is_some()
+            {
+                return Some(Member::Several);
+            }
+        }
+        Some(match (own, other) {
+            (Some(_), Some(_)) => Member::Several,
+            (Some(m), None) => Member::Own(m),
+            (None, m) => m.unwrap_or(Member::Missing),
+        })
     }
 
     /// The method the `impl` blocks for a smart pointer itself give a name:
@@ -1185,29 +1260,28 @@ impl<'r> Resolver<'r> {
             _ => return None,
         };
         let traits = self.traits();
-        let of_type = ty.and_then(|ty| traits.implemented.get(&Key::Type(ty)));
-        // Whether the type meets a blanket `impl`'s bounds, when told.
-        let meets = |im: &Pointed| {
-            if let Val::Bounds {
-                traits,
-                dynamic,
-                param,
-            } = held
-            {
-                return self.bounds_meet(traits, *dynamic, param.as_deref(), im);
-            }
+        let mut budget = MAX_TRAITS;
+        let mut meets = |im: &Pointed| {
             if im.dynamic {
-                return Some(false);
+                let Val::Bounds {
+                    traits,
+                    dynamic: true,
+                    ..
+                } = held
+                else {
+                    return Some(false);
+                };
+                return Some(
+                    traits.len() == im.bounds.len() && traits.iter().all(|b| im.bounds.contains(b)),
+                );
             }
-            let mut told = Some(true);
-            for b in im.bounds.iter().filter(|b| !MARKERS.contains(&&*b.name)) {
-                match b.at.and_then(|at| traits.by_symbol.get(&at)) {
-                    Some(t) if of_type.is_some_and(|of| of.binary_search(t).is_ok()) => {}
-                    Some(&t) if !traits.all[t].blanket => return Some(false),
-                    _ => told = None,
+            if let Val::Type(_, args) = held {
+                let pattern = &traits.impls[im.index].on;
+                if !pattern.is_empty() {
+                    return self.matches_arguments(pattern, args, &mut budget);
                 }
             }
-            told
+            self.meets(held, &im.bounds, im.unsized_parameter, &mut budget)
         };
         let impls = [ty, None]
             .into_iter()
@@ -1263,27 +1337,17 @@ impl<'r> Resolver<'r> {
         Some(out)
     }
 
-    /// Whether an `impl` for a pointer to a `dyn Tr` or a type parameter is
-    /// for one to a value known only by its trait bounds, when told.
+    /// Whether bounds on a receiver imply those required by an impl.
     fn bounds_meet(
         &self,
         bounds: &[Bound],
         dynamic: bool,
         param: Option<&str>,
-        im: &Pointed,
+        required: &[Bound],
+        unsized_parameter: bool,
     ) -> Option<bool> {
-        if im.dynamic {
-            // `dyn Tr` and `dyn Tr + Send` are different types.
-            let same = |a: &[Bound], b: &[Bound]| {
-                a.iter().all(|a| {
-                    b.iter()
-                        .any(|b| a.name == b.name && a.at == b.at && a.agrees(&b.arguments))
-                })
-            };
-            return Some(dynamic && same(bounds, &im.bounds) && same(&im.bounds, bounds));
-        }
         // The `Self` of a trait may be a `dyn Tr` too.
-        if (dynamic || param == Some("Self")) && !im.unsized_parameter {
+        if (dynamic || param == Some("Self")) && !unsized_parameter {
             return Some(false);
         }
         let traits = self.traits();
@@ -1291,11 +1355,9 @@ impl<'r> Resolver<'r> {
         let known = self.expanded_bounds(bounds)?;
         // A trait of another crate may ask for more, as `Copy` does for
         // `Clone`.
-        let outside = known
-            .iter()
-            .any(|b| b.at.is_none() && !MARKERS.contains(&&*b.name));
+        let outside = known.iter().any(|b| b.at.is_none() && !b.external_marker());
         let mut told = Some(true);
-        for b in im.bounds.iter().filter(|b| !MARKERS.contains(&&*b.name)) {
+        for b in required.iter().filter(|b| !b.external_marker()) {
             let given = known
                 .iter()
                 .any(|k| k.name == b.name && k.at == b.at && k.agrees(&b.arguments));

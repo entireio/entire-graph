@@ -9,5 +9,7 @@ methods. A call on a type parameter no longer links to a type that has the
 parameter's name. A function now links to the functions declared inside it
 that it calls. Both Rust engines carry type arguments through supertraits,
 check the wrapped parameter's own `?Sized` bound and distinguish trait
-objects with different auto traits. The Rust identity revision increases
-to invalidate stale cached calls and owners.
+objects with different auto traits. Method selection checks the receiver's
+type arguments and local trait bounds, including traits named `Send` or
+`Sync`. The Rust identity revision increases to invalidate stale cached
+calls and owners.
