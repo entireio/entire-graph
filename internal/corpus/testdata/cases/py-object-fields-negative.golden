@@ -1,10 +1,24 @@
-stats files=2 parsed=2 symbols=36 relations=93 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=46 relations=118 partial_failures=0 completeness=ok
 languages Python=semantic
+file "checks.py" Python
 file "models.py" Python
 file "shape.py" Python
 external external:import:enum import "enum"
 external external:import:enum.Enum import "enum.Enum"
+external external:import:typing import "typing"
+external external:import:typing.cast import "typing.cast"
+external external:symbol:typing.cast symbol "typing.cast"
 external external:type:Enum type "Enum"
+symbol Python:checks.py:class:Item 4-5 "class Item"
+symbol Python:checks.py:field:Item.value 5-5 "value" qualified "Item.value" in Python:checks.py:class:Item
+symbol Python:checks.py:function:cast 8-9 "def cast(kind, obj)"
+symbol Python:checks.py:function:unchecked 12-13 "def unchecked(obj)"
+symbol Python:checks.py:function:checked 16-17 "def checked(obj)"
+symbol Python:checks.py:function:changed 20-22 "def changed(obj)"
+symbol Python:checks.py:class:Box 25-39 "class Box"
+symbol Python:checks.py:method:Box.reset 26-39 "def reset(self)" qualified "Box.reset" in Python:checks.py:class:Box
+symbol Python:checks.py:field:Box.item 27-27 "item" qualified "Box.item" in Python:checks.py:class:Box
+symbol Python:checks.py:function:partial 42-43 "def partial(box: Box)"
 symbol Python:models.py:class:Owner 5-7 "class Owner"
 symbol Python:models.py:method:Owner.__init__ 6-7 "def __init__(self)" qualified "Owner.__init__" in Python:models.py:class:Owner
 symbol Python:models.py:field:Owner.name 7-7 "name" qualified "Owner.name" in Python:models.py:class:Owner
@@ -41,12 +55,18 @@ symbol Python:shape.py:function:either 58-60 "def either(flag)"
 symbol Python:shape.py:function:rebound 63-65 "def rebound(shape: Shape, other)"
 symbol Python:shape.py:function:element 68-69 "def element(shapes: list[Shape])"
 symbol Python:shape.py:function:shadowed 72-73 "def shadowed(Shape)"
+CALLS Python:checks.py:function:checked -> external:symbol:typing.cast import_external 0.78 external/external
+CALLS Python:checks.py:function:unchecked -> Python:checks.py:function:cast exact 0.92 file/symbol
 CALLS Python:models.py:class:Book -> Python:models.py:method:Owner.__init__ type_inferred 0.82 file/symbol
+CONSTRUCTS Python:checks.py:method:Box.reset -> Python:checks.py:class:Item exact 0.92 file/symbol
 CONSTRUCTS Python:models.py:class:Book -> Python:models.py:class:Column exact 0.92 file/symbol
 CONSTRUCTS Python:models.py:class:Colour -> Python:models.py:class:Owner exact 0.92 file/symbol
 CONSTRUCTS Python:models.py:method:Book.__init__ -> Python:models.py:class:Owner exact 0.92 file/symbol
 CONSTRUCTS Python:shape.py:function:either -> Python:shape.py:class:Other exact 0.92 file/symbol
 CONSTRUCTS Python:shape.py:function:either -> Python:shape.py:class:Shape exact 0.92 file/symbol
+CONTAINS Python:checks.py:class:Box -> Python:checks.py:field:Box.item exact 1 file/symbol
+CONTAINS Python:checks.py:class:Box -> Python:checks.py:method:Box.reset exact 1 file/symbol
+CONTAINS Python:checks.py:class:Item -> Python:checks.py:field:Item.value exact 1 file/symbol
 CONTAINS Python:models.py:class:Book -> Python:models.py:field:Book.__key exact 1 file/symbol
 CONTAINS Python:models.py:class:Book -> Python:models.py:field:Book.author exact 1 file/symbol
 CONTAINS Python:models.py:class:Book -> Python:models.py:field:Book.owner exact 1 file/symbol
@@ -64,6 +84,18 @@ CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.area exact 
 CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.build exact 1 file/symbol
 CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.scale exact 1 file/symbol
 CONTAINS Python:shape.py:class:Shape -> Python:shape.py:method:Shape.swapped exact 1 file/symbol
+DATA_FLOWS Python:checks.py:function:cast -> Python:checks.py:function:unchecked exact 0.75 file/symbol
+DATA_FLOWS Python:checks.py:function:unchecked -> Python:checks.py:function:cast exact 0.7 file/symbol
+DEFINES file:checks.py -> Python:checks.py:class:Box exact 1 file/symbol
+DEFINES file:checks.py -> Python:checks.py:class:Item exact 1 file/symbol
+DEFINES file:checks.py -> Python:checks.py:field:Box.item exact 1 file/symbol
+DEFINES file:checks.py -> Python:checks.py:field:Item.value exact 1 file/symbol
+DEFINES file:checks.py -> Python:checks.py:function:cast exact 1 file/symbol
+DEFINES file:checks.py -> Python:checks.py:function:changed exact 1 file/symbol
+DEFINES file:checks.py -> Python:checks.py:function:checked exact 1 file/symbol
+DEFINES file:checks.py -> Python:checks.py:function:partial exact 1 file/symbol
+DEFINES file:checks.py -> Python:checks.py:function:unchecked exact 1 file/symbol
+DEFINES file:checks.py -> Python:checks.py:method:Box.reset exact 1 file/symbol
 DEFINES file:models.py -> Python:models.py:class:Book exact 1 file/symbol
 DEFINES file:models.py -> Python:models.py:class:Colour exact 1 file/symbol
 DEFINES file:models.py -> Python:models.py:class:Column exact 1 file/symbol
@@ -103,11 +135,14 @@ DEFINES file:shape.py -> Python:shape.py:method:Shape.swapped exact 1 file/symbo
 EXTENDS Python:models.py:class:Colour -> external:type:Enum name_only 0.8 external/external
 EXTENDS Python:models.py:class:Column -> Python:models.py:class:Owner exact 0.9 file/symbol
 EXTENDS Python:models.py:class:Novel -> Python:models.py:class:Book exact 0.9 file/symbol
+IMPORTS file:checks.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:checks.py -> external:import:typing.cast name_only 0.8 external/external
 IMPORTS file:models.py -> external:import:enum name_only 0.8 external/external
 IMPORTS file:models.py -> external:import:enum.Enum name_only 0.8 external/external
 INHERITS Python:models.py:class:Colour -> external:type:Enum name_only 0.8 external/external
 INHERITS Python:models.py:class:Column -> Python:models.py:class:Owner exact 0.9 file/symbol
 INHERITS Python:models.py:class:Novel -> Python:models.py:class:Book exact 0.9 file/symbol
+PARAM_TYPE Python:checks.py:function:partial -> Python:checks.py:class:Box exact 0.85 file/symbol
 PARAM_TYPE Python:models.py:function:replaced -> Python:models.py:class:Novel exact 0.85 file/symbol
 PARAM_TYPE Python:models.py:function:through_descriptor -> Python:models.py:class:Book exact 0.85 file/symbol
 PARAM_TYPE Python:shape.py:function:element -> Python:shape.py:class:Shape exact 0.85 file/symbol
@@ -115,11 +150,14 @@ PARAM_TYPE Python:shape.py:function:reads_method -> Python:shape.py:class:Shape 
 PARAM_TYPE Python:shape.py:function:reads_nothing -> Python:shape.py:class:Shape exact 0.85 file/symbol
 PARAM_TYPE Python:shape.py:function:reads_property -> Python:shape.py:class:Shape exact 0.85 file/symbol
 PARAM_TYPE Python:shape.py:function:rebound -> Python:shape.py:class:Shape exact 0.85 file/symbol
+READS_FIELD Python:checks.py:function:checked -> Python:checks.py:field:Item.value type_inferred 0.85 file/symbol
+READS_FIELD Python:checks.py:function:partial -> Python:checks.py:field:Box.item type_inferred 0.83 file/symbol
 READS_FIELD Python:models.py:function:replaced -> Python:models.py:field:Book.owner type_inferred 0.83 file/symbol
 READS_FIELD Python:models.py:function:through_descriptor -> Python:models.py:field:Book.author type_inferred 0.83 file/symbol
 READS_FIELD Python:models.py:function:through_member -> Python:models.py:field:Colour.RED type_inferred 0.85 file/symbol
 READS_FIELD Python:shape.py:method:Shape.area -> Python:shape.py:field:Shape._area type_inferred 0.9 file/symbol
 READS_FIELD Python:shape.py:method:Shape.scale -> Python:shape.py:field:Shape.sides type_inferred 0.9 file/symbol
+USES_TYPE Python:checks.py:function:partial -> Python:checks.py:class:Box exact 0.85 file/symbol
 USES_TYPE Python:models.py:function:replaced -> Python:models.py:class:Novel exact 0.85 file/symbol
 USES_TYPE Python:models.py:function:through_descriptor -> Python:models.py:class:Book exact 0.85 file/symbol
 USES_TYPE Python:shape.py:function:element -> Python:shape.py:class:Shape exact 0.85 file/symbol
@@ -128,10 +166,11 @@ USES_TYPE Python:shape.py:function:reads_nothing -> Python:shape.py:class:Shape 
 USES_TYPE Python:shape.py:function:reads_property -> Python:shape.py:class:Shape exact 0.85 file/symbol
 USES_TYPE Python:shape.py:function:rebound -> Python:shape.py:class:Shape exact 0.85 file/symbol
 USES_TYPE Python:shape.py:function:shadowed -> Python:shape.py:class:Shape exact 0.85 file/symbol
+WRITES_FIELD Python:checks.py:method:Box.reset -> Python:checks.py:field:Box.item type_inferred 0.9 file/symbol
 WRITES_FIELD Python:models.py:function:replaced -> Python:models.py:field:Book.owner type_inferred 0.83 file/symbol
 WRITES_FIELD Python:models.py:method:Book.__init__ -> Python:models.py:field:Book.__key type_inferred 0.9 file/symbol
 WRITES_FIELD Python:models.py:method:Book.__init__ -> Python:models.py:field:Book.owner type_inferred 0.9 file/symbol
 WRITES_FIELD Python:models.py:method:Owner.__init__ -> Python:models.py:field:Owner.name type_inferred 0.9 file/symbol
 WRITES_FIELD Python:shape.py:method:Shape.__init__ -> Python:shape.py:field:Shape._area type_inferred 0.9 file/symbol
 X-ENTIRE:REFERENCES Python:shape.py:class:Shape -> Python:shape.py:method:Shape.scale exact 1 file/symbol
-records sha256 f55c0a8d46dbd78055a658b50e3a7985f29550ba66ed3078671d280e048f6b53
+records sha256 8b573117f094ab62ee41a15d8690214794658625146fc48d53127a00e487407d

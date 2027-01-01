@@ -122,3 +122,14 @@ class Sub(Base):
     def sub_key(self):
         return self.__key, self.width
 
+file "ticket.py" 182
+class Ticket:
+    def __new__(cls):
+        self = super().__new__(cls)
+        self.number = 1
+        return self
+
+    @classmethod
+    def first(cls):
+        return cls().number
+

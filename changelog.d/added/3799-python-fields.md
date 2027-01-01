@@ -13,3 +13,5 @@ still selects that definition in `def`, `neighbors`, `impact` and `path`, and
 a `<file>:<line>` address inside a method still selects the method; the answer
 names the fields, in JSON as `other_fields` and `other_fields_total`
 (`from_other_fields` and `to_other_fields` in `path`).
+The Python revision advances so both engines rebuild cached field records
+and discard inferred links after an unknown reassignment.

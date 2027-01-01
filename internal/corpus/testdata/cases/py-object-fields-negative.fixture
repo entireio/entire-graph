@@ -122,3 +122,48 @@ def replaced(novel: Novel):
 def generic[Owner](owner: Owner):
     return owner.name
 
+file "checks.py" 745
+from typing import cast as typed
+
+
+class Item:
+    value = 1
+
+
+def cast(kind, obj):
+    return obj
+
+
+def unchecked(obj):
+    return cast(Item, obj).value
+
+
+def checked(obj):
+    return typed(Item, obj).value
+
+
+def changed(obj):
+    if isinstance(obj, Item) and (obj := unknown()):
+        return obj.value
+
+
+class Box:
+    def reset(self):
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = Item()
+        self.item = unknown()
+
+
+def partial(box: Box):
+    return box.item.value
+

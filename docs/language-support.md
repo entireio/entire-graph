@@ -782,11 +782,16 @@ read the field, as in the other languages. The receiver can be:
 - a variable assigned `Account(...)`, or the result of a call whose declared
   return type is a class;
 - another field whose class is known, as in `order.account.balance`;
-- a name checked with `isinstance(name, Account)`.
+- a name checked with the built-in `isinstance(name, Account)`, provided it
+  stays bound to the checked value through the rest of the condition and use;
+- the result of `typing.cast(Account, value)` when an import identifies the
+  cast, including an alias.
 
 Fields of base classes are found in Python's method resolution order. A
 receiver that could have two classes, is given a value of unknown type or has
-no known class gives no edge. A class-level value whose class is a descriptor
+no known class gives no edge. If the number of assignments exceeds the
+inference limit, an unannotated field has no inferred class. A class-level
+value whose class is a descriptor
 (it defines `__get__`, or an unannotated one `__set_name__` or `bind`) is not
 followed through an instance: `book.author` links to the field, while
 `book.author.name` says nothing about the class `author` was built from. The

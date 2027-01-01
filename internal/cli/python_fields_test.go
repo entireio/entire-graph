@@ -221,6 +221,12 @@ func TestPathNamesPythonFieldsLeftAside(t *testing.T) {
 	if got.FromTotal != 0 || got.From != nil || got.ToTotal != 3 || len(got.To) != 3 || got.To[0].QualifiedName != "A.limit" {
 		t.Errorf("path fields = %+v", got)
 	}
+	out, err = runFieldLookup(t, repo, "path", "--from", "limit", "--to", "caller", "--format", "json")
+	got.From, got.FromTotal, got.To, got.ToTotal = nil, 0, nil, 0
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.FromTotal != 3 || len(got.From) != 3 ||
+		got.From[0].QualifiedName != "A.limit" || got.ToTotal != 0 || got.To != nil {
+		t.Fatalf("reverse path fields: %v\n%s", err, out)
+	}
 	// A field that is asked for is an end of its own.
 	out, _ = runFieldLookup(t, repo, "path", "--from", "caller", "--to", "A.limit")
 	if strings.Contains(out, "also ") {

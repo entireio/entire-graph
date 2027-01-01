@@ -832,4 +832,5 @@ fn merge(id: Id, bases: &[Id], lines: &HashMap<Id, Rc<Vec<Id>>>) -> Vec<Id> {
 }
 
 #[cfg(test)]
+#[path = "field_tests.rs"]
 mod tests;

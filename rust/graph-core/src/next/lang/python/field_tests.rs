@@ -2,12 +2,22 @@ use crate::model::{File, Inventory, Relation};
 use std::collections::BTreeSet;
 
 fn inventory(files: &[(&str, &str)]) -> Inventory {
-    let files: Vec<_> = files
-        .iter()
-        .map(|(path, code)| ((*path).to_owned(), (*code).to_owned()))
-        .collect();
-    let mut inv = crate::inventory::fixture_files(&files);
-    inv.full = true;
+    let mut inv = Inventory {
+        key: "fixture".into(),
+        full: true,
+        files: files
+            .iter()
+            .map(|&(path, code)| File {
+                id: format!("fixture:file:{path}"),
+                path: path.into(),
+                language: "Python".into(),
+                content: code.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    inv.files.sort_by(|a, b| a.path.cmp(&b.path));
     crate::populate(&mut inv);
     inv
 }
@@ -39,7 +49,7 @@ fn fields(inv: &Inventory) -> BTreeSet<String> {
 
 fn resolved(inv: &mut Inventory) -> Vec<Relation> {
     let mut rows = Vec::new();
-    crate::resolve_base_relations(inv, |r| rows.push(r));
+    super::super::resolve_field_fixture(inv, |r| rows.push(r), None);
     rows
 }
 
@@ -828,4 +838,102 @@ fn fields_leave_every_other_symbol_and_relation_alone() {
         .map(|r| format!("{} {} {}", r.from_id, r.kind, r.to_id))
         .collect();
     assert_eq!(with, without);
+}
+
+#[test]
+fn checks_expire_when_the_condition_rebinds_the_receiver() {
+    let rows = accesses(&[(
+        "checks.py",
+        r#"class Item:
+    value = 1
+
+def replaced(x):
+    if isinstance(x, Item) and (x := unknown()):
+        return x.value
+def asserted(x):
+    assert isinstance(x, Item) and (x := unknown())
+    return x.value
+def expression(x):
+    return x.value if isinstance(x, Item) and (x := unknown()) else 0
+def guarded(x):
+    if not isinstance(x, Item) or not (x := unknown()): return 0
+    return x.value
+def chain(x):
+    return isinstance(x, Item) and (x := unknown()) and x.value
+def unrelated(x):
+    if isinstance(x, Item) and (y := unknown()):
+        return x.value
+def before(x):
+    if (x := unknown()) and isinstance(x, Item):
+        return x.value
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&["unrelated > Item.value", "before > Item.value"])
+    );
+}
+
+#[test]
+fn only_imported_typing_cast_supplies_a_receiver() {
+    let rows = accesses(&[(
+        "casts.py",
+        r#"import typing as t
+from typing import cast as narrow
+class Item:
+    value = 1
+def cast(kind, x): return x
+def fake(x): return cast(Item, x).value
+def method(obj, x): return obj.cast(Item, x).value
+def shadow(t, x): return t.cast(Item, x).value
+def direct(x): return narrow(Item, x).value
+def qualified(x): return t.cast(Item, x).value
+def local(x):
+    from typing import cast
+    return cast(Item, x).value
+def annotated(x):
+    def cast(kind, value) -> Item: return Item()
+    return cast(str, x).value
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&[
+            "direct > Item.value",
+            "qualified > Item.value",
+            "local > Item.value",
+            "annotated > Item.value"
+        ])
+    );
+}
+
+#[test]
+fn a_partial_assignment_history_does_not_establish_a_field_type() {
+    let mut code = String::from("class Item:\n    value = 1\nclass Box:\n    def reset(self):\n");
+    code.push_str(&"        self.item = Item()\n".repeat(12));
+    let read = "def read(b: Box): return b.item.value\n";
+    let at_limit = accesses(&[("box.py", &format!("{code}{read}"))]);
+    assert!(at_limit.contains("read > Item.value"), "{at_limit:?}");
+    code.push_str("        self.item = unknown()\n");
+    code.push_str(read);
+    let rows = accesses(&[("box.py", &code)]);
+    assert_eq!(rows, set(&["Box.reset = Box.item", "read > Box.item"]));
+}
+
+#[test]
+fn field_ordinals_do_not_displace_signature_jobs() {
+    let mut code = String::from("class Item:\n    pass\nclass Box:\n");
+    // Signature jobs switch to ordinal masks at 64 symbols.
+    for n in 0..64 {
+        code.push_str(&format!("    field_{n} = 0\n"));
+    }
+    code.push_str("    def keep(self, item: Item): return self.field_0\n");
+    let mut inv = inventory(&[("box.py", &code)]);
+    let rows = resolved(&mut inv);
+    assert!(
+        rows.iter().any(|r| r.kind == "PARAM_TYPE"
+            && r.from_id.ends_with(":Box.keep")
+            && r.to_id.ends_with(":Item")),
+        "{rows:?}"
+    );
 }

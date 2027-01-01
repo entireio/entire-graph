@@ -91,7 +91,11 @@ mod modules;
 pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
+// Compile the Python family rules against this engine’s own types.
+#[path = "next/lang/python/field_links.rs"]
 pub(crate) mod python_fields;
+#[cfg(test)]
+use crate::resolve_with_sites as resolve_field_fixture;
 mod python_modules;
 mod reach;
 mod references;

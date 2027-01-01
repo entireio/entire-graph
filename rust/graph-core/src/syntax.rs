@@ -56,6 +56,8 @@ pub(crate) mod laravel;
 pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 mod proto;
+// Compile the Python family rules against this engine’s own types.
+#[path = "next/lang/python/fields.rs"]
 pub(crate) mod python_fields;
 pub(crate) mod python_scopes;
 pub(crate) mod qml;

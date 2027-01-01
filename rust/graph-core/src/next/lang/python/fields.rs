@@ -221,10 +221,18 @@ struct Scope<'t> {
     method: Option<(usize, Origin)>,
     loops: Vec<Range<usize>>,
     // `isinstance(name, Type)` holds within the span.
-    narrowed: HashMap<&'t str, Vec<(Range<usize>, Node)>>,
+    narrowed: HashMap<&'t str, Vec<Narrowing>>,
     outer: Vec<&'t str>,
     // The attributes this code assigns, as written: `item.owner`.
     assigned: HashSet<&'t str>,
+}
+
+struct Narrowing {
+    span: Range<usize>,
+    ty: Node,
+    // The condition is evaluated before the body, even when the body
+    // appears first in a conditional expression.
+    condition_end: usize,
 }
 
 struct Walker<'t> {
@@ -696,10 +704,21 @@ impl<'t> Walker<'t> {
     }
 
     // `name` is a `ty` within `span`.
-    fn holds(&mut self, scope: usize, name: &'t str, span: Range<usize>, ty: Node) {
+    fn holds(
+        &mut self,
+        scope: usize,
+        name: &'t str,
+        span: Range<usize>,
+        ty: Node,
+        condition_end: usize,
+    ) {
         let checks = self.scopes[scope].narrowed.entry(name).or_default();
         if checks.len() < BINDS {
-            checks.push((span, ty));
+            checks.push(Narrowing {
+                span,
+                ty,
+                condition_end,
+            });
         }
     }
 
@@ -1026,19 +1045,27 @@ impl<'t> Walker<'t> {
     }
 
     fn narrow(&mut self, scope: usize, n: Node) {
-        let (checks, span) = match n.ty() {
+        let (checks, span, condition_end) = match n.ty() {
             b"boolean_operator" => {
                 let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) else {
                     return;
                 };
                 let and = n.all_children().iter().any(|c| c.ty() == b"and");
-                (self.checks(left, and), right.start()..right.end())
+                (
+                    self.checks(left, and),
+                    right.start()..right.end(),
+                    left.end(),
+                )
             }
             b"conditional_expression" => {
                 let [value, condition, _] = parts(n)[..] else {
                     return;
                 };
-                (self.checks(condition, true), value.start()..value.end())
+                (
+                    self.checks(condition, true),
+                    value.start()..value.end(),
+                    condition.end(),
+                )
             }
             b"assert_statement" => {
                 let Some(&condition) = parts(n).first() else {
@@ -1048,7 +1075,11 @@ impl<'t> Walker<'t> {
                 if block.id.is_null() {
                     return;
                 }
-                (self.checks(condition, true), n.end()..block.end())
+                (
+                    self.checks(condition, true),
+                    n.end()..block.end(),
+                    condition.end(),
+                )
             }
             _ => {
                 let (Some(condition), Some(body)) =
@@ -1056,11 +1087,15 @@ impl<'t> Walker<'t> {
                 else {
                     return;
                 };
-                (self.checks(condition, true), body.start()..body.end())
+                (
+                    self.checks(condition, true),
+                    body.start()..body.end(),
+                    condition.end(),
+                )
             }
         };
         for (name, ty) in checks {
-            self.holds(scope, name, span.clone(), ty);
+            self.holds(scope, name, span.clone(), ty, condition_end);
         }
     }
 
@@ -1087,7 +1122,7 @@ impl<'t> Walker<'t> {
                 continue;
             }
             for (name, ty) in self.checks(condition, false) {
-                self.holds(scope, name, n.end()..block.end(), ty);
+                self.holds(scope, name, n.end()..block.end(), ty, condition.end());
             }
         }
     }
@@ -1124,16 +1159,17 @@ impl<'t> Walker<'t> {
             if let Some(checks) = s.narrowed.get(name) {
                 let check = checks
                     .iter()
-                    .filter(|(span, _)| span.contains(&at))
-                    .min_by_key(|(span, _)| span.end - span.start);
-                if let Some((span, ty)) = check {
+                    .filter(|c| c.span.contains(&at))
+                    .min_by_key(|c| c.span.len());
+                if let Some(check) = check {
                     let rebound = found.is_some_and(|f| {
-                        self.scopes[f].binds[name]
-                            .iter()
-                            .any(|(b, _)| span.contains(b))
+                        self.scopes[f].binds[name].iter().any(|(b, _)| {
+                            check.span.contains(b)
+                                || (check.ty.end()..check.condition_end).contains(b)
+                        })
                     });
                     if !rebound {
-                        return Some(self.expr(inner, *ty, depth + 1)?.instance());
+                        return Some(self.expr(inner, check.ty, depth + 1)?.instance());
                     }
                 }
             }
@@ -1430,6 +1466,33 @@ impl<'t> Walker<'t> {
         (found.size() <= EXPR_SIZE).then_some(found)
     }
 
+    // Accept either import spelling, including aliases, only while the
+    // imported name has a single binding.
+    fn typing_cast(&self, scope: usize, function: Node) -> bool {
+        let (name, member) = match function.ty() {
+            b"identifier" => (function, Some("cast")),
+            b"attribute"
+                if function
+                    .field(b"attribute")
+                    .is_some_and(|n| self.text(n) == "cast") =>
+            {
+                let Some(object) = function
+                    .field(b"object")
+                    .filter(|n| is_named(*n, b"identifier"))
+                else {
+                    return false;
+                };
+                (object, None)
+            }
+            _ => return false,
+        };
+        let local = self.text(name);
+        self.binding(scope, local).is_some_and(|home| {
+            matches!(&self.scopes[home].binds[local][..],
+                [(_, Bind::Import(module, item))] if module == "typing" && item.as_deref() == member)
+        })
+    }
+
     fn called(&self, scope: usize, n: Node, depth: usize) -> Option<Expr> {
         let function = n.field(b"function")?;
         let args = n
@@ -1466,7 +1529,7 @@ impl<'t> Walker<'t> {
         if self.text(leaf) == "__new__" && is_named(function, b"attribute") {
             return Some(self.expr(scope, *args.first()?, depth + 1)?.instance());
         }
-        if self.text(leaf) == "cast" && args.len() == 2 {
+        if args.len() == 2 && self.typing_cast(scope, function) {
             return self.annotation(scope, args[0], depth + 1);
         }
         Some(self.expr(scope, function, depth + 1)?.call())
@@ -1891,6 +1954,9 @@ impl<'t> Walker<'t> {
             }
             if entry.1.len() < EXPR_DEPTH {
                 entry.1.extend(value);
+            } else if value.is_some() {
+                // A bounded prefix cannot establish agreement for the field.
+                entry.1[0] = None;
             }
             entry.2 = entry.2.take().or(fixed);
         }

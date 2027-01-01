@@ -50,20 +50,14 @@ type pathStep struct {
 }
 
 type pathResponse struct {
-	From        string             `json:"from"`
-	To          string             `json:"to"`
-	FromMatches []neighborEndpoint `json:"from_matches"`
-	ToMatches   []neighborEndpoint `json:"to_matches"`
-	// FromOtherFields and ToOtherFields name the first of the Python fields an
-	// end was selected over. See python_fields.go.
-	FromOtherFields      []neighborEndpoint `json:"from_other_fields,omitempty"`
-	FromOtherFieldsTotal int                `json:"from_other_fields_total,omitempty"`
-	ToOtherFields        []neighborEndpoint `json:"to_other_fields,omitempty"`
-	ToOtherFieldsTotal   int                `json:"to_other_fields_total,omitempty"`
-	fromAside, toAside   fieldsLeftAside
-	Relations            []string `json:"relations"`
-	MaxDepth             int      `json:"max_depth"`
-	Found                bool     `json:"found"`
+	From               string             `json:"from"`
+	To                 string             `json:"to"`
+	FromMatches        []neighborEndpoint `json:"from_matches"`
+	ToMatches          []neighborEndpoint `json:"to_matches"`
+	fromAside, toAside fieldsLeftAside
+	Relations          []string `json:"relations"`
+	MaxDepth           int      `json:"max_depth"`
+	Found              bool     `json:"found"`
 	// Direction is "forward" for a path from --from to --to, "reverse" when
 	// only --to reaches --from (the steps then run from --to), and
 	// "undirected" under --undirected.
@@ -82,6 +76,24 @@ type pathResponse struct {
 	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
 	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
 	NextSteps       []nextStep            `json:"next_steps,omitempty"`
+}
+
+// writeJSON gives the fields omitted at each end distinct JSON names.
+// Text and JSON both read the selection made by buildPathResponse.
+func (r pathResponse) writeJSON(out io.Writer) error {
+	return writeLookupJSON(out, struct {
+		pathResponse
+		FromOtherFields      []neighborEndpoint `json:"from_other_fields,omitempty"`
+		FromOtherFieldsTotal int                `json:"from_other_fields_total,omitempty"`
+		ToOtherFields        []neighborEndpoint `json:"to_other_fields,omitempty"`
+		ToOtherFieldsTotal   int                `json:"to_other_fields_total,omitempty"`
+	}{
+		pathResponse:         r,
+		FromOtherFields:      r.fromAside.OtherFields,
+		FromOtherFieldsTotal: r.fromAside.OtherFieldsTotal,
+		ToOtherFields:        r.toAside.OtherFields,
+		ToOtherFieldsTotal:   r.toAside.OtherFieldsTotal,
+	})
 }
 
 func parsePathFlags(args []string) (pathFlags, error) {
@@ -173,7 +185,7 @@ func runPath(ctx context.Context, opts Options, args []string) error {
 		})
 	}
 	if flags.Format == "json" {
-		err = writeLookupJSON(opts.Stdout, response)
+		err = response.writeJSON(opts.Stdout)
 	} else {
 		err = writePathText(termsafe.NewWriter(opts.Stdout), response)
 	}
@@ -252,8 +264,6 @@ func buildPathResponse(snapshot sem.ProviderSnapshot, flags pathFlags, read line
 	from, fromAside := resolve(flags.From)
 	to, toAside := resolve(flags.To)
 	response.fromAside, response.toAside = fromAside, toAside
-	response.FromOtherFields, response.FromOtherFieldsTotal = fromAside.OtherFields, fromAside.OtherFieldsTotal
-	response.ToOtherFields, response.ToOtherFieldsTotal = toAside.OtherFields, toAside.OtherFieldsTotal
 	for _, symbol := range from {
 		response.FromMatches = append(response.FromMatches, endpointForSymbol(symbol))
 	}

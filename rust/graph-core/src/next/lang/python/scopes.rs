@@ -514,7 +514,10 @@ pub(crate) fn export_stamp(file: &super::File) -> Option<[u8; 32]> {
     let projection = projection(file)?;
     let calls = projection.calls.lock().ok()?;
     let calls = calls.as_ref()?;
+    // A method body can change the inferred value of a field without
+    // changing the class exports. Include its source in the dependency.
     if calls.malformed
+        || file.symbols.iter().any(|s| s.kind == "field")
         || !calls.singletons.is_empty()
         || file
             .symbols

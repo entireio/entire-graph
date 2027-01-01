@@ -1,8 +1,9 @@
-stats files=3 parsed=3 symbols=51 relations=156 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=55 relations=165 partial_failures=0 completeness=ok
 languages Python=semantic
 file "bank.py" Python
 file "private.py" Python
 file "reports.py" Python
+file "ticket.py" Python
 external external:import:bank.Account import "bank.Account"
 external external:import:dataclasses import "dataclasses"
 external external:import:dataclasses.dataclass import "dataclasses.dataclass"
@@ -65,6 +66,10 @@ symbol Python:reports.py:method:Audited.audit 6-7 "def audit(self)" qualified "A
 symbol Python:reports.py:field:Audited.audits 7-7 "audits" qualified "Audited.audits" in Python:reports.py:class:Audited
 symbol Python:reports.py:function:report 10-11 "def report(account: bank.Account)"
 symbol Python:reports.py:function:checked 14-17 "def checked(value)"
+symbol Python:ticket.py:class:Ticket 1-9 "class Ticket"
+symbol Python:ticket.py:method:Ticket.__new__ 2-5 "def __new__(cls)" qualified "Ticket.__new__" in Python:ticket.py:class:Ticket
+symbol Python:ticket.py:field:Ticket.number 4-4 "number" qualified "Ticket.number" in Python:ticket.py:class:Ticket
+symbol Python:ticket.py:method:Ticket.first 7-9 "def first(cls)" qualified "Ticket.first" in Python:ticket.py:class:Ticket
 CALLS Python:bank.py:class:Owner -> external:symbol:dataclasses.dataclass import_external 0.78 external/external
 CALLS Python:bank.py:function:opened -> Python:bank.py:method:Account.__init__ type_inferred 0.82 file/symbol
 CALLS Python:bank.py:function:opened -> Python:bank.py:method:Account.deposit type_inferred 0.82 file/symbol
@@ -104,6 +109,9 @@ CONTAINS Python:private.py:class:Sub -> Python:private.py:method:Sub.__init__ ex
 CONTAINS Python:private.py:class:Sub -> Python:private.py:method:Sub.sub_key exact 1 file/symbol
 CONTAINS Python:reports.py:class:Audited -> Python:reports.py:field:Audited.audits exact 1 file/symbol
 CONTAINS Python:reports.py:class:Audited -> Python:reports.py:method:Audited.audit exact 1 file/symbol
+CONTAINS Python:ticket.py:class:Ticket -> Python:ticket.py:field:Ticket.number exact 1 file/symbol
+CONTAINS Python:ticket.py:class:Ticket -> Python:ticket.py:method:Ticket.__new__ exact 1 file/symbol
+CONTAINS Python:ticket.py:class:Ticket -> Python:ticket.py:method:Ticket.first exact 1 file/symbol
 DATA_FLOWS Python:bank.py:class:Savings -> Python:bank.py:function:opened exact 0.75 file/symbol
 DATA_FLOWS Python:bank.py:function:opened -> Python:bank.py:class:Savings exact 0.7 file/symbol
 DEFINES file:bank.py -> Python:bank.py:class:Account exact 1 file/symbol
@@ -157,6 +165,10 @@ DEFINES file:reports.py -> Python:reports.py:field:Audited.audits exact 1 file/s
 DEFINES file:reports.py -> Python:reports.py:function:checked exact 1 file/symbol
 DEFINES file:reports.py -> Python:reports.py:function:report exact 1 file/symbol
 DEFINES file:reports.py -> Python:reports.py:method:Audited.audit exact 1 file/symbol
+DEFINES file:ticket.py -> Python:ticket.py:class:Ticket exact 1 file/symbol
+DEFINES file:ticket.py -> Python:ticket.py:field:Ticket.number exact 1 file/symbol
+DEFINES file:ticket.py -> Python:ticket.py:method:Ticket.__new__ exact 1 file/symbol
+DEFINES file:ticket.py -> Python:ticket.py:method:Ticket.first exact 1 file/symbol
 EXTENDS Python:bank.py:class:Kind -> external:type:Enum name_only 0.8 external/external
 EXTENDS Python:bank.py:class:Point -> external:type:NamedTuple name_only 0.8 external/external
 EXTENDS Python:bank.py:class:Savings -> Python:bank.py:class:Account exact 0.9 file/symbol
@@ -199,6 +211,7 @@ READS_FIELD Python:private.py:method:Sub.sub_key -> Python:private.py:field:Sub.
 READS_FIELD Python:reports.py:function:checked -> Python:bank.py:field:Account.owner type_inferred 0.83 module/symbol
 READS_FIELD Python:reports.py:function:report -> Python:bank.py:field:Account.history type_inferred 0.83 module/symbol
 READS_FIELD Python:reports.py:method:Audited.audit -> Python:bank.py:field:Account.balance type_inferred 0.9 module/symbol
+READS_FIELD Python:ticket.py:method:Ticket.first -> Python:ticket.py:field:Ticket.number type_inferred 0.85 file/symbol
 USES_TYPE Python:bank.py:function:across -> Python:bank.py:class:Point exact 0.85 file/symbol
 USES_TYPE Python:bank.py:function:quoted -> Python:bank.py:class:Savings exact 0.85 file/symbol
 USES_TYPE Python:bank.py:function:total -> Python:bank.py:class:Account exact 0.85 file/symbol
@@ -221,4 +234,5 @@ WRITES_FIELD Python:private.py:method:Base.__init__ -> Python:private.py:field:B
 WRITES_FIELD Python:private.py:method:Base.__init__ -> Python:private.py:field:Base.width type_inferred 0.9 file/symbol
 WRITES_FIELD Python:private.py:method:Sub.__init__ -> Python:private.py:field:Sub.__key type_inferred 0.9 file/symbol
 WRITES_FIELD Python:reports.py:method:Audited.audit -> Python:reports.py:field:Audited.audits type_inferred 0.9 file/symbol
-records sha256 5a9f1d142ba30ff0cce07d092ecf1e985bfbc3e9c5fe3f99acdea20e1a42387c
+WRITES_FIELD Python:ticket.py:method:Ticket.__new__ -> Python:ticket.py:field:Ticket.number type_inferred 0.85 file/symbol
+records sha256 7317b7804f8905a6b868f171db2d6c191e5834228e70d64926fb6563354df6f4
