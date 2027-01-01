@@ -11,6 +11,9 @@ use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+mod csharp_locals;
+pub(crate) use csharp_locals::LocalTypes;
+
 /// A type (C#) or an inline module (Rust) that encloses code.
 pub(crate) struct Container {
     pub(crate) span: Range<usize>,
@@ -117,6 +120,7 @@ pub(crate) struct Scopes {
     /// C#: every name a declaration in the file spells verbatim, without
     /// its `@`.
     verbatim: HashSet<String>,
+    csharp: csharp_locals::LocalFacts,
 }
 
 /// The receiver chain of a C# call, as `Outer.Inner` in `Outer.Inner.Ping()`.
@@ -270,6 +274,7 @@ pub(crate) fn scopes(
         // items carry their own spans; only C# uses the enclosing block.
         let inner = if csharp {
             csharp_node(n, &block, &mut out, source);
+            csharp_locals::csharp_typed(n, &block, &mut out, source);
             out.receiver_chains
                 .extend(super::csharp_paths::receiver_chain(n, source));
             let opens_scope = matches!(
@@ -306,12 +311,22 @@ pub(crate) fn scopes(
             rust_node(n, &mut out, &text);
             block
         };
+        // A deconstruction on the left of foreach declares its names in
+        // the embedded statement. The collection has its own expressions.
+        let iteration = (csharp && n.ty() == b"foreach_statement")
+            .then(|| n.field(b"left").zip(n.field(b"body")))
+            .flatten();
         for c in n.children().into_iter().rev() {
-            pending.push((c, inner.clone()));
+            let scope = match iteration {
+                Some((left, body)) if c.id == left.id => body.start()..body.end(),
+                _ => inner.clone(),
+            };
+            pending.push((c, scope));
         }
     }
     if csharp {
         out.usings = super::csharp_paths::using_levels(root, source);
+        out.finish_locals();
     }
     Ok(out)
 }
@@ -642,7 +657,12 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
         declare(block.clone(), Some(name));
     }
     if ty == b"foreach_statement" {
-        declare(span.clone(), n.field(b"left"));
+        if let Some(body) = n.field(b"body") {
+            declare(
+                body.start()..body.end(),
+                n.field(b"left").filter(|l| l.ty() == b"identifier"),
+            );
+        }
     }
     out.verbatim.extend(verbatim);
     // A `set`, `init`, `add` or `remove` accessor, of a property, an

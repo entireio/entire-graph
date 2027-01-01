@@ -254,16 +254,28 @@ impl<'a> Calls<'a> {
         }
         let mut resolved = HashSet::new();
         for c in re!(r"\b(\w+)\s*\??\.\s*(\w+)\s*\??\.\s*(\w+)\s*[({]").captures_iter(block) {
-            if calls
-                .iter()
-                .any(|a| a.resolved && a.receiver == &c[2] && a.method == &c[3])
-            {
+            let Some(site) = c.get(0) else { continue };
+            // A bare C# call can refer to a different declaration from a
+            // chain ending in the same pair of names, even in one block.
+            if calls.iter().any(|a| {
+                a.resolved
+                    && a.receiver == &c[2]
+                    && a.method == &c[3]
+                    && (kotlin || a.arg_open == Some(site.end() - 1))
+            }) {
                 continue;
             }
             let owner = if matches!(&c[1], "this" | "base") {
                 from.container_id.as_str()
             } else {
-                let Some((ty, _)) = vars.methods.get(&c[1]) else {
+                // The root reads the same scoped binding as a direct call.
+                let scoped = (!kotlin)
+                    .then(|| vars.shadow_at(&c[1], site.start()))
+                    .flatten();
+                let Some(ty) = scoped
+                    .map(|(ty, _)| ty)
+                    .or_else(|| vars.methods.get(&c[1]).map(|(ty, _)| ty.as_str()))
+                else {
                     continue;
                 };
                 let Some(owner) = self.nearest(idx, from, ty, None) else {
@@ -289,7 +301,8 @@ impl<'a> Calls<'a> {
             else {
                 continue;
             };
-            if to.id == from.id || !resolved.insert((c[2].to_owned(), c[3].to_owned())) {
+            let target = (!kotlin).then_some(to.id.as_str());
+            if to.id == from.id || !resolved.insert((c[2].to_owned(), c[3].to_owned(), target)) {
                 continue;
             }
             let why = if kotlin {

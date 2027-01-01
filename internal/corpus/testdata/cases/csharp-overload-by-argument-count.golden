@@ -1,0 +1,80 @@
+stats files=1 parsed=1 symbols=19 relations=57 partial_failures=0 completeness=ok
+languages C#=semantic
+file "S.cs" C#
+symbol C#:S.cs:interface:IStore 2-2 "interface IStore"
+symbol C#:S.cs:method:IStore.Put#sig:1003c032fe273b0a 2-2 "void Put(int a)" qualified "IStore.Put" in C#:S.cs:interface:IStore
+symbol C#:S.cs:method:IStore.Put#sig:7f3e52e2342a07fd 2-2 "void Put(int a, int b)" qualified "IStore.Put" in C#:S.cs:interface:IStore
+symbol C#:S.cs:class:Shelf 3-7 "class Shelf : IStore"
+symbol C#:S.cs:method:Shelf.Put#sig:d2f9b2c5c39f2c7b 5-5 "public void Put(int a)" qualified "Shelf.Put" in C#:S.cs:class:Shelf
+symbol C#:S.cs:method:Shelf.Put#sig:01487dd40f13b7f8 6-6 "public void Put(int a, int b)" qualified "Shelf.Put" in C#:S.cs:class:Shelf
+symbol C#:S.cs:class:Basket 8-15 "class Basket"
+symbol C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e 10-10 "public void Add()" qualified "Basket.Add" in C#:S.cs:class:Basket
+symbol C#:S.cs:method:Basket.Add#sig:ba681c2d39af9b7b 11-11 "public void Add(string name, int count = 1)" qualified "Basket.Add" in C#:S.cs:class:Basket
+symbol C#:S.cs:method:Basket.Add#sig:163f8bd475f4752b 12-12 "public void Add(string name, int count, (int, int) size)" qualified "Basket.Add" in C#:S.cs:class:Basket
+symbol C#:S.cs:method:Basket.Move#sig:65532bce24631764 13-13 "public void Move(int a)" qualified "Basket.Move" in C#:S.cs:class:Basket
+symbol C#:S.cs:method:Basket.Move#sig:61137e66c9e20bbc 14-14 "public void Move(string a)" qualified "Basket.Move" in C#:S.cs:class:Basket
+symbol C#:S.cs:class:Use 16-24 "class Use"
+symbol C#:S.cs:method:Use.None 18-18 "void None(Basket b)" qualified "Use.None" in C#:S.cs:class:Use
+symbol C#:S.cs:method:Use.One 19-19 "void One(Basket b)" qualified "Use.One" in C#:S.cs:class:Use
+symbol C#:S.cs:method:Use.Three 20-20 "void Three(Basket b)" qualified "Use.Three" in C#:S.cs:class:Use
+symbol C#:S.cs:method:Use.Both 21-21 "void Both(Basket b)" qualified "Use.Both" in C#:S.cs:class:Use
+symbol C#:S.cs:method:Use.Same 22-22 "void Same(Basket b)" qualified "Use.Same" in C#:S.cs:class:Use
+symbol C#:S.cs:method:Use.Through 23-23 "void Through(IStore s)" qualified "Use.Through" in C#:S.cs:class:Use
+CALLS C#:S.cs:method:Use.Both -> C#:S.cs:method:Basket.Add#sig:163f8bd475f4752b type_inferred 0.83 file/symbol
+CALLS C#:S.cs:method:Use.Both -> C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e type_inferred 0.83 file/symbol
+CALLS C#:S.cs:method:Use.None -> C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e type_inferred 0.83 file/symbol
+CALLS C#:S.cs:method:Use.One -> C#:S.cs:method:Basket.Add#sig:ba681c2d39af9b7b type_inferred 0.83 file/symbol
+CALLS C#:S.cs:method:Use.Same -> C#:S.cs:method:Basket.Move#sig:65532bce24631764 type_inferred 0.83 file/symbol
+CALLS C#:S.cs:method:Use.Three -> C#:S.cs:method:Basket.Add#sig:163f8bd475f4752b type_inferred 0.83 file/symbol
+CALLS C#:S.cs:method:Use.Through -> C#:S.cs:method:IStore.Put#sig:7f3e52e2342a07fd type_inferred 0.83 file/symbol
+CALLS C#:S.cs:method:Use.Through -> C#:S.cs:method:Shelf.Put#sig:01487dd40f13b7f8 type_inferred 0.7 file/symbol
+CONTAINS C#:S.cs:class:Basket -> C#:S.cs:method:Basket.Add#sig:163f8bd475f4752b exact 1 file/symbol
+CONTAINS C#:S.cs:class:Basket -> C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e exact 1 file/symbol
+CONTAINS C#:S.cs:class:Basket -> C#:S.cs:method:Basket.Add#sig:ba681c2d39af9b7b exact 1 file/symbol
+CONTAINS C#:S.cs:class:Basket -> C#:S.cs:method:Basket.Move#sig:61137e66c9e20bbc exact 1 file/symbol
+CONTAINS C#:S.cs:class:Basket -> C#:S.cs:method:Basket.Move#sig:65532bce24631764 exact 1 file/symbol
+CONTAINS C#:S.cs:class:Shelf -> C#:S.cs:method:Shelf.Put#sig:01487dd40f13b7f8 exact 1 file/symbol
+CONTAINS C#:S.cs:class:Shelf -> C#:S.cs:method:Shelf.Put#sig:d2f9b2c5c39f2c7b exact 1 file/symbol
+CONTAINS C#:S.cs:class:Use -> C#:S.cs:method:Use.Both exact 1 file/symbol
+CONTAINS C#:S.cs:class:Use -> C#:S.cs:method:Use.None exact 1 file/symbol
+CONTAINS C#:S.cs:class:Use -> C#:S.cs:method:Use.One exact 1 file/symbol
+CONTAINS C#:S.cs:class:Use -> C#:S.cs:method:Use.Same exact 1 file/symbol
+CONTAINS C#:S.cs:class:Use -> C#:S.cs:method:Use.Three exact 1 file/symbol
+CONTAINS C#:S.cs:class:Use -> C#:S.cs:method:Use.Through exact 1 file/symbol
+CONTAINS C#:S.cs:interface:IStore -> C#:S.cs:method:IStore.Put#sig:1003c032fe273b0a exact 1 file/symbol
+CONTAINS C#:S.cs:interface:IStore -> C#:S.cs:method:IStore.Put#sig:7f3e52e2342a07fd exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:class:Basket exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:class:Shelf exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:class:Use exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:interface:IStore exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Basket.Add#sig:163f8bd475f4752b exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Basket.Add#sig:ba681c2d39af9b7b exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Basket.Move#sig:61137e66c9e20bbc exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Basket.Move#sig:65532bce24631764 exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:IStore.Put#sig:1003c032fe273b0a exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:IStore.Put#sig:7f3e52e2342a07fd exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Shelf.Put#sig:01487dd40f13b7f8 exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Shelf.Put#sig:d2f9b2c5c39f2c7b exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Use.Both exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Use.None exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Use.One exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Use.Same exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Use.Three exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:Use.Through exact 1 file/symbol
+IMPLEMENTS C#:S.cs:class:Shelf -> C#:S.cs:interface:IStore exact 0.7 file/symbol
+OVERRIDES C#:S.cs:method:Shelf.Put#sig:d2f9b2c5c39f2c7b -> C#:S.cs:method:IStore.Put#sig:1003c032fe273b0a exact 0.85 module/symbol
+PARAM_TYPE C#:S.cs:method:Use.Both -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+PARAM_TYPE C#:S.cs:method:Use.None -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+PARAM_TYPE C#:S.cs:method:Use.One -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+PARAM_TYPE C#:S.cs:method:Use.Same -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+PARAM_TYPE C#:S.cs:method:Use.Three -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+PARAM_TYPE C#:S.cs:method:Use.Through -> C#:S.cs:interface:IStore import_resolved 0.85 module/symbol
+SIMILAR_TO C#:S.cs:method:IStore.Put#sig:1003c032fe273b0a -> C#:S.cs:method:IStore.Put#sig:7f3e52e2342a07fd pattern 1 workspace/symbol
+USES_TYPE C#:S.cs:method:Use.Both -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+USES_TYPE C#:S.cs:method:Use.None -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+USES_TYPE C#:S.cs:method:Use.One -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+USES_TYPE C#:S.cs:method:Use.Same -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+USES_TYPE C#:S.cs:method:Use.Three -> C#:S.cs:class:Basket import_resolved 0.85 module/symbol
+USES_TYPE C#:S.cs:method:Use.Through -> C#:S.cs:interface:IStore import_resolved 0.85 module/symbol
+records sha256 a976e7eee53f5684209f63720f12c06d2cc9c63e98c454f9e15e804a5b68acb8

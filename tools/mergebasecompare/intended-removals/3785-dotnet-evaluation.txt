@@ -1,0 +1,6 @@
+cases/csharp-local-evaluation full relation CALLS "C#:Order.cs:method:Work.After" -> "C#:Order.cs:method:Child.Run" # The nested ref call has returned and replaced the child before this read.
+cases/csharp-local-evaluation full relation CALLS "C#:Order.cs:method:Work.Arity" -> "C#:Order.cs:method:Child.Run" # Only the zero-argument overload returns Child. Both one-argument overloads return Parent.
+cases/csharp-local-evaluation full relation CALLS "C#:Order.cs:method:Work.Ambiguous" -> "C#:Order.cs:method:Parent.Run" # The dynamic argument could select either factory result. A single target is unsupported.
+cases/csharp-local-evaluation full relation CALLS "C#:Order.cs:method:Work.Shadow" -> "C#:Order.cs:method:Child.Run" # The parameter hides the factory so its return type cannot determine this receiver.
+cases/csharp-local-evaluation full relation CALLS "C#:Order.cs:method:Work.Before" -> "C#:Order.cs:method:Parent.Run" # The call precedes the loop that replaces the child.
+cases/csharp-local-evaluation full relation CALLS "C#:Order.cs:method:Work.Fresh" -> "C#:Order.cs:method:Parent.Run" # Each iteration constructs a fresh child before the call.

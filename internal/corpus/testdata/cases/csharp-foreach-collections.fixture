@@ -1,0 +1,25 @@
+fixture-archive v1
+file "Batch.cs" 553
+using System.Collections.Generic;
+
+class Job {
+    public void Run() {}
+    public void Run(string name) {}
+}
+class Other { public void Run() {} }
+class List<T> {
+    public IEnumerator<Other> GetEnumerator() { yield break; }
+}
+class Batch {
+    void Replaced(Job[] jobs, Job[] other) {
+        jobs = other;
+        foreach (var job in jobs) job.Run(/* label */ "one, two");
+    }
+    void Custom(List<Job> jobs) {
+        foreach (var job in jobs) job.Run();
+    }
+    void Unknown(dynamic jobs) {
+        foreach (var job in jobs) job.Run();
+    }
+}
+

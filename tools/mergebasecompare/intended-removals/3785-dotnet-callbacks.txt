@@ -1,0 +1,5 @@
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Arguments" -> "C#:Callbacks.cs:method:Base.Run" # The second argument runs on Child before the first argument can be invoked.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Called" -> "C#:Callbacks.cs:method:Child.Run" # The invoked callback replaced the child with the Base parameter before the read.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Fresh" -> "C#:Callbacks.cs:method:Base.Run" # Each call creates a new child before reading the local.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Immediate" -> "C#:Callbacks.cs:method:Base.Run" # The only call precedes the assignment of a base instance.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Nested" -> "C#:Callbacks.cs:method:Base.Run" # The outer callback never runs so its nested call cannot replace the child.

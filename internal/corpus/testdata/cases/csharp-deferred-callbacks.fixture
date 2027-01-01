@@ -1,0 +1,54 @@
+fixture-archive v1
+file "Deferred.cs" 6008
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+namespace Deferred;
+class Base { public virtual void Run() {} }
+class Child : Base { public override void Run() {} }
+class Work
+{
+    void Lambda() { Base x = new Base(); Func<Task> set = async () => { await Task.Yield(); x = new Child(); }; set(); x.Run(); }
+    void Local() { Base x = new Base(); async Task Set() { await Task.Yield(); x = new Child(); } Set(); x.Run(); }
+    void Void() { Base x = new Base(); async void Set() { await Task.Yield(); x = new Child(); } Set(); x.Run(); }
+    void Anonymous() { Base x = new Base(); Action set = async delegate { await Task.Yield(); x = new Child(); }; set(); x.Run(); }
+    void Copy() { Base x = new Base(); Action set = async () => { await Task.Yield(); x = new Child(); }; Action copy = set; copy.Invoke(); x.Run(); }
+    void Nested() { Base x = new Base(); void Set() { x = new Child(); } Action later = async () => { await Task.Yield(); Set(); }; later(); x.Run(); }
+    void Wrapper() { Base x = new Base(); Action later = async () => { await Task.Yield(); x = new Child(); }; void Start() { later(); } Start(); x.Run(); }
+    void Reset() { Base x = new Child(); Action later = async () => { await Task.Yield(); x = new Base(); }; later(); x = new Child(); x.Run(); }
+    void BothSides() { Base x = new Base(); Action set = async () => { x = new Child(); await Task.Yield(); x = new Base(); }; set(); x.Run(); }
+    void Prefix() { Base x = new Base(); Action set = async () => { x = new Child(); await Task.Yield(); }; set(); x.Run(); }
+    void SyncTask() { Base x = new Base(); Task Set() { x = new Child(); return Task.CompletedTask; } Set(); x.Run(); }
+    void SyncNested() { Base x = new Base(); void Set() { Action later = async () => { await Task.Yield(); x = new Base(); }; x = new Child(); } Set(); x.Run(); }
+    void SyncName() { Base x = new Base(); void Set() { int yield = 1; x = new Child(); } Set(); x.Run(); }
+    void Iterator() { Base x = new Base(); IEnumerable<int> Set() { x = new Child(); yield return 1; } Set(); x.Run(); }
+    void NoIteration() { Base x = new Child(); IEnumerable<int> Set() { x = new Base(); yield break; } Set(); x.Run(); }
+    void YieldBreak() { Base x = new Base(); IEnumerable<int> Set() { x = new Child(); yield break; } Set(); x.Run(); }
+    void IteratorCopy() { Base x = new Base(); IEnumerable<int> Set() { x = new Child(); yield return 1; } Func<IEnumerable<int>> copy = Set; copy(); x.Run(); }
+    void Enumerated() { Base x = new Child(); IEnumerable<int> Set() { x = new Base(); yield return 1; } var sequence = Set(); x = new Child(); foreach (int n in sequence) {} x.Run(); }
+    void SyncOuter() { Base x = new Base(); void Set() { IEnumerable<int> Other() { yield return 1; } x = new Child(); } Set(); x.Run(); }
+    void AsyncIterator() { Base x = new Base(); async IAsyncEnumerable<int> Set() { x = new Child(); await Task.Yield(); yield return 1; } Set(); x.Run(); }
+    void DelayedRead() { Base x = new Child(); Action read = async () => { await Task.Yield(); x.Run(); }; read(); x = new Base(); }
+    void EarlyRead() { Base x = new Child(); Action read = async () => { x.Run(); await Task.Yield(); }; read(); x = new Base(); }
+    void ResumedWrite() { Base x = new Base(); Action set = async () => { await Task.Yield(); x = new Child(); x.Run(); }; set(); }
+    async Task Awaited() { Base x = new Base(); Func<Task> set = async () => { await Task.Yield(); x = new Child(); }; await set(); x.Run(); }
+    async Task AwaitedLocal() { Base x = new Base(); async Task Set() { await Task.Yield(); x = new Child(); } await Set(); x.Run(); }
+    async Task AwaitedReset() { Base x = new Base(); async Task Set() { await Task.Yield(); x = new Base(); } await Set(); x = new Child(); x.Run(); }
+    async Task AwaitedWrapper() { Base x = new Child(); async Task Late() { await Task.Yield(); x = new Base(); } Task Start() { Late(); return Task.CompletedTask; } await Start(); x = new Child(); x.Run(); }
+    void Suppressed() { var x = new Child()!; x.Run(); }
+    void Parenthesized() { var x = ((new Child())!)!; x.Run(); }
+    void Assigned() { Base x = new Base(); x = new Child()!; x.Run(); }
+    void SuppressedReset() { Base x = new Child()!; x = (new Base())!; x.Run(); }
+    async Task Configured() { Base x = new Base(); async Task Set() { await Task.Yield(); x = new Child(); } await Set().ConfigureAwait(false); x.Run(); }
+    async Task ConfiguredCopy() { Base x = new Base(); Func<Task> set = async () => { await Task.Yield(); x = new Child(); }; Func<Task> copy = set; await (copy()!).ConfigureAwait(true); x.Run(); }
+    async Task ConfiguredValue() { Base x = new Base(); async ValueTask Set() { await Task.Yield(); x = new Child(); } await Set().AsTask().ConfigureAwait(false); x.Run(); }
+    void Unobserved() { Base x = new Base(); async Task Set() { await Task.Yield(); x = new Child(); } Set().ConfigureAwait(false); x.Run(); }
+    void Completed() { Base x = new Base(); Action set = async () => { await Task.CompletedTask; x = new Child(); }; set(); x.Run(); }
+    void Result() { Base x = new Base(); async Task Set() { await Task.FromResult(42).ConfigureAwait(false); x = new Child(); } Set(); x.Run(); }
+    void CompletedLocal() { Base x = new Base(); var gate = Task.CompletedTask; async Task Set() { await gate; x = new Child(); } Set(); x.Run(); }
+    void CompletedReset() { Base x = new Child(); async Task Set() { await Task.CompletedTask; x = new Base(); } Set(); x = new Child(); x.Run(); }
+    void MaybeReady(Task gate) { Base x = new Child(); Action set = async () => { await gate; x = new Base(); }; set(); x.Run(); }
+    void ChangedGate(Task other) { Base x = new Base(); var gate = Task.CompletedTask; gate = other; async Task Set() { await gate; x = new Child(); } Set(); x.Run(); }
+    void Forced() { Base x = new Base(); async Task Set() { await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding); x = new Child(); } Set(); x.Run(); }
+}
+

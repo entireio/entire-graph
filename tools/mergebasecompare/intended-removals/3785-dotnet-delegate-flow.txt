@@ -1,0 +1,14 @@
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.ClearedOnReturn" -> "C#:Callbacks.cs:method:Base.Run" # The callback clears the writer before returning to its caller.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Equality" -> "C#:Callbacks.cs:method:Base.Run" # Comparing the delegate with its copy never invokes the writer.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.InnerContinue" -> "C#:Callbacks.cs:method:Base.Run" # The jump only restarts the inner loop, so the outer loop still clears the writer.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.MayCall" -> "C#:Callbacks.cs:method:Child.Run" # The call can be skipped, leaving the original Base instance.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.MayClear" -> "C#:Callbacks.cs:method:Child.Run" # A null delegate can skip the conditional invocation.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.MayReplace" -> "C#:Callbacks.cs:method:Child.Run" # A replacement can make the invoked delegate a no-op.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.MayReturn" -> "C#:Callbacks.cs:method:Child.Run" # An early return can leave the original Base instance unchanged.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.MayStore" -> "C#:Callbacks.cs:method:Child.Run" # Storing the writer does not guarantee it runs before the read.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.MayWrite" -> "C#:Callbacks.cs:method:Child.Run" # The conditional assignment can leave the original Base instance unchanged.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.OrderedReset" -> "C#:Callbacks.cs:method:Child.Run" # The final assignment of Base follows the nested call that sets Child.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.Pattern" -> "C#:Callbacks.cs:method:Base.Run" # The null pattern checks the delegate without invoking it.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.ReentryReset" -> "C#:Callbacks.cs:method:Base.Run" # Each invocation clears the writer before returning.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.ResetBeforeJump" -> "C#:Callbacks.cs:method:Base.Run" # The delegate is cleared before control can jump to another iteration.
+cases/csharp-callback-receivers full relation CALLS "C#:Callbacks.cs:method:Work.UncalledSetup" -> "C#:Callbacks.cs:method:Base.Run" # The delegate holding the writer is never assigned because its setup never runs.

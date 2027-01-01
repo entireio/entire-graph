@@ -1,0 +1,74 @@
+stats files=1 parsed=1 symbols=20 relations=50 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Casts.cs" C#
+symbol C#:Casts.cs:interface:IJob 2-2 "interface IJob"
+symbol C#:Casts.cs:method:IJob.Run 2-2 "void Run()" qualified "IJob.Run" in C#:Casts.cs:interface:IJob
+symbol C#:Casts.cs:class:Worker 3-3 "class Worker : IJob"
+symbol C#:Casts.cs:method:Worker.Run 3-3 "public void Run()" qualified "Worker.Run" in C#:Casts.cs:class:Worker
+symbol C#:Casts.cs:class:Job 4-4 "class Job"
+symbol C#:Casts.cs:method:Job.Run 4-4 "public void Run()" qualified "Job.Run" in C#:Casts.cs:class:Job
+symbol C#:Casts.cs:class:Special 5-5 "class Special : Job"
+symbol C#:Casts.cs:method:Special.Run 5-5 "public new void Run()" qualified "Special.Run" in C#:Casts.cs:class:Special
+symbol C#:Casts.cs:class:T 6-6 "class T"
+symbol C#:Casts.cs:method:T.Run 6-6 "public void Run()" qualified "T.Run" in C#:Casts.cs:class:T
+symbol C#:Casts.cs:class:Use 7-18 "class Use"
+symbol C#:Casts.cs:field:Use.target 9-9 "target Job" qualified "Use.target" in C#:Casts.cs:class:Use
+symbol C#:Casts.cs:method:Use.Inferred 10-10 "void Inferred(object input)" qualified "Use.Inferred" in C#:Casts.cs:class:Use
+symbol C#:Casts.cs:method:Use.Wrapped 11-11 "void Wrapped(object input)" qualified "Use.Wrapped" in C#:Casts.cs:class:Use
+symbol C#:Casts.cs:method:Use.Upcast 12-12 "void Upcast()" qualified "Use.Upcast" in C#:Casts.cs:class:Use
+symbol C#:Casts.cs:method:Use.Explicit 13-13 "void Explicit(object input)" qualified "Use.Explicit" in C#:Casts.cs:class:Use
+symbol C#:Casts.cs:method:Use.Nested 14-14 "void Nested(object input)" qualified "Use.Nested" in C#:Casts.cs:class:Use
+symbol C#:Casts.cs:method:Use.Contract 15-15 "void Contract(object input)" qualified "Use.Contract" in C#:Casts.cs:class:Use
+symbol C#:Casts.cs:method:Use.Unknown 16-16 "void Unknown(object input)" qualified "Use.Unknown" in C#:Casts.cs:class:Use
+symbol C#:Casts.cs:method:Use.Parameter 17-17 "void Parameter<T>(object input) where T : IJob" qualified "Use.Parameter" in C#:Casts.cs:class:Use
+CALLS C#:Casts.cs:method:Use.Contract -> C#:Casts.cs:method:IJob.Run type_inferred 0.85 file/symbol
+CALLS C#:Casts.cs:method:Use.Contract -> C#:Casts.cs:method:Worker.Run type_inferred 0.7 file/symbol
+CALLS C#:Casts.cs:method:Use.Explicit -> C#:Casts.cs:method:Job.Run type_inferred 0.85 file/symbol
+CALLS C#:Casts.cs:method:Use.Inferred -> C#:Casts.cs:method:Job.Run type_inferred 0.85 file/symbol
+CALLS C#:Casts.cs:method:Use.Nested -> C#:Casts.cs:method:Job.Run type_inferred 0.85 file/symbol
+CALLS C#:Casts.cs:method:Use.Upcast -> C#:Casts.cs:method:Job.Run type_inferred 0.85 file/symbol
+CALLS C#:Casts.cs:method:Use.Wrapped -> C#:Casts.cs:method:Special.Run type_inferred 0.85 file/symbol
+CONSTRUCTS C#:Casts.cs:field:Use.target -> C#:Casts.cs:class:Job import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Casts.cs:method:Use.Upcast -> C#:Casts.cs:class:Special import_resolved 0.86 module/symbol
+CONTAINS C#:Casts.cs:class:Job -> C#:Casts.cs:method:Job.Run exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Special -> C#:Casts.cs:method:Special.Run exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:T -> C#:Casts.cs:method:T.Run exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Use -> C#:Casts.cs:field:Use.target exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Use -> C#:Casts.cs:method:Use.Contract exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Use -> C#:Casts.cs:method:Use.Explicit exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Use -> C#:Casts.cs:method:Use.Inferred exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Use -> C#:Casts.cs:method:Use.Nested exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Use -> C#:Casts.cs:method:Use.Parameter exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Use -> C#:Casts.cs:method:Use.Unknown exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Use -> C#:Casts.cs:method:Use.Upcast exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Use -> C#:Casts.cs:method:Use.Wrapped exact 1 file/symbol
+CONTAINS C#:Casts.cs:class:Worker -> C#:Casts.cs:method:Worker.Run exact 1 file/symbol
+CONTAINS C#:Casts.cs:interface:IJob -> C#:Casts.cs:method:IJob.Run exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:class:Job exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:class:Special exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:class:T exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:class:Use exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:class:Worker exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:field:Use.target exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:interface:IJob exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:IJob.Run exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Job.Run exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Special.Run exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:T.Run exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Use.Contract exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Use.Explicit exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Use.Inferred exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Use.Nested exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Use.Parameter exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Use.Unknown exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Use.Upcast exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Use.Wrapped exact 1 file/symbol
+DEFINES file:Casts.cs -> C#:Casts.cs:method:Worker.Run exact 1 file/symbol
+EXTENDS C#:Casts.cs:class:Special -> C#:Casts.cs:class:Job exact 0.7 file/symbol
+IMPLEMENTS C#:Casts.cs:class:Worker -> C#:Casts.cs:interface:IJob exact 0.7 file/symbol
+INHERITS C#:Casts.cs:class:Special -> C#:Casts.cs:class:Job exact 0.7 file/symbol
+OVERRIDES C#:Casts.cs:method:Special.Run -> C#:Casts.cs:method:Job.Run exact 0.85 module/symbol
+OVERRIDES C#:Casts.cs:method:Worker.Run -> C#:Casts.cs:method:IJob.Run exact 0.85 module/symbol
+USES_TYPE C#:Casts.cs:class:Use -> C#:Casts.cs:class:Job import_resolved 0.85 module/symbol
+USES_TYPE C#:Casts.cs:method:Use.Parameter -> C#:Casts.cs:interface:IJob import_resolved 0.85 module/symbol
+records sha256 9b9647483a390ae6765d9db08d9f0acd63a2a7a42424897e02a7bae21dfac9e2
