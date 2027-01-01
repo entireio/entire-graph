@@ -28,7 +28,7 @@ static bool at_terminator(TSLexer *lexer, const Word *word, bool indented) {
         (lexer->lookahead == '\n' || lexer->lookahead == '\r' || lexer->eof(lexer));
 }
 
-static inline bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
+static inline bool scan_heredoc_token(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     Heredoc *heredoc = array_front(&scanner->open_heredocs);
     if (!heredoc->started && valid_symbols[HEREDOC_BODY_START] &&
         (lexer->lookahead == '\n' || lexer->lookahead == '\r')) {
@@ -81,4 +81,12 @@ static inline bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer, const 
             advance(lexer);
         }
     }
+}
+
+static inline bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
+    uint32_t start = graph_lexer_byte(lexer);
+    if (!scan_heredoc_token(scanner, lexer, valid_symbols)) return false;
+    if (ruby_content && lexer->result_symbol == HEREDOC_CONTENT)
+        ruby_content(ruby_data, start, graph_lexer_byte(lexer));
+    return true;
 }

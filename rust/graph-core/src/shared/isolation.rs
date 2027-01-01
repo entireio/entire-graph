@@ -10,8 +10,11 @@ extern "C" {
     fn tree_sitter_c() -> *const c_void;
     fn tree_sitter_cpp() -> *const c_void;
     fn tree_sitter_antt() -> *const c_void;
-    fn graph_ruby_start(shifts: *const u8);
-    fn graph_ruby_needs_replay() -> bool;
+    fn graph_ruby_start(
+        data: *mut c_void,
+        shift: Option<unsafe extern "C" fn(*mut c_void, u32) -> bool>,
+        content: Option<unsafe extern "C" fn(*mut c_void, u32, u32)>,
+    );
     #[cfg(test)]
     static ts_current_malloc: unsafe extern "C" fn(usize) -> *mut c_void;
     fn graph_worker_init();
@@ -408,13 +411,67 @@ fn worker_process() {
     }
 }
 
-// Ruby lexes a quoted operand differently after a known local than after
-// a command. Walk the shift interpretation once, in declaration order.
-// Keep positions, not spellings, so shadowing cannot leak across scopes.
-fn ruby_local_shifts(root: Node, src: &[u8]) -> Vec<u8> {
-    use std::collections::HashSet;
-    let mut shifts = vec![0; src.len() + 1];
-    let mut scopes = vec![HashSet::new()];
+// The first tree is provisional: what looks like a binding can turn out
+// to be literal text. Keep the origin of each decision until the scanner
+// identifies the actual body tokens, including stacked and nested bodies.
+#[derive(Clone, Copy)]
+enum Operand {
+    Command,
+    Value,
+    Local(u32),
+}
+
+#[derive(Default)]
+struct RubyBindings {
+    quotes: std::collections::HashMap<u32, Operand>,
+    previous: std::collections::HashMap<u32, u32>,
+    literal: Vec<bool>,
+}
+
+impl RubyBindings {
+    // The worker owns this context for both synchronous parser calls.
+    // No callback outlives the parse or runs on the watchdog thread.
+    unsafe extern "C" fn discover(data: *mut c_void, pos: u32) -> bool {
+        let bindings = &mut *data.cast::<Self>();
+        bindings.quotes.insert(pos, Operand::Command);
+        true
+    }
+
+    unsafe extern "C" fn content(data: *mut c_void, start: u32, end: u32) {
+        let bindings = &mut *data.cast::<Self>();
+        if let Some(span) = bindings.literal.get_mut(start as usize..end as usize) {
+            span.fill(true);
+        }
+    }
+
+    unsafe extern "C" fn is_shift(data: *mut c_void, pos: u32) -> bool {
+        let bindings = &mut *data.cast::<Self>();
+        match bindings.quotes.get(&pos).copied() {
+            Some(Operand::Value) => true,
+            Some(Operand::Local(first)) => {
+                // A body can contain another assignment to a real local.
+                // Bypass discarded bindings once, even for repeated uses.
+                let mut current = first;
+                while bindings.literal[current as usize] {
+                    let Some(&prev) = bindings.previous.get(&current) else {
+                        bindings.previous.remove(&first);
+                        return false;
+                    };
+                    current = prev;
+                }
+                if current != first {
+                    bindings.previous.insert(first, current);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+fn ruby_local_shifts(root: Node, src: &[u8], bindings: &mut RubyBindings) {
+    use std::collections::HashMap;
+    let mut scopes: Vec<HashMap<&[u8], u32>> = vec![HashMap::new()];
     let mut base = 0;
     let mut todo = vec![(Some(root), base)];
     while let Some((node, previous)) = todo.pop() {
@@ -424,7 +481,17 @@ fn ruby_local_shifts(root: Node, src: &[u8]) -> Vec<u8> {
             continue;
         };
         let children = node.children();
-        let scope = scopes.len() - 1;
+        let mut declare = |n: Node| {
+            let name = n.text(src);
+            let pos = unsafe { ts_node_start_byte(n) };
+            if let Some(&older) = scopes[base..].iter().rev().find_map(|s| s.get(name)) {
+                if older < pos {
+                    bindings.previous.insert(pos, older);
+                }
+            }
+            let scope = scopes.len() - 1;
+            scopes[scope].insert(name, pos);
+        };
         match node.ty() {
             b"method" | b"singleton_method" | b"class" | b"module" | b"singleton_class"
             | b"block" | b"do_block" | b"lambda" => {
@@ -432,12 +499,12 @@ fn ruby_local_shifts(root: Node, src: &[u8]) -> Vec<u8> {
                 if !matches!(node.ty(), b"block" | b"do_block" | b"lambda") {
                     base = scopes.len();
                 }
-                scopes.push(HashSet::new());
+                scopes.push(HashMap::new());
             }
             b"assignment" | b"operator_assignment" | b"for" => {
                 if let Some(left) = node.field(b"left").or_else(|| node.field(b"pattern")) {
                     if left.ty() == b"identifier" {
-                        scopes[scope].insert(left.text(src));
+                        declare(left);
                     }
                 }
             }
@@ -448,9 +515,9 @@ fn ruby_local_shifts(root: Node, src: &[u8]) -> Vec<u8> {
             | b"destructured_parameter" => {
                 for child in &children {
                     if child.ty() == b"identifier" {
-                        scopes[scope].insert(child.text(src));
+                        declare(*child);
                     } else if let Some(name) = child.field(b"name") {
-                        scopes[scope].insert(name.text(src));
+                        declare(name);
                     }
                 }
             }
@@ -458,18 +525,25 @@ fn ruby_local_shifts(root: Node, src: &[u8]) -> Vec<u8> {
                 if let (Some(left), Some(op)) = (node.field(b"left"), node.field(b"operator")) {
                     // A receiver-qualified command can also take a heredoc.
                     // With an explicit argument list the call is already complete.
-                    let operand = match left.ty() {
-                        b"identifier" => scopes[base..]
-                            .iter()
-                            .rev()
-                            .any(|s| s.contains(left.text(src))),
-                        b"call" => {
-                            left.field(b"arguments").is_some() || left.field(b"block").is_some()
+                    if op.ty() == b"<<" {
+                        if let Some(decision) =
+                            bindings.quotes.get_mut(&unsafe { ts_node_end_byte(op) })
+                        {
+                            *decision = match left.ty() {
+                                b"identifier" => scopes[base..]
+                                    .iter()
+                                    .rev()
+                                    .find_map(|s| s.get(left.text(src)).copied())
+                                    .map_or(Operand::Command, Operand::Local),
+                                b"call"
+                                    if left.field(b"arguments").is_none()
+                                        && left.field(b"block").is_none() =>
+                                {
+                                    Operand::Command
+                                }
+                                _ => Operand::Value,
+                            };
                         }
-                        _ => true,
-                    };
-                    if op.ty() == b"<<" && operand {
-                        shifts[unsafe { ts_node_end_byte(op) } as usize] = 1;
                     }
                 }
             }
@@ -477,7 +551,10 @@ fn ruby_local_shifts(root: Node, src: &[u8]) -> Vec<u8> {
         }
         todo.extend(children.into_iter().rev().map(|n| (Some(n), base)));
     }
-    shifts
+}
+
+fn ruby_remaining(micros: u64, elapsed: u64) -> u64 {
+    micros.saturating_sub(elapsed)
 }
 
 pub fn serve() -> io::Result<()> {
@@ -526,10 +603,10 @@ pub fn serve() -> io::Result<()> {
         }
         src.resize(size, 0);
         input.read_exact(&mut src)?;
-        DEADLINE.store(
-            origin.elapsed().as_micros() as u64 + budget.min(TIMEOUT_MICROS),
-            Relaxed,
-        );
+        let started = origin.elapsed().as_micros() as u64;
+        let budget = budget.min(TIMEOUT_MICROS);
+        DEADLINE.store(started + budget, Relaxed);
+
         // Only this thread touches the parser, allocator and scanner globals.
         unsafe {
             graph_worker_begin(size);
@@ -546,7 +623,6 @@ pub fn serve() -> io::Result<()> {
             if !ts_parser_set_language(parser, grammar) {
                 std::process::exit(83);
             }
-            ts_parser_set_timeout_micros(parser, micros.max(1));
             #[cfg(test)]
             if grammar == tree_sitter_python() {
                 match id[1] {
@@ -560,22 +636,51 @@ pub fn serve() -> io::Result<()> {
                     _ => {}
                 }
             }
-            let ruby = grammar == tree_sitter_ruby();
-            if ruby {
-                graph_ruby_start(std::ptr::null());
-            }
-            let parse = || {
+            let parse = |limit| {
+                // A zero native timeout would disable the limit.
+                if limit == 0 {
+                    return std::ptr::null_mut();
+                }
+                ts_parser_set_timeout_micros(parser, limit);
                 ts_parser_parse_string(parser, std::ptr::null(), src.as_ptr().cast(), size as u32)
             };
-            let mut tree = parse();
-            if ruby && !tree.is_null() && graph_ruby_needs_replay() {
-                // Both passes share the same worker deadline and allocation cap.
-                let shifts = ruby_local_shifts(ts_tree_root_node(tree), &src);
-                ts_tree_delete(tree);
-                graph_ruby_start(shifts.as_ptr());
-                tree = parse();
-                graph_ruby_start(std::ptr::null());
-            }
+            let tree = if grammar == tree_sitter_ruby() {
+                let mut bindings = RubyBindings::default();
+                let micros = micros.min(budget);
+                let elapsed = || origin.elapsed().as_micros() as u64 - started;
+                graph_ruby_start(
+                    std::ptr::addr_of_mut!(bindings).cast(),
+                    Some(RubyBindings::discover),
+                    None,
+                );
+                let mut tree = parse(ruby_remaining(micros, elapsed()));
+                if !tree.is_null() && !bindings.quotes.is_empty() {
+                    ruby_local_shifts(ts_tree_root_node(tree), &src, &mut bindings);
+                    // If every quoted operand is already a shift, the first
+                    // tree is final. No heredoc can hide its own receiver.
+                    if bindings
+                        .quotes
+                        .values()
+                        .any(|op| matches!(op, Operand::Command))
+                    {
+                        ts_tree_delete(tree);
+                        bindings.literal.resize(size, false);
+                        graph_ruby_start(
+                            std::ptr::addr_of_mut!(bindings).cast(),
+                            Some(RubyBindings::is_shift),
+                            Some(RubyBindings::content),
+                        );
+                        let spent = elapsed();
+                        #[cfg(test)]
+                        let spent = if id[1] == 6 { micros } else { spent };
+                        tree = parse(ruby_remaining(micros, spent));
+                    }
+                }
+                graph_ruby_start(std::ptr::null_mut(), None, None);
+                tree
+            } else {
+                parse(micros.max(1))
+            };
             ts_parser_delete(parser);
             let len = if tree.is_null() {
                 0
@@ -610,6 +715,28 @@ pub fn serve() -> io::Result<()> {
             }
         }
     }
+}
+
+#[test]
+fn ruby_replay_shares_timeout() {
+    assert_eq!(ruby_remaining(100, 73), 27);
+    assert_eq!(ruby_remaining(100, 101), 0);
+    // Exhaust the budget at replay without depending on machine speed.
+    // Ordinary appends must complete in one pass. A command needs replay
+    // and must return a native timeout without losing the worker.
+    let mut worker = Worker::start().unwrap();
+    let mut parse = |src: &[u8]| {
+        worker
+            .exchange(unsafe { tree_sitter_ruby() }, TIMEOUT_MICROS, src)
+            .unwrap()
+    };
+    let appends = format!("items = []\n{}", "items <<'end'\n".repeat(256));
+    INJECT.set(6);
+    assert!(parse(appends.as_bytes()).is_some());
+    let command = b"puts <<'A'\nhello\nA\n";
+    INJECT.set(6);
+    assert!(parse(command).is_none());
+    assert!(parse(command).is_some());
 }
 
 #[test]

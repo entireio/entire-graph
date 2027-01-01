@@ -69,6 +69,11 @@ fn ruby_strings_keep_methods_and_calls() {
         "param",
         "receiver",
         "shadow",
+        "sequential",
+        "stacked",
+        "mixed",
+        "placed",
+        "prior",
     ];
     let files: Vec<_> = cases
         .iter()

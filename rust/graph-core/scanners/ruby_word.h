@@ -2,28 +2,26 @@ static bool word_char(int32_t c) {
     return c == '_' || c >= 128 || iswalnum(c);
 }
 
-// The worker first parses ambiguous operands as shifts to identify local
-// receivers. A second parse needs only a byte-indexed decision per opener.
-// Each disposable worker enters one parser at a time.
+// The single-threaded worker installs these for one file. Only the
+// replay reports literal spans, leaving interpolation expressions live.
 extern uint32_t graph_lexer_byte(const void *);
-static const uint8_t *local_shifts;
-static bool saw_quote;
+static void *ruby_data;
+static bool (*ruby_shift)(void *, uint32_t);
+static void (*ruby_content)(void *, uint32_t, uint32_t);
 
-void graph_ruby_start(const uint8_t *shifts) {
-    local_shifts = shifts;
-    saw_quote = false;
+void graph_ruby_start(void *data, bool (*shift)(void *, uint32_t),
+                      void (*content)(void *, uint32_t, uint32_t)) {
+    ruby_data = data;
+    ruby_shift = shift;
+    ruby_content = content;
 }
-
-bool graph_ruby_needs_replay(void) { return saw_quote; }
 
 static bool scan_heredoc_word(Scanner *scanner, TSLexer *lexer, Heredoc *heredoc) {
     Word word = array_new();
     int32_t quote = lexer->lookahead;
     if (quote == '\'' || quote == '"' || quote == '`') {
-        if (!heredoc->end_word_indentation_allowed) {
-            saw_quote = true;
-            if (!local_shifts || local_shifts[graph_lexer_byte(lexer)]) return false;
-        }
+        if (!heredoc->end_word_indentation_allowed && ruby_shift &&
+            ruby_shift(ruby_data, graph_lexer_byte(lexer))) return false;
         advance(lexer);
         while (lexer->lookahead != quote) {
             if (lexer->eof(lexer) || lexer->lookahead == '\n' || lexer->lookahead == '\r') {
