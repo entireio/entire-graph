@@ -17,6 +17,15 @@ Add a package-qualified root or method beside its production boundary
 and reason. Prefer one real smoke test per boundary. Temporary files,
 a helper process or a Git fixture alone do not justify repeating a table.
 
+The source inventory flags direct Go test uses of `runtime.GOOS`,
+`runtime.GOARCH` and `filepath.VolumeName` outside simple skip guards.
+Classify these roots explicitly. Use `LINUX_ONLY` when the branch only
+restricts inputs or assertions to the portable run. Review indirect helper
+and production calls manually. Native roots must pass except for the
+listed Windows-only filesystem capability probes.
+
+Both native hosts replay partition 00 against the native companion and
+must report a passing fixture. Only Linux replays all 16 partitions.
 The native aggregates download the same commit's Linux verification report.
 Every omission needs a Linux pass. A Linux skip can only stand for an
 explicit helper or separate gate, or a case assigned to the other native

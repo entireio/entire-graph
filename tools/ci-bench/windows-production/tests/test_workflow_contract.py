@@ -430,9 +430,10 @@ def shards_job(prefix, target):
 
 
 def other_job(prefix, target):
-    unit_tests = {"name": "Validate the sharding harness", "run": UNIT_TESTS}
+    command = UNIT_TESTS + f' --harness-output "${{{{ runner.temp }}}}/{prefix}-test-other/harness.json"'
+    unit_tests = {"name": "Validate the sharding harness", "run": command}
     if target["shell"] == "bash":
-        unit_tests = {"name": "Validate the sharding harness", "shell": "bash", "run": UNIT_TESTS}
+        unit_tests = {"name": "Validate the sharding harness", "shell": "bash", "run": command}
     steps = [
         checkout(),
         setup_go_shared_cache(),

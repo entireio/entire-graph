@@ -41,7 +41,7 @@ class TestMainInventoryTests(unittest.TestCase):
             (root / "internal_test.go").write_text("""package fixture
 import "testing"
 func TestMain(m *testing.M) {}
-func TestNative(t *testing.T) {}
+func TestNative(t *testing.T) { println(runtime.GOOS) }
 func Testhelper() {}
 func (r receiver) TestMethod() {}
 func FuzzInput(f *testing.F) {}
@@ -57,11 +57,12 @@ func Example_value() {
     // Unordered output: 1
 }
 """)
-            result = self.run_helper(root, b"package heavy", {
+            result = self.run_helper(root, b"package heavy\nfunc TestDrive() { filepath.VolumeName(dir) }", {
                 "fixture": {"Dir": str(root), "TestGoFiles": ["internal_test.go"],
                             "XTestGoFiles": ["external_test.go"]},
                 "empty": {"Dir": str(root)},
             })
+            self.assertEqual(result["platformRoots"], {"heavy": ["TestDrive"], "fixture": ["TestNative"]})
             self.assertEqual(result["otherRoots"], {
                 "fixture": ["Example_empty", "Example_value", "FuzzInput", "TestNative"], "empty": []})
 

@@ -1,12 +1,11 @@
 """Run each host's assigned harness and review helper tests."""
 
+import argparse
 import importlib
+import json
 from pathlib import Path
 import sys
 import unittest
-
-import json
-import os
 
 import native
 
@@ -61,6 +60,9 @@ def platform_suite(loader, platform):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--harness-output", type=Path)
+    args = parser.parse_args()
     if sys.platform == "linux":
         sys.path.insert(0, str(HERE.parents[2] / "scripts"))
     selected, ids = platform_suite(unittest.TestLoader(), sys.platform)
@@ -69,11 +71,9 @@ def main():
         return 1
     if sys.platform != "linux" and result.skipped:
         raise RuntimeError(f"native tests skipped: {result.skipped}")
-    if "RUNNER_TEMP" in os.environ:
-        prefix = {"linux": "linux", "win32": "windows", "darwin": "macos"}[sys.platform]
-        out = Path(os.environ["RUNNER_TEMP"]) / f"{prefix}-test-other"
-        out.mkdir(exist_ok=True)
-        (out / "harness.json").write_text(json.dumps({"all": ids, "passed": sorted(result.passed)}))
+    if args.harness_output:
+        args.harness_output.parent.mkdir(parents=True, exist_ok=True)
+        args.harness_output.write_text(json.dumps({"all": ids, "passed": sorted(result.passed)}))
     return 0
 
 

@@ -322,6 +322,7 @@ def verify_shards(
     top_terminals: collections.Counter[tuple[str, str, str]] = collections.Counter()
     package_starts: collections.Counter[tuple[int, str]] = collections.Counter()
     package_terminals: collections.Counter[tuple[int, str, str]] = collections.Counter()
+    corpus_replayed = False
     unexpected_event_roots: set[str] = set()
     event_count = 0
     for metadata_path in metadata_paths:
@@ -482,11 +483,15 @@ def verify_shards(
                 failures.append(f"shard {index} emitted unassigned root {package}::{root}")
             if action == "fail":
                 failures.append(f"shard {index} has failed test event {package}::{test}")
+            if key == native.CORPUS_SMOKE and test != root and action == "pass":
+                corpus_replayed = True
             if test == root:
                 if action == "run":
                     top_runs[key] += 1
                 elif action in TERMINAL_ACTIONS:
                     top_terminals[(package, root, action)] += 1
+    if native.CORPUS_SMOKE in assignment_for_root and not corpus_replayed:
+        failures.append("native corpus partition passed without replaying a fixture")
     if set(by_index) != set(range(shard_count)):
         failures.append("shard result indexes are incomplete")
     if unexpected_event_roots:
@@ -669,7 +674,7 @@ def verify_other(
         if metadata.get("runArguments") != other_selection.run_argument(roots, required):
             failures.append("non-heavy selection differs from reviewed IDs")
     try:
-        other_selection.verify(events, required, excluded, roots)
+        other_selection.verify(events, required, excluded, roots, target.goos)
     except ValueError as error:
         failures.append(str(error))
     package_mismatches: list[dict[str, Any]] = []
@@ -890,6 +895,9 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
         report["skipped"] = sorted(skipped | (set(harness["all"]) - set(harness["passed"])))
         report["coverage"] = sorted((inventory - omitted - skipped) | set(harness["passed"]))
         if target.goos != "linux":
+            allowed = {f"{pkg}::{name}" for pkg, name in native.ALLOW_ROOT_SKIP} if target.goos == "windows" else set()
+            if skipped - allowed:
+                raise ValueError(f"native roots skipped: {sorted(skipped - allowed)}")
             if not args.linux_report:
                 raise ValueError("missing Linux reference")
             reference = read_json(args.linux_report)

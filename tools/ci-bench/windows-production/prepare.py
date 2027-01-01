@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+import native
 import plan_shards
 import targets
 
@@ -347,6 +348,7 @@ def prepare(args: argparse.Namespace) -> None:
     sources = json.loads(source_process.stdout)
     if not isinstance(sources, dict) or sources.get("schema") != SOURCE_SCHEMA:
         raise ValueError("malformed source inventory")
+    native.check_platform_roots(sources["platformRoots"])
     declarations = sources.get("declarations")
     if not isinstance(declarations, dict) or declarations.keys() != heavy.keys():
         raise ValueError("heavy source inventory differs from go list")

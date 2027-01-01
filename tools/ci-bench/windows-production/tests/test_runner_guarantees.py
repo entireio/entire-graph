@@ -120,7 +120,7 @@ class FakePrepareCommands:
                 raise AssertionError("non-heavy input differs from go list")
             return done(json.dumps({"schema": prepare.SOURCE_SCHEMA,
                                     "declarations": {"example/heavy": self.test_mains},
-                                    "otherRoots": self.other_roots}))
+                                    "platformRoots": {}, "otherRoots": self.other_roots}))
         if arguments[1] == "test" and "-c" in arguments:
             Path(arguments[arguments.index("-o") + 1]).write_bytes(b"compiled test binary")
             return done()

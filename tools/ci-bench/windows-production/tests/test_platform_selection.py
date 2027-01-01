@@ -130,3 +130,73 @@ class PlatformSelectionTests(unittest.TestCase):
             for tests, names in (([new], ["suite.case"]), ([old, old], []), ([old], ["suite.case"] * 2)):
                 with self.assertRaises(ValueError):
                     run_suites.select(tests, names, host)
+
+    def test_host_decisions_need_review(self):
+        package = native.MODULE + "internal/cli"
+        native.check_platform_roots({package: ["TestSetupDetectHosts"]})
+        with self.assertRaisesRegex(ValueError, "classify"):
+            native.check_platform_roots({package: ["TestNewHostDecision"]})
+
+    def test_cross_host_aggregate_requires_matching_passes(self):
+        fixture = test_verify_results.VerifyResultsTests()
+        write = test_verify_results.write_json
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(native, "HEAVY", {"example/heavy"}):
+            for target in (targets.LINUX_AMD64, targets.WINDOWS_AMD64):
+                root = Path(tmp) / target.goos
+                root.mkdir()
+                args, report, bundle, shards, other = fixture.make_fixture(root, target)
+                inventory = bundle / "package-inventory.json"
+                write(inventory, dict(json.loads(inventory.read_text()),
+                                      otherRoots={"example/other": ["TestOther"], "example/no-tests": []}))
+                metadata = other / "other-metadata.json"
+                write(metadata, dict(json.loads(metadata.read_text()),
+                                     packageInventorySha256=plan_shards.sha256_file(inventory)))
+                harness = other / "harness.json"
+                cases = ["native", "portable"]
+                write(harness, {"all": cases, "passed": cases if target.goos == "linux" else cases[:1]})
+                if target.goos == "linux":
+                    self.assertEqual(fixture.run_verifier(args), 0)
+                    reference = report
+                    continue
+                self.assertEqual(fixture.run_verifier(args), 1)
+                self.assertIn("native roots skipped", report.read_text())
+                for path in shards.rglob("shard-events.jsonl"):
+                    path.write_text(path.read_text().replace('"skip"', '"pass"'))
+                self.assertEqual(fixture.run_verifier(args), 1)
+                self.assertIn("missing Linux reference", report.read_text())
+                args += ["--linux-report", str(reference)]
+                self.assertEqual(fixture.run_verifier(args), 0)
+                good = json.loads(reference.read_text())
+                self.assertIn("example/heavy::ExampleB", good["skipped"])
+                self.assertIn("example/other::TestOther", good["coverage"])
+                for bad in (dict(good, passed=False), dict(good, coverage=["native"]),
+                            dict(good, inventory=dict(good["inventory"], repositorySha="stale")),
+                            dict(good, inventory=dict(good["inventory"], targetEnvironment=target.environment))):
+                    write(reference, bad)
+                    self.assertEqual(fixture.run_verifier(args), 1)
+                write(reference, good)
+                harness.unlink()
+                self.assertEqual(fixture.run_verifier(args), 1)
+
+    def test_native_collision_requires_the_matching_subtest(self):
+        pkg, name = native.COLLISION
+        roots = {native.COLLISION}
+        for host, expected in native.COLLISION_CASE.items():
+            events = [dict(Action=action, Package=pkg, Test=name) for action in ("run", "pass")]
+            for child in native.COLLISION_CASE.values():
+                events.append(dict(Action="pass" if child == expected else "skip", Package=pkg, Test=name + "/" + child))
+            other_selection.verify(events, roots, set(), roots, host)
+            with self.assertRaises(ValueError):
+                other_selection.verify(events[:2], roots, set(), roots, host)
+
+    def test_native_corpus_requires_a_fixture_pass(self):
+        fixture = test_verify_results.VerifyResultsTests()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(native, "CORPUS_SMOKE", ("example/heavy", "TestA")):
+            args, report, _, shards, _ = fixture.make_fixture(Path(tmp))
+            self.assertEqual(fixture.run_verifier(args), 1)
+            self.assertIn("without replaying a fixture", report.read_text())
+            for path in shards.rglob("shard-events.jsonl"):
+                if "TestA" in path.read_text():
+                    with path.open("a") as stream:
+                        print(json.dumps(dict(Package="example/heavy", Test="TestA/fixture", Action="pass")), file=stream)
+            self.assertEqual(fixture.run_verifier(args), 0)

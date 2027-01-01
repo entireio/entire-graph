@@ -39,7 +39,14 @@ def run_argument(roots, required):
     return ["-run=" + pattern]
 
 
-def verify(events, required, excluded, roots):
+def verify(events, required, excluded, roots, goos=None):
+    pending = set()
+    allowed = set()
+    if native.COLLISION in required:
+        for host, child in native.COLLISION_CASE.items():
+            (pending if host == goos else allowed).add((native.COLLISION, child))
+    if native.GIT_ALIAS in required:
+        pending.update((native.GIT_ALIAS, name) for name in ("mixed_case_git_spelling", "uppercase_git_spelling"))
     runs, terminals = Counter(), Counter()
     for event in events:
         name = event.get("Test")
@@ -49,11 +56,11 @@ def verify(events, required, excluded, roots):
         action = event.get("Action")
         if key in excluded:
             raise ValueError(f"unassigned non-heavy root: {key}")
-        # A host may support a longer reparse chain than its documented
-        # limit. The root still has to run and pass.
-        if key in required and action == "skip" and not (
-            key == (native.MODULE + "internal/agentsetup", "TestInitAgentsHonorsWindowsReparseLimits")
-            and name != key[1]
+        child = (key, name.partition("/")[2])
+        if action == "pass":
+            pending.discard(child)
+        if key in required and action == "skip" and child not in allowed and not (
+            key in native.ALLOW_CHILD_SKIP and name != key[1]
         ):
             raise ValueError(f"reviewed non-heavy test skipped: {key} {name}")
         if name == key[1]:
@@ -61,6 +68,8 @@ def verify(events, required, excluded, roots):
                 runs[key] += 1
             elif action in ("pass", "skip", "fail"):
                 terminals[key] += 1
+    if pending:
+        raise ValueError(f"missing native subtest passes: {sorted(pending)}")
     # The aggregate separately checks failed events, package terminals and exits.
     expected = roots - excluded if roots is not None else set(runs) | required
     if runs != Counter(expected) or terminals != runs:

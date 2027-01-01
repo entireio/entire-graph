@@ -452,7 +452,7 @@ jobs:
           echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - name: Validate the sharding harness
         shell: bash
-        run: python -B tools/ci-bench/windows-production/run_suites.py
+        run: python -B tools/ci-bench/windows-production/run_suites.py --harness-output "${{ runner.temp }}/linux-test-other/harness.json"
       - name: Run every target-Linux non-heavy package once
         shell: bash
         run: |
@@ -826,7 +826,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           "ENTIRE_GRAPH_RUST_BINARY=$env:RUNNER_TEMP/core/standalone-graph.exe" >> $env:GITHUB_ENV
       - name: Validate the sharding harness
-        run: python -B tools/ci-bench/windows-production/run_suites.py
+        run: python -B tools/ci-bench/windows-production/run_suites.py --harness-output "${{ runner.temp }}/windows-test-other/harness.json"
       - name: Run every target-Windows non-heavy package once
         shell: pwsh
         run: |
@@ -1128,7 +1128,7 @@ jobs:
           echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - name: Validate the sharding harness
         shell: bash
-        run: python -B tools/ci-bench/windows-production/run_suites.py
+        run: python -B tools/ci-bench/windows-production/run_suites.py --harness-output "${{ runner.temp }}/macos-test-other/harness.json"
       - name: Run every target-macOS non-heavy package once
         shell: bash
         run: |

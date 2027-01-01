@@ -3,7 +3,32 @@
 MODULE = "github.com/entireio/entire-graph/"
 HEAVY = {MODULE + "internal/" + name for name in ("sem", "termsafe", "gitutil", "cli", "corpus")}
 
+# Some Windows hosts resolve chains beyond the documented reparse limit.
+ALLOW_CHILD_SKIP = {
+    (MODULE + "internal/agentsetup", "TestInitAgentsHonorsWindowsReparseLimits"),
+}
+
+# NTFS does not always support the alias used in these two Windows-only
+# probes. They have no portable counterpart and remain visible as skips.
+ALLOW_ROOT_SKIP = {
+    (MODULE + "internal/sem", "TestGitDirRootEntriesExcludeUnicodeAliasDirectoryDescendants"),
+    (MODULE + "internal/sem", "TestGitDirRootExcludesUnicodeAliasSharedIndex"),
+}
+
+COLLISION = (MODULE + "internal/agentsetup", "TestInitAgentsRefusesManagedTargetCollisionsBeforeWriting")
+GIT_ALIAS = (MODULE + "internal/agentsetup", "TestInitAgentsRefusesManagedTargetInsideGitDirectory")
+COLLISION_CASE = {
+    "darwin": "filesystem-normalized_missing_names",
+    "windows": "Windows_trailing-dot_missing_names",
+}
+CORPUS_SMOKE = (MODULE + "internal/corpus", "TestCorpus00")
+
 BOTH = (
+    # Native filesystem alias rejection and rollback
+    COLLISION,
+    GIT_ALIAS,
+    # One partition exercises native grammar linkage and checkout against goldens.
+    CORPUS_SMOKE,
     # Real process exit, cancellation, signals and pipe backpressure
     (MODULE + "cmd/entire-graph", "TestCheckClosedPipe"),
     (MODULE + "cmd/entire-graph", "TestMemoryLimitExit"),
@@ -40,6 +65,22 @@ BOTH = (
 )
 
 WINDOWS = (
+    # Drive roots, case folding, PATHEXT, USERPROFILE, Git path syntax, reparse and open-file semantics
+    (MODULE + "internal/agentsetup", "TestClaudeLocalSettingsRootFindsTheMainCheckout"),
+    (MODULE + "internal/agentsetup", "TestContextHonoursGitCeilingDirectories"),
+    (MODULE + "internal/cli", "TestGrossSizesACallAgainstTheDirectoryALeadingCdMovedTo"),
+    (MODULE + "internal/cli", "TestNestedRepoWarningSkipsAGitTrackedHome"),
+    (MODULE + "internal/cli", "TestRepoPathThatNamesNoDirectoryFailsEveryCommand"),
+    (MODULE + "internal/cli", "TestSetupDetectHosts"),
+    (MODULE + "internal/cli", "TestStatsCursorProjectIdentity"),
+    (MODULE + "internal/cli", "TestUnusedDoesNotSearchThroughLinks"),
+    (MODULE + "internal/gitutil", "TestBoundedWorktreeNestedIgnorePathsDeduplicatesUnmergedStages"),
+    (MODULE + "internal/gitutil", "TestGrepTreeMatchesUsesCommittedTreeAndStripsTreeishPrefix"),
+    (MODULE + "internal/sem", "TestCacheComponentRedirectErrorHonoursEveryRedirectingMode"),
+    (MODULE + "internal/sem", "TestPathMountGuardDoesNotReuseTableAfterReadFailure"),
+    (MODULE + "internal/sem", "TestPathMountGuardRefreshesBetweenResolvers"),
+    (MODULE + "internal/sem", "TestRepoRootRedirectsOffVolume"),
+    (MODULE + "internal/sem", "TestSearchStoreRetentionReaderHoldingStoreKeepsReading"),
     # Absent from Linux build in internal/agentsetup/agents_windows_test.go
     (MODULE + "internal/agentsetup", "TestDecodeWindowsReparseNameRejectsUnrepresentableUTF16"),
     (MODULE + "internal/agentsetup", "TestNormalizeWindowsAbsoluteReparseTargetRejectsRawCleaning"),
@@ -164,6 +205,8 @@ WINDOWS = (
 )
 
 MACOS = (
+    # Darwin redirects long temporary roots to /private/tmp.
+    (MODULE + "internal/testenv", "TestRunPinsCompanionAndCleansUp"),
     # Host filesystem capability skipped on Linux in internal/agentsetup/agents_test.go
     (MODULE + "internal/agentsetup", "TestInitAgentsCountsLinksInEveryAbsoluteTargetPrefix"),
     (MODULE + "internal/agentsetup", "TestInitAgentsFollowsAbsoluteAliasDifferingOnlyInCase"),
@@ -231,6 +274,49 @@ OPT_IN = (
     (MODULE + "tools/mergebasecompare", "TestFamilyParity"),
     (MODULE + "tools/releasescoping", "TestReleaseBuildsInvalidateOnlyWhatARevisionCovers"),
 )
+
+# Reviewed direct host references with no additional native assertion.
+LINUX_ONLY = (
+    # POSIX-only inputs, mode checks, unsupported paths and shell commands
+    (MODULE + "internal/agentsetup", "TestContainedReplacementPreservesOriginalOnWriteFailure"),
+    (MODULE + "internal/agentsetup", "TestInstallClaudeSubagentHookCreatesMergesAndIsIdempotent"),
+    (MODULE + "internal/agentsetup", "TestInstallLeavesReadOnlyUnchangedFilesAlone"),
+    (MODULE + "internal/cli", "TestDoctorFailsOnABadRustBinary"),
+    (MODULE + "internal/cli", "TestDoctorNeverRunsAHookProgramFromSettings"),
+    (MODULE + "internal/cli", "TestDoctorRepoFromALinkedWorktree"),
+    (MODULE + "internal/cli", "TestDoctorReportsASecondEntireOnPath"),
+    (MODULE + "internal/cli", "TestHeadSnapshotLineReaderPreservesCommittedFileContract"),
+    (MODULE + "internal/cli", "TestIndexReportProtectsOtherFiles"),
+    (MODULE + "internal/cli", "TestIndexReportRefusalDisplaysPath"),
+    (MODULE + "internal/cli", "TestLinkTargetAnchorAgreesWithFilepathOnThisHost"),
+    (MODULE + "internal/cli", "TestOutsideRouteHopLimitNeverExceedsTheHostPathnameLimit"),
+    (MODULE + "internal/cli", "TestRecordOutputErrorPaths"),
+    (MODULE + "internal/cli", "TestWalkSkipsIgnoreDirectoryAndLink"),
+    (MODULE + "internal/corpus", "TestBrokenEngineStopsTheCorpus"),
+    (MODULE + "internal/corpus", "TestPlainPathMatchesGitPath"),
+    (MODULE + "internal/gitutil", "TestGrepTreeCompactsOnlyCompleteDirectories"),
+    (MODULE + "internal/gitutil", "TestGrepTreePathsInFilesMatchesFilteredWholeTree"),
+    (MODULE + "internal/gitutil", "TestNewCmdPinsSubprocessLocaleToC"),
+    (MODULE + "internal/gitutil", "TestTreeChangedPathsListsBothRenameSidesDeletionsAndScope"),
+    (MODULE + "internal/sem", "TestCacheEntryWriteFollowsSymlinkedCacheRoot"),
+    (MODULE + "internal/sem", "TestCommittedAliasPreselectionValidatesOversizeHitsByLine"),
+    (MODULE + "internal/sem", "TestEmptyUnknownFilesNeedNoReads"),
+    (MODULE + "internal/sem", "TestExcludedDirectoryDoesNotDegradeWalk"),
+    (MODULE + "internal/sem", "TestSearchNeedleGrepSkipsIgnoredBlobsOnly"),
+    (MODULE + "internal/sem", "TestSearchStoreRetentionLegacyWriter"),
+    (MODULE + "internal/sem", "TestSearchTextMemberReuse"),
+    (MODULE + "internal/sem", "TestSnapshotRoutesOversizedCommittedShebangScriptsByCapturedPrefix"),
+    (MODULE + "internal/sem", "TestStreamTestRoots"),
+    (MODULE + "tools/releasescoping", "TestDownloadedReleasePairs"),
+)
+
+
+def check_platform_roots(roots):
+    reviewed = set(BOTH + WINDOWS + MACOS + OPT_IN + LINUX_ONLY)
+    missing = {(p, name) for p, names in roots.items() for name in names} - reviewed
+    if missing:
+        raise ValueError(f"classify host-dependent tests in native.py: {sorted(missing)}")
+
 
 def native(goos):
     entries = BOTH + {"windows": WINDOWS, "darwin": MACOS}[goos]

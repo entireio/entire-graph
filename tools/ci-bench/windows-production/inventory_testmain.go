@@ -44,9 +44,10 @@ type declaration struct {
 }
 
 type output struct {
-	OtherRoots   map[string][]string      `json:"otherRoots"`
-	Schema       string                   `json:"schema"`
-	Declarations map[string][]declaration `json:"declarations"`
+	PlatformRoots map[string][]string      `json:"platformRoots"`
+	OtherRoots    map[string][]string      `json:"otherRoots"`
+	Schema        string                   `json:"schema"`
+	Declarations  map[string][]declaration `json:"declarations"`
 }
 
 func normalizedDeclarationHash(source []byte) string {
@@ -59,7 +60,39 @@ func normalizedDeclarationHash(source []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func inspectFile(directory, name string) ([]declaration, error) {
+// Review direct host decisions even when the same root passes on Linux.
+// A guard that only skips an unsupported host adds no alternate assertions.
+func recordPlatformRoot(fn *ast.FuncDecl, roots *[]string) {
+	name := fn.Name.Name
+	if fn.Recv != nil || fn.Body == nil || !(hasPrefix(name, "Test") || hasPrefix(name, "Fuzz") || hasPrefix(name, "Example")) {
+		return
+	}
+	found := false
+	ast.Inspect(fn.Body, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.IfStmt:
+			if n.Init == nil && n.Else == nil && len(n.Body.List) == 1 {
+				if stmt, ok := n.Body.List[0].(*ast.ExprStmt); ok {
+					if call, ok := stmt.X.(*ast.CallExpr); ok {
+						if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Skip" || sel.Sel.Name == "Skipf" || sel.Sel.Name == "SkipNow") {
+							return false
+						}
+					}
+				}
+			}
+		case *ast.SelectorExpr:
+			if id, ok := n.X.(*ast.Ident); ok {
+				found = found || (id.Name == "runtime" && (n.Sel.Name == "GOOS" || n.Sel.Name == "GOARCH")) || (id.Name == "filepath" && n.Sel.Name == "VolumeName")
+			}
+		}
+		return !found
+	})
+	if found {
+		*roots = append(*roots, name)
+	}
+}
+
+func inspectFile(directory, name string, platform *[]string) ([]declaration, error) {
 	if name == "" || filepath.Base(name) != name {
 		return nil, fmt.Errorf("unsafe target-selected test file %q", name)
 	}
@@ -80,6 +113,9 @@ func inspectFile(directory, name string) ([]declaration, error) {
 	var result []declaration
 	for _, candidate := range parsed.Decls {
 		function, ok := candidate.(*ast.FuncDecl)
+		if ok {
+			recordPlatformRoot(function, platform)
+		}
 		if !ok || function.Recv != nil || function.Name.Name != "TestMain" {
 			continue
 		}
@@ -121,7 +157,7 @@ func isMainTest(fn *ast.FuncDecl) bool {
 	return false
 }
 
-func otherRoots(pkg packageInput) ([]string, error) {
+func otherRoots(pkg packageInput, platform *[]string) ([]string, error) {
 	roots := []string{}
 	for _, name := range append(pkg.TestGoFiles, pkg.XTestGoFiles...) {
 		if !filepath.IsAbs(pkg.Dir) || name == "" || filepath.Base(name) != name {
@@ -136,6 +172,7 @@ func otherRoots(pkg packageInput) ([]string, error) {
 			if !ok || fn.Recv != nil {
 				continue
 			}
+			recordPlatformRoot(fn, platform)
 			n := fn.Name.Name
 			if n == "TestMain" && !isMainTest(fn) {
 				continue
@@ -155,7 +192,7 @@ func otherRoots(pkg packageInput) ([]string, error) {
 	return roots, nil
 }
 
-func testMainDeclarations(input packageInput) ([]declaration, error) {
+func testMainDeclarations(input packageInput, platform *[]string) ([]declaration, error) {
 	if input.Dir == "" || !filepath.IsAbs(input.Dir) {
 		return nil, fmt.Errorf("go-list package directory is not absolute: %q", input.Dir)
 	}
@@ -167,7 +204,7 @@ func testMainDeclarations(input packageInput) ([]declaration, error) {
 			return nil, fmt.Errorf("go-list selected test file %q more than once", name)
 		}
 		seen[name] = true
-		found, err := inspectFile(input.Dir, name)
+		found, err := inspectFile(input.Dir, name, platform)
 		if err != nil {
 			return nil, err
 		}
@@ -196,8 +233,13 @@ func run(reader io.Reader, writer io.Writer) error {
 		return fmt.Errorf("decode trailing go-list input: %w", err)
 	}
 	declarations := make(map[string][]declaration)
+	platform := make(map[string][]string)
 	for path, pkg := range input.HeavyPackages {
-		found, err := testMainDeclarations(pkg)
+		var names []string
+		found, err := testMainDeclarations(pkg, &names)
+		if len(names) > 0 {
+			platform[path] = names
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
@@ -205,14 +247,18 @@ func run(reader io.Reader, writer io.Writer) error {
 	}
 	others := make(map[string][]string)
 	for path, pkg := range input.OtherPackages {
-		roots, err := otherRoots(pkg)
+		var names []string
+		roots, err := otherRoots(pkg, &names)
+		if len(names) > 0 {
+			platform[path] = names
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		others[path] = roots
 	}
 	return json.NewEncoder(writer).Encode(output{
-		OtherRoots:   others,
+		PlatformRoots: platform, OtherRoots: others,
 		Schema:       outputSchema,
 		Declarations: declarations,
 	})
