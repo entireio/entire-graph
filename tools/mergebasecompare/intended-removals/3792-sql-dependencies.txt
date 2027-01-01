@@ -1,0 +1,4 @@
+cases/sql-tables-of-tests full relation USES_TYPE SQL:migrations/001_init.up.sql:table:users -> SQL:tests/fixtures/base.sql:table:extra # A test constraint must not give the production table a dependency on a fixture table.
+cases/sql-tables-of-tests full relation USES_TYPE file:src/list.sql -> SQL:tests/fixtures/base.sql:table:extra # The production query cannot read a table declared only in a test fixture.
+cases/sql-tables-of-tests full relation USES_TYPE file:src/list.sql -> SQL:tests/fixtures/base.sql:table:flow # A fixture copy hid the production migration that defines flow.
+cases/sql-tables-of-tests full relation USES_TYPE file:tests/list.sql -> SQL:tests/fixtures/base.sql:table:flow # The test query uses the production migration when the schema contains flow.

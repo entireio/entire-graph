@@ -1,0 +1,23 @@
+fixture-archive v1
+file "db/accounts_test.sql" 94
+BEGIN; CREATE TABLE expected (id int); CREATE VIEW listed AS SELECT * FROM expected; ROLLBACK;
+file "db/list_test.sql" 21
+SELECT * FROM listed;
+file "db/read.sql" 45
+SELECT * FROM expected; SELECT * FROM listed;
+file "fixtures/demo.sql" 220
+CREATE TABLE parent (id int); CREATE TABLE logs (id int PRIMARY KEY); ALTER TABLE parent ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES logs(id);
+CREATE TABLE inline_child (id int REFERENCES logs(id));
+SELECT * FROM logs;
+file "ordinary.sql" 42
+SELECT * FROM ready;
+SELECT * FROM parent;
+file "read.sql" 51
+WITH ready(id) AS (VALUES (1)) SELECT * FROM ready;
+file "schema.sql" 278
+CREATE VIEW ready AS SELECT 3 AS id; CREATE TABLE parent (id int); CREATE TABLE logs (id int PRIMARY KEY);
+CREATE TABLE history (id int);
+ALTER TABLE history ADD CONSTRAINT history_log FOREIGN KEY (id) REFERENCES logs(id);
+CREATE TABLE inline_child (id int REFERENCES logs(id));
+file "select.sql" 49
+WITH ready(id) AS (SELECT 1) SELECT * FROM ready;
