@@ -14,19 +14,10 @@ pub(crate) fn declaration_text<'a>(f: &File, signature: &'a str) -> std::borrow:
     )
 }
 
-/// The parts of a name, where the file's dialect reads names itself.
-pub(crate) fn read_name(f: &File, text: &str) -> Option<Vec<String>> {
-    f.sql().dialect.rules().name?(text).map(|(parts, _)| parts)
-}
-
-/// The name of a whole declaration, where a template or the file's dialect
-/// reads it. `source` is the declaration as written.
-pub(crate) fn declared_name(f: &File, table: &Symbol, source: &str) -> Option<Vec<String>> {
-    (templates().declared_name)(&table.signature, &table.name)
-        .or_else(|| f.sql().dialect.rules().declared_name?(source))
-}
-
+/// One table use. A dialect's reader and the grammar both produce these, and
+/// the linker treats them alike.
 pub(crate) struct Site {
+    /// Where the file starts to write the name, delimiter included.
     pub offset: usize,
     pub line: usize,
     pub table: Vec<String>,
@@ -90,13 +81,11 @@ fn project_routine(block: &mut [u8], dialect: SqlDialect) {
     block[end] = b';';
 }
 
-fn identifier(n: Node, src: &[u8], dialect: SqlDialect) -> Option<String> {
+/// `rules` are those of the file's dialect, or None where SQL is not selected.
+fn identifier(n: Node, src: &[u8], rules: Option<&names::Rules>) -> Option<String> {
     let text = std::str::from_utf8(n.text(src)).ok()?;
-    if let Some(name) = dialect.rules().name {
-        return name(text)?.0.pop();
-    }
-    if let Some(fold) = dialect.rules().fold {
-        return Some(fold(text));
+    if let Some(rules) = rules {
+        return Some(rules.alias(&names::Segment::parse(text)));
     }
     Some(if text.starts_with(['"', '`']) {
         text.get(1..text.len() - 1)?.to_owned()
@@ -105,15 +94,24 @@ fn identifier(n: Node, src: &[u8], dialect: SqlDialect) -> Option<String> {
     })
 }
 
-fn object(n: Node, src: &[u8], dialect: SqlDialect) -> Option<Vec<String>> {
-    if let Some(name) = dialect.rules().name {
-        return Some(name(std::str::from_utf8(n.text(src)).ok()?)?.0);
+fn object(n: Node, src: &[u8], rules: Option<&names::Rules>) -> Option<Vec<String>> {
+    if let Some(rules) = rules {
+        let parts = names::path_at(src, n.start(), rules)?.parts;
+        // A single part can be the name of a CTE.
+        let fold = |s| {
+            if parts.len() == 1 {
+                rules.alias(s)
+            } else {
+                rules.fold(s)
+            }
+        };
+        return Some(parts.iter().map(fold).collect());
     }
     let parts: Vec<_> = n
         .children()
         .into_iter()
         .filter(|c| matches!(c.ty(), b"identifier" | b"literal"))
-        .filter_map(|c| identifier(c, src, dialect))
+        .filter_map(|c| identifier(c, src, None))
         .collect();
     (!parts.is_empty()).then_some(parts)
 }
@@ -132,6 +130,8 @@ fn reference_timeout(path: &str) -> Diagnostic {
 
 pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Diagnostic> {
     let dialect = f.sql().dialect;
+    let rules = crate::next::use_family("SQL").then(|| names::rules(f).tables());
+    let rules = rules.as_ref();
     let template = template(&f.path, &f.content, dialect);
     let content = template.as_ref().map_or(&f.content, |t| &t.masked);
     let generated = |name: std::ops::Range<usize>| {
@@ -141,6 +141,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
         })
     };
     let mut src = opened(content, dialect);
+    names::fill(&mut src, dialect);
     let own = dialect.rules().tables.map(|read| read(&src));
     let (read_by_dialect, routines) = own.as_ref().map_or((false, true), |t| (true, t.routines));
     if let Some(TableSites { sites, rest, .. }) = own {
@@ -169,6 +170,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
     let mut parser = Parser::new(unsafe { tree_sitter_sql() });
     // Parse the identifier-masked copy; names are read from src.
     let mut masked = src.clone();
+    (dialect.rules().references)(&src, &mut masked, dialect);
     if crate::next::use_family("SQL") && !read_by_dialect {
         let code = dialect.scan(&src, Mask::Literals);
         // The ON table is a dependency even for a trigger whose body
@@ -197,7 +199,6 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
             });
         });
     }
-    (dialect.rules().references)(&src, &mut masked);
     if !masked.is_ascii() {
         crate::syntax::mask::identifiers(&mut masked, crate::syntax::mask::Names::Sql);
     }
@@ -229,7 +230,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
                 .children()
                 .into_iter()
                 .find(|c| c.ty() == b"identifier")
-                .and_then(|n| identifier(n, &src, dialect))
+                .and_then(|n| identifier(n, &src, rules))
             {
                 aliases.push((
                     if recursive { node.start() } else { cte.end() },
@@ -254,7 +255,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
                     b"relation" => "sql_read",
                     _ => continue,
                 };
-                let Some(table) = object(*child, &src, dialect) else {
+                let Some(table) = object(*child, &src, rules) else {
                     continue;
                 };
                 if kind == "sql_read"
@@ -269,7 +270,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
                     line: unsafe { ts_node_start_point(*child).row } as usize + 1,
                     table,
                     kind,
-                    alter: alter.and_then(|n| object(n, &src, dialect)),
+                    alter: alter.and_then(|n| object(n, &src, rules)),
                 });
             }
             if child.ty() != b"comment" {

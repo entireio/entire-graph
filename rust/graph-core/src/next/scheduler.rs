@@ -284,6 +284,7 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
         inv.failures.append(&mut file.failures);
     }
     crate::syntax::c_family::qualify_included_types(inv);
+    crate::syntax::sql_passes::declare(inv);
     inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
 }
 

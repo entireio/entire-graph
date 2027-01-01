@@ -105,22 +105,29 @@ pub(super) struct SqlRules {
     pub call_forms: fn(src: &str, code: &mut [u8]),
     /// What the grammar reads for table references. `src` has routine bodies
     /// opened, and names are read from it at the offsets the grammar finds.
-    pub references: fn(src: &[u8], masked: &mut [u8]),
+    /// The default, `names::references`, spells names so that the grammar can
+    /// read them. A dialect with more to project calls it first.
+    pub references: fn(src: &[u8], masked: &mut [u8], dialect: SqlDialect),
     /// Read a possibly qualified name at the start of the text. Returns its
-    /// parts, folded as the dialect folds them, and the bytes it covers.
+    /// parts as they are written, with their delimiters, and the bytes that it
+    /// covers. None reads what `names::Rules` of the dialect allows.
     pub name: Option<ReadName>,
-    /// Fold one identifier that the grammar found, quotes included. Enough for
-    /// a dialect whose qualified names the grammar reads; `name` precedes it.
+    /// The one spelling of all those that name the same object. Gets one part
+    /// as written, with its delimiters. Names that are the same must also be
+    /// equal without regard to case. None folds by `names::Rules`.
     pub fold: Option<fn(&str) -> String>,
-    /// The name that a whole table or view declaration gives its object, for a
-    /// dialect with words or options around the name. None asks `name` next.
-    pub declared_name: Option<fn(&str) -> Option<Vec<String>>>,
+    /// The name that a declaration of any kind gives its object, where the
+    /// first name in `text` that reads like `name`, the symbol's qualified
+    /// name, is not it. Returns the parts as `name` above does.
+    pub declared_name: Option<DeclaredName>,
     /// Table uses, for a dialect that reads whole files itself. Gets the text
-    /// as `client` left it, and its offsets are offsets in the file.
+    /// as `client` left it. A site's offset is where the file starts to write
+    /// the name of the table, and the linker reads the name there again.
     pub tables: Option<fn(&[u8]) -> TableSites>,
 }
 
 pub(super) type ReadName = fn(&str) -> Option<(Vec<String>, usize)>;
+pub(super) type DeclaredName = fn(text: &str, name: &str) -> Option<Vec<String>>;
 
 /// What a dialect read itself, and what it leaves to the grammar.
 #[derive(Default)]
@@ -146,7 +153,7 @@ pub(super) struct TemplateRules {
     /// Whether a function with this signature is a template block, whose body
     /// is not that of a routine.
     pub block: fn(signature: &str) -> bool,
-    /// The name of a table that a template declares.
+    /// The name of a table that a template declares, as `DeclaredName`.
     pub declared_name: fn(signature: &str, name: &str) -> Option<Vec<String>>,
 }
 
@@ -198,7 +205,7 @@ impl SqlRules {
         client: |_, _| {},
         scan: None,
         call_forms: |_, _| {},
-        references: |_, _| {},
+        references: names::references,
         name: None,
         fold: None,
         declared_name: None,
@@ -452,15 +459,16 @@ fn hooks_reach_declarations_calls_and_references() {
                 code[i + 8] = b'(';
             }
         },
-        references: |_, masked| {
+        references: |_, masked, _| {
             for c in masked.iter_mut().filter(|c| matches!(c, b'{' | b'}')) {
                 *c = b'"';
             }
         },
         name: Some(|text| {
             let end = text.find('}')?;
-            Some((vec![text.get(1..end)?.to_uppercase()], end + 1))
+            Some((vec![text.get(1..end)?.to_owned()], end + 1))
         }),
+        fold: Some(str::to_uppercase),
         ..SqlRules::DEFAULT
     };
     let _reset = Reset;
@@ -490,7 +498,8 @@ fn hooks_reach_declarations_calls_and_references() {
 fn a_whole_file_reader_replaces_or_precedes_the_grammar() {
     fn site(src: &[u8], word: &str, kind: &'static str) -> tables::Site {
         let text = std::str::from_utf8(src).expect("text");
-        let offset = text.find(word).expect("site");
+        let mark = word.len() - word.trim_start_matches('~').len();
+        let offset = text.find(word).expect("site") + mark;
         tables::Site {
             offset,
             line: 1 + text[..offset].matches('\n').count(),
@@ -507,7 +516,7 @@ fn a_whole_file_reader_replaces_or_precedes_the_grammar() {
             ],
             ..TableSites::default()
         }),
-        declared_name: Some(|text| {
+        declared_name: Some(|text, _| {
             let word = text.split_whitespace().nth(2)?;
             Some(vec!["app".into(), word.into()])
         }),
@@ -541,7 +550,7 @@ fn a_whole_file_reader_replaces_or_precedes_the_grammar() {
     assert!(tables::references(&file, |s| found.push((s.table.join("."), s.offset))).is_ok());
     assert_eq!(
         found,
-        [("app.a".into(), 26), ("b".into(), 15), ("c".into(), 18)]
+        [("app.a".into(), 27), ("b".into(), 15), ("c".into(), 18)]
     );
 }
 

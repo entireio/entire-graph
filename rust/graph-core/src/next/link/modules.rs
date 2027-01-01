@@ -48,6 +48,7 @@ pub(crate) fn go_targets(inv: &Inventory) -> HashMap<String, usize> {
 pub struct Modules<'a> {
     pub(super) type_imports: type_imports::Index<'a>,
     pub(super) ocaml_types: ocaml::QualifiedTypes<'a>,
+    pub(super) sql_types: crate::syntax::sql_names::Types<'a>,
     local: Arc<structure::Index>,
     declared: HashMap<(&'a str, &'a str), Option<usize>>,
     pubspecs: HashMap<&'a str, &'a str>,
@@ -135,6 +136,7 @@ impl<'a> Modules<'a> {
             pubspecs: HashMap::new(),
             inv,
             ocaml_types: Default::default(),
+            sql_types: Default::default(),
             go: go_targets(inv),
             go_aliases: HashMap::new(),
             packages_by_name: packages::Packages::new(inv, &type_imports),

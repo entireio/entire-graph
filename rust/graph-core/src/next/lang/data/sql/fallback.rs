@@ -114,6 +114,12 @@ impl Detected {
             && (self.basis != Basis::Own || !self.settled() || self.said.is_some())
     }
 
+    /// Whether the dialect is that of the neighbours or of a trial. Both are
+    /// guesses, which a file that says nothing cannot confirm.
+    pub(super) fn is_guess(&self) -> bool {
+        matches!(self.basis, Basis::Neighbours | Basis::Trial)
+    }
+
     fn settled(&self) -> bool {
         self.possible.0 == 0 || self.possible.0.count_ones() == 1
     }
@@ -467,6 +473,8 @@ struct Seen {
     entities: Vec<(String, String, String, usize, usize, bool)>,
     tables: Vec<(usize, &'static str, Vec<String>, Option<Vec<String>>)>,
     calls: BTreeSet<(usize, String)>,
+    /// What `USE` and its like say about names, without the dialect's rules.
+    names: Vec<u8>,
 }
 
 fn trial(
@@ -574,6 +582,10 @@ fn seen(f: &File, detected: Detected, parsed: Parsed) -> Option<Seen> {
         entities,
         tables,
         calls,
+        names: {
+            let rules = format!("{:?}", names::rules(&probe)).len();
+            names::stamp(&probe).split_off(rules)
+        },
     })
 }
 

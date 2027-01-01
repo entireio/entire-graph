@@ -334,8 +334,9 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         });
     let c = inv.full.then(|| full_c::Index::new(inv, &type_imports.cpp));
     let mut failures = modules.js_maps.failures.clone();
+    let sql_names = full_calls::sql::Names::new(inv);
     if inv.full {
-        let tables = sql_tables::Tables::new(inv);
+        let tables = sql_tables::Tables::new(inv, &sql_names);
         for f in inv
             .files
             .iter()
@@ -344,6 +345,15 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             if let Err(failure) = tables.resolve(f, emit) {
                 failures.push(failure);
             }
+        }
+    }
+    for pass in &sql_names.passes {
+        for f in inv.files.iter().filter(|f| !f.skip && f.language == "SQL") {
+            pass.resolve(f, &mut |r| {
+                if inv.full || !matches!(r.kind.as_str(), "USES_TYPE" | "DATA_FLOWS") {
+                    emit(r)
+                }
+            });
         }
     }
     use crate::syntax::js_scopes::{ComponentScript, Scan, ScopeRequest};
@@ -814,6 +824,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         let offsets = offsets();
         let calls = Calls {
             sites,
+            sql: &sql_names,
             line_starts: offsets,
             type_imports,
             modules,
@@ -938,6 +949,15 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 .map(|s| (s.source_start_byte, s.source_end_byte))
                 .collect::<std::collections::BTreeMap<_, _>>()
         });
+        // What a SQL symbol holds calls for itself: a routine in a routine or
+        // in a package, or a table that a routine creates.
+        let sql_spans = (rules.pass == FilePass::Sql && crate::next::use_family("SQL")).then(|| {
+            f.symbols
+                .iter()
+                .map(|s| (s.source_start_byte, s.source_end_byte))
+                .filter(|(start, end)| start < end)
+                .collect::<std::collections::BTreeSet<_>>()
+        });
         for (index, from) in f.symbols.iter().enumerate() {
             if rules.file_scope == Some(from.kind.as_str())
                 || component.is_some()
@@ -995,6 +1015,12 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                     .range(range.start + 1..range.end)
                     .filter(|(_, end)| **end <= range.end)
                     .map(|(&start, &end)| start - range.start..end - range.start)
+                    .collect()
+            } else if let Some(spans) = &sql_spans {
+                spans
+                    .range((range.start, 0)..(range.end, 0))
+                    .filter(|&&(start, end)| end <= range.end && (start..end) != range)
+                    .map(|&(start, end)| start - range.start..end - range.start)
                     .collect()
             } else if rules.java_receivers
                 && crate::next::use_family("Java")
@@ -1100,6 +1126,11 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             }
             if inv.full {
                 if !is_type(from) && from.kind != "module" {
+                    let sql_sites = std::cell::OnceCell::new();
+                    let executable = match &own_executable {
+                        Some(own) if flows::sql(from) => own.as_str(),
+                        _ => executable,
+                    };
                     flows::scan(
                         from,
                         executable,
@@ -1108,6 +1139,15 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                         |name, offsets, masked| {
                             if bind::rules(&from.language).names == Names::Namespaced {
                                 return calls.php_flow_targets(from, name, offsets, masked);
+                            }
+                            if flows::sql(from) {
+                                return calls.sql_flow_targets(
+                                    from,
+                                    offsets,
+                                    executable,
+                                    range.start,
+                                    &sql_sites,
+                                );
                             }
                             if let Some(go) = go {
                                 go.targets(from, name)
@@ -1462,6 +1502,8 @@ type LexicalCache =
 
 struct Calls<'a> {
     sites: Option<&'a scip::Sites<'a>>,
+    // The exact names of SQL definitions. Empty unless SQL is selected.
+    sql: &'a full_calls::sql::Names<'a>,
     line_starts: &'a [usize],
     type_imports: &'a type_imports::Index<'a>,
     modules: &'a modules::Modules<'a>,

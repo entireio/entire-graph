@@ -395,7 +395,10 @@ pub(super) fn select<'a>(
                         .get(name)
                         .is_some_and(|b| b.matches(&s.file_path, &to.file_path)))
         } else {
-            accept(to) && compatible(s, to) && to.id != s.id
+            accept(to)
+                && compatible(s, to)
+                && to.id != s.id
+                && (file.language != "SQL" || modules.sql_types.fits(file, s, name, to))
         }
     });
     if !test {
@@ -746,6 +749,7 @@ pub(crate) fn resolve_with_sites<'a>(
         .filter(|f| has_declarations(f))
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
+    modules.sql_types = crate::syntax::sql_names::Types::new(inv);
     let apex_types = apex::Types::new(inv);
     let collect = |modules: &modules::Modules<'a>, workers| {
         ordered::collect(files.len(), workers, |i| {

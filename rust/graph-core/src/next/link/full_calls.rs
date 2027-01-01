@@ -177,6 +177,9 @@ impl Calls<'_> {
         prepared: Option<&resolver::Prepared>,
         emit: &mut dyn FnMut(Relation),
     ) {
+        if self.source.language == "SQL" && crate::next::use_family("SQL") {
+            return self.sql_calls(index.is_some(), from, block, offset, emit);
+        }
         if from.is_none() && self.source.language == "Python" && !self.bindings.is_empty() {
             self.dotted(None, &python::mask(block), emit);
         }

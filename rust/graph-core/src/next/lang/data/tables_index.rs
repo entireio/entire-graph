@@ -2,6 +2,8 @@
 //! Use the full profile's existing type-dependency family so impact follows it.
 //! File endpoints own standalone statements, as for package initializers.
 use super::*;
+use crate::syntax::sql_names::{self as names, Path, Rules, Use};
+use full_calls::sql::Names;
 
 fn table_key(table: &Symbol, file: &File) -> Vec<String> {
     // Keep identifier boundaries until we emit evidence. "Sales.Orders"
@@ -13,9 +15,6 @@ fn table_key(table: &Symbol, file: &File) -> Vec<String> {
         .filter(|text| !text.is_empty())
         .and_then(|text| std::str::from_utf8(text).ok())
         .unwrap_or(&table.signature);
-    if let Some(name) = crate::syntax::sql_tables::declared_name(file, table, source) {
-        return name;
-    }
     let signature = crate::syntax::sql_tables::declaration_text(file, source);
     let fallback = || {
         table
@@ -33,9 +32,6 @@ fn table_key(table: &Symbol, file: &File) -> Vec<String> {
         return fallback();
     };
     let mut spelling = signature[header.end()..].trim_start();
-    if let Some(parts) = crate::syntax::sql_tables::read_name(file, spelling) {
-        return parts;
-    }
     let mut parts = Vec::new();
     loop {
         let Some(token) = re!(r#"^(?:"(?:""|[^"])*"|`(?:``|[^`])*`|[^\s.("`]+)"#).find(spelling)
@@ -56,21 +52,60 @@ fn table_key(table: &Symbol, file: &File) -> Vec<String> {
     parts
 }
 
+fn canonical<'a>(mut found: Vec<&'a Symbol>) -> Option<&'a Symbol> {
+    let derived = |s: &&Symbol| full_calls::sql::derived(&s.file_path);
+    if !found.iter().all(derived) {
+        found.retain(|s| !derived(s));
+    }
+    match found.as_slice() {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
+/// The name in each ALTER TABLE, in order.
+fn alter_tables(f: &File, rules: &Rules) -> Vec<Path> {
+    re!(r"(?i)\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?")
+        .find_iter(&crate::syntax::sql_tables::declaration_text(
+            f,
+            &String::from_utf8_lossy(&f.content),
+        ))
+        .filter_map(|m| names::path_at(&f.content, m.end(), &rules.tables()))
+        .collect()
+}
+
 fn sqlite_source(file: &File) -> bool {
     file.sqlite()
 }
 
+/// How well a name decides which table it means.
+#[derive(Clone, Copy, PartialEq)]
+enum Trust {
+    /// By its whole name.
+    Sure,
+    /// By the name alone, in the schemas that it can mean.
+    Name,
+    /// The name has a schema, and the only definition states none.
+    Guess,
+}
+
 #[derive(Default)]
 pub(super) struct Tables<'a> {
+    // Binds whole names when SQL is selected. The maps below are then
+    // empty: they keep the original binding for every other selection.
+    exact: Option<&'a Names<'a>>,
     // None means ambiguous. Do not guess a search_path across schema files.
     names: HashMap<Vec<String>, Option<&'a Symbol>>,
     sqlite_names: HashMap<Vec<String>, Option<&'a Symbol>>,
-    trigger_subjects: HashMap<String, Option<&'a Symbol>>,
 }
 
 impl<'a> Tables<'a> {
-    pub(super) fn new(inv: &'a Inventory) -> Self {
+    pub(super) fn new(inv: &'a Inventory, exact: &'a Names<'a>) -> Self {
         let mut index = Self::default();
+        if crate::next::use_family("SQL") {
+            index.exact = Some(exact);
+            return index;
+        }
         // Prefer a unique canonical definition over copies in migrations.
         // Short-name resolution still has to consider every distinct schema.
         let mut definitions = HashMap::new();
@@ -127,53 +162,55 @@ impl<'a> Tables<'a> {
                     .or_insert(*target);
             }
         }
-        // SQLite permits INSTEAD OF triggers on views. Keep their names
-        // separate so ordinary table references and foreign keys cannot
-        // start resolving to a view. Apply SQLite folding only to the
-        // trigger header, even in a generic .sql migration.
-        if crate::next::use_family("SQL")
-            && inv.files.iter().any(|f| {
-                !f.skip && f.language == "SQL" && f.symbols.iter().any(|s| s.kind == "trigger")
-            })
-        {
-            let subjects = &mut index.trigger_subjects;
-            let mut insert = |name: &str, target| {
-                subjects
-                    .entry(name.to_ascii_lowercase())
-                    .and_modify(|s| *s = None)
-                    .or_insert(target);
-            };
-            for (parts, target) in &index.names {
-                if let [short] = parts.as_slice() {
-                    insert(short, *target);
-                }
-            }
-            for file in inv.files.iter().filter(|f| !f.skip && f.language == "SQL") {
-                for view in file.symbols.iter().filter(|s| s.kind == "view") {
-                    if let Some(short) = table_key(view, file).last() {
-                        insert(short, Some(view));
-                    }
-                }
-            }
-        }
         index
     }
 
     // SQLite treats quoted and bare identifiers alike. Generic SQL must
     // still distinguish a quoted "Sales" from bare sales. Only use this
-    // index for files detected as SQLite. Names that only differ in case are
-    // two tables to the other files of the repository, so keep the exact one.
+    // index for files explicitly marked as SQLite.
     fn lookup(&self, file: &File, parts: &[String]) -> Option<&'a Symbol> {
         if sqlite_source(file) {
             let folded: Vec<_> = parts.iter().map(|p| p.to_ascii_lowercase()).collect();
-            let table = self.sqlite_names.get(&folded).copied().flatten();
-            if table.is_none() && crate::next::use_family("SQL") {
-                return self.names.get(parts).copied().flatten();
-            }
-            table
+            self.sqlite_names.get(&folded).copied().flatten()
         } else {
             self.names.get(parts).copied().flatten()
         }
+    }
+
+    /// The one table or view that `path` names. Prefer a canonical definition
+    /// to its copies in migrations, and do not guess between two of either.
+    /// Every dialect looks names up here: an end of the whole name is enough
+    /// (`shop.orders` for `acme.shop.orders`), the default schema can be left
+    /// out on either side, and synonyms and aliases lead to what they name.
+    fn exact(
+        names: &Names<'a>,
+        path: &Path,
+        place: Use<'_>,
+        rules: &Rules,
+        views: bool,
+    ) -> Option<(&'a Symbol, Trust)> {
+        if path.broken {
+            return None;
+        }
+        let wanted = |d: &names::Def<'_>| {
+            !d.skip && (d.symbol.kind == "table" || views && d.symbol.kind == "view")
+        };
+        let found = names.find(&path.parts, place, rules, &wanted);
+        let trust = |found: &names::Found<'_, 'a>| match (found.guess, found.sure) {
+            (true, _) => Trust::Guess,
+            (_, sure) if sure && path.parts.len() > 1 => Trust::Sure,
+            _ => Trust::Name,
+        };
+        let one = canonical(found.defs.iter().map(|d| d.symbol).collect());
+        one.map(|s| (s, trust(&found))).or_else(|| {
+            // Several files can define the name. The one in the same file is
+            // meant, if it is the only one there that the name can mean.
+            let found = names.find_here(&path.parts, place, rules, &wanted);
+            match found.defs[..] {
+                [one] => Some((one.symbol, trust(&found))),
+                _ => None,
+            }
+        })
     }
 
     pub(super) fn resolve(
@@ -181,64 +218,99 @@ impl<'a> Tables<'a> {
         f: &File,
         emit: &mut dyn FnMut(Relation),
     ) -> Result<(), Diagnostic> {
-        if self.names.is_empty() && self.trigger_subjects.is_empty() {
+        if self.names.is_empty() && self.exact.is_none() {
             return Ok(());
         }
-        let mut owners: Vec<_> = f
-            .symbols
-            .iter()
-            .filter(|s| {
-                matches!(s.kind.as_str(), "table" | "function" | "view")
-                    || s.kind == "trigger" && crate::next::use_family("SQL")
-            })
-            .collect();
-        owners.sort_by_key(|s| s.source_start_byte);
-        // The nearest earlier owner that ends after each one starts. Following
-        // these leads from a site to the symbols around it, innermost first.
-        let mut around: Vec<Option<usize>> = Vec::with_capacity(owners.len());
-        if crate::next::use_family("SQL") {
-            for (i, s) in owners.iter().enumerate() {
-                let mut outer = i.checked_sub(1);
-                while let Some(j) = outer.filter(|&j| owners[j].source_end_byte <= s.source_start_byte) {
-                    outer = around[j];
-                }
-                around.push(outer);
-            }
-        }
+        let owners = names::Owners::new(f);
+        let rules = names::rules(f);
+        let undetermined = f.sql().dialect == crate::syntax::SqlDialect::Generic;
+        let alters = std::cell::OnceCell::new();
         let mut edges = Vec::<Relation>::new();
         let mut seen = HashMap::new();
         crate::syntax::sql_tables::references(f, |site| {
-            let target = if site.kind == "sql_trigger_table" {
-                site.table
-                    .last()
-                    .and_then(|name| self.trigger_subjects.get(&name.to_ascii_lowercase()))
-                    .copied()
-                    .flatten()
+            let owner = owners.at(site.offset);
+            let torn = |names: &Names<'_>| names.def(owner?).map(|d| d.torn);
+            if self.exact.and_then(torn) == Some(true) {
+                return;
+            }
+            let (target, altered, text) = if let Some(index) = self.exact {
+                // An undetermined file can hold the trigger form that only
+                // SQLite has. Its header is in no other reader.
+                let header = site.kind == "sql_trigger_table";
+                let sqlite = header && undetermined;
+                let rules = if sqlite { names::sqlite_rules() } else { rules };
+                let Some(path) = names::path_at(&f.content, site.offset, &rules.tables()) else {
+                    return;
+                };
+                let path = path.meant(&site.table);
+                if path.torn(&f.content) || rules.remote(&f.content, &path) {
+                    return;
+                }
+                let place = Use {
+                    file: &f.path,
+                    at: site.offset,
+                    owner,
+                };
+                let altered = site.alter.as_ref().and_then(|_| {
+                    let alters = alters.get_or_init(|| alter_tables(f, &rules));
+                    let i = alters.partition_point(|p: &Path| p.start <= site.offset);
+                    // ATTACH PARTITION makes the table it names depend on this one.
+                    let owner = alters[..i].last()?.clone().meant(site.alter.as_ref()?);
+                    Self::exact(index, &owner, place, &rules, false)
+                });
+                let shown = path.parts.iter().map(|s| {
+                    if s.quote == 0 {
+                        s.text.to_ascii_lowercase()
+                    } else {
+                        s.text.clone()
+                    }
+                });
+                // A key refers to a table. Anything else can read a view.
+                let views = site.kind != "sql_foreign_key";
+                let mut target = Self::exact(index, &path, place, &rules, views);
+                if target.is_none() && !header {
+                    // A script can define a view over the table it replaces.
+                    target = Self::exact(index, &path, place, &rules, false);
+                }
+                (
+                    target,
+                    altered.map(|(s, _)| s),
+                    shown.collect::<Vec<_>>().join("."),
+                )
             } else {
-                self.lookup(f, &site.table)
+                let trust = if site.table.len() > 1 {
+                    Trust::Sure
+                } else {
+                    Trust::Name
+                };
+                (
+                    self.lookup(f, &site.table).map(|s| (s, trust)),
+                    site.alter.as_ref().and_then(|alter| self.lookup(f, alter)),
+                    site.table.join("."),
+                )
             };
-            let Some(target) = target else {
+            let Some((target, trust)) = target else {
                 return;
             };
-            let (from, path) = if let Some(alter) = site.alter {
-                let Some(owner) = self.lookup(f, &alter) else {
+            let (from, path) = if site.alter.is_some() {
+                let Some(owner) = altered else {
                     return;
                 };
                 (&owner.id, owner.file_path.as_str())
             } else {
-                let i = owners.partition_point(|s| s.source_start_byte <= site.offset);
-                let mut nearest = i.checked_sub(1);
-                while let Some(j) = nearest.filter(|&j| owners[j].source_end_byte <= site.offset) {
-                    nearest = around.get(j).copied().flatten();
-                }
-                let owner = nearest.map(|j| owners[j]);
                 // A migration may repeat a canonical table's self-reference.
+                let itself = |s: &Symbol| match self.exact {
+                    Some(index) => {
+                        let twins = index.twins(s, &rules, false);
+                        canonical(twins.iter().map(|d| d.symbol).collect())
+                    }
+                    None => self.lookup(f, &table_key(s, f)),
+                };
                 if site.kind == "sql_foreign_key"
-                    && owner.is_none_or(|s| {
-                        s.kind != "table"
-                            || self
-                                .lookup(f, &table_key(s, f))
-                                .is_some_and(|t| t.id == target.id)
+                    && owner.is_none_or(|s| match s.kind.as_str() {
+                        "table" => itself(s).is_some_and(|t| t.id == target.id),
+                        // A routine can create the table that holds the key.
+                        _ => self.exact.is_none(),
                     })
                 {
                     return;
@@ -249,13 +321,16 @@ impl<'a> Tables<'a> {
                 return;
             }
             let index = *seen.entry((from, &target.id)).or_insert_with(|| {
-                let qualified = site.table.len() > 1;
                 edges.push(Relation {
                     record_type: "relation",
                     from_id: from.clone(),
                     to_id: target.id.clone(),
                     kind: "USES_TYPE".into(),
-                    confidence: if qualified { 0.95 } else { 0.8 },
+                    confidence: match trust {
+                        Trust::Sure => 0.95,
+                        Trust::Name => 0.8,
+                        Trust::Guess => 0.6,
+                    },
                     reason: "SQL table dependency".into(),
                     relation_scope: if path == target.file_path.as_str() {
                         "file"
@@ -265,7 +340,12 @@ impl<'a> Tables<'a> {
                         "workspace"
                     }
                     .into(),
-                    resolution: if qualified { "exact" } else { "name_only" }.into(),
+                    resolution: if trust == Trust::Sure {
+                        "exact"
+                    } else {
+                        "name_only"
+                    }
+                    .into(),
                     target_kind: "symbol".into(),
                     provenance: "EXTRACTED".into(),
                     ..Default::default()
@@ -274,13 +354,7 @@ impl<'a> Tables<'a> {
             });
             append_evidence(
                 &mut edges[index],
-                Evidence::new(
-                    site.kind,
-                    &f.path,
-                    site.line,
-                    site.line,
-                    &site.table.join("."),
-                ),
+                Evidence::new(site.kind, &f.path, site.line, site.line, &text),
             );
         })?;
         edges.into_iter().for_each(emit);
@@ -310,7 +384,7 @@ CREATE VIEW summary AS SELECT id FROM "OrDerS";"#
         };
         crate::populate(&mut inv);
         let mut edges = Vec::new();
-        Tables::new(&inv)
+        Tables::new(&inv, &Names::new(&inv))
             .resolve(&inv.files[0], &mut |r| edges.push(r))
             .expect("SQL references");
         assert!(inv.failures.is_empty());
@@ -345,7 +419,7 @@ fn sqlite_by_content_folds_and_keeps_exact_names() {
         };
         crate::populate(&mut inv);
         let mut edges = Vec::new();
-        assert!(Tables::new(&inv)
+        assert!(Tables::new(&inv, &Names::new(&inv))
             .resolve(&inv.files[0], &mut |r| edges.push(r))
             .is_ok());
         assert_eq!(edges.len(), 1, "{sql}: {edges:?}");
@@ -354,8 +428,12 @@ fn sqlite_by_content_folds_and_keeps_exact_names() {
 }
 
 #[test]
-fn sqlite_instead_of_trigger_targets_a_unique_view() {
-    for (extra, count) in [("", 1), ("CREATE VIEW other.orders AS SELECT 1;", 0)] {
+fn sqlite_instead_of_trigger_targets_the_view_in_its_schema() {
+    for (extra, count) in [
+        ("", 1),
+        ("CREATE VIEW other.orders AS SELECT 1;", 1),
+        ("CREATE TABLE ORDERS (id INT);", 0),
+    ] {
         let mut inv = Inventory {
             full: true,
             files: vec![File {
@@ -374,7 +452,7 @@ CREATE TRIGGER monitor INSTEAD OF DELETE ON "oRDers" BEGIN SELECT 1; END;"#
         };
         crate::populate(&mut inv);
         let mut edges = Vec::new();
-        assert!(Tables::new(&inv)
+        assert!(Tables::new(&inv, &Names::new(&inv))
             .resolve(&inv.files[0], &mut |r| edges.push(r))
             .is_ok());
         assert_eq!(edges.len(), count, "{edges:?}");

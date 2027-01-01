@@ -347,8 +347,9 @@ fn reads(language: &str) -> Reads<'_> {
         "Go" | "Rust" => Named,
         "Apex" | "Blade" | "Liquid" | "COBOL" | "Fortran" | "Common Lisp" | "DreamMaker"
         | "GDScript" | "Gherkin" | "Haskell" | "HCL" | "Julia" | "Markdown" | "MSBuild Project"
-        | "Perl" | "Protocol Buffers" | "QML" | "R" | "Robot Framework" | "Solidity" | "SQL"
+        | "Perl" | "Protocol Buffers" | "QML" | "R" | "Robot Framework" | "Solidity"
         | "CUE" | "Visual Basic .NET" | "XAML" | "XML" | "YAML" => Declarations(None),
+        "SQL" => Declarations(Some("sql")),
         "Erlang" => Declarations(Some("erlang")),
         "Elixir" => Declarations(Some("clauses")),
         "Lua" => Declarations(Some("exports")),
@@ -395,6 +396,11 @@ fn module_surface(h: &mut Sha256, f: &File) -> Option<()> {
     }
     if f.language == "PowerShell" {
         return record(h, &f.powershell);
+    }
+    if f.language == "SQL" {
+        // Quoted names, selected schemas and synonyms have no signature.
+        field(h, &crate::syntax::sql_names::stamp(f));
+        return Some(());
     }
     let Some(sites) = &f.module_sites else {
         return Some(());
@@ -737,6 +743,9 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
             )
         ) {
             raw_input(modules.entry("jvm").or_default(), &f.path, &f.content);
+        }
+        for bytes in crate::syntax::sql_passes::stamps(f) {
+            raw_input(modules.entry("sql").or_default(), &f.path, &bytes);
         }
         if !replayable(f) {
             continue;
@@ -1313,6 +1322,37 @@ mod capture_tests {
         };
         prepare(&inv, Sha256::new()).apply(&mut inv, limit);
         inv.files.remove(0)
+    }
+
+    // SQL stamps the facts behind its names. The digests of Zig and Python were
+    // printed by the commit before that, f43594795.
+    #[test]
+    fn sql_stamps_leave_other_languages_alone() {
+        let stamp = |language: &str, text: &str| {
+            let mut inv = Inventory {
+                full: true,
+                files: vec![File {
+                    id: "file:f".into(),
+                    path: "f".into(),
+                    language: language.into(),
+                    content: text.as_bytes().to_vec(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            let mut h = Sha256::new();
+            let covered = module_surface(&mut h, &inv.files[0]).is_some();
+            let digest = h.finalize();
+            format!("{covered} {:02x}{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2], digest[3])
+        };
+        assert!(matches!(reads("Zig"), Reads::Source("zig")));
+        assert!(matches!(reads("Python"), Reads::Declarations(Some("python"))));
+        assert_eq!(stamp("Zig", "fn a() void { b(); }\nfn b() void {}"), "true 0599e948");
+        assert_eq!(stamp("Python", "def a():\n    b()\n"), "true 0599e948");
+        // A selected schema is in no signature of a SQL file.
+        let sql = "CREATE TABLE t (id int);";
+        assert_ne!(stamp("SQL", sql), stamp("SQL", &format!("USE hr;\n{sql}")));
     }
 
     #[test]
