@@ -540,43 +540,65 @@ impl TemplateLocals {
     /// around the element binds. Offsets are relative to `attrs`.
     fn bare_values<'a>(&self, attrs: &'a str) -> Vec<(usize, &'a str)> {
         let mut found = Vec::new();
+        let mut quote = None;
         let mut pos = 0;
         while let Some(open) = attrs[pos..].find(['{', '"', '\'']) {
             pos += open;
-            let quote = attrs.as_bytes()[pos];
-            let rest = &attrs[pos + 1..];
-            if quote != b'{' {
-                // Text around an expression makes the value a string.
-                let Some(end) = rest.find(char::from(quote)) else {
-                    break;
-                };
-                pos += end + 2;
+            let token = attrs.as_bytes()[pos];
+            if token != b'{' {
+                match quote {
+                    None => quote = Some((token, pos)),
+                    Some((delimiter, _)) if delimiter == token => quote = None,
+                    _ => {}
+                }
+                pos += 1;
                 continue;
             }
+            let open = pos;
+            let rest = &attrs[open + 1..];
             let Some((end, _)) = template_end(rest, b'}', None, None) else {
                 break;
             };
-            let name = rest[..end].trim();
-            let next = &rest[end + 1..];
-            // `use:action={save}` and `bind:value={x}` are values too, but a
-            // `let:` alias declares the name.
-            // Only the last value of a word looks back over the word.
-            let attribute = || {
-                let word = attrs[..pos].rsplit(char::is_whitespace).next();
-                word.unwrap_or("")
+            pos = open + end + 2;
+            // Only one interpolation fills the attribute. Even whitespace
+            // outside the braces makes a string instead of a callback.
+            let start = if let Some((delimiter, start)) = quote {
+                if start + 1 != open || attrs.as_bytes().get(pos) != Some(&delimiter) {
+                    continue;
+                }
+                quote = None;
+                pos += 1;
+                start
+            } else {
+                open
             };
-            if (next.is_empty()
+            let expression = &rest[..end];
+            let name = expression.trim();
+            let next = &attrs[pos..];
+            if !(next.is_empty()
                 || next.starts_with(['/', '>'])
                 || next.starts_with(char::is_whitespace))
-                && crate::syntax::js_scopes::template_identifier(name)
-                && !self.active.contains_key(name)
-                && (attribute().is_empty() || attribute().ends_with('='))
-                && !attribute().starts_with("let:")
+                || !crate::syntax::js_scopes::template_identifier(name)
+                || self.active.contains_key(name)
             {
-                let lead = rest.len() - rest.trim_start().len();
-                found.push((pos + 1 + lead, name));
+                continue;
             }
-            pos += end + 2;
+            // A let: alias declares the name. Allow spaces around the equals sign.
+            let before = &attrs[..start];
+            if let Some(prefix) = before.trim_end().strip_suffix('=') {
+                if prefix
+                    .split_whitespace()
+                    .next_back()
+                    .is_some_and(|attr| attr.starts_with("let:"))
+                {
+                    continue;
+                }
+            } else if start != open || !(before.is_empty() || before.ends_with(char::is_whitespace))
+            {
+                continue;
+            }
+            let lead = expression.len() - expression.trim_start().len();
+            found.push((open + 1 + lead, name));
         }
         found
     }

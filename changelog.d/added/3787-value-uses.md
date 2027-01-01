@@ -3,8 +3,11 @@ conditional expressions, logical operators and destructuring defaults.
 Vue and Svelte templates also link function bindings. These uses produce
 `X-ENTIRE:REFERENCES` when the name resolves to one function. A quoted
 or computed literal field that hides a method prevents a value reference
-to that method. The JavaScript and TypeScript revisions refresh these
-class member lookups. Vue and Svelte revisions refresh template results.
+to that method. The JavaScript and TypeScript revisions refresh class
+member lookups for escaped keys and line continuations in fields and writes.
+The Svelte revision also refreshes quoted attributes that pass a single
+function, such as `callback="{save}"`. Mixed text stays a string.
+The Vue revision refreshes template results.
 The core revision refreshes shared resolution for reassigned exports,
 overloads and callbacks exposed by Vue `setup()` under local or imported names.
 

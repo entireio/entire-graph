@@ -451,21 +451,45 @@ fn credential_token(node: Node, src: &[u8]) -> bool {
     secret_name(&text)
 }
 
-// Identifiers allow Unicode escapes. Quoted keys also allow hex escapes.
-// An unsupported escape cannot establish a particular property.
-pub(crate) fn unescape_js_name(mut text: &str) -> Option<String> {
+pub(crate) fn unescape_js_name(text: &str) -> Option<String> {
+    decode_js_key(text, false)
+}
+
+// Only quoted and template keys accept identity escapes and continuations.
+// Keep the conservative escape set for identifiers and binding checks.
+pub(crate) fn unescape_js_literal(text: &str) -> Option<String> {
+    decode_js_key(text, true)
+}
+
+fn decode_js_key(mut text: &str, literal: bool) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     while let Some((part, rest)) = text.split_once('\\') {
         out.push_str(part);
-        let (hex, tail) = if let Some(rest) = rest.strip_prefix("u{") {
-            rest.split_once('}')?
-        } else if let Some(rest) = rest.strip_prefix('u') {
-            rest.split_at_checked(4)?
-        } else {
-            rest.strip_prefix('x')?.split_at_checked(2)?
-        };
-        out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
-        text = tail;
+        let escape = rest.chars().next()?;
+        text = &rest[escape.len_utf8()..];
+        match escape {
+            'u' | 'x' => {
+                let (hex, tail) = match escape {
+                    'x' => text.split_at_checked(2)?,
+                    _ if text.starts_with('{') => text[1..].split_once('}')?,
+                    _ => text.split_at_checked(4)?,
+                };
+                out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+                text = tail;
+            }
+            _ if !literal => return None,
+            '\r' => text = text.strip_prefix('\n').unwrap_or(text),
+            '\n' | '\u{2028}' | '\u{2029}' => {}
+            'b' => out.push('\u{8}'),
+            'f' => out.push('\u{c}'),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            'v' => out.push('\u{b}'),
+            '0' if !text.starts_with(|c: char| c.is_ascii_digit()) => out.push('\0'),
+            '0'..='9' => return None,
+            other => out.push(other),
+        }
     }
     out.push_str(text);
     Some(out)

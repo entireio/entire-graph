@@ -180,6 +180,69 @@ fn literal_class_keys_hide_only_the_matching_method() {
 }
 
 #[test]
+fn escaped_keys_hide_methods_in_declarations_and_writes() {
+    for (language, path) in [("JavaScript", "main.js"), ("TypeScript", "main.ts")] {
+        for key in [
+            r#""\work""#,
+            r"'w\ork'",
+            r"`\w\x6fr\u{6b}`",
+            "'wo\\\nrk'",
+            "\"wo\\\r\nrk\"",
+            "`wo\\\rrk`",
+            "'wo\\\u{2028}rk'",
+            "`wo\\\u{2029}rk`",
+        ] {
+            let code = format!(
+                "class A {{
+                    work() {{}} [{key}] = 0;
+                    go() {{ run(this.work) }}
+                }}
+                class B {{
+                    work() {{}} constructor() {{ this[{key}] = 0; }}
+                    go() {{ run(this.work) }}
+                }}"
+            );
+            let mut inv = inventory(language, &sources(&[(path, &code)]));
+            assert!(inv.failures.is_empty(), "{language}: {key:?}");
+            assert!(resolved_values(&mut inv).is_empty(), "{language}: {key:?}");
+        }
+        let code = r#"class A {
+            work() {} static ['\work'] = 0; ["\\work"] = 0; ['\worx'] = 0;
+            test() {} ['\test'] = 0;
+            go() { run(this.work, this.test) }
+        }"#;
+        assert_eq!(
+            value_edges(language, &sources(&[(path, code)])),
+            [
+                ("A.go".into(), "A.test".into(), 1.0),
+                ("A.go".into(), "A.work".into(), 1.0),
+            ]
+        );
+    }
+}
+
+#[test]
+fn quoted_svelte_values_require_one_unshadowed_name() {
+    let code = r#"<script>
+        function save() {}
+        function close() {}
+        function text() {}
+        function local() {}
+    </script>
+    <Child callback="{save}" other = '{ close }' label="prefix{text}" suffix="{text}!"
+           pair="{text}{save}" spaced=" {text}" plain="text" call="{text()}" />
+    <Child let:item = "{local}"><Cell callback="{local}" /></Child>
+    {#each items as local}<Child callback="{local}" />{/each}"#;
+    assert_eq!(
+        value_edges("Svelte", &sources(&[("Form.svelte", code)])),
+        [
+            ("Form".into(), "close".into(), 1.0),
+            ("Form".into(), "save".into(), 1.0),
+        ]
+    );
+}
+
+#[test]
 fn methods_replaced_by_a_quoted_name() {
     for write in [
         "this[\"work\"] = () => 2",

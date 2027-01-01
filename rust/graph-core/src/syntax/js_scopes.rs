@@ -893,14 +893,15 @@ fn member_key(src: &[u8], mut key: Node) -> Option<String> {
         };
     }
     let raw = text(src, key);
-    let name = match key.ty() {
-        b"property_identifier" | b"private_property_identifier" => raw,
-        b"string" | b"template_string" if key.child(b"template_substitution").is_none() => {
-            raw.get(1..raw.len().checked_sub(1)?)?
+    match key.ty() {
+        b"property_identifier" | b"private_property_identifier" => {
+            crate::syntax::secrets::unescape_js_name(raw)
         }
-        _ => return None,
-    };
-    crate::syntax::secrets::unescape_js_name(name)
+        b"string" | b"template_string" if key.child(b"template_substitution").is_none() => {
+            crate::syntax::secrets::unescape_js_literal(raw.get(1..raw.len().checked_sub(1)?)?)
+        }
+        _ => None,
+    }
 }
 
 /// The members of each class and every write to one through `this`.
