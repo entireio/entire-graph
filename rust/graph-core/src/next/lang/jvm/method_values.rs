@@ -142,6 +142,7 @@ impl<'a> Declared<'a> {
     // Method variables shadow class variables. Compare their bounds and
     // parameter uses by position, so renaming a variable changes nothing.
     fn signature(
+        &self,
         facts: &reference_sites::Members,
         method: &Symbol,
         bindings: &HashMap<String, String>,
@@ -158,18 +159,26 @@ impl<'a> Declared<'a> {
             bindings
         };
         let generics = match facts.method_generics.get(&at) {
-            Some(params) => substitute(params, bindings)?.split_whitespace().collect(),
+            Some(params) => substitute(params, bindings)?,
             None => String::new(),
         };
-        let parameters = facts
+        let parameters: Vec<_> = facts
             .parameters
             .get(&at)?
             .iter()
             .map(|ty| substitute(ty, bindings))
             .collect::<Option<_>>()?;
+        // Only the root of each type path depends on the declaring scope.
+        // Outer.Arg can name two different types, while p.Outer.Arg is
+        // unaffected by another package's Outer or an unrelated Arg.
+        let ambiguous = parameters
+            .iter()
+            .chain([&generics])
+            .any(|ty| type_paths(ty).any(|path| self.shared.contains(type_root(path))));
         Some(Signature {
-            generics,
+            generics: generics.split_whitespace().collect(),
             parameters,
+            ambiguous,
         })
     }
 
@@ -235,12 +244,8 @@ impl<'a> Declared<'a> {
                     // under different on-demand imports.
                     if wildcards(base) != opened
                         && shape.iter().any(|arg| {
-                            arg.split(|c: char| {
-                                !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.'))
-                            })
-                            .any(|s| {
-                                !s.is_empty()
-                                    && !actual.contains_key(s)
+                            type_paths(arg).any(|s| {
+                                !actual.contains_key(type_root(s))
                                     && !matches!(
                                         s,
                                         "java.lang.Object"
@@ -258,7 +263,7 @@ impl<'a> Declared<'a> {
                     {
                         return None;
                     }
-                    result.push(Self::signature(&parent, method, &actual)?);
+                    result.push(self.signature(&parent, method, &actual)?);
                 }
                 pending.push((base, actual, same_package));
             }
@@ -299,7 +304,7 @@ impl<'a> Declared<'a> {
             return Some(known);
         }
         let own = self.facts(calls, to)?;
-        let shape = Self::signature(&own, to, &self.imports(calls, to))?;
+        let shape = self.signature(&own, to, &self.imports(calls, to))?;
         if implicit {
             let replaces = if to.name == "equals" {
                 matches!(shape.parameters.as_slice(), [arg] if arg == "java.lang.Object")
@@ -316,13 +321,8 @@ impl<'a> Declared<'a> {
         let inherited = self.inherited(calls, self.owners.get(owner)?, &to.name)?;
         // An override annotation can refer to another ancestor (including
         // Object). Every inherited candidate must match after substitution.
-        // A shared simple name alone cannot establish parameter identity.
         if !inherited.is_empty()
-            && (inherited.iter().any(|other| *other != shape)
-                || shape.parameters.iter().any(|ty| {
-                    ty.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.')))
-                        .any(|name| self.shared.contains(name))
-                }))
+            && (shape.ambiguous || inherited.iter().any(|other| *other != shape))
         {
             return None;
         }
@@ -334,6 +334,16 @@ impl<'a> Declared<'a> {
 struct Signature {
     generics: String,
     parameters: Vec<String>,
+    ambiguous: bool,
+}
+
+fn type_paths(ty: &str) -> impl Iterator<Item = &str> {
+    ty.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.')))
+        .filter(|path| !path.is_empty())
+}
+
+fn type_root(path: &str) -> &str {
+    path.split_once('.').map_or(path, |(root, _)| root)
 }
 
 // Types come from parsed parameter nodes. Substitute whole identifiers

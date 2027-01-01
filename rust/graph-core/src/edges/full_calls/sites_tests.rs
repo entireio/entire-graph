@@ -506,6 +506,76 @@ fn java_overloads_whose_parameter_types_only_share_a_name() {
 }
 
 #[test]
+fn java_qualified_parameters_depend_on_the_declaring_package() {
+    let types = [
+        (
+            "p/Outer.java",
+            "package p;\npublic class Outer { public static class Arg {} }",
+        ),
+        (
+            "q/Outer.java",
+            "package q;\npublic class Outer { public static class Arg {} }",
+        ),
+    ];
+    for (base, child, linked) in [
+        ("Outer.Arg", "Outer.Arg", false),
+        ("Outer.Arg[]", "Outer.Arg[]", false),
+        ("p.Outer.Arg", "q.Outer.Arg", false),
+        ("p.Outer.Arg", "p.Outer.Arg", true),
+    ] {
+        let parent =
+            format!("package p;\npublic class Base {{ public void put({base} arg) {{}} }}");
+        let source = format!("package q;\nimport p.Base;\nclass Child extends Base {{ public void put({child} arg) {{}} void use() {{ take(this::put); }} void other() {{ take(Child::put); }} }}");
+        let found = value_edges(
+            "Java",
+            &sources(&[
+                types[0],
+                types[1],
+                ("p/Base.java", &parent),
+                ("q/Child.java", &source),
+            ]),
+        );
+        assert_eq!(
+            found.len(),
+            if linked { 2 } else { 0 },
+            "{base}, {child}: {found:?}"
+        );
+    }
+    let parent =
+        "package b;\nimport p.Outer;\npublic class Base { public void put(Outer.Arg arg) {} }";
+    let child = "package r;\nimport b.Base;\nimport p.Outer;\nimport java.util.*;\nclass Child extends Base { @Override public void put(Outer.Arg arg) {} void use() { take(this::put); } }";
+    let found = value_edges(
+        "Java",
+        &sources(&[
+            types[0],
+            types[1],
+            ("b/Base.java", parent),
+            ("r/Child.java", child),
+        ]),
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn java_qualified_parameters_depend_on_the_enclosing_type() {
+    let code = r#"class Parent {
+    static class Box { static class Arg {} }
+    void run(Box.Arg x) {}
+    void keep(Parent.Box.Arg x) {}
+    <T extends Box.Arg> void bound(T x) {}
+}
+class Child extends Parent {
+    static class Box { static class Arg {} }
+    void run(Box.Arg x) {}
+    @Override void keep(Parent.Box.Arg x) {}
+    <T extends Box.Arg> void bound(T x) {}
+    void use() { take(this::run); take(this::keep); take(this::bound); }
+}"#;
+    let found = value_edges("Java", &sources(&[("Child.java", code)]));
+    assert_eq!(found, [("Child.use".into(), "Child.keep".into(), 1.0)]);
+}
+
+#[test]
 fn java_override_must_replace_each_inherited_signature() {
     let child = r#"import java.util.function.*;
 class Child extends Base {

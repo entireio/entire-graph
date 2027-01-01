@@ -850,3 +850,42 @@ class Child extends Base<String> {
     uses.sort_unstable();
     assert_eq!(uses, [(14, 13), (15, 13)]);
 }
+
+#[test]
+fn java_reference_sites_preserve_qualified_parameter_identity() {
+    let uses: Vec<_> = relations(&[
+        (
+            "p/Outer.java",
+            "package p;\npublic class Outer { public static class Arg {} }",
+        ),
+        (
+            "q/Outer.java",
+            "package q;\npublic class Outer { public static class Arg {} }",
+        ),
+        (
+            "p/Base.java",
+            r#"package p;
+public class Base {
+    public void put(Outer.Arg arg) {}
+    public void keep(p.Outer.Arg arg) {}
+}"#,
+        ),
+        (
+            "q/Child.java",
+            r#"package q;
+import p.Base;
+import java.util.function.Consumer;
+class Child extends Base {
+    public void put(Outer.Arg arg) {}
+    @Override public void keep(p.Outer.Arg arg) {}
+    Consumer<p.Outer.Arg> inherited() { return this::put; }
+    Consumer<p.Outer.Arg> direct() { return this::keep; }
+}"#,
+        ),
+    ])
+    .into_iter()
+    .filter(|(kind, _, _)| kind == "X-ENTIRE:REFERENCES")
+    .map(|(_, from, to)| (from, to))
+    .collect();
+    assert_eq!(uses, [(8, 6)]);
+}
