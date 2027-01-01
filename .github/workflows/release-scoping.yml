@@ -8,9 +8,9 @@ name: release scoping
 # (tools/releasescoping). Every part of that chain fails safe, by keying on
 # the binary again, so nothing else notices a regression in it.
 #
-# The workflows here do not install mise, so the last step runs the test the
-# way `mise run test:release-scoping` (mise.toml) runs it locally, as
-# merge-base-compare.yml does for its comparison; keep the two in step.
+# Build each revision once. Keep both restamps on the runner with their
+# release. The final job reuses the base runner's compiled test driver and
+# runs the same ordered cache checks as mise run test:release-scoping.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -52,10 +52,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  release-scoping:
+  build:
     if: ${{ !github.event.pull_request.draft }}
-    name: release scoping
-    runs-on: ubuntu-24.04
+    name: scope build (${{ matrix.variant }})
+    # Each matrix leg emits just its own key. Pin the files (including the
+    # driver) independently of the artifact before running anything from it.
+    outputs:
+      base: ${{ steps.bundle.outputs.base }}
+      python: ${{ steps.bundle.outputs.python }}
+      typescript: ${{ steps.bundle.outputs.typescript }}
+      core: ${{ steps.bundle.outputs.core }}
+    # Linux arm64 is a native release target. Use the same architecture
+    # for every host, its companion and the driver in the final job.
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, python, typescript, core]
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,6 +77,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # Avoid four competing post-job saves on a cold key. Keep normal
+          # local Go and Cargo reuse for the matching restamp on this VM.
+          cache: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -71,9 +87,124 @@ jobs:
       # which ships PyYAML (Ubuntu's python3-yaml); fail here if it does not.
       - name: Require PyYAML
         run: /usr/bin/python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
-      - name: Release builds keep what a revision bump does not cover
+      - name: Build and check the release archives
+        shell: bash
         env:
+          VARIANT: ${{ matrix.variant }}
           ENTIRE_GRAPH_RELEASE_SCOPING: "1"
           ENTIRE_GRAPH_RELEASE_SCOPING_PYTHON: /usr/bin/python3
           ENTIRE_GRAPH_RELEASE_SCOPING_DIR: ${{ runner.temp }}/release-scoping
-        run: go test -count=1 -v -timeout 120m ./tools/releasescoping
+        run: |
+          set -euo pipefail
+          driver="$RUNNER_TEMP/scoping.test"
+          go test -c -o "$driver" ./tools/releasescoping
+          cd tools/releasescoping
+          "$driver" -test.v -test.paniconexit0 -test.timeout=120m -scoping="$VARIANT" | tee "$RUNNER_TEMP/build.log"
+          grep -q '^--- PASS: TestReleaseBuildsInvalidateOnlyWhatARevisionCovers (' "$RUNNER_TEMP/build.log"
+          cd "$ENTIRE_GRAPH_RELEASE_SCOPING_DIR/bundle"
+          if [[ "$VARIANT" == base ]]; then
+            cp "$driver" scoping.test
+          fi
+      - name: Pin the exact files for this revision
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd "$RUNNER_TEMP/release-scoping/bundle"
+          {
+            echo "$GITHUB_SHA $VARIANT"
+            sha256sum */entire-graph */standalone-graph
+            if [[ "$VARIANT" == base ]]; then
+              sha256sum scoping.test
+            fi
+          } > "$RUNNER_TEMP/checksums"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: scope-${{ matrix.variant }}
+          path: ${{ runner.temp }}/release-scoping/bundle
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 1
+      - name: Report a pin only after a successful upload
+        id: bundle
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          pin=$(sha256sum "$RUNNER_TEMP/checksums" | cut -d' ' -f1)
+          echo "$VARIANT=$ARTIFACT_ID:$pin" >> "$GITHUB_OUTPUT"
+
+  release-scoping:
+    name: release scoping
+    needs: build
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Require every release build
+        if: ${{ cancelled() || needs.build.result != 'success' }}
+        run: exit 1
+      - name: Require four distinct uploads and pins
+        id: inventory
+        shell: bash
+        env:
+          PINS: ${{ toJSON(needs.build.outputs) }}
+        run: |
+          set -euo pipefail
+          ids=$(jq -er '
+            [.base, .python, .typescript, .core]
+            | select(all(.[]; type == "string" and test("^[1-9][0-9]*:[0-9a-f]{64}$")))
+            | map(split(":")[0]) | unique | select(length == 4) | join(",")
+          ' <<< "$PINS")
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+      # Only this run's artifacts, in separate directories. No checkout,
+      # credential, cache restore, toolchain installation or second build.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.inventory.outputs.ids }}
+          merge-multiple: false
+          path: ${{ runner.temp }}/release-scoping
+      - name: Verify all four build pins before executing any files
+        shell: bash
+        env:
+          PINS: ${{ toJSON(needs.build.outputs) }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd "$RUNNER_TEMP/release-scoping"
+          for variant in base python typescript core; do
+            (
+              cd "scope-$variant"
+              {
+                echo "$GITHUB_SHA $variant"
+                sha256sum */entire-graph */standalone-graph
+                if [[ "$variant" == base ]]; then
+                  [[ -f scoping.test && -s scoping.test && ! -L scoping.test ]]
+                  sha256sum scoping.test
+                fi
+              } > "$RUNNER_TEMP/received"
+              pin=$(jq -er --arg name "$variant" '.[$name] | split(":")[1]' <<< "$PINS")
+              received=$(sha256sum "$RUNNER_TEMP/received" | cut -d' ' -f1)
+              if [[ "$pin" != "$received" ]]; then
+                echo "Invalid $variant bundle" >&2
+                exit 1
+              fi
+            )
+          done
+      - name: Release builds keep what a revision bump does not cover
+        shell: bash
+        env:
+          ENTIRE_GRAPH_RELEASE_SCOPING: "1"
+          ENTIRE_GRAPH_RELEASE_SCOPING_DIR: ${{ runner.temp }}/release-scoping
+        run: |
+          set -euo pipefail
+          cd "$ENTIRE_GRAPH_RELEASE_SCOPING_DIR"
+          chmod 700 scope-base/scoping.test
+          scope-base/scoping.test -test.v -test.paniconexit0 -test.timeout=120m -scoping=verify | tee result.log
+          grep -q '^--- PASS: TestReleaseBuildsInvalidateOnlyWhatARevisionCovers (' result.log

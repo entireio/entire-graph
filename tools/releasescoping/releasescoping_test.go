@@ -9,6 +9,7 @@ package releasescoping
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"maps"
@@ -74,6 +75,16 @@ var (
 	}
 )
 
+// Only CI selects a phase. Keep the default local invocation end to end.
+var phase = flag.String("scoping", "all", "all, a release variant to build, or verify")
+
+var variants = []build{
+	{"base", nil, "v9.0.0"},
+	{"python", []string{"languages/python"}, "v9.0.1"},
+	{"typescript", []string{"languages/python", "languages/typescript"}, "v9.0.1"},
+	{"core", []string{"languages/python", "languages/typescript", "core"}, "v9.0.1"},
+}
+
 // TestReleaseBuildsInvalidateOnlyWhatARevisionCovers builds the engine as a
 // release four times from copies of this checkout, each through
 // scripts/release.sh and stamped with the version the release workflow
@@ -87,18 +98,15 @@ var (
 // build of the same source stamped as the workflow stamps a branch build
 // share nothing with any release, because each keys on its binary.
 func TestReleaseBuildsInvalidateOnlyWhatARevisionCovers(t *testing.T) {
+	if *phase != "all" && (os.Getenv(enableVariable) != "1" || runtime.GOOS != "linux") {
+		t.Fatal("split release scoping requires the enabled Linux job")
+	}
 	if os.Getenv(enableVariable) != "1" {
 		t.Skipf("builds the Rust engine four times as a release, which takes tens of minutes; set %s=1 (mise run test:release-scoping)", enableVariable)
 	}
 	if runtime.GOOS == "windows" {
 		t.Skip("the release build here is the Unix one; the keys do not depend on the platform")
 	}
-	for _, tool := range []string{"cargo", "python3", "go", "git", "bash", "tar"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("building the companion needs %s: %v", tool, err)
-		}
-	}
-	root := strings.TrimSpace(run(t, "", nil, "git", "rev-parse", "--show-toplevel"))
 	work := os.Getenv(dirVariable)
 	if work == "" {
 		work = t.TempDir()
@@ -107,6 +115,42 @@ func TestReleaseBuildsInvalidateOnlyWhatARevisionCovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	switch *phase {
+	case "verify":
+		hosts, err := downloadedHosts(work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkCache(t, work, hosts)
+	case "all":
+		checkCache(t, work, buildHosts(t, work, *phase))
+	default:
+		hosts := buildHosts(t, work, *phase)
+		for name, host := range hosts {
+			dir := filepath.Join(work, "bundle", name)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range []string{"entire-graph", "standalone-graph"} {
+				if err := os.Rename(filepath.Join(filepath.Dir(host), file), filepath.Join(dir, file)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
+func buildHosts(t *testing.T, work, selected string) map[string]string {
+	t.Helper()
+	for _, tool := range []string{"cargo", "python3", "go", "git", "bash", "tar"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			if selected != "all" {
+				t.Fatalf("building the companion needs %s: %v", tool, err)
+			}
+			t.Skipf("building the companion needs %s: %v", tool, err)
+		}
+	}
+	root := strings.TrimSpace(run(t, "", nil, "git", "rev-parse", "--show-toplevel"))
 	target := filepath.Join(work, "cargo-target")
 
 	// Snapshot the checkout once, so every variant builds the same source
@@ -116,30 +160,110 @@ func TestReleaseBuildsInvalidateOnlyWhatARevisionCovers(t *testing.T) {
 	copyCheckout(t, root, source)
 
 	workflow := readReleaseWorkflow(t, source)
-	nightly := nightlyTag(t, source, filepath.Join(work, "tags"), "v9.0.1")
-	builds := []build{
-		{"base", nil, "v9.0.0"},
-		{"python", []string{"languages/python"}, "v9.0.1"},
-		{"typescript", []string{"languages/python", "languages/typescript"}, "v9.0.1"},
-		{"core", []string{"languages/python", "languages/typescript", "core"}, "v9.0.1"},
-	}
-	// The sources of "python" and "typescript" again, stamped as a branch
-	// build and as a nightly. Each is built right after its release, so it
-	// reuses that release's engine.
-	restamps := map[string]struct{ name, version string }{
-		"python":     {"python-ci", workflow.branch(t, "main")},
-		"typescript": {"typescript-nightly", workflow.tag(t, nightly)},
-	}
 	hosts := map[string]string{}
-	for _, b := range builds {
+	for _, b := range variants {
+		if selected != "all" && selected != b.name {
+			continue
+		}
 		hosts[b.name] = buildRelease(t, source, work, target, b.name, b.bumps, workflow.tag(t, b.tag))
-		if r, ok := restamps[b.name]; ok {
-			hosts[r.name] = restamp(t, work, target, hosts, b.name, r.name, r.version)
+		// Restamp immediately, in the same source and Cargo target. A
+		// separate worker would compile another, potentially different engine.
+		switch b.name {
+		case "python":
+			hosts["python-ci"] = restamp(t, work, target, hosts, b.name, "python-ci", workflow.branch(t, "main"))
+		case "typescript":
+			nightly := nightlyTag(t, source, filepath.Join(work, "tags"), b.tag)
+			hosts["typescript-nightly"] = restamp(t, work, target, hosts, b.name, "typescript-nightly", workflow.tag(t, nightly))
 		}
 	}
+	if len(hosts) == 0 {
+		t.Fatalf("unknown release variant %q", selected)
+	}
+	return hosts
+}
 
+// Artifacts lose executable modes. Require the full set of real archive
+// members before any index can install a missing companion from its host.
+func downloadedHosts(work string) (map[string]string, error) {
+	hosts := map[string]string{}
+	for _, name := range []string{"base", "python", "python-ci", "typescript", "typescript-nightly", "core"} {
+		variant, _, _ := strings.Cut(name, "-")
+		dir := filepath.Join(work, "scope-"+variant, name)
+		for _, file := range []string{"entire-graph", "standalone-graph"} {
+			path := filepath.Join(dir, file)
+			info, err := os.Lstat(path)
+			if err != nil {
+				return nil, err
+			}
+			if !info.Mode().IsRegular() || info.Size() == 0 {
+				return nil, fmt.Errorf("invalid release executable %s", path)
+			}
+			if err := os.Chmod(path, 0o700); err != nil {
+				return nil, err
+			}
+		}
+		hosts[name] = filepath.Join(dir, "entire-graph")
+	}
+	return hosts, nil
+}
+
+// The downloaded files start without execute permission. Exercise only the
+// layout and mode restoration here, never launch the inert archive members.
+func TestDownloadedReleasePairs(t *testing.T) {
+	work := t.TempDir()
+	want := map[string]string{}
+	for variant, names := range map[string][]string{
+		"base":       {"base"},
+		"python":     {"python", "python-ci"},
+		"typescript": {"typescript", "typescript-nightly"},
+		"core":       {"core"},
+	} {
+		for _, name := range names {
+			dir := filepath.Join(work, "scope-"+variant, name)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			want[name] = filepath.Join(dir, "entire-graph")
+			for _, file := range []string{"entire-graph", "standalone-graph"} {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(name), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	got, err := downloadedHosts(work)
+	if err != nil || !maps.Equal(got, want) {
+		t.Fatalf("downloaded hosts %v, want %v, error %v", got, want, err)
+	}
+	sibling := filepath.Join(filepath.Dir(got["typescript-nightly"]), "standalone-graph")
+	if runtime.GOOS != "windows" {
+		for _, file := range []string{got["python-ci"], sibling} {
+			if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o700 {
+				t.Fatalf("expected executable %s: %v", file, err)
+			}
+		}
+	}
+	if err := os.Truncate(sibling, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := downloadedHosts(work); err == nil {
+		t.Fatal("accepted empty nightly companion")
+	}
+	if err := os.Remove(sibling); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := downloadedHosts(work); !os.IsNotExist(err) {
+		t.Fatalf("expected missing nightly companion, got %v", err)
+	}
+}
+
+// Both paths use one fresh cache and the same ordered assertions.
+func checkCache(t *testing.T, work string, hosts map[string]string) {
+	t.Helper()
 	cacheDir := filepath.Join(work, "cache")
-	_ = os.RemoveAll(cacheDir)
+	if err := os.RemoveAll(cacheDir); err != nil {
+		t.Fatal(err)
+	}
 	goOnly := testRepo(t, filepath.Join(work, "repos", "go-only"), goOnlyFiles)
 	mixed := testRepo(t, filepath.Join(work, "repos", "mixed"), mixedFiles)
 	index := func(host, repo string) indexRun {
@@ -177,9 +301,34 @@ func TestReleaseBuildsInvalidateOnlyWhatARevisionCovers(t *testing.T) {
 		return result
 	}
 
+	// Check the identities embedded in the actual hosts after transfer.
+	// Each bump changes the identity. Restamping the same source must not.
+	revisions := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(hosts)) {
-		t.Logf("%-18s %s", name, strings.TrimSpace(run(t, "", releaseEnv(), hosts[name], "version", "--json")))
+		out := strings.TrimSpace(run(t, "", releaseEnv(), hosts[name], "version", "--json"))
+		t.Logf("%-18s %s", name, out)
+		var version struct {
+			Revision string `json:"identity_revision"`
+		}
+		if err := json.Unmarshal([]byte(out), &version); err != nil || version.Revision == "" {
+			t.Fatalf("%s: expected an identity revision in %s", name, out)
+		}
+		revisions[name] = version.Revision
 	}
+	seen := map[string]string{}
+	for _, b := range variants {
+		id := revisions[b.name]
+		if id == "" || seen[id] != "" {
+			t.Fatalf("%s: missing or repeated release identity %q (previously %s)", b.name, id, seen[id])
+		}
+		seen[id] = b.name
+	}
+	for name, original := range map[string]string{"python-ci": "python", "typescript-nightly": "typescript"} {
+		if revisions[name] != revisions[original] {
+			t.Fatalf("%s changed the identity of %s", name, original)
+		}
+	}
+
 	expect("base", goOnly, goOnlyFiles, false, every(goOnlyFiles, noPack))
 	expect("base", mixed, mixedFiles, false, every(mixedFiles, noPack))
 
@@ -210,6 +359,21 @@ func TestReleaseBuildsInvalidateOnlyWhatARevisionCovers(t *testing.T) {
 	// Core bumped: every cache of every repository is discarded.
 	expect("core", goOnly, goOnlyFiles, false, every(goOnlyFiles, noPack))
 	expect("core", mixed, mixedFiles, false, every(mixedFiles, noPack))
+
+	// A stale archive companion can appear to work because the release
+	// host installs a private, digest-named copy from its embed. Require
+	// each index to have used its archive sibling without that fallback.
+	for name, host := range hosts {
+		entries, err := os.ReadDir(filepath.Dir(host))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "standalone-graph-") {
+				t.Fatalf("%s installed %s instead of using its archive companion", name, entry.Name())
+			}
+		}
+	}
 }
 
 // releaseWorkflow is how .github/workflows/release.yml turns the ref it runs

@@ -42,6 +42,21 @@ pull request parity.
   The merge-base workflow builds both revisions and its tool, compares
   eight shards and checks the complete report on drafts too.
 
+## Release scoping
+
+Four native Linux arm64 workers build the base, Python, TypeScript and core
+revision states through the release script. The Python worker also builds
+the branch host and the TypeScript worker builds the nightly host. Each
+checks that its second archive contains the same companion as its release.
+The separate release workflow retains its native archive targets, including
+Linux amd64.
+
+The `release scoping` gate requires all four uploads and verifies their
+digests before running the six host and companion pairs on Linux arm64.
+One fresh cache serves both repositories in the original order. The gate
+checks revision changes, reuse, miss reasons and warm hits, and fails if a
+host installs a fallback copy instead of using its archive companion.
+
 ## Other triggers
 
 The workflow files define the exact event and path filters. Keep these
