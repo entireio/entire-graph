@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -14,8 +15,17 @@ import (
 )
 
 func endpoint(dir string) (string, error) {
-	return fmt.Sprintf(`\\.\pipe\entire-graph-%x`, sha256.Sum256([]byte(dir))), nil
+	// The host supplies a private per-user plugin data root.
+	return writerKey(filepath.Dir(dir))
 }
+
+// Derive each slot independently. Seeing one active pipe does not reveal
+// the name of the next one. Always verify the connected owner's SID too.
+func slotAddress(key string, slot int) string {
+	digest := sha256.Sum256([]byte(fmt.Sprintf("otlp-%d-%s", slot, key)))
+	return fmt.Sprintf(`\\.\pipe\entire-graph-%x`, digest)
+}
+
 func listen(addr string) (net.Listener, error) {
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -29,7 +39,7 @@ func dial(addr string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A predictable pipe name alone cannot authenticate the server.
+	// A pipe name alone cannot authenticate the server.
 	f, ok := c.(interface{ Fd() uintptr })
 	if !ok {
 		c.Close()

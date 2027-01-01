@@ -401,7 +401,7 @@ func TestConcurrentWriterStartup(t *testing.T) {
 	}
 	until := time.Now().Add(10 * time.Second)
 	for {
-		l, err := listen(addr + "-otlp-0")
+		l, err := listen(slotAddress(addr, 0))
 		if err == nil {
 			l.Close()
 			break
@@ -434,5 +434,34 @@ func TestConcurrentWriterStartup(t *testing.T) {
 		if len(names) != 2 || names[0] != "graph.request" || names[1] != "graph.complete" {
 			t.Fatalf("events: %v", names)
 		}
+	}
+}
+
+func TestWriterKeyConcurrentPublication(t *testing.T) {
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	keys := make([]string, 16)
+	for i := range keys {
+		wg.Go(func() {
+			k, err := writerKey(dir)
+			if err != nil {
+				t.Error(err)
+			}
+			keys[i] = k
+		})
+	}
+	wg.Wait()
+	for _, key := range keys {
+		if len(key) != 32 || key != keys[0] {
+			t.Fatal("writers disagreed on the key")
+		}
+	}
+	other, err := writerKey(t.TempDir())
+	if err != nil || other == keys[0] {
+		t.Fatal("expected independent private keys", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected files after startup: %v %v", entries, err)
 	}
 }

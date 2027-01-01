@@ -38,6 +38,8 @@ func endpoint(dir string) (string, error) {
 	}
 	return "", errors.New("no safe local directory for the graph writer socket")
 }
+func slotAddress(base string, slot int) string { return fmt.Sprintf("%s-otlp-%d", base, slot) }
+
 func listen(addr string) (net.Listener, error) { return net.Listen("unix", addr) }
 func dial(addr string) (net.Conn, error)       { return net.DialTimeout("unix", addr, time.Second) }
 func detach(cmd *exec.Cmd)                     { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }

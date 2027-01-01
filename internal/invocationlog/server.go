@@ -169,7 +169,7 @@ func locate(dir string) (string, net.Conn, error) {
 	deadline := time.Now().Add(3 * time.Second)
 	for slot := 0; slot < 1024; slot++ {
 		// Never reuse a live pre-OTLP writer during upgrades or rollbacks.
-		addr := fmt.Sprintf("%s-otlp-%d", base, slot)
+		addr := slotAddress(base, slot)
 		c, err := dial(addr)
 		if stale(err) {
 			if time.Now().After(deadline) {

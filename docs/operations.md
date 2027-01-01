@@ -1002,6 +1002,10 @@ When invoked directly without a plugin data directory, Graph uses
 That defaults to `~/.local/share/entire/plugins/data/graph` on Unix
 (under `$XDG_DATA_HOME` when set) and `%LOCALAPPDATA%\entire\plugins\data\graph`
 on Windows (under `%USERPROFILE%\AppData\Local` when unset).
+Windows stores a private random value in `.graph-writer-key` under the plugin
+data directory to derive named pipe addresses. Keep the directory private.
+First use requires a filesystem that supports hard links, such as NTFS.
+
 A restarted writer uses a fresh `HH-<id>.otlp.jsonl` segment if that hour
 exists. Older plain `.jsonl` segments are left untouched. Select only
 `*.otlp.jsonl` when importing into an OTLP Logs reader.

@@ -52,6 +52,20 @@ depends = ["test:tier diff-risk"]
 description = "Run robustness, resource limit and benchmark command tests"
 depends = ["test:tier robustness"]
 
+[tasks."test:settings"]
+description = "Verify concurrent settings updates against the pinned Entire CLI"
+run = """
+python3 - <<'PYTHON'
+import pathlib, shutil, subprocess, tempfile
+with tempfile.TemporaryDirectory() as tmp:
+    mod = pathlib.Path(tmp) / "interop.mod"
+    shutil.copyfile("go.mod", mod)
+    shutil.copyfile("go.sum", mod.with_suffix(".sum"))
+    subprocess.run(["go", "run", "-mod=mod", f"-modfile={mod}",
+                    "./internal/invocationlog/testdata/interop"], check=True, timeout=120)
+PYTHON
+"""
+
 [tasks."test:tiers"]
 description = "Check Go test file assignments and tier selection"
 env = { GIT_TERMINAL_PROMPT = "0" }

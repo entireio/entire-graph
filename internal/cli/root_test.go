@@ -1835,3 +1835,29 @@ func TestConfigureInvocationLogging(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedDoctorInvalidSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ENTIRE_GRAPH_LOG", "")
+	t.Setenv("ENTIRE_CONFIG_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"graph":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, warnings bytes.Buffer
+	opts := Options{Env: EntireEnv{PluginDataDir: t.TempDir()}, Stdout: &out, Stderr: &warnings}
+	if err := Run(t.Context(), opts, []string{"doctor", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Logging struct {
+			Enabled bool
+			Source  string
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Logging.Enabled || report.Logging.Source != "invalid" || !strings.Contains(warnings.String(), "invocation logging disabled") {
+		t.Fatalf("logging=%+v stderr=%s", report.Logging, warnings.String())
+	}
+}

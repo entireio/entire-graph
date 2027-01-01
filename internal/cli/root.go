@@ -605,7 +605,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 		}
 	}
 	if opts.logging.Source == "" {
-		cfg, err := invocationlog.Load(ctx, opts.Env.PluginDataDir)
+		cfg, err := loadInvocationSettings(ctx, opts.Env.PluginDataDir, opts.Stderr)
 		if err != nil {
 			return err
 		}

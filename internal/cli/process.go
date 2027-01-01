@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"syscall"
 
@@ -12,20 +13,26 @@ import (
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
+func loadInvocationSettings(ctx context.Context, data string, stderr io.Writer) (invocationlog.Config, error) {
+	if v := os.Getenv("ENTIRE_GRAPH_LOG"); v != "" && v != "1" && v != "0" {
+		fmt.Fprintln(stderr, "warning: ignoring invalid ENTIRE_GRAPH_LOG (expected 0 or 1)")
+	}
+	cfg, err := invocationlog.Load(ctx, data)
+	if err == nil || cfg.Enabled || ctx.Err() != nil {
+		return cfg, err
+	}
+	// Unrelated or unreadable settings must not disable Graph.
+	cfg.Source = "invalid"
+	fmt.Fprintln(stderr, "warning: invocation logging disabled:", termsafe.Line(err.Error()))
+	return cfg, nil
+}
+
 // RunProcess owns the CLI process boundary, including recording the final
 // diagnostic and exit status. Embedded callers use Execute or Run.
 func RunProcess(version string, args []string) int {
-	if v := os.Getenv("ENTIRE_GRAPH_LOG"); v != "" && v != "1" && v != "0" {
-		fmt.Fprintln(os.Stderr, "warning: ignoring invalid ENTIRE_GRAPH_LOG (expected 0 or 1)")
-	}
-	cfg, err := invocationlog.Load(context.Background(), os.Getenv("ENTIRE_PLUGIN_DATA_DIR"))
+	cfg, err := loadInvocationSettings(context.Background(), os.Getenv("ENTIRE_PLUGIN_DATA_DIR"), os.Stderr)
 	if err != nil {
-		if cfg.Enabled {
-			return logFailure(err)
-		}
-		// Unrelated or unreadable Entire settings must not disable Graph.
-		cfg.Source = "invalid"
-		fmt.Fprintln(os.Stderr, "warning: invocation logging disabled:", termsafe.Line(err.Error()))
+		return logFailure(err)
 	}
 	if len(args) == 1 && args[0] == invocationlog.WriterCommand {
 		if err := invocationlog.RunWriter(cfg, sem.OpenCacheDirectory); err != nil {

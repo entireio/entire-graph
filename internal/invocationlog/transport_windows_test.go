@@ -43,3 +43,15 @@ func TestWindowsDataFallback(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWindowsPipeSlots(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "log")
+	key, err := endpoint(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := slotAddress(key, 0)
+	if addr == slotAddress(key, 1) || addr == slotAddress(dir, 0) {
+		t.Fatal("slot names must use both private key and slot index")
+	}
+}
