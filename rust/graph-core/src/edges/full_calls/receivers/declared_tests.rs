@@ -6633,3 +6633,55 @@ fn part(mut xs: Vec<Box<dyn Item>>) { let i = 0..2; xs.get_mut(i).unwrap()[0].pi
         &[("position", "Item.ping"), ("part", "Item.ping")],
     );
 }
+
+#[test]
+fn rust_loop_positions_follow_local_types_and_scoped_items() {
+    let lib = b"
+pub trait Tick { fn tick(&self); }
+const START: usize = 0;
+fn offset() -> usize { 0 }
+fn span() -> std::ops::Range<usize> { 0..1 }
+fn next(v: Vec<Box<dyn Tick>>, i: usize) { v[i + 1].tick() }
+fn named(v: Vec<Box<dyn Tick>>) { v[START].tick() }
+fn calculated(v: Vec<Box<dyn Tick>>) { v[offset()].tick() }
+fn get_next(v: Vec<Box<dyn Tick>>, i: usize) { v.get(i + 1).unwrap().tick() }
+fn get_named(v: Vec<Box<dyn Tick>>) { v.get(START).unwrap().tick() }
+fn get_offset(v: Vec<Box<dyn Tick>>) { v.get(offset()).unwrap().tick() }
+fn each(v: &[Box<dyn Tick>]) { for i in 0..v.len() { v[i].tick() } }
+fn updated(mut v: Vec<Box<dyn Tick>>, i: usize) {
+    let start = START;
+    let at = offset();
+    let index = (i + start) * 2 + at;
+    v.get_mut(index).unwrap().tick()
+}
+fn last(v: &[Box<dyn Tick>]) { v[v.len() - 1].tick() }
+fn nested(v: &[Box<dyn Tick>]) { const K: usize = 1; fn slot() -> usize { 0 } v[K + slot()].tick() }
+fn hidden(v: &[Box<dyn Tick>]) { const START: std::ops::Range<usize> = 0..1; v[START].tick() }
+fn shadow(v: &[Box<dyn Tick>]) { let offset = span; v[offset()].tick() }
+fn replaced(v: &[Box<dyn Tick>]) { fn offset() -> std::ops::Range<usize> { 0..1 } v.get(offset()).unwrap().tick() }
+fn unknown(v: &[Box<dyn Tick>], i: usize) { v[i + other()].tick() }
+fn part(v: &[Box<dyn Tick>]) { v.get(span()).unwrap().tick() }
+fn opaque(v: &[Box<dyn Tick>], w: Other) { v[w.len()].tick() }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "calculated",
+            "each",
+            "get_named",
+            "get_next",
+            "get_offset",
+            "last",
+            "named",
+            "nested",
+            "next",
+            "updated"
+        ]
+    );
+}

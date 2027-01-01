@@ -109,22 +109,38 @@ pub(crate) enum Ty {
 pub(crate) enum Index {
     Position,
     Range,
-    Name(String, usize),
+    Name(String, usize, usize),
+    Call(String, usize, usize),
+    Arithmetic(Box<[Index; 2]>),
+    Length(Box<Index>),
+    Sequence,
     Unknown,
 }
 
+/// Item bindings in the value namespace, including declarations
+/// that hide a scalar in an enclosing scope.
+#[derive(Clone, Copy, Debug)]
+enum IndexItem {
+    Position,
+    Function(usize),
+    Other,
+}
+
 impl Index {
-    fn read(mut n: Node, src: &[u8]) -> Self {
-        while n.ty() == b"parenthesized_expression" {
-            let Some(inner) = n.children().into_iter().next() else {
-                return Self::Unknown;
-            };
-            n = inner;
+    fn read(n: Node, src: &[u8], scope: usize, depth: u32) -> Self {
+        if depth >= TYPE_DEPTH {
+            return Self::Unknown;
         }
+        let child = |node| Self::read(node, src, scope, depth + 1);
         match n.ty() {
+            b"parenthesized_expression" => {
+                n.children().into_iter().next().map_or(Self::Unknown, child)
+            }
             b"integer_literal" => Self::Position,
             b"range_expression" => Self::Range,
-            b"identifier" => text(n, src).map_or(Self::Unknown, |name| Self::Name(name, n.start())),
+            b"identifier" => {
+                text(n, src).map_or(Self::Unknown, |name| Self::Name(name, n.start(), scope))
+            }
             b"type_cast_expression"
                 if n.field(b"type").is_some_and(|t| {
                     t.ty() == b"primitive_type" && text(t, src).as_deref() == Some("usize")
@@ -132,7 +148,129 @@ impl Index {
             {
                 Self::Position
             }
+            b"binary_expression"
+                if n.all_children().iter().any(|op| {
+                    matches!(
+                        op.ty(),
+                        b"+" | b"-" | b"*" | b"/" | b"%" | b"&" | b"|" | b"^" | b"<<" | b">>"
+                    )
+                }) =>
+            {
+                match (n.field(b"left"), n.field(b"right")) {
+                    (Some(l), Some(r)) => Self::Arithmetic(Box::new([child(l), child(r)])),
+                    _ => Self::Unknown,
+                }
+            }
+            b"call_expression" => match n.field(b"function") {
+                Some(f) if f.ty() == b"identifier" => {
+                    text(f, src).map_or(Self::Unknown, |name| Self::Call(name, f.start(), scope))
+                }
+                Some(f)
+                    if f.ty() == b"field_expression"
+                        && f.field(b"field").and_then(|n| text(n, src)).as_deref()
+                            == Some("len")
+                        && n.field(b"arguments")
+                            .is_some_and(|a| a.children().is_empty()) =>
+                {
+                    f.field(b"value")
+                        .map_or(Self::Unknown, |v| Self::Length(Box::new(child(v))))
+                }
+                _ => Self::Unknown,
+            },
             _ => Self::Unknown,
+        }
+    }
+
+    // An arithmetic operator can be overloaded. Only combine two
+    // proven positions. Share one budget across operands and aliases.
+    fn resolve(
+        &self,
+        places: &Places,
+        scopes: &Scopes<'_>,
+        find: &impl Fn(&str, usize) -> Option<usize>,
+        budget: &mut usize,
+    ) -> Self {
+        if *budget == 0 {
+            return Self::Unknown;
+        }
+        *budget -= 1;
+        let follow = |i: &Index, left: &mut usize| i.resolve(places, scopes, find, left);
+        match self {
+            Self::Arithmetic(pair) => {
+                if pair
+                    .iter()
+                    .all(|v| matches!(follow(v, budget), Self::Position))
+                {
+                    Self::Position
+                } else {
+                    Self::Unknown
+                }
+            }
+            Self::Length(v) => match follow(v, budget) {
+                Self::Sequence => Self::Position,
+                _ => Self::Unknown,
+            },
+            Self::Name(name, at, scope) | Self::Call(name, at, scope) => {
+                let call = matches!(self, Self::Call(..));
+                if let Some(i) = find(name, *at) {
+                    if call {
+                        return Self::Unknown;
+                    }
+                    let Some(v) = &places.locals[i].value else {
+                        return Self::Unknown;
+                    };
+                    let root = match &v.root {
+                        Root::Type(t) => match places.ty(*t) {
+                            Ty::Primitive(p) if p == "usize" => Self::Position,
+                            Ty::Held(Holder::Many(_), _, _)
+                            | Ty::Composite(Shape::Array | Shape::Slice, _) => Self::Sequence,
+                            _ => Self::Unknown,
+                        },
+                        Root::Index(index) => follow(index, budget),
+                        Root::Name(n, at, scope) => {
+                            follow(&Self::Name(n.clone(), *at, *scope), budget)
+                        }
+                        Root::Factory(n, at, scope) => {
+                            follow(&Self::Call(n.clone(), *at, *scope), budget)
+                        }
+                        _ => Self::Unknown,
+                    };
+                    return match (root, v.steps.as_slice()) {
+                        (v, []) => v,
+                        (Self::Range, [Step::Element]) => Self::Position,
+                        (Self::Sequence, [Step::Call(name)]) if name == "len" => Self::Position,
+                        _ => Self::Unknown,
+                    };
+                }
+                // Items are visible throughout their block. A nearer
+                // declaration or import prevents fallback to an outer item.
+                let mut scope = *scope;
+                while let Some(block) = scopes.scopes.get(scope) {
+                    if block.uses.contains_key(name) {
+                        break;
+                    }
+                    if let Some(item) = places.index_items.get(&(scope, name.clone())) {
+                        return match item {
+                            IndexItem::Position if !call => Self::Position,
+                            IndexItem::Function(end)
+                                if call && places.returned(*end).is_some_and(
+                                    |t| matches!(places.ty(t), Ty::Primitive(p) if p == "usize"),
+                                ) =>
+                            {
+                                Self::Position
+                            }
+                            _ => Self::Unknown,
+                        };
+                    }
+                    if scope == block.module || !block.globs.is_empty() {
+                        break;
+                    }
+                    let Some(parent) = block.parent else { break };
+                    scope = parent;
+                }
+                Self::Unknown
+            }
+            _ => self.clone(),
         }
     }
 }
@@ -158,7 +296,7 @@ pub(crate) enum Step {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Root {
-    Name(String, usize),
+    Name(String, usize, usize),
     /// A bare function call, pending module and shadow checks.
     Factory(String, usize, usize),
     Returned(usize),
@@ -303,6 +441,7 @@ pub(crate) struct Places {
     locals: Vec<Local>,
     /// Subscripts and their enclosing function until name resolution.
     indices: Vec<(Index, Option<usize>)>,
+    index_items: HashMap<(usize, String), IndexItem>,
     declarations: Vec<Declaration>,
     /// Trait and nominal defaults in argument syntax, keyed by declaration end.
     pub argument_defaults: HashMap<usize, Vec<Option<Argument>>>,
@@ -776,6 +915,24 @@ impl Places {
 
     /// Record what a node binds or calls. `cx` is the node's own context.
     pub(super) fn visit(&mut self, n: Node, src: &[u8], cx: &Context) {
+        if !cx.items && matches!(n.ty(), b"const_item" | b"static_item" | b"function_item") {
+            if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
+                let item = match n.ty() {
+                    b"function_item" => IndexItem::Function(n.end()),
+                    _ if n.field(b"type").is_some_and(|t| {
+                        t.ty() == b"primitive_type" && text(t, src).as_deref() == Some("usize")
+                    }) =>
+                    {
+                        IndexItem::Position
+                    }
+                    _ => IndexItem::Other,
+                };
+                self.index_items
+                    .entry((cx.scope, name))
+                    .and_modify(|item| *item = IndexItem::Other)
+                    .or_insert(item);
+            }
+        }
         let rest = n.end()..cx.around.block.end;
         match n.ty() {
             b"let_declaration" => {
@@ -1152,8 +1309,10 @@ impl Places {
 
     fn subscript(&mut self, n: Node, src: &[u8], cx: &Context) -> usize {
         let i = self.indices.len();
-        self.indices
-            .push((Index::read(n, src), cx.function.as_ref().map(|f| f.start)));
+        self.indices.push((
+            Index::read(n, src, cx.scope, 0),
+            cx.function.as_ref().map(|f| f.start),
+        ));
         i
     }
 
@@ -1232,10 +1391,12 @@ impl Places {
                 _ => {
                     steps.reverse();
                     let root = match n.ty() {
-                        b"identifier" => Root::Name(text(n, src)?, n.start()),
+                        b"identifier" => Root::Name(text(n, src)?, n.start(), cx.scope),
                         b"self" => Root::Type(cx.around.own?),
-                        b"integer_literal" | b"range_expression" if steps.is_empty() => {
-                            Root::Index(Index::read(n, src))
+                        b"integer_literal" | b"range_expression" | b"binary_expression"
+                            if steps.is_empty() =>
+                        {
+                            Root::Index(Index::read(n, src, cx.scope, 0))
                         }
                         b"type_cast_expression" => {
                             let ty = self.read(n.field(b"type")?, src, cx, 0);
@@ -1286,7 +1447,7 @@ impl Places {
             let root = match tokens[at].ty() {
                 b"identifier" => text(tokens[at], src)
                     .filter(|n| !inner.contains(n))
-                    .map(|n| Root::Name(n, tokens[at].start())),
+                    .map(|n| Root::Name(n, tokens[at].start(), cx.scope)),
                 b"self" => cx.around.own.map(Root::Type),
                 _ => None,
             };
@@ -1543,33 +1704,20 @@ impl Places {
                     l.span.contains(&at) && l.function == function
                 })
         };
-        // Follow names at their point of use. An arbitrary expression,
-        // even when it is not written as a range, need not be a position.
-        for (index, function) in &mut self.indices {
-            for _ in 0..MAX_STEPS {
-                let Index::Name(name, at) = index else { break };
-                let Some(i) = find(name, *at, *function) else {
-                    break;
-                };
-                let Some(value) = &self.locals[i].value else {
-                    break;
-                };
-                if !value.steps.is_empty() {
-                    break;
-                }
-                *index = match &value.root {
-                    Root::Type(t) if matches!(&self.types[*t], Ty::Primitive(p) if p == "usize") => {
-                        Index::Position
-                    }
-                    Root::Index(i) => i.clone(),
-                    Root::Name(name, at) => Index::Name(name.clone(), *at),
-                    _ => Index::Unknown,
-                };
-            }
+        let mut indices = std::mem::take(&mut self.indices);
+        for (index, function) in &mut indices {
+            let mut budget = 4 * MAX_STEPS;
+            *index = index.resolve(
+                self,
+                scopes,
+                &|name, at| find(name, at, *function),
+                &mut budget,
+            );
         }
+        self.indices = indices;
         let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {
-            Root::Name(name, at) => find(name, *at, function)
+            Root::Name(name, at, _) => find(name, *at, function)
                 .filter(|&i| self.locals[i].value.is_some())
                 .map(Root::Local),
             Root::Factory(name, at, scope) => {
@@ -1601,7 +1749,7 @@ impl Places {
             let function = s.function.as_ref().map(|f| f.start);
             s.argument = s.argument.take().and_then(|mut v| {
                 v.root = match &v.root {
-                    Root::Name(name, at) if find(name, *at, function).is_none() => {
+                    Root::Name(name, at, _) if find(name, *at, function).is_none() => {
                         Root::Type(s.unit?)
                     }
                     _ => tie(&v, function)?,

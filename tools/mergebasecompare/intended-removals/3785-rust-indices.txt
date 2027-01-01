@@ -1,0 +1,2 @@
+cases/rust-loop-receivers full relation CALLS Rust:src/lib.rs:function:named_range -> Rust:src/lib.rs:method:Order.settle # A Range<usize> selects a slice. The element method cannot be the slice method.
+cases/rust-loop-receivers full relation CALLS Rust:src/lib.rs:function:unknown_index -> Rust:src/lib.rs:method:Order.settle # The return type of choose() is unknown. It could select a slice, so there is no proven element receiver.
