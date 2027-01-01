@@ -315,10 +315,18 @@ Each definition without a recorded use gets one status:
 | `mentioned` | No recorded use, but the name is written elsewhere. The answer gives the first place in an indexed file, or a `reason` when the name is only in a file outside the index or only a fragment of it, such as `"visit_"`, is written out. Often another symbol of the same name, sometimes a call the graph missed. |
 | `implicit` | No recorded use, but something may call it without naming it: a decorator or attribute, an override, a trait implementation, a base type that may register or call it, a member of an object literal, a name a language or common library calls by convention, such as `toString`, or, in C, an attribute or macro in the declaration. |
 
-JavaScript and TypeScript classes can run code when a module loads. A static
-block, a static field initializer that may run code, or a computed member name
-that may run code makes the class `implicit`. Instance field values wait until
-construction, and method bodies wait until called.
+JavaScript and TypeScript evaluate the base expression when defining a
+class. For example, `class Boot extends install() {}` calls `install()` even
+if nobody creates a `Boot`. A base expression that may run code, a decorator,
+a static block, or a potentially executable static initializer or computed
+member name makes the class `implicit`. Instance field values wait for
+construction. Method defaults and bodies wait for a call. Type arguments
+and `implements` clauses do not run.
+
+TypeScript also evaluates ordinary enum initializers when the module loads.
+A call or property read in an initializer can make the enum `implicit`.
+Literal members, simple flag arithmetic and `const enum` declarations alone
+do not trigger this check.
 
 Python evaluates defaults when it defines a function, even at module level.
 For example, importing a module runs `load()` in `def start(x=load()): ...`,

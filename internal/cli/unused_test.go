@@ -311,6 +311,47 @@ class GetterRead { static value = registry.current; }
 			"unused Callback", "unused Constant", "unused Delayed", "unused LazyTask", "unused Misleading",
 			"unused TypedBlock.dormant", "unused TypedLazy", "unused TypedOnly", "unused Wrapped",
 		}},
+		"class heritage": {map[string]string{
+			"entry.js": `import "./boot.js"; import "./typed";`,
+			"boot.js": `class Boot extends install() {}
+class Direct extends Parent {}
+class Dotted extends registry.Base {}
+class DeferredBase extends (function () { later(); }) {}
+class Nested extends (class { static token = install(); }) {}
+class LazyBase extends (class { token = later(); }) {}
+`,
+			"typed.ts": `abstract class Start extends mixin(Parent)<number> implements Shape {}
+class Generic extends Parent<number> implements Shape {}
+class Typed extends (install() as Parent) {}
+class Bound extends (/* base */ Parent as Kind) {}
+class OnlyTypes implements Shape<number> {}
+class Later { static callback = <Callback>(() => later()); }
+class Waiting { run(x = later()) { later(); } }
+class DecoratedField { @mark() value = later(); }
+class DecoratedParam { constructor(@mark() token: string) {} }
+class DecoratedMethod { receive(@mark() token: string) {} }
+class Erased { declare [key]: string; }
+`,
+		}, []string{
+			"implicit Boot", "implicit DecoratedField", "implicit DecoratedMethod", "implicit DecoratedMethod.receive",
+			"implicit DecoratedParam", "implicit Dotted", "implicit Nested", "implicit Start", "implicit Typed",
+			"unused Bound", "unused DeferredBase", "unused Direct", "unused Erased", "unused Generic", "unused Later", "unused LazyBase", "unused OnlyTypes", "unused Waiting",
+		}},
+		"typescript enum initialization": {map[string]string{
+			"entry.ts": `import "./activate";`,
+			"activate.ts": `enum Startup { First, Ready = (registry.install(), 1) }
+enum Called { Ready = load() }
+enum Read { Value = registry.current }
+enum Mask { Flag = 1 << load() }
+enum Plain { First, Last = 3, Text = "ready" }
+enum Bits { A = 1 << 2, B = A | 1, C = -1 }
+const enum Flags { Start, End = Start + 1 }
+declare enum External { Item = 1 }
+`,
+		}, []string{
+			"implicit Called", "implicit External", "implicit Mask", "implicit Read", "implicit Startup",
+			"unused Bits", "unused Flags", "unused Plain",
+		}},
 		"typescript": {map[string]string{
 			"a.ts": `export function shared() {}
 function dead() {

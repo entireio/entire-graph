@@ -717,9 +717,13 @@ func (r *syntaxReader) annotation(n *sitter.Node) string {
 func (r *syntaxReader) modifiers(n *sitter.Node, d *DeclarationSyntax) {
 	for child := range syntaxChildren(n) {
 		switch child.Type() {
-		case "class_body":
-			if r.language == "JavaScript" || r.language == "TypeScript" {
-				d.DefinitionRunsCode = classInitialization(child)
+		case "class_body", "enum_body":
+			if !d.Ambient && (r.language == "JavaScript" || r.language == "TypeScript") {
+				d.DefinitionRunsCode = jsInitialization(n, 0)
+			}
+		case "formal_parameters":
+			if r.language == "TypeScript" && n.Type() == "method_definition" && hasParameterDecorator(child) {
+				d.DefinitionRunsCode = true
 			}
 		case "modifiers", "attribute_list":
 			r.modifiers(child, d)
@@ -791,26 +795,39 @@ func pythonMayRunCode(kind string) bool {
 	return true
 }
 
-// Only direct members run as part of defining this class. Computed keys
-// are evaluated even on instance members, but their initializers are not.
-func classInitialization(body *sitter.Node) bool {
-	for member := range syntaxChildren(body) {
-		switch member.Type() {
-		case "class_static_block":
-			return true
-		case "field_definition", "public_field_definition", "method_definition":
-			static := false
-			for child := range syntaxChildren(member) {
-				switch child.Type() {
-				case "static":
-					static = true
-				case "computed_property_name":
-					if mayRunCode(child.NamedChild(0)) {
-						return true
-					}
+// Follow only the parts evaluated when a class or enum is defined. An
+// inline class in one of those expressions has the same boundary of its own.
+func jsInitialization(n *sitter.Node, depth int) bool {
+	if depth >= maxParseWalkDepth {
+		return true
+	}
+	for child := range syntaxChildren(n) {
+		switch child.Type() {
+		case "const":
+			// A const enum has only compile-time members.
+			return false
+		case "enum_body":
+			for member := range syntaxChildren(child) {
+				if member.Type() == "enum_assignment" && enumValueRunsCode(member.ChildByFieldName("value"), depth+1) {
+					return true
 				}
 			}
-			if static && mayRunCode(member.ChildByFieldName("value")) {
+		case "class_heritage":
+			for base := range syntaxChildren(child) {
+				if !base.IsNamed() || base.Type() == "comment" || base.Type() == "implements_clause" {
+					continue
+				}
+				// JavaScript gives the expression directly. TypeScript wraps
+				// it with separate, erased type arguments.
+				if base.Type() == "extends_clause" {
+					base = base.ChildByFieldName("value")
+				}
+				if value := jsValue(base); value != nil && value.Type() != "identifier" && mayRunCode(value, depth+1) {
+					return true
+				}
+			}
+		case "class_body":
+			if classInitialization(child, depth+1) {
 				return true
 			}
 		}
@@ -818,20 +835,108 @@ func classInitialization(body *sitter.Node) bool {
 	return false
 }
 
-// Creating a function defers its body. Be conservative about other values:
-// even reading a property can invoke a getter.
-func mayRunCode(value *sitter.Node) bool {
-	for value != nil {
-		switch value.Type() {
-		case "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression":
-			value = value.NamedChild(0)
-		case "number", "string", "true", "false", "null", "regex", "arrow_function", "function_expression", "generator_function":
-			return false
-		default:
+// Arithmetic on literal values and earlier enum members is common in flags.
+// Retain calls and property reads even when nested inside that arithmetic.
+func enumValueRunsCode(value *sitter.Node, depth int) bool {
+	if depth >= maxParseWalkDepth {
+		return true
+	}
+	value = jsValue(value)
+	if value == nil {
+		return false
+	}
+	switch value.Type() {
+	case "identifier":
+		return false
+	case "unary_expression":
+		return enumValueRunsCode(value.ChildByFieldName("argument"), depth+1)
+	case "binary_expression":
+		return enumValueRunsCode(value.ChildByFieldName("left"), depth+1) ||
+			enumValueRunsCode(value.ChildByFieldName("right"), depth+1)
+	}
+	return mayRunCode(value, depth)
+}
+
+// Computed keys and decorators run even on instance members. Field values
+// wait for construction unless static. Method defaults and bodies wait too.
+func classInitialization(body *sitter.Node, depth int) bool {
+members:
+	for member := range syntaxChildren(body) {
+		switch member.Type() {
+		case "class_static_block", "decorator":
+			return true
+		case "field_definition", "public_field_definition", "method_definition":
+			static := false
+			for child := range syntaxChildren(member) {
+				switch child.Type() {
+				case "static":
+					static = true
+				case "decorator":
+					return true
+				case "declare", "abstract":
+					// An erased field has no runtime key or initializer.
+					continue members
+				case "formal_parameters":
+					if hasParameterDecorator(child) {
+						return true
+					}
+				case "computed_property_name":
+					if mayRunCode(child, depth) {
+						return true
+					}
+				}
+			}
+			if static && mayRunCode(member.ChildByFieldName("value"), depth) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasParameterDecorator(params *sitter.Node) bool {
+	for param := range syntaxChildren(params) {
+		if param.ChildByFieldName("decorator") != nil {
 			return true
 		}
 	}
 	return false
+}
+
+// Strip expression wrappers without mistaking a comment or type for a value.
+func jsValue(value *sitter.Node) *sitter.Node {
+	for value != nil {
+		switch value.Type() {
+		case "computed_property_name", "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression", "type_assertion":
+			var expr *sitter.Node
+			for child := range syntaxChildren(value) {
+				if child.IsNamed() && child.Type() != "comment" && child.Type() != "type_arguments" {
+					expr = child
+					break
+				}
+			}
+			value = expr
+		default:
+			return value
+		}
+	}
+	return nil
+}
+
+// Creating a function defers its body. Be conservative about other values:
+// even reading a property can invoke a getter.
+func mayRunCode(value *sitter.Node, depth int) bool {
+	value = jsValue(value)
+	if value == nil {
+		return false
+	}
+	switch value.Type() {
+	case "number", "string", "true", "false", "null", "regex", "arrow_function", "function_expression", "generator_function":
+		return false
+	case "class":
+		return jsInitialization(value, depth+1)
+	}
+	return true
 }
 
 func (r *syntaxReader) bases(list *sitter.Node, d *DeclarationSyntax) {
