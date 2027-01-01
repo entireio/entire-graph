@@ -186,13 +186,25 @@ def check(mutation: tuple[str, str, list[tuple[str, str]]], scratch: Path) -> tu
         return label, "survived" if run_tests(copy) else "killed"
 
 
+def select_mutations(shard: str):
+    index, count = map(int, shard.split("/"))
+    if not 1 <= index <= count <= len(MUTATIONS):
+        raise ValueError("expected a nonempty mutation shard I/N with 1 <= I <= N")
+    return MUTATIONS[index - 1 :: count]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
+    parser.add_argument("--shard", default="1/1", help="one-based slice I/N of the mutation list")
     parser.add_argument("--list", action="store_true", help="print the mutations and exit")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    try:
+        mutations = select_mutations(args.shard)
+    except ValueError as error:
+        parser.error(str(error))
     if args.list:
-        for file_name, label, _ in MUTATIONS:
+        for file_name, label, _ in mutations:
             print(f"{file_name}: {label}")
         return 0
     with tempfile.TemporaryDirectory() as scratch_name:
@@ -203,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
             print("error: the unmutated harness does not pass its unit tests", file=sys.stderr)
             return 2
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-            results = list(pool.map(lambda mutation: check(mutation, scratch), MUTATIONS))
+            results = list(pool.map(lambda mutation: check(mutation, scratch), mutations))
     bad = [(label, outcome) for label, outcome in results if outcome != "killed"]
     for label, outcome in bad:
         print(f"{outcome.upper()}: {label}")

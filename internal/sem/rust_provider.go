@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/entireio/entire-graph/internal/membudget"
 )
@@ -75,9 +76,12 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 		if scip != nil {
 			// SCIP needs fresh source positions, which cached relations omit.
 			p.extraction = nil
-		} else if p.extraction != nil {
-			p.output = out
 		}
+	}
+	// Compact rows use the existing index reader even for a fresh routed
+	// snapshot. SCIP interleaves reference frames and stays on JSON.
+	if p.scip == nil && (p.full && p.extraction != nil || nextRequested()) {
+		p.output = out
 	}
 	var drained chan error
 	if p.extraction != nil && p.extraction.partial != nil {
@@ -113,11 +117,53 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	return p, nil
 }
 
+// Bound speculative masking separately from the ordered file window. A
+// worker that cannot reserve space leaves the file to the original serial
+// path. Waiting here could deadlock behind a later, already prepared file.
+type maskWindow struct {
+	limit int64
+	used  atomic.Int64
+}
+
+// Allow for legacy decoding and a second, masked copy. Transient parser
+// scratch is separately limited by the number of provider workers.
+func maskReservation(raw string) int64 { return int64(len(raw))*6 + 256 }
+
+func (m *maskWindow) prepare(w *searchTextWriter, r *providerFileResult) {
+	if m.limit == 0 || w == nil || r.searchContent == nil {
+		return
+	}
+	raw := *r.searchContent
+	if len(raw) > defaultMaxParseBytes {
+		return
+	}
+	size := maskReservation(raw)
+	if m.used.Add(size) > m.limit {
+		m.used.Add(-size)
+		return
+	}
+	r.prepared = w.prepare(r.path, raw)
+	if r.prepared == nil {
+		m.used.Add(-size)
+	}
+}
+
+func (m *maskWindow) release(r *providerFileResult) {
+	if r.prepared != nil {
+		m.used.Add(-maskReservation(*r.searchContent))
+		r.prepared = nil
+	}
+	r.searchContent = nil
+}
+
 func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceContext, spec profileSpec, maxBytes, workers int) error {
 	enc := json.NewEncoder(w)
 	header := map[string]any{
 		"version": rustProviderProtocol, "key": rustWirePath(sc.key), "profile": spec.name, "workers": workers,
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
+	}
+	if p.extraction != nil && p.extraction.spoolLimit > 0 {
+		header["capture_limit"] = p.extraction.spoolLimit
 	}
 	if p.extraction != nil && p.extraction.partial != nil {
 		header["checkpoint_files"] = true
@@ -135,22 +181,40 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		header["aliases"] = aliases
 	}
 	// Both relation profiles cache parsed import sites, even for a file
-	// without declarations. Only full indexes carry resolution frames.
+	// without declarations. Only full indexes carry resolution fragments.
 	p.captureFacts = p.extraction != nil && spec.name != ProfileSyntaxOnly
 	if p.captureFacts {
 		header["capture_facts"] = true
 	}
 	if p.extraction != nil && p.full {
 		header["capture_resolution"] = true
+	}
+	if p.output != nil {
 		header["compact_relations"] = true
 	}
 	if err := enc.Encode(header); err != nil {
 		return err
 	}
 	aliases := configuredAliases(RustEngineEnabled)
+	// runIndexedPipeline joins all workers on every exit. No reader of the
+	// previous directory can outlive this send.
+	if sc.searchText != nil {
+		defer sc.searchText.reuse.close()
+	}
+	var masks maskWindow
+	if workers > 1 && sc.searchText != nil && p.extraction != nil && p.extraction.routedProfile != "" {
+		masks.limit = 8 << 20
+		if growth := membudget.Growth(); growth > 0 {
+			masks.limit = min(masks.limit, growth/32)
+		}
+	}
 	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
 		func(c context.Context, index int, path string) providerFileResult {
-			return readProviderFile(c, sc, spec, maxBytes, index, path, true)
+			r := readProviderFile(c, sc, spec, maxBytes, index, path, true)
+			if c.Err() == nil {
+				masks.prepare(sc.searchText, &r)
+			}
+			return r
 		},
 		func(r providerFileResult) error {
 			src := rustSource{Path: rustWirePath(r.path), Size: len(r.source), Skip: !r.parsed}
@@ -173,7 +237,9 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 					count = bytes.Count(frames.Rows, []byte{'\n'})
 					src.Language = frames.Language
 					src.Facts = frames.Facts
-					src.ResolutionSize = len(frames.Resolution)
+					if p.full {
+						src.ResolutionSize = len(frames.Resolution)
+					}
 				}
 				src.Cached = &count
 				p.reused++
@@ -223,7 +289,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			}
 			if sc.searchText != nil {
 				sc.searchText.add(sc, r)
-				r.searchContent = nil
+				masks.release(&r)
 			}
 			r.source = ""
 			if r.file != nil || len(r.failures) > 0 {
@@ -233,6 +299,11 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		})
 	if err != nil {
 		return err
+	}
+	if p.extraction != nil && p.extraction.routedProfile == ProfileFull {
+		// All lookups are complete. The next map owns the reused frames.
+		// Drop obsolete declarations before the companion starts linking.
+		p.extraction.previous = nil
 	}
 	if spec.name != ProfileSyntaxOnly {
 		err := p.manifests(ctx, sc, func(path, source string) error {
@@ -493,7 +564,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 		}
 		switch row.RecordType {
 		case "resolution":
-			if p.extraction == nil || !p.full || finished != p.count || len(row.ResolutionData) == 0 {
+			if p.extraction == nil || !p.full || finished != p.count || row.Path == "" || len(row.ResolutionData) == 0 {
 				return rustDiagnostics{}, fmt.Errorf("unexpected Rust resolution fragment")
 			}
 			p.extraction.addResolution(row.Path, row.ResolutionData)
@@ -535,6 +606,12 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			}
 		case "done":
 			if p.extraction != nil {
+				if p.extraction.routedProfile == ProfileFull {
+					stats := row.ResolutionStats
+					if stats == nil || stats.FilesResolved < 0 || stats.FilesResolved > p.count {
+						return rustDiagnostics{}, fmt.Errorf("invalid Rust resolution statistics")
+					}
+				}
 				p.extraction.resolution = row.ResolutionStats
 			}
 			if (p.full && finished != p.count) || row.Failures == nil || row.Warnings == nil || p.decoder.Decode(new(any)) != io.EOF {

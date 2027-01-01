@@ -35,14 +35,27 @@ fn identity_revisions() {
     };
     let (_, core) = read(&root.join("core"));
     let mut languages = Vec::new();
+    let mut dialects = std::collections::BTreeMap::new();
     let dir = root.join("languages");
     println!("cargo:rerun-if-changed={}", dir.display());
     for entry in fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
         let (language, revision) = read(&path);
         let language = language.unwrap_or_else(|| panic!("{}: no language", path.display()));
+        let slug = path
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .replace('-', "_")
+            .to_uppercase();
+        assert!(
+            dialects.insert(language.clone(), slug).is_none(),
+            "duplicate language: {language}"
+        );
         languages.push((language, revision));
     }
+    family_registry(dialects);
     languages.sort();
     let mut out = format!("pub(crate) const CORE: &str = {core:?};\npub(crate) const LANGUAGES: &[(&str, &str)] = &[\n");
     for (language, revision) in &languages {
@@ -51,6 +64,85 @@ fn identity_revisions() {
     out.push_str("];\n");
     let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("identity_revisions.rs");
     fs::write(target, out).unwrap();
+}
+
+// The same family list is embedded by Go. Require a concrete extraction
+// policy for every revision, and exactly one owner per language.
+fn family_registry(mut dialects: std::collections::BTreeMap<String, String>) {
+    let manifest = "../../internal/identity/families.txt";
+    println!("cargo:rerun-if-changed={manifest}");
+    let mut modules = String::new();
+    let mut dispatch = String::new();
+    let mut stages = [
+        ("calls", "bindings", String::new(), String::new()),
+        ("call_policy", "call_rules", String::new(), String::new()),
+        (
+            "member_policy",
+            "member_policy",
+            String::new(),
+            String::new(),
+        ),
+        ("type_policy", "type_policy", String::new(), String::new()),
+        ("symbols", "symbol_rules", String::new(), String::new()),
+    ];
+    let families = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/next/lang");
+    // Adding or removing an optional stage must invalidate the registry.
+    println!("cargo:rerun-if-changed={}", families.display());
+    let mut names = Vec::new();
+    for line in fs::read_to_string(manifest).unwrap().lines() {
+        let (family, languages) = line.split_once('|').expect("family|languages");
+        assert!(family.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
+        assert!(!family.is_empty() && !names.contains(&family.to_owned()));
+        names.push(family.to_owned());
+        let path = families.join(family).join("extract.rs");
+        for (stage, _, declarations, arms) in &mut stages {
+            let source = path.with_file_name(format!("{stage}.rs"));
+            if source.is_file() {
+                declarations.push_str(&format!("#[path = {source:?}] mod {family};\n"));
+                let pattern = languages
+                    .split(',')
+                    .map(|name| format!("{name:?}"))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                arms.push_str(&format!("{pattern} => {family}::rules(language),\n"));
+            }
+        }
+        modules.push_str(&format!("#[path = {path:?}] mod {family};\n"));
+        for name in languages.split(',') {
+            let constant = dialects
+                .remove(name)
+                .unwrap_or_else(|| panic!("unknown or repeated family language {name}"));
+            dispatch.push_str(&format!(
+                "{name:?} => ({family:?}, &{family}::{constant}),\n"
+            ));
+        }
+    }
+    assert!(dialects.is_empty(), "unassigned languages: {dialects:?}");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    for (_, target, declarations, arms) in stages {
+        fs::write(
+            out.join(format!("{target}.rs")),
+            format!(
+                "{declarations}
+             pub(super) fn rules(language: &str) -> Rules {{
+                 match language {{ {arms} _ => Rules::default() }}
+             }}"
+            ),
+        )
+        .unwrap();
+    }
+    let target = out.join("families.rs");
+    fs::write(
+        target,
+        format!(
+            "{modules}
+        pub(crate) const FAMILIES: &[&str] = &{names:?};
+        pub(crate) fn lookup(language: &str) -> Option<(&'static str, &'static Backend)> {{
+            Some(match language {{ {dispatch} _ => return None }})
+        }}"
+        ),
+    )
+    .unwrap();
 }
 
 fn main() {

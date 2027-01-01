@@ -139,6 +139,7 @@ type build struct {
 	Label string
 	Graph string
 	Core  string
+	Next  string
 	// Data is a directory of its own for this build's caches, so that the
 	// two builds never read each other's cache entries.
 	Data string
@@ -150,6 +151,9 @@ type build struct {
 // the last line of stderr with the fixture directory written <repo>.
 func (b build) snapshot(ctx context.Context, dir, profile string, plain bool, worker int) ([]byte, string, error) {
 	args := []string{"snapshot", "--repo", dir, "--format", "ndjson", "--profile", profile}
+	if b.Next != "" {
+		args = append(args, "--no-cache")
+	}
 	if plain {
 		args = append(args, "--worktree")
 	}
@@ -159,6 +163,7 @@ func (b build) snapshot(ctx context.Context, dir, profile string, plain bool, wo
 	cmd.Dir = dir
 	cmd.Env = append(filteredEnv(),
 		"ENTIRE_GRAPH_RUST_BINARY="+b.Core,
+		"ENTIRE_GRAPH_NEXT="+b.Next,
 		"ENTIRE_PLUGIN_DATA_DIR="+filepath.Join(b.Data, strconv.Itoa(worker)),
 		"ENTIRE_GRAPH_SEARCH_STORE=0",
 		"GIT_CONFIG_GLOBAL="+os.DevNull,
@@ -173,7 +178,7 @@ func (b build) snapshot(ctx context.Context, dir, profile string, plain bool, wo
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return nil, fmt.Sprintf("exit %d: %s", exit.ExitCode(), lastLine(strings.ReplaceAll(stderr.String(), dir, "<repo>"))), nil
+		return stdout.Bytes(), fmt.Sprintf("exit %d: %s", exit.ExitCode(), lastLine(strings.ReplaceAll(stderr.String(), dir, "<repo>"))), nil
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("%s build: %w", b.Label, err)
@@ -188,7 +193,7 @@ func filteredEnv() []string {
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		switch name {
-		case "ENTIRE_GRAPH_RUST_BINARY", "ENTIRE_PLUGIN_DATA_DIR", "ENTIRE_GRAPH_SEARCH_STORE",
+		case "ENTIRE_GRAPH_NEXT", "ENTIRE_GRAPH_RUST_BINARY", "ENTIRE_PLUGIN_DATA_DIR", "ENTIRE_GRAPH_SEARCH_STORE",
 			"ENTIRE_GRAPH_ENGINE", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_DIR", "GIT_WORK_TREE":
 			continue
 		}
@@ -214,6 +219,7 @@ type collectOptions struct {
 	Shards     int
 	Jobs       int
 	Work       string
+	Ordered    bool
 	// Progress, when set, is called after each fixture with the number
 	// compared so far. Calls are serialised under collect's lock, one at a
 	// time and with done increasing, so the callback may keep unguarded state.
@@ -313,6 +319,9 @@ func compareFixture(ctx context.Context, opt collectOptions, f fixture, index, w
 			return nil, 0, 0, err
 		}
 		baseline = cachedBaseline{opt.Base, opt.BaseCache, key}
+	}
+	if opt.Ordered {
+		return compareOrdered(ctx, opt, f.Name, dir, plain, worker)
 	}
 	var changes []change
 	baseN, headN := 0, 0

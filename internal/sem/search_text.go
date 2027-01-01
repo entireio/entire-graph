@@ -35,6 +35,7 @@ type searchTextRow struct {
 }
 
 type searchTextWriter struct {
+	reuse       *searchTextReuse
 	dst         io.Writer
 	buf         bytes.Buffer
 	zip         *gzip.Writer
@@ -71,9 +72,11 @@ func buildSearchSnapshot(ctx context.Context, repo, version string, opts Provide
 		return BuildProviderSnapshotWithOptions(ctx, repo, version, opts)
 	}
 	built := false
-	_, _ = searchTextEntry(entry).writeEncoded("search-text", false, func(dst io.Writer) error {
+	var writer *searchTextWriter
+	_, textErr := searchTextEntry(entry).writeEncoded("search-text", false, func(dst io.Writer) error {
 		built = true
-		writer := &searchTextWriter{dst: dst}
+		writer = &searchTextWriter{dst: dst, reuse: newSearchTextReuse(opts, entry, version)}
+		defer writer.reuse.close()
 		opts.searchText = writer
 		snapshot, err = BuildProviderSnapshotWithOptions(ctx, repo, version, opts)
 		if err != nil {
@@ -86,6 +89,9 @@ func buildSearchSnapshot(ctx context.Context, repo, version string, opts Provide
 	})
 	if !built {
 		return BuildProviderSnapshotWithOptions(ctx, repo, version, opts)
+	}
+	if textErr == nil {
+		writer.reuse.publish(writer.filterBytes)
 	}
 	return snapshot, err
 }
@@ -103,7 +109,8 @@ func (w *searchTextWriter) add(sc sourceContext, result providerFileResult) {
 		}
 		w.directory = append(w.directory, '[')
 	}
-	row := w.writeMember(sc, result)
+	start := w.end
+	row, input, member := w.writeMember(sc, result)
 	if w.err != nil {
 		return
 	}
@@ -121,10 +128,13 @@ func (w *searchTextWriter) add(sc sourceContext, result providerFileResult) {
 		w.err = errors.New("search text directory too large")
 		return
 	}
+	if row.Size >= 0 {
+		w.reuse.remember(input, start, member, data, len(w.directory))
+	}
 	w.directory = append(w.directory, data...)
 }
 
-func (w *searchTextWriter) writeMember(sc sourceContext, result providerFileResult) searchTextRow {
+func (w *searchTextWriter) writeMember(sc sourceContext, result providerFileResult) (searchTextRow, cacheDigest, []byte) {
 	row := searchTextRow{Path: []byte(result.path), End: w.end, Size: -1}
 	var raw string
 	if result.searchContent != nil {
@@ -133,18 +143,38 @@ func (w *searchTextWriter) writeMember(sc sourceContext, result providerFileResu
 		var ok bool
 		raw, ok = sc.read(result.path)
 		if !ok {
-			return row
+			return row, cacheDigest{}, nil
 		}
 	} else {
-		return row
+		return row, cacheDigest{}, nil
 	}
 	if len(raw) > defaultMaxParseBytes {
-		return row
+		return row, cacheDigest{}, nil
 	}
-	raw, decoded := searchTextContent(result.path, raw)
+	p := result.prepared
+	if p == nil && w.reuse != nil {
+		p = w.prepare(result.path, raw)
+	}
+	var input cacheDigest
+	if p != nil {
+		input = p.input
+		if p.member != nil && w.reuse != nil && w.reuse.filterBytes == w.filterBytes {
+			_, w.err = w.dst.Write(p.member)
+			w.end += int64(len(p.member))
+			row.End, row.Size, row.Filter = w.end, p.row.Size, p.row.Filter
+			return row, input, p.member
+		}
+	}
+	var decoded string
+	if p == nil || p.member != nil {
+		// No speculative result, or inventory growth changed the filter budget.
+		raw, decoded = searchTextContent(result.path, raw)
+	} else {
+		raw, decoded = p.raw, p.decoded
+	}
 	if strings.IndexByte(decoded, 0) >= 0 {
 		// Binary data cannot be masked reliably. Never persist its trigrams.
-		return row
+		return row, cacheDigest{}, nil
 	}
 	row.Filter = searchTextFilter(decoded, w.filterBytes)
 	// Decoding a marked or legacy encoding can expand the stored text.
@@ -164,7 +194,7 @@ func (w *searchTextWriter) writeMember(sc sourceContext, result providerFileResu
 		w.end += int64(w.buf.Len())
 		row.End, row.Size = w.end, len(raw)
 	}
-	return row
+	return row, input, w.buf.Bytes()
 }
 
 // Use the same whole-file mask for the lexical index and Git reads. Keep
@@ -242,20 +272,11 @@ func openSearchText(entry cacheEntry) *searchTextIndex {
 
 func (index *searchTextIndex) load(entry cacheEntry, expected os.FileInfo) bool {
 	info, err := index.file.Stat()
-	var footer [sha256.Size + 4]byte
-	if err != nil || !info.Mode().IsRegular() || !os.SameFile(expected, info) || info.Size() < int64(len(footer)) {
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(expected, info) {
 		return false
 	}
-	end := info.Size() - int64(len(footer))
-	if _, err := index.file.ReadAt(footer[:], end); err != nil {
-		return false
-	}
-	n := int64(binary.LittleEndian.Uint32(footer[sha256.Size:]))
-	if n > maxTextDirectory || n > end {
-		return false
-	}
-	data := make([]byte, n)
-	if _, err := index.file.ReadAt(data, end-n); err != nil || !bytes.Equal(footer[:sha256.Size], textDirectoryDigest(entry, data)) {
+	data, membersEnd, ok := readTextDirectory(index.file, entry, info.Size(), maxTextDirectory)
+	if !ok {
 		return false
 	}
 	var rows []searchTextRow
@@ -265,13 +286,33 @@ func (index *searchTextIndex) load(entry cacheEntry, expected os.FileInfo) bool 
 	index.rows = make(map[string]searchTextRow, len(rows))
 	var start int64
 	for _, row := range rows {
-		if row.End < start || row.End > end-n || row.Size < -1 || row.Size > defaultMaxParseBytes || (row.Size < 0) != (row.End == start) {
+		if row.End < start || row.End > membersEnd || row.Size < -1 || row.Size > defaultMaxParseBytes || (row.Size < 0) != (row.End == start) {
 			return false
 		}
 		row.start, start = start, row.End
 		index.rows[string(row.Path)] = row
 	}
-	return start == end-n && len(rows) == len(index.rows)
+	return start == membersEnd && len(rows) == len(index.rows)
+}
+
+func readTextDirectory(file *os.File, entry cacheEntry, length, limit int64) ([]byte, int64, bool) {
+	var footer [sha256.Size + 4]byte
+	if length < int64(len(footer)) {
+		return nil, 0, false
+	}
+	end := length - int64(len(footer))
+	if _, err := file.ReadAt(footer[:], end); err != nil {
+		return nil, 0, false
+	}
+	n := int64(binary.LittleEndian.Uint32(footer[sha256.Size:]))
+	if n > limit || n > end {
+		return nil, 0, false
+	}
+	data := make([]byte, n)
+	if _, err := file.ReadAt(data, end-n); err != nil || !bytes.Equal(footer[:sha256.Size], textDirectoryDigest(entry, data)) {
+		return nil, 0, false
+	}
+	return data, end - n, true
 }
 
 func (index *searchTextIndex) read(path string) (string, bool) {
