@@ -11,6 +11,8 @@ use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+mod csharp_locals;
+
 /// A type (C#) or an inline module (Rust) that encloses code.
 pub(crate) struct Container {
     pub(crate) span: Range<usize>,
@@ -117,6 +119,7 @@ pub(crate) struct Scopes {
     /// C#: every name a declaration in the file spells verbatim, without
     /// its `@`.
     verbatim: HashSet<String>,
+    csharp: csharp_locals::LocalFacts,
 }
 
 /// The receiver chain of a C# call, as `Outer.Inner` in `Outer.Inner.Ping()`.
@@ -270,6 +273,7 @@ pub(crate) fn scopes(
         // items carry their own spans; only C# uses the enclosing block.
         let inner = if csharp {
             csharp_node(n, &block, &mut out, source);
+            csharp_locals::csharp_typed(n, &block, &mut out, source);
             out.receiver_chains
                 .extend(super::csharp_paths::receiver_chain(n, source));
             let opens_scope = matches!(
@@ -312,6 +316,7 @@ pub(crate) fn scopes(
     }
     if csharp {
         out.usings = super::csharp_paths::using_levels(root, source);
+        out.finish_locals();
     }
     Ok(out)
 }

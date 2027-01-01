@@ -919,6 +919,26 @@ When a method returns a collection of a receiver type parameter, the
 resolver uses the explicit argument on the root receiver when known.
 An unknown argument supplies no target.
 
+## C# calls on locals and loop variables
+
+In the full profile, an explicit `foreach` type supplies the receiver type.
+For `var`, the graph reads the element type of an array or a known generic
+collection such as `List<Order>`. A repository declaration of `List<T>`
+blocks that inference because its enumerator can yield a different type.
+
+A local that only holds instances of `new Fast()` calls methods on `Fast`,
+even when declared as an interface or base class. A conflicting assignment,
+tuple write or escape through `ref` or `out` brings lookup back to the
+declared type. A member call on a new object can return a different type.
+The graph keeps the constructed type for such a chain only when the final
+method has a matching declared return type.
+
+Lookup distinguishes `Policy` from `Policy<T>`, including inherited members.
+When only one overload accepts the number of arguments at a call site, the
+graph selects it. Optional parameters and `params` arrays count toward the
+accepted range. Otherwise the first overload remains the fallback. This
+rule does not compare argument types.
+
 ## C# calls without a receiver
 
 For a plain invocation such as `Fetch()`, the fast and full profiles check

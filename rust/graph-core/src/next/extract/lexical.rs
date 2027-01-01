@@ -11,6 +11,9 @@ use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+#[path = "../lang/dotnet/local_types.rs"]
+mod csharp_locals;
+
 /// A type (C#) or an inline module (Rust) that encloses code.
 pub(crate) struct Container {
     pub(crate) span: Range<usize>,
@@ -117,6 +120,7 @@ pub(crate) struct Scopes {
     /// C#: every name a declaration in the file spells verbatim, without
     /// its `@`.
     verbatim: HashSet<String>,
+    csharp: csharp_locals::LocalFacts,
 }
 
 /// The receiver chain of a C# call, as `Outer.Inner` in `Outer.Inner.Ping()`.
@@ -302,6 +306,7 @@ pub(super) fn from_tree(file: &File, source: &str, tree: &super::Tree) -> Scopes
         // items carry their own spans; only C# uses the enclosing block.
         let inner = if csharp {
             csharp_node(n, &block, &mut out, source);
+            csharp_locals::csharp_typed(n, &block, &mut out, source);
             out.receiver_chains
                 .extend(super::csharp_paths::receiver_chain(n, source));
             let opens_scope = matches!(
@@ -344,6 +349,7 @@ pub(super) fn from_tree(file: &File, source: &str, tree: &super::Tree) -> Scopes
     }
     if csharp {
         out.usings = super::csharp_paths::using_levels(root, source);
+        out.finish_locals();
     }
     out
 }
@@ -358,8 +364,8 @@ fn name_of(n: Node) -> Option<Node> {
 
 #[path = "../lang/dotnet/lexical.rs"]
 mod dotnet_lexical;
-use self::dotnet_lexical::csharp_node;
 pub(super) use self::dotnet_lexical::{csharp_arity, csharp_base_segments, csharp_type_arguments};
+use self::dotnet_lexical::{csharp_extension, csharp_node};
 
 #[path = "../lang/jvm/lexical.rs"]
 mod jvm_lexical;
