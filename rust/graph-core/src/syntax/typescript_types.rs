@@ -51,7 +51,7 @@ fn type_tree(file: &File, timeout_us: Option<u64>) -> Option<Tree> {
         }
     });
     if let Some(micros) = timeout_us {
-        unsafe { ts_parser_set_timeout_micros(parser.0, micros.max(1)) };
+        parser.micros = micros.max(1);
     }
     let lang = Language::TypeScript;
     let mut masked = mask::typescript_source(src, tsx, true);

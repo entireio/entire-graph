@@ -511,8 +511,7 @@ func (transaction *ProviderRecordsCacheTransaction) Store(spool *ProviderRecords
 		return nil
 	}
 	if snapshotRunDependent(summary) {
-		// A parse timeout belongs to this run, not to the tree: the next run
-		// may parse the same file cleanly, so it rebuilds rather than replays.
+		// A transient host failure must not become the tree's answer.
 		// The caller drops its spool after Store, so it is discarded here, and
 		// the error is what the CLI prints as "not stored".
 		spool.Abandon()

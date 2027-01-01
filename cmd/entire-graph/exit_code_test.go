@@ -34,7 +34,7 @@ func TestExitCodeUsesConventionalSignalStatusForSignalError(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := exitCode(tc.err); got != tc.want {
+			if got := cli.ProcessExitCode(tc.err); got != tc.want {
 				t.Errorf("exitCode(%v) = %d, want %d", tc.err, got, tc.want)
 			}
 		})

@@ -42,12 +42,12 @@ impl Extraction<'_> {
         // declarations but leave secondary projections to the adapter.
         let backend = crate::syntax::families::lookup(&file.language).map(|(_, b)| b);
         let keep = super::selected(&file.language).then_some(&mut tree);
-        let parsed = match backend {
+        let parsed = crate::grouped_declarations(defer_timeout, file, |file| match backend {
             Some(backend) => {
                 backend.declarations(file, self.full || package.is_some(), self.sites, keep)
             }
             None => (crate::fallback::parse_file(file), None),
-        };
+        });
         if defer_timeout && retryable_timeout(&parsed.0) {
             return Outcome {
                 timeout: Some(Box::new(parsed)),

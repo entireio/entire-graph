@@ -127,7 +127,6 @@ extern "C" {
     fn tree_sitter_typescript() -> *const c_void;
     fn tree_sitter_tsx() -> *const c_void;
     fn ts_parser_new() -> *mut c_void;
-    fn ts_parser_language(parser: *const c_void) -> *const c_void;
     fn ts_parser_delete(parser: *mut c_void);
     fn ts_parser_set_language(parser: *mut c_void, language: *const c_void) -> bool;
     fn ts_parser_set_timeout_micros(parser: *mut c_void, micros: u64);
@@ -145,62 +144,10 @@ extern "C" {
     fn ts_node_is_missing(n: Node) -> bool;
 }
 
-struct Parser(*mut c_void);
-pub(crate) struct Tree(*mut c_void);
-
-impl Drop for Parser {
-    fn drop(&mut self) {
-        unsafe { ts_parser_delete(self.0) }
-    }
-}
-impl Drop for Tree {
-    fn drop(&mut self) {
-        unsafe { ts_tree_delete(self.0) }
-    }
-}
-
-impl Parser {
-    fn new(grammar: *const c_void) -> Self {
-        unsafe {
-            let parser = Self(ts_parser_new());
-            assert!(
-                ts_parser_set_language(parser.0, grammar),
-                "incompatible Tree-sitter grammar"
-            );
-            ts_parser_set_timeout_micros(parser.0, TIMEOUT_MICROS);
-            parser
-        }
-    }
-
-    fn parse(&mut self, src: &[u8]) -> Option<Tree> {
-        // The pinned Lua scanner stores its quote delimiter and bracket
-        // level in process globals. Protect cold and cached parses alike.
-        // Its empty-state deserialize is a no-op, so a malformed previous
-        // file also needs an explicit reset to the two zero bytes.
-        static LUA_SCANNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _lua = unsafe { ts_parser_language(self.0) == tree_sitter_lua() }.then(|| {
-            let guard = LUA_SCANNER.lock().unwrap_or_else(|e| e.into_inner());
-            // The scanner creates a null payload and reads exactly two bytes.
-            unsafe {
-                tree_sitter_lua_external_scanner_deserialize(
-                    std::ptr::null_mut(),
-                    b"\0\0".as_ptr().cast(),
-                    2,
-                )
-            };
-            guard
-        });
-        let tree = unsafe {
-            ts_parser_parse_string(
-                self.0,
-                std::ptr::null(),
-                src.as_ptr().cast(),
-                src.len().try_into().ok()?,
-            )
-        };
-        (!tree.is_null()).then(|| Tree(tree))
-    }
-}
+#[path = "shared/isolation.rs"]
+pub(crate) mod isolation;
+use isolation::Parser;
+pub(crate) use isolation::Tree;
 
 // Full-profile receiver facts have an independent deadline. Preserve
 // declaration results when the second parse cannot complete.
@@ -223,7 +170,7 @@ fn receiver_tree(
     };
     let mut parser = Parser::new(grammar);
     if let Some((micros, _)) = budget {
-        unsafe { ts_parser_set_timeout_micros(parser.0, (*micros).max(1)) };
+        parser.micros = (*micros).max(1);
     }
     let input = masked.as_deref().unwrap_or(source.as_bytes());
     parser.parse(input).ok_or_else(|| {
@@ -499,9 +446,15 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
 }
 
 pub(crate) fn diagnostic(path: &str, code: &str, detail: String) -> Diagnostic {
+    if code == "E_PARSE_TIMEOUT" {
+        if let Some(failure) = isolation::secondary_fault(path) {
+            return failure;
+        }
+    }
     Diagnostic{
         code:code.into(),detail,file_path:path.into(),severity:"warning".into(),effect_scope:"file".into(),
         effect_on_semantic_completeness:match code{
+            "E_PARSE_TIMEOUT" if isolation::secondary_timeout() => "secondary scan timed out; available declarations retained",
             "E_PARSE_TIMEOUT"=>"file record emitted but symbol parsing skipped because parser time budget was exceeded",
             "W_GO_GRAMMAR_GAP"=>"the file is valid Go (go/parser accepts it) that the bundled tree-sitter Go grammar cannot fully parse; symbols and relations inside the construct the grammar could not parse may be missing, and the rest of the file was extracted from the grammar's recovered tree",
             "E_PARSE_DEPTH_EXCEEDED"=>"file record and symbols above the parser depth limit emitted; more deeply nested declarations were not walked, so this file counts against completeness",

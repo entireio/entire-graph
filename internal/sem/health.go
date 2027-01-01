@@ -13,6 +13,7 @@ const DegradationThresholdPercent = 5
 func IsIntentionalSkip(code string) bool { return intentionalSkipFailureCodes[code] }
 
 type HealthCounts struct {
+	Status                  string  `json:"status,omitempty"`
 	SourceFiles             int     `json:"source_files"`
 	FlaggedFiles            int     `json:"flagged_files"`
 	FlaggedPercentage       float64 `json:"flagged_percentage"`
@@ -80,6 +81,7 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 			parsed[path] = true
 		}
 	}
+	isolated := make(map[string]bool)
 	for _, failure := range failures {
 		if failure.FilePath == "" {
 			continue // repository diagnostics have no source-file numerator
@@ -99,11 +101,18 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 			delete(parsed, path)
 		} else {
 			flagged[path] = true
+			switch failure.Code {
+			case "E_PARSE_CRASH", "E_PARSE_MEMORY", "E_PARSE_BUDGET", "E_PARSE_TIMEOUT", "E_PARSE_WORKER":
+				isolated[language] = true
+			}
 		}
 	}
 	for path, language := range languages {
 		counts := health.Languages[language]
 		counts.SourceFiles++
+		if isolated[language] {
+			counts.Status = "degraded"
+		}
 		if flagged[path] {
 			counts.FlaggedFiles++
 		}
@@ -124,6 +133,11 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 	guard := completenessLevel(0, stats.Files, stats.ParsedFiles, stats.Symbols)
 	if guard == "unsafe" || (guard == "degraded" && health.Status == "ok") {
 		health.Status = guard
+	}
+	// A failed parser always degrades the affected language, even in a
+	// large repository. Preserve stronger repository-wide safety signals.
+	if len(isolated) > 0 && health.Status == "ok" {
+		health.Status = "degraded"
 	}
 	return health
 }

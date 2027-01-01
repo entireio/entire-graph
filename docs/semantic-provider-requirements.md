@@ -855,7 +855,7 @@ parse and the retry. Tree walks and masking do not consume that budget.
 If no declaration qualifies for a retry, the original syntax error stands
 on its own. If a retry would exceed the budget or times out, the worker
 keeps the original declarations and syntax error. An additional
-`E_PARSE_TIMEOUT` prevents caching that incomplete snapshot. A worker
+`E_PARSE_TIMEOUT` stays with the cached partial result. A worker
 may retry the file alone if the first parse timed out before returning a tree.
 
 Rust can wrap complete items in the same error as a broken initializer.

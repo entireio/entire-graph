@@ -22,6 +22,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | Code | Scope | Meaning |
 | --- | --- | --- |
 | `E_ANALYSIS_BUDGET_EXCEEDED` | `snapshot` | The snapshot stopped before it finished: its records are valid, but anything after the stop is missing. No cache stores such a snapshot. |
+| `E_BINARY` | `file` | Binary content under a source extension. The inventory retains the file and skips parsing. |
 | `E_FACTS_LIMIT_EXCEEDED` | `snapshot` | The opt-in Rust engine could not fit a file, symbol or interned name in its 32-bit index. It skipped relation resolution for the entire snapshot. |
 | `E_FILE_READ` | `file` | A listed file could not be read and has no symbols. In `diff`, a changed side that could not be read. |
 | `E_FILE_TOO_LARGE` | `file` | The file is over the per-file parser cap (4 MiB by default, set with `ENTIRE_GRAPH_MAX_PARSE_BYTES`) and has a file record but no symbols. An intentional skip that does not lower completeness. |
@@ -30,10 +31,14 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `E_LARAVEL_ROUTE_NOT_DERIVED` | `file` | Laravel routes are missing for an unresolved group, an unreadable or ambiguous include, or an include traversal that reached its limit. |
 | `E_MINIFIED` | `file` | The file looks minified and is not parsed. An intentional skip, counted as `minified` in `skipped_paths`. |
 | `E_NO_GIT_HEAD` | `snapshot` | No HEAD tree was available, so the snapshot was read from the working tree. |
+| `E_PARSE_BUDGET` | `file` | The primary native parse exceeded the file deadline. |
+| `E_PARSE_CRASH` | `file` | The parser process terminated during this file. The detail includes the exit status or signal. |
 | `E_PARSE_DEPTH_EXCEEDED` | `file` | The syntax walk reached its nesting limit, so deeper declarations and calls are missing. |
 | `E_PARSE_ERROR` | `file` | The file did not parse cleanly, so some of its symbols and relations may be missing. |
 | `E_PROTO_TYPE_BUDGET_EXCEEDED` | `file` | Protocol Buffers type resolution skipped a type name, scope or reference over 1024 bytes, or a reference nested over 32 scopes deep, which then has no type relation, or ran out of a work budget (references times symbols over 50 million, or an import walk over 4096 files), and then the file has no field or rpc type relations. Reported once per file. Its imports are still reported. |
-| `E_PARSE_TIMEOUT` | `file` | Parsing the file ran over its time budget. A snapshot with this failure is never cached. |
+| `E_PARSE_MEMORY` | `file` | The native parser hit its memory limit. |
+| `E_PARSE_TIMEOUT` | `file` | A time-limited parse or secondary scan did not finish. Secondary timeouts retain available declarations. File diagnostics survive cache hits. |
+| `E_PARSE_WORKER` | `file` | The host could not start or communicate with a parser worker. An optional scan without a file path reports this at snapshot scope. The snapshot is not cached. |
 | `E_TEMPLATE` | `file` | A YAML template, such as a Helm chart template: the file does not parse, but does once its `{{ }}` actions are blanked out (a GitHub Actions `${{ }}` is not an action). It has a file record but no symbols. An intentional skip, counted as `template` in `skipped_paths`. Any other parse error stays `E_PARSE_ERROR`, and a file that parses is read without naming anything after an expression. |
 | `E_REPO_IGNORE_COUNT_INCOMPLETE` | `snapshot` | The tree the repository's ignore rules excluded was larger than the bounded count, so the `repo_ignored` count is a lower bound. |
 | `E_REPO_IGNORE_GIT_UNAVAILABLE` | `snapshot` | Git could not list the checkout, so the ignore rules were applied by a filesystem walk and tracked files they removed are not counted. |
@@ -76,7 +81,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_REPO_IGNORED_SOURCE` | `snapshot` | The repository's own ignore rules excluded files Git lists; `repo_ignored` gives the count, rules and example paths. |
 | `W_SEARCH_STORE_UNAVAILABLE` | `snapshot` | The search store could not be written. The command succeeded; lookups load the full snapshot instead. |
 | `W_SKIP_REPORT_UNAVAILABLE` | `snapshot` | `index` or `health` could not list the skipped-paths report, so `skipped_paths` may be incomplete. |
-| `W_SNAPSHOT_NOT_CACHED` | `snapshot` | `index` built a snapshot with a run-dependent failure such as `E_PARSE_TIMEOUT` and did not cache it. |
+| `W_SNAPSHOT_NOT_CACHED` | `snapshot` | `index` built a snapshot with a transient failure such as `E_PARSE_WORKER` and did not cache it. |
 | `W_SWIFT_CALLERS_MAY_BE_MISSING` | `snapshot` | The Swift caller list is empty. Check the source for calls that Graph could not resolve. |
 | `W_UNDECODED_SOURCE` | `file` | The file is neither UTF-8 nor a decodable encoding and was parsed as is; ASCII identifiers survive, other text may not. |
 | `W_UNSUPPORTED_FILE` | `file` | A changed file has no parser or no content (such as a submodule), so `diff` does not analyse its changes. |
