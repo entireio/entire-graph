@@ -346,6 +346,10 @@ def core_job(prefix, target):
             {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
             setup_python(),
             {"uses": "./.github/actions/graph-core"},
+            *([] if prefix == "linux" else [{
+                "name": "Check native Git configuration and filename constraints",
+                "run": "python -B scripts/graph-core.py host-tests dist/core",
+            }]),
             {
                 "uses": UPLOAD,
                 "with": {
@@ -1033,6 +1037,28 @@ class WorkflowContractTests(unittest.TestCase):
         for invalid in ("0/3", "4/3", "1/0", "1/10000", "a/b"):
             with self.assertRaises(ValueError):
                 mutation_check.select_mutations(invalid)
+
+    def test_cached_native_rust_tests_require_both_passes_and_zero_exit(self):
+        module = runpy.run_path(str(REPOSITORY / "scripts/graph-core.py"))
+        check = module["host_tests"]
+        tests = ("inventory::platform::tests::constraints",
+                 "inventory::standalone_git_disables_transport_and_lazy_fetch")
+        good = "".join(f"test {name} ... ok\n" for name in tests)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("subprocess.check_output") as output, \
+             mock.patch("builtins.print"):
+            dest = Path(tmp)
+            binary = dest / ("host-tests" + module["SUFFIX"])
+            binary.touch()
+            output.return_value = good
+            check(dest, [])
+            self.assertEqual(output.call_args.args[0][:4], (binary, "--exact", *tests))
+            for text in ("", good.replace("ok", "ignored"), good.splitlines()[0], good + good):
+                output.return_value = text
+                with self.assertRaises(SystemExit):
+                    check(dest, [])
+            output.side_effect = subprocess.CalledProcessError(1, "host-tests")
+            with self.assertRaises(subprocess.CalledProcessError):
+                check(dest, [])
 
     def test_release_target_split_matches_local_gate(self):
         # Capture the actual local test command without compiling. Drift in the

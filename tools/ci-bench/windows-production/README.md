@@ -11,35 +11,96 @@ downloaded by independent standard runners of the same target, one per shard.
 ## Which tests run on each target
 
 Each required aggregate checks its own assignments. All three must pass.
-The [reviewed list](linux_only.py) names individual exceptions by package
-or module. Here is what each host executes for the listed groups.
+Use [the Go groups](portable_go.py) and [the original sweeps and Python
+methods](linux_only.py) to look up exact IDs. Names include their package or
+module and class. New tests run on every applicable host until reviewed.
 
-| Group | Linux amd64 | macOS arm64 | Windows amd64 |
+### Selection changes
+
+Replaying the recorded results of run 53164909905 at `31d0e5643` through
+the selectors gives these counts. The right side includes the five new
+harness tests. Nested counts project the same events under retained roots.
+They can change with the inputs of a later run.
+
+| Suite | Linux amd64 | macOS arm64 | Windows amd64 |
 | --- | ---: | ---: | ---: |
-| CLI rendering sweeps | 22 | 0 | 0 |
-| Terminal escaping with supplied bytes and writers | 25 | 0 | 0 |
-| Synthetic timing, planning and YAML methods | 16 | 0 | 0 |
-| Mocked review helper commands | 4 | 0 | Outside the Unix suite |
-| Native shards for all assigned Go roots | 12 | 12 | 28 |
+| Heavy Go roots | 5,323 → 5,323 | 5,261 → 4,234 | 5,264 → 4,237 |
+| Other Go roots | 376 → 376 | 373 → 296 | 366 → 292 |
+| Nested Go events with an outcome | 9,843 → 9,843 | 9,734 → 8,096 | 9,521 → 7,883 |
+| Harness methods | 279 → 284 | 263 → 196 | 263 → 196 |
+| Mocked review helper | 4 → 4 | 0 → 0 | outside suite |
+| Rust test occurrences including ignored tests | 3,873 → 3,873 | 0 → 2 | 0 → 2 |
+| Native shards | 12 | 12 | 28 |
 
-All targets still compile and list every applicable Go root. Each plan
-assigns the entire listing on Linux and the listing minus those 47 roots
-on macOS and Windows. The aggregate reports both counts and records the
-exact Linux-only IDs in the verification artifact. Each expression is
-checked against the full listing. The sweep partition guard and both
-allocation probes run on all three hosts.
+The 5,790 distinct Go roots remain covered. All recorded skips remain
+selected (43, 29 and 207 roots respectively). Keep a skip separate from
+a pass. These counts describe selection only. To verify another head,
+compare the three verification artifacts, package and shard event streams,
+[runner](run_suites.py) discovery totals and native Rust logs at that head.
 
-The [suite runner](run_suites.py) prints selected and discovered counts in
-the required non-heavy job. Both Unix hosts load the review helper.
-macOS checks the four names and executes zero current methods. Linux
-requires all four to pass. The prompt hook still runs real commands on both
-Unix hosts. Windows and macOS run every other harness method subject to
-its existing host prerequisites. Mutation controls retain their full
-module selection.
+### How to review a group
 
-Missing or duplicate IDs fail validation. A skipped Linux-only case fails
-Linux. New Go roots and harness methods run on every supported target
-unless individually reviewed. New helper methods run on both Unix hosts.
+1. Check the root, nested cases, helpers and reached production calls.
+   Inspect build tags, dispatched implementations, runtime defaults, path
+   handling, word size, native libraries and process boundaries. Compare
+   the per-host run and terminal events. Leave skipped, uncertain and
+   host-dependent cases native. A common name or result is insufficient.
+2. For equal production paths, add exact names to the appropriate group.
+   Keep all table rows on Linux. Document any representatives retained
+   on other hosts. Update the counts and run the selection tests below.
+   Revisit the assignment when inputs, helpers or production paths change.
+3. Keep native builds, vet, packaging, shell and companion smoke tests,
+   corpus partitions, allocation probes, process supervision and live
+   filesystem cases on their applicable hosts. Keep the entire mutation
+   module set, shadow selection and full Linux Cargo matrix independent.
+
+The 1,027 added heavy exceptions cover in-memory parsing, formatting,
+search and record checks, explicit target rules and fixture contents.
+The focused route table runs a child for isolation. Its input is a fixed
+source string and the child computes route facts and masks. Keep the
+seeded closure, unknown mask, asynchronous escape and switch fallthrough
+parents on every host to exercise the same launch, environment and result
+channel. Keep the child entry point native too. The interrupted-stream
+test checks real exit, EOF and termination behavior on each host.
+
+Of the other packages, 74 roots use fixed data or supplied targets.
+The hook program check supplies both OS values. Three settings merge
+checks also need Windows because the running OS chooses the shell.
+Linux exercises the common Unix settings branch. The native shell tests
+still execute commands on their respective hosts.
+
+The 72 additional Python exceptions use synthetic events, target
+arguments, timestamps, regular expressions and verifier mutations.
+Temporary directories transport the mutated evidence. Native controls
+still check complete and failed streams, absent roots, artifact layout,
+hashes, modes, kernel limits, subprocesses and timeouts. Both Unix hosts
+discover review helper tests. Linux runs all four current methods.
+
+### Enforcement
+
+The heavy planner and aggregate use every compiled name when checking
+the exact expressions. Linux requires the 1,074 reviewed roots to pass.
+On the other hosts, the non-heavy runner saves `other-list.jsonl` from
+`go test -json -list` before one filtered test invocation. Since Go applies
+`-skip` across packages, an unreviewed name collision fails selection.
+The aggregate reconciles that listing with the policy, skip argument,
+process exits and actual runs. Linux runs these packages unfiltered.
+Missing, duplicate and skipped reviewed cases fail verification,
+including skipped children. Ordinary native skips remain visible.
+
+Windows and macOS run two exact tests from one release binary in the
+companion job. The Git command must use the host null device, and build
+constraints must admit the host OS and architecture suffix. The test
+binary shares the companion's build inputs and cache directory. Only the
+companion goes to shards. Both test names must pass on every run.
+
+Run the focused checks from this directory:
+
+```sh
+python3 -B -m unittest discover -s tests -p test_platform_selection.py
+python3 -B -m unittest discover -s tests -p test_workflow_contract.py
+```
+
 See [CI coverage](../../../docs/ci-coverage.md) for the other gates.
 
 ## Targets
@@ -331,7 +392,7 @@ Each aggregate verifies the following conditions against its own evidence.
   Linux assigns those roots locally and requires them to pass.
 - Each assigned root has one top-level run and one terminal pass or
   permitted skip. Package processes start and finish with the planned
-  multiplicity. Each target-selected non-heavy package runs once.
+  multiplicity. Each non-heavy package has one test run. Filtered hosts also list its roots.
 - Binary hashes, repository and toolchain identities, metadata exits and
   command budgets agree. Prepare and each expected operation, cache
   clean, planned invocation and non-heavy test must report zero.

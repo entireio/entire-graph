@@ -12,6 +12,8 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "tests"))
 
 import linux_only
+import other_selection
+import portable_go
 import plan_shards
 import run_suites
 import targets
@@ -23,13 +25,16 @@ import verify_results
 class PlatformSelectionTests(unittest.TestCase):
     def test_all_settings_compile_the_reviewed_packages(self):
         self.assertEqual({pkg.split("/")[-1]: len(set(names)) for pkg, names in linux_only.GO.items()},
-                         {"cli": 22, "termsafe": 25})
-        self.assertEqual((len(linux_only.HARNESS), len(linux_only.EVIDENCE)), (16, 4))
+                         {"cli": 280, "termsafe": 25, "corpus": 2, "gitutil": 11, "sem": 756})
+        self.assertEqual((len(linux_only.HARNESS), len(linux_only.EVIDENCE)), (88, 4))
         for file in ("settings.json", "settings.darwin-arm64.json", "settings.linux-amd64.json"):
             settings = plan_shards.load_settings(HERE / file)
             packages = {row["importPath"] for row in settings["heavyPackages"]}
             self.assertLessEqual(set(linux_only.GO), packages)
         native = {"TestAgentSearchExactNameSweepPartsCoverEveryFamily",
+                  "TestRustProviderInterruptedStream", "TestGoFileMatchesDefaultBuild",
+                  "TestReview308FrameworkSeededClosureKeepsComposedRoute",
+                  "TestReview308MiddlewareClosureAsyncAndEscapeStayConservative",
                   "TestWritersDoNotAllocateTheWholeStream", "TestJSONWriterSmallWriteDoesNotAllocateTheFullFlushBuffer"}
         for names in linux_only.GO.values():
             self.assertEqual(len(names), len(set(names)))
@@ -95,6 +100,81 @@ class PlatformSelectionTests(unittest.TestCase):
             with mock.patch.object(linux_only, "GO", {"example/other": ("TestA",)}):
                 self.assertEqual(fixture.run_verifier(args), 1)
             self.assertIn("left out of the compiled inventory", report.read_text())
+
+    def test_non_heavy_policy_and_compiled_collisions(self):
+        packages = set(portable_go.OTHER) | set(portable_go.LINUX_WINDOWS)
+        agent = portable_go.MODULE + "internal/agentsetup"
+        for goos in ("linux", "darwin", "windows"):
+            required, excluded = other_selection.reviewed(goos, packages)
+            self.assertEqual(len(required | excluded), 77)
+            self.assertEqual((agent, "TestSubagentHookProgram") in required, goos == "linux")
+            self.assertEqual((agent, "TestMergeSubagentHookIntoEmptySettings") in required,
+                             goos != "darwin")
+            fresh = {(agent, "TestSubagentHookProgramNew"), (agent, "FuzzNew"), (agent, "ExampleNew")}
+            roots = required | excluded | fresh
+            args = other_selection.skip_argument(roots, required, excluded)
+            self.assertEqual(bool(args), goos != "linux")
+            with self.assertRaisesRegex(ValueError, "missing reviewed"):
+                other_selection.skip_argument(fresh, required, excluded)
+            with self.assertRaisesRegex(ValueError, "missing reviewed"):
+                other_selection.reviewed(goos, packages - {agent})
+            if args:
+                pattern = args[0].removeprefix("-skip=")
+                self.assertEqual({k for k in roots if plan_shards.run_regex_selects(pattern, k[1])}, excluded)
+                with self.assertRaisesRegex(ValueError, "unreviewed"):
+                    other_selection.skip_argument(roots | {("another", "TestSubagentHookProgram")},
+                                                  required, excluded)
+
+    def test_non_heavy_listing_and_events_must_reconcile(self):
+        package = "example/other"
+
+        def event(action, name=None):
+            return {"Package": package, "Action": action, "Test": name}
+
+        listing = [event("start"), dict(event("output"), Output="TestOther\n"),
+                   dict(event("output"), Output="TestNew\n"), event("pass")]
+        roots = other_selection.listed_roots(listing, [package])
+        self.assertEqual(roots, {(package, "TestOther"), (package, "TestNew")})
+        for bad in (listing[:-1], listing + listing[1:2], listing + [event("fail")]):
+            with self.assertRaises(ValueError):
+                other_selection.listed_roots(bad, [package])
+        assigned = {(package, "TestOther")}
+        excluded = roots - assigned
+        run = [event("run", "TestOther"), event("pass", "TestOther")]
+        other_selection.verify(run, assigned, excluded, roots)
+        for bad in ([], run * 2, run[:1], run + [event("skip", "TestOther/child")],
+                    run + [event("run", "TestNew")], [run[0], event("skip", "TestOther")]):
+            with self.assertRaises(ValueError):
+                other_selection.verify(bad, assigned, excluded, roots)
+
+    def test_non_heavy_aggregate_requires_its_listing_and_exact_selection(self):
+        fixture = test_verify_results.VerifyResultsTests()
+        package = "example/other"
+        required = {(package, "TestOther")}
+        excluded = {(package, "TestPortable")}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                other_selection, "reviewed", return_value=(required, excluded)):
+            args, report, _, _, other = fixture.make_fixture(Path(tmp))
+            listing = other / "other-list.jsonl"
+            test_verify_results.write_jsonl(listing, [
+                dict(Package=package, Action="start"),
+                dict(Package=package, Action="output", Output="TestOther\n"),
+                dict(Package=package, Action="output", Output="TestPortable\n"),
+                dict(Package=package, Action="pass"),
+                dict(Package="example/no-tests", Action="start"),
+                dict(Package="example/no-tests", Action="skip"),
+            ])
+            path = other / "other-metadata.json"
+            data = json.loads(path.read_text())
+            data.update(listExitCode=0, skipArguments=["-skip=^(TestPortable)$"])
+            test_verify_results.write_json(path, data)
+            self.assertEqual(fixture.run_verifier(args), 0, report.read_text() if report.exists() else "")
+            for changes in (dict(listExitCode=1), dict(skipArguments=[])):
+                test_verify_results.write_json(path, dict(data, **changes))
+                self.assertEqual(fixture.run_verifier(args), 1)
+            test_verify_results.write_json(path, data)
+            listing.unlink()
+            self.assertNotEqual(fixture.run_verifier(args), 0)
 
     def test_discovery_keeps_unknown_methods_and_refuses_stale_or_duplicate_ids(self):
         old, new = (mock.Mock() for _ in range(2))

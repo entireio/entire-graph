@@ -158,9 +158,41 @@ def verify_release(pair):
             sys.exit("Stale sibling displaced the bundled release")
 
 
+HOST_TESTS = (
+    "inventory::platform::tests::constraints",
+    "inventory::standalone_git_disables_transport_and_lazy_fetch",
+)
+
+
+def host_tests(dest, flags):
+    # The companion action caches this directory on exact build inputs. Only
+    # standalone-graph* is uploaded to consumers. Run the tests even on a hit.
+    binary = dest / ("host-tests" + SUFFIX)
+    if not binary.is_file():
+        messages = output("cargo", "test", *flags, "--bin", "standalone-graph",
+                          "--no-run", "--message-format=json-render-diagnostics", env=cargo_environment())
+        artifacts = (json.loads(line) for line in messages.splitlines())
+        executable, = (row["executable"] for row in artifacts
+                       if row["reason"] == "compiler-artifact" and row.get("executable")
+                       and row["profile"]["test"] and row["target"]["name"] == "standalone-graph")
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(executable, binary)
+    # libtest accepts stale filters and ignored tests with exit status zero.
+    try:
+        result = output(binary, "--exact", *HOST_TESTS, "--format=pretty", "--color=never",
+                        "--test-threads=1", text=True)
+    except subprocess.CalledProcessError as error:
+        print(error.output or "", end="")
+        raise
+    print(result, end="")
+    for name in HOST_TESTS:
+        if result.splitlines().count(f"test {name} ... ok") != 1:
+            sys.exit(f"Native Rust test did not pass exactly once: {name}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "test", "stage", "smoke", "verify-release"])
+    parser.add_argument("action", choices=["build", "test", "host-tests", "stage", "smoke", "verify-release"])
     parser.add_argument("directory", nargs="?", type=Path, default=ROOT)
     args = parser.parse_args()
     dest = args.directory.resolve()
@@ -171,8 +203,11 @@ def main():
         smoke(dest)
         return
     os.chdir(ROOT)
-    env = cargo_environment()
     flags = ["--release", "--locked", "--manifest-path", MANIFEST]
+    if args.action == "host-tests":
+        host_tests(dest, flags)
+        return
+    env = cargo_environment()
     if args.action == "test":
         run("cargo", "fmt", "--manifest-path", MANIFEST, "--", "--check", env=env)
         run("cargo", "test", *flags, env=env)

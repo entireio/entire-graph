@@ -398,6 +398,7 @@ class FakeOtherProcesses:
         self.w = workspace
         self.head = SHA
         self.test_code = 0
+        self.list_code = 0
         self.listed = "example/heavy\nexample/other\nexample/third\n"
         self.test_calls = []
 
@@ -415,6 +416,13 @@ class FakeOtherProcesses:
         if argv[1:] == ["clean", "-testcache"]:
             return subprocess.CompletedProcess(argv, 0, b"", b"")
         if argv[1:3] == ["test", "-json"]:
+            if "-list=^(Test|Example|Fuzz)" in argv:
+                for package in ("example/other", "example/third"):
+                    for action, output in (("start", ""), ("output", "TestPortable\n" if package == "example/other"
+                                                            else "TestPortableNew\n"), ("pass", "")):
+                        event = dict(Package=package, Action=action, Output=output)
+                        kwargs["stdout"].write((json.dumps(event) + "\n").encode())
+                return subprocess.CompletedProcess(argv, self.list_code, stderr=b"")
             self.test_calls.append(list(argv))
             kwargs["stdout"].write(b'{"Action":"start","Package":"example/other"}\n')
             return subprocess.CompletedProcess(argv, self.test_code)
@@ -464,6 +472,20 @@ class NonHeavyGuaranteeTests(unittest.TestCase):
         metadata = {}
         code = run_other.run(arguments, metadata)
         return code, metadata, fake
+
+    def test_filtered_launch_preserves_listing_and_test_failures(self):
+        policy = (set(), {("example/other", "TestPortable")})
+        with mock.patch.object(run_other.other_selection, "reviewed", return_value=policy):
+            for field in ("list_code", "test_code"):
+                code, metadata, fake = self.run_other(targets.WINDOWS_AMD64,
+                                                       adjust=lambda f: setattr(f, field, 7))
+                self.assertEqual(code, 7)
+                if field == "list_code":
+                    self.assertEqual(metadata["listExitCode"], 7)
+                    self.assertEqual(fake.test_calls, [])
+                else:
+                    self.assertEqual(metadata["testExitCode"], 7)
+                    self.assertIn("-skip=^(TestPortable)$", fake.test_calls[0])
 
     def test_every_non_heavy_package_is_launched_once_with_go_test_semantics(self):
         for target in TARGETS:

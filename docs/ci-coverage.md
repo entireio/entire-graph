@@ -22,9 +22,11 @@ pull request parity.
   The [native harness](../tools/ci-bench/windows-production/README.md)
   checks the compiled inventory, process exits and fixture replay at each
   aggregate. Linux and macOS use 12 shards each and Windows uses 28.
-- [Exact exceptions](../tools/ci-bench/windows-production/linux_only.py)
-  run once on Linux. They cover byte rendering, escaping, synthetic jobs,
-  planner and parser inputs and mocked command responses. Keep native
+- [Platform selection](../tools/ci-bench/windows-production/README.md#which-tests-run-on-each-target)
+  assigns reviewed data checks to Linux and shell-dependent settings
+  checks to Linux and Windows. The two native companion jobs outside Linux
+  also run Rust assertions for Git configuration and filename constraints.
+  Keep native
   allocation probes, paths, mounts, permissions, executable launch,
   process management, shell integrations, vet and builds on their targets.
 - Three mutation groups each run an unmodified control and all selected

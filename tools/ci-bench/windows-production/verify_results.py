@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import linux_only
+import other_selection
 import plan_shards
 import targets
 
@@ -553,6 +554,7 @@ def verify_other(
 ) -> dict[str, Any]:
     metadata_paths = sorted(root.rglob("other-metadata.json"))
     event_paths = sorted(root.rglob("other-events.jsonl"))
+    listings = list(root.rglob("other-list.jsonl"))
     if len(metadata_paths) != 1 or len(event_paths) != 1:
         raise ValueError(
             f"non-heavy artifact has {len(metadata_paths)} metadata and {len(event_paths)} event files, want one each"
@@ -660,6 +662,20 @@ def verify_other(
         failures.append(f"non-heavy default invocation ran {len(benchmark_roots)} benchmarks")
     if failed_tests:
         failures.append(f"non-heavy stream contains {len(failed_tests)} failed test events")
+    required, excluded = other_selection.reviewed(target.goos, expected_packages)
+    roots = None
+    if excluded:
+        verify_required_zero_exit(metadata, "listExitCode", str(metadata_paths[0]),
+                                  "$.listExitCode", failures, exit_report)
+        if len(listings) != 1:
+            raise ValueError("expected one non-heavy listing")
+        roots = other_selection.listed_roots(read_jsonl(listings[0]), expected_packages)
+        if metadata.get("skipArguments") != other_selection.skip_argument(roots, required, excluded):
+            failures.append("non-heavy selection differs from reviewed IDs")
+    try:
+        other_selection.verify(events, required, excluded, roots)
+    except ValueError as error:
+        failures.append(str(error))
     package_mismatches: list[dict[str, Any]] = []
     for package in expected_packages:
         counts = {action: terminals[(package, action)] for action in sorted(TERMINAL_ACTIONS)}
@@ -673,6 +689,8 @@ def verify_other(
         "eventCount": len(events),
         "buildOutputCount": build_output_count,
         "expectedPackageCount": len(expected_packages),
+        "reviewedRequired": sorted(f"{p}::{n}" for p, n in required),
+        "reviewedExcluded": sorted(f"{p}::{n}" for p, n in excluded),
         "unexpectedPackages": sorted(unexpected_packages),
         "benchmarkRoots": sorted(benchmark_roots),
         "failedTests": sorted(failed_tests)[:100],

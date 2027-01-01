@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import other_selection
 import targets
 
 
@@ -254,6 +255,23 @@ def run(args: argparse.Namespace, metadata: dict[str, Any]) -> int:
             if not isinstance(test_parallel, int) or isinstance(test_parallel, bool) or test_parallel <= 0:
                 raise ValueError("plan has invalid testParallel")
             command_arguments.append(f"-parallel={test_parallel}")
+        required, excluded = other_selection.reviewed(target.goos, packages)
+        if excluded:
+            listing = [*command_arguments, "-list=^(Test|Example|Fuzz)", *packages]
+            if target.command_line_cost(go, listing) > command_limit:
+                raise RuntimeError("non-heavy inventory exceeds command-line limit")
+            targets.checked_argument_area(target, [go, *listing], environment, "non-heavy listing")
+            with (output / "other-list.jsonl").open("wb") as stream:
+                result = subprocess.run([go, *listing], cwd=repository, env=environment,
+                                        stdout=stream, stderr=subprocess.PIPE, check=False)
+            (output / "other-list.stderr.log").write_bytes(result.stderr)
+            metadata["listExitCode"] = result.returncode
+            if result.returncode:
+                return result.returncode
+            with (output / "other-list.jsonl").open(encoding="utf-8") as stream:
+                roots = other_selection.listed_roots(map(json.loads, stream), packages)
+            metadata["skipArguments"] = other_selection.skip_argument(roots, required, excluded)
+            command_arguments.extend(metadata["skipArguments"])
         command_arguments.extend(packages)
         command_units = target.command_line_cost(go, command_arguments)
         metadata[target.command_line_metric] = command_units
