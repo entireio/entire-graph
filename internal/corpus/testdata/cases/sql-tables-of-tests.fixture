@@ -1,0 +1,25 @@
+fixture-archive v1
+file "fixtures/views.sql" 44
+CREATE VIEW preview AS SELECT * FROM extra;
+
+file "migrations/001_init.up.sql" 57
+CREATE TABLE flow (id int);
+CREATE TABLE users (id int);
+
+file "src/list.sql" 64
+SELECT * FROM flow;
+SELECT * FROM extra;
+SELECT * FROM preview;
+
+file "tests/constraint.sql" 75
+ALTER TABLE users ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES extra(id);
+
+file "tests/fixtures/base.sql" 57
+CREATE TABLE flow (id int);
+CREATE TABLE extra (id int);
+
+file "tests/list.sql" 64
+SELECT * FROM flow;
+SELECT * FROM extra;
+SELECT * FROM preview;
+

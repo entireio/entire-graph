@@ -72,10 +72,11 @@ type pathResponse struct {
 	Note  string            `json:"note,omitempty"`
 	// DependencyEnd reports that an end is a manifest dependency record, which
 	// only files reach (Note says how to find them).
-	DependencyEnd   bool                  `json:"dependency_end,omitempty"`
-	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
-	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
-	NextSteps       []nextStep            `json:"next_steps,omitempty"`
+	DependencyEnd   bool                    `json:"dependency_end,omitempty"`
+	PartialFailures []sem.PartialFailure    `json:"partial_failures"`
+	Warnings        []sem.ProviderWarning   `json:"warnings,omitempty"`
+	Completeness    *sem.CompletenessReport `json:"completeness,omitempty"`
+	NextSteps       []nextStep              `json:"next_steps,omitempty"`
 }
 
 // writeJSON gives the fields omitted at each end distinct JSON names.
@@ -174,6 +175,7 @@ func runPath(ctx context.Context, opts Options, args []string) error {
 	}
 	response := buildPathResponse(snapshot, flags, readSource)
 	response.NextSteps = pathNextSteps(response, flags)
+	response.Completeness = walkCompleteness(snapshot)
 	response.Warnings = lookupWarnings(snapshot)
 	if response.Found {
 		response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string {
@@ -430,6 +432,11 @@ func shortestPath(sources, targets []string, next func(string) []pathEdge, maxDe
 
 func writePathText(out io.Writer, response pathResponse) error {
 	var err error
+	defer func() {
+		if err == nil {
+			appendLookupWarnings(out, response.Warnings)
+		}
+	}()
 	write := func(format string, args ...any) {
 		if err == nil {
 			_, err = fmt.Fprintf(out, format, args...)
@@ -500,9 +507,6 @@ func writePathText(out io.Writer, response pathResponse) error {
 			location = "external symbol" + location
 		}
 		write("  %s %s (%s) [%s %.2f%s]\n", arrow, endpointDisplayName(step.To), location, step.Resolution, step.Confidence, site)
-	}
-	if err == nil {
-		appendLookupWarnings(out, response.Warnings)
 	}
 	return err
 }

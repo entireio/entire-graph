@@ -1002,7 +1002,7 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	directoryPath := filepath.Join(entry.root, filepath.Dir(entry.relative))
 	temporaryPath := filepath.Join(directoryPath, temporaryName)
 	var validation <-chan context.Context
-	if pub != nil && !pub.force && pub.marker != "" {
+	if pub != nil && !pub.force && pub.marker != "" && strings.HasPrefix(cache.Snapshot.Header.RepoKey, "local/") {
 		var wg sync.WaitGroup
 		validation = prepareStoreRetention(ctx, directory, cache.Snapshot.Header.RepoRoot, &wg)
 		defer wg.Wait()
@@ -1022,7 +1022,7 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	// pass in another process can list, then remove, a name this rename has
 	// just replaced. Without the lock the store is still published; only the
 	// eviction is skipped (see search_store_retention.go).
-	retention, lock := lockStorePublication(ctx, directory, directoryPath, temporaryName, store, cache, validation)
+	retention, lock := lockStorePublication(ctx, directory, directoryPath, store, cache, validation)
 	defer lock.release()
 	if err := directory.Rename(temporaryName, filepath.Base(store.relative)); err != nil {
 		return err
@@ -1063,7 +1063,7 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 // store against 51s without. The entry digest is the one that hit already
 // hashed, reused through the run's digest memo; a rebuild hashes the entry
 // afresh because it stamps the digest into the new sidecar.
-func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tree, repoRoot, repositoryKey string, pub *storePublication) error {
+func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tree, repoRoot, repositoryKey string, pub *storePublication, pinned bool) error {
 	if !searchStoreEnabled() {
 		return nil
 	}
@@ -1095,9 +1095,12 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	if decodedProjection || decodedSearchStore(ctx, shared) {
 		sharedKey := verifiedKey(shared)
 		sharedOK = sharedKey != ""
-		if sharedKey == repositoryKey || (sharedOK && decodedProjection && verifiedKey(projection) == repositoryKey) {
+		if sharedKey == repositoryKey || ((sharedOK || !pinned) && decodedProjection && verifiedKey(projection) == repositoryKey) {
 			return nil
 		}
+	}
+	if !pinned {
+		return errors.New("store unavailable and entry busy or inaccessible. Repair deferred until the next index")
 	}
 	digest, err := entry.digest()
 	if err != nil {

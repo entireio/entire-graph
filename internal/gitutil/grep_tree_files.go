@@ -9,6 +9,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/entireio/entire-graph/internal/commandlimit"
 )
 
 // grepExcludePathspecBytes bounds the command-line bytes one GrepTreePatternFiles
@@ -159,13 +161,15 @@ func ScanBlobLinesAtRev(ctx context.Context, repo, rev, path string, visit func(
 		return false, err
 	}
 	objectSpec := rev + "^{tree}:" + treePath
-	cmd := newCmd(ctx, repo, "git", "cat-file", "blob", objectSpec)
+	cmd, cmdStop := newCmd(ctx, repo, "git", "cat-file", "blob", objectSpec)
+	defer cmdStop()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return false, err
 	}
+	commandlimit.CloseOnCancel(cmd, stdout)
 	if err := cmd.Start(); err != nil {
 		return false, fmt.Errorf("git cat-file blob: %w", err)
 	}

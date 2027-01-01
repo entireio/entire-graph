@@ -504,8 +504,21 @@ func cacheTempNameSuffix(source func() uint64) string {
 // pseudo-random suffix opened with O_EXCL, and it keeps the visible `.<prefix>-*.json.gz` shape
 // that operator cleanup globs already match.
 func createRootTemp(directory *os.Root, prefix string) (*os.File, string, error) {
-	return createRootTempWithSource(directory, prefix, rand.Uint64)
+	// Keep 80 random bits for collision avoidance. The tagged process ID
+	// covers the intervals after Close (including database construction)
+	// before publication. O_EXCL still decides ownership of the name.
+	first := true
+	return createRootTempWithSource(directory, prefix, func() uint64 {
+		word := rand.Uint64()
+		if first {
+			word = stagingOwnerTag<<48 | uint64(os.Getpid())<<16 | word&0xffff
+		}
+		first = !first
+		return word
+	})
 }
+
+const stagingOwnerTag = 0xcafe
 
 func createRootTempWithSource(
 	directory *os.Root,

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "handlers.js" 56
+export function onSave() {}
+export function onCall() {}
+
+file "Setup.vue" 336
+<template>
+  <Field :format="money" :rows="rows" :ext="external" @blur="onSave" @focus="onCall()" />
+  <li v-for="money in rows" :key="money" :format="money" />
+</template>
+<script setup>
+import { external } from 'outside';
+import { onSave, onCall } from './handlers';
+const rows = [];
+function money(value) { return value; }
+</script>
+
+file "Options.vue" 206
+<template>
+  <Field :format="money" :close="shut" :rows="rows" />
+</template>
+<script>
+export default {
+  data() { return { rows: [] }; },
+  methods: {
+    money(value) { return value; },
+  },
+};
+</script>
+

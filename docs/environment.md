@@ -15,7 +15,7 @@ reader, even on a cache hit. See the [command reference](commands.md) for flags.
 | --- | --- |
 | Indexing | `index`, `health` |
 | Record exports | `snapshot`, `symbols`, `edges` |
-| Lookups | `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`, `cycles`, `check-imports` |
+| Lookups | `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`, `unused`, `cycles`, `check-imports` |
 | Search | `query` and its alias `search` |
 | Change analysis | `diff`, its alias `analyze`, `commit`, `checkpoint`, `risk` |
 
@@ -75,7 +75,7 @@ or set an exhaustion exit code.
 | Variable | Commands | Behavior |
 | --- | --- | --- |
 | `ENTIRE_GRAPH_SEARCH_STORE` | Indexing, search, lookups, `relation-diff` and the snapshot in `risk` | Automatic SQLite reads and writes are on when unset. A **set but empty** value, `0`, `false`, `off` or `no` disables them. Case and surrounding whitespace are ignored. Other values enable them. |
-| `ENTIRE_GRAPH_SEARCH_STORE_KEEP` | The same commands when publishing a store | Keep the newest three stores per repository and checkout scope by default. Invalid input uses three. Zero or negative disables eviction within the current cache version. |
+| `ENTIRE_GRAPH_SEARCH_STORE_KEEP` | Indexing and snapshot publication | Keep the newest three entries by default, shared across local worktrees. HEAD trees are protected separately. Hosted scopes stay separate. Invalid input uses three. Zero or negative disables [entry eviction](store-contract.md) and worktree reclamation. |
 
 Disabling automatic use still allows explicit `store` and `context` reads.
 With eviction enabled, the recency window also has a 1 GiB budget. The newest

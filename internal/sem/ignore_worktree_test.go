@@ -198,3 +198,21 @@ func TestGitInfoExcludePath(t *testing.T) {
 		}
 	})
 }
+
+func TestUncompilableIgnorePatternDeclinesWorktreeReuse(t *testing.T) {
+	for _, name := range []string{".gitignore", "sub/.gitignore"} {
+		t.Run(name, func(t *testing.T) {
+			repo, _ := unicodeIgnoreRepo(t, map[string]string{
+				"sub/data.go": "package data\n", name: "skip.go\n",
+			})
+			opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}
+			if compareWorktree(t.Context(), repo, opts) == nil {
+				t.Fatal("valid control did not qualify for reuse")
+			}
+			writeFile(t, repo, name, "skip.go\n[\xff\n")
+			if compareWorktree(t.Context(), repo, opts) != nil {
+				t.Fatal("committed view would hide a worktree pattern failure")
+			}
+		})
+	}
+}

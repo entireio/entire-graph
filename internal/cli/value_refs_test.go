@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -518,6 +519,209 @@ function shadow(fn) { register(fn); }
 			} else if r.References == nil || r.References.Total != 1 || len(r.References.Entries) != 1 || r.References.Entries[0].Endpoint.Name != from {
 				t.Errorf("%s %s references = %+v", profile, name, r.References)
 			}
+		}
+	}
+}
+
+// An ambiguous name lists definitions and no callers, so the warning about
+// value uses belongs to the lookup of one of them. Two symbols in one call
+// are two answers, each with its own.
+func TestValueReferenceProfileWarningForSeveralFunctions(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, "A.java", "class A {\n void work() {}\n void use() { work(); }\n}\n")
+	write(t, repo, "B.java", "class B {\n void work() {}\n}\n")
+	for _, verb := range []string{"neighbors", "impact"} {
+		var ambiguous struct {
+			DisambiguationRequired bool `json:"disambiguation_required"`
+			Matches                []struct {
+				Incoming []neighborEdge `json:"incoming"`
+			} `json:"matches"`
+		}
+		var stdout, stderr bytes.Buffer
+		run := func(args ...string) string {
+			t.Helper()
+			stdout.Reset()
+			args = append([]string{verb, "--repo", repo, "--profile", "fast"}, args...)
+			err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo}, Stdout: &stdout, Stderr: &stderr}, args)
+			if err != nil && !strings.Contains(err.Error(), "definitions") {
+				t.Fatalf("%v: %v", args, err)
+			}
+			return stdout.String()
+		}
+		if err := json.Unmarshal([]byte(run("--symbol", "work", "--format", "json")), &ambiguous); err != nil {
+			t.Fatal(err)
+		}
+		if !ambiguous.DisambiguationRequired {
+			t.Errorf("%s: two functions of one name need a choice", verb)
+		}
+		for _, match := range ambiguous.Matches {
+			if len(match.Incoming) != 0 {
+				t.Errorf("%s: an ambiguous answer lists callers without the warning", verb)
+			}
+		}
+		if text := run("--symbol", "work", "--format", "text"); strings.Contains(text, "Callers") || strings.Contains(text, "0 production callers") {
+			t.Errorf("%s: an ambiguous answer speaks of callers:\n%s", verb, text)
+		}
+		for _, file := range []string{"A.java", "B.java"} {
+			if text := run("--symbol", "work", "--file", file, "--format", "text"); strings.Count(text, valueReferenceProfileText) != 1 {
+				t.Errorf("%s: %s: want one note:\n%s", verb, file, text)
+			}
+		}
+		if text := run("--symbol", "use", "--symbol", "A.java:2", "--format", "json"); strings.Count(text, valueReferenceProfileCode) != 2 {
+			t.Errorf("%s: want one warning for each of two symbols:\n%s", verb, text)
+		}
+	}
+}
+
+// TestLookupsPointAtValueReferences covers functions with no caller that are
+// used as values: the default answers name the uses instead of leaving
+// "Callers: none" to be read as "unused".
+func TestLookupsPointAtValueReferences(t *testing.T) {
+	t.Parallel()
+	if !sem.RustEngineEnabled() {
+		t.Skip("the Go engine records no script or Java value references")
+	}
+	repo := t.TempDir()
+	write(t, repo, "App.tsx", `function handle() { return 1; }
+export function One() { return <button onClick={handle} />; }
+export function Two() { return <button onClick={handle} />; }
+export function Three() { return <button onClick={handle} />; }
+export function Four() { return <button onClick={handle} />; }
+function idle() { return 2; }
+function called() { return 3; }
+export function run() { return called(); }
+function again() { schedule(again); }
+`)
+	const tool = "class Tool {\n static void fallback() {}\n Runnable pick() { return Tool::fallback; }\n"
+	write(t, repo, "Tool.java", tool+"}\n")
+	lookup := func(symbol string, args ...string) neighborResponse {
+		t.Helper()
+		var response neighborResponse
+		args = append([]string{"neighbors", "--repo", repo, "--symbol", symbol, "--format", "json"}, args...)
+		if err := json.Unmarshal([]byte(runValueRefCommand(t, repo, args...)), &response); err != nil {
+			t.Fatal(err)
+		}
+		if len(response.Matches) != 1 {
+			t.Fatalf("want one %s, got %#v", symbol, response.Matches)
+		}
+		return response
+	}
+
+	match := lookup("handle", "--limit", "2").Matches[0]
+	if len(match.Incoming) != 0 || len(match.ValueReferences) != 2 || match.ValueReferencesTotal != 4 {
+		t.Fatalf("want no callers and 2 of 4 uses, got %#v", match)
+	}
+	for name, args := range map[string][]string{
+		"direction out":      {"--direction", "out"},
+		"relation requested": {"--relation", "CALLS," + valueReferenceRelation},
+		"other relation":     {"--relation", "USES_TYPE"},
+	} {
+		if match := lookup("handle", args...).Matches[0]; match.ValueReferencesTotal != 0 {
+			t.Errorf("%s: value references counted beside the answer: %#v", name, match)
+		}
+	}
+	for _, symbol := range []string{"idle", "called", "again"} {
+		if match := lookup(symbol).Matches[0]; match.ValueReferencesTotal != 0 || match.ValueReferences != nil {
+			t.Errorf("%s is not used as a value elsewhere: %#v", symbol, match)
+		}
+	}
+
+	const summary = "Used as a value (4): "
+	for _, format := range []string{"text", "agent"} {
+		output := runValueRefCommand(t, repo, "neighbors", "--repo", repo, "--symbol", "handle", "--format", format)
+		if !strings.Contains(output, summary) || !strings.Contains(output, ", +1 more; list with --relation "+valueReferenceRelation) {
+			t.Errorf("%s output does not point at the uses:\n%s", format, output)
+		}
+		if output := runValueRefCommand(t, repo, "neighbors", "--repo", repo, "--symbol", "idle", "--format", format); strings.Contains(output, "Used as a value") {
+			t.Errorf("%s output invents a use:\n%s", format, output)
+		}
+	}
+	// A tight budget keeps the count.
+	response := lookup("handle")
+	var compact bytes.Buffer
+	if err := writeAgentNeighborsBounded(&compact, response, 120); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(compact.String(), "!value-references: 4\n") {
+		t.Errorf("compact output dropped the count:\n%s", compact.String())
+	}
+
+	impact := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "handle")
+	if strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "References (4)") {
+		t.Errorf("impact does not list the uses:\n%s", impact)
+	}
+	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "full")
+	if strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "References (1)") {
+		t.Errorf("impact does not list the Java use:\n%s", impact)
+	}
+	// The fast profile reads no Java uses and must say so.
+	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "fast")
+	if !strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "rerun with --profile full") {
+		t.Errorf("fast impact hides the profile's gap:\n%s", impact)
+	}
+	const unread = "Java method references are not read in this profile; rerun with --profile full"
+	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "fast", "--depth", "all")
+	if !strings.Contains(impact, impactDegenerateMarker) || strings.Count(impact, unread) != 1 {
+		t.Errorf("fast impact at any depth hides the profile's gap:\n%s", impact)
+	}
+	// With a caller the answer is not degenerate, and the gap remains.
+	write(t, repo, "Tool.java", tool+" void direct() { fallback(); }\n}\n")
+	for name, want := range map[string]struct {
+		args []string
+		note bool
+	}{
+		"neighbors text":    {[]string{"neighbors", "--format", "text", "--profile", "fast"}, true},
+		"neighbors agent":   {[]string{"neighbors", "--format", "agent", "--profile", "fast"}, true},
+		"neighbors budget":  {[]string{"neighbors", "--format", "agent", "--profile", "fast", "--max-context-bytes", "2000"}, true},
+		"neighbors values":  {[]string{"neighbors", "--format", "agent", "--profile", "fast", "--relation", valueReferenceRelation}, true},
+		"neighbors callees": {[]string{"neighbors", "--format", "agent", "--profile", "fast", "--direction", "out"}, false},
+		"neighbors types":   {[]string{"neighbors", "--format", "agent", "--profile", "fast", "--relation", "USES_TYPE"}, false},
+		"neighbors full":    {[]string{"neighbors", "--format", "agent", "--profile", "full"}, false},
+		"impact":            {[]string{"impact", "--profile", "fast"}, true},
+		"impact any depth":  {[]string{"impact", "--profile", "fast", "--depth", "all"}, true},
+		"impact full":       {[]string{"impact", "--profile", "full"}, false},
+		"impact script":     {[]string{"impact", "--profile", "fast", "--symbol", "called"}, false},
+	} {
+		args := append(want.args[:len(want.args):len(want.args)], "--repo", repo)
+		if !slices.Contains(args, "--symbol") {
+			args = append(args, "--symbol", "fallback")
+		}
+		output := runValueRefCommand(t, repo, args...)
+		if got := strings.Count(output, unread); got > 1 || (got == 1) != want.note {
+			t.Errorf("%s: %d notes on the profile, want %v:\n%s", name, got, want.note, output)
+		}
+		// JSON carries the same as a coded warning, once and only then.
+		if at := slices.Index(args, "--format"); at >= 0 {
+			args = slices.Delete(args, at, at+2)
+		}
+		if at := slices.Index(args, "--max-context-bytes"); at >= 0 {
+			args = slices.Delete(args, at, at+2)
+		}
+		args = append(args, "--format", "json")
+		var response struct {
+			Warnings []sem.ProviderWarning `json:"warnings"`
+		}
+		if err := json.Unmarshal([]byte(runValueRefCommand(t, repo, args...)), &response); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		codes := 0
+		for _, warning := range response.Warnings {
+			if warning.Code == valueReferenceProfileCode {
+				codes++
+				if warning.EffectScope != sem.EffectScopeSnapshot || warning.Detail != "rerun with --profile full" {
+					t.Errorf("%s: %#v", name, warning)
+				}
+			}
+		}
+		if codes > 1 || (codes == 1) != want.note {
+			t.Errorf("%s: %d JSON warnings on the profile, want %v", name, codes, want.note)
+		}
+		if strings.Contains(output, valueReferenceProfileCode) {
+			t.Errorf("%s: the note is printed a second time by its code:\n%s", name, output)
+		}
+		if strings.Contains(output, impactDegenerateMarker) {
+			t.Errorf("%s: a called function has no degenerate answer:\n%s", name, output)
 		}
 	}
 }

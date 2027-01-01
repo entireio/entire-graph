@@ -105,6 +105,64 @@ fn reference_timeout(path: &str) -> Diagnostic {
     failure
 }
 
+/// Recover only the body opener of an error-recovered WITH binding. The
+/// grammar can leave VALUES as an error token or in the gap before the
+/// first row. Project it as SELECT for the reference scan alone, retaining
+/// offsets so normal CTE scoping and the original diagnostics both survive.
+pub fn project_values<N: Copy>(
+    root: N,
+    masked: &mut [u8],
+    has_error: impl Fn(N) -> bool,
+    children: impl Fn(N) -> Vec<N>,
+    token: impl Fn(N) -> (&'static [u8], usize, usize),
+) -> bool {
+    if !has_error(root) {
+        return false;
+    }
+    // Recovery can split adjacent CTEs across nested error nodes. Walk
+    // those nodes in source order, keeping valid subtrees opaque.
+    let mut tokens = Vec::new();
+    let mut todo = vec![root];
+    while let Some(node) = todo.pop() {
+        let (kind, start, end) = token(node);
+        if has_error(node) {
+            let parts = children(node);
+            if !parts.is_empty() {
+                todo.extend(parts.into_iter().rev());
+                continue;
+            }
+        }
+        if !matches!(kind, b"comment" | b"marginalia") {
+            tokens.push((kind, start, end));
+        }
+    }
+    let mut changed = false;
+    let mut in_with = false;
+    for (i, &(kind, _, _)) in tokens.iter().enumerate() {
+        match kind {
+            b"keyword_with" => in_with = true,
+            b";" => in_with = false,
+            b"keyword_as" if in_with => {
+                let span = match &tokens[i + 1..] {
+                    [(b"(", _, _), (b"ERROR", start, end), (b"(", _, _), ..] => *start..*end,
+                    [(b"(", _, start), (b"(", end, _), ..] => *start..*end,
+                    _ => continue,
+                };
+                let Some(bytes) = masked.get_mut(span) else {
+                    continue;
+                };
+                if bytes.trim_ascii().eq_ignore_ascii_case(b"values") {
+                    let start = bytes.len() - bytes.trim_ascii_start().len();
+                    bytes[start..start + 6].copy_from_slice(b"SELECT");
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
 pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Diagnostic> {
     let mut src = without_copy_data(&f.content);
     for s in f.symbols.iter().filter(|s| s.kind == "function") {
@@ -120,6 +178,20 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
     }
     let Some(tree) = parser.parse(&masked) else {
         return Err(reference_timeout(&f.path));
+    };
+    let tree = if project_values(
+        unsafe { ts_tree_root_node(tree.0) },
+        &mut masked,
+        Node::has_error,
+        Node::all_children,
+        |n| (n.ty(), n.start(), n.end()),
+    ) {
+        drop(tree);
+        parser
+            .parse(&masked)
+            .ok_or_else(|| reference_timeout(&f.path))?
+    } else {
+        tree
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut todo = vec![(root, b"".as_slice(), None)];

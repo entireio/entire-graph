@@ -132,6 +132,39 @@ accept repeatable `--ignore-file` and `--include-file` overrides, in that
 order. Relative flag paths resolve under `--repo`. A missing explicit file
 is an error. Use an include file to reopen paths inside an excluded directory.
 
+### Skipped walk inputs
+
+The working-tree walk skips named pipes, devices and directories in place of
+ignore files or manifests such as `go.mod` and `package.json`. It also skips
+links in place of repository ignore files. If a nested `.gitignore` could
+block file discovery, the provider switches to its bounded filesystem walk
+before asking Git to list untracked files. A symlink in place of a nested
+`.gitignore` on Unix does not require this fallback. The safety check still
+visits excluded directories, but special inputs found only there do not
+produce skipped-input warnings.
+
+When a pattern fails to compile, the remaining rules in that file still
+apply. The warning names the file and up to eight affected line numbers,
+then counts additional failures. This includes rules in `.git/info/exclude`
+and in files excluded from indexing. Skipped inputs and invalid patterns
+degrade completeness in lookups and snapshot summaries. If the filesystem
+walk cannot read a regular nested policy, it omits that subtree because its
+exclusions are unknown. Encoding requirements for Graph rules and the
+existing file and rule limits still apply.
+
+### Subprocess deadlines
+
+Git probes and single-object reads have 15 seconds. Listings, tree searches,
+attribute checks, history and diff scans, persistent batch readers and
+analysis engine processes have 15 minutes. For a streaming scan the limit
+includes time spent consuming its output. Engine and hook probes have 10
+seconds. An isolated benchmark worker has 30 minutes. An earlier caller
+deadline still applies.
+
+If a process reaches its deadline, the host stops it and fails the request
+with the program name and time limit. It closes streaming pipes on
+cancellation and allows up to one second for inherited output pipes to close.
+
 ### What a cache entry is keyed on
 
 A search-snapshot entry is a function of: the cache format version, the
@@ -563,14 +596,19 @@ exists, its total bytes and files, the staging files in it, and bytes per
 family (`cache` in `--json`). It only reads, follows no link, and stops after
 one million files with `truncated` set.
 
-A writer fills a `.<prefix>-<random>.json.gz` staging file and renames it into
-place, so a killed run can leave one behind. The next command that writes the
-cache removes staging files older than 24 hours from the `search`, `records`
-and `stats` families. It runs only when the command refreshes the version
-directory's `last-used.marker`, which happens at most once per hour across
-every process sharing the cache, so a cache hit does not pay for the walk.
-`index` sweeps on every run, whatever the marker says. A live writer keeps touching its staging file, so it is
-never that old.
+A writer fills a `.<prefix>-<hex>.json.gz` staging file and renames it into
+place. A killed process can leave the file behind. Cache writes check for
+abandoned files older than 24 hours when they refresh the version directory's
+`last-used.marker`, at most once per hour across processes. The sweep covers
+the `search`, `records`, `extraction` and `stats` families. An explicit
+`index` checks on every run. A live owner protects its staging file even
+when writing pauses for longer than 24 hours. Reuse of a process ID can
+delay cleanup. For older names without a process ID, a writer in a
+different job can still hold the file open. Both automatic and manual
+cleanup defer removal when the file is in use or the operating system
+cannot establish that it is idle. On macOS the kernel refuses to unlink
+busy older files. A dry run uses a separate open-file check and skips
+these older names when built without that check.
 
 `entire graph cache prune` removes key-addressed artifacts no write has touched
 for `--older-than` (`<n>h`, `<n>d` or `<n>w`, default `30d`), staging files
@@ -580,6 +618,28 @@ Reads do not refresh an entry's age, so an entry still in use can be removed;
 the next command that needs it rebuilds it. A version directory with a lock
 another process holds is skipped. `--dry-run` reports without removing;
 `--format json` prints the counts.
+
+During `index`, staging cleanup, legacy snapshot identification and
+local worktree reclamation share a limit of 256 candidate checks and
+50 ms of cleanup work. Staging can use up to 128 checks and 40 ms.
+The other checks share the remainder.
+The scan reads names in batches, skips unrelated names such as permanent
+locks, and saves its position when it reaches the limit. It checks the
+deadline between operations. A single filesystem call can run past it.
+On hosted publication, one [legacy snapshot read](store-contract.md) can
+also finish past the deadline so the next pass can use its saved identity.
+Local cleanup reads only the header and tree of an older snapshot.
+A warm hit checks retired consumers without waiting for a busy publisher.
+For long lists of consumers, each pass can drop redundant claims from
+verified retired checkouts under the entry lock. The remaining claims
+protect the snapshot until cleanup can verify them. The recency sort
+on publication is separate.
+
+The `reclaimable_files` count reports artifacts of retired local worktrees
+and abandoned staging files over 24 hours old. Manual removal still uses
+the age threshold. The [retention window](store-contract.md) protects live
+HEAD trees across policy variants. Asking for an evicted tree requires a
+new index.
 
 Both the sweep and `prune` stay beneath the cache root, open every directory
 with the redirect checks above, never follow a link, and touch only the
