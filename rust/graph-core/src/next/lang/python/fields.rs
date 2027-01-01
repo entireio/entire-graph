@@ -291,6 +291,7 @@ struct Scope<'t> {
     // The method of the class this scope belongs to: the class and how the
     // method declares fields.
     method: Option<(usize, Origin)>,
+    decoration: Decoration,
     loops: Vec<Range<usize>>,
     // `isinstance(name, Type)` holds within the span.
     narrowed: HashMap<&'t str, Vec<Narrowing>>,
@@ -320,7 +321,7 @@ struct Walker<'t> {
     declared: Vec<(usize, &'t str, Declared, Given)>,
     others: Vec<(usize, &'t str, Member)>,
     // Class-body functions, whose results need every scope to be known.
-    results: Vec<(usize, &'t str, Node, usize)>,
+    results: Vec<(usize, &'t str, Node, Decoration)>,
     // The enclosing scope and syntax node of each class.
     headers: Vec<(usize, Node)>,
     stars: Vec<String>,
@@ -343,6 +344,7 @@ enum Decoration {
     Static,
     Class,
     Property,
+    CachedProperty,
     Accessor,
     Unknown,
 }
@@ -552,6 +554,7 @@ impl<'t> Walker<'t> {
                 parent: 0,
                 binds: HashMap::new(),
                 method: None,
+                decoration: Decoration::Unknown,
                 loops: Vec::new(),
                 narrowed: HashMap::new(),
                 globals: HashSet::new(),
@@ -583,6 +586,7 @@ impl<'t> Walker<'t> {
             parent,
             binds: HashMap::new(),
             method: None,
+            decoration: Decoration::Unknown,
             loops: Vec::new(),
             narrowed: HashMap::new(),
             globals: HashSet::new(),
@@ -680,6 +684,7 @@ impl<'t> Walker<'t> {
 
     // First pass: every scope and what it binds.
     fn bind(&mut self, root: Node) {
+        let mut functions = Vec::new();
         let mut stack = vec![(root, 0usize)];
         while let Some((n, mut scope)) = stack.pop() {
             let holder = self.holder(scope);
@@ -713,7 +718,10 @@ impl<'t> Walker<'t> {
                     self.put(holder, name, n.start(), Bind::Function(n));
                     let around = self.generic(n, scope);
                     let inner = self.open(n, around, Level::Function);
-                    self.parameters(n, holder, inner, name);
+                    let first = n
+                        .field(b"parameters")
+                        .and_then(|p| self.parameters(inner, p));
+                    functions.push((holder, inner, name, n, first));
                     if let Some(p) = n.field(b"parameters") {
                         // Defaults run outside the function.
                         stack.push((p, scope));
@@ -726,9 +734,7 @@ impl<'t> Walker<'t> {
                 b"lambda" => {
                     let inner = self.open(n, scope, Level::Function);
                     if let Some(p) = n.field(b"parameters") {
-                        for c in parts(p) {
-                            self.parameter(inner, c, None);
-                        }
+                        self.parameters(inner, p);
                         stack.push((p, scope));
                     }
                     if let Some(body) = n.field(b"body") {
@@ -839,6 +845,36 @@ impl<'t> Walker<'t> {
                 self.put(home, name, 0, Bind::Unknown);
             }
         }
+        // Resolve each stack once after binding the enclosing scopes. In
+        // definition order, an accessor can refer to the preceding property.
+        for (outer, inner, name, n, first) in functions {
+            let kind = self.decoration(outer, n, name);
+            self.scopes[inner].decoration = kind;
+            let Level::Class(id) = self.scopes[outer].kind else {
+                continue;
+            };
+            self.results.push((id, name, n, kind));
+            let class = match kind {
+                Decoration::Class => true,
+                Decoration::Plain
+                | Decoration::Property
+                | Decoration::CachedProperty
+                | Decoration::Accessor => false,
+                Decoration::Static | Decoration::Unknown => continue,
+            };
+            let origin = match name {
+                "__init__" => Origin::Init,
+                "__new__" | "__post_init__" => Origin::Setup,
+                _ => Origin::Method,
+            };
+            let frame = &mut self.scopes[inner];
+            frame.method = Some((id, origin));
+            if let Some((_, binding)) =
+                first.and_then(|name| frame.binds.get_mut(name)?.first_mut())
+            {
+                *binding = Bind::Own(id, class);
+            }
+        }
         // Only the builtin `isinstance` says what a name is, and all that
         // binds the name is known only now.
         for scope in 0..self.scopes.len() {
@@ -934,89 +970,92 @@ impl<'t> Walker<'t> {
         }
     }
 
-    // The receiver inside a method and the result exposed to callers
-    // are separate. An unknown wrapper anywhere in the stack can replace
-    // the result, even on a property or a static method.
-    fn decoration(&self, scope: usize, n: Node, name: &str) -> (Decoration, Decoration) {
-        let implicit = if matches!(name, "__new__" | "__init_subclass__" | "__class_getitem__") {
+    // Require a real property binding, not just an attribute named getter.
+    fn property_before(&self, scope: usize, name: &str, at: usize) -> bool {
+        let Some(binds) = self.scopes[scope].binds.get(name) else {
+            return false;
+        };
+        if binds.len() > BINDS {
+            return false;
+        }
+        let Some((_, Bind::Function(previous))) = binds.iter().rev().find(|(pos, _)| *pos < at)
+        else {
+            return false;
+        };
+        self.opened
+            .get(&(previous.id as usize))
+            .is_some_and(|&inner| {
+                matches!(
+                    self.scopes[inner].decoration,
+                    Decoration::Property | Decoration::Accessor
+                )
+            })
+    }
+
+    // One unresolved wrapper can change both the receiver and the result.
+    fn decoration(&self, scope: usize, n: Node, name: &str) -> Decoration {
+        let implicit = if matches!(self.scopes[scope].kind, Level::Class(_))
+            && matches!(name, "__new__" | "__init_subclass__" | "__class_getitem__")
+        {
             Decoration::Class
         } else {
             Decoration::Plain
         };
         let parent = unsafe { wrapper::ts_node_parent(n) };
         if parent.id.is_null() || parent.ty() != b"decorated_definition" {
-            return (implicit, implicit);
+            return implicit;
         }
-        let mut descriptor = None;
-        let mut wrapped = false;
+        let mut kind = implicit;
+        let mut descriptor = false;
         for d in parts(parent) {
             if d.ty() != b"decorator" {
                 continue;
             }
             let [value] = parts(d)[..] else {
-                wrapped = true;
-                continue;
+                return Decoration::Unknown;
             };
             let value = unwrap_parens(value);
-            let kind = match self.origin(scope, value, 0) {
+            kind = match self.origin(scope, value, 0) {
                 Some(("builtins", "staticmethod")) => Decoration::Static,
                 Some(("builtins", "classmethod")) => Decoration::Class,
-                Some(
-                    ("builtins", "property")
-                    | ("functools", "cached_property")
-                    | ("abc", "abstractproperty"),
-                ) => Decoration::Property,
+                Some(("builtins", "property") | ("abc", "abstractproperty")) => {
+                    Decoration::Property
+                }
+                Some(("functools", "cached_property")) => Decoration::CachedProperty,
                 Some(("typing", "override" | "final") | ("abc", "abstractmethod")) => continue,
                 _ if value
                     .field(b"object")
                     .is_some_and(|o| is_named(o, b"identifier") && self.text(o) == name)
-                    && value
-                        .field(b"attribute")
-                        .is_some_and(|a| matches!(self.text(a), "setter" | "deleter")) =>
+                    && self.property_before(scope, name, n.start()) =>
                 {
-                    Decoration::Accessor
+                    match value.field(b"attribute").map(|a| self.text(a)) {
+                        Some("getter") => Decoration::Property,
+                        Some("setter" | "deleter") => Decoration::Accessor,
+                        _ => return Decoration::Unknown,
+                    }
                 }
-                _ => {
-                    wrapped = true;
-                    continue;
-                }
+                _ => return Decoration::Unknown,
             };
-            if descriptor.replace(kind).is_some() {
-                wrapped = true;
+            if descriptor {
+                return Decoration::Unknown;
             }
+            descriptor = true;
         }
-        let kind = descriptor.unwrap_or(implicit);
-        (kind, if wrapped { Decoration::Unknown } else { kind })
+        kind
     }
 
-    fn parameters(&mut self, n: Node, outer: usize, inner: usize, name: &'t str) {
-        let owner = match self.scopes[outer].kind {
-            Level::Class(id) => Some(id),
-            _ => None,
-        };
-        let mut own = None;
-        if let Some(id) = owner {
-            let (kind, _) = self.decoration(outer, n, name);
-            if kind != Decoration::Static {
-                own = Some((id, kind == Decoration::Class));
-            }
-            let origin = match name {
-                "__init__" => Origin::Init,
-                "__new__" | "__post_init__" => Origin::Setup,
-                _ => Origin::Method,
-            };
-            self.scopes[inner].method = Some((id, origin));
-            self.results.push((id, name, n, outer));
+    // Bind the declared types first. Only a proven method receiver
+    // replaces the first parameter with the owning class or instance.
+    fn parameters(&mut self, scope: usize, list: Node) -> Option<&'t str> {
+        let mut params = parts(list).into_iter();
+        let first = self.parameter(scope, params.next()?);
+        for p in params {
+            self.parameter(scope, p);
         }
-        let Some(list) = n.field(b"parameters") else {
-            return;
-        };
-        for (i, c) in parts(list).into_iter().enumerate() {
-            self.parameter(inner, c, own.filter(|_| i == 0));
-        }
+        first
     }
 
-    fn parameter(&mut self, scope: usize, n: Node, own: Option<(usize, bool)>) {
+    fn parameter(&mut self, scope: usize, n: Node) -> Option<&'t str> {
         let name = match n.ty() {
             b"identifier" => Some(n),
             b"typed_parameter" => parts(n).first().copied(),
@@ -1025,23 +1064,21 @@ impl<'t> Walker<'t> {
                 if let Some(&inner) = parts(n).first() {
                     self.put(scope, self.text(inner), n.start(), Bind::Unknown);
                 }
-                return;
+                return None;
             }
             _ => None,
         };
-        let Some(name) = name else { return };
+        let name = name?;
         if name.ty() != b"identifier" {
             // `*args: T` and `**kwargs: T` hold a tuple and a dictionary.
             if let Some(&inner) = parts(name).first() {
                 self.put(scope, self.text(inner), n.start(), Bind::Unknown);
             }
-            return;
+            return None;
         }
-        let bind = match own {
-            Some((id, class)) => Bind::Own(id, class),
-            None => Bind::Parameter(n.field(b"type")),
-        };
-        self.put(scope, self.text(name), n.start(), bind);
+        let name = self.text(name);
+        self.put(scope, name, n.start(), Bind::Parameter(n.field(b"type")));
+        Some(name)
     }
 
     // A class-body name that a loop or `with` binds is no declaration.
@@ -1426,8 +1463,7 @@ impl<'t> Walker<'t> {
 
     // A bare function binding is called without descriptor lookup.
     fn result(&self, f: Node, depth: usize) -> Option<Expr> {
-        let scope = self.scopes[*self.opened.get(&(f.id as usize))?].parent;
-        match self.decoration(scope, f, "").1 {
+        match self.scopes[*self.opened.get(&(f.id as usize))?].decoration {
             Decoration::Plain | Decoration::Static => self.return_type(f, depth),
             _ => None,
         }
@@ -2224,19 +2260,14 @@ impl<'t> Walker<'t> {
         for (owner, name, member) in std::mem::take(&mut self.others) {
             members[owner].insert(name.to_owned(), member);
         }
-        for &(owner, name, n, scope) in &self.results {
-            let (_, kind) = self.decoration(scope, n, name);
-            // A setter or deleter retains the existing getter, never its own return type.
-            if kind == Decoration::Accessor
-                && matches!(members[owner].get(name), Some(Member::Property(_)))
-            {
-                continue;
-            }
+        for &(owner, name, n, kind) in &self.results {
+            // Only a setter or deleter preserves the preceding getter.
             let result = match kind {
-                Decoration::Unknown | Decoration::Accessor => None,
+                Decoration::Accessor => continue,
+                Decoration::Unknown => None,
                 _ => self.return_type(n, 0),
             };
-            let member = if kind == Decoration::Property {
+            let member = if matches!(kind, Decoration::Property | Decoration::CachedProperty) {
                 Member::Property(result)
             } else if name == "__new__"
                 && kind == Decoration::Class

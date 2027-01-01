@@ -1911,3 +1911,130 @@ def cached(): return Factory().cached.balance
         ])
     );
 }
+
+#[test]
+fn wildcard_decorators_do_not_turn_arguments_into_owners() {
+    let files = [
+        ("base.py", "classmethod = staticmethod\n"),
+        (
+            "model.py",
+            r#"from base import *
+class Other:
+    balance = 22
+class Account:
+    balance = 11
+    @staticmethod
+    def read(row: Other): return row.balance
+    @classmethod
+    def shadowed(row: Other): row.balance = 1
+    @staticmethod
+    def unknown(row):
+        row.extra = 1
+        return row.balance
+    def ordinary(self): return self.balance
+"#,
+        ),
+    ];
+    assert_eq!(
+        fields(&inventory(&files)),
+        set(&["3:Other.balance", "5:Account.balance"])
+    );
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "Account.read > Other.balance",
+            "Account.shadowed = Other.balance",
+            "Account.ordinary > Account.balance",
+        ])
+    );
+}
+
+#[test]
+fn unknown_wrappers_preserve_parameter_types_without_implicit_ownership() {
+    let files = [(
+        "model.py",
+        r#"class Other:
+    balance = 22
+def wrap(fn): return staticmethod(fn)
+class Account:
+    balance = 11
+    @wrap
+    def unknown(row):
+        row.extra = 1
+        return row.balance
+    @wrap
+    @classmethod
+    def typed(row: Other): return row.balance
+    @property
+    @wrap
+    def changed(row): return row.balance
+    @wrap
+    def supplied(row: Account):
+        row.missing = 1
+        return row.balance
+    @classmethod
+    def cls(cls): return cls.balance
+    @staticmethod
+    def static(row: Other): return row.balance
+"#,
+    )];
+    assert_eq!(
+        fields(&inventory(&files)),
+        set(&["2:Other.balance", "5:Account.balance"])
+    );
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "Account.typed > Other.balance",
+            "Account.supplied > Account.balance",
+            "Account.cls > Account.balance",
+            "Account.static > Other.balance",
+        ])
+    );
+}
+
+#[test]
+fn only_a_verified_property_getter_replaces_the_exposed_type() {
+    let rows = accesses(&[(
+        "model.py",
+        r#"class Account:
+    balance = 11
+class Other:
+    balance = 22
+class Factory:
+    source = 33
+    @property
+    def current(self) -> Other: return Other()
+    @current.getter
+    def current(self) -> Account:
+        print(self.source)
+        return Account()
+    @current.setter
+    def current(self, value) -> Other: self.source = value
+    @current.deleter
+    def current(self) -> Other: del self.source
+    @property
+    def missing(self) -> Account: return Account()
+    @missing.getter
+    def missing(self): return Other()
+class Lookalike:
+    source = 44
+    current = descriptor()
+    @current.getter
+    def current(row) -> Account:
+        print(row.source)
+        return Account()
+def read(f: Factory): return f.current.balance
+def missing(f: Factory): return f.missing.balance
+def unknown(f: Lookalike): return f.current.balance
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&[
+            "Factory.current > Factory.source",
+            "Factory.current = Factory.source",
+            "read > Account.balance",
+        ])
+    );
+}
