@@ -419,4 +419,45 @@ mod tests {
             assert!(!damaged(sql.as_bytes()), "{sql}");
         }
     }
+
+    use super::super::postgresql::assert_rejects;
+    use super::super::SqlDialect::{self, *};
+    use super::super::{clean_tree, prepare};
+
+    /// The reader of each dialect reports what the generic rules report.
+    #[test]
+    fn every_reader_reports_broken_commands() {
+        for sql in [
+            "ALTER VIEW IF EXISTS n1",
+            "ALTER VIEW IF EXISTS n1 TO n2",
+            "ALTER TABLE n1 ALTER COLUMN n1",
+            "ALTER TABLE n1 DROP COLUMN IF",
+            "ALTER TABLE n1 DROP CONSTRAINT",
+            "ALTER TABLE EXISTS n1 RENAME TO n2",
+            "ALTER TABLE n1 COLUMN n1 DROP NOT NULL",
+            "DROP SCHEMA IF",
+            "SELECT a FROM t UNION ALL ALL SELECT 1",
+        ] {
+            for dialect in SqlDialect::ALL.into_iter().filter(|d| d.handled()) {
+                assert_rejects(dialect, &format!("{sql};"));
+            }
+        }
+        for (dialect, sql) in [
+            (Sqlite, "SELECT * FROM a b ON b.x = a.x"),
+            (PostgreSql, "\\ Use \"ALTER EXTENSION\""),
+        ] {
+            assert_rejects(dialect, &format!("{sql};"));
+        }
+    }
+
+    /// What those checks must still let through.
+    #[test]
+    fn every_reader_takes_the_whole_commands() {
+        for (dialect, sql) in [
+            (PostgreSql, "DROP SCHEMA IF EXISTS a"),
+        ] {
+            let read = prepare(format!("{sql};").as_bytes(), dialect).masked;
+            assert!(clean_tree(&read).is_some(), "{sql}");
+        }
+    }
 }

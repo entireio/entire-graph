@@ -1,8 +1,32 @@
 //! SQLite: columns without a type, triggers and the clauses around them.
 use super::*;
+#[path = "sqlite_script.rs"]
+mod script;
+use dialects::Pipeline;
+use statements::Flavor;
+
+/// For a file known to be SQLite. The rules below also read undetermined files.
+pub(super) const PIPELINE: Pipeline = Pipeline {
+    base: &BaseRules {
+        inline_data: |src, masked| statements::client(src, masked, Flavor::Sqlite, script::fault),
+        routines: |view| statements::project(view, Flavor::Sqlite, script::fault, script::declared),
+        calls: script::calls,
+    },
+    guesses: &[],
+    clauses: &[],
+};
+
+/// The table references of one file, for `tables::references`.
+pub(super) fn sites(content: &[u8]) -> TableSites {
+    TableSites {
+        sites: statements::sites(content, script::references(content)),
+        ..TableSites::default()
+    }
+}
 
 pub(super) const RULES: SqlRules = SqlRules {
     routines,
+    tables: Some(sites),
     ..SqlRules::DEFAULT
 };
 
@@ -216,11 +240,12 @@ CREATE VIEW saved AS SELECT id FROM audit;"#;
     assert!(clean_tree(&p.masked).is_some());
     let s = std::str::from_utf8(&p.masked).expect("SQL");
     assert!(s.contains("UPDATE audit") && s.contains("CREATE VIEW saved"));
-    assert!(
-        super::prepare(b"CREATE TRIGGER broken AFTER INSERT ON items BEGIN UPDATE a SET b=1;", SqlDialect::Generic)
-            .ddl
-            .is_empty()
-    );
+    assert!(super::prepare(
+        b"CREATE TRIGGER broken AFTER INSERT ON items BEGIN UPDATE a SET b=1;",
+        SqlDialect::Generic
+    )
+    .ddl
+    .is_empty());
 }
 
 #[test]
@@ -246,9 +271,11 @@ fn sqlite_single_bare_column_keeps_declaration_and_following_dml() {
     assert_eq!((p.ddl[1].name.as_str(), p.ddl[1].start_line), ("second", 2));
     assert!(clean_tree(&p.masked).is_some());
     assert!(String::from_utf8_lossy(&p.masked).contains("SELECT x FROM first"));
-    assert!(super::prepare(b"CREATE TABLE broken(x) bogus;", SqlDialect::Generic)
-        .ddl
-        .is_empty());
+    assert!(
+        super::prepare(b"CREATE TABLE broken(x) bogus;", SqlDialect::Generic)
+            .ddl
+            .is_empty()
+    );
 }
 
 #[test]
@@ -280,4 +307,60 @@ fn sqlite_trigger_owns_header_table_and_replace_body() {
     assert_eq!(tables, [br#""orders""#.as_slice()]);
     assert!(String::from_utf8_lossy(&masked).contains("insert  INTO events"));
     assert!(clean_tree(&masked).is_some());
+}
+
+#[test]
+fn sqlite_reads_its_own_statements() {
+    use postgresql::assert_reads;
+    for (sql, expected) in [
+        ("CREATE TABLE a (b INT) STRICT; CREATE TABLE c (d, e DEFAULT -1 DEFAULT -'x', PRIMARY KEY (d)) WITHOUT ROWID, STRICT;", &["table a", "table c"][..]),
+        ("CREATE TABLE [a b] (c AS (d * 2) STORED, `e` TEXT, 'f'); CREATE TEMP TABLE main.g AS SELECT 1;", &["table a b", "table main.g"]),
+        ("CREATE VIRTUAL TABLE IF NOT EXISTS a USING fts5(b, tokenize = 'x y'); CREATE VIRTUAL TABLE c USING d;;", &["table a", "table c"]),
+        ("CREATE TRIGGER main.a INSTEAD OF DELETE ON b WHEN old.c > 1 BEGIN REPLACE INTO d VALUES ('; END;'); SELECT CASE 1 WHEN 1 THEN 2 END; END; CREATE VIEW e AS SELECT 1;", &["trigger a", "view e"]),
+        (".mode csv\n.print it's\n# (\nPRAGMA a = b;\nATTACH 'x' AS y;\nSELECT ?1, :a, @b, $c\nGO\nCREATE UNIQUE INDEX i ON t (a) WHERE b;", &["index i"]),
+    ] {
+        assert_reads(SqlDialect::Sqlite, sql, expected);
+    }
+    for sql in [
+        "CREATE TABLE a (b) WITHOUT bogus;",
+        "CREATE TABLE a (b) STRICT,;",
+        "CREATE TABLE a (b,, c);",
+        "CREATE TRIGGER a INSERT ON b BEGIN SELECT * FROM; END;",
+        "CREATE VIEW a AS SELECT b FROM c WHERE;",
+        "CREATE TABLE a (b INTEGER PRIMARY KYE);",
+        "CREATE TABLE a (b INTEGER",
+        "CREATE VIEW a AS SELECT b c d FROM e;",
+        "CREATE INDEX a ON ON b (c);",
+        "SELECT 'a' LIKE;",
+        "CREATE VIEW a (b DESC) AS SELECT 1;",
+        "CREATE TABLE a (b, FOREIGN KEY (b COLLATE nocase) REFERENCES c (d));",
+        "SELECT 1; /* /* open */ SELECT 'open;",
+    ] {
+        postgresql::assert_rejects(SqlDialect::Sqlite, sql);
+    }
+}
+
+#[test]
+fn sqlite_sites_follow_trigger_bodies() {
+    let sql = "CREATE TRIGGER t UPDATE OF a ON main.B BEGIN
+UPDATE OR IGNORE c SET a = 1 FROM d; INSERT OR REPLACE INTO [E f] SELECT 1 FROM 'g', h('x'); END;
+CREATE TABLE i (a REFERENCES j); CREATE INDEX k ON l (m);
+CREATE VIRTUAL TABLE n USING fts5(o, content='p'); CREATE VIRTUAL TABLE q USING fts5(r, content='');
+CREATE VIRTUAL TABLE s USING fts5vocab(main, 'n', row);";
+    assert_eq!(
+        postgresql::site_names(sites(sql.as_bytes()).sites),
+        [
+            "trigger_table b:1",
+            "read main.b:1",
+            "write c:2",
+            "read d:2",
+            "write E f:2",
+            "read g:2",
+            "read h:2",
+            "foreign_key j:3",
+            "read l:3",
+            "read p:4",
+            "read main.n:5"
+        ]
+    );
 }

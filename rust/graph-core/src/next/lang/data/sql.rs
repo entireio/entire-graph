@@ -13,6 +13,8 @@ mod detect;
 mod dialects;
 #[path = "sql/fallback.rs"]
 pub(crate) mod fallback;
+#[path = "sql/grammar.rs"]
+mod grammar;
 #[path = "sql/lists.rs"]
 mod lists;
 #[path = "sql/names.rs"]
@@ -29,6 +31,8 @@ mod shared;
 mod sqlite;
 #[path = "sql/sqlserver.rs"]
 mod sqlserver;
+#[path = "sql/statements.rs"]
+mod statements;
 #[path = "tables.rs"]
 pub(crate) mod tables;
 pub(crate) use detect::Detected;

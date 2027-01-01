@@ -1,0 +1,524 @@
+-- PostgreSQL, after gram.y and pl_gram.y. `grammar.rs` explains the notation.
+-- Classes: colid can name a column, typefn a type or function, nonreserved a
+-- role, label anything after AS, and barelabel a label without AS.
+%unreserved ABORT ABSENT ABSOLUTE ACCESS ACTION ADD ADMIN AFTER AGGREGATE ALSO ALTER ALWAYS
+%unreserved ASENSITIVE ASSERTION ASSIGNMENT AT ATOMIC ATTACH ATTRIBUTE BACKWARD BEFORE BEGIN BREADTH
+%unreserved BY CACHE CALL CALLED CASCADE CASCADED CATALOG CHAIN CHARACTERISTICS CHECKPOINT CLASS
+%unreserved CLOSE CLUSTER COLUMNS COMMENT COMMENTS COMMIT COMMITTED COMPRESSION CONDITIONAL
+%unreserved CONFIGURATION CONFLICT CONNECTION CONSTRAINTS CONTENT CONTINUE CONVERSION COPY COST CSV
+%unreserved CUBE CURRENT CURSOR CYCLE DATA DATABASE DAY DEALLOCATE DECLARE DEFAULTS DEFERRED DEFINER
+%unreserved DELETE DELIMITER DELIMITERS DEPENDS DEPTH DETACH DICTIONARY DISABLE DISCARD DOCUMENT
+%unreserved DOMAIN DOUBLE DROP EACH EMPTY ENABLE ENCODING ENCRYPTED ENFORCED ENUM ERROR ESCAPE EVENT
+%unreserved EXCLUDE EXCLUDING EXCLUSIVE EXECUTE EXPLAIN EXPRESSION EXTENSION EXTERNAL FAMILY FILTER
+%unreserved FINALIZE FIRST FOLLOWING FORCE FORMAT FORWARD FUNCTION FUNCTIONS GENERATED GLOBAL
+%unreserved GRANTED GROUPS HANDLER HEADER HOLD HOUR IDENTITY IF IGNORE IMMEDIATE IMMUTABLE IMPLICIT
+%unreserved IMPLIES IMPORT INCLUDE INCLUDING INCREMENT INDENT INDEX INDEXES INHERIT INHERITS INLINE
+%unreserved INPUT INSENSITIVE INSERT INSTEAD INVOKER ISOLATION KEEP KEY KEYS LABEL LANGUAGE LARGE
+%unreserved LAST LEAKPROOF LEVEL LISTEN LOAD LOCAL LOCATION LOCK LOCKED LOGGED LSN MAPPING MATCH
+%unreserved MATCHED MATERIALIZED MAXVALUE MERGE METHOD MINUTE MINVALUE MODE MONTH MOVE NAME NAMES
+%unreserved NESTED NEW NEXT NFC NFD NFKC NFKD NO NORMALIZED NOTHING NOTIFY NOWAIT NULLS OBJECT
+%unreserved OBJECTS OF OFF OIDS OLD OMIT OPERATOR OPTION OPTIONS ORDINALITY OTHERS OVER OVERRIDING
+%unreserved OWNED OWNER PARALLEL PARAMETER PARSER PARTIAL PARTITION PASSING PASSWORD PATH PERIOD
+%unreserved PLAN PLANS POLICY PRECEDING PREPARE PREPARED PRESERVE PRIOR PRIVILEGES PROCEDURAL
+%unreserved PROCEDURE PROCEDURES PROGRAM PUBLICATION QUOTE QUOTES RANGE READ REASSIGN RECURSIVE REF
+%unreserved REFERENCING REFRESH REINDEX RELATIVE RELEASE RENAME REPACK REPEATABLE REPLACE REPLICA
+%unreserved RESET RESPECT RESTART RESTRICT RETURN RETURNS REVOKE ROLE ROLLBACK ROLLUP ROUTINE
+%unreserved ROUTINES ROWS RULE SAVEPOINT SCALAR SCHEMA SCHEMAS SCROLL SEARCH SECOND SECURITY
+%unreserved SEQUENCE SEQUENCES SERIALIZABLE SERVER SESSION SET SETS SHARE SHOW SIMPLE SKIP SNAPSHOT
+%unreserved SOURCE SQL STABLE STANDALONE START STATEMENT STATISTICS STDIN STDOUT STORAGE STORED
+%unreserved STRICT STRING STRIP SUBSCRIPTION SUPPORT SYSID SYSTEM TABLES TABLESPACE TARGET TEMP
+%unreserved TEMPLATE TEMPORARY TEXT TIES TRANSACTION TRANSFORM TRIGGER TRUNCATE TRUSTED TYPE TYPES
+%unreserved UESCAPE UNBOUNDED UNCOMMITTED UNCONDITIONAL UNENCRYPTED UNKNOWN UNLISTEN UNLOGGED UNTIL
+%unreserved UPDATE VACUUM VALID VALIDATE VALIDATOR VALUE VARYING VERSION VIEW VIEWS VIRTUAL VOLATILE
+%unreserved WAIT WHITESPACE WITHIN WITHOUT WORK WRAPPER WRITE XML YEAR YES ZONE
+%column BETWEEN BIGINT BIT BOOLEAN CHAR CHARACTER COALESCE DEC DECIMAL EXISTS EXTRACT FLOAT
+%column GREATEST GROUPING INOUT INT INTEGER INTERVAL JSON JSON_ARRAY JSON_ARRAYAGG JSON_EXISTS
+%column JSON_OBJECT JSON_OBJECTAGG JSON_QUERY JSON_SCALAR JSON_SERIALIZE JSON_TABLE JSON_VALUE
+%column LEAST MERGE_ACTION NATIONAL NCHAR NONE NORMALIZE NULLIF NUMERIC OUT OVERLAY POSITION
+%column PRECISION REAL ROW SETOF SMALLINT SUBSTRING TIME TIMESTAMP TREAT TRIM VALUES VARCHAR
+%column XMLATTRIBUTES XMLCONCAT XMLELEMENT XMLEXISTS XMLFOREST XMLNAMESPACES XMLPARSE XMLPI
+%column XMLROOT XMLSERIALIZE XMLTABLE
+%type AUTHORIZATION BINARY COLLATION CONCURRENTLY CROSS CURRENT_SCHEMA FREEZE FULL ILIKE INNER
+%type IS ISNULL JOIN LEFT LIKE NATURAL NOTNULL OUTER OVERLAPS RIGHT SIMILAR TABLESAMPLE
+%type VERBOSE
+%reserved ALL ANALYSE ANALYZE AND ANY ARRAY AS ASC ASYMMETRIC BOTH CASE CAST CHECK COLLATE COLUMN
+%reserved CONSTRAINT CREATE CURRENT_CATALOG CURRENT_DATE CURRENT_ROLE CURRENT_TIME
+%reserved CURRENT_TIMESTAMP CURRENT_USER DEFAULT DEFERRABLE DESC DISTINCT DO ELSE END EXCEPT FALSE
+%reserved FETCH FOR FOREIGN FROM GRANT GROUP HAVING IN INITIALLY INTERSECT INTO LATERAL LEADING
+%reserved LIMIT LOCALTIME LOCALTIMESTAMP NOT NULL OFFSET ON ONLY OR ORDER PLACING PRIMARY
+%reserved REFERENCES RETURNING SELECT SESSION_USER SOME SYMMETRIC SYSTEM_USER TABLE THEN TO
+%reserved TRAILING TRUE UNION UNIQUE USER USING VARIADIC WHEN WHERE WINDOW WITH
+%label ARRAY AS CHAR CHARACTER CREATE DAY EXCEPT FETCH FILTER FOR FROM GRANT GROUP HAVING HOUR
+%label IGNORE INTERSECT INTO ISNULL LIMIT MINUTE MONTH NOTNULL OFFSET ON ORDER OVER OVERLAPS
+%label PRECISION RESPECT RETURNING SECOND TO UNION VARYING WHERE WINDOW WITH WITHIN WITHOUT
+%label YEAR
+
+-- Names, types and constants
+any_name: colid ('.' label)*
+func_name: typefn | colid ('.' label)+
+signed: ('+' | '-')? int
+numeric: ('+' | '-')? number
+word_or_text: nonreserved | text
+role: nonreserved | CURRENT_ROLE | CURRENT_USER | SESSION_USER | PUBLIC
+typename: SETOF? simple_type ('[' int? ']')* | SETOF? simple_type ARRAY ('[' int ']')?
+simple_type: typefn ('.' label)* ('(' a_expr# ')')? | built_in_type
+built_in_type: INT | INTEGER | SMALLINT | BIGINT | REAL | BOOLEAN | JSON
+  | FLOAT length? | DOUBLE PRECISION
+  | (DECIMAL | DEC | NUMERIC) ('(' a_expr# ')')?
+  | BIT VARYING? ('(' a_expr# ')')?
+  | NATIONAL? (CHARACTER | CHAR) VARYING? length? | (VARCHAR | NCHAR VARYING?) length?
+  | (TIMESTAMP | TIME) length? ((WITH | WITHOUT) TIME ZONE)?
+  | INTERVAL (span? | length)
+length: '(' int ')'
+span: YEAR (TO MONTH)? | MONTH | DAY (TO (HOUR | MINUTE | seconds))? | HOUR (TO (MINUTE | seconds))?
+  | MINUTE (TO seconds)? | seconds
+seconds: SECOND length?
+
+-- Expressions
+a_expr: a_term (a_join a_term)* | DEFAULT
+a_join: AND | OR | IMPLIES | op | arithmetic | like | qualified_op
+  | ESCAPE | AT TIME ZONE | IS NOT? DISTINCT FROM
+  | NOT? BETWEEN (SYMMETRIC | ASYMMETRIC)? b_expr AND
+like: NOT? (LIKE | ILIKE | SIMILAR TO)
+a_term: (NOT | '+' | '-' | op | qualified_op)* c_expr a_suffix*
+a_suffix: '::' typename | COLLATE any_name | AT LOCAL | ISNULL | NOTNULL
+  | IS NOT? (NULL | TRUE | FALSE | UNKNOWN | DOCUMENT | normal_form? NORMALIZED)
+  | IS NOT? JSON (VALUE | ARRAY | OBJECT | SCALAR)? unique_keys?
+  | NOT? IN '(' (select | a_expr#) ')'
+  | (op | arithmetic | qualified_op | NOT? (LIKE | ILIKE)) (ANY | SOME | ALL) '(' (select | a_expr) ')'
+b_expr: b_term (b_join b_term)*
+b_join: op | arithmetic | qualified_op | IS NOT? DISTINCT FROM
+b_term: ('+' | '-' | op | qualified_op)* c_expr ('::' typename)* (IS NOT? DOCUMENT)*
+arithmetic: '+' | '-' | '*' | '/' | '%' | '^' | '<' | '>' | '=' | '<=' | '>=' | '<>' | '!='
+any_operator: (colid '.')* (op | arithmetic)
+qualified_op: OPERATOR '(' any_operator ')'
+normal_form: NFC | NFD | NFKC | NFKD
+index: '.' (label | '*') | '[' a_expr ']' | '[' a_expr? ':' a_expr? ']'
+parens_select: '(' (select | parens_select) ')'
+c_expr: colid index* | constant | param index* | '(' a_expr ')' index* | parens_select index*
+  | case | function | EXISTS parens_select | ARRAY (parens_select | array)
+  | ROW '(' a_expr#? ')' | '(' a_expr ',' a_expr# ')' | row OVERLAPS row
+  | GROUPING '(' a_expr# ')' | UNIQUE nulls_distinct? parens_select
+row: ROW '(' a_expr#? ')' | '(' a_expr ',' a_expr# ')'
+array: '[' (a_expr# | array#)? ']'
+constant: number | text | TRUE | FALSE | NULL | func_name text
+  | func_name '(' arguments sort? ')' text | built_in_type text span?
+case: CASE a_expr? (WHEN a_expr THEN a_expr)+ (ELSE a_expr)? END
+function: call (WITHIN GROUP '(' sort ')')? filter? ((IGNORE | RESPECT) NULLS)? over?
+  | json_aggregate filter? over? | special_call
+function_windowless: call | json_aggregate | special_call
+call: func_name '(' ')' | func_name '(' '*' ')' | func_name '(' (ALL | DISTINCT)? arguments sort? ')'
+arguments: (argument# ',')? VARIADIC argument | argument#
+argument: a_expr | typefn (':=' | '=>') a_expr
+filter: FILTER '(' WHERE a_expr ')'
+over: OVER (colid | window)
+window: '(' (!PARTITION !RANGE !ROWS !GROUPS colid)? (PARTITION BY a_expr#)? sort? frame? ')'
+frame: (RANGE | ROWS | GROUPS) (frame_bound | BETWEEN frame_bound AND frame_bound)
+  (EXCLUDE (CURRENT ROW | GROUP | TIES | NO OTHERS))?
+frame_bound: UNBOUNDED (PRECEDING | FOLLOWING) | CURRENT ROW | a_expr (PRECEDING | FOLLOWING)
+special_call: COLLATION FOR '(' a_expr ')' | CURRENT_DATE | CURRENT_ROLE | CURRENT_USER | SESSION_USER
+  | SYSTEM_USER | USER | CURRENT_CATALOG | CURRENT_SCHEMA
+  | (CURRENT_TIME | CURRENT_TIMESTAMP | LOCALTIME | LOCALTIMESTAMP) length?
+  | (CAST | TREAT) '(' a_expr AS typename ')'
+  | EXTRACT '(' (ident | YEAR | MONTH | DAY | HOUR | MINUTE | SECOND | text) FROM a_expr ')'
+  | NORMALIZE '(' a_expr (',' normal_form)? ')'
+  | OVERLAY '(' (a_expr PLACING a_expr FROM a_expr (FOR a_expr)? | arguments?) ')'
+  | POSITION '(' b_expr IN b_expr ')'
+  | SUBSTRING '(' (a_expr (FROM a_expr)? (FOR a_expr)? | a_expr FOR a_expr FROM a_expr
+    | a_expr SIMILAR a_expr ESCAPE a_expr | arguments?) ')'
+  | TRIM '(' (BOTH | LEADING | TRAILING)? (a_expr? FROM)? a_expr# ')'
+  | NULLIF '(' a_expr ',' a_expr ')' | (COALESCE | GREATEST | LEAST | XMLCONCAT) '(' a_expr# ')'
+  | XMLELEMENT '(' NAME label (',' xml_attributes)? (',' a_expr#)? ')'
+  | XMLEXISTS '(' c_expr xml_passing ')' | XMLFOREST '(' labeled# ')'
+  | XMLPARSE '(' (DOCUMENT | CONTENT) a_expr ((PRESERVE | STRIP) WHITESPACE)? ')'
+  | XMLPI '(' NAME label (',' a_expr)? ')'
+  | XMLROOT '(' a_expr ',' VERSION (a_expr | NO VALUE) (',' STANDALONE (YES | NO VALUE?))? ')'
+  | XMLSERIALIZE '(' (DOCUMENT | CONTENT) a_expr AS simple_type (NO? INDENT)? ')'
+  | JSON_OBJECT '(' (arguments | json_pair# null_clause? unique_keys? returning_type? | returning_type?) ')'
+  | JSON_ARRAY '(' (json_value# null_clause? returning_type? | select json_format? returning_type? | returning_type?) ')'
+  | JSON '(' json_value unique_keys? ')' | JSON_SCALAR '(' a_expr ')'
+  | JSON_SERIALIZE '(' json_value returning_type? ')' | MERGE_ACTION '(' ')'
+  | JSON_QUERY '(' json_value ',' a_expr json_passing? returning_type? wrapper? quotes? on_behavior ')'
+  | JSON_EXISTS '(' json_value ',' a_expr json_passing? (behavior ON ERROR)? ')'
+  | JSON_VALUE '(' json_value ',' a_expr json_passing? returning_type? on_behavior ')'
+labeled: a_expr (AS label)?
+xml_attributes: XMLATTRIBUTES '(' labeled# ')'
+xml_passing: PASSING (BY (REF | VALUE))? c_expr (BY (REF | VALUE))?
+json_aggregate: JSON_OBJECTAGG '(' json_pair null_clause? unique_keys? returning_type? ')'
+  | JSON_ARRAYAGG '(' json_value sort? null_clause? returning_type? ')'
+json_pair: c_expr VALUE json_value | a_expr ':' json_value
+json_value: a_expr json_format?
+json_format: FORMAT JSON (ENCODING colid)?
+json_passing: PASSING (json_value AS label)#
+null_clause: (NULL | ABSENT) ON NULL
+unique_keys: (WITH | WITHOUT) UNIQUE KEYS?
+returning_type: RETURNING typename json_format?
+wrapper: WITHOUT ARRAY? WRAPPER | WITH (CONDITIONAL | UNCONDITIONAL)? ARRAY? WRAPPER
+quotes: (KEEP | OMIT) QUOTES (ON SCALAR STRING)?
+behavior: DEFAULT a_expr | ERROR | NULL | TRUE | FALSE | UNKNOWN | EMPTY (ARRAY | OBJECT)?
+on_behavior: (behavior ON EMPTY)? (behavior ON ERROR)?
+
+-- Queries
+select: with? query sort? (limit | lock)*
+with: WITH RECURSIVE? cte#
+cte: colid name_list? AS (NOT? MATERIALIZED)? '(' dml ')' cte_search? cte_cycle?
+cte_search: SEARCH (DEPTH | BREADTH) FIRST BY colid# SET colid
+cte_cycle: CYCLE colid# SET colid (TO constant DEFAULT constant)? USING colid
+name_list: '(' colid# ')'
+dml: select | parens_select | insert | update | delete | merge
+query: query_term ((UNION | INTERSECT | EXCEPT) (ALL | DISTINCT)? query_term)*
+query_term: parens_select | VALUES ('(' a_expr# ')')# | TABLE relation
+  | SELECT ALL? target#? into? from? where? group? having? windows?
+  | SELECT DISTINCT (ON '(' a_expr# ')')? target# into? from? where? group? having? windows?
+target: '*' | a_expr (AS label | barelabel)?
+into: INTO ((LOCAL | GLOBAL)? (TEMPORARY | TEMP) | UNLOGGED)? TABLE? any_name
+from: FROM table#
+where: WHERE a_expr
+group: GROUP BY (ALL | DISTINCT)? grouping#
+grouping: a_expr | '(' ')' | (ROLLUP | CUBE) '(' a_expr# ')' | GROUPING SETS '(' grouping# ')'
+having: HAVING a_expr
+windows: WINDOW (colid AS window)#
+sort: ORDER BY sort_key#
+sort_key: a_expr (ASC | DESC | USING (op | arithmetic | qualified_op))? nulls_order?
+nulls_order: NULLS (FIRST | LAST)
+limit: LIMIT (a_expr | ALL) | OFFSET a_expr | OFFSET fetch_count (ROW | ROWS)
+  | FETCH (FIRST | NEXT) fetch_count? (ROW | ROWS) (ONLY | WITH TIES)
+fetch_count: c_expr | ('+' | '-') number
+lock: FOR (UPDATE | NO KEY UPDATE | SHARE | KEY SHARE) (OF any_name#)? (NOWAIT | SKIP LOCKED)?
+  | FOR READ ONLY
+relation: any_name '*'? | ONLY any_name | ONLY '(' any_name ')'
+relation_as: relation (AS? colid)?
+table: table_item join_tail*
+join_tail: (CROSS | NATURAL join_type?) JOIN table_item | join_type? JOIN table on
+join_type: (FULL | LEFT | RIGHT) OUTER? | INNER
+on: ON a_expr | USING name_list (AS colid)?
+-- Parentheses hold a join, not one table.
+joined: '(' joined ')' | table_item join_tail+
+table_item: relation alias? sample? | LATERAL? parens_select alias? | '(' joined ')' alias?
+  | LATERAL? function_windowless (WITH ORDINALITY)? func_alias?
+  | LATERAL? ROWS FROM '(' (function_windowless (AS columns)?)# ')' (WITH ORDINALITY)? func_alias?
+  | LATERAL? (xml_table | json_table) alias?
+alias: AS? colid name_list?
+func_alias: alias | AS columns | AS? colid columns
+columns: '(' (colid typename (COLLATE any_name)?)# ')'
+sample: TABLESAMPLE func_name '(' a_expr# ')' (REPEATABLE '(' a_expr ')')?
+xml_table: XMLTABLE '(' (XMLNAMESPACES '(' (b_expr AS label | DEFAULT b_expr)# ')' ',')?
+  c_expr xml_passing COLUMNS xml_column# ')'
+xml_column: colid FOR ORDINALITY
+  | colid typename (DEFAULT b_expr | NOT? NULL | PATH b_expr | ident b_expr)*
+json_table: JSON_TABLE '(' json_value ',' a_expr (AS colid)? json_passing? json_columns json_plan? (behavior ON ERROR)? ')'
+json_columns: COLUMNS '(' json_column# ')'
+json_column: colid FOR ORDINALITY | colid typename json_format? (PATH text)? wrapper? quotes? on_behavior
+  | colid typename EXISTS (PATH text)? (behavior ON ERROR)?
+  | NESTED PATH? text (AS colid)? json_columns
+json_plan: PLAN DEFAULT? '(' json_plan_part (',' json_plan_part)? ')'
+json_plan_part: json_plan_item ((OUTER | INNER | UNION | CROSS) json_plan_item)* | INNER | OUTER | UNION | CROSS
+json_plan_item: colid | '(' json_plan_part ')'
+insert: with? INSERT INTO any_name (AS colid)? ('(' set_target# ')')? (override? select | override? parens_select | DEFAULT VALUES)
+  on_conflict? returning?
+override: OVERRIDING (USER | SYSTEM) VALUE
+set_target: colid index*
+on_conflict: ON CONFLICT ('(' index_key# ')' where? | ON CONSTRAINT colid)?
+  DO (NOTHING | UPDATE SET assign# where? | SELECT lock? where?)
+returning: RETURNING (WITH '(' ((OLD | NEW) AS colid)# ')')? target#
+assign: set_target '=' a_expr | '(' set_target# ')' '=' a_expr
+current: WHERE CURRENT OF colid
+portion: FOR PORTION OF colid (FROM a_expr TO a_expr | '(' a_expr ')')
+update: with? UPDATE relation_as (portion (AS? colid)?)? SET assign# from? (where | current)? returning?
+delete: with? DELETE FROM relation_as (portion (AS? colid)?)? (USING table#)? (where | current)? returning?
+merge: with? MERGE INTO relation_as USING table ON a_expr merge_when+ returning?
+merge_when: WHEN MATCHED (AND a_expr)? THEN merge_change
+  | WHEN NOT MATCHED BY SOURCE (AND a_expr)? THEN merge_change
+  | WHEN NOT MATCHED (BY TARGET)? (AND a_expr)? THEN (DO NOTHING | merge_insert)
+merge_change: UPDATE SET assign# | DELETE | DO NOTHING
+merge_insert: INSERT (DEFAULT VALUES | ('(' set_target# ')')? override? VALUES '(' a_expr# ')')
+
+-- Tables
+temp: (LOCAL | GLOBAL)? (TEMPORARY | TEMP) | UNLOGGED
+unless: IF NOT EXISTS
+exists: IF EXISTS
+behavior_of_drop: CASCADE | RESTRICT
+create_table: CREATE temp? TABLE unless? any_name table_body
+  | CREATE FOREIGN TABLE unless? any_name foreign_body SERVER colid options?
+table_body: '(' element#? ')' (INHERITS '(' any_name# ')')? partition_by? storage
+  | OF any_name ('(' typed_element# ')')? partition_by? storage
+  | PARTITION OF any_name ('(' typed_element# ')')? bound partition_by? storage
+foreign_body: '(' element#? ')' (INHERITS '(' any_name# ')')?
+  | PARTITION OF any_name ('(' typed_element# ')')? bound
+storage: (USING colid)? (WITH reloptions | (WITH | WITHOUT) OIDS)? (ON COMMIT (DROP | DELETE ROWS | PRESERVE ROWS))? tablespace?
+tablespace: TABLESPACE colid
+reloptions: '(' (label ('.' label)? ('=' def_arg)?)# ')'
+partition_by: PARTITION BY colid '(' (index_column (COLLATE any_name)? any_name?)# ')'
+bound: FOR VALUES (WITH '(' (nonreserved int)# ')' | IN '(' a_expr# ')' | FROM '(' a_expr# ')' TO '(' a_expr# ')') | DEFAULT
+element: column | LIKE any_name ((INCLUDING | EXCLUDING) like_option)* | table_constraint
+like_option: COMMENTS | COMPRESSION | CONSTRAINTS | DEFAULTS | IDENTITY | GENERATED | INDEXES | STATISTICS | STORAGE | ALL
+typed_element: colid (WITH OPTIONS)? column_rule* | table_constraint
+column: colid typename (STORAGE (colid | DEFAULT))? (COMPRESSION (colid | DEFAULT))? options? column_rule*
+column_rule: (CONSTRAINT colid)? column_constraint | COLLATE any_name
+  | NOT? DEFERRABLE | INITIALLY (DEFERRED | IMMEDIATE) | NOT? ENFORCED
+column_constraint: NOT NULL (NO INHERIT)? | NULL | UNIQUE nulls_distinct? key_options | PRIMARY KEY key_options
+  | CHECK '(' a_expr ')' (NO INHERIT)? | DEFAULT b_expr
+  | GENERATED (ALWAYS | BY DEFAULT) AS (IDENTITY ('(' sequence_option+ ')')? | '(' a_expr ')' (STORED | VIRTUAL)?)
+  | REFERENCES any_name name_list? reference_rule
+key_options: (WITH definition)? (USING INDEX tablespace)?
+nulls_distinct: NULLS NOT? DISTINCT
+reference_rule: (MATCH (FULL | PARTIAL | SIMPLE))? (ON (UPDATE | DELETE) reference_action)*
+reference_action: NO ACTION | RESTRICT | CASCADE | SET (NULL | DEFAULT) name_list?
+table_constraint: (CONSTRAINT colid)? (CHECK '(' a_expr ')' | NOT NULL colid
+  | (UNIQUE nulls_distinct? | PRIMARY KEY) ('(' colid# (WITHOUT OVERLAPS)? ')' (INCLUDE name_list)? key_options | USING INDEX colid)
+  | EXCLUDE (USING colid)? '(' (index_key WITH (any_operator | qualified_op))# ')' (INCLUDE name_list)? key_options (WHERE '(' a_expr ')')?
+  | FOREIGN KEY '(' colid# (',' PERIOD colid)? ')' REFERENCES any_name ('(' colid# (',' PERIOD colid)? ')')? reference_rule) constraint_rule*
+constraint_rule: NOT? DEFERRABLE | INITIALLY (DEFERRED | IMMEDIATE) | NOT VALID | NO INHERIT | NOT? ENFORCED
+create_table_as: CREATE temp? TABLE unless? any_name name_list? storage AS (select | parens_select | execute) with_data?
+with_data: WITH NO? DATA
+create_matview: CREATE UNLOGGED? MATERIALIZED VIEW unless? any_name name_list? (USING colid)? (WITH reloptions)? tablespace? AS (select | parens_select) with_data?
+create_view: CREATE (OR REPLACE)? temp? (VIEW any_name name_list? | RECURSIVE VIEW any_name name_list) (WITH reloptions)? AS (select | parens_select)
+  (WITH (CASCADED | LOCAL)? CHECK OPTION)?
+create_index: CREATE UNIQUE? INDEX CONCURRENTLY? (unless? colid)? ON relation (USING colid)? '(' index_key# ')'
+  (INCLUDE '(' index_key# ')')? nulls_distinct? (WITH reloptions)? tablespace? where?
+index_column: colid | function_windowless | '(' a_expr ')'
+index_key: index_column (COLLATE any_name)? (any_name reloptions?)? (ASC | DESC)? nulls_order?
+create_sequence: CREATE temp? SEQUENCE unless? any_name sequence_option*
+sequence_option: AS simple_type | CACHE numeric | NO? CYCLE | INCREMENT BY? numeric | LOGGED | UNLOGGED | (MAXVALUE | MINVALUE) numeric
+  | NO (MAXVALUE | MINVALUE) | OWNED BY (any_name | NONE) | SEQUENCE NAME any_name | START WITH? numeric | RESTART (WITH? numeric)?
+create_schema: CREATE SCHEMA unless? (colid | colid? AUTHORIZATION role) (create_table | create_index | create_sequence | create_trigger | grant | create_view)*
+create_trigger: CREATE (OR REPLACE)? TRIGGER colid (BEFORE | AFTER | INSTEAD OF) trigger_event (OR trigger_event)* ON any_name
+    (REFERENCING ((NEW | OLD) (TABLE | ROW) AS? colid)+)? (FOR EACH? (ROW | STATEMENT))? trigger_when? trigger_call
+  | CREATE (OR REPLACE)? CONSTRAINT TRIGGER colid AFTER trigger_event (OR trigger_event)* ON any_name
+    (FROM any_name)? constraint_rule* FOR EACH ROW trigger_when? trigger_call
+  | CREATE EVENT TRIGGER colid ON label (WHEN event_filter (AND event_filter)*)? EXECUTE (FUNCTION | PROCEDURE) func_name '(' ')'
+event_filter: colid IN '(' text# ')'
+trigger_event: INSERT | DELETE | TRUNCATE | UPDATE (OF colid#)?
+trigger_when: WHEN '(' a_expr ')'
+trigger_call: EXECUTE (FUNCTION | PROCEDURE) func_name '(' (number | text | label)#? ')'
+create_rule: CREATE (OR REPLACE)? RULE colid AS ON (SELECT | UPDATE | DELETE | INSERT) TO any_name where? DO (INSTEAD | ALSO)?
+  (NOTHING | rule_action | '(' rule_action? (';' rule_action?)* ')')
+rule_action: select | parens_select | insert | update | delete | notify
+create_policy: CREATE POLICY colid ON any_name (AS (PERMISSIVE | RESTRICTIVE))? (FOR (ALL | SELECT | INSERT | UPDATE | DELETE))? (TO role#)? policy_checks
+  | ALTER POLICY colid ON any_name (TO role#)? policy_checks
+policy_checks: (USING '(' a_expr ')')? (WITH CHECK '(' a_expr ')')?
+
+-- Routines
+func_type: typename | SETOF? typefn ('.' label)+ '%' TYPE
+arg_mode: IN OUT? | OUT | INOUT | VARIADIC
+func_arg: arg_mode? typefn? func_type | typefn arg_mode func_type
+func_args: '(' func_arg#? ')'
+signature: func_name func_args | typefn | any_name
+aggregate_args: '(' ('*' | func_arg#? (ORDER BY func_arg#)?) ')'
+aggregate: func_name aggregate_args
+create_function: CREATE (OR REPLACE)? (FUNCTION | PROCEDURE) func_name '(' (func_arg ((DEFAULT | '=') a_expr)?)#? ')'
+  (RETURNS func_type | RETURNS TABLE '(' (typefn func_type)# ')')? function_option* routine_body? (WITH definition)?
+function_option: AS text (',' text)? | LANGUAGE word_or_text | TRANSFORM (FOR TYPE typename)# | WINDOW | common_option
+common_option: CALLED ON NULL INPUT | RETURNS NULL ON NULL INPUT | STRICT | IMMUTABLE | STABLE | VOLATILE
+  | EXTERNAL? SECURITY (DEFINER | INVOKER) | NOT? LEAKPROOF | (COST | ROWS) numeric | SUPPORT any_name
+  | PARALLEL (SAFE | UNSAFE | RESTRICTED) | SET set_rest | RESET reset_rest
+routine_body: RETURN a_expr | BEGIN ATOMIC ((RETURN a_expr | statement)? ';')* END
+do: DO (text | LANGUAGE word_or_text)+
+create_aggregate: CREATE (OR REPLACE)? AGGREGATE func_name aggregate_args? definition
+definition: '(' (label ('=' def_arg)?)# ')'
+def_arg: func_type | label | op | arithmetic | qualified_op | numeric | text
+call_statement: CALL call
+
+-- Other objects
+definition_of: OPERATOR any_operator | TYPE any_name | TYPE any_name AS RANGE | TEXT SEARCH (PARSER | DICTIONARY | TEMPLATE | CONFIGURATION) any_name
+  | COLLATION unless? any_name
+create_other: CREATE definition_of definition
+  | CREATE TYPE any_name (AS '(' (colid typename (COLLATE any_name)?)#? ')' | AS ENUM '(' text#? ')')?
+  | CREATE COLLATION unless? any_name FROM any_name
+  | CREATE DOMAIN any_name AS? typename column_rule*
+  | CREATE EXTENSION unless? colid WITH? (SCHEMA colid | VERSION word_or_text | FROM word_or_text | CASCADE)*
+  | CREATE (ROLE | USER | GROUP) role WITH? role_option*
+  | CREATE STATISTICS (unless? any_name)? name_list? ON index_column# FROM table#
+  | CREATE OPERATOR CLASS any_name DEFAULT? FOR TYPE typename USING colid (FAMILY any_name)? AS opclass_item#
+  | CREATE OPERATOR FAMILY any_name USING colid
+  | CREATE CAST '(' typename AS typename ')' (WITH FUNCTION signature | WITHOUT FUNCTION | WITH INOUT) (AS (IMPLICIT | ASSIGNMENT))?
+  | CREATE (OR REPLACE)? TRANSFORM FOR typename LANGUAGE colid '(' ((FROM | TO) SQL WITH FUNCTION signature)# ')'
+  | CREATE DEFAULT? CONVERSION any_name FOR text TO text FROM any_name
+  | CREATE (OR REPLACE)? TRUSTED? PROCEDURAL? LANGUAGE colid (HANDLER any_name (INLINE any_name)? (VALIDATOR any_name | NO VALIDATOR)?)?
+  | CREATE TABLESPACE colid (OWNER role)? LOCATION text (WITH reloptions)?
+  | CREATE DATABASE colid WITH? database_option*
+  | CREATE ACCESS METHOD colid TYPE (INDEX | TABLE) HANDLER any_name
+  | CREATE FOREIGN DATA WRAPPER colid wrapper_option* options?
+  | CREATE SERVER unless? colid (TYPE text)? (VERSION (text | NULL))? FOREIGN DATA WRAPPER colid options?
+  | CREATE USER MAPPING unless? FOR (role | USER) SERVER colid options?
+  | CREATE PUBLICATION colid (FOR publication# )? (WITH definition)?
+  | CREATE SUBSCRIPTION colid (CONNECTION text | SERVER colid) PUBLICATION colid# (WITH definition)?
+role_option: (ENCRYPTED | UNENCRYPTED)? PASSWORD text | PASSWORD NULL | INHERIT | CONNECTION LIMIT signed | VALID UNTIL text | USER role#
+  | SYSID int | (ADMIN | ROLE) role# | IN (ROLE | GROUP) role#
+  | SUPERUSER | NOSUPERUSER | CREATEROLE | NOCREATEROLE | CREATEDB | NOCREATEDB | LOGIN | NOLOGIN | REPLICATION | NOREPLICATION
+  | BYPASSRLS | NOBYPASSRLS | NOINHERIT | CREATEUSER | NOCREATEUSER
+database_option: (ident | CONNECTION LIMIT | ENCODING | LOCATION | OWNER | TABLESPACE | TEMPLATE) '='? (numeric | setting | DEFAULT)
+wrapper_option: (HANDLER | VALIDATOR | CONNECTION) any_name | NO (HANDLER | VALIDATOR | CONNECTION)
+options: OPTIONS '(' (label text)# ')'
+alter_options: OPTIONS '(' ((SET | ADD)? label text | DROP label)# ')'
+opclass_item: OPERATOR int any_operator operand_types? (FOR SEARCH | FOR ORDER BY any_name)?
+  | FUNCTION int ('(' typename# ')')? signature | STORAGE typename
+operand_types: '(' (typename | NONE) (',' (typename | NONE))? ')'
+operator: any_operator operand_types
+publication: TABLE? relation name_list? (WHERE '(' a_expr ')')? | TABLES IN SCHEMA (colid | CURRENT_SCHEMA) | CURRENT_SCHEMA
+  | ALL TABLES (EXCEPT '(' TABLE (TABLE? relation)# ')')? | ALL SEQUENCES
+
+-- ALTER, DROP and the statements that name an object
+object: (TABLE | SEQUENCE | MATERIALIZED? VIEW | INDEX | FOREIGN TABLE | COLLATION | CONVERSION | STATISTICS
+    | TEXT SEARCH (PARSER | DICTIONARY | TEMPLATE | CONFIGURATION) | COLUMN) any_name
+  | (ACCESS METHOD | EVENT TRIGGER | EXTENSION | FOREIGN DATA WRAPPER | PROCEDURAL? LANGUAGE | PUBLICATION | SCHEMA | SERVER
+    | DATABASE | ROLE | SUBSCRIPTION | TABLESPACE) colid
+  | (TYPE | DOMAIN) typename | AGGREGATE aggregate | (FUNCTION | PROCEDURE | ROUTINE) signature
+  | OPERATOR operator | CONSTRAINT colid ON DOMAIN? any_name | (POLICY | RULE | TRIGGER) colid ON any_name
+  | TRANSFORM FOR typename LANGUAGE colid | OPERATOR (CLASS | FAMILY) any_name USING colid
+  | LARGE OBJECT numeric | CAST '(' typename AS typename ')'
+comment: COMMENT ON object IS (text | NULL)
+security_label: SECURITY LABEL (FOR word_or_text)? ON object IS (text | NULL)
+drop: DROP (TABLE | SEQUENCE | MATERIALIZED? VIEW | INDEX CONCURRENTLY? | FOREIGN TABLE | COLLATION | CONVERSION | STATISTICS
+    | TEXT SEARCH (PARSER | DICTIONARY | TEMPLATE | CONFIGURATION)) if_exists any_name# behavior_of_drop?
+  | DROP (ACCESS METHOD | EVENT TRIGGER | EXTENSION | FOREIGN DATA WRAPPER | PROCEDURAL? LANGUAGE | PUBLICATION | SCHEMA | SERVER) if_exists colid# behavior_of_drop?
+  | DROP (POLICY | RULE | TRIGGER) if_exists colid ON any_name behavior_of_drop?
+  | DROP (TYPE | DOMAIN) if_exists typename# behavior_of_drop?
+  | DROP (FUNCTION | PROCEDURE | ROUTINE) if_exists signature# behavior_of_drop?
+  | DROP AGGREGATE if_exists aggregate# behavior_of_drop? | DROP OPERATOR if_exists operator# behavior_of_drop?
+  | DROP OPERATOR (CLASS | FAMILY) if_exists any_name USING colid behavior_of_drop?
+  | DROP CAST if_exists '(' typename AS typename ')' behavior_of_drop?
+  | DROP TRANSFORM if_exists FOR typename LANGUAGE colid behavior_of_drop?
+  | DROP OWNED BY role# behavior_of_drop? | DROP (ROLE | USER | GROUP) if_exists role#
+  | DROP USER MAPPING if_exists FOR (role | USER) SERVER colid | DROP TABLESPACE if_exists colid
+  | DROP DATABASE if_exists colid (WITH? '(' FORCE# ')')? | DROP SUBSCRIPTION if_exists colid behavior_of_drop?
+alter_table: ALTER (TABLE | FOREIGN TABLE) if_exists relation (table_change# | RENAME TO colid | RENAME COLUMN? colid TO colid | RENAME CONSTRAINT colid TO colid
+    | SET SCHEMA colid | (ATTACH PARTITION any_name bound | DETACH PARTITION any_name (CONCURRENTLY | FINALIZE)?))
+  | ALTER (INDEX | SEQUENCE | MATERIALIZED? VIEW) if_exists any_name (table_change# | RENAME TO colid | RENAME COLUMN? colid TO colid | SET SCHEMA colid
+    | ATTACH PARTITION any_name | NO? DEPENDS ON EXTENSION colid | sequence_option+)
+  | ALTER (TABLE | INDEX | MATERIALIZED VIEW) ALL IN tablespace (OWNED BY role#)? SET tablespace NOWAIT?
+table_change: ADD (COLUMN? unless? column | table_constraint)
+  | ALTER COLUMN? colid (SET DEFAULT a_expr | DROP DEFAULT | (SET | DROP) NOT NULL | SET EXPRESSION AS '(' a_expr ')' | DROP (EXPRESSION | IDENTITY) if_exists
+    | (SET | RESET) reloptions | SET (STORAGE | COMPRESSION) (colid | DEFAULT) | ADD GENERATED (ALWAYS | BY DEFAULT) AS IDENTITY ('(' sequence_option+ ')')?
+    | identity_change+ | (SET DATA)? TYPE typename (COLLATE any_name)? (USING a_expr)? | alter_options)
+  | ALTER COLUMN? (colid | int) SET STATISTICS (signed | DEFAULT)
+  | DROP COLUMN? if_exists colid behavior_of_drop? | DROP CONSTRAINT if_exists colid behavior_of_drop?
+  | ALTER CONSTRAINT colid (constraint_rule* | INHERIT) | VALIDATE CONSTRAINT colid
+  | SET (WITHOUT (OIDS | CLUSTER) | WITH OIDS | LOGGED | UNLOGGED | ACCESS METHOD (colid | DEFAULT) | tablespace | reloptions) | RESET reloptions
+  | CLUSTER ON colid | ENABLE (ALWAYS | REPLICA)? (TRIGGER | RULE) colid | (ENABLE | DISABLE) TRIGGER (ALL | USER | colid) | DISABLE RULE colid
+  | NO? INHERIT any_name | OF any_name | NOT OF | OWNER TO role | REPLICA IDENTITY (NOTHING | FULL | DEFAULT | USING INDEX colid)
+  | (ENABLE | DISABLE | NO? FORCE) ROW LEVEL SECURITY | alter_options
+identity_change: RESTART (WITH? numeric)? | SET sequence_option | SET GENERATED (ALWAYS | BY DEFAULT)
+if_exists: IF EXISTS | !IF
+alter_other: ALTER object (RENAME TO role | OWNER TO role | SET SCHEMA colid)
+  | ALTER (USER | GROUP) role RENAME TO role
+  | ALTER (FUNCTION | PROCEDURE | ROUTINE) signature (common_option+ RESTRICT? | NO? DEPENDS ON EXTENSION colid)
+  | ALTER TRIGGER colid ON any_name NO? DEPENDS ON EXTENSION colid
+  | ALTER POLICY exists colid ON any_name RENAME TO colid
+  | ALTER DOMAIN any_name (RENAME CONSTRAINT colid TO colid | SET DEFAULT a_expr | DROP DEFAULT | (SET | DROP) NOT NULL
+    | ADD (CONSTRAINT colid)? (CHECK '(' a_expr ')' | NOT NULL) constraint_rule* | DROP CONSTRAINT exists? colid behavior_of_drop? | VALIDATE CONSTRAINT colid)
+  | ALTER TYPE any_name (type_change# | RENAME ATTRIBUTE colid TO colid behavior_of_drop? | SET definition
+    | ADD VALUE unless? text ((BEFORE | AFTER) text)? | RENAME VALUE text TO text)
+  | ALTER EXTENSION colid (UPDATE (TO word_or_text)? | (ADD | DROP) object)
+  | ALTER STATISTICS exists? any_name SET STATISTICS (signed | DEFAULT)
+  | ALTER (ROLE | USER) role WITH? role_option* | ALTER GROUP role (ADD | DROP) USER role#
+  | ALTER (ROLE | USER) (role | ALL) (IN DATABASE colid)? (SET set_rest | RESET reset_rest)
+  | ALTER DATABASE colid (WITH? database_option* | SET tablespace | REFRESH COLLATION VERSION | SET set_rest | RESET reset_rest)
+  | ALTER SYSTEM (SET generic_set | RESET (any_name | ALL)) | ALTER TABLESPACE colid (SET | RESET) reloptions
+  | ALTER COLLATION any_name REFRESH VERSION | ALTER OPERATOR operator SET definition
+  | ALTER OPERATOR FAMILY any_name USING colid (ADD opclass_item# | DROP ((OPERATOR | FUNCTION) int '(' typename# ')')#)
+  | ALTER EVENT TRIGGER colid (ENABLE (REPLICA | ALWAYS)? | DISABLE)
+  | ALTER FOREIGN DATA WRAPPER colid (wrapper_option+ | wrapper_option* alter_options)
+  | ALTER SERVER colid (VERSION (text | NULL) alter_options? | alter_options) | ALTER USER MAPPING FOR (role | USER) SERVER colid alter_options
+  | ALTER DEFAULT PRIVILEGES (IN SCHEMA colid# | FOR (ROLE | USER) role#)*
+    (GRANT privileges ON default_target TO grantee# (WITH GRANT OPTION)? | REVOKE (GRANT OPTION FOR)? privileges ON default_target FROM grantee# behavior_of_drop?)
+  | ALTER PUBLICATION colid (SET definition | (ADD | SET | DROP) publication#)
+  | ALTER SUBSCRIPTION colid (SET definition | CONNECTION text | SERVER colid | REFRESH (PUBLICATION (WITH definition)? | SEQUENCES)
+    | (ADD | DROP | SET) PUBLICATION colid# (WITH definition)? | ENABLE | DISABLE | SKIP definition)
+  | ALTER TEXT SEARCH DICTIONARY any_name definition
+  | ALTER TEXT SEARCH CONFIGURATION any_name ((ADD | ALTER) MAPPING FOR colid# WITH any_name# | ALTER MAPPING (FOR colid#)? REPLACE any_name WITH any_name
+    | DROP MAPPING exists? FOR colid#)
+type_change: ADD ATTRIBUTE colid typename (COLLATE any_name)? behavior_of_drop? | DROP ATTRIBUTE exists? colid behavior_of_drop?
+  | ALTER ATTRIBUTE colid (SET DATA)? TYPE typename (COLLATE any_name)? behavior_of_drop?
+default_target: TABLES | FUNCTIONS | ROUTINES | SEQUENCES | TYPES | SCHEMAS | LARGE OBJECTS
+privileges: (privilege_name name_list?)# | ALL PRIVILEGES? name_list?
+privilege_name: SELECT | REFERENCES | CREATE | ALTER SYSTEM | colid
+grantee: GROUP? role
+privilege_target: (TABLE | SEQUENCE)? any_name# | (FOREIGN DATA WRAPPER | FOREIGN SERVER | DATABASE | LANGUAGE | SCHEMA | TABLESPACE) colid#
+  | (FUNCTION | PROCEDURE | ROUTINE) signature# | (DOMAIN | TYPE | PARAMETER) any_name# | LARGE OBJECT numeric#
+  | ALL (TABLES | SEQUENCES | FUNCTIONS | PROCEDURES | ROUTINES) IN SCHEMA colid#
+granted_by: GRANTED BY role
+grant: GRANT privileges ON privilege_target TO grantee# (WITH GRANT OPTION)? granted_by?
+  | GRANT (privilege_name name_list?)# TO role# (WITH (label (OPTION | TRUE | FALSE))#)? granted_by?
+revoke: REVOKE (GRANT OPTION FOR)? privileges ON privilege_target FROM grantee# granted_by? behavior_of_drop?
+  | REVOKE (colid OPTION FOR)? (privilege_name name_list?)# FROM role# granted_by? behavior_of_drop?
+
+-- Sessions and maintenance
+setting: TRUE | FALSE | ON | word_or_text
+generic_set: any_name (TO | '=') ((setting | numeric)# | DEFAULT | NULL)
+set_rest: generic_set | any_name FROM CURRENT | TIME ZONE zone | TRANSACTION transaction_modes | SESSION CHARACTERISTICS AS TRANSACTION transaction_modes
+  | (CATALOG | SCHEMA) text | NAMES (text | DEFAULT)? | ROLE word_or_text | SESSION AUTHORIZATION (word_or_text | DEFAULT)
+  | XML OPTION (DOCUMENT | CONTENT) | TRANSACTION SNAPSHOT text
+zone: text | ident | INTERVAL length? text span? | numeric | DEFAULT | LOCAL
+reset_rest: any_name | ALL | TIME ZONE | TRANSACTION ISOLATION LEVEL | SESSION AUTHORIZATION
+session: SET (LOCAL | SESSION)? set_rest | SET CONSTRAINTS (ALL | any_name#) (DEFERRED | IMMEDIATE) | (RESET | SHOW) reset_rest
+  | DISCARD (ALL | TEMP | TEMPORARY | PLANS | SEQUENCES) | LOAD text | LISTEN colid | UNLISTEN (colid | '*') | notify
+  | CHECKPOINT utility_options? | LOCK TABLE? relation# (IN lock_mode MODE)? NOWAIT?
+  | WAIT FOR LSN text (WITH utility_options)?
+notify: NOTIFY colid (',' text)?
+lock_mode: ACCESS SHARE | ROW SHARE | ROW EXCLUSIVE | SHARE UPDATE EXCLUSIVE | SHARE | SHARE ROW EXCLUSIVE | EXCLUSIVE | ACCESS EXCLUSIVE
+transaction_modes: transaction_mode (','? transaction_mode)*
+transaction_mode: ISOLATION LEVEL (READ UNCOMMITTED | READ COMMITTED | REPEATABLE READ | SERIALIZABLE) | READ (ONLY | WRITE) | NOT? DEFERRABLE
+transaction: (ABORT | COMMIT | ROLLBACK | END) (WORK | TRANSACTION)? (AND NO? CHAIN)? | START TRANSACTION transaction_modes?
+  | BEGIN (WORK | TRANSACTION)? transaction_modes? | SAVEPOINT colid | RELEASE SAVEPOINT? colid
+  | ROLLBACK (WORK | TRANSACTION)? TO SAVEPOINT? colid | PREPARE TRANSACTION text | (COMMIT | ROLLBACK) PREPARED text
+utility_options: '(' ((nonreserved | ANALYZE | ANALYSE) (setting | numeric)?)# ')'
+copy: COPY BINARY? any_name name_list? (FROM | TO) PROGRAM? (text | STDIN | STDOUT) (USING? DELIMITERS text)? WITH? copy_options where?
+  | COPY '(' dml ')' TO PROGRAM? (text | STDIN | STDOUT) WITH? copy_options
+copy_options: copy_option* | '(' (label (setting | numeric | '*' | DEFAULT | '(' setting# ')')?)# ')'
+copy_option: BINARY | FREEZE | (DELIMITER | NULL | QUOTE | ESCAPE) AS? text | CSV | JSON | HEADER | ENCODING text
+  | FORCE (QUOTE | NOT? NULL) (colid# | '*')
+explain: EXPLAIN ((ANALYZE | ANALYSE) VERBOSE? | VERBOSE | utility_options)?
+  (dml | declare | create_table_as | create_matview | refresh | execute)
+prepare: PREPARE colid ('(' typename# ')')? AS dml
+execute: EXECUTE colid ('(' a_expr# ')')?
+declare: DECLARE colid (NO? SCROLL | BINARY | ASENSITIVE | INSENSITIVE)* CURSOR ((WITH | WITHOUT) HOLD)? FOR (select | parens_select)
+fetch: (FETCH | MOVE) fetch_direction? (FROM | IN)? colid
+fetch_direction: signed | NEXT | PRIOR | FIRST | LAST | (ABSOLUTE | RELATIVE) signed | ALL | (FORWARD | BACKWARD) (signed | ALL)?
+refresh: REFRESH MATERIALIZED VIEW CONCURRENTLY? any_name with_data?
+maintenance: refresh | CLOSE (colid | ALL) | DEALLOCATE PREPARE? (colid | ALL) | REASSIGN OWNED BY role# TO role
+  | TRUNCATE TABLE? relation# ((CONTINUE | RESTART) IDENTITY)? behavior_of_drop?
+  | VACUUM (utility_options | FULL? FREEZE? VERBOSE? (ANALYZE | ANALYSE)?) (relation name_list?)#?
+  | (ANALYZE | ANALYSE) (utility_options | VERBOSE)? (relation name_list?)#?
+  | REINDEX utility_options? ((INDEX | TABLE) CONCURRENTLY? any_name | SCHEMA CONCURRENTLY? colid | (SYSTEM | DATABASE) CONCURRENTLY? colid?)
+  | CLUSTER (utility_options | VERBOSE)? (any_name (USING colid)? | colid ON any_name)?
+  | REPACK utility_options? (any_name name_list?)? (USING INDEX colid?)?
+  | IMPORT FOREIGN SCHEMA colid ((LIMIT TO | EXCEPT) '(' relation# ')')? FROM SERVER colid INTO colid options?
+statement: dml | create_table | create_table_as | create_matview | create_view | create_index | create_sequence | create_schema
+  | create_trigger | create_rule | create_policy | create_function | do | create_aggregate | call_statement | create_other
+  | comment | security_label | drop | alter_table | alter_other | grant | revoke | session | transaction | copy | explain
+  | prepare | execute | declare | fetch | maintenance
+
+sql_body: statement? (';' statement?)*
+
+-- PL/pgSQL. The reader takes INTO and its targets out of a statement first.
+pl_function: ('#' (PRINT_STRICT_PARAMS (ON | OFF) | VARIABLE_CONFLICT (ERROR | USE_VARIABLE | USE_COLUMN) | OPTION DUMP))* pl_block ';'?
+pl_label: '<<' label '>>'
+pl_block: pl_label? (DECLARE pl_declaration*)* BEGIN pl_statement* (EXCEPTION pl_handler+)? END label?
+pl_declaration: pl_label | colid CONSTANT? pl_type (COLLATE any_name)? (NOT NULL)? ((':=' | '=' | DEFAULT) pl_expr)? ';'
+  | colid ALIAS FOR (any_name | param) ';'
+  | colid (NO? SCROLL)? CURSOR ('(' (colid pl_type)# ')')? (IS | FOR) dml ';'
+pl_type: typename | any_name '%' (TYPE | ROWTYPE) ('[' int? ']' | ARRAY ('[' int ']')?)*
+pl_expr: (ALL | DISTINCT (ON '(' a_expr# ')')?)? (target# from? | from) where? group? having? windows? sort? (limit | lock)*
+pl_target: (colid | param) index*
+pl_using: USING a_expr#
+pl_handler: WHEN pl_condition (OR pl_condition)* THEN pl_statement*
+pl_condition: SQLSTATE text | label
+pl_loop: LOOP pl_statement* END LOOP label? ';'
+pl_statement: pl_block ';' | pl_target (':=' | '=') pl_expr ';' | pl_label? pl_loop
+  | IF pl_expr THEN pl_statement* ((ELSIF | ELSEIF) pl_expr THEN pl_statement*)* (ELSE pl_statement*)? END IF ';'
+  | CASE pl_expr? (WHEN pl_expr THEN pl_statement*)+ (ELSE pl_statement*)? END CASE ';'
+  | pl_label? WHILE pl_expr pl_loop
+  | pl_label? FOR pl_target# IN (REVERSE? pl_expr '..' pl_expr (BY pl_expr)? | statement | EXECUTE pl_expr pl_using? | colid ('(' arguments? ')')?) pl_loop
+  | pl_label? FOREACH pl_target# (SLICE int)? IN ARRAY pl_expr pl_loop
+  | (EXIT | CONTINUE) label? (WHEN pl_expr)? ';'
+  | RETURN (NEXT? pl_expr? | QUERY (dml | EXECUTE pl_expr pl_using?)) ';'
+  | RAISE (DEBUG | LOG | INFO | NOTICE | WARNING | EXCEPTION)? ((text (',' pl_expr)* | SQLSTATE text | label)? (USING (pl_option ('=' | ':=') pl_expr)#)?) ';'
+  | ASSERT pl_expr (',' pl_expr)? ';' | (PERFORM pl_expr | CALL call | NULL) ';'
+  | EXECUTE pl_expr pl_using? ';'
+  | GET (CURRENT | STACKED)? DIAGNOSTICS (pl_target (':=' | '=') label)# ';'
+  | OPEN pl_target ((NO? SCROLL)? FOR (dml | EXECUTE pl_expr pl_using?) | '(' arguments ')')? ';'
+  | FETCH pl_direction? (FROM | IN)? pl_target INTO pl_target# ';' | MOVE pl_direction? (FROM | IN)? pl_target ';'
+  | CLOSE pl_target ';' | (COMMIT | ROLLBACK) (AND NO? CHAIN)? ';' | statement ';'
+pl_direction: NEXT | PRIOR | FIRST | LAST | ALL | (ABSOLUTE | RELATIVE | FORWARD | BACKWARD) pl_expr? | FORWARD ALL | BACKWARD ALL | pl_expr
+pl_option: MESSAGE | DETAIL | HINT | ERRCODE | COLUMN | CONSTRAINT | DATATYPE | TABLE | SCHEMA
