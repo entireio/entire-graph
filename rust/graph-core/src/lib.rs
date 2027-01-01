@@ -8,6 +8,9 @@ mod declaration_tests;
 mod dialect_tests;
 mod dotnet;
 mod edges;
+// The binary has its own symbol and relation types. Share only the SQL name index.
+#[doc(hidden)]
+pub use edges::sql_catalog;
 mod encoding;
 mod fallback;
 mod gradle;

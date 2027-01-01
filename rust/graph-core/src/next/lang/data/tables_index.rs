@@ -3,27 +3,61 @@
 //! File endpoints own standalone statements, as for package initializers.
 use super::*;
 
-#[path = "query_tables.rs"]
-mod query_tables;
-use query_tables::{insert, table_key, uses, Catalog, Index, Names};
+use graph_core::sql_catalog::{Catalog, Declaration, Index, Target};
 
-impl<'a> Index<'a> {
-    // Build dialect-specific indexes from the resolved names. Folding must
-    // preserve ambiguity, including collisions between different spellings.
-    fn map_keys(&self, key: impl Fn(&[String]) -> Option<Vec<String>>) -> Self {
-        let map = |source: &Names<'a>| {
-            let mut result = Names::new();
-            for (name, target) in source {
-                if let Some(parts) = key(name) {
-                    insert(&mut result, parts, *target);
-                }
-            }
-            result
-        };
-        Self {
-            schema: map(&self.schema),
-            tests: map(&self.tests),
+fn declaration<'a>(table: &'a Symbol, file: &'a File) -> Declaration<'a> {
+    Declaration {
+        target: Target {
+            id: &table.id,
+            file_path: &table.file_path,
+        },
+        view: table.kind == "view",
+        qualified_name: &table.qualified_name,
+        source: crate::syntax::sql_tables::declaration_text(
+            file.content
+                .get(table.source_start_byte..table.source_end_byte)
+                .filter(|text| !text.is_empty())
+                .and_then(|text| std::str::from_utf8(text).ok())
+                .unwrap_or(&table.signature),
+        ),
+    }
+}
+
+fn catalog(inv: &Inventory) -> Catalog<'_> {
+    Catalog::new(
+        inv.files
+            .iter()
+            .filter(|f| !f.skip && f.language == "SQL")
+            .flat_map(|f| {
+                f.symbols
+                    .iter()
+                    .filter(|s| matches!(s.kind.as_str(), "table" | "view"))
+                    .map(move |s| declaration(s, f))
+            }),
+    )
+}
+
+/// A dependency on the row type a table or view defines.
+fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation {
+    Relation {
+        record_type: "relation",
+        from_id: from.into(),
+        to_id: target.id.clone(),
+        kind: "USES_TYPE".into(),
+        confidence: if qualified { 0.95 } else { 0.8 },
+        reason: "SQL table dependency".into(),
+        relation_scope: if path == target.file_path {
+            "file"
+        } else if directory(path) == directory(target.file_path) {
+            "module"
+        } else {
+            "workspace"
         }
+        .into(),
+        resolution: if qualified { "exact" } else { "name_only" }.into(),
+        target_kind: "symbol".into(),
+        provenance: "EXTRACTED".into(),
+        ..Default::default()
     }
 }
 
@@ -40,7 +74,7 @@ pub(super) struct Tables<'a> {
 
 impl<'a> Tables<'a> {
     pub(super) fn new(inv: &'a Inventory) -> Self {
-        let standard = Catalog::new(inv);
+        let standard = catalog(inv);
         let mut index = Self {
             standard,
             ..Default::default()
@@ -70,7 +104,7 @@ impl<'a> Tables<'a> {
         index
     }
 
-    fn lookup(&self, file: &File, parts: &[String], kind: &str) -> Option<&'a Symbol> {
+    fn lookup(&self, file: &File, parts: &[String], kind: &str) -> Option<Target<'a>> {
         if sqlite_source(file) {
             let folded: Vec<_> = parts.iter().map(|p| p.to_ascii_lowercase()).collect();
             self.sqlite.for_site(kind).get(&folded, &file.path)
@@ -111,13 +145,16 @@ impl<'a> Tables<'a> {
                 return;
             };
             let (from, path) = if let Some(alter) = site.alter {
-                let Some(owner) = self.lookup(f, &alter, site.kind) else {
+                let owner = if sqlite_source(f) {
+                    let folded: Vec<_> = alter.iter().map(|p| p.to_ascii_lowercase()).collect();
+                    self.sqlite.tables.altered(&folded, &f.path)
+                } else {
+                    self.standard.tables.altered(&alter, &f.path)
+                };
+                let Some(owner) = owner else {
                     return;
                 };
-                if !query_tables::visible_from(owner, target) {
-                    return;
-                }
-                (&owner.id, owner.file_path.as_str())
+                (owner.id, owner.file_path)
             } else {
                 let i = owners.partition_point(|s| s.source_start_byte <= site.offset);
                 let owner = owners[..i]
@@ -128,7 +165,7 @@ impl<'a> Tables<'a> {
                     && owner.is_none_or(|s| {
                         s.kind != "table"
                             || self
-                                .lookup(f, &table_key(s, f), site.kind)
+                                .lookup(f, &declaration(s, f).key(), site.kind)
                                 .is_some_and(|t| t.id == target.id)
                     })
                 {
@@ -136,12 +173,12 @@ impl<'a> Tables<'a> {
                 }
                 (owner.map_or(&f.id, |s| &s.id), f.path.as_str())
             };
-            if from == &target.id {
+            if from == target.id {
                 return;
             }
-            let index = *seen.entry((from, &target.id)).or_insert_with(|| {
+            let index = *seen.entry((from, target.id)).or_insert_with(|| {
                 let qualified = site.table.len() > 1;
-                edges.push(uses(from, path, target, qualified, "SQL table dependency"));
+                edges.push(uses(from, path, target, qualified));
                 edges.len() - 1
             });
             append_evidence(

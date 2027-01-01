@@ -152,6 +152,20 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
     let Some(tree) = parser.parse(&masked) else {
         return Err(reference_timeout(&f.path));
     };
+    let tree = if graph_core::sql_catalog::project_values(
+        unsafe { ts_tree_root_node(tree.0) },
+        &mut masked,
+        Node::has_error,
+        Node::all_children,
+        |n| (n.ty(), n.start(), n.end()),
+    ) {
+        drop(tree);
+        parser
+            .parse(&masked)
+            .ok_or_else(|| reference_timeout(&f.path))?
+    } else {
+        tree
+    };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut todo = vec![(root, b"".as_slice(), None)];
     let mut aliases: Vec<(usize, usize, String)> = Vec::new();

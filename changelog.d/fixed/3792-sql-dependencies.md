@@ -1,3 +1,3 @@
-Full SQL snapshots link reads to uniquely declared views and keep test-only
-tables and views out of production dependencies. The core revision advances
-so cached snapshots use the same SQL resolution rules in both engines.
+Full SQL snapshots link reads to uniquely declared views, respect local
+VALUES bindings and isolate test declarations and constraints from production.
+The core and SQL revisions advance to refresh cached dependencies in both engines.

@@ -516,8 +516,12 @@ Relation vocabulary:
   statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
   reads (`sql_read`) and writes (`sql_write`). A unique schema definition
   takes precedence over migration copies. Ambiguous targets are skipped.
-  Only tests and fixtures can use a declaration found solely in test or
-  fixture files. They prefer a production declaration when one exists.
+  A local common table expression, including one defined with `VALUES`,
+  shadows an unqualified read within its scope. Only tests and fixtures
+  can use a declaration found solely in test or fixture files, including
+  `*_test.sql` and `*_spec.sql`. Reads prefer production declarations.
+  An `ALTER TABLE` in a test or fixture can add a constraint only to a
+  table declared in a test or fixture.
   A foreign key must reference a table, even when a view has the same name.
   In full-profile TypeScript snapshots, the Rust engine uses `signature`
   evidence for callable annotations and `body` evidence for references
