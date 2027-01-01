@@ -15,9 +15,8 @@ import (
 // Python declares a field wherever a class body or a method assigns one, so a
 // field often shares its name with the one function, method or class a caller
 // means: `flag_value` is a parameter kept as `self.flag_value` in several
-// classes. Such a name still selects its only other definition. The answer
-// names the fields it left aside, and `--kind field`, `--file`, `--line` or a
-// qualified name selects them.
+// classes. The answer names the fields left aside. Use `--kind field`,
+// `--file`, `--line` or a qualified name to select them.
 //
 // This holds for Python alone. In Go, Java and TypeScript the same name in
 // both roles has always been ambiguous, and answers there stay as they are.
@@ -29,15 +28,15 @@ func pythonField(kind, language string) bool {
 	return kind == "field" && language == "Python"
 }
 
-// preferOverPythonFields keeps the only match that is not a Python field, and
-// every match when there is no such match or more than one.
+// preferOverPythonFields selects a single function, method or class only
+// when every other match is a Python field. Fields never outrank each other.
 func preferOverPythonFields(matches []sem.SymbolRecord) []sem.SymbolRecord {
 	only := -1
 	for index, symbol := range matches {
 		if pythonField(symbol.Kind, symbol.Language) {
 			continue
 		}
-		if only >= 0 {
+		if only >= 0 || (symbol.Kind != "function" && symbol.Kind != "method" && symbol.Kind != "class") {
 			return matches
 		}
 		only = index

@@ -209,8 +209,8 @@ func snapshotFilePaths(snapshot sem.ProviderSnapshot) []string {
 // whose body CONTAINS the line, narrowed to the innermost (smallest span) ones, so a line
 // inside a method does not also select the class around it.
 //
-// A name that also names Python fields selects its one other definition, and a
-// line of a Python method selects the method; see python_fields.go.
+// A single function, method or class takes precedence over Python fields of
+// the same name. A line in a Python method selects the method. See python_fields.go.
 func resolveFocusSymbols(symbols []sem.SymbolRecord, ref symbolRef) []sem.SymbolRecord {
 	focus, _ := selectOverPythonFields(symbols, ref)
 	return focus

@@ -10,7 +10,7 @@ import (
 
 // pythonFieldsRepo names one function and three fields `limit`, two functions
 // and a field `size`, and only fields `label`. The Go file gives a function
-// and a field one name.
+// and a field one name. Box and Cart share a field name across languages.
 func pythonFieldsRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
@@ -20,11 +20,11 @@ func pythonFieldsRepo(t *testing.T) string {
 		fmt.Fprintf(&many, "\n\nclass %s:\n    label = 1\n\n    def __init__(self, limit):\n        self.limit = limit\n", name)
 	}
 	write(t, repo, "limits.py", many.String())
-	write(t, repo, "sizes.py", "def size():\n    return 1\n\n\nclass Box:\n    size = 1\n\n\nclass Bag:\n    def size(self):\n        return 2\n")
+	write(t, repo, "sizes.py", "def size():\n    return 1\n\n\nclass Box:\n    size = 1\n    shared = 2\n    state = 3\n\n\nclass Bag:\n    def size(self):\n        return 2\n")
 	write(t, repo, "wide.py", "class Wide:\n"+
 		"    first = 1\n    second = 2\n    third = 3\n    fourth = 4\n\n"+
 		"    def focus(self):\n        return 1\n\n    def last(self):\n        return self.first\n")
-	write(t, repo, "total.go", "package total\n\ntype Cart struct{ total int }\n\nfunc total() int { return 1 }\n")
+	write(t, repo, "total.go", "package total\n\ntype Cart struct{ total, shared int }\n\nconst state = 1\n\nfunc total() int { return 1 }\n")
 	git(t, repo, "init", "-q")
 	git(t, repo, "config", "user.name", "Fixture Test")
 	git(t, repo, "config", "user.email", "fixture@example.invalid")
@@ -45,6 +45,7 @@ type fieldAnswer struct {
 	Focus        *neighborEndpoint
 	Matches      []neighborFocus
 	Declarations []defDeclaration
+	Definitions  []neighborEndpoint
 	fieldsLeftAside
 }
 
@@ -54,6 +55,9 @@ func (answer fieldAnswer) selected() string {
 	add := func(name, file string, line int) { out = append(out, fmt.Sprintf("%s %s:%d", name, file, line)) }
 	if answer.Focus != nil {
 		add(answer.Focus.QualifiedName, answer.Focus.FilePath, answer.Focus.StartLine)
+	}
+	for _, definition := range answer.Definitions {
+		add(definition.QualifiedName, definition.FilePath, definition.StartLine)
 	}
 	for _, match := range answer.Matches {
 		add(match.Symbol.QualifiedName, match.Symbol.FilePath, match.Symbol.StartLine)
@@ -125,6 +129,37 @@ func TestLookupPrefersOneDefinitionOverPythonFields(t *testing.T) {
 		if verb != "def" && err == nil || strings.Contains(out, "of this name") {
 			t.Errorf("%s total: %v\n%s", verb, err, out)
 		}
+	}
+}
+
+func TestLookupKeepsFieldsAcrossLanguages(t *testing.T) {
+	t.Parallel()
+	repo := pythonFieldsRepo(t)
+	for _, verb := range []string{"def", "neighbors", "impact"} {
+		for _, args := range [][]string{{"shared"}, {"shared", "--kind", "field"}} {
+			out, err := runFieldLookup(t, repo, append([]string{verb, "--format", "json", "--symbol"}, args...)...)
+			var got fieldAnswer
+			if ExitCode(err) != ExitAmbiguous || json.Unmarshal([]byte(out), &got) != nil ||
+				!strings.Contains(got.selected(), "Box.shared") || !strings.Contains(got.selected(), "Cart.shared") ||
+				got.OtherFieldsTotal != 0 {
+				t.Errorf("%s %v: %v\n%s", verb, args, err, out)
+			}
+		}
+		// A constant is not a function, method or class either.
+		if out, err := runFieldLookup(t, repo, verb, "--symbol", "state"); ExitCode(err) != ExitAmbiguous {
+			t.Errorf("%s state: %v\n%s", verb, err, out)
+		}
+		for _, name := range []string{"Box.shared", "Cart.shared"} {
+			got := answerFieldLookup(t, repo, verb, "--symbol", name, "--kind", "field")
+			if !strings.HasPrefix(got.selected(), name+" ") || got.OtherFieldsTotal != 0 {
+				t.Errorf("%s %s: %s", verb, name, got.selected())
+			}
+		}
+	}
+	out, err := runFieldLookup(t, repo, "path", "--from", "caller", "--to", "shared", "--format", "json")
+	var path pathResponse
+	if ExitCode(err) != ExitNoMatch || json.Unmarshal([]byte(out), &path) != nil || len(path.ToMatches) != 2 {
+		t.Errorf("path to shared: %v\n%s", err, out)
 	}
 }
 
