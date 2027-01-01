@@ -2553,3 +2553,58 @@ def ordinary(): return C.plain.name
         ])
     );
 }
+
+#[test]
+fn annotation_wrappers_follow_the_binding_in_the_declaration_scope() {
+    let rows = accesses(&[
+        (
+            "models.py",
+            r#"class Optional[T]: value = 1
+class Union[T]: value = 3
+class Type[T]: value = 4
+class Self: value = 5
+"#,
+        ),
+        (
+            "use.py",
+            r#"import models
+import typing as t
+from typing import Optional as Maybe, Union as Either, Type as Kind
+from models import Optional, Self
+class Account: value = 2
+class Box:
+    value = 6
+    def other(self) -> Self: return Self()
+    def same(self) -> t.Self: return self
+def read(x: Optional[Account]): return x.value
+def quoted(x: "Optional[Account]"): return x.value
+def write(x: models.Union[Account]): x.value = 9
+def factory(x: models.Type[Account]): return x.value
+def alias(x: Maybe[Account]): return x.value
+def qualified(x: t.Optional[Account]): return x.value
+def forward(x: "t.Optional[Account]"): return x.value
+def union(x: Either[Account, None]): return x.value
+def kind(x: Kind[Account]): return x.value
+def generic[Maybe](x: Maybe[Account]): return x.value
+def other(x: Box): return x.other().value
+def same(x: Box): return x.same().value
+"#,
+        ),
+    ]);
+    assert_eq!(
+        rows,
+        set(&[
+            "read > Optional.value",
+            "quoted > Optional.value",
+            "write = Union.value",
+            "factory > Type.value",
+            "alias > Account.value",
+            "qualified > Account.value",
+            "forward > Account.value",
+            "union > Account.value",
+            "kind > Account.value",
+            "other > Self.value",
+            "same > Box.value",
+        ])
+    );
+}

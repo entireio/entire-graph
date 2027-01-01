@@ -387,6 +387,34 @@ enum Reference<'a> {
     Uncertain(&'a str),
 }
 
+// Only the resolved binding can give an annotation special semantics.
+// A user-defined generic keeps its own identity even with the same name.
+enum AnnotationForm {
+    Wrapped,
+    Union,
+    Class,
+    Own,
+}
+
+fn annotation_form(reference: Option<Reference<'_>>) -> Option<AnnotationForm> {
+    let Reference::Known(module, name) = reference? else {
+        return None;
+    };
+    match (module, name) {
+        (
+            "typing" | "typing_extensions",
+            "Optional" | "Annotated" | "Final" | "ClassVar" | "Required" | "NotRequired"
+            | "ReadOnly",
+        ) => Some(AnnotationForm::Wrapped),
+        ("typing" | "typing_extensions", "Union") => Some(AnnotationForm::Union),
+        ("typing" | "typing_extensions", "Type") | ("builtins", "type") => {
+            Some(AnnotationForm::Class)
+        }
+        ("typing" | "typing_extensions", "Self") => Some(AnnotationForm::Own),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Given {
     AnnotationOnly(Node, usize),
@@ -1704,8 +1732,13 @@ impl<'t> Walker<'t> {
         }
         let n = unwrap_parens(n);
         match n.ty() {
-            b"identifier" if self.text(n) == "Self" => Some(Expr::Own),
             b"identifier" | b"attribute" => {
+                if matches!(
+                    annotation_form(self.reference(scope, n, 0)),
+                    Some(AnnotationForm::Own)
+                ) {
+                    return Some(Expr::Own);
+                }
                 let mut ty = self.expr(scope, n, depth + 1)?;
                 // Eager and deferred annotations must agree on the
                 // binding, including the root of a qualified name.
@@ -1738,18 +1771,16 @@ impl<'t> Walker<'t> {
             b"generic_type" | b"subscript" => {
                 let children = parts(n);
                 let (head, args) = children.split_first()?;
-                let leaf = head.field(b"attribute").unwrap_or(*head);
                 let args: Vec<_> = if is_named(n, b"generic_type") {
                     args.first().map(|a| parts(*a)).unwrap_or_default()
                 } else {
                     args.to_vec()
                 };
-                match self.text(leaf) {
-                    "Optional" | "Annotated" | "Final" | "ClassVar" | "Required"
-                    | "NotRequired" | "ReadOnly" => {
+                match annotation_form(self.reference(scope, *head, 0)) {
+                    Some(AnnotationForm::Wrapped) => {
                         self.annotation(scope, *args.first()?, depth + 1)
                     }
-                    "Union" => {
+                    Some(AnnotationForm::Union) => {
                         let mut all = Vec::new();
                         for part in args {
                             if unwrap_parens(part).ty() != b"none" {
@@ -1759,10 +1790,12 @@ impl<'t> Walker<'t> {
                         any(all)
                     }
                     // The class object itself.
-                    "Type" | "type" => match self.annotation(scope, *args.first()?, depth + 1)? {
-                        Expr::Of(class) => Some(*class),
-                        _ => None,
-                    },
+                    Some(AnnotationForm::Class) => {
+                        match self.annotation(scope, *args.first()?, depth + 1)? {
+                            Expr::Of(class) => Some(*class),
+                            _ => None,
+                        }
+                    }
                     _ => self.annotation(scope, *head, depth + 1),
                 }
             }
@@ -1770,15 +1803,35 @@ impl<'t> Walker<'t> {
         }
     }
 
-    // A quoted annotation: a dotted name, `Optional[name]` or `name | None`.
-    fn spelled(&self, scope: usize, text: &str, at: usize) -> Option<Expr> {
+    // Quoted annotations have a string content node instead of a name
+    // expression. Resolve its dotted name through the same lexical bindings.
+    fn quoted_form(&self, scope: usize, name: &'t str, at: usize) -> Option<AnnotationForm> {
+        let (local, member) = match name.split_once('.') {
+            Some((local, member)) => {
+                let path = [member, local];
+                if self
+                    .lookup_scopes(scope, local)
+                    .any(|s| self.scopes[s].assigned.contains(path.as_slice()))
+                {
+                    return None;
+                }
+                (local, Some(member))
+            }
+            None => (name, None),
+        };
+        annotation_form(self.reference_name(scope, local, member, at, 0))
+    }
+
+    // A quoted annotation: a dotted name, a simple generic or a nullable name.
+    fn spelled(&self, scope: usize, text: &'t str, at: usize) -> Option<Expr> {
         let mut text = text.trim();
-        if let Some(inner) = text
-            .strip_prefix("typing.")
-            .unwrap_or(text)
-            .strip_prefix("Optional[")
-        {
-            text = inner.strip_suffix(']')?.trim();
+        if let Some((head, args)) = text.split_once('[') {
+            let inner = args.strip_suffix(']')?.trim();
+            text = match self.quoted_form(scope, head.trim(), at) {
+                Some(AnnotationForm::Wrapped) => inner,
+                None if inner.split('.').all(identifier) => head.trim(),
+                _ => return None,
+            };
         }
         if let Some((left, right)) = text.split_once('|') {
             text = match (left.trim(), right.trim()) {
@@ -1787,7 +1840,7 @@ impl<'t> Walker<'t> {
             };
         }
         let text = text.trim_matches(['\'', '"']);
-        if text == "Self" {
+        if matches!(self.quoted_form(scope, text, at), Some(AnnotationForm::Own)) {
             return Some(Expr::Own);
         }
         let mut names = text.split('.');
@@ -2005,6 +2058,17 @@ impl<'t> Walker<'t> {
             }
             _ => return None,
         };
+        self.reference_name(scope, local, member, n.start(), depth)
+    }
+
+    fn reference_name(
+        &self,
+        scope: usize,
+        local: &'t str,
+        member: Option<&'t str>,
+        position: usize,
+        depth: usize,
+    ) -> Option<Reference<'_>> {
         let Some(home) = self.binding(scope, local) else {
             return if self.stars.is_empty() {
                 member
@@ -2041,7 +2105,7 @@ impl<'t> Walker<'t> {
                 None if self
                     .star_positions
                     .last()
-                    .is_some_and(|star| *star < *at && *at < n.start()) =>
+                    .is_some_and(|star| *star < *at && *at < position) =>
                 {
                     None
                 }
