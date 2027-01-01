@@ -49,13 +49,13 @@ pub(crate) enum Holder {
     /// `Box`, `Rc`, `Arc` or `Pin`, by name: a method call sees through them.
     Pointer(&'static str),
     /// `Vec`, slices and other collections of one type.
-    Many,
+    Many(&'static str),
     /// `Option` and `Result`: `?` and `unwrap()` give the value.
-    Maybe,
+    Maybe(&'static str),
     /// `RefCell`: `borrow()` gives the value.
     Cell,
     /// `Mutex` and `RwLock`: a lock gives the value in a `Result`.
-    Lock,
+    Lock(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,6 +112,9 @@ pub(crate) enum Step {
 #[derive(Clone, Debug, PartialEq)]
 enum Root {
     Name(String, usize),
+    /// A bare function call, pending module and shadow checks.
+    Factory(String, usize, usize),
+    Returned(usize),
     /// An index into `Places::locals`.
     Local(usize),
     /// An index into `Places::types`.
@@ -127,6 +130,7 @@ pub(crate) struct Value {
 
 /// What the root of a value is.
 pub(crate) enum Origin<'f> {
+    Returned(usize),
     /// The value another binding was given.
     Value(&'f Value),
     /// A declared type, by its index.
@@ -221,6 +225,7 @@ pub(crate) struct Impl {
 struct Fields {
     end: usize,
     params: Vec<String>,
+    defaults: Vec<Option<usize>>,
     fields: Vec<(String, usize)>,
 }
 
@@ -253,6 +258,8 @@ pub(crate) struct Places {
     pub(crate) bare_sites: HashMap<usize, Vec<(String, usize)>>,
     /// The declared return type of each function item, by where it ends.
     returns: Vec<(usize, usize)>,
+    /// Module functions, including collisions and functions without a return type.
+    factories: HashMap<(usize, String), Option<usize>>,
 }
 
 #[derive(Clone, Debug)]
@@ -324,7 +331,8 @@ impl Places {
         match value.root {
             Root::Type(ty) => Some(Origin::Type(ty)),
             Root::Local(at) => self.locals.get(at)?.value.as_ref().map(Origin::Value),
-            Root::Name(..) => None,
+            Root::Returned(index) => Some(Origin::Returned(index)),
+            Root::Name(..) | Root::Factory(..) => None,
         }
     }
 
@@ -335,6 +343,13 @@ impl Places {
         let s = &self.structs[i];
         let (_, ty) = s.fields.iter().find(|(field, _)| field == name)?;
         Some((*ty, &s.params))
+    }
+
+    /// Type defaults indexed by type parameter, excluding lifetimes.
+    pub(crate) fn defaults(&self, end: usize) -> &[Option<usize>] {
+        self.structs
+            .binary_search_by_key(&end, |s| s.end)
+            .map_or(&[], |i| &self.structs[i].defaults)
     }
 
     /// The declared return type of the function item that ends at `end`.
@@ -564,8 +579,21 @@ impl Places {
                         }
                     }
                 }
-                if !fields.is_empty() {
+                let defaults: Vec<_> = n
+                    .field(b"type_parameters")
+                    .map(Node::children)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|p| parameter_name(*p).is_some())
+                    .map(|p| {
+                        let default = p.field(b"default_type")?;
+                        let ty = self.read(default, src, &inner, 0);
+                        Some(self.add(ty))
+                    })
+                    .collect();
+                if !fields.is_empty() || defaults.iter().any(Option::is_some) {
                     self.structs.push(Fields {
+                        defaults,
                         end: n.end(),
                         params: type_parameters(n, src),
                         fields,
@@ -573,6 +601,14 @@ impl Places {
                 }
             }
             b"function_item" | b"function_signature_item" => {
+                if !cx.items && cx.around.block.is_empty() {
+                    if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
+                        self.factories
+                            .entry((cx.scope, name))
+                            .and_modify(|end| *end = None)
+                            .or_insert(Some(n.end()));
+                    }
+                }
                 if !cx.items {
                     cx.around.own = None;
                     cx.around.generics = Default::default();
@@ -965,6 +1001,10 @@ impl Places {
                             });
                             callee.field(b"value")?
                         }
+                        b"identifier" if steps.is_empty() => {
+                            let root = Root::Factory(text(callee, src)?, callee.start(), cx.scope);
+                            return Some(Value { root, steps });
+                        }
                         b"scoped_identifier" => {
                             steps.push(Step::Path(raw_text(callee.field(b"name")?, src)?));
                             let mut value = self.path_type(callee, src, cx)?;
@@ -1087,12 +1127,17 @@ impl Places {
             "Rc" => Some(Holder::Pointer("Rc")),
             "Arc" => Some(Holder::Pointer("Arc")),
             "Pin" => Some(Holder::Pointer("Pin")),
-            "Vec" | "VecDeque" | "HashSet" | "BTreeSet" | "BinaryHeap" | "LinkedList" => {
-                Some(Holder::Many)
-            }
-            "Option" | "Result" => Some(Holder::Maybe),
+            "Vec" => Some(Holder::Many("Vec")),
+            "VecDeque" => Some(Holder::Many("VecDeque")),
+            "HashSet" => Some(Holder::Many("HashSet")),
+            "BTreeSet" => Some(Holder::Many("BTreeSet")),
+            "BinaryHeap" => Some(Holder::Many("BinaryHeap")),
+            "LinkedList" => Some(Holder::Many("LinkedList")),
+            "Option" => Some(Holder::Maybe("Option")),
+            "Result" => Some(Holder::Maybe("Result")),
+            "Mutex" => Some(Holder::Lock("Mutex")),
+            "RwLock" => Some(Holder::Lock("RwLock")),
             "RefCell" => Some(Holder::Cell),
-            "Mutex" | "RwLock" => Some(Holder::Lock),
             _ => None,
         };
         if let Some(holder) = holder.filter(|_| !arguments.is_empty()) {
@@ -1120,6 +1165,7 @@ impl Places {
             dynamic: true,
         };
         match ty.ty() {
+            b"primitive_type" => text(ty, src).map_or(Ty::Unknown, Ty::Primitive),
             b"reference_type" => ty
                 .field(b"type")
                 .map_or(Ty::Unknown, |t| self.read(t, src, cx, depth + 1)),
@@ -1132,7 +1178,7 @@ impl Places {
                 let held = ty
                     .field(b"element")
                     .map_or(Ty::Unknown, |t| self.read(t, src, cx, depth + 1));
-                Ty::Held(Holder::Many, None, Box::new(held))
+                Ty::Held(Holder::Many("[]"), None, Box::new(held))
             }
             b"dynamic_type" | b"bounded_type" => traits(ty),
             b"abstract_type" => match traits(ty) {
@@ -1162,10 +1208,7 @@ impl Places {
                             b"lifetime" | b"type_binding" | b"line_comment" | b"block_comment"
                         )
                     })
-                    .map(|a| match a.ty() {
-                        b"primitive_type" => text(a, src).map_or(Ty::Unknown, Ty::Primitive),
-                        _ => self.read(a, src, cx, depth + 1),
-                    })
+                    .map(|a| self.read(a, src, cx, depth + 1))
                     .collect();
                 self.named(path, arguments, cx)
             }
@@ -1239,10 +1282,29 @@ impl Places {
                     l.span.contains(&at) && l.function == function
                 })
         };
+        let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {
             Root::Name(name, at) => find(name, *at, function)
                 .filter(|&i| self.locals[i].value.is_some())
                 .map(Root::Local),
+            Root::Factory(name, at, scope) => {
+                if find(name, *at, function).is_some()
+                    || !matches!(self.bare(name, *at), Bare::Outside)
+                {
+                    return None;
+                }
+                let mut scope = *scope;
+                let module = scopes.scopes[scope].module;
+                while scope != module {
+                    let block = &scopes.scopes[scope];
+                    if block.uses.contains_key(name) || !block.globs.is_empty() {
+                        return None;
+                    }
+                    scope = block.parent?;
+                }
+                let end = (*self.factories.get(&(module, name.clone()))?)?;
+                self.returned(end).map(Root::Returned)
+            }
             root => Some(root.clone()),
         };
         let roots: Vec<_> = self
@@ -1250,7 +1312,6 @@ impl Places {
             .iter()
             .map(|l| l.value.as_ref().and_then(|v| tie(v, l.function)))
             .collect();
-        let mut sites = std::mem::take(&mut self.sites);
         sites.retain_mut(|s| {
             let function = s.function.as_ref().map(|f| f.start);
             s.argument = s.argument.take().and_then(|mut v| {

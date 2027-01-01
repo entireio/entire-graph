@@ -1,0 +1,2 @@
+cases/rust-trait-generic-methods full relation CALLS Rust:src/lib.rs:function:nested -> "Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870" # Store<Vec<u8>> selects the vector method. The omitted argument on this implementation defaults to u8.
+cases/rust-trait-generic-methods full relation CALLS Rust:src/lib.rs:function:wide -> "Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870" # Store<u16> selects its own method. The omitted argument on this implementation defaults to u8.

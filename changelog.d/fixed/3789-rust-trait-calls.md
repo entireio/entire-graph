@@ -11,5 +11,7 @@ that it calls. Both Rust engines carry type arguments through supertraits,
 check the wrapped parameter's own `?Sized` bound and distinguish trait
 objects with different auto traits. Method selection checks the receiver's
 type arguments and local trait bounds, including traits named `Send` or
-`Sync`. The Rust identity revision increases to invalidate stale cached
+`Sync`. It distinguishes nested collection types, uses declared type
+defaults and keeps a unique method when only an external bound is
+unknown. The Rust identity revision increases to invalidate stale cached
 calls and owners.

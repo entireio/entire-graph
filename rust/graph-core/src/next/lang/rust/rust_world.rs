@@ -438,6 +438,17 @@ pub(super) enum Call {
     Trait(Reach, Through),
 }
 
+/// Conjunction takes the minimum and alternative proofs the maximum.
+/// An external requirement can preserve a unique target, but cannot
+/// establish priority over a competing method.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    No,
+    Unknown,
+    External,
+    Yes,
+}
+
 /// What a type's `impl` blocks and traits give a method name.
 #[derive(Clone, Copy)]
 enum Member {
@@ -1078,92 +1089,159 @@ impl<'r> Resolver<'r> {
         })
     }
 
-    /// Check the entire receiver pattern before giving any method priority.
-    /// Each nested constraint consumes part of the same lookup budget.
+    /// Bind parameters once for the whole pattern, including nested holders.
     fn matches_arguments(
         &self,
+        ty: Option<At>,
         pattern: &[Val],
         actual: &[Val],
         budget: &mut usize,
-    ) -> Option<bool> {
-        if pattern.len() != actual.len() {
-            // An omitted argument may be inferred or have a default.
-            return None;
-        }
-        let mut bindings = HashMap::new();
-        for (expected, value) in pattern.iter().zip(actual) {
-            let fits = match (expected, value) {
-                (
-                    Val::Bounds {
-                        traits,
-                        param: Some(p),
-                        ..
-                    },
-                    _,
-                ) => {
-                    if bindings.insert(p, value).is_some_and(|prev| prev != value) {
-                        return Some(false);
-                    }
-                    self.meets(value, traits, false, budget)?
-                }
-                (Val::Type(a, left), Val::Type(b, right)) if a == b => {
-                    self.matches_arguments(left, right, budget)?
-                }
-                (Val::Unknown, _) | (_, Val::Unknown) => return None,
-                _ => expected == value,
-            };
-            if !fits {
-                return Some(false);
-            }
-        }
-        Some(true)
+    ) -> Fit {
+        self.match_args(ty, pattern, actual, &mut HashMap::new(), budget)
     }
 
-    /// A local trait is a constraint even if it has a standard marker's name.
-    /// Check both the trait arguments and the implementing type's arguments.
+    fn match_args(
+        &self,
+        ty: Option<At>,
+        pattern: &[Val],
+        actual: &[Val],
+        bindings: &mut HashMap<String, Val>,
+        budget: &mut usize,
+    ) -> Fit {
+        let mut fit = Fit::Yes;
+        for i in 0..pattern.len().max(actual.len()) {
+            let default = if i >= pattern.len().min(actual.len()) {
+                ty.and_then(|at| {
+                    let facts = (self.facts)(self.path(at.0))?;
+                    let end = self.symbol(at).source_end_byte;
+                    let index = (*facts.places.defaults(end).get(i)?)?;
+                    Some(self.value(at.0, &facts, index))
+                })
+            } else {
+                None
+            };
+            let omitted = default.as_deref().unwrap_or(&Val::Unknown);
+            let expected = pattern.get(i).unwrap_or(omitted);
+            let value = actual.get(i).unwrap_or(omitted);
+            fit = fit.min(self.match_value(expected, value, bindings, budget));
+            if fit == Fit::No {
+                break;
+            }
+        }
+        fit
+    }
+
+    fn match_value(
+        &self,
+        expected: &Val,
+        value: &Val,
+        bindings: &mut HashMap<String, Val>,
+        budget: &mut usize,
+    ) -> Fit {
+        if *budget == 0 {
+            return Fit::Unknown;
+        }
+        *budget -= 1;
+        match (expected, value) {
+            (
+                Val::Bounds {
+                    traits,
+                    param: Some(p),
+                    ..
+                },
+                _,
+            ) => {
+                if let Some(prev) = bindings.get(p) {
+                    if matches!(prev, Val::Unknown) || matches!(value, Val::Unknown) {
+                        return Fit::Unknown;
+                    }
+                    if prev != value {
+                        return Fit::No;
+                    }
+                } else {
+                    bindings.insert(p.clone(), value.clone());
+                }
+                self.meets(value, traits, false, budget)
+            }
+            (Val::Type(a, left), Val::Type(b, right)) if a == b => {
+                self.match_args(Some(*a), left, right, bindings, budget)
+            }
+            (Val::Held(a, left), Val::Held(b, right)) if a == b => {
+                self.match_value(left, right, bindings, budget)
+            }
+            (Val::Unknown, _) | (_, Val::Unknown) => Fit::Unknown,
+            _ if expected == value => Fit::Yes,
+            _ => Fit::No,
+        }
+    }
+
+    /// A missing local bound rules out an impl even if a different bound
+    /// is external. Any one matching implementation proves a local bound.
     fn meets(
         &self,
         value: &Val,
         required: &[Bound],
         unsized_parameter: bool,
         budget: &mut usize,
-    ) -> Option<bool> {
+    ) -> Fit {
         if let Val::Bounds {
             traits,
             dynamic,
             param,
         } = value
         {
-            return self.bounds_meet(
+            return match self.bounds_meet(
                 traits,
                 *dynamic,
                 param.as_deref(),
                 required,
                 unsized_parameter,
-            );
+            ) {
+                Some(true) => Fit::Yes,
+                Some(false) => Fit::No,
+                None => Fit::Unknown,
+            };
         }
         let traits = self.traits();
-        let args = match value {
-            Val::Type(_, args) => args.as_ref(),
-            _ => &[],
+        let (ty, args) = match value {
+            Val::Type(at, args) => (Some(*at), args.as_ref()),
+            _ => (None, &[][..]),
         };
+        let mut fit = Fit::Yes;
         for bound in required.iter().filter(|b| !b.external_marker()) {
-            let &t = traits.by_symbol.get(&bound.at?)?;
-            let group = traits.groups.get(&(t, Some(value.key()?)));
-            let mut found = false;
+            let Some(&t) = bound.at.and_then(|at| traits.by_symbol.get(&at)) else {
+                fit = fit.min(Fit::External);
+                continue;
+            };
+            let Some(key) = value.key() else {
+                fit = fit.min(Fit::Unknown);
+                continue;
+            };
+            let group = traits.groups.get(&(t, Some(key)));
+            let mut found = if traits.all[t].blanket {
+                Fit::Unknown
+            } else {
+                Fit::No
+            };
             for i in group.into_iter().flat_map(|g| g.near(bound)) {
-                *budget = budget.checked_sub(1)?;
+                if *budget == 0 {
+                    return Fit::Unknown;
+                }
+                *budget -= 1;
                 let im = &traits.impls[i];
-                if bound.agrees(&im.arguments) && self.matches_arguments(&im.on, args, budget)? {
-                    found = true;
-                    break;
+                if bound.agrees(&im.arguments) {
+                    found = found.max(self.matches_arguments(ty, &im.on, args, budget));
+                    if found == Fit::Yes {
+                        break;
+                    }
                 }
             }
-            if !found {
-                return (!traits.all[t].blanket).then_some(false);
+            fit = fit.min(found);
+            if fit == Fit::No {
+                break;
             }
         }
-        Some(true)
+        fit
     }
 
     fn type_method(&self, ty: At, arguments: &[Val], name: &str) -> Member {
@@ -1199,27 +1277,35 @@ impl<'r> Resolver<'r> {
         let mut budget = MAX_TRAITS;
         let mut applies = |i: usize| {
             budget = budget.checked_sub(1)?;
-            self.matches_arguments(&traits.impls[i].on, arguments, &mut budget)
+            match self.matches_arguments(Some(ty), &traits.impls[i].on, arguments, &mut budget) {
+                Fit::Unknown => None,
+                fit => Some(fit),
+            }
         };
         let mut own = None;
         for &m in given.into_iter().flat_map(|g| &g.own) {
-            if applies(*traits.owner.get(&m)?)? && (!dot || takes(m) != Takes::None) {
-                if own.replace(m).is_some() {
-                    return Some(Member::Several);
-                }
+            if dot && takes(m) == Takes::None {
+                continue;
+            }
+            let fit = applies(*traits.owner.get(&m)?)?;
+            if fit != Fit::No && own.replace((m, fit)).is_some() {
+                return Some(Member::Several);
             }
         }
-        if own.is_some_and(|m| !dot || takes(m) == Takes::Pointer) {
-            return own.map(Member::Own);
+        if let Some((m, Fit::Yes)) = own {
+            if !dot || takes(m) == Takes::Pointer {
+                return Some(Member::Own(m));
+            }
         }
-        let relevant = |m| !dot || own.is_none_or(|o| takes(m) < takes(o));
+        let relevant =
+            |m| !dot || own.is_none_or(|(o, fit)| fit != Fit::Yes || takes(m) < takes(o));
         let mut other = None;
         for &m in given.into_iter().flat_map(|g| &g.of_traits) {
             if !relevant(m) {
                 continue;
             }
             if let Some(&i) = traits.owner.get(&m) {
-                if (dot && takes(m) == Takes::None) || !applies(i)? {
+                if (dot && takes(m) == Takes::None) || applies(i)? == Fit::No {
                     continue;
                 }
             }
@@ -1237,15 +1323,16 @@ impl<'r> Resolver<'r> {
                 && !self.symbol(m).bodyless
                 && (!dot || takes(m) != Takes::None)
                 && relevant(m)
-                && applies(i)?
+                && applies(i)? != Fit::No
                 && other.replace(Member::Inherited(m)).is_some()
             {
                 return Some(Member::Several);
             }
         }
         Some(match (own, other) {
+            (Some((_, Fit::External)), Some(_)) => return None,
             (Some(_), Some(_)) => Member::Several,
-            (Some(m), None) => Member::Own(m),
+            (Some((m, _)), None) => Member::Own(m),
             (None, m) => m.unwrap_or(Member::Missing),
         })
     }
@@ -1261,7 +1348,7 @@ impl<'r> Resolver<'r> {
         };
         let traits = self.traits();
         let mut budget = MAX_TRAITS;
-        let mut meets = |im: &Pointed| {
+        let mut meets = |im: &Pointed, specific: bool| {
             if im.dynamic {
                 let Val::Bounds {
                     traits,
@@ -1269,16 +1356,20 @@ impl<'r> Resolver<'r> {
                     ..
                 } = held
                 else {
-                    return Some(false);
+                    return Fit::No;
                 };
-                return Some(
-                    traits.len() == im.bounds.len() && traits.iter().all(|b| im.bounds.contains(b)),
-                );
+                return if traits.len() == im.bounds.len()
+                    && traits.iter().all(|b| im.bounds.contains(b))
+                {
+                    Fit::Yes
+                } else {
+                    Fit::No
+                };
             }
-            if let Val::Type(_, args) = held {
+            if let Val::Type(at, args) = held {
                 let pattern = &traits.impls[im.index].on;
-                if !pattern.is_empty() {
-                    return self.matches_arguments(pattern, args, &mut budget);
+                if specific {
+                    return self.matches_arguments(Some(*at), pattern, args, &mut budget);
                 }
             }
             self.meets(held, &im.bounds, im.unsized_parameter, &mut budget)
@@ -1286,10 +1377,16 @@ impl<'r> Resolver<'r> {
         let impls = [ty, None]
             .into_iter()
             .take(1 + usize::from(ty.is_some()))
-            .filter_map(|held| traits.pointers.get(&(pointer, held)))
-            .flatten();
+            .flat_map(|held| {
+                traits
+                    .pointers
+                    .get(&(pointer, held))
+                    .into_iter()
+                    .flatten()
+                    .map(move |im| (im, held.is_some()))
+            });
         let mut found = None;
-        for (i, im) in impls.enumerate() {
+        for (i, (im, specific)) in impls.enumerate() {
             if i == MAX_TRAITS {
                 return Some(Member::Several);
             }
@@ -1303,9 +1400,9 @@ impl<'r> Resolver<'r> {
             let Some(given) = given.or_else(default) else {
                 continue;
             };
-            match meets(im) {
-                Some(true) if found.is_none() => found = Some(given),
-                Some(false) => {}
+            match meets(im, specific) {
+                Fit::Yes if found.is_none() => found = Some(given),
+                Fit::No => {}
                 _ => return Some(Member::Several),
             }
         }
@@ -1643,8 +1740,14 @@ impl<'r> Resolver<'r> {
                 )
                 .map_or_else(|| self.unreached(&traits), |r| Call::Trait(r, through))
             }
-            // A concrete type at the end of other calls is left to the
-            // passes that read those.
+            // The chain passes handle concrete methods, but lose the type
+            // arguments needed to choose an inherited default.
+            Val::Type(at, arguments) if through == Through::Result && given.is_none() => {
+                match self.value_method(at, &arguments, &site.name) {
+                    member @ Member::Inherited(_) => member.call(through),
+                    _ => Call::Undecided,
+                }
+            }
             Val::Type(..) if through == Through::Result => Call::Undecided,
             Val::Type(..) if own => Call::Nothing,
             Val::Type(at, arguments) => match given {
@@ -1756,6 +1859,7 @@ impl<'r> Resolver<'r> {
             return None;
         }
         let (mut ty, mut through) = match facts.places.origin(value)? {
+            Origin::Returned(index) => ((*self.value(file, facts, index)).clone(), Through::Result),
             Origin::Type(index) => ((*self.value(file, facts, index)).clone(), Through::Local),
             Origin::Value(value) => self.evaluate(file, facts, value, depth + 1)?,
         };
@@ -1788,8 +1892,12 @@ impl<'r> Resolver<'r> {
             while let Val::Held(Holder::Pointer(_), inner) = held {
                 held = inner;
             }
-            if matches!(held, Val::Held(Holder::Many, _)) && matches!(&**name, "get" | "get_mut") {
-                return Some((Val::Held(Holder::Maybe, Box::new(held.clone())), true));
+            if matches!(held, Val::Held(Holder::Many(_), _)) && matches!(&**name, "get" | "get_mut")
+            {
+                return Some((
+                    Val::Held(Holder::Maybe("Option"), Box::new(held.clone())),
+                    true,
+                ));
             }
             return Some((self.returned(ty, name, false)?, true));
         }
@@ -1806,8 +1914,8 @@ impl<'r> Resolver<'r> {
                 let field = self.value(at.0, &facts, field);
                 Some((substitute(&field, &given).within_limit(), false))
             }
-            (Step::Element, Val::Held(Holder::Many, held))
-            | (Step::Unwrap, Val::Held(Holder::Maybe, held)) => Some((*held, true)),
+            (Step::Element, Val::Held(Holder::Many(_), held))
+            | (Step::Unwrap, Val::Held(Holder::Maybe(_), held)) => Some((*held, true)),
             _ => None,
         }
     }
@@ -1847,24 +1955,26 @@ impl<'r> Resolver<'r> {
         let (method, given) = match &ty {
             Val::Held(holder, held) => {
                 let held = || (**held).clone();
-                let some = |v| Some(Val::Held(Holder::Maybe, Box::new(v)));
+                let some = |v| Some(Val::Held(Holder::Maybe("Option"), Box::new(v)));
                 return match (holder, name) {
-                    (Holder::Maybe | Holder::Many, _) if SAME.contains(&name) => Some(ty),
-                    (Holder::Maybe, "expect" | "unwrap" | "unwrap_or" | "unwrap_or_else") => {
+                    (Holder::Maybe(_) | Holder::Many(_), _) if SAME.contains(&name) => Some(ty),
+                    (Holder::Maybe(_), "expect" | "unwrap" | "unwrap_or" | "unwrap_or_else") => {
                         Some(held())
                     }
-                    (Holder::Maybe, "ok" | "ok_or" | "ok_or_else") => Some(ty),
-                    (Holder::Many, "drain" | "into_iter" | "iter" | "iter_mut" | "rev") => Some(ty),
+                    (Holder::Maybe(_), "ok" | "ok_or" | "ok_or_else") => Some(ty),
+                    (Holder::Many(_), "drain" | "into_iter" | "iter" | "iter_mut" | "rev") => {
+                        Some(ty)
+                    }
                     (
-                        Holder::Many,
+                        Holder::Many(_),
                         "first" | "first_mut" | "get" | "get_mut" | "last" | "last_mut" | "next"
                         | "pop" | "pop_back" | "pop_front",
                     ) => some(held()),
-                    (Holder::Many, "remove" | "swap_remove") => Some(held()),
+                    (Holder::Many(_), "remove" | "swap_remove") => Some(held()),
                     (Holder::Cell, "borrow" | "borrow_mut" | "get_mut" | "into_inner") => {
                         Some(held())
                     }
-                    (Holder::Lock, "lock" | "read" | "write") => some(held()),
+                    (Holder::Lock(_), "lock" | "read" | "write") => some(held()),
                     _ => None,
                 };
             }

@@ -5019,15 +5019,79 @@ impl Plain { fn go(&self) {} }
 #[cfg(windows)]
 impl Plain { fn go(&self) {} }
 fn variants(h: Holder<Plain>) { h.item.go(); }
+fn vector(h: Holder<Store<Vec<u8>>>) { h.item.load(); }
+fn other(h: Holder<Store<Option<u8>>>) { h.item.load(); }
 ";
-    // The one for `Vec<T>` may apply too, as its argument is not told.
-    assert!(rust_lines(lib, "first").is_empty());
-    let lib = lib.replace("impl<T> Store<Vec<T>> { fn load(&self) {} }", "");
-    assert_eq!(rust_lines(&lib, "first"), [4]);
-    assert_eq!(rust_lines(&lib, "second"), [5]);
-    assert_eq!(rust_lines(&lib, "named"), [6]);
-    assert!(rust_lines(&lib, "unknown").is_empty());
-    assert_eq!(rust_lines(&lib, "variants"), [14]);
+    assert_eq!(rust_lines(lib, "first"), [4]);
+    assert_eq!(rust_lines(lib, "second"), [5]);
+    assert_eq!(rust_lines(lib, "named"), [6]);
+    assert_eq!(rust_lines(lib, "vector"), [7]);
+    assert!(rust_lines(lib, "other").is_empty());
+    assert!(rust_lines(lib, "unknown").is_empty());
+    assert_eq!(rust_lines(lib, "variants"), [14]);
+}
+
+#[test]
+fn rust_nested_arguments_share_bindings_and_check_every_constraint() {
+    let lib = "struct Pair<T,U>(T,U);
+#[derive(Clone)] struct Good;
+struct Bad;
+trait Allowed {}
+impl Allowed for Good {}
+impl<T: Clone + Allowed> Pair<Vec<T>,T> { fn read(&self) {} }
+fn same(x: &Pair<Vec<Good>,Good>) { x.read(); }
+fn different(x: &Pair<Vec<Good>,Bad>) { x.read(); }
+fn denied(x: &Pair<Vec<Bad>,Bad>) { x.read(); }
+fn wrong_holder(x: &Pair<std::collections::VecDeque<Good>,Good>) { x.read(); }
+";
+    assert_eq!(rust_lines(lib, "same"), [6]);
+    for caller in ["different", "denied", "wrong_holder"] {
+        assert!(rust_lines(lib, caller).is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_generic_defaults_and_external_bounds_keep_unique_targets() {
+    let lib = "struct Store<T = u8>(T);
+trait Save { fn save(&self) {} fn make() {} }
+impl<T> Save for Store<T> {}
+impl Store { fn byte(&self) {} }
+impl<T> Store<T> { fn load(&self) {} }
+impl<T: Clone> Store<T> { fn dup(&self) {} }
+fn omitted(x: &Store) { x.load(); }
+fn explicit(x: &Store<u8>) { x.byte(); }
+fn wrong(x: &Store<u16>) { x.byte(); }
+fn outside(x: &Store<u32>) { x.dup(); }
+fn borrowed(x: &Store<&str>) { x.dup(); }
+fn source() -> Store<u32> { loop {} }
+fn result() { source().save(); }
+fn path() { Store::make(); }
+";
+    assert_eq!(rust_lines(lib, "omitted"), [5]);
+    assert_eq!(rust_lines(lib, "explicit"), [4]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert_eq!(rust_lines(lib, "outside"), [6]);
+    assert_eq!(rust_lines(lib, "borrowed"), [6]);
+    assert_eq!(rust_lines(lib, "result"), [2, 12]);
+    assert_eq!(rust_lines(lib, "path"), [2]);
+}
+
+#[test]
+fn rust_an_external_bound_cannot_decide_between_methods() {
+    let lib = "struct Store<T>(T);
+trait Save { fn save(&self) {} }
+impl<T> Save for Store<T> {}
+impl<T: Remote> Store<T> { fn save(&self) {} }
+fn unknown(x: &Store<u32>) { x.save(); }
+";
+    assert!(rust_lines(lib, "unknown").is_empty());
+    let lib = "struct Store<T>(T);
+trait Save { fn save(&self) {} }
+impl<T> Save for Store<T> {}
+fn make() -> Store<u32> { loop {} }
+fn shadow(make: fn() -> u8) { make().save(); }
+";
+    assert!(!rust_lines(lib, "shadow").contains(&2));
 }
 
 #[test]
