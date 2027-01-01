@@ -116,16 +116,32 @@ fn bounds(node: Node, src: &[u8]) -> Option<std::ops::Range<usize>> {
     (text.len() > open).then(|| open..text.len() - 1)
 }
 
-pub(super) fn plain(node: Node, src: &[u8]) -> Option<&str> {
+pub(super) fn plain(node: Node, src: &[u8]) -> Option<std::borrow::Cow<'_, str>> {
     let span = bounds(node, src)?;
-    if node.children().iter().any(|n| n.ty() != b"string_content") {
+    let bytes = &node.text(src)[span.clone()];
+    if node
+        .children()
+        .iter()
+        .any(|n| !matches!(n.ty(), b"string_content" | b"escape_sequence"))
+    {
         return None;
     }
-    std::str::from_utf8(&node.text(src)[span]).ok()
+    if !bytes.contains(&b'\\') {
+        return Some(std::str::from_utf8(bytes).ok()?.into());
+    }
+    let mut out = Text::default();
+    append(node, src, span, false, &mut out);
+    if out.bytes.contains(&(HOLE as u8)) {
+        return None;
+    }
+    Some(String::from_utf8(out.bytes).ok()?.into())
 }
 
-fn append(node: Node, src: &[u8], span: std::ops::Range<usize>, raw: bool, out: &mut Text) {
+fn append(node: Node, src: &[u8], span: std::ops::Range<usize>, raw_heredoc: bool, out: &mut Text) {
     let text = node.text(src);
+    // Single quotes and %q only consume escapes for a backslash
+    // or a delimiter. A single-quoted heredoc keeps every backslash.
+    let single = node.ty() == b"string" && (text.starts_with(b"'") || text.starts_with(b"%q"));
     let base = node.start();
     let holes: Vec<_> = node
         .children()
@@ -142,7 +158,16 @@ fn append(node: Node, src: &[u8], span: std::ops::Range<usize>, raw: bool, out: 
             continue;
         }
         let b = text[i];
-        if b == b'\\' && !raw {
+        if b == b'\\' && single && i + 1 < span.end {
+            let next = text[i + 1];
+            if next == b'\\' || next == text[span.start - 1] || next == text[span.end] {
+                out.push(next, base + i);
+                i += 2;
+            } else {
+                out.push(b, base + i);
+                i += 1;
+            }
+        } else if b == b'\\' && !raw_heredoc && !single {
             let next = text.get(i + 1).copied().unwrap_or(0);
             let at = base + i;
             i += 2;
@@ -150,7 +175,11 @@ fn append(node: Node, src: &[u8], span: std::ops::Range<usize>, raw: bool, out: 
                 b'\n' => {}
                 b'\r' if text.get(i) == Some(&b'\n') => i += 1,
                 b'n' => out.push(b'\n', at),
-                b't' | b'r' | b's' | b'v' | b'f' => out.push(b' ', at),
+                b't' => out.push(b'\t', at),
+                b'r' => out.push(b'\r', at),
+                b's' => out.push(b' ', at),
+                b'v' => out.push(11, at),
+                b'f' => out.push(12, at),
                 b'x' | b'0'..=b'7' => {
                     let (radix, max) = if next == b'x' {
                         (16, 2)
@@ -253,12 +282,33 @@ fn log_method(name: &str) -> bool {
     )
 }
 
+fn logger(node: Node, src: &[u8]) -> bool {
+    let name = match node.ty() {
+        b"identifier" | b"instance_variable" | b"class_variable" | b"global_variable"
+        | b"constant" => node,
+        b"call" if node.field(b"arguments").is_none() => {
+            let Some(method) = node.field(b"method") else {
+                return false;
+            };
+            method
+        }
+        _ => return false,
+    };
+    let name = name.text_str(src).trim_start_matches(['@', '$']);
+    name.eq_ignore_ascii_case("logger")
+        || name.eq_ignore_ascii_case("log")
+        || name.ends_with("_logger")
+}
+
 /// A test description is prose, but its block contains ordinary code.
 /// Only a lazy logger treats the block result as its message.
 pub(super) fn block_context(call: Node, src: &[u8]) -> Use {
     if call
-        .field(b"method")
-        .is_some_and(|m| log_method(m.text_str(src)))
+        .field(b"receiver")
+        .is_some_and(|receiver| logger(receiver, src))
+        && call
+            .field(b"method")
+            .is_some_and(|m| log_method(m.text_str(src)))
     {
         Use::Prose
     } else {
@@ -426,14 +476,7 @@ pub(super) fn expression(
     for part in operands(node, src) {
         if let Some(span) = bounds(part, src) {
             if used != Use::Prose {
-                let text = part.text(src);
-                append(
-                    part,
-                    src,
-                    span,
-                    text.starts_with(b"'") || text.starts_with(b"%q"),
-                    &mut out,
-                );
+                append(part, src, span, false, &mut out);
             }
             nested.extend(
                 part.children()

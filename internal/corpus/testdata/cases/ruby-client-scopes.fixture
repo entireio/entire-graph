@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 1167
+file "api.rb" 1421
 class Api
   BASE = "/api"
   def request
@@ -42,6 +42,14 @@ class Api
     cache.fetch("/active")
     [1].each { cache = {} }
     cache.fetch("/stale")
+  end
+  def joined(key)
+    HTTP.get(["/api", "users"].join("/"))
+    path = ["/pages/", "index"].join
+    HTTP.get(path)
+    HTTP.get(["/unknown", key].join("/"))
+    HTTP.get(["/hidden", "part"].join(key))
+    cache.fetch(["/cache", "item"].join("/"))
   end
 end
 module Boot

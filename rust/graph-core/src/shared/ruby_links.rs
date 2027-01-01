@@ -1,7 +1,7 @@
 //! Resolve Ruby SQL and outbound requests from the same isolated syntax tree.
 //! Mounted by both engines so each uses its own node and record types.
 use super::{diagnostic, tree_sitter_ruby, ts_tree_root_node, Node, Parser};
-use crate::edges::{append_evidence, services, sql_tables};
+use crate::edges::{append_evidence, routes, services, sql_tables};
 use crate::model::{Diagnostic, Evidence, File, Relation};
 use crate::sql_catalog::Catalog;
 use crate::sql_statement as statement;
@@ -12,6 +12,16 @@ mod http;
 #[path = "ruby_links/literals.rs"]
 mod literals;
 
+// Fast only needs masks where the route scanner could produce a
+// handler. Reuse its candidate matcher, then let the tree decide
+// which calls are outbound. Full also needs SQL and argument-less syntax.
+fn needs_tree(src: &[u8], full: bool) -> bool {
+    if !src.iter().any(|c| matches!(c, b'"' | b'\'' | b'%' | b'<')) {
+        return false;
+    }
+    full || (src.contains(&b'(') && routes::route_call().is_match(&String::from_utf8_lossy(src)))
+}
+
 /// Return the byte ranges of client calls to exclude from route inference
 /// in fast and full. Only full supplies a catalog and emits dependencies.
 pub(crate) fn resolve(
@@ -20,7 +30,7 @@ pub(crate) fn resolve(
     emit: &mut dyn FnMut(Relation),
 ) -> Result<Vec<(usize, usize)>, Diagnostic> {
     let src = file.content.as_slice();
-    if !src.iter().any(|c| matches!(c, b'"' | b'\'' | b'%' | b'<')) {
+    if !needs_tree(src, catalog.is_some()) {
         return Ok(Vec::new());
     }
     let mut parser = Parser::new(unsafe { tree_sitter_ruby() });
@@ -31,8 +41,11 @@ pub(crate) fn resolve(
             "Ruby system link scan exceeded 5s".into(),
         );
         failure.language = "Ruby".into();
-        failure.effect_on_semantic_completeness =
-            "Ruby SQL and HTTP dependencies may be missing".into();
+        failure.effect_on_semantic_completeness = if catalog.is_some() {
+            "Ruby SQL and HTTP dependencies may be missing and route inference may include client calls"
+        } else {
+            "Ruby route inference may include outbound client calls"
+        }.into();
         return Err(failure);
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
@@ -42,10 +55,11 @@ pub(crate) fn resolve(
         .symbols
         .iter()
         .filter(|s| {
-            matches!(
-                s.kind.as_str(),
-                "class" | "method" | "function" | "task" | "test" | "module"
-            )
+            catalog.is_some()
+                && matches!(
+                    s.kind.as_str(),
+                    "class" | "method" | "function" | "task" | "test" | "module"
+                )
         })
         .collect();
     owners.sort_by_key(|s| (s.source_start_byte, std::cmp::Reverse(s.source_end_byte)));
@@ -257,4 +271,20 @@ fn mapping(class: Node, src: &[u8]) -> Option<Site> {
         kind: "orm_table",
         at: value.start(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_tree;
+
+    #[test]
+    fn ruby_fast_only_parses_possible_route_calls() {
+        assert!(!needs_tree(
+            br#"db.execute("SELECT * FROM authors")"#,
+            false
+        ));
+        assert!(!needs_tree(br#"logger.info("hello")"#, false));
+        assert!(needs_tree(br#"client.get ("/items")"#, false));
+        assert!(needs_tree(br#"db.execute("SELECT * FROM authors")"#, true));
+    }
 }

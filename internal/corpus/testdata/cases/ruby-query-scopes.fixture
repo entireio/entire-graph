@@ -5,7 +5,7 @@ CREATE TABLE authors(id int);
 CREATE TABLE recent(id int);
 CREATE VIEW listed AS SELECT * FROM authors;
 
-file "reader.rb" 749
+file "reader.rb" 1171
 class Reader
   def temporary
     db.execute("CREATE TEMP TABLE books(id int); SELECT * FROM app.books")
@@ -28,5 +28,19 @@ class Reader
   end
   def escaped
     logger.info(db.execute("SELECT * FROM\s\x61uthors"))
+  end
+  def quoted
+    db.execute('SELECT * FROM authors WHERE name = \'active\'')
+    db.execute(%q{SELECT * FROM listed WHERE name = 'a\}b'})
+  end
+  def spans
+    Tracing.trace("db") do
+      rows = conn.select_all("SELECT * FROM authors")
+    end
+    error do
+      rows = conn.select_rows("SELECT * FROM listed")
+    end
+    App.logger.trace { "SELECT * FROM recent" }
+    @logger.error { "SELECT * FROM app.books" }
   end
 end

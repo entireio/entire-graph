@@ -346,6 +346,68 @@ end"#,
     }
 
     #[test]
+    fn ruby_quoted_queries_and_executable_blocks_keep_reads() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE users(id int); CREATE TABLE notes(id int);",
+                ),
+                (
+                    "reader.rb",
+                    r#"class Reader
+  def quoted
+    db.execute('SELECT * FROM users WHERE name = \'active\'')
+    db.execute('SELECT * FROM \x6eotes')
+  end
+  def span
+    Tracing.trace("db") { conn.select_all("SELECT * FROM users") }
+    App.logger.trace { "SELECT * FROM notes" }
+  end
+  def handler
+    error do
+      conn.select_rows("SELECT * FROM users")
+    end
+    @logger.error { "SELECT * FROM notes" }
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows.iter().all(|r| r.to_id.ends_with(":users")));
+    }
+
+    #[test]
+    fn ruby_literal_joins_require_every_item_and_separator() {
+        let mut paths: Vec<_> = links(
+            true,
+            &[(
+                "client.rb",
+                r#"class Client
+  def read(id)
+    HTTP.get(["/api", "users"].join("/"))
+    HTTP.get(['/it\'s/', 'here'].join)
+    HTTP.get(["/other", id].join("/"))
+    HTTP.get(["/prefix", "suffix"].join(id))
+    cache.fetch(["/not", "http"].join("/"))
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        )
+        .into_iter()
+        .map(|r| r.to_id)
+        .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            ["external:route:/api/users", "external:route:/it's/here"]
+        );
+    }
+
+    #[test]
     fn ruby_outbound_literal_does_not_call_its_own_container() {
         let sources = [(
             "requests.rb",

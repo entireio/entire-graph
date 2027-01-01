@@ -8,6 +8,13 @@ cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api
 cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.connect -> external:route:/updates # outbound client call mistaken for a local route registration
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/key # client was reassigned to a hash
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/stale # captured client became a hash inside a block
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/ # standalone separator from an array join
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/api # literal array prefix only, preserving /api/users
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/cache # array prefix in a cache key lookup
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/cache/item # joined cache key lookup
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/hidden # incomplete joined path with a dynamic separator
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/list # path value borrowed from a different method, preserving /pages/index here
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/unknown # incomplete joined path with a dynamic array item
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:#{host}/ready" # dynamic host excluded from the path, preserving /ready
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:/live?key=#{id}" # interpolated query excluded from the path, preserving /live
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request

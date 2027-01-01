@@ -315,6 +315,10 @@ impl Bindings {
                 b"call" => {
                     let method = part.field(b"method")?.text(src);
                     let receiver = part.field(b"receiver");
+                    if method == b"join" && receiver.is_some_and(|r| r.ty() == b"array") {
+                        join_array(part, receiver?, src, &mut path)?;
+                        continue;
+                    }
                     if method == b"freeze" && part.field(b"arguments").is_none() {
                         parts.push(receiver?);
                         continue;
@@ -335,7 +339,7 @@ impl Bindings {
                 }
                 b"string" => {
                     if let Some(value) = plain(part, src) {
-                        path.push_str(value);
+                        path.push_str(&value);
                         continue;
                     }
                     if binding {
@@ -372,4 +376,39 @@ impl Bindings {
         }
         (!path.is_empty() && path.len() <= 8192).then_some(path)
     }
+}
+
+// Accept only a literal array and an optional literal separator. A
+// dynamic item cannot be dropped without inventing a different URL.
+fn join_array(call: Node, array: Node, src: &[u8], path: &mut String) -> Option<()> {
+    if call.field(b"block").is_some() {
+        return None;
+    }
+    let mut args = call
+        .field(b"arguments")
+        .into_iter()
+        .flat_map(|n| n.children())
+        .filter(|c| c.ty() != b"comment");
+    let separator = match args.next() {
+        Some(arg) => plain(arg, src)?,
+        None => "".into(),
+    };
+    if args.next().is_some() {
+        return None;
+    }
+    for (i, item) in array
+        .children()
+        .into_iter()
+        .filter(|c| c.ty() != b"comment")
+        .enumerate()
+    {
+        let value = plain(item, src)?;
+        let sep = if i == 0 { "" } else { separator.as_ref() };
+        if path.len() + sep.len() + value.len() > 8192 {
+            return None;
+        }
+        path.push_str(sep);
+        path.push_str(&value);
+    }
+    Some(())
 }

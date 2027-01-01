@@ -36,3 +36,13 @@ Requests follow the active binding and belong to the method, module, task or tes
 - HANDLES_ROUTE Ruby:api.rb:method:Api.configured -> external:route:/configured
 + USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books
 - USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:notes
++ HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/api/users
++ HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/pages/index
+- HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/unknown
+- HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/hidden/part
+- HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/cache/item
+- HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/
+- HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/api
+- HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/cache
+- HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/hidden
+- HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/list
