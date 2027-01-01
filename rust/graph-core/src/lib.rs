@@ -36,6 +36,8 @@ mod syntax;
 #[doc(hidden)]
 pub use syntax::isolation::serve as serve_parser_worker;
 pub use syntax::isolation::PARSER_EXECUTABLE;
+#[doc(hidden)]
+pub use syntax::sql_tables::project_values as project_sql_values;
 mod unicode;
 mod yaml;
 use model::*;

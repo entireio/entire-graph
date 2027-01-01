@@ -40,7 +40,7 @@ pub(crate) mod services;
 pub(crate) mod signature;
 mod solidity;
 mod specialists;
-#[path = "next/lang/data/query_tables.rs"]
+#[path = "shared/sql_catalog.rs"]
 pub mod sql_catalog;
 mod sql_tables;
 mod swift_exposure;
