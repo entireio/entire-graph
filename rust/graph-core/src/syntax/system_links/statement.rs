@@ -464,7 +464,6 @@ struct Scope {
 
 impl Scope {
     fn push(&mut self, name: String) {
-        let name = name.to_ascii_lowercase();
         *self.count.entry(name.clone()).or_default() += 1;
         self.names.push(name);
     }
@@ -476,9 +475,7 @@ impl Scope {
         }
     }
     fn holds(&self, name: &str) -> bool {
-        self.count
-            .get(&name.to_ascii_lowercase())
-            .is_some_and(|&n| n > 0)
+        self.count.get(name).is_some_and(|&n| n > 0)
     }
 }
 
@@ -589,7 +586,10 @@ pub fn read(text: &str) -> Option<Statement> {
                     parent.query |= ended.query;
                 } else if ended.query {
                     if let Some(name) = parent.pending.take() {
-                        ctes.push(name);
+                        // Recursive names were already visible inside their body.
+                        if !parent.recursive {
+                            ctes.push(name);
+                        }
                     }
                     if punct(i + 1, b',') {
                         i += 1;
@@ -604,8 +604,7 @@ pub fn read(text: &str) -> Option<Statement> {
                             found.extend(read.into_iter().filter(|f| {
                                 f.site.write
                                     || f.site.table.len() > 1
-                                    || !names
-                                        .contains(f.site.table[0].to_ascii_lowercase().as_str())
+                                    || !names.contains(f.site.table[0].as_str())
                             }));
                         }
                     }
@@ -746,7 +745,7 @@ pub fn read(text: &str) -> Option<Statement> {
                 } else {
                     let name = match token.kind {
                         Kind::Word if !keyword(&word) => word,
-                        Kind::Quoted => text[token.start + 1..token.end - 1].to_owned(),
+                        Kind::Quoted => plain(text, token),
                         Kind::Hole => HOLE.to_string(),
                         _ => return None,
                     };
@@ -976,7 +975,7 @@ fn comma_before(tokens: &[Token], i: usize) -> bool {
     i >= 2 && tokens[i - 2].kind == Kind::Punct(b',')
 }
 
-/// The name of an alias, folded as table names are.
+/// Normalize identifiers once, before comparing aliases, CTEs and table names.
 fn plain(text: &str, token: &Token) -> String {
     match token.kind {
         Kind::Quoted if text[token.start..].starts_with('[') => {
@@ -1009,11 +1008,7 @@ fn object(text: &str, tokens: &[Token], mut i: usize) -> Option<(Option<Vec<Stri
             Kind::Quoted => {
                 let inner = text.get(token.start + 1..token.end - 1)?;
                 known &= !inner.is_empty() && !inner.contains(HOLE) && !inner.contains(['{', '%']);
-                parts.push(if text[token.start..].starts_with('[') {
-                    inner.to_ascii_lowercase()
-                } else {
-                    inner.to_owned()
-                });
+                parts.push(plain(text, token));
             }
             Kind::Hole | Kind::Param => {
                 known = false;
@@ -1125,6 +1120,37 @@ mod tests {
             ("WITH a AS (VALUES (1)) SELECT * FROM app.a", vec!["app.a"]),
         ] {
             assert_eq!(tables(query), expected, "{query}");
+        }
+    }
+
+    #[test]
+    fn cte_names_use_the_same_case_rules_as_their_references() {
+        for (sql, want) in [
+            (r#"WITH "Users" AS (SELECT 1) SELECT * FROM users"#, "users"),
+            (r#"WITH users AS (SELECT 1) SELECT * FROM "Users""#, "Users"),
+            (r#"WITH USERS AS (SELECT 1) SELECT * FROM "users""#, ""),
+            (r#"WITH "Users" AS (SELECT 1) SELECT * FROM "Users""#, ""),
+            ("WITH [USERS] AS (SELECT 1) SELECT * FROM users", ""),
+            ("WITH `Users` AS (SELECT 1) SELECT * FROM USERS", "users"),
+            (
+                r#"WITH RECURSIVE "Users" AS (SELECT * FROM users) SELECT * FROM "Users""#,
+                "users",
+            ),
+            (
+                r#"WITH RECURSIVE t AS (SELECT * FROM "Users"), USERS AS (SELECT 1) SELECT * FROM t"#,
+                "Users",
+            ),
+            (
+                r#"WITH RECURSIVE t AS (SELECT * FROM "Users"), "Users" AS (SELECT 1) SELECT * FROM t"#,
+                "",
+            ),
+            (
+                r#"WITH users AS (SELECT 1) SELECT * FROM app.users"#,
+                "app.users",
+            ),
+        ] {
+            assert!(read(sql).is_some(), "{sql}");
+            assert_eq!(tables(sql).join(" "), want, "{sql}");
         }
     }
 

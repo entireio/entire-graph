@@ -1,5 +1,5 @@
 //! Ruby fetch also reads environment variables, hashes and caches.
-//! Check the receiver of this call before considering its first argument.
+//! Choose the request target from the receiver and method together.
 use super::{literals::plain, HashMap, Node};
 
 #[derive(Default)]
@@ -24,6 +24,7 @@ struct Scope {
 #[derive(Clone, PartialEq)]
 enum Value {
     Client,
+    NetHttpClass,
     Text(String),
     Unknown,
 }
@@ -57,6 +58,11 @@ fn session(n: Node, src: &[u8]) -> bool {
     n.field(b"method").is_some_and(|m| m.text(src) == b"start")
         && n.field(b"receiver")
             .is_some_and(|r| matches!(r.text(src), b"Net::HTTP" | b"::Net::HTTP"))
+}
+
+pub(super) struct Target {
+    first: Node,
+    host_path: Option<Node>,
 }
 
 impl Bindings {
@@ -172,7 +178,9 @@ impl Bindings {
                                 // just because a fallback constructor is present.
                                 match self.lookup(l, src) {
                                     Some(Value::Client) => Value::Client,
+                                    Some(Value::NetHttpClass) => Value::NetHttpClass,
                                     Some(_) => Value::Unknown,
+                                    None if self.net_http_class(right, src) => Value::NetHttpClass,
                                     None if self.client(right, src) => Value::Client,
                                     None => Value::Unknown,
                                 }
@@ -208,7 +216,20 @@ impl Bindings {
         None
     }
 
+    fn net_http_class(&self, n: Node, src: &[u8]) -> bool {
+        match n.ty() {
+            b"scope_resolution" => matches!(n.text(src), b"Net::HTTP" | b"::Net::HTTP"),
+            b"identifier" | b"constant" | b"instance_variable" => {
+                matches!(self.lookup(n, src), Some(Value::NetHttpClass))
+            }
+            _ => false,
+        }
+    }
+
     fn value(&self, n: Node, src: &[u8]) -> Value {
+        if self.net_http_class(n, src) {
+            return Value::NetHttpClass;
+        }
         if self.client(n, src) {
             return Value::Client;
         }
@@ -247,12 +268,13 @@ impl Bindings {
         }
         self.lookup(n, src).map_or_else(
             || client_name(n.text_str(src).trim_start_matches("::")),
-            |v| matches!(v, Value::Client),
+            |v| matches!(v, Value::Client | Value::NetHttpClass),
         )
     }
 
-    pub(super) fn request(&self, call: Node, src: &[u8]) -> Option<(&'static str, Node)> {
-        let method = match call.field(b"method")?.text(src) {
+    pub(super) fn request(&self, call: Node, src: &[u8]) -> Option<(&'static str, Target)> {
+        let verb = call.field(b"method")?.text(src);
+        let method = match verb {
             b"fetch" | b"get" | b"get_response" => "GET",
             b"post" => "POST",
             b"put" => "PUT",
@@ -261,21 +283,40 @@ impl Bindings {
             b"head" => "HEAD",
             _ => return None,
         };
-        if !self.client(call.field(b"receiver")?, src) {
+        let receiver = call.field(b"receiver")?;
+        if !self.client(receiver, src) {
             return None;
         }
-        let arg = call
+        let mut args = call
             .field(b"arguments")?
             .children()
             .into_iter()
-            .find(|c| c.ty() != b"comment")?;
-        Some((method, arg))
+            .filter(|c| !matches!(c.ty(), b"comment" | b"block_argument"));
+        let first = args.next()?;
+        // Only these class methods accept (host, path, optional port).
+        // The URI overload takes optional headers. Instance requests,
+        // fetch defaults and write bodies never supply a second target.
+        let host_path = if matches!(verb, b"get" | b"get_response")
+            && self.net_http_class(receiver, src)
+            && !matches!(first.ty(), b"splat_argument" | b"pair")
+            && !uri_call(first, src)
+        {
+            args.next()
+                .filter(|arg| !matches!(arg.ty(), b"hash" | b"pair" | b"hash_splat_argument"))
+        } else {
+            None
+        };
+        Some((method, Target { first, host_path }))
     }
 
-    pub(super) fn request_path(&self, arg: Node, src: &[u8]) -> Option<String> {
-        let path = self.path(arg, src, false)?;
-        (path.starts_with('/') || path.starts_with("http://") || path.starts_with("https://"))
-            .then_some(path)
+    pub(super) fn request_path(&self, target: Target, src: &[u8]) -> Option<String> {
+        if let Some(path) = self.path(target.first, src, false).filter(|path| {
+            path.starts_with('/') || path.starts_with("http://") || path.starts_with("https://")
+        }) {
+            return Some(path);
+        }
+        self.path(target.host_path?, src, false)
+            .filter(|path| path.starts_with('/'))
     }
 
     // Peel only transparent wrappers. In particular, a nested key lookup
@@ -323,11 +364,13 @@ impl Bindings {
                         parts.push(receiver?);
                         continue;
                     }
-                    if method == b"URI" && receiver.is_none()
-                        || method == b"parse"
-                            && receiver.is_some_and(|r| matches!(r.text(src), b"URI" | b"::URI"))
-                    {
-                        parts.push(*part.field(b"arguments")?.children().first()?);
+                    if uri_call(part, src) {
+                        parts.push(
+                            part.field(b"arguments")?
+                                .children()
+                                .into_iter()
+                                .find(|n| n.ty() != b"comment")?,
+                        );
                         continue;
                     }
                 }
@@ -375,6 +418,21 @@ impl Bindings {
             }
         }
         (!path.is_empty() && path.len() <= 8192).then_some(path)
+    }
+}
+
+fn uri_call(call: Node, src: &[u8]) -> bool {
+    if call.ty() != b"call" {
+        return false;
+    }
+    let Some(method) = call.field(b"method") else {
+        return false;
+    };
+    let receiver = call.field(b"receiver");
+    match method.text(src) {
+        b"URI" => receiver.is_none(),
+        b"parse" => receiver.is_some_and(|r| matches!(r.text(src), b"URI" | b"::URI")),
+        _ => false,
     }
 }
 

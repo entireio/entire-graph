@@ -604,10 +604,14 @@ The reader follows quoted strings, heredocs and concatenations. It decodes
 escaped delimiters and backslashes in single-quoted strings. A value
 can vary while the table stays known. A dynamic table name, a name hidden
 by a common table expression or an ambiguous declaration gets no link.
+Common table expressions follow the case rules for table references.
+For example, `"Users"` and `users` are distinct, while `USERS` and
+`users` refer to the same unquoted name.
 A local table creation hides later reads of the same qualified name in
-that declaration. Lazy logger messages add no links. Queries inside
-tracing blocks, error handlers and test bodies still count. Production
-queries and mappings cannot use test-only declarations.
+that declaration. Lazy messages from a logger or a tagged logger add
+no links. Queries inside tracing blocks, error handlers and test bodies
+still count. Production queries and mappings cannot use test-only
+declarations.
 
 Ruby `fetch` needs a client receiver and a path or URL for `HTTP_CALLS`.
 The resolver recognizes client names, constructors, local aliases and
@@ -618,6 +622,10 @@ method. The resolver follows literal paths through local bindings,
 constants, parentheses, concatenation, URI parsing and literal array joins.
 For example, `HTTP.get(["/api", "users"].join("/"))` requests `/api/users`.
 A dynamic array item or separator makes the joined path unknown.
+
+The class methods `Net::HTTP.get` and `Net::HTTP.get_response` accept a URI
+or a host followed by a path. Headers, request bodies and lookup defaults
+do not supply the request path.
 A key passed to an environment, hash or cache lookup can itself look like
 a URL. That lookup creates no request. In a request such as
 `HTTP.get(ENV.fetch("HOST") + "/items")`, the path is `/items`.

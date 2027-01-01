@@ -346,6 +346,83 @@ end"#,
     }
 
     #[test]
+    fn ruby_only_class_gets_accept_a_host_before_the_path() {
+        let rows = links(
+            true,
+            &[(
+                "client.rb",
+                r#"class Download
+  def read(host, path, client)
+    Net::HTTP.get("internal", "/users")
+    ::Net::HTTP.get_response(host, "/news", 8080)
+    klass = Net::HTTP
+    target = "/jobs"
+    klass.get host, target
+    Net::HTTP.get_response(URI.parse("https://internal/status"), {"X" => "/header"})
+    Net::HTTP.get(URI(path), "/header")
+    Net::HTTP.get(host, path)
+    Net::HTTP.new("internal").get(path, "/header")
+    Net::HTTP.post(path, "/payload")
+    Net::HTTP.put(path, "/payload")
+    client.fetch(path, "/default")
+    client.get_response(path, "/header")
+    client.patch(path, "/payload")
+    client.delete(path, "/header")
+    client.head(path, "/header")
+    klass = {}
+    klass.fetch(host, "/key")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut paths: Vec<_> = rows.into_iter().map(|r| r.to_id).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "external:route:/jobs",
+                "external:route:/news",
+                "external:route:/status",
+                "external:route:/users"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_lazy_messages_follow_receivers_without_hiding_queries() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE users(id int); CREATE TABLE notes(id int);",
+                ),
+                (
+                    "read.rb",
+                    r#"class Read
+  def messages
+    App.logger.tagged("read").tagged("db").debug { "SELECT * FROM notes" }
+    (log_for(self)).info { "SELECT * FROM notes" }
+    logger_for(self).warn do
+      "SELECT * FROM notes"
+    end
+  end
+  def trace
+    Tracing.with(logger).trace { db.select_rows("SELECT * FROM users") }
+  end
+  def inspect
+    App.logger.tagged("db").debug { db.select_all("SELECT * FROM users") }
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows.iter().all(|r| r.to_id.ends_with(":users")));
+    }
+
+    #[test]
     fn ruby_quoted_queries_and_executable_blocks_keep_reads() {
         let rows = dependencies(
             true,

@@ -46,3 +46,25 @@ Requests follow the active binding and belong to the method, module, task or tes
 - HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/cache
 - HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/hidden
 - HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/list
++ HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/users
++ HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/reports
++ HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/jobs/active
++ HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/details
++ HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/entry
+- HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/header
+- HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/payload
++ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/feed
++ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/items
++ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/state
++ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/add
++ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/edit
++ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/rename
++ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/drop
++ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/exists
+- HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/body
+- HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/header
+- HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:internal
+- Ruby:api.rb:method:Api.hosts -> Ruby:api.rb:class:Api
+- Ruby:api.rb:method:Api.hosts -> Ruby:api.rb:method:Api.verbs
+- Ruby:api.rb:method:Api.joined -> Ruby:api.rb:class:Api
+- Ruby:api.rb:method:Api.joined -> Ruby:api.rb:method:Api.verbs

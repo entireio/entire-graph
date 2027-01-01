@@ -5,7 +5,7 @@ CREATE TABLE authors(id int);
 CREATE TABLE recent(id int);
 CREATE VIEW listed AS SELECT * FROM authors;
 
-file "reader.rb" 1171
+file "reader.rb" 1815
 class Reader
   def temporary
     db.execute("CREATE TEMP TABLE books(id int); SELECT * FROM app.books")
@@ -42,5 +42,21 @@ class Reader
     end
     App.logger.trace { "SELECT * FROM recent" }
     @logger.error { "SELECT * FROM app.books" }
+  end
+  def distinct
+    db.execute('WITH "Authors" AS (SELECT 1) SELECT * FROM authors')
+    db.execute('WITH RECURSIVE q AS (SELECT * FROM listed), "Listed" AS (SELECT 1) SELECT * FROM q')
+  end
+  def hidden
+    db.execute('WITH AUTHORS AS (SELECT 1) SELECT * FROM "authors"')
+    db.execute('WITH "listed" AS (SELECT 1) SELECT * FROM LISTED')
+  end
+  def tagged
+    App.logger.tagged("req").debug { "SELECT * FROM authors" }
+    log_for(self).info do
+      "SELECT * FROM listed"
+    end
+    Tracing.tagged("req").trace { conn.select_all("SELECT * FROM recent") }
+    App.logger.tagged("req") { conn.select_rows("SELECT * FROM app.books") }
   end
 end

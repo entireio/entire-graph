@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 1421
+file "api.rb" 2130
 class Api
   BASE = "/api"
   def request
@@ -50,6 +50,28 @@ class Api
     HTTP.get(["/unknown", key].join("/"))
     HTTP.get(["/hidden", "part"].join(key))
     cache.fetch(["/cache", "item"].join("/"))
+  end
+  def hosts(host, path)
+    Net::HTTP.get("internal", "/users")
+    ::Net::HTTP.get_response(host, "/reports", 8080)
+    route = "/jobs/active"
+    api = Net::HTTP
+    api.get host, route
+    Net::HTTP.get(URI("https://internal/details"), {"Accept" => "/header"})
+    Net::HTTP.get("internal", path, 80)
+    Net::HTTP.post(URI("https://internal/entry"), "/payload")
+  end
+  def verbs(client, path)
+    client.fetch("/feed")
+    client.get("/items")
+    client.get_response("/state")
+    client.post("/add", "/body")
+    client.put("/edit", "/body")
+    client.patch("/rename", "/body")
+    client.delete("/drop")
+    client.head("/exists")
+    client.post(path, "/body")
+    client.get(path, "/header")
   end
 end
 module Boot

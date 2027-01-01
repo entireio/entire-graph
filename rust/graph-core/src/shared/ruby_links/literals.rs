@@ -282,33 +282,56 @@ fn log_method(name: &str) -> bool {
     )
 }
 
-fn logger(node: Node, src: &[u8]) -> bool {
-    let name = match node.ty() {
-        b"identifier" | b"instance_variable" | b"class_variable" | b"global_variable"
-        | b"constant" => node,
-        b"call" if node.field(b"arguments").is_none() => {
-            let Some(method) = node.field(b"method") else {
-                return false;
-            };
-            method
+// Follow only receivers. Passing a logger to a tracer does not turn
+// the tracer's block into a lazy message.
+fn logger(mut node: Node, src: &[u8]) -> bool {
+    loop {
+        let name = match node.ty() {
+            b"identifier" | b"instance_variable" | b"class_variable" | b"global_variable"
+            | b"constant" => node,
+            b"call" => {
+                let Some(method) = node.field(b"method") else {
+                    return false;
+                };
+                method
+            }
+            b"parenthesized_statements" => {
+                let mut values = node.children().into_iter().filter(|c| !comment(*c));
+                let Some(value) = values.next() else {
+                    return false;
+                };
+                if values.next().is_some() {
+                    return false;
+                }
+                node = value;
+                continue;
+            }
+            _ => return false,
+        };
+        let name = name.text_str(src).trim_start_matches(['@', '$']);
+        if name.eq_ignore_ascii_case("logger")
+            || name.eq_ignore_ascii_case("log")
+            || name.ends_with("_logger")
+            || matches!(name, "log_for" | "logger_for")
+        {
+            return true;
         }
-        _ => return false,
-    };
-    let name = name.text_str(src).trim_start_matches(['@', '$']);
-    name.eq_ignore_ascii_case("logger")
-        || name.eq_ignore_ascii_case("log")
-        || name.ends_with("_logger")
+        let Some(receiver) = node.field(b"receiver") else {
+            return false;
+        };
+        node = receiver;
+    }
 }
 
 /// A test description is prose, but its block contains ordinary code.
 /// Only a lazy logger treats the block result as its message.
 pub(super) fn block_context(call: Node, src: &[u8]) -> Use {
     if call
-        .field(b"receiver")
-        .is_some_and(|receiver| logger(receiver, src))
+        .field(b"method")
+        .is_some_and(|m| log_method(m.text_str(src)))
         && call
-            .field(b"method")
-            .is_some_and(|m| log_method(m.text_str(src)))
+            .field(b"receiver")
+            .is_some_and(|receiver| logger(receiver, src))
     {
         Use::Prose
     } else {
@@ -336,7 +359,10 @@ fn called(name: &str, outer: Use) -> Use {
     if ["quer", "exec", "sql", "prepare", "statement", "stmt"]
         .iter()
         .any(|part| name.contains(part))
-        || name == "raw"
+        || matches!(
+            name,
+            "raw" | "select_all" | "select_rows" | "select_one" | "select_value" | "select_values"
+        )
     {
         return Use::Query;
     }
