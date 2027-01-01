@@ -121,6 +121,17 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             }
             Err(problem) => undecoded = Some(crate::encoding::diagnostic(&path, problem)),
         }
+        // `SQL;dialect`: what the host knows of the file's neighbours.
+        let mut sql = None;
+        let language = match language.strip_prefix("SQL;") {
+            Some(known) => {
+                sql = Some(crate::syntax::sql_fallback::Surroundings {
+                    dialect: known.to_owned(),
+                });
+                "SQL".to_owned()
+            }
+            None => language,
+        };
         // `=Language`: the host decided a `.m` file's language for its
         // repository or folder; only the Objective-C guard applies.
         let language = if let Some(decided) = language.strip_prefix('=') {
@@ -144,6 +155,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             content,
             ..Default::default()
         };
+        if let Some(around) = &sql {
+            crate::syntax::sql_fallback::decide(&mut file, around);
+        }
         if undecodable.is_none() && crate::encoding::binary(&file.content) {
             undecoded = None;
             undecodable = Some(crate::encoding::binary_failure(&file.path, &file.language));
@@ -224,6 +238,39 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         output.flush()?;
     }
     Ok(())
+}
+
+/// Name the dialect that the neighbours of some SQL files have. The request is
+/// a line with the number of these files, and then each with its path and
+/// source as in `serve`. The reply says whether the other SQL files of the tree
+/// are needed. If so they follow until the end of the input, and the second
+/// reply has the dialects by path.
+pub(crate) fn sql_context() -> io::Result<()> {
+    let (mut input, mut output) = (io::stdin().lock(), io::stdout().lock());
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    let count: usize = serde_json::from_str(&line)?;
+    let mut context = crate::syntax::sql_fallback::Context::default();
+    let mut file = |input: &mut io::StdinLock<'_>| -> io::Result<bool> {
+        let path = String::from_utf8(field(input, 4 << 20)?)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let content = field(input, 4 << 20)?;
+        let decoded = crate::encoding::decode(&content).ok().flatten();
+        Ok(context.add(path, decoded.as_deref().unwrap_or(&content)))
+    };
+    let mut need = false;
+    for _ in 0..count {
+        need |= file(&mut input)?;
+    }
+    crate::next::emit::row(&mut output, serde_json::json!({ "need": need }))?;
+    output.flush()?;
+    if need {
+        while !input.fill_buf()?.is_empty() {
+            file(&mut input)?;
+        }
+        crate::next::emit::row(&mut output, context.guesses(count))?;
+    }
+    output.flush()
 }
 
 pub(crate) fn run() -> io::Result<()> {

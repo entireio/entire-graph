@@ -115,7 +115,9 @@ pub(crate) mod solidity;
 #[path = "../lang/data/sql.rs"]
 mod sql;
 mod test_markers;
-pub(crate) use sql::tables as sql_tables;
+pub(crate) use sql::{
+    fallback as sql_fallback, tables as sql_tables, Detected as SqlDetected,
+};
 #[path = "../lang/zig/paths.rs"]
 pub(crate) mod zig_paths;
 

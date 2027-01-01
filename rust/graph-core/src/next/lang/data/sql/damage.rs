@@ -1,0 +1,422 @@
+//! Whether a text has the marks of an edit that went wrong. A trial asks this
+//! before it lets any reader that accepts a text call it clean: some dialect
+//! takes nearly each of these, so that one of them does is no reason to.
+
+struct Token<'a> {
+    text: &'a [u8],
+    /// Whether nothing stands between it and the token before.
+    touches: bool,
+    /// Whether more follows on the line than white space.
+    inside: bool,
+}
+
+/// Words that need something after them.
+const OPEN: [&str; 35] = [
+    "select",
+    "from",
+    "where",
+    "and",
+    "or",
+    "not",
+    "on",
+    "to",
+    "as",
+    "set",
+    "by",
+    "into",
+    "values",
+    "join",
+    "table",
+    "view",
+    "in",
+    "is",
+    "like",
+    "using",
+    "with",
+    "create",
+    "alter",
+    "drop",
+    "insert",
+    "update",
+    "delete",
+    "grant",
+    "returns",
+    "exists",
+    "column",
+    "constraint",
+    "if",
+    "add",
+    "rename",
+];
+/// Keywords whose misspelling can read as a name.
+const OFTEN: [&str; 12] = [
+    "select", "from", "where", "table", "values", "create", "insert", "update", "delete", "join",
+    "function", "view",
+];
+/// Words that are close to one of them, but are words themselves.
+const ALIKE: [&str; 4] = ["value", "here", "able", "tale"];
+/// What can follow the star of a list.
+const STARRED: [&str; 17] = [
+    "from",
+    "into",
+    "except",
+    "exclude",
+    "replace",
+    "rename",
+    "ilike",
+    "like",
+    "apply",
+    "columns",
+    "union",
+    "intersect",
+    "minus",
+    "order",
+    "limit",
+    "as",
+    "qualify",
+];
+/// What can stand before a query in parentheses that is no table expression.
+const BEFORE: [&str; 9] = [
+    "array", "exists", "not", "any", "all", "some", "lateral", "in", "table",
+];
+
+const UNITS: [&str; 7] = ["year", "month", "week", "day", "hour", "minute", "second"];
+/// What a statement that starts with FROM goes on to do.
+const QUERIES: [&str; 4] = ["select", "insert", "map", "reduce"];
+
+/// Whether DEFAULT is the value of what comes before it.
+fn valued(before: &[u8]) -> bool {
+    !word(before) || is(before, &["set", "drop", "to", "as", "is"])
+}
+
+fn is(text: &[u8], words: &[&str]) -> bool {
+    words
+        .iter()
+        .any(|w| text.eq_ignore_ascii_case(w.as_bytes()))
+}
+
+fn in_word(c: &u8) -> bool {
+    c.is_ascii_alphanumeric() || *c == b'_' || !c.is_ascii()
+}
+
+fn word(text: &[u8]) -> bool {
+    text.first().is_some_and(in_word) && !text[0].is_ascii_digit()
+}
+
+fn quoted(text: &[u8]) -> bool {
+    matches!(text.first(), Some(b'\'' | b'"' | b'`'))
+}
+
+/// Whether `text` is one of `OFTEN` without an inner letter, or with two
+/// neighbouring letters exchanged.
+fn slip(text: &[u8]) -> bool {
+    let text = text.to_ascii_lowercase();
+    !is(&text, &ALIKE)
+        && OFTEN.iter().any(|right| {
+            let right = right.as_bytes();
+            let same = text.iter().zip(right).take_while(|(a, b)| a == b).count();
+            let (rest, wanted) = (&text[same..], &right[same..]);
+            let missing = text.len() + 1 == right.len() && rest == &wanted[1..];
+            let swapped = text.len() == right.len()
+                && rest.len() > 1
+                && (rest[0], rest[1]) == (wanted[1], wanted[0])
+                && rest[2..] == wanted[2..];
+            missing || swapped
+        })
+}
+
+fn tokens(src: &[u8]) -> Vec<Token<'_>> {
+    let (mut tokens, mut at, mut end) = (Vec::new(), 0, 0);
+    while at < src.len() {
+        let rest = &src[at..];
+        let until = |from: usize, close: &[u8]| {
+            let found = rest[from..].windows(close.len()).position(|w| w == close);
+            found.map_or(rest.len(), |i| from + i + close.len())
+        };
+        let (len, skip) = match rest[0] {
+            c if c.is_ascii_whitespace() => (1, true),
+            b'-' if rest.starts_with(b"--") => (until(2, b"\n"), true),
+            b'/' if rest.starts_with(b"/*") => (until(2, b"*/"), true),
+            b'{' if rest.starts_with(b"{#") => (until(2, b"#}"), true),
+            q @ (b'\'' | b'"' | b'`') => (until(1, &[q]), false),
+            c if in_word(&c) => (rest.iter().take_while(|c| in_word(c)).count(), false),
+            _ => (1, false),
+        };
+        if !skip {
+            let line = rest[len..].split(|c| *c == b'\n').next();
+            tokens.push(Token {
+                text: &rest[..len],
+                touches: at == end && at > 0,
+                inside: line.is_some_and(|l| l.starts_with(b" ") && !l.trim_ascii().is_empty()),
+            });
+            end = at + len;
+        }
+        at += len;
+    }
+    tokens
+}
+
+/// What one level of parentheses holds so far of a query.
+#[derive(Clone, Copy, Default)]
+struct Level<'a> {
+    /// What stands before its parenthesis.
+    before: &'a [u8],
+    /// Hive: FROM t SELECT a WHERE b
+    first: bool,
+    select: bool,
+    from: bool,
+}
+
+pub(super) fn damaged(src: &[u8]) -> bool {
+    let halfway = |t: &[u8]| matches!(t, b"," | b"=" | b"." | b"+" | b"(" | b"<") || is(t, &OPEN);
+    let tokens = tokens(src);
+    let at = |i: Option<usize>| i.and_then(|i| tokens.get(i)).map_or(&b";"[..], |t| t.text);
+    let mut levels = vec![Level::default()];
+    for (i, token) in tokens.iter().enumerate() {
+        let text = token.text;
+        let [last, before] = [1, 2].map(|k| at(i.checked_sub(k)));
+        let [next, after] = [1, 2].map(|k| at(Some(i + k)));
+        let twice = text.eq_ignore_ascii_case(last)
+            && if word(text) {
+                !is(text, &["end"])
+            } else {
+                // The literals of one list can be equal, but a comma divides them.
+                matches!(text, b"," | b";") && i > 0
+                    || quoted(text) && !token.touches
+                    || !token.touches
+                        && (b"=.:%!+*<>|&/?".contains(&text[0]) || text[0].is_ascii_digit())
+            };
+        // `table@` needs the name of an index. Alone at the end of a line it is
+        // a terminator.
+        let torn = text == b"@" && token.inside
+            || last == b"(" && text == b","
+            || last == b","
+                && (matches!(text, b")" | b";")
+                    || is(text, &["from", "where", "having"])
+                    || is(text, &["order", "group"]) && is(next, &["by"]))
+            || text == b";" && i > 0 && halfway(last);
+        let named = word(next) && !is(next, &["as", "from", "in", "is", "and", "or", "like", "on"]);
+        let misspelt = word(text)
+            && last != b"."
+            && (named || next == b"(" || quoted(next) || next == b"*")
+            && slip(text);
+        // SELECT * FROM t without FROM, and SELECT count(*) without count
+        let star = text == b"*" && is(last, &["select"]) && word(next) && !is(next, &STARRED)
+            || text == b"*"
+                && last == b"("
+                && next == b")"
+                && (!(word(before) || quoted(before)) || is(before, &["select"]));
+        // f(1) as a statement, and WITH a (SELECT 1)
+        let bare = text == b"(" && word(last) && before == b";" && !is(last, &OPEN);
+        let table = text == b"("
+            && is(next, &["select"])
+            && word(last)
+            && !is(last, &BEFORE)
+            && !is(last, &OPEN)
+            && (is(before, &["with"]) || before == b"," && at(i.checked_sub(3)) == b")");
+        let delete = is(text, &["where"]) && (is(before, &["delete"]))
+            || is(text, &["delete"])
+                && word(next)
+                && word(after)
+                && is(at(Some(i + 3)), &["where"])
+                && !is(next, &["from"]);
+        // a.b LIKE 'c' without LIKE, and ADD COLUMN a without its type
+        let lone = text[0] == b'\'' && word(last) && before == b"." && !token.touches;
+        let untyped = (text == b";" || i + 1 == tokens.len()) && {
+            let end = i + usize::from(text != b";");
+            let back = |k: usize| at(end.checked_sub(k));
+            word(back(1)) && is(back(2), &["column", "constraint"]) && is(back(3), &["add"])
+        };
+        let level = *levels.last().unwrap_or(&Level::default());
+        let operator = |t: &[u8]| {
+            matches!(t, b"+" | b"-" | b"*" | b"/" | b"<" | b">" | b"=" | b"(")
+                || is(t, &["select", "then", "else", "when", "and", "or", "where"])
+        };
+        let apart = |t: &[u8]| !word(t) && !quoted(t);
+        let broken = [
+            // SELECT (1 AS int)
+            is(text, &["as"]) && !level.select && levels.len() > 1 && operator(level.before),
+            // a."b" 'c', = "a" "b" and CAST("a" "b" AS int)
+            quoted(text)
+                && quoted(last)
+                && !token.touches
+                && (text[0] == b'\'' && last[0] != b'\''
+                    || matches!(before, b"=" | b"<" | b">")
+                    || word(level.before)
+                        && !level.select
+                        && !is(level.before, &OPEN)
+                        && matches!(before, b"(" | b"." | b",")
+                        && is(next, &["as"])),
+            // GROUP a
+            level.select
+                && is(text, &["group"])
+                && !is(next, &["by"])
+                && !is(last, &["within"])
+                && (word(next) || next == b"("),
+            // INTERVAL without an amount
+            is(text, &["interval"])
+                && (operator(last) || is(last, &["from"]))
+                && (apart(next)
+                    && !matches!(next, b"(" | b"-" | b"+" | b"?" | b"$" | b":" | b"@" | b"{")
+                    || is(next, &UNITS)),
+            // a0.5 from a * 0.5
+            text == b"."
+                && word(last)
+                && token.touches
+                && next[0].is_ascii_digit()
+                && before != b".",
+            // (DISTINCT a), and TRIM(BOTH a)
+            is(text, &["distinct"]) && last == b"(" && !word(before) && !quoted(before)
+                || is(text, &["distinct"]) && last == b"(" && is(before, &["select"]),
+            is(text, &["both", "leading", "trailing"])
+                && last == b"("
+                && !tokens[i..]
+                    .iter()
+                    .take_while(|t| t.text != b")")
+                    .any(|t| is(t.text, &["from"])),
+            // FROM (VALUES (1)) AS (a)
+            text == b"("
+                && is(last, &["as"])
+                && before == b")"
+                && level.select
+                && level.from
+                && !is(next, &["select", "with", "values"])
+                && next != b"(",
+            // SELECT a t ORDER BY b
+            is(text, &["order"])
+                && is(next, &["by"])
+                && level.select
+                && !level.from
+                && levels.len() == 1,
+            // FROM t WHERE a
+            is(text, &["from"])
+                && last == b";"
+                && !tokens[i..]
+                    .iter()
+                    .take_while(|t| t.text != b";")
+                    .any(|t| is(t.text, &QUERIES)),
+            // VARCHAR(), DEFAULT, and FROM .a
+            text == b")" && last == b"(" && is(before, &["varchar", "char", "decimal", "numeric"]),
+            is(text, &["default"])
+                && matches!(next, b"," | b")")
+                && (word(last) && !valued(last) || last == b")"),
+            text == b"," && is(last, &["select", "distinct"])
+                || text == b"." && is(last, &["from", "join", "into", "table", "select"])
+                || text == b"=" && (is(last, &OPEN) || is(last, &["when", "then"])),
+            // a int DEFAULT
+            (text == b";" && is(last, &["default"]) && !valued(before))
+                || i + 1 == tokens.len() && is(text, &["default"]) && !valued(last),
+        ];
+        if broken.contains(&true)
+            || twice
+            || torn
+            || misspelt
+            || star
+            || bare
+            || table
+            || delete
+            || lone
+            || untyped
+        {
+            return true;
+        }
+        let Some(level) = levels.last_mut() else {
+            return true;
+        };
+        if text == b"(" {
+            levels.push(Level {
+                before: last,
+                ..Level::default()
+            });
+        } else if text == b")" {
+            levels.pop();
+            if levels.is_empty() {
+                return true;
+            }
+        } else if text == b";" {
+            *level = Level::default();
+        } else if is(text, &["select"]) {
+            level.select = true;
+            level.from = level.first;
+        } else if is(text, &["from"]) {
+            level.first |= !level.select;
+            level.from = true;
+        } else if is(text, &["where"]) || is(text, &["group"]) && is(next, &["by"]) {
+            // SELECT a t WHERE b
+            if level.select && !level.from {
+                return true;
+            }
+        }
+    }
+    levels.len() != 1 || halfway(at(tokens.len().checked_sub(1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_edit_leaves_marks() {
+        for sql in [
+            "SELECT 1;; SELECT 2",
+            "SELECT a ! ! = 0 FROM t",
+            "SELECT 'a' 'a'",
+            "ALTER TABLE t DROP CONSTRAINT",
+            "slect ((a))",
+            "DELETE form hits WHERE a",
+            "JOIN (vaules ('a', 1))",
+            "SELECT * foo WHERE a = 1",
+            "SELECT ( * ) FROM t",
+            "f ( 1 )",
+            "WITH a AS (SELECT 1), b (SELECT 2) SELECT 3",
+            "WITH a (SELECT 1) SELECT 2",
+            "DELETE accounts WHERE a",
+            "SELECT a clicks GROUP BY a",
+            "SELECT a clicks WHERE a",
+            "SELECT a FROM t WHERE t.b 'c%'",
+            "ALTER TABLE t ADD COLUMN a",
+            "ALTER TABLE t ADD COLUMN a int DEFAULT",
+            "SELECT (1 AS int)",
+            "SELECT '1' - ('a' AS date)",
+            "SELECT 1 FROM t WHERE \"a\".\"b\" 'c'",
+            "SELECT 1 FROM t WHERE \"a\" = \"b\" \"c\"",
+            "SELECT a FROM t GROUP a",
+            "SELECT EXTRACT(year FROM INTERVAL)",
+            "SELECT a FROM t GROUP BY a, ORDER BY b",
+            "SELECT a0.20",
+            "SELECT (DISTINCT a) FROM t",
+            "SELECT TRIM(BOTH a) FROM t",
+            "SELECT * FROM VALUES (1) AS (a)",
+            "SELECT 1 1",
+            "CREATE TABLE t (a varchar(), b int)",
+            "CREATE TABLE t (a int DEFAULT, b int)",
+            "SELECT DISTINCT, a FROM t",
+            "SELECT a FROM .t",
+            "SELECT CASE WHEN = 1 THEN 2 END",
+            "ALTER TABLE t ADD CONSTRAINT a",
+            "FROM t WHERE a",
+        ] {
+            assert!(damaged(sql.as_bytes()), "{sql}");
+        }
+        for sql in [
+            "SELECT 1; SELECT 2;",
+            "SELECT form, value, a.form b FROM t WHERE a IN ('a', 'a')",
+            "SELECT count(*), sum(a) FILTER (WHERE a > 1) FROM t GROUP BY b",
+            "WITH a (b) AS (SELECT 1), c AS (SELECT 2) SELECT * EXCEPT (a) FROM c",
+            "SELECT f(1), ARRAY(SELECT 1)",
+            "SELECT \"count\"(*) FROM t",
+            "FROM t INSERT INTO u SELECT a WHERE b",
+            "UPDATE t SET a = 1 WHERE b = 2",
+            "DELETE FROM t WHERE a",
+            "CREATE TABLE t (a int REFERENCES u ON DELETE SET NULL)",
+            "SELECT a || b, a::int FROM t",
+            "SELECT CAST(a AS int), TRIM(BOTH ' ' FROM b) FROM (SELECT 1 AS a) AS t (a)",
+            "SELECT \"a\" \"b\", INTERVAL '1' DAY, t.a * 0.5 FROM t GROUP BY 1",
+            "ALTER TABLE t ALTER a SET DEFAULT 1; ALTER TABLE t ALTER a DROP DEFAULT",
+            "CREATE FUNCTION f() AS (1)",
+            "INSERT INTO t VALUES (DEFAULT, 1, DEFAULT)",
+        ] {
+            assert!(!damaged(sql.as_bytes()), "{sql}");
+        }
+    }
+}

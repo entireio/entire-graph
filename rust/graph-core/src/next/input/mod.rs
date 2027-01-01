@@ -667,13 +667,133 @@ fn manifest_input(path: &str) -> bool {
     )
 }
 
+/// The data family also reads Oracle's script suffixes as SQL. The host routes
+/// the same ones through `nextOracleExtensions` in `internal/sem/next.go`.
+fn language_for_path(path: &str) -> Option<&'static str> {
+    let language = languages::for_path(path);
+    if matches!(language, None | Some("PLSQL"))
+        && crate::next::selected("SQL")
+        && oracle_script(path)
+    {
+        return Some("SQL");
+    }
+    language
+}
+
+fn oracle_script(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "fnc"
+                | "pck"
+                | "pkb"
+                | "pkg"
+                | "pks"
+                | "plb"
+                | "pls"
+                | "plsql"
+                | "prc"
+                | "tpb"
+                | "tps"
+                | "trg"
+        )
+    })
+}
+
+// Words that start a statement or a SQL*Plus command. Keep them aligned with
+// oracleScriptWords in internal/sem/next.go.
+const ORACLE_WORDS: &str = "\
+    accept alter analyze associate audit begin break btitle call clear col column comment \
+    commit compute conn connect create declare def define delete desc describe drop exec \
+    execute exit explain flashback function grant insert lock merge noaudit package pro \
+    procedure prompt purge rem remark rename revoke rollback savepoint select set sho \
+    show shutdown spo spool start startup trigger truncate ttitle type undef undefine \
+    update variable whenever with";
+
+/// Whether the first bytes of a file can start an Oracle script. See
+/// `oracleScript` in `internal/sem/next.go`, which must give the same answer.
+fn oracle_content(data: &[u8]) -> bool {
+    let prefix = &data[..data.len().min(1024)];
+    let decoded = crate::encoding::decode_prefix(prefix);
+    let mut text = decoded.as_deref().unwrap_or(prefix);
+    if text.contains(&0) {
+        return false;
+    }
+    text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    let after = |text: &[u8], close: &[u8]| {
+        text.windows(close.len())
+            .position(|w| w == close)
+            .map(|i| i + close.len())
+    };
+    loop {
+        text = text.trim_ascii_start();
+        let (from, close): (_, &[u8]) = if text.is_empty() {
+            return true;
+        } else if text.starts_with(b"--") {
+            (0, b"\n")
+        } else if text.starts_with(b"/*") {
+            (2, b"*/")
+        } else {
+            break;
+        };
+        text = &text[from..];
+        let Some(end) = after(text, close) else {
+            return true;
+        };
+        text = &text[end..];
+    }
+    let marks: [&[u8]; 7] = [b"@", b"&", b"<<", b"{{", b"{%", b"/\n", b"/\r"];
+    if marks.iter().any(|m| text.starts_with(m)) {
+        return true;
+    }
+    let end = text.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+    ORACLE_WORDS
+        .split(' ')
+        .any(|w| text[..end].eq_ignore_ascii_case(w.as_bytes()))
+        && text
+            .get(end)
+            .is_none_or(|c| b" \t\r\n\x0C;\"(/-<".contains(c))
+}
+
+/// `oracle_content` for a file with this suffix. Two of them are more often
+/// those of installers and of wrapped code, and need more to be SQL. See
+/// `oracleSource` in `internal/sem/next.go`, which must give the same answer.
+fn oracle_source(path: &str, data: &[u8]) -> bool {
+    let shared = path
+        .rsplit_once('.')
+        .is_some_and(|(_, e)| ["pkg", "plb"].iter().any(|s| e.eq_ignore_ascii_case(s)));
+    if !oracle_content(data) {
+        return false;
+    }
+    if !shared {
+        return true;
+    }
+    let prefix = &data[..data.len().min(1024)];
+    let decoded = crate::encoding::decode_prefix(prefix);
+    let text = decoded.as_deref().unwrap_or(prefix).to_ascii_lowercase();
+    let wrapped = |line: &[u8]| {
+        let line = line.trim_ascii_end();
+        line.ends_with(b" wrapped") || line == b"wrapped"
+    };
+    if text.split(|c| *c == b'\n').any(wrapped) {
+        return false;
+    }
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&text);
+    let text = text.trim_ascii_start();
+    text.is_empty()
+        || text.starts_with(b"--")
+        || text.starts_with(b"/*")
+        || text.windows(7).any(|w| w == b"create ")
+}
+
 fn source_requests<'a>(paths: impl Iterator<Item = &'a Blob<'a>>) -> Vec<&'a Blob<'a>> {
     paths
         // Only empty files can be ruled out as scripts from the listing.
         // Read every input that can still produce a record or diagnostic.
         .filter(|b| {
             !b.is_empty()
-                || languages::for_path(b.path).is_some()
+                || language_for_path(b.path).is_some()
                 || unsupported_extension(b.path).is_some()
                 || manifest_input(b.path)
         })
@@ -686,14 +806,19 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         size,
         mut digest,
     } = blob;
+    // Oracle's suffixes are also those of playlists, archives and programs.
+    // Without SQL in it, such a file is read as on any other route.
+    let named = match language_for_path(path) {
+        Some("SQL") if oracle_script(path) && !oracle_source(path, &data) => {
+            languages::for_path(path)
+        }
+        named => named,
+    };
     // A UTF-16 or UTF-32 script routes by its decoded first line.
-    let Some(language) = languages::for_path(path)
-        .or_else(|| shebang(&data))
-        .or_else(|| {
-            crate::encoding::decode_prefix(&data[..data.len().min(4096)])
-                .and_then(|text| shebang(&text))
-        })
-    else {
+    let Some(language) = named.or_else(|| shebang(&data)).or_else(|| {
+        crate::encoding::decode_prefix(&data[..data.len().min(4096)])
+            .and_then(|text| shebang(&text))
+    }) else {
         if let Some(ext) = unsupported_extension(path) {
             inv.failures.push(failure(
                 path,
@@ -945,6 +1070,54 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
         Ok(())
     })?;
     Ok(inv)
+}
+
+// The data family also runs these tests with its route selected.
+#[test]
+fn oracle_suffixes_are_sql_only_for_the_data_family() {
+    for (path, otherwise) in [
+        ("db/a.pks", Some("PLSQL")),
+        ("db/a.PKB", Some("PLSQL")),
+        ("db/a.pls", None),
+        ("db/a.plsql", None),
+        ("db/a.prc", None),
+        ("db/a.fnc", None),
+        ("db/a.trg", None),
+        ("db/a.tps", None),
+        ("db/a.tpb", None),
+        ("db/a.pck", None),
+    ] {
+        let expected = if crate::next::selected("SQL") {
+            Some("SQL")
+        } else {
+            otherwise
+        };
+        assert_eq!(language_for_path(path), expected, "{path}");
+    }
+    for path in ["a.syn", "pks", "trg/a"] {
+        assert_eq!(language_for_path(path), None, "{path}");
+    }
+    assert_eq!(language_for_path("Dockerfile.pks"), Some("Dockerfile"));
+}
+
+// The cases are those of TestOracleContent in internal/sem.
+#[test]
+fn oracle_content_matches_the_host() {
+    let cases = include_str!("../../../../../internal/sem/testdata/oracle_content.txt");
+    for case in cases.lines().filter(|l| !l.is_empty()) {
+        let (expected, text) = case.split_once(' ').expect("verdict and text");
+        let text = text
+            .replace("\\n", "\n")
+            .replace("\\0", "\0")
+            .replace("\\r", "\r");
+        let text = text.as_bytes();
+        assert_eq!(oracle_source("a.PLS", text), expected != "no", "{case}");
+        assert_eq!(oracle_source("a.plb", text), expected == "sql", "{case}");
+        assert_eq!(oracle_source("a.pkg", text), expected == "sql", "{case}");
+    }
+    assert!(!oracle_content(b"\xFF\xFE[\0p\0l\0a\0y\0"));
+    assert!(oracle_content(b"\xFF\xFEr\0e\0m\0 \0"));
+    assert!(oracle_content(&[b"--".as_slice(), &[b'x'; 2000]].concat()));
 }
 
 // Inspect the actual command, without invoking Git or contacting a remote.

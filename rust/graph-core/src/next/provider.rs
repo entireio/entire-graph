@@ -48,6 +48,9 @@ struct Source {
     // folder: the content rule does not apply.
     #[serde(default)]
     decided: bool,
+    // What surrounds a SQL file in the repository. The host says so only
+    // where this request holds a part of it.
+    sql: Option<crate::syntax::sql_fallback::Surroundings>,
 }
 
 impl Source {
@@ -128,6 +131,7 @@ impl Source {
             content: decoded.unwrap_or(raw),
             skip,
             failures,
+            surroundings: self.sql,
             ..Default::default()
         }
     }

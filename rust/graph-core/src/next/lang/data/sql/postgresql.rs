@@ -105,7 +105,7 @@ fn project_do(dialect: SqlDialect, masked: &mut [u8]) {
     let Ok(text) = std::str::from_utf8(&original) else {
         return;
     };
-    let search = scan(&original, Mask::Literals);
+    let search = dialect.scan(&original, Mask::Literals);
     let mut cursor = 0;
     for cap in PREFIX.captures_iter(text) {
         let Some(cap_match0) = cap.get(0) else {
@@ -161,8 +161,8 @@ fn project_do(dialect: SqlDialect, masked: &mut [u8]) {
         }) {
             continue;
         }
-        let source = scan(&original[tag.end()..end], Mask::Comments);
-        let visible = scan(&source, Mask::Literals);
+        let source = dialect.scan(&original[tag.end()..end], Mask::Comments);
+        let visible = dialect.scan(&source, Mask::Literals);
         let projection = &mut masked[tag.end()..end];
         let mut any = false;
         for m in DDL.find_iter(&visible) {
@@ -170,7 +170,7 @@ fn project_do(dialect: SqlDialect, masked: &mut [u8]) {
             any = true
         }
         if any {
-            let sql = prepared(projection, dialect, true);
+            let sql = prepared(projection, projection.to_vec(), dialect, true);
             if sql.tree.is_none() && clean_tree(&sql.masked).is_none() {
                 blank(projection)
             }
@@ -274,7 +274,7 @@ fn valid_tokens_survive_the_other_dialects() {
         "CREATE VIEW v AS SELECT items [idx] FROM t;",
         "CREATE VIEW v AS SELECT cardinality(ARRAY [foo]) FROM t;",
     ] {
-        let p = super::prepare(src.as_bytes());
+        let p = super::prepare(src.as_bytes(), SqlDialect::Generic);
         assert_eq!(p.masked, src.as_bytes(), "{src}");
         assert!(p.tree.is_some(), "{src}");
     }
@@ -302,7 +302,7 @@ fn copy_rows_and_policy_literals_do_not_hide_later_declarations() {
 #[test]
 fn routine_bodies_in_literals_are_declarations() {
     let sql = "CREATE OR REPLACE FUNCTION \"app\".run(a int) RETURNS int AS $f$\nSELECT ';';\n$f$ LANGUAGE SQL IMMUTABLE;\nCREATE PROCEDURE job() LANGUAGE SQL AS 'SELECT 1;';";
-    let p = super::prepare(sql.as_bytes());
+    let p = super::prepare(sql.as_bytes(), SqlDialect::Generic);
     let found: Vec<_> = p
         .ddl
         .iter()
@@ -379,7 +379,7 @@ fn clauses_project_onto_the_grammar() {
         ("DELETE FROM a WHERE d = current_date;", ""),
         ("COPY a TO 'x' WITH (d timestamptz);", ""),
     ] {
-        let masked = super::prepare(sql.as_bytes()).masked;
+        let masked = super::prepare(sql.as_bytes(), SqlDialect::Generic).masked;
         assert_eq!(masked.len(), sql.len());
         let text = String::from_utf8(masked).expect("SQL");
         let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");

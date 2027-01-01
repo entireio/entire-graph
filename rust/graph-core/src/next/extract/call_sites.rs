@@ -100,7 +100,7 @@ pub(super) struct Rules {
     validate: Option<fn(Node, &[u8], &mut Validation)>,
     types: bool,
     replacement: Option<u8>,
-    filter: Option<fn(&str) -> String>,
+    filter: Option<fn(&File, &str) -> String>,
 }
 
 impl Default for Rules {
@@ -248,7 +248,7 @@ fn walk<'a>(
 pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
     let rules = policies::rules(&f.language);
     if let Some(filter) = rules.filter {
-        return Some(filter(source));
+        return Some(filter(f, source));
     }
     if f.call_exclusions.native().is_empty() || source.len() != f.content.len() {
         return None;

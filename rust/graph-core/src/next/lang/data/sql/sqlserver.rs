@@ -54,7 +54,7 @@ fn boundaries(view: &mut SqlView) {
             if terminated { b"" } else { b";" },
         );
     }
-    view.code = scan(view.masked, Mask::Literals);
+    view.code = view.dialect.scan(view.masked, Mask::Literals);
 }
 
 fn routines(view: &mut SqlView) {
@@ -78,6 +78,7 @@ fn routines(view: &mut SqlView) {
         code,
         batches,
         declarations,
+        ..
     } = view;
     for cap in PROCEDURE.captures_iter(code) {
         let Some(head) = cap.get(0) else {
@@ -346,7 +347,7 @@ fn nested_blocks_without_semicolons_do_not_invalidate_a_procedure() {
 #[test]
 fn parameters_in_a_body_become_plain_names() {
     let sql = "CREATE PROC p @Id INT AS BEGIN SELECT * FROM @rows WHERE id = @Id; END;";
-    let p = super::prepare(sql.as_bytes());
+    let p = super::prepare(sql.as_bytes(), SqlDialect::Generic);
     assert_eq!(
         String::from_utf8_lossy(&p.masked).trim(),
         "SELECT * FROM _rows WHERE id = _Id;"

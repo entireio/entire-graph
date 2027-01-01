@@ -1,0 +1,28 @@
+sql CREATE OR REPLACE PACKAGE p AS END;
+own package body p wrapped \na000000
+sql -- a\n/* b\n */\r\nREM c\nSELECT 1 FROM dual;
+sql /* an unclosed header
+sql  
+own @@install.sql
+own &&schema..p
+sql /\ncreate table a (b int);
+own <<label>>\nBEGIN NULL; END;
+own begin<<a>> null; end;
+own {{ config() }} select 1
+own SET DEFINE OFF
+sql SET DEFINE OFF\nCREATE PROCEDURE p IS BEGIN NULL; END;
+own CREATE OR REPLACE PACKAGE BODY p wrapped\r\na000000\n1\nabcd
+no xar!\0\0
+no [playlist]\nFile1=http://example.org/a.mp3\n
+no #!/usr/bin/perl\nuse strict;
+no GDPC\0\0
+no CREATE\0TABLE
+no (dp0\nS'a'\np1\n.
+no create_playlist()
+no type: 1
+no set=1
+no 0.5 1 12
+no /etc/passwd
+no <?xml version="1.0"?>
+no print "x";
+no -- a\0b

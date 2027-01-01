@@ -236,7 +236,13 @@ pub(super) fn entity_at(
     e
 }
 
-pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8]) {
+pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8], dialect: SqlDialect) {
+    project_constraints(masked, search, dialect, crate::next::use_family("SQL"))
+}
+
+// Production cuts the dummy column off where the constraint is shorter, which
+// can take its type. `whole` avoids that.
+fn project_constraints(masked: &mut [u8], search: &[u8], dialect: SqlDialect, whole: bool) {
     static IDENTITY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\bgenerated\s+(?:always|by\s+default)\s+as\s+identity\b")
     });
@@ -282,7 +288,7 @@ pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8]) {
     // accepts a dummy column at the same position as their original text.
     static TABLE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\b(?:primary key|foreign key|unique|constraint)\b"));
-    let search = scan(masked, Mask::Literals);
+    let search = dialect.scan(masked, Mask::Literals);
     let mut last = 0;
     for m in TABLE.find_iter(&search) {
         let start = m.start();
@@ -314,7 +320,11 @@ pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8]) {
             }
         }
         last = end;
-        replacement(&mut masked[start..end], b"constraint_dummy text");
+        let dummy: &[u8] = b"constraint_dummy text";
+        let span = &mut masked[start..end];
+        let room = span.iter().filter(|c| !matches!(c, b'\n' | b'\r')).count();
+        let short = whole && room < dummy.len();
+        replacement(span, if short { b"_ text" } else { dummy });
     }
 }
 
@@ -327,13 +337,45 @@ fn calls_see_routine_bodies_but_not_their_literals() {
         "DO $$ BEGIN /* fake() */ PERFORM real(); END $$;",
         "SELECT real(), 'fake()é",
     ] {
-        let code = super::calls(sql);
+        let code = calls(sql);
         assert_eq!(code.len(), sql.len());
         assert!(
             code.contains("real()") && !code.contains("fake()"),
             "{code}"
         );
     }
+}
+
+#[test]
+fn a_short_constraint_keeps_its_table_valid() {
+    for constraint in [
+        "UNIQUE(a)",
+        "PRIMARY KEY (a)",
+        "FOREIGN KEY (a) REFERENCES b (a)",
+    ] {
+        assert_symbols(
+            &format!("CREATE TABLE t (a int, {constraint});"),
+            &["table t"],
+        );
+    }
+    assert_invalid("CREATE TABLE t (a int UNIQUE(a));");
+}
+
+#[test]
+fn short_constraints_keep_the_type_of_their_dummy() {
+    for (whole, dummy) in [(false, "constraint_dummy"), (true, "_ text          ")] {
+        let mut sql = b"CREATE TABLE t (id int, FOREIGN KEY (id) REFERENCES o (id));".to_vec();
+        let search = sql.clone();
+        project_constraints(&mut sql, &search, SqlDialect::Generic, whole);
+        assert_eq!(
+            String::from_utf8_lossy(&sql),
+            format!("CREATE TABLE t (id int, {dummy} REFERENCES o (id));")
+        );
+    }
+    assert_symbols(
+        "CREATE TABLE t (id int, UNIQUE (id), FOREIGN KEY (id) REFERENCES o (id));",
+        &["table t"],
+    );
 }
 
 #[test]

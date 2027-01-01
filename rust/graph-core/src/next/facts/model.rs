@@ -128,6 +128,7 @@ pub struct Parsed {
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
+    pub(crate) sql: Option<crate::syntax::SqlDetected>,
 }
 // Only file-local syntax belongs here. These scans are demand-driven:
 // a new declaration elsewhere may require a previously unused scan.
@@ -211,6 +212,18 @@ pub struct File {
     // The dialect projection the relation scans read, computed once.
     #[serde(skip)]
     pub(crate) relation_text: std::sync::OnceLock<Option<String>>,
+    /// Read through `File::sql`, which fills it when the parser did not.
+    #[serde(skip)]
+    pub(crate) sql: std::sync::OnceLock<crate::syntax::SqlDetected>,
+    /// From the cache, until it is compared with what the neighbours say now.
+    #[serde(skip)]
+    pub(crate) decision: Option<crate::syntax::sql_fallback::Decision>,
+    /// What the host found around a SQL file that this inventory lacks.
+    #[serde(skip)]
+    pub(crate) surroundings: Option<crate::syntax::sql_fallback::Surroundings>,
+    /// The host sent this file as cached and it was read again.
+    #[serde(skip)]
+    pub(crate) reread: bool,
     #[serde(skip)]
     pub(crate) facts: Option<Box<LocalFacts>>,
     #[serde(skip)]
@@ -282,6 +295,7 @@ impl File {
             resolution: file.resolution,
             symbols: file.symbols,
             failures: file.failures,
+            sql: file.sql,
             ..Self::default()
         };
     }
