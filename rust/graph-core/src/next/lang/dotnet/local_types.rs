@@ -37,13 +37,28 @@ struct Callbacks {
     references: HashMap<String, Vec<usize>>,
     targets: HashSet<usize>,
     assignments: Vec<(String, usize, usize)>,
+    initializers: HashSet<usize>,
+    // End of a standalone invocation -> its enclosing block.
+    standalone: HashMap<usize, usize>,
+    jumps: Vec<(usize, Jump)>,
+    switches: Vec<Range<usize>>,
     calls: HashMap<usize, Execution>,
     blocks: HashMap<usize, usize>,
     functions: HashSet<usize>,
 }
 
 #[derive(Clone, Copy)]
+enum Jump {
+    Continue,
+    Break,
+    Return,
+    Goto,
+}
+
+#[derive(Clone, Copy)]
 struct Execution {
+    // Every binding along the path to the callee is definite.
+    definite: bool,
     at: usize,
     after: usize,
     // An escaped callback may also run later, after another assignment.
@@ -97,6 +112,7 @@ impl Callbacks {
             value = callback_value(receiver);
         }
         let site = Execution {
+            definite: !escapes,
             at: value.start(),
             after,
             escapes,
@@ -320,6 +336,84 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
             callbacks.bodies.push(n.start()..n.end());
             if let Some(body) = n.child(b"block") {
                 callbacks.blocks.insert(n.start(), body.start());
+            } else {
+                // Treat an expression body as a single statement. Calls
+                // nested in a conditional expression remain conditional.
+                let expr = n
+                    .field(b"body")
+                    .or_else(|| n.child(b"arrow_expression_clause"));
+                if let Some(expr) = expr.and_then(|e| {
+                    if e.ty() == b"arrow_expression_clause" {
+                        e.children().into_iter().find(|c| c.ty() != b"comment")
+                    } else {
+                        Some(e)
+                    }
+                }) {
+                    callbacks.blocks.insert(n.start(), n.start());
+                    match expr.ty() {
+                        b"assignment_expression"
+                            if expr.all_children().iter().any(|c| c.ty() == b"=") =>
+                        {
+                            out.csharp.direct.insert(expr.start(), n.start()..n.end());
+                        }
+                        b"invocation_expression" => {
+                            callbacks.standalone.insert(expr.end(), n.start());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            return;
+        }
+        b"continue_statement" | b"break_statement" | b"return_statement" | b"goto_statement" => {
+            let jump = match n.ty() {
+                b"continue_statement" => Jump::Continue,
+                b"break_statement" => Jump::Break,
+                b"return_statement" => Jump::Return,
+                _ => Jump::Goto,
+            };
+            callbacks.jumps.push((n.start(), jump));
+            return;
+        }
+        b"switch_statement" => {
+            callbacks.switches.push(n.start()..n.end());
+            return;
+        }
+        b"binary_expression" | b"is_expression" | b"is_pattern_expression" => {
+            // An equality or type test consumes the value without handing
+            // it to a caller. Only exclude the operand itself, never a
+            // nested call, assignment or pattern that binds another name.
+            let comparison = n
+                .all_children()
+                .iter()
+                .any(|c| matches!(c.ty(), b"==" | b"!="));
+            let test = n.ty() == b"is_expression"
+                || n.field(b"pattern").is_some_and(|p| {
+                    let mut nodes = vec![p];
+                    while let Some(node) = nodes.pop() {
+                        if matches!(
+                            node.ty(),
+                            b"declaration_pattern" | b"var_pattern" | b"recursive_pattern"
+                        ) {
+                            return false;
+                        }
+                        nodes.extend(node.children());
+                    }
+                    true
+                });
+            if comparison || test {
+                for operand in n.children() {
+                    if operand.ty() == b"comment" {
+                        continue;
+                    }
+                    let value = callback_value(operand);
+                    if value.ty() == b"identifier" {
+                        callbacks.targets.insert(value.start());
+                    }
+                    if !comparison {
+                        break;
+                    }
+                }
             }
             return;
         }
@@ -371,12 +465,12 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                 .into_iter()
                 .filter(|c| c.ty() == b"expression_statement")
             {
-                for expr in stmt
-                    .children()
-                    .into_iter()
-                    .filter(|c| c.ty() == b"assignment_expression")
-                {
-                    if expr.all_children().iter().any(|c| c.ty() == b"=") {
+                for expr in stmt.children() {
+                    if expr.ty() == b"invocation_expression" {
+                        callbacks.standalone.insert(expr.end(), n.start());
+                    } else if expr.ty() == b"assignment_expression"
+                        && expr.all_children().iter().any(|c| c.ty() == b"=")
+                    {
                         out.csharp.direct.insert(expr.start(), n.start()..n.end());
                     }
                 }
@@ -513,6 +607,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                 };
                 callbacks.targets.insert(declared.start());
                 if let Some(v) = value {
+                    callbacks.initializers.insert(declared.start());
                     callbacks.bind(declared, v, source);
                 }
                 let (made, held) = value.map_or((None, None), |v| csharp_made(v, source));
@@ -729,6 +824,45 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                 .push((*at, *after, block));
         }
     }
+    // A statement replaces a reaching definition only if control cannot
+    // leave its block before the statement and still reach the use. A
+    // continue reaches the back edge, a break reaches the loop exit, and
+    // a return reaches the caller. Nested jumps stop at their own target.
+    let bypass = |from: usize, at: usize, to: usize| {
+        callbacks.jumps.iter().any(|&(pos, jump)| {
+            if pos < from || pos >= at {
+                return false;
+            }
+            let owner = bodies.around(pos).next();
+            if owner != bodies.around(at).next() {
+                return false;
+            }
+            match jump {
+                Jump::Return => owner.is_some_and(|j| to >= callbacks.bodies[j].end),
+                Jump::Goto => true,
+                Jump::Break | Jump::Continue => {
+                    let loop_end = repeated
+                        .around(pos)
+                        .next()
+                        .map(|r| out.csharp.repeated[r].end);
+                    if matches!(jump, Jump::Continue) {
+                        loop_end.is_some_and(|end| at < end && end <= to)
+                    } else {
+                        let switch_end = callbacks
+                            .switches
+                            .iter()
+                            .filter(|r| r.contains(&pos))
+                            .map(|r| r.end);
+                        loop_end
+                            .into_iter()
+                            .chain(switch_end)
+                            .min()
+                            .is_some_and(|end| at < end && end < to)
+                    }
+                }
+            }
+        })
+    };
     // A copy can reach a use either directly or around a loop back edge.
     // A replacement must be on that path: one in a conditional sibling
     // block is only an alternative. A new local starts empty on each pass.
@@ -744,6 +878,7 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                         && from <= at
                         && after <= to
                         && block.contains(&point)
+                        && !bypass(from, at, to)
                         && bodies.around(at).next() == bodies.around(point).next()
                 })
         };
@@ -794,7 +929,41 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                 }
                 continue;
             }
-            let Some(j) = frame else { return true };
+            let Some(j) = frame else {
+                // The reader is outside the writer's frame. Trace the
+                // definition out through returns, requiring a reachable
+                // invocation and a live binding on each exit.
+                let mut exits = vec![target];
+                let mut visited = HashSet::new();
+                while let Some(source) = exits.pop() {
+                    let Some(writer) = bodies.around(source).next() else {
+                        if source == at
+                            || (source < at && !killed(source, at, at))
+                            || repeated
+                                .around(at)
+                                .any(|r| out.csharp.repeated[r].contains(&source))
+                        {
+                            return true;
+                        }
+                        continue;
+                    };
+                    let body = &callbacks.bodies[writer];
+                    if killed(source, body.end, source) || !visited.insert(writer) {
+                        continue;
+                    }
+                    for site in &uses[writer] {
+                        if site.escapes {
+                            return true;
+                        }
+                        exits.push(if site.at == body.start {
+                            site.after.saturating_sub(1)
+                        } else {
+                            site.at
+                        });
+                    }
+                }
+                continue;
+            };
             if killed(callbacks.bodies[j].start, at, at) || !seen.insert(j) {
                 continue;
             }
@@ -807,6 +976,49 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
         }
         false
     };
+    // Prove each link in a delegate copy chain. An unknown replacement,
+    // including null, can prevent a call even when only one lambda is known.
+    let mut assigned: HashMap<usize, HashSet<usize>> = HashMap::new();
+    for (name, at, _) in &callbacks.assignments {
+        if let Some(i) = read(name, *at) {
+            assigned.entry(i).or_default().insert(*at);
+        }
+    }
+    for w in &out.csharp.writes {
+        if let Some(i) = read(&w.name, w.at) {
+            assigned.entry(i).or_default().insert(w.at);
+        }
+    }
+    let definite_binding = |i: usize, target: usize, pos: usize| {
+        let initial = callbacks.initializers.contains(&target);
+        let fixed = assigned.get(&i).is_none();
+        if initial && fixed {
+            return true;
+        }
+        if target >= pos || bodies.around(target).next() != bodies.around(pos).next() {
+            return false;
+        }
+        if !initial
+            && !out
+                .csharp
+                .direct
+                .get(&target)
+                .is_some_and(|block| block.contains(&pos) && !bypass(block.start, target, pos))
+        {
+            return false;
+        }
+        !assigned.get(&i).into_iter().flatten().any(|&other| {
+            other != target
+                && (bodies.around(other).next() != bodies.around(pos).next()
+                    || (target < other && other < pos)
+                    || repeated.around(other).any(|j| {
+                        let r = &out.csharp.repeated[j];
+                        r.contains(&pos)
+                            && !r.contains(&target)
+                            && out.csharp.typed[i].span.start < r.start
+                    }))
+        })
+    };
     // Only a local copy can postpone an effect
     // until a later, known call. A field, event, initializer or return can
     // expose the delegate to callers we cannot see.
@@ -815,15 +1027,18 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
             .bodies
             .iter()
             .map(|body| {
-                let mut pending = vec![body.start];
+                let mut pending = vec![(body.start, true)];
                 let mut seen = HashSet::new();
                 let mut found = Vec::new();
-                while let Some(at) = pending.pop() {
-                    if !seen.insert(at) {
+                while let Some((at, definite)) = pending.pop() {
+                    if !seen.insert((at, definite)) {
                         continue;
                     }
                     if let Some(&site) = callbacks.calls.get(&at) {
-                        found.push(site);
+                        found.push(Execution {
+                            definite: definite && site.definite,
+                            ..site
+                        });
                         continue;
                     }
                     if let Some((name, target)) = callbacks.bindings.get(&at) {
@@ -840,7 +1055,11 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                                 if local.is_some_and(|i| !reaches(i, *target, pos, sites)) {
                                     continue;
                                 }
-                                pending.push(pos);
+                                pending.push((
+                                    pos,
+                                    definite
+                                        && local.is_none_or(|i| definite_binding(i, *target, pos)),
+                                ));
                             }
                             continue;
                         }
@@ -848,6 +1067,7 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                     // Use the end of an anonymous body so its own write is not
                     // mistaken for an invocation inside that same callback.
                     found.push(Execution {
+                        definite: false,
                         at,
                         after: if at == body.start { body.end } else { at },
                         escapes: true,
@@ -860,7 +1080,15 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
     // Resolve possible callers before pruning deferred references. The
     // first pass is a conservative upper bound, even for cycles.
     let candidates = collect_uses(None);
-    let uses = collect_uses(Some(&candidates));
+    let mut uses = collect_uses(Some(&candidates));
+    // Multiple possible callees never independently overwrite each other.
+    let mut unique = HashMap::new();
+    for site in uses.iter().flatten() {
+        *unique.entry(site.at).or_insert(0usize) += 1;
+    }
+    for site in uses.iter_mut().flatten() {
+        site.definite &= unique[&site.at] == 1;
+    }
     // The invocation belongs to the body containing the call, not to
     // the inline lambda being passed or stored there.
     let parent_of = |i: usize, j: usize, site: Execution| {
@@ -939,8 +1167,72 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
             }
         }
     }
+    // The effects above are possible writes, even for cycles. For a
+    // unique, unconditional call also apply the callee's final definite
+    // value, after its possible writes. Process callees before callers so
+    // the order comes from the calls, independent of declaration order.
+    let mut callers: HashMap<_, Vec<_>> = HashMap::new();
+    let mut remaining = HashMap::new();
+    for &(i, frame) in effects.keys() {
+        let Some(j) = frame else { continue };
+        remaining.entry((i, j)).or_insert(0usize);
+        for &site in uses[j].iter().filter(|s| s.definite) {
+            let parent = parent_of(i, j, site);
+            let block = match parent {
+                Some(p) => callbacks.blocks.get(&callbacks.bodies[p].start).copied(),
+                None => Some(out.csharp.typed[i].span.start),
+            };
+            if !block.is_some_and(|b| {
+                callbacks.standalone.get(&site.after) == Some(&b) && !bypass(b, site.at, site.after)
+            }) {
+                continue;
+            }
+            callers
+                .entry((i, j))
+                .or_default()
+                .push((parent, site.after));
+            if let Some(p) = parent {
+                *remaining.entry((i, p)).or_default() += 1;
+            }
+        }
+    }
+    let mut ready: Vec<_> = remaining
+        .iter()
+        .filter_map(|(&key, &n)| (n == 0).then_some(key))
+        .collect();
+    while let Some((i, j)) = ready.pop() {
+        let body = &callbacks.bodies[j];
+        let mut result = ReceiverState::default();
+        let mut replaced = false;
+        if let Some(events) = effects.get_mut(&(i, Some(j))) {
+            events.sort_by_key(|e| (e.after, e.direct));
+            for mut e in events.iter().copied() {
+                e.direct &= !bypass(body.start, e.after, body.end);
+                replaced |= e.direct;
+                result.apply(e);
+            }
+        }
+        for &(parent, after) in callers.get(&(i, j)).into_iter().flatten() {
+            if replaced {
+                effects.entry((i, parent)).or_default().push(Effect {
+                    after,
+                    made: result.value.flatten(),
+                    direct: true,
+                    escapes: false,
+                });
+            }
+            if let Some(p) = parent {
+                if let Some(count) = remaining.get_mut(&(i, p)) {
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.push((i, p));
+                    }
+                }
+            }
+        }
+    }
     for changes in effects.values_mut() {
-        changes.sort_by_key(|e| e.after);
+        changes.sort_by_key(|e| (e.after, e.direct));
     }
     let mut locals = Vec::new();
     for (i, t) in out.csharp.typed.iter().enumerate() {

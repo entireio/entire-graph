@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Callbacks.cs" 8222
+file "Callbacks.cs" 12108
 using System;
 using System.Collections.Generic;
 namespace Callbacks;
@@ -77,5 +77,32 @@ class Work
     void Reenter() { Base x = new Child(); Action a = null; Action run = () => { a?.Invoke(); a = () => x = new Base(); }; run(); run(); x.Run(); }
     void Once() { Base x = new Child(); Action a = null; Action run = () => { a?.Invoke(); a = () => x = new Base(); }; run(); x.Run(); }
     void Recursive() { Base x = new Child(); void Read(int n) { x.Run(); x = new Base(); if (n > 0) Read(n - 1); } Read(1); }
+    void Compare(Base other) { Base x = new Child(); Action set = () => { x = other; }; if (set != null) { x.Run(); } }
+    void Pattern() { Base x = new Child(); Action set = () => x = new Base(); if (set is not null) { x.Run(); } }
+    void Equality() { Base x = new Child(); Action set = () => x = new Base(); Action copy = set; if ((copy) == set) { x.Run(); } }
+    void InspectThenCall() { Base x = new Child(); Action set = () => x = new Base(); if (null != set) set(); x.Run(); }
+    void InspectThenStore() { Base x = new Child(); Action set = () => x = new Base(); if (set != null) Handler = set; Fire(); x.Run(); }
+    void Definite() { Base x = new Base(); Action set = () => { x = new Child(); }; set(); x.Run(); }
+    void Expression() { Base x = new Base(); Action set = () => x = new Child(); Action copy = set; copy.Invoke(); x.Run(); }
+    void DefiniteLocal() { Base x = new Base(); void Set() => x = new Child(); Set(); x.Run(); }
+    void NestedSet() { Base x = new Base(); Action outer = () => { Action set = () => x = new Child(); set(); }; outer(); x.Run(); }
+    void Ordered() { Base x = new Base(); Action outer = () => { x = new Base(); Set(); }; outer(); x.Run(); void Set() { x = new Child(); } }
+    void OrderedReset() { Base x = new Base(); Action outer = () => { Set(); x = new Base(); }; outer(); x.Run(); void Set() { x = new Child(); } }
+    void MayCall(bool run) { Base x = new Base(); Action set = () => { x = new Child(); }; if (run) set(); x.Run(); }
+    void MayWrite(bool run) { Base x = new Base(); Action set = () => { if (run) x = new Child(); }; set(); x.Run(); }
+    void MayReturn(bool skip) { Base x = new Base(); Action set = () => { if (skip) return; x = new Child(); }; set(); x.Run(); }
+    void MayReplace(bool skip) { Base x = new Base(); Action set = () => x = new Child(); if (skip) set = () => {}; set(); x.Run(); }
+    void MayClear(bool skip) { Base x = new Base(); Action set = () => x = new Child(); if (skip) set = null; set?.Invoke(); x.Run(); }
+    void MayStore() { Base x = new Base(); Handler = () => x = new Child(); x.Run(); }
+    void ContinueCarry(bool skip) { Base x = new Child(); Action a = null; for (int i = 0; i < 2; i++) { a?.Invoke(); x.Run(); a = () => x = new Base(); if (skip) continue; a = null; } }
+    void BreakExit(bool stop) { Base x = new Child(); Action a = null; for (int i = 0; i < 2; i++) { a = () => x = new Base(); if (stop) break; a = null; } a?.Invoke(); x.Run(); }
+    void ReturnExit(bool stop) { Base x = new Child(); Action a = null; Action prepare = () => { a = () => x = new Base(); if (stop) return; a = null; }; prepare(); a?.Invoke(); x.Run(); }
+    void InnerContinue(bool skip) { Base x = new Child(); Action a = null; for (int i = 0; i < 2; i++) { a?.Invoke(); a = () => x = new Base(); for (int j = 0; j < 2; j++) { if (skip) continue; } a = null; } x.Run(); }
+    void ResetBeforeJump(bool skip) { Base x = new Child(); Action a = null; for (int i = 0; i < 2; i++) { a?.Invoke(); a = () => x = new Base(); a = null; if (skip) continue; } x.Run(); }
+    void ClearedOnReturn() { Base x = new Child(); Action a = null; Action prepare = () => { a = () => x = new Base(); a = null; }; prepare(); a?.Invoke(); x.Run(); }
+    void UncalledSetup() { Base x = new Child(); Action a = null; Action prepare = () => { a = () => x = new Base(); }; a?.Invoke(); x.Run(); }
+    void ReentryReturn(bool skip) { Base x = new Child(); Action a = null; Action step = () => { a?.Invoke(); a = () => x = new Base(); if (skip) return; a = null; }; step(); step(); x.Run(); }
+    void ReentryReset() { Base x = new Child(); Action a = null; Action step = () => { a?.Invoke(); a = () => x = new Base(); a = null; }; step(); step(); x.Run(); }
+    void CalledSetup() { Base x = new Child(); Action a = null; Action prepare = () => { a = () => x = new Base(); }; prepare(); a?.Invoke(); x.Run(); }
 }
 

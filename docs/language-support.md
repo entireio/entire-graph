@@ -943,8 +943,11 @@ receiver falls back to its declared type. A nested callback sees the
 receiver at each invocation, including assignments in its caller. A
 straight-line assignment replaces the earlier value, but a stored writer
 can still change it. Delegate copies can reach the next loop iteration
-unless replaced or declared anew. Locals created inside a callback start
-fresh on each call.
+unless replaced or declared anew. A jump can skip a replacement. Testing
+a delegate for equality or null leaves the receiver unchanged. When a
+standalone call has one known target and that callback writes the local
+on every return path, the caller sees the new value. Locals created
+inside a callback start fresh on each call.
 
 For `var r = create();`, methods on the enclosing type in the same file
 that accept the argument count must agree on the return type. A local
