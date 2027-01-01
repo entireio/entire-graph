@@ -18,9 +18,10 @@ def relation(source, target, kind="CALLS"):
             "resolution": "exact", "confidence": .92}
 
 
-def summary(*failures, count=None):
+def summary(*failures, count=None, plsql="inventory-only"):
     count = len(failures) if count is None else count
-    return dict(record_type="summary", partial_failures=[dict(file_path=p, code=c) for p, c in failures],
+    return dict(record_type="summary", language_tiers=dict(SQL="semantic", PLSQL=plsql, Python="semantic"),
+                partial_failures=[dict(file_path=p, code=c) for p, c in failures],
                 stats=dict(files=4, symbols=3, relations=3, partial_failures=count))
 
 
@@ -34,7 +35,7 @@ class SQLDialects(unittest.TestCase):
         ]
 
     def test_extensions_ignore_case_and_language(self):
-        self.assertTrue(all(map(is_sql, ("x/A.SQL", "a.pkb", "a.trg"))))
+        self.assertTrue(all(map(is_sql, ("x/A.SQL", "a.pkb", "a.trg", "a.pck", "a.syn"))))
         self.assertFalse(any(map(is_sql, ("sql", "a.sql.in", "a.py"))))
 
     def test_counts_only_sql_files_and_rates_only_parsed_ones(self):
@@ -42,9 +43,25 @@ class SQLDialects(unittest.TestCase):
                       ["a.sql", "b.SQL", "c.pkb", "e.trg"])
         self.assertEqual((got["indexed_files"], got["tracked_files"], got["indexed_bytes"]), (3, 4, 12))
         self.assertEqual(got["failed_files_by_code"], {"E_PARSE_ERROR": 1})
-        self.assertEqual(got["parse_error_rate"], .5)
+        self.assertEqual((got["parsed_files"], got["parse_error_rate"]), (2, .5))
+        self.assertEqual((got["tracked_parse_error_rate"], got["clean_files"]), (.25, 1))
         self.assertEqual(got["symbols_by_kind"], {"document": 1, "function": 1})
         self.assertEqual(got["relations_by_type"], {"CALLS": 1, "DEFINES": 1})
+
+    def test_rates_keep_one_population_when_another_language_is_parsed(self):
+        tracked = ["a.sql", "b.SQL", "c.pkb", "e.trg"]
+        errors = [(path, "E_PARSE_ERROR") for path in tracked[:3]]
+        got = measure(self.data(*errors, plsql="semantic"), tracked)
+        self.assertEqual((got["parse_error_files"], got["parsed_files"], got["parse_error_rate"]), (3, 3, 1))
+        self.assertEqual((got["tracked_parse_error_rate"], got["clean_files"]), (.75, 0))
+        # A failure outside the parsed files never raises their rate.
+        got = measure(self.data(*errors), tracked)
+        self.assertEqual((got["parse_error_files"], got["parsed_files"], got["parse_error_rate"]), (2, 2, 1))
+        self.assertEqual(got["tracked_parse_error_rate"], .75)
+
+    def test_rates_without_files_are_absent(self):
+        got = measure([summary()], [])
+        self.assertEqual((got["parse_error_rate"], got["tracked_parse_error_rate"]), (None, None))
 
     def test_rejects_an_incomplete_failure_list(self):
         with self.assertRaises(ValueError):

@@ -1,4 +1,4 @@
--- MariaDB adds OR REPLACE, IF NOT EXISTS on routines and sequences.
+-- MariaDB has sequences, OR REPLACE on tables and DELETE ... RETURNING.
 CREATE OR REPLACE TABLE orders (id INT PRIMARY KEY, total DECIMAL(10, 2)) ENGINE=Aria;
 CREATE SEQUENCE order_ids START WITH 1 INCREMENT BY 1;
 

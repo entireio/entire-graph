@@ -12,14 +12,14 @@ explains how to repeat them.
 - Of 32 probes, only `sqlite` differs between the routes.
 - In all 13 repositories, SQL records and diagnostics are identical on both
   routes, by digest. The data family currently gains nothing on this cohort.
-- Parse errors affect 40% to 100% of the files read as SQL. In three
+- Parse errors affect 40% to 100% of the parsed SQL files. In three
   repositories every such file has one.
 
 ## Probes
 
 Relations leave out `DEFINES`. An arrow without a source symbol starts at the
 file. The SHA-256 of the complete report is
-`a3ca3b950c2992df4f6d88a01d2a54b9281bc3971b368a544a9fbb00e960e052`.
+`94ad786da1b385648223b5f70537b164f0715e923c5999438300ef0809d7de8f`.
 
 | Probe | Symbols | Relations | Parse error |
 |---|---|---|---|
@@ -32,11 +32,11 @@ file. The SHA-256 of the complete report is
 | mysql | table, `helper`. `run` lost | file `CALLS` `helper` (exact 0.8), 2 `USES_TYPE`, one from the file | yes: `DELIMITER` |
 | mariadb | none | none | yes |
 | oracle-package | 2 modules, 4 routines | `shop.run` `CALLS` `shop.helper` in the body (name_only 0.62), 4 `CONTAINS` | no |
-| oracle-dml | table, unqualified `helper`. Package and `run` lost | file `CALLS` `helper` (exact 0.8), 1 `USES_TYPE` | yes |
+| oracle-dml | table, specification (module, 2 routines), unqualified `helper` for the body. Body module and `run` lost | file `CALLS` `shop.helper` (name_only 0.62) and `shop.run` (exact 0.8), 2 `CONTAINS`, 1 `USES_TYPE` | yes |
 | oracle-locals | same as oracle-dml | same as oracle-dml | yes |
-| oracle-locals-calls | none | none | yes |
+| oracle-locals-calls | specification (module, 2 routines). Whole body lost | file `CALLS` `shop.helper` and `shop.run` (both exact 0.8), 2 `CONTAINS` | yes |
 | oracle-trigger | table. Procedure and trigger lost | none | yes |
-| oracle-files | one `document` each for `.pks` and `.pkb`. `.pls`, `.plsql`, `.prc`, `.fnc` and `.trg` are not indexed | none | no |
+| oracle-files | table from the `.sql` file, one `document` each for `.pks` and `.pkb`. `.pls`, `.plsql`, `.prc`, `.fnc` and `.trg` are not indexed | none | no |
 | bigquery | view `acme.shop.latest_orders`. Table and function lost | none | yes |
 | snowflake | view, procedure. Table, stream and task lost | file `CALLS` `helper` (exact 0.8) | yes |
 | redshift | table, view, 2 procedures | `run` `CALLS` `helper` (exact 0.92), `DATA_FLOWS`, 1 `USES_TYPE` | yes |
@@ -66,12 +66,25 @@ The last definition in the file wins, whatever the call names, so the correct
 results above depend on order. The symbol for `"hr.eu".fn` is named `hr.eu.fn`,
 which cannot be told apart from a three-part name.
 
-PostgreSQL 18.4 accepted the PostgreSQL and qualified probes (the latter with
-their schemas created first). It rejected the call at run time in both
-probes where only another schema's function exists, and called the named one
-elsewhere. SQLite 3.54 accepted both SQLite probes. No engine was available for the
-other dialects, so those probes were written by hand and their validity is
-unchecked.
+### Validity
+
+These were checked by loading them into an engine:
+
+- **PostgreSQL 18.4:** `postgresql` loads with default settings. So do four
+  qualified probes once schemas `hr`, `other` and `"hr.eu"` exist, and `run()`
+  then returns the value of the function it names. By design, the other three
+  (`qualified-other-only`, `qualified-quoted` and
+  `qualified-two-files-other-only`) call a function that is not defined. There
+  `CREATE FUNCTION run()` fails by default. With `check_function_bodies = off`
+  it succeeds and `run()` fails instead. PostgreSQL never picks the function the
+  graph binds to.
+- **SQLite 3.54:** both SQLite probes load.
+- **CockroachDB 26.2.3:** `cockroachdb` loads in `cockroach demo`.
+
+No local engine was available for the rest. They were written by hand and their
+validity is unchecked. That covers SQL Server, MySQL, MariaDB, Oracle, BigQuery
+(its `bq` client only submits to the hosted service), Snowflake, Redshift,
+Databricks, Hive, Trino, ClickHouse, DuckDB, Db2, Teradata and the templates.
 
 ## Differences from the trail's observations
 
@@ -83,7 +96,9 @@ sources of both engines are unchanged, though shared engine code is not.
   `WITHOUT ROWID`. Production loses a view only when it follows the trigger.
 - **Oracle packages.** A package is read only when routine bodies consist of
   calls, `RETURN` and `NULL`. One `UPDATE` collapses it without a local
-  variable (`oracle-dml`). With a local variable and no DML, nothing remains.
+  variable (`oracle-dml`). With a local variable and no DML, nothing of the
+  body remains. Routine headers in a lost body can read as calls from the file,
+  such as the one to `shop.run`.
 - **Oracle trigger.** A standalone procedure before the trigger is lost too.
 - **Oracle files.** `.pks` and `.pkb` also get one `document` symbol.
 - **SQL Server.** `UPDATE` in a procedure gives no table relation.
@@ -96,45 +111,55 @@ qualified-name observations were reproduced.
 
 ## Repositories
 
-Counts cover SQL files only. The parse error rate is over files read as SQL, so
-it excludes `.pks` and `.pkb`. Index time is the median of three runs with an
-empty cache. Process memory is the largest single process in those runs.
-Tree memory is the highest of three sampled totals for host and companion. It
-varies by more than half between runs on small repositories. Other work
-was running on the machine (load average 4 to 6), so treat small time and
-memory differences as noise.
+Counts cover SQL files only. The first rate divides parsed files with an error by
+parsed files, which leaves out `.pks` and `.pkb`. The second divides by every
+tracked file with a SQL extension, indexed or not. Supporting more extensions
+can raise it, so compare the clean files as well: those parsed without any
+failure.
 
-| Repository | Route | SQL files (indexed/tracked) | Parse errors | Symbols | Relations | CALLS | Index s | Process MiB | Tree MiB |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| mysql/mysql-sys | production | 173/173 | 170/173 (98.3%) | 136 | 169 | 26 | 0.65 | 65 | 99 |
-| mysql/mysql-sys | data | 173/173 | 170/173 (98.3%) | 136 | 169 | 26 | 0.63 | 67 | 101 |
-| shlomi-noach/common_schema | production | 955/955 | 810/955 (84.8%) | 172 | 285 | 21 | 0.86 | 68 | 269 |
-| shlomi-noach/common_schema | data | 955/955 | 810/955 (84.8%) | 172 | 285 | 21 | 0.80 | 80 | 140 |
-| datacharmer/test_db | production | 15/15 | 10/15 (66.7%) | 92 | 200 | 24 | 1.84 | 250 | 674 |
-| datacharmer/test_db | data | 15/15 | 10/15 (66.7%) | 92 | 200 | 24 | 1.92 | 252 | 638 |
-| utPLSQL/utPLSQL | production | 281/507 | 86/91 (94.5%) | 232 | 254 | 0 | 0.64 | 68 | 210 |
-| utPLSQL/utPLSQL | data | 281/507 | 86/91 (94.5%) | 232 | 254 | 0 | 0.59 | 74 | 117 |
-| mortenbra/alexandria-plsql-utils | production | 160/160 | 42/46 (91.3%) | 121 | 129 | 0 | 0.49 | 59 | 167 |
-| mortenbra/alexandria-plsql-utils | data | 160/160 | 42/46 (91.3%) | 121 | 129 | 0 | 0.45 | 64 | 99 |
-| OraOpenSource/Logger | production | 28/28 | 24/24 (100.0%) | 7 | 7 | 0 | 0.40 | 55 | 64 |
-| OraOpenSource/Logger | data | 28/28 | 24/24 (100.0%) | 7 | 7 | 0 | 0.37 | 53 | 77 |
-| pgpartman/pg_partman | production | 242/242 | 97/242 (40.1%) | 1098 | 4480 | 1423 | 2.44 | 137 | 303 |
-| pgpartman/pg_partman | data | 242/242 | 97/242 (40.1%) | 1098 | 4480 | 1423 | 2.25 | 173 | 363 |
-| theory/pgtap | production | 56/56 | 40/56 (71.4%) | 595 | 1285 | 331 | 0.71 | 77 | 206 |
-| theory/pgtap | data | 56/56 | 40/56 (71.4%) | 595 | 1285 | 331 | 0.67 | 83 | 130 |
-| citusdata/citus | production | 1418/1418 | 939/1418 (66.2%) | 7580 | 12679 | 2291 | 5.08 | 216 | 601 |
-| citusdata/citus | data | 1418/1418 | 939/1418 (66.2%) | 7580 | 12679 | 2291 | 4.57 | 266 | 606 |
-| BrentOzarULTD/SQL-Server-First-Responder-Kit | production | 34/34 | 34/34 (100.0%) | 145 | 160 | 0 | 2.42 | 318 | 579 |
-| BrentOzarULTD/SQL-Server-First-Responder-Kit | data | 34/34 | 34/34 (100.0%) | 145 | 160 | 0 | 2.87 | 289 | 437 |
-| olahallengren/sql-server-maintenance-solution | production | 17/17 | 15/17 (88.2%) | 0 | 0 | 0 | 0.82 | 89 | 278 |
-| olahallengren/sql-server-maintenance-solution | data | 17/17 | 15/17 (88.2%) | 0 | 0 | 0 | 0.79 | 96 | 179 |
-| tSQLt-org/tSQLt | production | 281/281 | 279/281 (99.3%) | 1512 | 2737 | 740 | 1.26 | 147 | 457 |
-| tSQLt-org/tSQLt | data | 281/281 | 279/281 (99.3%) | 1512 | 2737 | 740 | 1.19 | 147 | 430 |
-| cal-itp/data-infra | production | 683/683 | 683/683 (100.0%) | 0 | 0 | 0 | 4.05 | 346 | 1406 |
-| cal-itp/data-infra | data | 683/683 | 683/683 (100.0%) | 0 | 0 | 0 | 3.69 | 346 | 1389 |
+Index time is the median of four runs, with the first route alternating. Each
+run starts with an empty Graph cache. The operating system's file cache was not
+cleared. Process memory is the largest single process in those runs. Tree memory
+is the highest sampled sum for host and companion over four more runs. It counts
+shared pages once per process and can miss a peak. Other work was running on the
+machine (load average about 3), so treat small differences as noise. Some are
+larger and repeat in every run. The data route takes about a fifth longer on
+the First Responder Kit. Production's sampled total is higher in common_schema,
+utPLSQL, alexandria, the First Responder Kit and the maintenance solution. Their
+cause was not investigated.
 
-All 13 repositories were cloned and measured. utPLSQL tracks 226 `.tps`, `.tpb`
-and `.trg` files that have no record at all. Citus has the most SQL files and pg_partman the most
+| Repository | Route | Indexed/tracked | Parse errors, parsed files | Parse errors, tracked files | Clean | Symbols | Relations | CALLS | Index s | Process MiB | Tree MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| mysql/mysql-sys | production | 173/173 | 170/173 (98.3%) | 98.3% | 3 | 136 | 169 | 26 | 0.59 | 64 | 113 |
+| mysql/mysql-sys | data | 173/173 | 170/173 (98.3%) | 98.3% | 3 | 136 | 169 | 26 | 0.56 | 66 | 111 |
+| shlomi-noach/common_schema | production | 955/955 | 810/955 (84.8%) | 84.8% | 145 | 172 | 285 | 21 | 0.81 | 68 | 265 |
+| shlomi-noach/common_schema | data | 955/955 | 810/955 (84.8%) | 84.8% | 145 | 172 | 285 | 21 | 0.74 | 81 | 131 |
+| datacharmer/test_db | production | 15/15 | 10/15 (66.7%) | 66.7% | 5 | 92 | 200 | 24 | 1.76 | 251 | 662 |
+| datacharmer/test_db | data | 15/15 | 10/15 (66.7%) | 66.7% | 5 | 92 | 200 | 24 | 1.85 | 253 | 659 |
+| utPLSQL/utPLSQL | production | 281/529 | 86/91 (94.5%) | 16.3% | 5 | 232 | 254 | 0 | 0.60 | 68 | 218 |
+| utPLSQL/utPLSQL | data | 281/529 | 86/91 (94.5%) | 16.3% | 5 | 232 | 254 | 0 | 0.55 | 75 | 121 |
+| mortenbra/alexandria-plsql-utils | production | 160/160 | 42/46 (91.3%) | 26.2% | 4 | 121 | 129 | 0 | 0.45 | 59 | 169 |
+| mortenbra/alexandria-plsql-utils | data | 160/160 | 42/46 (91.3%) | 26.2% | 4 | 121 | 129 | 0 | 0.41 | 64 | 105 |
+| OraOpenSource/Logger | production | 28/29 | 24/24 (100.0%) | 82.8% | 0 | 7 | 7 | 0 | 0.37 | 54 | 67 |
+| OraOpenSource/Logger | data | 28/29 | 24/24 (100.0%) | 82.8% | 0 | 7 | 7 | 0 | 0.34 | 54 | 74 |
+| pgpartman/pg_partman | production | 242/242 | 97/242 (40.1%) | 40.1% | 145 | 1098 | 4480 | 1423 | 2.29 | 137 | 302 |
+| pgpartman/pg_partman | data | 242/242 | 97/242 (40.1%) | 40.1% | 145 | 1098 | 4480 | 1423 | 2.13 | 175 | 310 |
+| theory/pgtap | production | 56/56 | 40/56 (71.4%) | 71.4% | 16 | 595 | 1285 | 331 | 0.63 | 78 | 115 |
+| theory/pgtap | data | 56/56 | 40/56 (71.4%) | 71.4% | 16 | 595 | 1285 | 331 | 0.61 | 80 | 128 |
+| citusdata/citus | production | 1418/1418 | 939/1418 (66.2%) | 66.2% | 479 | 7580 | 12679 | 2291 | 4.75 | 219 | 599 |
+| citusdata/citus | data | 1418/1418 | 939/1418 (66.2%) | 66.2% | 479 | 7580 | 12679 | 2291 | 4.35 | 267 | 596 |
+| BrentOzarULTD/SQL-Server-First-Responder-Kit | production | 34/34 | 34/34 (100.0%) | 100.0% | 0 | 145 | 160 | 0 | 2.20 | 317 | 572 |
+| BrentOzarULTD/SQL-Server-First-Responder-Kit | data | 34/34 | 34/34 (100.0%) | 100.0% | 0 | 145 | 160 | 0 | 2.69 | 294 | 446 |
+| olahallengren/sql-server-maintenance-solution | production | 17/17 | 15/17 (88.2%) | 88.2% | 2 | 0 | 0 | 0 | 0.74 | 89 | 293 |
+| olahallengren/sql-server-maintenance-solution | data | 17/17 | 15/17 (88.2%) | 88.2% | 2 | 0 | 0 | 0 | 0.71 | 96 | 180 |
+| tSQLt-org/tSQLt | production | 281/281 | 279/281 (99.3%) | 99.3% | 2 | 1512 | 2737 | 740 | 1.19 | 147 | 428 |
+| tSQLt-org/tSQLt | data | 281/281 | 279/281 (99.3%) | 99.3% | 2 | 1512 | 2737 | 740 | 1.13 | 147 | 463 |
+| cal-itp/data-infra | production | 683/683 | 683/683 (100.0%) | 100.0% | 0 | 0 | 0 | 0 | 3.92 | 346 | 1406 |
+| cal-itp/data-infra | data | 683/683 | 683/683 (100.0%) | 100.0% | 0 | 0 | 0 | 0 | 3.50 | 346 | 1381 |
+
+All 13 repositories were cloned and measured. utPLSQL tracks 248
+files that have no record at all: `.tps`, `.tpb`, `.trg`, `.syn`, `.pck` and
+`.pkg`. Logger has one, a `.plb` file. Citus has the most SQL files and pg_partman the most
 SQL bytes. The dbt project has the highest peak, over all 1,913 indexed files.
 `graph-bench` reports 64 MiB at most for that project because it leaves out the
 companion. Its whole-repository symbol and relation counts agree with this run.

@@ -12,13 +12,23 @@ go run ./cmd/graph-bench -manifest bench/repos.sql.json -lock bench/repos.sql.lo
 python3 -B tools/phase2/families/data/sql_dialects.py repos --bin-dir . > repos.jsonl
 python3 -B tools/phase2/families/data/sql_dialects.py table repos.jsonl
 
-Counts cover SQL files only, chosen by extension so that the denominator stays
-the same when an extension changes language. Relations belong to the file that
-holds their source. sql_sha256 digests the ordered SQL records and failures, so
-equal digests mean equal output for SQL files. Index wall times come from unobserved runs with an empty
-cache. process_rss is the largest single process the kernel reported for those
-runs. tree_rss sums the host and all its descendants at one instant. It is the
-highest sample of as many extra runs, a lower bound that varies for short runs.
+Counts cover SQL files only. tracked_files holds every committed file with an
+extension below, so it stays the same when a change indexes a new extension or
+relabels a file. parsed_files holds those the snapshot gives a language of the
+semantic tier, and it can grow. parse_error_rate divides the parsed files with a
+parse error by parsed_files. tracked_parse_error_rate divides all files with one
+by tracked_files. It can rise when more files are parsed, so compare clean_files
+too: the parsed files without any failure.
+
+Relations belong to the file that holds their source. sql_sha256 digests the
+ordered SQL records and failures, so equal digests mean equal output for SQL
+files. Index wall times come from unobserved runs with an empty Graph cache. The
+operating system's file cache is not cleared. Routes alternate which goes first,
+so use an even number of runs. process_rss is the largest single process the
+kernel reported for those runs. tree_rss adds the resident sizes of the host and
+all its descendants at one instant and keeps the highest sample of as many extra
+runs. Sampling can miss a peak, and shared pages count once per process, so treat
+it as an estimate.
 """
 import argparse
 from collections import Counter
@@ -36,7 +46,8 @@ import time
 ROOT = Path(__file__).resolve().parents[4]
 PROBES = Path(__file__).resolve().parent / "sql-dialects"
 ROUTES = {"production": None, "data": "data"}
-EXTENSIONS = {".sql", ".pks", ".pkb", ".pls", ".plsql", ".prc", ".fnc", ".trg", ".tps", ".tpb"}
+EXTENSIONS = {".sql", ".pks", ".pkb", ".pck", ".pkg", ".plb", ".pls", ".plsql", ".prc", ".fnc", ".trg",
+              ".tps", ".tpb", ".syn"}
 
 
 def is_sql(path):
@@ -142,9 +153,9 @@ def probes(options):
 
 def measure(data, tracked):
     """Restrict a whole-repository snapshot to its SQL files."""
-    owner, languages, codes = {}, Counter(), Counter()
+    owner, language, codes = {}, {}, Counter()
     symbols, relations, calls = Counter(), Counter(), Counter()
-    failed, size, digest = set(), 0, sha256()
+    failed, parse_errors, size, digest = set(), set(), 0, sha256()
 
     def keep(record):
         digest.update(json.dumps(record, sort_keys=True).encode() + b"\n")
@@ -154,7 +165,7 @@ def measure(data, tracked):
         if kind == "file" and is_sql(row["path"]):
             owner[row["id"]] = row["path"]
             keep(row)
-            languages[row["language"]] += 1
+            language[row["path"]] = row["language"]
             size += row["bytes"]
         elif kind == "symbol" and is_sql(row["file_path"]):
             owner[row["id"]] = row["file_path"]
@@ -167,23 +178,31 @@ def measure(data, tracked):
                 calls[row["resolution"]] += 1
         elif kind == "summary":
             whole = row["stats"]
+            tiers = row["language_tiers"]
             if whole["partial_failures"] != len(row["partial_failures"]):
                 raise ValueError("snapshot does not list every partial failure")
             for failure in row["partial_failures"]:
                 path = failure.get("file_path", "")
-                if is_sql(path):
-                    keep(failure)
-                if is_sql(path) and (path, failure["code"]) not in failed:
+                if not is_sql(path):
+                    continue
+                keep(failure)
+                if (path, failure["code"]) not in failed:
                     failed.add((path, failure["code"]))
                     codes[failure["code"]] += 1
-    indexed = sum(languages.values())
-    parse_errors = codes["E_PARSE_ERROR"]
+                if failure["code"] == "E_PARSE_ERROR":
+                    parse_errors.add(path)
+    parsed = {path for path, name in language.items() if tiers[name] == "semantic"}
+    failures = {path for path, _ in failed}
+
+    def rate(part, population):
+        return round(len(part) / len(population), 4) if population else None
+
     return dict(
-        tracked_files=len(tracked), indexed_files=indexed, indexed_bytes=size,
-        files_by_language=dict(sorted(languages.items())), failed_files_by_code=dict(sorted(codes.items())),
-        failed_files=len({path for path, _ in failed}),
-        # Inventory-only languages never report a parse error. Leave them out.
-        parse_error_rate=round(parse_errors / languages["SQL"], 4) if languages["SQL"] else None,
+        tracked_files=len(tracked), indexed_files=len(language), parsed_files=len(parsed), indexed_bytes=size,
+        files_by_language=dict(sorted(Counter(language.values()).items())),
+        failed_files_by_code=dict(sorted(codes.items())), failed_files=len(failures),
+        parse_error_files=len(parsed & parse_errors), parse_error_rate=rate(parsed & parse_errors, parsed),
+        tracked_parse_error_rate=rate(parse_errors, tracked), clean_files=len(parsed - failures),
         symbols=sum(symbols.values()), symbols_by_kind=dict(sorted(symbols.items())),
         relations=sum(relations.values()), relations_by_type=dict(sorted(relations.items())),
         calls_by_resolution=dict(sorted(calls.items())),
@@ -281,17 +300,18 @@ def repos(options):
 
 def table(options):
     """Render the cohort as Markdown, one row per repository and route."""
-    print("| Repository | Route | SQL files (indexed/tracked) | Parse errors | Symbols | Relations | CALLS "
-          "| Index s | Process MiB | Tree MiB |")
-    print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    print("| Repository | Route | Indexed/tracked | Parse errors, parsed files | Parse errors, tracked files | Clean "
+          "| Symbols | Relations | CALLS | Index s | Process MiB | Tree MiB |")
+    print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for line in options.results.read_text().splitlines():
         row = json.loads(line)
-        rate = "n/a" if row["parse_error_rate"] is None else f'{row["parse_error_rate"]:.1%}'
-        errors = f'{row["failed_files_by_code"].get("E_PARSE_ERROR", 0)}/{row["files_by_language"].get("SQL", 0)}'
+        rates = ["n/a" if row[key] is None else f"{row[key]:.1%}"
+                 for key in ("parse_error_rate", "tracked_parse_error_rate")]
         print(f'| {row["repository"]} | {row["route"]} | {row["indexed_files"]}/{row["tracked_files"]} '
-              f'| {errors} ({rate}) | {row["symbols"]} | {row["relations"]} '
-              f'| {row["relations_by_type"].get("CALLS", 0)} | {statistics.median(row["index_wall_s"]):.2f} '
-              f'| {row["process_rss"] / 2**20:.0f} | {max(row["tree_rss"]) / 2**20:.0f} |')
+              f'| {row["parse_error_files"]}/{row["parsed_files"]} ({rates[0]}) | {rates[1]} | {row["clean_files"]} '
+              f'| {row["symbols"]} | {row["relations"]} | {row["relations_by_type"].get("CALLS", 0)} '
+              f'| {statistics.median(row["index_wall_s"]):.2f} | {row["process_rss"] / 2**20:.0f} '
+              f'| {max(row["tree_rss"]) / 2**20:.0f} |')
 
 
 def main():
@@ -304,7 +324,7 @@ def main():
     command.add_argument("--manifest", type=Path, default=ROOT / "bench/repos.sql.json")
     command.add_argument("--lock", type=Path, default=ROOT / "bench/repos.sql.lock.json")
     command.add_argument("--cache", type=lambda s: Path(s).resolve(), default=ROOT / "bench/.cache")
-    command.add_argument("--runs", type=int, default=3, choices=range(1, 21), metavar="1..20")
+    command.add_argument("--runs", type=int, default=4, choices=range(1, 21), metavar="1..20")
     commands.add_parser("table").add_argument("results", type=Path)
     options = parser.parse_args()
     return {"probes": probes, "repos": repos, "table": table}[options.command](options)

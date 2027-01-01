@@ -51,6 +51,6 @@ python3 -B tools/phase2/families/data/sql_dialects.py table repos.jsonl
 ```
 
 Use `--only` to select probes or repositories and `--runs` to change the
-number of timed index runs. The script's docstring defines each count, both
+number of timed index runs, preferably an even one. The script's docstring defines each count, both
 memory figures and the SQL file extensions. Test the counting with
 `python3 -B -m unittest discover -s tools/phase2/families/data -p '*_test.py'`.
