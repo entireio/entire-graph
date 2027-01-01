@@ -1,0 +1,35 @@
+# Syntax: CREATE PACKAGE and CREATE PACKAGE BODY in the PL/SQL Language Reference (G43964-05);
+# create_package, create_package_body, seq_of_declare_specs in PlSqlParser.g4.
+# notes/sql-oracle.md lists the sources. The symbols and edges were read off by hand. No Oracle
+# database was available to confirm them.
+# A routine in a specification and its definition are two symbols of one name.
+# The package-level type of `orders.id%TYPE` belongs to the file, as no routine holds it.
+table orders
+table audit_log
+module shop
+function shop.log_note
+function shop.log_note
+function shop.total
+function shop.close_all
+module shop
+function shop.log_note
+function shop.log_note
+function shop.total
+function shop.close_all
+function shop.close_all.one
+function shop.reset_state
+USES_TYPE file:shop.sql -> orders
+USES_TYPE shop.log_note -> audit_log
+USES_TYPE shop.log_note -> audit_log
+USES_TYPE shop.total -> orders
+USES_TYPE shop.close_all -> orders
+USES_TYPE shop.close_all.one -> orders
+CALLS shop.total -> shop.reset_state
+CALLS shop.close_all -> shop.close_all.one
+CALLS shop.close_all.one -> shop.total
+DATA_FLOWS shop.close_all.one -> shop.total
+IMPLEMENTS shop -> shop
+IMPLEMENTS shop.close_all -> shop.close_all
+IMPLEMENTS shop.log_note -> shop.log_note
+IMPLEMENTS shop.log_note -> shop.log_note
+IMPLEMENTS shop.total -> shop.total

@@ -1,0 +1,24 @@
+# Syntax: CREATE PACKAGE and CREATE PACKAGE BODY in the PL/SQL Language Reference (G43964-05).
+# notes/sql-oracle.md lists the sources. The symbols and edges were read off by hand. No Oracle
+# database was available to confirm them.
+# shop.pks declares what shop.pkb defines. A call goes to the definition. `wrapped_later` has none
+# here, so a call to it goes to the declaration. `"SHOP"` and `"ORDERS"` are `shop` and `orders`.
+table orders
+module shop
+function shop.add_order
+function shop.open_orders
+function shop.wrapped_later
+module SHOP
+function SHOP.note
+function SHOP.add_order
+function SHOP.open_orders
+function client
+IMPLEMENTS SHOP -> shop
+IMPLEMENTS SHOP.add_order -> shop.add_order
+IMPLEMENTS SHOP.open_orders -> shop.open_orders
+CALLS SHOP.add_order -> SHOP.note
+CALLS client -> SHOP.open_orders
+CALLS client -> shop.wrapped_later
+USES_TYPE shop.add_order -> orders
+USES_TYPE SHOP.add_order -> orders
+USES_TYPE SHOP.open_orders -> orders

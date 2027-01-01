@@ -1,0 +1,24 @@
+# Syntax: CREATE TRIGGER in the PL/SQL Language Reference (G43964-05); create_trigger in PlSqlParser.g4.
+# notes/sql-oracle.md lists the sources. The symbols and edges were read off by hand. No Oracle
+# database was available to confirm them.
+table orders
+table order_log
+view open_orders
+function note_order
+trigger orders_changed
+trigger orders_compound
+trigger open_orders_insert
+trigger orders_call
+trigger signed_on
+USES_TYPE open_orders -> orders
+USES_TYPE note_order -> order_log
+USES_TYPE orders_changed -> orders
+USES_TYPE orders_compound -> orders
+USES_TYPE orders_compound -> order_log
+USES_TYPE open_orders_insert -> open_orders
+USES_TYPE open_orders_insert -> orders
+USES_TYPE orders_call -> orders
+CALLS orders_changed -> note_order
+CALLS orders_compound -> note_order
+CALLS orders_call -> note_order
+CALLS signed_on -> note_order

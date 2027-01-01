@@ -1,0 +1,28 @@
+# Syntax: CREATE TYPE and CREATE TYPE BODY in the PL/SQL Language Reference (G43964-05);
+# object_type_def and type_body in PlSqlParser.g4.
+# notes/sql-oracle.md lists the sources. The symbols and edges were read off by hand. No Oracle
+# database was available to confirm them.
+table samples
+type shape
+function shape.shape
+function shape.area
+function shape.describe
+function shape.unit
+type square
+function square.area
+type shape_list
+type shape
+function shape.shape
+function shape.area
+function shape.describe
+function shape.unit
+USES_TYPE shape.area -> samples
+CALLS shape.describe -> shape.unit
+PARAM_TYPE shape.shape -> shape
+PARAM_TYPE shape.describe -> shape
+USES_TYPE shape.describe -> shape
+IMPLEMENTS shape -> shape
+IMPLEMENTS shape.area -> shape.area
+IMPLEMENTS shape.describe -> shape.describe
+IMPLEMENTS shape.shape -> shape.shape
+IMPLEMENTS shape.unit -> shape.unit

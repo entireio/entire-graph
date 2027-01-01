@@ -1,0 +1,52 @@
+# Names and qualifiers compared with antlr/grammars-v4 sql/plsql/PlSqlParser.g4 (routine_name, call_statement, tableview_name) and the SQL
+# Language Reference 23 on references to objects in other schemas.
+# No engine has run these files.
+function HR.EU.dot
+function hr.dot
+function hr.far
+function hr.fn
+function hr.lone
+function hr.run_dot
+function hr.run_hr
+function hr.run_lone
+function hr.run_other
+function hr.run_step
+function hr.run_synonym
+function hr.step
+function hr.sync
+function hr.util.note
+function hr.util.run
+function other.far
+function other.fn
+function other.remote_fn
+function other.run_far
+function other.run_solo
+function other.solo
+function other.step
+function other.sync
+function other.util.note
+function other.util.run
+module hr.util
+module other.util
+table HR.EU.t
+table hr.t
+table other.t
+view hr.v
+view other.v
+CALLS hr.run_dot -> HR.EU.dot
+CALLS hr.run_hr -> hr.fn
+CALLS hr.run_other -> other.fn
+CALLS hr.run_step -> other.step
+CALLS hr.run_synonym -> other.remote_fn
+CALLS hr.sync -> other.sync
+CALLS hr.util.run -> hr.util.note
+CALLS other.run_far -> hr.far
+CALLS other.util.run -> other.util.note
+DATA_FLOWS HR.EU.dot -> hr.run_dot
+DATA_FLOWS hr.far -> other.run_far
+DATA_FLOWS hr.fn -> hr.run_hr
+DATA_FLOWS other.fn -> hr.run_other
+DATA_FLOWS other.remote_fn -> hr.run_synonym
+DATA_FLOWS other.sync -> hr.sync
+USES_TYPE hr.v -> HR.EU.t
+USES_TYPE other.v -> hr.t

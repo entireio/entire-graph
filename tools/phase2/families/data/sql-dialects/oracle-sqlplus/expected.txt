@@ -1,0 +1,9 @@
+# Syntax: chapters 4.4, 4.6, 5.3, 6 and 13 of the SQL*Plus User's Guide and Reference (G44104-04).
+# notes/sql-oracle.md lists the sources. The symbols and edges were read off by hand. No Oracle
+# database was available to confirm them.
+# The owner is a substitution variable, so its name stays as written.
+table &owner.settings
+function refresh_settings
+USES_TYPE refresh_settings -> &owner.settings
+USES_TYPE file:install.sql -> &owner.settings
+CALLS file:install.sql -> refresh_settings

@@ -1,0 +1,44 @@
+-- Object types, a subtype, a collection and conditional compilation.
+CREATE TABLE samples (v NUMBER);
+
+CREATE OR REPLACE NONEDITIONABLE TYPE shape FORCE AS OBJECT (
+  name VARCHAR2(30),
+  CONSTRUCTOR FUNCTION shape(SELF IN OUT NOCOPY shape, p_name VARCHAR2) RETURN SELF AS RESULT,
+  MEMBER FUNCTION area RETURN NUMBER,
+  NOT FINAL MEMBER PROCEDURE describe(SELF IN OUT NOCOPY shape),
+  STATIC FUNCTION unit RETURN VARCHAR2
+) NOT FINAL
+/
+CREATE OR REPLACE TYPE square UNDER shape (
+  side NUMBER,
+  OVERRIDING MEMBER FUNCTION area RETURN NUMBER
+);
+/
+CREATE OR REPLACE TYPE shape_list AS TABLE OF shape;
+/
+CREATE OR REPLACE TYPE BODY shape AS
+  CONSTRUCTOR FUNCTION shape(SELF IN OUT NOCOPY shape, p_name VARCHAR2) RETURN SELF AS RESULT IS
+  BEGIN
+    self.name := p_name;
+    RETURN;
+  END;
+  MEMBER FUNCTION area RETURN NUMBER IS
+    total NUMBER;
+  BEGIN
+    SELECT SUM(v) INTO total FROM samples;
+    RETURN total;
+  END area;
+  MEMBER PROCEDURE describe(SELF IN OUT NOCOPY shape) IS
+  BEGIN
+    $IF DBMS_DB_VERSION.VERSION < 12 $THEN
+    name := unit();
+    $ELSE
+    name := name || unit();
+    $END
+  END;
+  STATIC FUNCTION unit RETURN VARCHAR2 IS
+  BEGIN
+    RETURN 'cm';
+  END unit;
+END;
+/
