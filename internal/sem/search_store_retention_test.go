@@ -1450,34 +1450,32 @@ func TestSearchStoreRetentionLegacyLimit(t *testing.T) {
 	if err := publishCounts(dir, counts, searchSnapshotCounts{Symbols: &n}); err != nil {
 		t.Fatal(err)
 	}
-	list := func(b *reclaimBudget) {
+	list := func(b *reclaimBudget, want int) {
 		t.Helper()
 		entries, err := listPublishedSearchEntries(t.Context(), dir, searchStoreRetention{group: searchStoreRetentionGroup("gh/a/b", "prefix:")}, b)
-		if err != nil || len(entries) != 0 {
+		if err != nil || len(entries) != want {
 			t.Fatalf("unexpected entries in %s: %v %v", path, entries, err)
 		}
 	}
 	b := newReclaimBudget()
 	b.left = 0
-	list(&b)
-	if record := readRetentionCounts(dir, counts); record == nil || record.LegacyUnknown {
+	list(&b, 0)
+	if record := readRetentionCounts(dir, counts); record == nil || record.Retention != nil {
 		t.Fatal("exhausted budget attempted conversion")
 	}
 	b = newReclaimBudget()
-	list(&b)
+	list(&b, 1)
 	record := readRetentionCounts(dir, counts)
-	if record == nil || !record.LegacyUnknown || record.Symbols == nil || *record.Symbols != n {
+	if record == nil || record.Retention == nil || record.Retention.Scope != "prefix:" || record.Symbols == nil || *record.Symbols != n {
 		t.Fatalf("legacy counts %+v", record)
 	}
 	b = newReclaimBudget()
-	list(&b)
+	list(&b, 1)
 	if b.left != reclaimFiles {
-		t.Fatal("repeated a failed conversion")
+		t.Fatal("repeated a completed conversion")
 	}
 }
 
-// A full hit supplies the scope that bounded legacy discovery could not read.
-// Even unchanged symbol and relation totals must allow that repair.
 func TestSearchStoreRetentionLegacyScopeBackfill(t *testing.T) {
 	t.Setenv(searchStoreEnv, "0")
 	repo, cache := retentionRepo(t), t.TempDir()
@@ -1497,13 +1495,171 @@ func TestSearchStoreRetentionLegacyScopeBackfill(t *testing.T) {
 	}
 	want := record.Retention
 	record.Retention = nil
-	record.LegacyUnknown = true
 	if err := publishCounts(dir, name, *record); err != nil {
 		t.Fatal(err)
 	}
 	retentionIndex(t, repo, cache, true)
 	got := readRetentionCounts(dir, name)
-	if got == nil || got.LegacyUnknown || got.Retention == nil || got.Retention.Scope != want.Scope || got.Retention.Tree != want.Tree || got.Retention.Header != want.Header {
+	if got == nil || got.Retention == nil || got.Retention.Scope != want.Scope || got.Retention.Tree != want.Tree || got.Retention.Header != want.Header {
 		t.Fatalf("recovered %+v, want %+v", got, want)
+	}
+}
+
+func TestSearchStoreRetentionLegacyClone(t *testing.T) {
+	for _, enabled := range []string{"0", "1"} {
+		t.Run("store="+enabled, func(t *testing.T) {
+			t.Setenv(searchStoreEnv, enabled)
+			t.Setenv(searchStoreKeepEnv, "3")
+			a, other, cache := retentionRepo(t), retentionRepo(t), t.TempDir()
+			b := filepath.Join(t.TempDir(), filepath.Base(a))
+			if err := os.Rename(other, b); err != nil {
+				t.Fatal(err)
+			}
+			retentionCommit(t, a, 0)
+			retentionCommit(t, b, 0)
+			retentionIndex(t, a, cache, false)
+			version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+			dir := mustOpenRoot(t, version)
+			names, err := filepath.Glob(filepath.Join(version, "*.counts.json"))
+			if err != nil || len(names) != 1 {
+				t.Fatal(names, err)
+			}
+			name := filepath.Base(names[0])
+			record := readRetentionCounts(dir, name)
+			first := record.Retention.Consumers[0]
+			record.Retention = nil
+			if err := publishCounts(dir, name, *record); err != nil {
+				t.Fatal(err)
+			}
+			retentionIndex(t, b, cache, true)
+			meta := readSnapshotRetention(dir, name)
+			if meta == nil || len(meta.Consumers) != 2 || !slices.Contains(meta.Consumers, first) {
+				t.Fatalf("lost original claim: %+v", meta)
+			}
+			for i := 1; i <= 3; i++ {
+				retentionCommit(t, b, i)
+				retentionIndex(t, b, cache, false)
+			}
+			meta = readSnapshotRetention(dir, name)
+			if meta == nil || !slices.Equal(meta.Consumers, []snapshotConsumer{first}) {
+				t.Fatalf("wrong surviving claim: %+v", meta)
+			}
+			assertCacheFile(t, filepath.Join(version, name[:64]+".sqlite"), enabled == "1")
+			retentionIndex(t, a, cache, true)
+		})
+	}
+}
+
+func TestSearchStoreRetentionBusyAvailable(t *testing.T) {
+	for _, hosted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hosted=%t", hosted), func(t *testing.T) {
+			t.Setenv(searchStoreEnv, "1")
+			repo, cache := retentionRepo(t), t.TempDir()
+			if hosted {
+				git(t, repo, "remote", "add", "origin", "https://github.com/entireio/entire-graph.git")
+			}
+			retentionCommit(t, repo, 0)
+			retentionIndex(t, repo, cache, false)
+			version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+			dir := mustOpenRoot(t, version)
+			files, err := filepath.Glob(filepath.Join(version, "*.sqlite"))
+			if err != nil || len(files) != 1 {
+				t.Fatal(files, err)
+			}
+			lock := tryCacheLock(dir, filepath.Base(files[0])[:64]+".build.lock")
+			if lock == nil {
+				t.Fatal("pin failed")
+			}
+			defer lock.release()
+			for enabled, want := range map[string]string{"1": "cache_hit", "0": "disabled"} {
+				t.Setenv(searchStoreEnv, enabled)
+				var stats IndexStoreStats
+				snapshot, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull, IndexStore: &stats}, cache)
+				if err != nil || !hit || stats.Mode != want || slices.ContainsFunc(snapshot.Header.Warnings, func(w ProviderWarning) bool {
+					return w.Code == SearchStoreUnavailableCode
+				}) {
+					t.Fatalf("hit %v err %v want %s stats %+v warnings %+v", hit, err, want, stats, snapshot.Header.Warnings)
+				}
+			}
+		})
+	}
+}
+
+func TestSearchStoreRetentionOwnerProgress(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "3")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	linked := filepath.Join(t.TempDir(), "retired")
+	git(t, repo, "worktree", "add", "-q", "--detach", linked)
+	retentionCommit(t, linked, 1)
+	retentionIndex(t, linked, cache, false)
+	git(t, repo, "worktree", "remove", linked)
+	version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+	dir := mustOpenRoot(t, version)
+	missing := missingSearchKeys(t.Context(), dir)
+	if len(missing) != 1 {
+		t.Fatal(missing)
+	}
+	for key := range missing {
+		name := key + ".counts.json"
+		record := readRetentionCounts(dir, name)
+		owner := record.Retention.Consumers[0]
+		for i := range 259 {
+			owner.Admin = filepath.Join(owner.Group, "worktrees", fmt.Sprint(i))
+			record.Retention.Consumers = append(record.Retention.Consumers, owner)
+		}
+		if err := publishCounts(dir, name, *record); err != nil {
+			t.Fatal(err)
+		}
+		retentionIndex(t, repo, cache, true)
+		meta := readSnapshotRetention(dir, name)
+		if meta == nil || len(meta.Consumers) == 0 || len(meta.Consumers) >= 260 {
+			t.Fatalf("expected a smaller nonempty owner list: %+v", meta)
+		}
+		for range 2 {
+			retentionIndex(t, repo, cache, true)
+		}
+		for _, suffix := range []string{".json.gz", ".counts.json", ".text", ".owners.json", ".sqlite"} {
+			assertCacheFile(t, filepath.Join(version, key+suffix), false)
+		}
+	}
+	retentionCount(t, cache, 1, 1)
+}
+
+// A large owner's file can change before the counts pointer is replaced.
+// A stale compaction or removal must not erase the new checkout's claim.
+func TestSearchStoreRetentionOwnerGeneration(t *testing.T) {
+	dir, _ := openRetentionTestDirectory(t, t.TempDir())
+	key := retentionTestKey(10)
+	name := key + ".counts.json"
+	meta := &snapshotRetention{Tree: "tree"}
+	for i := range 260 {
+		meta.Consumers = append(meta.Consumers, snapshotConsumer{Group: dir.Name(), Admin: filepath.Join(dir.Name(), "worktrees", fmt.Sprint(i)), Key: "local/shared"})
+	}
+	if err := publishCounts(dir, name, searchSnapshotCounts{Retention: meta}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := dir.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := searchStoreCandidate{name: name, counts: info, info: info, modTime: info.ModTime(), owners: meta.Consumers}
+	meta.Consumers = append(meta.Consumers, snapshotConsumer{Group: dir.Name(), Admin: dir.Name(), Key: "local/shared"})
+	other := retentionTestKey(11)
+	if err := publishCounts(dir, other+".counts.json", searchSnapshotCounts{Retention: meta}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.Rename(other+".owners.json", key+".owners.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeSearchCandidate(dir, c, nil, (*os.Root).Remove); !errors.Is(err, errBuildLockBusy) {
+		t.Fatalf("new claim did not prevent removal: %v", err)
+	}
+	b := newReclaimBudget()
+	retired, kept := meta.retirement(&b, func(string) bool { return true })
+	if retired[""] || retired["local/shared"] || !slices.Contains(kept, meta.Consumers[260]) || len(kept) >= 261 {
+		t.Fatalf("unchecked claim lost or pass stalled: %v, kept %d", retired, len(kept))
 	}
 }

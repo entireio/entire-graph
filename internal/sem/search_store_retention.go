@@ -90,11 +90,12 @@ type searchStoreRetention struct {
 	// The publisher and writes newer than our HEAD observations are safe.
 	protectNames map[string]bool
 	// Hosted HEAD and the local checkout registry are mutually exclusive.
-	protectTree  string
-	roots, heads map[string]bool
-	localGroup   string
-	warmRoot     string
-	observed     time.Time
+	protectTree string
+	heads       map[string]bool
+	localGroup  string
+	warmRoot    string
+	hostedRoot  string
+	observed    time.Time
 	// remove deletes one store; os.Root.Remove in production.
 	remove func(directory *os.Root, name string) error
 }
@@ -116,6 +117,7 @@ type searchStoreCandidate struct {
 	info    fs.FileInfo
 	parent  string
 	counts  fs.FileInfo
+	owners  []snapshotConsumer
 	reclaim bool
 	release *searchSnapshotCounts
 }
@@ -171,7 +173,7 @@ func prepareStoreRetention(ctx context.Context, directory *os.Root, root string,
 	return result
 }
 
-// Resolve the HEAD exceptions before locking. A publisher that finished
+// Resolve local HEAD exceptions before locking. A publisher that finished
 // while Git ran must be included in the locked listing below.
 func lockStorePublication(ctx context.Context, directory *os.Root, path string, store cacheEntry, cache *cachedSearchSnapshot, validation <-chan context.Context) (searchStoreRetention, *completeBuildLock) {
 	r := searchStoreRetention{
@@ -188,7 +190,11 @@ func lockStorePublication(ctx context.Context, directory *os.Root, path string, 
 		return searchStoreRetention{}, acquireSearchStoreRetentionLock(ctx, directory)
 	}
 	root := cache.Snapshot.Header.RepoRoot
-	if root != "" {
+	if !strings.HasPrefix(cache.Snapshot.Header.RepoKey, "local/") {
+		// Decide from the actual locked group after the rename, including
+		// storeless snapshots and the published store's final size.
+		r.hostedRoot = root
+	} else if root != "" {
 		var fresh context.Context
 		if validation != nil {
 			fresh = <-validation
@@ -198,24 +204,22 @@ func lockStorePublication(ctx context.Context, directory *os.Root, path string, 
 		}
 		if !gitMetadataSafeForSubprocessContext(fresh, root) {
 			r.keep = 0
-		} else if strings.HasPrefix(cache.Snapshot.Header.RepoKey, "local/") {
-			if owner, ok := localConsumer(root, cache.RepoScope, cache.Snapshot.Header.RepoKey); ok {
-				r.localGroup = owner.Group
+		} else {
+			owner, ok := localConsumer(root, cache.RepoScope, cache.Snapshot.Header.RepoKey)
+			if !ok {
+				return searchStoreRetention{}, acquireSearchStoreRetentionLock(ctx, directory)
 			}
+			r.localGroup = owner.Group
 			r.observed = time.Now()
 			heads, err := gitutil.WorktreeHeads(fresh, root)
 			if err != nil {
 				r.keep = 0
 			} else {
-				r.roots = map[string]bool{retentionCheckout(root, cache.RepoScope): true}
 				r.heads = make(map[string]bool)
-				for path, tree := range heads {
-					r.roots[path] = true
+				for _, tree := range heads {
 					r.heads[tree] = true
 				}
 			}
-		} else {
-			_, r.protectTree, _ = resolveCommittedHEAD(fresh, root)
 		}
 	}
 	return r, acquireSearchStoreRetentionLock(ctx, directory)
@@ -292,6 +296,13 @@ func evictSearchStoreSidecars(ctx context.Context, directory *os.Root, directory
 	if len(evict) == 0 {
 		return result, nil
 	}
+	if retention.hostedRoot != "" {
+		fresh, _ := newGitMetadataValidation(ctx, retention.hostedRoot)
+		if !gitMetadataSafeForSubprocessContext(fresh, retention.hostedRoot) {
+			return result, nil
+		}
+		_, retention.protectTree, _ = resolveCommittedHEAD(fresh, retention.hostedRoot)
+	}
 	if beforeSearchStoreEvictionRemove != nil {
 		beforeSearchStoreEvictionRemove()
 	}
@@ -301,9 +312,13 @@ func evictSearchStoreSidecars(ctx context.Context, directory *os.Root, directory
 	}
 	for _, name := range evict {
 		candidate := byName[name]
+		if retention.protectTree != "" && candidate.tree == retention.protectTree {
+			result.Kept = append(result.Kept, name)
+			continue
+		}
 		var limit *reclaimBudget
 		if candidate.reclaim {
-			if !budget.reserve(len(candidate.files) + 4) {
+			if !budget.reserve(len(candidate.files) + 6) {
 				continue
 			}
 			limit = budget
@@ -331,9 +346,13 @@ type retentionHeader struct {
 	RepoRoot string `json:"repo_root"`
 }
 
-// Upgrade only storeless keys already found in the publication listing.
-// Never wait for a key under the publication lock. Bound both input and
-// output, and remember an unidentifiable prefix until a real hit repairs it.
+func (record *searchSnapshotCounts) needsOwnership() bool {
+	return record == nil || record.Retention == nil ||
+		(strings.HasPrefix(record.Retention.Header.RepoKey, "local/") && len(record.Retention.Consumers) == 0)
+}
+
+// Persist recovered identities under the same key lock as writers. A
+// deadline or a busy key leaves the entry eligible on the next pass.
 func upgradeLegacySnapshot(ctx context.Context, dir *os.Root, key string, budget *reclaimBudget, countsInfo *fs.FileInfo) *searchSnapshotCounts {
 	if !budget.reserve(6) {
 		return nil
@@ -343,32 +362,23 @@ func upgradeLegacySnapshot(ctx context.Context, dir *os.Root, key string, budget
 		return nil
 	}
 	defer lock.release()
-	if _, err := dir.Lstat(key + ".sqlite"); !errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	counts := key + ".counts.json"
 	record := readRetentionCounts(dir, counts)
+	unreadable := record == nil && *countsInfo != nil
 	if record == nil {
 		record = &searchSnapshotCounts{}
-	} else if record.Retention != nil || record.LegacyUnknown {
+	} else if !record.needsOwnership() {
 		return nil
 	}
 	bounded, cancel := context.WithDeadline(ctx, budget.until)
 	defer cancel()
-	header, scope, tree, err := snapshotIdentity(bounded, dir, key+".json.gz")
-	if bounded.Err() != nil || !budget.active() {
+	record.Retention = legacyRetention(bounded, dir, key)
+	// A damaged counts file might hide additional local claims. Hosted
+	// ownership is fully determined by the persisted key and scope.
+	if record.Retention == nil || (unreadable && strings.HasPrefix(record.Retention.Header.RepoKey, "local/")) {
 		return nil
 	}
-	if err == nil && tree != "" && header.RepoKey != "" && scope != "" {
-		record.Retention = &snapshotRetention{Tree: tree, Scope: scope, Header: header}
-	} else {
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) || errors.Is(err, fs.ErrInvalid) {
-			return nil
-		}
-		record.LegacyUnknown = true
-	}
-	if publishCounts(dir, counts, *record) != nil {
+	if bounded.Err() != nil || !budget.active() || publishCounts(dir, counts, *record) != nil {
 		return nil
 	}
 	*countsInfo, _ = dir.Lstat(counts)
@@ -407,15 +417,15 @@ func snapshotIdentity(ctx context.Context, directory *os.Root, name string) (ret
 		return header, "", "", err
 	}
 	defer file.Close()
-	const prefix = 64 << 10
-	reader, err := gzip.NewReader(io.LimitReader(file, prefix))
+	reader, err := gzip.NewReader(file)
 	if err != nil {
 		return header, "", "", err
 	}
 	defer reader.Close()
-	// A hosted scope after a large array is unknown until a validated hit.
+	// Hosted scope can follow the record arrays. Stream past them under
+	// the pass deadline. Local entries need only the original header.
 	var tree, scope string
-	decoder := json.NewDecoder(io.LimitReader(reader, prefix))
+	decoder := json.NewDecoder(retentionReader{ctx, reader})
 	done := func() bool {
 		// Local grouping needs only a checkout root. The scope comes
 		// after all records in older entries. Walk up from the recorded
@@ -488,19 +498,43 @@ func skipRetentionValue(ctx context.Context, decoder *json.Decoder) error {
 	}
 }
 
-// Legacy counts can be missing or contain only totals. Read a bounded
-// prefix on a warm hit. Missing or ambiguous metadata is never proof
-// that a checkout has gone away.
-func legacyLocalRetention(ctx context.Context, dir *os.Root, key string) *snapshotRetention {
-	h, scope, tree, err := snapshotIdentity(ctx, dir, key+".json.gz")
-	if err != nil || tree == "" || !strings.HasPrefix(h.RepoKey, "local/") {
+// Check the deadline between reads even when decoding one long JSON string.
+type retentionReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r retentionReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+// All legacy readers use the persisted identity, never a rebound header.
+// Local snapshots may predate the scope field. Their recorded path still
+// identifies the checkout while it exists.
+func legacyRetention(ctx context.Context, dir *os.Root, key string) *snapshotRetention {
+	h, scope, tree, err := retentionIdentity(ctx, dir, key+".sqlite")
+	if err != nil {
+		h, scope, tree, err = snapshotIdentity(ctx, dir, key+".json.gz")
+	}
+	if err != nil || tree == "" || h.RepoKey == "" || scope == "" {
 		return nil
 	}
-	return &snapshotRetention{Tree: tree, Header: h, Scope: scope}
+	meta := &snapshotRetention{Tree: tree, Header: h, Scope: scope}
+	if strings.HasPrefix(h.RepoKey, "local/") {
+		if owner, ok := localConsumer(h.RepoRoot, scope, h.RepoKey); ok {
+			meta.Consumers = []snapshotConsumer{owner}
+		} else if !missingCheckout(h.RepoRoot) {
+			return nil
+		}
+	}
+	return meta
 }
 
 func listSearchStoreGroup(ctx context.Context, directory *os.Root, directoryPath string, r searchStoreRetention, budget *reclaimBudget) ([]searchStoreCandidate, error) {
-	if r.roots != nil {
+	if r.localGroup != "" {
 		if _, refused := CacheDirInRefusedCheckout(filepath.Dir(filepath.Dir(directoryPath))); refused {
 			return nil, ErrCacheInRefusedCheckout
 		}
@@ -519,8 +553,6 @@ func listWarmSearchEntries(ctx context.Context, dir *os.Root, r searchStoreReten
 		counts fs.FileInfo
 	}
 	entries := map[string]identity{}
-	bounded, cancel := context.WithDeadline(ctx, b.until)
-	defer cancel()
 	groups := map[string][]string{}
 	// Leave room for owner checks, revalidation, and the actual removals.
 	page := reclaimBudget{left: b.left / 12, until: b.until}
@@ -536,11 +568,11 @@ func listWarmSearchEntries(ctx context.Context, dir *os.Root, r searchStoreReten
 		info, _ := dir.Lstat(key + ".counts.json")
 		record := readRetentionCounts(dir, key+".counts.json")
 		entries[key] = identity{}
-		if record == nil || record.Retention == nil {
-			if (record != nil && record.LegacyUnknown) || !b.take() {
+		if record.needsOwnership() {
+			record = upgradeLegacySnapshot(ctx, dir, key, b, &info)
+			if record == nil {
 				return
 			}
-			record = &searchSnapshotCounts{Retention: legacyLocalRetention(bounded, dir, key)}
 		}
 		meta := record.Retention
 		if meta == nil || !strings.HasPrefix(meta.Header.RepoKey, "local/") {
@@ -556,13 +588,10 @@ func listWarmSearchEntries(ctx context.Context, dir *os.Root, r searchStoreReten
 		entries[key] = identity{record, info}
 		groups[key] = nil
 		for _, owner := range meta.Consumers {
-			if len(groups) > reclaimFiles {
-				return
-			}
 			groups[projectionKey(key, owner.Key)] = nil
 		}
 	})
-	if len(groups) == 0 || len(groups) > reclaimFiles {
+	if len(groups) == 0 {
 		return nil, ctx.Err()
 	}
 	if !b.walk(dir, func(name string) bool {
@@ -605,7 +634,7 @@ func listPublishedSearchEntries(ctx context.Context, directory *os.Root, r searc
 	// derived key to a parent, independently of the original checkout path.
 	projections := map[string][]string{}
 	parents := map[string]bool{}
-	if r.roots != nil {
+	if r.localGroup != "" {
 		for key, files := range groups {
 			if slices.Contains(files, key+".json.gz") || !slices.Contains(files, key+".sqlite") {
 				continue
@@ -633,15 +662,17 @@ func listPublishedSearchEntries(ctx context.Context, directory *os.Root, r searc
 		}
 		counts, _ := directory.Lstat(key + ".counts.json")
 		record := readRetentionCounts(directory, key+".counts.json")
-		if record == nil || record.Retention == nil {
-			if slices.Contains(files, key+".sqlite") {
-				header, scope, tree, err := retentionIdentity(ctx, directory, key+".sqlite")
-				if err != nil {
-					continue
-				}
-				record = &searchSnapshotCounts{Retention: &snapshotRetention{Header: header, Scope: scope, Tree: tree}}
-			} else if slices.Contains(files, key+".json.gz") && (record == nil || !record.LegacyUnknown) {
+		if record.needsOwnership() {
+			switch {
+			case slices.Contains(files, key+".json.gz"):
 				record = upgradeLegacySnapshot(ctx, directory, key, budget, &counts)
+				if record != nil && !slices.Contains(files, key+".counts.json") {
+					files = append(files, key+".counts.json")
+				}
+			case slices.Contains(files, key+".sqlite") && counts == nil:
+				// Store-only entries still take a slot. Do not create a
+				// counts file for a projection with no snapshot of its own.
+				record = &searchSnapshotCounts{Retention: legacyRetention(ctx, directory, key)}
 			}
 		}
 		if record == nil || record.Retention == nil {
@@ -651,14 +682,14 @@ func listPublishedSearchEntries(ctx context.Context, directory *os.Root, r searc
 		if meta.Header.RepoKey == "" || meta.Tree == "" {
 			continue
 		}
-		if r.roots == nil && searchStoreRetentionGroup(meta.Header.RepoKey, meta.Scope) != r.group {
+		if r.localGroup == "" && searchStoreRetentionGroup(meta.Header.RepoKey, meta.Scope) != r.group {
 			continue
 		}
 		c, ok := listedSearchEntry(directory, key, files, counts)
 		if !ok {
 			continue
 		}
-		if r.roots == nil {
+		if r.localGroup == "" {
 			c.tree = meta.Tree
 			candidates = append(candidates, c)
 		} else {
@@ -698,6 +729,7 @@ func appendLocalCandidates(candidates []searchStoreCandidate, directory *os.Root
 	// Ownership is per common directory. An entry shared by independent
 	// repositories occupies one slot in each. Expiry releases only this
 	// group's claims. The last group unlinks the shared files.
+	var retired map[string]bool
 	var others []snapshotConsumer
 	namespaces := map[string]bool{}
 	for _, owner := range meta.Consumers {
@@ -712,7 +744,7 @@ func appendLocalCandidates(candidates []searchStoreCandidate, directory *os.Root
 	if len(meta.Consumers) == 0 {
 		if budget.take() && missingCheckout(meta.Header.RepoRoot) {
 			c.reclaim = true
-		} else if r.warmRoot != "" || !r.roots[retentionCheckout(meta.Header.RepoRoot, meta.Scope)] {
+		} else {
 			return candidates
 		}
 	} else {
@@ -730,8 +762,23 @@ func appendLocalCandidates(candidates []searchStoreCandidate, directory *os.Root
 				delete(namespaces, other.Key)
 			}
 		}
-		if meta.retired("", budget) {
-			c.reclaim = true
+		c.owners = meta.Consumers
+		var kept []snapshotConsumer
+		retired, kept = meta.retirement(budget, func(ns string) bool {
+			return len(groups[projectionKey(key, ns)]) != 0
+		})
+		c.reclaim = retired[""]
+		if !c.reclaim && !slices.Equal(kept, meta.Consumers) && budget.reserve(7) {
+			// Save only verified progress. A partial pass puts unchecked
+			// owners first for next time. Revalidate under the key lock
+			// without unlinking any file.
+			updated, remaining := *record, *meta
+			remaining.Consumers = kept
+			updated.Retention = &remaining
+			compact := c
+			compact.files, compact.release = nil, &updated
+			_ = removeSearchCandidate(directory, compact, budget, r.remove)
+			return candidates
 		}
 	}
 	for namespace := range namespaces {
@@ -744,10 +791,10 @@ func appendLocalCandidates(candidates []searchStoreCandidate, directory *os.Root
 		if r.protectNames[store] {
 			r.protectNames[c.name] = true
 		}
-		if !c.reclaim && meta.retired(namespace, budget) && budget.take() {
+		if !c.reclaim && retired[namespace] && budget.take() {
 			stat, err := directory.Lstat(store)
 			if err == nil && stat.Mode().IsRegular() && !pathMayRedirect(stat) && stat.ModTime().Before(r.observed) {
-				candidates = append(candidates, searchStoreCandidate{name: store, files: sidecars, info: stat, modTime: stat.ModTime(), parent: key, counts: c.counts, reclaim: true})
+				candidates = append(candidates, searchStoreCandidate{name: store, files: sidecars, info: stat, modTime: stat.ModTime(), parent: key, counts: c.counts, owners: c.owners, reclaim: true})
 				continue
 			}
 		}

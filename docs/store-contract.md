@@ -15,8 +15,10 @@ With the variable unset or any other value, both are enabled. Explicit
 with automatic use disabled. With it enabled, `graph index --head` rebuilds
 a missing, stale or undecodable store from the entry on a cache hit.
 If the entry lock is busy or inaccessible, the hit still succeeds.
-`W_SEARCH_STORE_UNAVAILABLE` reports deferred maintenance. Run
-`graph index --head` again once the entry is available to retry.
+A readable store reports `cache_hit`. With automatic use disabled, the
+mode stays `disabled`. Neither case adds a warning. If an enabled store
+needs repair and the lock is busy, `W_SEARCH_STORE_UNAVAILABLE` reports
+the deferred repair. Run `graph index --head` again to retry.
 If the store write fails during this repair or a cold build by `index`,
 a `--head` lookup or `query`, the command still succeeds. Its `warnings` carry
 `W_SEARCH_STORE_UNAVAILABLE` with the reason (`explain`'s `warnings` is present
@@ -40,12 +42,11 @@ scope. The recency window stops before the next entry would take it over
 1 GiB, always admitting the newest entry. A store's modification time and
 size determine its place. A snapshot without a store uses its own.
 
-For older storeless snapshots without retention metadata, indexing reads
-at most 64 KiB each of compressed and decompressed data to identify the
-entry. If the prefix omits the hosted checkout scope or cannot be decoded,
-Graph records that result and leaves the entry alone. A validated index
-hit or a new write supplies the missing metadata. Manual age pruning
-still applies.
+For older entries without retention metadata, Graph reads the stored
+identity before adding the current checkout. For a storeless hosted
+snapshot it reads through the record arrays to the saved checkout scope.
+A successful lookup saves the identity for later passes. If the cleanup
+budget runs out, the entry stays eligible for a later pass.
 
 Three slots leave room for two recent ancestors in a single checkout.
 Graph also keeps the entry being published and every policy variant for
@@ -61,11 +62,9 @@ the counts file points to a same-key ownership file. Moving a linked
 worktree preserves its identity. When independent repositories share a
 snapshot, each counts it in its own window. The first claim by a new
 repository runs retention even if the store is reusable. Eviction releases that
-repository’s claim and the last claim releases the files. For older
-entries without a consumer list, Graph reads the original checkout from
-the store or snapshot. A private store for another local ID prefix
-shares its snapshot's slot and leaves with that snapshot or when its
-last checkout is removed.
+repository’s claim and the last claim releases the files. A private
+store for another local ID prefix shares its snapshot's slot and leaves
+with that snapshot or when its last checkout is removed.
 
 Eviction unlinks the store, snapshot, text, counts and other same-key
 artifacts together. Lock files stay in place. Asking for an evicted tree

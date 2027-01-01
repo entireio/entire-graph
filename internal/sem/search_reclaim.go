@@ -177,40 +177,6 @@ func readSnapshotRetention(dir *os.Root, name string) *snapshotRetention {
 	return nil
 }
 
-func snapshotOwnership(dir *os.Root, name string, cache cachedSearchSnapshot, prior *searchSnapshotCounts) *snapshotRetention {
-	header := cache.Snapshot.Header
-	if cache.Tree == "" || header.RepoKey == "" {
-		return nil
-	}
-	meta := &snapshotRetention{Tree: cache.Tree, Scope: cache.RepoScope, Header: retentionHeader{RepoKey: header.RepoKey, RepoRoot: header.RepoRoot}}
-	if strings.HasPrefix(header.RepoKey, "local/") {
-		owner, ok := localConsumer(header.RepoRoot, cache.RepoScope, header.RepoKey)
-		if !ok {
-			return nil
-		}
-		if prior != nil && prior.Retention != nil && prior.Retention.Tree == cache.Tree && prior.Retention.Scope == cache.RepoScope {
-			if slices.Contains(prior.Retention.Consumers, owner) {
-				return prior.Retention
-			}
-			// Forget retired consumers once their private projection is
-			// gone. Repeated temporary worktrees must not fill the counts file.
-			for _, old := range prior.Retention.Consumers {
-				if old != owner && old.Group == owner.Group && old.retired() {
-					projection := projectionKey(name[:64], old.Key) + ".sqlite"
-					if _, err := dir.Lstat(projection); errors.Is(err, fs.ErrNotExist) {
-						continue
-					}
-				}
-				meta.Consumers = append(meta.Consumers, old)
-			}
-		}
-		if !slices.Contains(meta.Consumers, owner) {
-			meta.Consumers = append(meta.Consumers, owner)
-		}
-	}
-	return meta
-}
-
 func tryPinSearchEntry(entry cacheEntry, key string) *completeBuildLock {
 	dir, err := openCacheEntryDirectory(entry)
 	if err != nil {
@@ -259,6 +225,14 @@ func removeSearchCandidate(dir *os.Root, c searchStoreCandidate, budget *reclaim
 		}
 	} else {
 		if _, err := dir.Lstat(key + ".counts.json"); !errors.Is(err, fs.ErrNotExist) {
+			return errBuildLockBusy
+		}
+	}
+	// Large lists have their own file. Its rename can succeed even when
+	// replacing the counts pointer fails, so check the actual claims too.
+	if len(c.owners) != 0 {
+		meta := readSnapshotRetention(dir, key+".counts.json")
+		if meta == nil || !slices.Equal(meta.Consumers, c.owners) {
 			return errBuildLockBusy
 		}
 	}
@@ -361,7 +335,7 @@ func retainSearchSnapshot(ctx context.Context, entry cacheEntry, cache *cachedSe
 	}
 	defer lock.release()
 	r := searchStoreRetention{warmRoot: header.RepoRoot, localGroup: owner.Group, observed: time.Now(),
-		roots: map[string]bool{}, protectTree: cache.Tree, protectNames: map[string]bool{
+		protectTree: cache.Tree, protectNames: map[string]bool{
 			filepath.Base(entry.relative): true, filepath.Base(searchStoreEntryFor(entry).relative): true,
 		}, remove: removeSearchStoreSidecar}
 	_, _ = evictSearchStoreSidecars(ctx, dir, dir.Name(), r)
@@ -380,20 +354,39 @@ func (c snapshotConsumer) retired() bool {
 	return filepath.IsAbs(c.Group) && filepath.Dir(c.Admin) == filepath.Join(c.Group, "worktrees") && missingCheckout(c.Admin)
 }
 
-// A namespace is still in use if any consumer of it survives. The empty
-// namespace denotes the shared snapshot itself.
-func (m *snapshotRetention) retired(namespace string, b *reclaimBudget) bool {
-	found := false
+// Check each owner once. An unexamined owner protects its namespace
+// and the shared snapshot, just like a live one. Keep the last claim for
+// each group and each projection until the associated files can go too.
+func (m *snapshotRetention) retirement(b *reclaimBudget, projected func(string) bool) (map[string]bool, []snapshotConsumer) {
+	retired := map[string]bool{"": len(m.Consumers) != 0}
+	groups := make(map[string]int)
+	names := make(map[string]int)
 	for _, owner := range m.Consumers {
-		if namespace != "" && owner.Key != namespace {
+		groups[owner.Group]++
+		names[owner.Key]++
+		retired[owner.Key] = true
+	}
+	var kept []snapshotConsumer
+	for i, owner := range m.Consumers {
+		// Leave enough checks for committing a smaller ownership record
+		// or removing an ordinary entry, even on a nearly full pass.
+		if b != nil && (b.left <= 12 || !b.take()) {
+			for _, pending := range m.Consumers[i:] {
+				retired[pending.Key] = false
+			}
+			retired[""] = false
+			return retired, append(slices.Clone(m.Consumers[i:]), kept...)
+		}
+		if !owner.retired() {
+			retired[""], retired[owner.Key] = false, false
+		} else if projected != nil && groups[owner.Group] > 1 && (names[owner.Key] > 1 || !projected(owner.Key)) {
+			groups[owner.Group]--
+			names[owner.Key]--
 			continue
 		}
-		if (b != nil && !b.take()) || !owner.retired() {
-			return false
-		}
-		found = true
+		kept = append(kept, owner)
 	}
-	return found
+	return retired, kept
 }
 
 // Manual prune reports eligibility separately from its age threshold.
@@ -413,17 +406,18 @@ func missingSearchKeys(ctx context.Context, directory *os.Root) map[string]bool 
 		key := name[:64]
 		meta := readSnapshotRetention(directory, key+".counts.json")
 		if meta == nil {
-			meta = legacyLocalRetention(ctx, directory, key)
+			meta = legacyRetention(ctx, directory, key)
 		}
 		if meta == nil || !strings.HasPrefix(meta.Header.RepoKey, "local/") {
 			continue
 		}
-		if meta.retired("", nil) || (len(meta.Consumers) == 0 && missingCheckout(meta.Header.RepoRoot)) {
+		retired, _ := meta.retirement(nil, nil)
+		if retired[""] || (len(meta.Consumers) == 0 && missingCheckout(meta.Header.RepoRoot)) {
 			keys[key] = true
 		}
-		for _, owner := range meta.Consumers {
-			if meta.retired(owner.Key, nil) {
-				projected := projectionKey(key, owner.Key)
+		for namespace, gone := range retired {
+			if namespace != "" && gone {
+				projected := projectionKey(key, namespace)
 				if info, err := directory.Lstat(projected + ".sqlite"); err == nil && info.Mode().IsRegular() && !pathMayRedirect(info) {
 					keys[projected] = true
 				}

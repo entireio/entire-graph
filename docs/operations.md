@@ -551,7 +551,10 @@ The scan reads names in batches, skips unrelated names such as permanent
 locks, and saves its position when it reaches the limit. It checks the
 deadline between operations. A single filesystem call can run past it.
 A warm hit checks retired consumers without waiting for a busy publisher.
-The recency sort on publication is separate.
+For long lists of consumers, each pass can drop redundant claims from
+verified retired checkouts under the entry lock. The remaining claims
+protect the snapshot until cleanup can verify them. The recency sort
+on publication is separate.
 
 The `reclaimable_files` count reports artifacts of retired local worktrees
 and abandoned staging files over 24 hours old. Manual removal still uses
