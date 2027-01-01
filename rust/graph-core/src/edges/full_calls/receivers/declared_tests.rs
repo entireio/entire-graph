@@ -6237,3 +6237,99 @@ fn invalid(x:Item) { x.make(); }";
     assert_eq!(rust_lines(lib, "valid"), [6, 7, 8]);
     assert!(rust_lines(lib, "invalid").is_empty());
 }
+
+#[test]
+fn rust_trait_defaults_apply_in_the_declaration_scope() {
+    let lib = "mod def {
+    pub struct Tag;
+    pub trait Pick<A = Tag, B = Option<A>, const N: usize = 4> { fn pick(&self); }
+}
+use def::Pick;
+struct Tag;
+struct A;
+struct B;
+struct C;
+impl Pick for A { fn pick(&self) {} }
+impl Pick<Tag> for B { fn pick(&self) {} }
+impl Pick<Tag, Option<Tag>, 5> for C { fn pick(&self) {} }
+fn implicit(x:&dyn Pick) { x.pick(); }
+fn explicit(x:&dyn Pick<def::Tag, Option<def::Tag>, 4>) { x.pick(); }
+fn local<X: Pick<Tag>>(x:X) { x.pick(); }
+fn other(x:&dyn Pick<Tag, Option<Tag>, 5>) { x.pick(); }
+fn infer(x:&C) { Pick::pick(x); }
+fn selected(x:&B) { Pick::<Tag>::pick(x); }
+trait Child: Pick<Tag> {}
+impl Child for B {}
+fn child(x:&dyn Child) { x.pick(); }";
+    for (caller, expected) in [
+        ("implicit", 10),
+        ("explicit", 10),
+        ("local", 11),
+        ("other", 12),
+        ("infer", 12),
+        ("selected", 11),
+        ("child", 11),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [3, expected], "{caller}");
+    }
+}
+
+#[test]
+fn rust_nested_caller_parameters_share_one_substitution() {
+    let lib = "trait Fetch<A,B> { fn fetch(&self); }
+struct Store<T>(T);
+impl<T> Fetch<T,Option<T>> for Store<T> { fn fetch(&self) {} }
+impl Fetch<u8,Option<u16>> for Store<u16> { fn fetch(&self) {} }
+struct Local;
+impl Fetch<u16,Option<u16>> for Local { fn fetch(&self) {} }
+fn repeated<T,X:Fetch<T,Option<T>>>(x:&X) { x.fetch(); }
+fn split<U,V,X:Fetch<U,Option<V>>>(x:&X) { x.fetch(); }
+fn fixed<X:Fetch<u8,Option<u16>>>(x:&X) { x.fetch(); }
+fn nested<T,X:Fetch<u16,Option<T>>>(x:&X) { x.fetch(); }
+fn concrete(x:&Store<u16>) { Fetch::<u8,Option<u16>>::fetch(x); }
+fn opaque(x:&Store<u16>) { Fetch::<Missing,Option<u16>>::fetch(x); }
+fn unknown(x:&Store<u16>) { Fetch::<u16,Option<Missing>>::fetch(x); }";
+    assert_eq!(rust_lines(lib, "repeated"), [1, 3, 6]);
+    assert_eq!(rust_lines(lib, "split"), [1, 3, 4, 6]);
+    assert_eq!(rust_lines(lib, "fixed"), [1, 4]);
+    assert_eq!(rust_lines(lib, "nested"), [1, 3, 6]);
+    assert_eq!(rust_lines(lib, "concrete"), [1, 4]);
+    assert_eq!(rust_lines(lib, "opaque"), [1]);
+    assert_eq!(rust_lines(lib, "unknown"), [1]);
+}
+
+#[test]
+fn rust_external_obligations_do_not_decide_between_implementations() {
+    let lib = "trait Read { fn read(&self); }
+struct Store<T>(T);
+trait Local {}
+impl Local for u8 {}
+impl<T: Clone + Local> Read for Store<T> { fn read(&self) {} }
+fn valid(x:&Store<u8>) { Read::read(x); }
+fn wrong(x:&Store<u16>) { Read::read(x); }
+trait Pick<T> { fn pick(&self, v:T); }
+impl<T: Clone> Pick<u8> for Store<T> { fn pick(&self, _:u8) {} }
+impl<T: Default> Pick<u16> for Store<T> { fn pick(&self, _:u16) {} }
+fn inferred(x:&Store<u8>) { Pick::pick(x,1u8); }
+fn exact(x:&Store<u8>) { Pick::<u16>::pick(x,1); }";
+    assert_eq!(rust_lines(lib, "valid"), [1, 5]);
+    assert_eq!(rust_lines(lib, "wrong"), [1]);
+    assert_eq!(rust_lines(lib, "inferred"), [8]);
+    assert_eq!(rust_lines(lib, "exact"), [8, 10]);
+}
+
+#[test]
+fn rust_open_parameter_agrees_across_nested_bounds() {
+    let lib = "trait Fetch<T> { fn fetch(&self); }
+trait Mark<T> {}
+struct A;
+struct B;
+impl Fetch<Option<u8>> for A { fn fetch(&self) {} }
+impl Fetch<Option<u16>> for B { fn fetch(&self) {} }
+impl Mark<u8> for A {}
+impl Mark<u8> for B {}
+fn same<T,X: Fetch<Option<T>> + Mark<T>>(x:X) { x.fetch(); }
+fn split<T,U,X: Fetch<Option<T>> + Mark<U>>(x:X) { x.fetch(); }";
+    assert_eq!(rust_lines(lib, "same"), [1, 5]);
+    assert_eq!(rust_lines(lib, "split"), [1, 5, 6]);
+}

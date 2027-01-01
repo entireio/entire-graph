@@ -209,8 +209,35 @@ struct Bound {
 // and return type substitution.
 #[derive(Default, Clone)]
 struct Bindings {
-    arguments: HashMap<String, Key>,
+    arguments: HashMap<Key, Key>,
     values: HashMap<String, Val>,
+}
+
+impl Bindings {
+    // A receiver's own bounds can determine a parameter that was not
+    // supplied by the trait or the other receiver slots.
+    fn argument(&self, index: usize, name: &str) -> Option<Key> {
+        if let Some(value) = self.values.get(name) {
+            return value.argument_key();
+        }
+        let Some(key) = self.arguments.get(&Key::Impl(name.into())) else {
+            return Some(Key::Parameter(index, name.into()));
+        };
+        let mut left = MAX_PARTS;
+        key.resolved(&self.arguments, &mut left)
+    }
+
+    fn constraints(&self, bounds: &[Bound]) -> Option<Vec<Bound>> {
+        bounds
+            .iter()
+            .map(|b| {
+                b.specialize(|i, name| {
+                    let mut left = MAX_PARTS;
+                    Key::Parameter(i, name.into()).resolved(&self.arguments, &mut left)
+                })
+            })
+            .collect()
+    }
 }
 
 impl Bound {
@@ -223,14 +250,15 @@ impl Bound {
     }
 
     fn fit(&self, arguments: &[Option<Key>], bindings: &mut Bindings) -> Fit {
+        if self.arguments.len() != arguments.len() {
+            return Fit::No;
+        }
         self.arguments
             .iter()
             .zip(arguments)
             .map(|(a, b)| match (a, b) {
-                // An open caller parameter requests all its specializations.
-                (Some(Key::Parameter(..)), _) => Fit::Yes,
                 (Some(a), Some(b)) => a.fit(b, &mut bindings.arguments),
-                _ => Fit::Yes,
+                _ => Fit::Unknown,
             })
             .min()
             .unwrap_or(Fit::Yes)
@@ -379,6 +407,10 @@ enum Key {
     Type(At),
     Composite(Shape, Vec<Option<Key>>),
     Parameter(usize, String),
+    // Impl parameters live in a separate scope even when a caller
+    // uses exactly the same names and positions.
+    Impl(String),
+    Inferred,
     Foreign(String),
     Literal(String),
 }
@@ -386,7 +418,7 @@ enum Key {
 impl Key {
     fn indexable(&self) -> bool {
         match self {
-            Self::Parameter(..) => false,
+            Self::Parameter(..) | Self::Impl(_) | Self::Inferred => false,
             Self::Composite(_, parts) => parts
                 .iter()
                 .all(|p| p.as_ref().is_some_and(Self::indexable)),
@@ -395,16 +427,57 @@ impl Key {
         }
     }
 
-    fn fit(&self, other: &Self, bindings: &mut HashMap<String, Key>) -> Fit {
-        match (self, other) {
-            (Self::Parameter(..), _) => Fit::Unknown,
-            (_, Self::Parameter(_, name)) => match bindings.get(name) {
-                Some(prev) => self.fit(prev, &mut HashMap::new()),
-                None => {
-                    bindings.insert(name.clone(), self.clone());
-                    Fit::Yes
+    // Follow substitutions through nested arguments, bounding expansion
+    // even when a parameter occurs many times.
+    fn resolved(&self, bindings: &HashMap<Key, Key>, left: &mut usize) -> Option<Key> {
+        *left = left.checked_sub(1)?;
+        match self {
+            Self::Impl(_) | Self::Parameter(..) if bindings.contains_key(self) => {
+                bindings.get(self)?.resolved(bindings, left)
+            }
+            Self::Composite(shape, parts) => {
+                let mut resolved = Vec::new();
+                for part in parts {
+                    resolved.push(Some(part.as_ref()?.resolved(bindings, left)?));
                 }
-            },
+                Some(Self::Composite(*shape, resolved))
+            }
+            _ => Some(self.clone()),
+        }
+    }
+
+    fn contains(&self, variable: &Key) -> bool {
+        match self {
+            Self::Composite(_, parts) => parts.iter().flatten().any(|p| p.contains(variable)),
+            _ => self == variable,
+        }
+    }
+
+    fn fit(&self, other: &Self, bindings: &mut HashMap<Key, Key>) -> Fit {
+        match (self, other) {
+            (Self::Inferred, _) | (_, Self::Inferred) => Fit::Yes,
+            (value, var @ (Self::Impl(_) | Self::Parameter(..)))
+            | (var @ (Self::Impl(_) | Self::Parameter(..)), value) => {
+                let mut left = MAX_PARTS;
+                let (Some(var), Some(value)) = (
+                    var.resolved(bindings, &mut left),
+                    value.resolved(bindings, &mut left),
+                ) else {
+                    return Fit::Unknown;
+                };
+                if var == value {
+                    return Fit::Yes;
+                }
+                if !matches!(var, Self::Impl(_) | Self::Parameter(..)) {
+                    return var.fit(&value, bindings);
+                }
+                // A finite type cannot contain itself.
+                if value.contains(&var) {
+                    return Fit::No;
+                }
+                bindings.insert(var, value);
+                Fit::Yes
+            }
             (Self::Foreign(a), Self::Foreign(b)) => foreign_fit(a, b),
             (Self::Composite(x, a), Self::Composite(y, b)) if x == y && a.len() == b.len() => a
                 .iter()
@@ -481,32 +554,33 @@ fn foreign_fit(a: &str, b: &str) -> Fit {
     }
 }
 
-impl Bound {
-    // Parameters can occur anywhere in a supertrait argument. Bound the
-    // expanded tree too, since each step may duplicate an earlier argument.
-    fn specialize(&self, lookup: impl Fn(usize, &str) -> Option<Key>) -> Option<Bound> {
-        fn fill(
-            slot: &mut Option<Key>,
-            mut sub: Option<&dyn Fn(usize, &str) -> Option<Key>>,
-            left: &mut usize,
-        ) -> Option<()> {
-            *left = left.checked_sub(1)?;
-            if let (Some(Key::Parameter(i, name)), Some(source)) = (&*slot, sub) {
-                *slot = source(*i, name);
-                // Count inserted parts without substituting them a second time.
-                sub = None;
-            }
-            if let Some(Key::Composite(_, items)) = slot {
-                for item in items {
-                    fill(item, sub, left)?;
-                }
-            }
-            Some(())
+// Parameters can occur anywhere in a default or supertrait argument.
+// Bound expansion since each step can duplicate an earlier argument.
+fn fill_argument(
+    slot: &mut Option<Key>,
+    mut sub: Option<&dyn Fn(usize, &str) -> Option<Key>>,
+    left: &mut usize,
+) -> Option<()> {
+    *left = left.checked_sub(1)?;
+    if let (Some(Key::Parameter(i, name)), Some(source)) = (&*slot, sub) {
+        *slot = source(*i, name);
+        // Count inserted parts without substituting them a second time.
+        sub = None;
+    }
+    if let Some(Key::Composite(_, items)) = slot {
+        for item in items {
+            fill_argument(item, sub, left)?;
         }
+    }
+    Some(())
+}
+
+impl Bound {
+    fn specialize(&self, lookup: impl Fn(usize, &str) -> Option<Key>) -> Option<Bound> {
         let mut bound = self.clone();
         let mut left = MAX_PARTS;
         for arg in &mut bound.arguments {
-            fill(arg, Some(&lookup), &mut left)?;
+            fill_argument(arg, Some(&lookup), &mut left)?;
         }
         Some(bound)
     }
@@ -1056,6 +1130,7 @@ impl<'r> Resolver<'r> {
                     .map(|item| self.argument_key(file, item.as_ref()?))
                     .collect(),
             )),
+            Argument::Inferred => Some(Key::Inferred),
             Argument::Parameter(i, name) => Some(Key::Parameter(*i, name.clone())),
             Argument::Primitive(name) => Some(Key::Foreign(name.clone())),
             Argument::Literal(value) => Some(Key::Literal(value.clone())),
@@ -1076,7 +1151,7 @@ impl<'r> Resolver<'r> {
         }
     }
 
-    fn bound(&self, file: u32, name: &Name) -> Bound {
+    fn bound(&self, file: u32, name: &Name, infer: bool) -> Bound {
         let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
         let at = at.filter(|&at| self.symbol(at).kind == "trait");
         // A path into another crate names that crate's trait, not the
@@ -1091,6 +1166,14 @@ impl<'r> Resolver<'r> {
             None => !name.plain,
             _ => false,
         };
+        let mut arguments: Vec<_> = name
+            .arguments
+            .iter()
+            .map(|a| self.argument_key(file, a.as_ref()?))
+            .collect();
+        if let Some(at) = at {
+            self.trait_defaults(at, &mut arguments, infer);
+        }
         Bound {
             name: if at.is_none() && other {
                 format!("::{}", name.name)
@@ -1098,11 +1181,32 @@ impl<'r> Resolver<'r> {
                 name.name.clone()
             },
             at,
-            arguments: name
-                .arguments
-                .iter()
-                .map(|a| self.argument_key(file, a.as_ref()?))
-                .collect(),
+            arguments,
+        }
+    }
+
+    fn trait_defaults(&self, at: At, arguments: &mut Vec<Option<Key>>, infer: bool) {
+        let Some(facts) = (self.facts)(self.path(at.0)) else {
+            return;
+        };
+        let end = self.symbol(at).source_end_byte;
+        let traits = &facts.places.traits;
+        let Ok(i) = traits.binary_search_by_key(&end, |t| t.end) else {
+            return;
+        };
+        let mut left = MAX_PARTS;
+        for default in traits[i].defaults.iter().skip(arguments.len()) {
+            // Tr::method can infer even a defaulted trait parameter.
+            if infer {
+                arguments.push(Some(Key::Inferred));
+                continue;
+            }
+            let mut key = default.as_ref().and_then(|a| self.argument_key(at.0, a));
+            let earlier = |i: usize, _: &str| arguments.get(i).cloned().flatten();
+            if fill_argument(&mut key, Some(&earlier), &mut left).is_none() {
+                key = None;
+            }
+            arguments.push(key);
         }
     }
 
@@ -1126,7 +1230,7 @@ impl<'r> Resolver<'r> {
                 let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
                 match at {
                     Some(at) if self.symbol(at).kind == "trait" => Val::Bounds {
-                        traits: vec![self.bound(file, name)],
+                        traits: vec![self.bound(file, name, name.arguments.is_empty())],
                         allows_unsized: false,
                         param: None,
                         dynamic: false,
@@ -1157,7 +1261,7 @@ impl<'r> Resolver<'r> {
                 allows_unsized,
             } => Val::Bounds {
                 allows_unsized: *allows_unsized,
-                traits: traits.iter().map(|t| self.bound(file, t)).collect(),
+                traits: traits.iter().map(|t| self.bound(file, t, false)).collect(),
                 param: param.clone(),
                 dynamic: *dynamic,
             },
@@ -1274,7 +1378,7 @@ impl<'r> Resolver<'r> {
                     out.by_symbol.insert(at, out.all.len());
                     out.all.push(Trait {
                         inputs: t.inputs.clone(),
-                        supers: t.supers.iter().map(|s| self.bound(i, s)).collect(),
+                        supers: t.supers.iter().map(|s| self.bound(i, s, false)).collect(),
                         methods,
                         inherent: HashMap::new(),
                         impls: Vec::new(),
@@ -1288,9 +1392,21 @@ impl<'r> Resolver<'r> {
                 for im in &facts.places.impls {
                     let mut arguments = Vec::new();
                     let of = im.of.as_ref().map(|name| {
-                        let bound = self.bound(i, name);
+                        let bound = self.bound(i, name, false);
                         let at = bound.at.and_then(|at| out.by_symbol.get(&at).copied());
                         arguments = bound.arguments;
+                        let mut left = MAX_PARTS;
+                        for arg in &mut arguments {
+                            if fill_argument(
+                                arg,
+                                Some(&|_, name| Some(Key::Impl(name.into()))),
+                                &mut left,
+                            )
+                            .is_none()
+                            {
+                                *arg = None;
+                            }
+                        }
                         at.ok_or(bound.name)
                     });
                     let methods = members(&im.methods, &ends);
@@ -1500,11 +1616,12 @@ impl<'r> Resolver<'r> {
                 },
                 _,
             ) => {
-                if let Some(key) = bindings.arguments.get(p) {
+                let key = Key::Impl(p.clone());
+                if bindings.arguments.contains_key(&key) {
                     let Some(actual) = value.argument_key() else {
                         return Fit::Unknown;
                     };
-                    let fit = actual.fit(key, &mut HashMap::new());
+                    let fit = actual.fit(&key, &mut bindings.arguments);
                     if fit != Fit::Yes {
                         return fit;
                     }
@@ -1529,17 +1646,10 @@ impl<'r> Resolver<'r> {
                 if traits.is_empty() {
                     return self.meets(value, traits, *allows_unsized, budget);
                 }
-                let required =
-                    traits
-                        .iter()
-                        .map(|b| {
-                            b.specialize(|_, name| {
-                                bindings.arguments.get(name).cloned().or_else(|| {
-                                    bindings.values.get(name).and_then(Val::argument_key)
-                                })
-                            })
-                        })
-                        .collect::<Option<Vec<_>>>();
+                let required = traits
+                    .iter()
+                    .map(|b| b.specialize(|i, name| bindings.argument(i, name)))
+                    .collect::<Option<Vec<_>>>();
                 required.map_or(Fit::Unknown, |bounds| {
                     self.meets(value, &bounds, *allows_unsized, budget)
                 })
@@ -2061,6 +2171,10 @@ impl<'r> Resolver<'r> {
         if required.is_empty() {
             return true;
         }
+        let Some(constraints) = bindings.constraints(required) else {
+            return false;
+        };
+        let required = constraints.as_slice();
         let mut budget = MAX_TRAITS;
         let receiver = &*candidate.receiver;
         if self.meets(receiver, required, false, &mut budget) == Fit::Yes {
@@ -2184,6 +2298,8 @@ impl<'r> Resolver<'r> {
             _ => Box::new(group.all.iter().copied()),
         };
         let mut found = Vec::new();
+        let mut external = None;
+        let mut uncertain = false;
         let mut budget = MAX_TRAITS;
         for im in near.map(|i| &traits.impls[i]) {
             let Some(&method) = im.methods.get(name) else {
@@ -2194,7 +2310,9 @@ impl<'r> Resolver<'r> {
             }
             let Some(mut bindings) = reach.asked.iter().find_map(|bound| {
                 let mut env = Bindings::default();
-                if bound.fit(&im.arguments, &mut env) != Fit::Yes {
+                let fit = bound.fit(&im.arguments, &mut env);
+                uncertain |= fit == Fit::Unknown;
+                if fit != Fit::Yes {
                     return None;
                 }
                 if specializations.is_empty() {
@@ -2212,10 +2330,24 @@ impl<'r> Resolver<'r> {
                     return Vec::new();
                 }
                 budget -= 1;
-                if self.match_value(&im.receiver, value, &mut bindings, &mut budget) != Fit::Yes
-                    || self.meets(value, &constraints, false, &mut budget) != Fit::Yes
-                {
-                    continue;
+                let mut fit = self.match_value(&im.receiver, value, &mut bindings, &mut budget);
+                if fit != Fit::No && !constraints.is_empty() {
+                    let Some(required) = bindings.constraints(&constraints) else {
+                        return Vec::new();
+                    };
+                    fit = fit.min(self.meets(value, &required, false, &mut budget));
+                }
+                match fit {
+                    Fit::No => continue,
+                    Fit::Unknown => {
+                        uncertain = true;
+                        continue;
+                    }
+                    Fit::External => {
+                        uncertain |= external.replace(method).is_some();
+                        continue;
+                    }
+                    Fit::Yes => {}
                 }
             } else if !self.satisfies(im, &constraints, &bindings) {
                 continue;
@@ -2224,6 +2356,11 @@ impl<'r> Resolver<'r> {
             if found.len() > FANOUT_CAP {
                 return Vec::new();
             }
+        }
+        // An outside obligation preserves a unique inferred target, but
+        // does not decide between competing implementations.
+        if found.is_empty() && !uncertain {
+            found.extend(external);
         }
         found.sort_by(|&a, &b| self.symbol(a).id.cmp(&self.symbol(b).id));
         found
@@ -2653,7 +2790,9 @@ fn collect_bindings(
     }
     *budget -= 1;
     match (pattern, other) {
-        (_, Val::Bounds { param: Some(_), .. } | Val::Unknown) => {}
+        // Keep an unreadable slot occupied. Only a genuinely free
+        // parameter can be inferred from the other bounds.
+        (_, Val::Bounds { param: Some(_), .. }) => {}
         (
             Val::Bounds {
                 param: Some(name), ..

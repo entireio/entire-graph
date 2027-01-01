@@ -36,6 +36,7 @@ pub(crate) struct Name {
 /// A type argument of a trait.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Argument {
+    Inferred,
     Named(Name),
     Composite(Shape, Vec<Option<Argument>>),
     Literal(String),
@@ -222,6 +223,7 @@ pub(crate) struct Trait {
     /// Where the declaration ends.
     pub end: usize,
     pub supers: Vec<Name>,
+    pub defaults: Vec<Option<Argument>>,
     pub methods: Vec<Member>,
     /// The explicit first parameter, including receivers like self: Arc<Self>.
     pub first_types: HashMap<String, Ty>,
@@ -540,10 +542,31 @@ impl Places {
                 });
             }
             b"trait_item" => {
-                cx.around.generics = generics(n, src, cx, &[]).into();
-                let Some(own) = n.field(b"name").and_then(|t| name(t, src, cx)) else {
+                let mut slots = Vec::new();
+                cx.around.generics = read_generics(n, src, cx, &[], |_, parameter| {
+                    slots.push(
+                        parameter
+                            .field(b"default_type")
+                            .or_else(|| parameter.field(b"value")),
+                    );
+                })
+                .into();
+                let defaults = slots
+                    .into_iter()
+                    .map(|node| trait_argument(node?, src, cx, 0))
+                    .collect::<Vec<_>>();
+                let Some(mut own) = n.field(b"name").and_then(|t| name(t, src, cx)) else {
                     return;
                 };
+                // Self inside the trait uses its parameters, not their defaults.
+                own.arguments = cx
+                    .around
+                    .generics
+                    .iter()
+                    .take(defaults.len())
+                    .enumerate()
+                    .map(|(i, g)| Some(Argument::Parameter(i, g.name.clone())))
+                    .collect();
                 let mut supers = n
                     .field(b"bounds")
                     .map(|b| bounds(b, src, cx))
@@ -563,6 +586,7 @@ impl Places {
                 self.traits.push(Trait {
                     end: n.end(),
                     supers,
+                    defaults,
                     methods: members(n, src),
                     first_types: first_types(self, n, src, cx),
                     inputs: method_inputs(n, src, cx),
@@ -1350,7 +1374,11 @@ impl Places {
             }
         }
         self.types.iter_mut().for_each(|t| resolve(t, scopes));
+        self.traits.sort_by_key(|t| t.end);
         for t in &mut self.traits {
+            for default in t.defaults.iter_mut().flatten() {
+                default.resolve(scopes);
+            }
             t.supers.iter_mut().for_each(|s| s.resolve(scopes));
             t.first_types
                 .values_mut()
@@ -1839,7 +1867,9 @@ fn trait_argument(a: Node, src: &[u8], cx: &Context, depth: u32) -> Option<Argum
         | b"char_literal" => literal(a, src).map(Argument::Literal),
         b"type_identifier" | b"scoped_type_identifier" => {
             let path = segments(a, src)?;
-            if path[0] == "Self" {
+            if path[0] == "_" {
+                Some(Argument::Inferred)
+            } else if path[0] == "Self" {
                 None
             } else if let Some(i) = cx.around.generics.iter().position(|g| g.name == path[0]) {
                 (path.len() == 1).then(|| Argument::Parameter(i, path[0].clone()))

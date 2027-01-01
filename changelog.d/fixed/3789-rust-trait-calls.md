@@ -36,5 +36,7 @@ on smart pointers. Qualified calls retain the named trait and pointer type.
 Methods in conditional items need a self parameter for dot calls.
 Trait arguments and receiver types must agree on each implementation
 parameter. A macro in a return type no longer hides a method.
+Trait calls respect default arguments and repeated nested parameters.
+A unique implementation remains visible with an external trait bound.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.

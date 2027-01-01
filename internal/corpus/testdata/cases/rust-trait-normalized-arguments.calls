@@ -1,0 +1,28 @@
+Default arguments constrain bounds and implementations. Open nested parameters allow consistent alternatives.
++ Rust:src/lib.rs:function:cloned -> Rust:src/lib.rs:method:Load.load
++ Rust:src/lib.rs:function:cloned -> Rust:src/lib.rs:method:Store.load type_inferred
++ Rust:src/lib.rs:function:displayed -> Rust:src/lib.rs:method:Show.show
++ Rust:src/lib.rs:function:displayed -> Rust:src/lib.rs:method:Store.show type_inferred
++ Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:method:Store.load
++ Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:method:Store.load
++ Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:method:Width.width
++ Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:method:Small.width
+- Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:method:Large.width
++ Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Width.width
+- Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Small.width
++ Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Large.width
++ Rust:src/lib.rs:function:inferred -> Rust:src/lib.rs:method:Width.width
+- Rust:src/lib.rs:function:inferred -> Rust:src/lib.rs:method:Small.width
++ Rust:src/lib.rs:function:inferred -> Rust:src/lib.rs:method:Large.width
++ Rust:src/lib.rs:function:open -> Rust:src/lib.rs:method:Fetch.fetch
++ Rust:src/lib.rs:function:open -> Rust:src/lib.rs:method:Store.fetch
++ Rust:src/lib.rs:function:open -> Rust:src/lib.rs:method:Small.fetch
++ Rust:src/lib.rs:function:open -> Rust:src/lib.rs:method:Large.fetch
++ Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:method:Fetch.fetch
++ Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:method:Store.fetch
++ Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:method:Small.fetch
+- Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:method:Large.fetch
++ Rust:src/lib.rs:function:word -> Rust:src/lib.rs:method:Fetch.fetch
++ Rust:src/lib.rs:function:word -> Rust:src/lib.rs:method:Store.fetch
+- Rust:src/lib.rs:function:word -> Rust:src/lib.rs:method:Small.fetch
++ Rust:src/lib.rs:function:word -> Rust:src/lib.rs:method:Large.fetch
