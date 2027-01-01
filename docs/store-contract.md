@@ -52,8 +52,14 @@ follow all the records. Once a publication starts reading that identity,
 it checks the full snapshot and saves the repository key, scope and tree
 in the counts file. Later publications use those fields without scanning
 the records again. The snapshot's own modification time still determines
-its place in that scope's window. A cancelled or corrupt read leaves the
-entry out of the window until Graph can verify it.
+its place in that scope's window. A verified local snapshot without a
+scope uses its recorded checkout path, even during hosted publication.
+
+If verification fails, Graph leaves the entry out of the window and
+records the snapshot's size and modification time separately from its
+counts. Hosted publication skips decoding that generation again. A change
+to either value triggers another attempt, and a store that arrives later
+takes precedence. Cancellation leaves the snapshot eligible for retry.
 
 Three slots leave room for two recent ancestors in a single checkout.
 Graph also keeps the entry being published and every policy variant for

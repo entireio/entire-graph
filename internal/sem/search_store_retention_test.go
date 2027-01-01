@@ -1923,6 +1923,122 @@ func TestSearchStoreRetentionLegacyIntegrity(t *testing.T) {
 	check(t.Context())
 }
 
+// retentionReader checks cancellation on each read. Count those checks
+// to distinguish skipping a damaged stream from decoding and rejecting it again.
+type legacyReadProbe struct {
+	context.Context
+	checks int
+}
+
+func (p *legacyReadProbe) Err() error {
+	p.checks++
+	return p.Context.Err()
+}
+
+func TestSearchStoreRetentionFailedGeneration(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	newCache := retentionTestCache(t)
+	for _, repair := range []string{"modified", "size", "store"} {
+		t.Run(repair, func(t *testing.T) {
+			root := t.TempDir()
+			dir, path := openRetentionTestDirectory(t, root)
+			key := retentionTestKey(99)
+			name, store := key+".json.gz", key+".sqlite"
+			cache := newCache("gh/a/b", "prefix:", "old")
+			if repair == "store" {
+				publishRetentionTestStore(t, root, key, cache, "digest")
+				if err := dir.Rename(store, "pending"); err != nil {
+					t.Fatal(err)
+				}
+				if err := dir.Remove(key + ".counts.json"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := filepath.Join(path, name)
+			writeCachedSnapshotFile(t, file, *cache)
+			good, err := dir.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bad := slices.Clone(good)
+			if repair == "size" {
+				bad = bad[:len(bad)-4]
+			} else {
+				bad[len(bad)-8] ^= 1
+			}
+			if err := dir.WriteFile(name, bad, 0600); err != nil {
+				t.Fatal(err)
+			}
+			stamp := time.Unix(1700000000, 0)
+			ageRetentionTestStore(t, file, stamp)
+			upgrade := func(ctx context.Context) *searchSnapshotCounts {
+				b := newReclaimBudget()
+				var info fs.FileInfo
+				return upgradeLegacySnapshot(ctx, dir, key, &b, &info, true)
+			}
+			cancelled, cancel := context.WithCancel(t.Context())
+			cancel()
+			if upgrade(cancelled) != nil {
+				t.Fatal("accepted cancelled read")
+			}
+			first, again := &legacyReadProbe{Context: t.Context()}, &legacyReadProbe{Context: t.Context()}
+			if upgrade(first) != nil || first.checks == 0 || upgrade(again) != nil || again.checks != 0 {
+				t.Fatalf("expected one failed verification after cancellation, checks %d then %d", first.checks, again.checks)
+			}
+			if repair == "store" {
+				if err := dir.Rename("pending", store); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := dir.WriteFile(name, good, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if repair == "modified" {
+					stamp = stamp.Add(time.Hour)
+				}
+				ageRetentionTestStore(t, file, stamp)
+			}
+			got := upgrade(t.Context())
+			if got == nil || got.Retention.Tree != "old" || got.Retention.Scope != "prefix:" {
+				t.Fatalf("repair missed: %+v", got)
+			}
+			assertCacheFile(t, filepath.Join(path, key+".identity-failed"), false)
+		})
+	}
+}
+
+func TestSearchStoreRetentionHostedLocalFallback(t *testing.T) {
+	dir, _ := openRetentionTestDirectory(t, t.TempDir())
+	repo := retentionRepo(t)
+	key := retentionTestKey(100)
+	f, err := dir.Create(key + ".json.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := gzip.NewWriter(f)
+	if _, err := fmt.Fprintf(w, `{"tree":"old","snapshot":{"header":{"repo_key":"local/old","repo_root":%q}}}`, repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := searchStoreRetention{group: searchStoreRetentionGroup("gh/a/b", "prefix:")}
+	for pass := range 2 {
+		b := newReclaimBudget()
+		entries, err := listPublishedSearchEntries(t.Context(), dir, r, &b)
+		if err != nil || len(entries) != 0 || (pass == 1 && b.left != reclaimFiles) {
+			t.Fatalf("pass %d: entries %v, remaining %d, err %v", pass, entries, b.left, err)
+		}
+		meta := readSnapshotRetention(dir, key+".counts.json")
+		if meta == nil || meta.Scope != "path:"+repo || len(meta.Consumers) != 1 {
+			t.Fatalf("missing local ownership: %+v", meta)
+		}
+	}
+}
+
 func TestSearchStoreRetentionSelectiveGeneration(t *testing.T) {
 	t.Setenv(searchStoreKeepEnv, "1")
 	for _, retired := range []bool{false, true} {
