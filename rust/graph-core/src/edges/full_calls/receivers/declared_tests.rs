@@ -5235,3 +5235,78 @@ fn unclear<T: Handle<A> + Handle<B>>(x: T) { x.read(); }";
     assert_eq!(rust_lines(lib, "by_local"), [5, 8]);
     assert!(rust_lines(lib, "unclear").is_empty());
 }
+
+#[test]
+fn rust_defaults_use_preceding_arguments_on_both_sides() {
+    let lib = "struct Pair<T,U=T,V=Vec<U>>(T,U,V);
+impl Pair<u8,u8,Vec<u8>> { fn same(&self) {} }
+impl Pair<u16> { fn other(&self) {} }
+fn omitted(p: &Pair<u8>) { p.same(); }
+fn explicit(p: &Pair<u16,u16,Vec<u16>>) { p.other(); }
+fn different(p: &Pair<u8,u16>) { p.same(); }
+fn wrong(p: &Pair<u16,u16,Vec<u8>>) { p.other(); }
+struct Wrap<T,U=Pair<T>>(U,T);
+fn nested(w: &Wrap<u8>) { w.0.same(); }";
+    assert_eq!(rust_lines(lib, "omitted"), [2]);
+    assert_eq!(rust_lines(lib, "explicit"), [3]);
+    assert_eq!(rust_lines(lib, "nested"), [2]);
+    assert!(rust_lines(lib, "different").is_empty());
+    assert!(rust_lines(lib, "wrong").is_empty());
+}
+
+#[test]
+fn rust_qualified_calls_check_the_instantiated_receiver() {
+    let lib = "struct Cell<T,U=T>(T,U);
+trait Read { fn read(&self); }
+impl Read for Cell<u8> { fn read(&self) {} }
+impl Read for Cell<u16> { fn read(&self) {} }
+fn small(c: &Cell<u8,u8>) { Read::read(c); }
+fn large(c: &Cell<u16>) { Read::read(c); }
+fn unknown<T>(c: &Cell<T>) { Read::read(c); }
+fn wrong(c: &Cell<u8,u16>) { Read::read(c); }";
+    assert_eq!(rust_lines(lib, "small"), [2, 3]);
+    assert_eq!(rust_lines(lib, "large"), [2, 4]);
+    assert_eq!(rust_lines(lib, "unknown"), [2]);
+    assert_eq!(rust_lines(lib, "wrong"), [2]);
+}
+
+#[test]
+fn rust_local_bounds_match_collection_and_blanket_patterns() {
+    let lib = "trait Allowed {}
+impl Allowed for Vec<u8> {}
+trait Ready {}
+impl<T: Allowed> Ready for T {}
+struct Sample<T>(T);
+impl<T: Allowed> Sample<T> { fn read(&self) {} }
+impl<T: Ready> Sample<T> { fn show(&self) {} }
+fn good(x: &Sample<Vec<u8>>) { x.read(); x.show(); }
+fn wrong(x: &Sample<Vec<u16>>) { x.read(); x.show(); }
+fn other(x: &Sample<Option<u8>>) { x.read(); x.show(); }
+trait Any {}
+impl<T> Any for T {}
+impl<T: Any> Sample<T> { fn all(&self) {} }
+fn scalar(x: &Sample<u8>) { x.all(); }";
+    assert_eq!(rust_lines(lib, "good"), [6, 7]);
+    assert!(rust_lines(lib, "wrong").is_empty());
+    assert!(rust_lines(lib, "other").is_empty());
+    assert_eq!(rust_lines(lib, "scalar"), [13]);
+}
+
+#[test]
+fn rust_field_arguments_keep_primitives_in_nested_types() {
+    let lib = "struct Parcel<T>(T);
+impl Parcel<u16> { fn fetch(&self) {} }
+impl<T> Parcel<Vec<T>> { fn fetch(&self) {} }
+impl Parcel<u8> { fn fetch(&self) {} }
+struct Two<T> { item: Parcel<T> }
+fn byte(x: Two<u8>) { x.item.fetch(); }
+fn wide(x: Two<u16>) { x.item.fetch(); }
+fn vector(x: Two<Vec<u8>>) { x.item.fetch(); }
+fn unknown<T>(x: Two<T>) { x.item.fetch(); }
+fn wrong(x: Two<u32>) { x.item.fetch(); }";
+    assert_eq!(rust_lines(lib, "byte"), [4]);
+    assert_eq!(rust_lines(lib, "wide"), [2]);
+    assert_eq!(rust_lines(lib, "vector"), [3]);
+    assert!(rust_lines(lib, "unknown").is_empty());
+    assert!(rust_lines(lib, "wrong").is_empty());
+}

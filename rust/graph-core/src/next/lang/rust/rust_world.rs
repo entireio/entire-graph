@@ -304,6 +304,8 @@ struct Trait {
     impls: Vec<usize>,
     /// Whether an `impl<T> Tr for T` implements it for unnamed types.
     blanket: bool,
+    /// Receivers without a nominal type key, including bounded blankets.
+    patterns: Vec<(Rc<Val>, Vec<Option<Key>>)>,
 }
 
 struct Impl {
@@ -453,6 +455,8 @@ enum Fit {
 #[derive(Clone, Copy)]
 enum Member {
     Missing,
+    /// A constraint prevents choosing between plausible declarations.
+    Uncertain,
     /// More than one declaration.
     Several,
     /// The method of an `impl`.
@@ -464,7 +468,7 @@ enum Member {
 impl Member {
     fn call(self, through: Through) -> Call {
         let (method, inherited) = match self {
-            Member::Missing => return Call::Nothing,
+            Member::Missing | Member::Uncertain => return Call::Nothing,
             Member::Several => return Call::Undecided,
             Member::Own(method) => (method, false),
             Member::Inherited(method) => (method, true),
@@ -809,8 +813,9 @@ impl<'r> Resolver<'r> {
         if let Some(found) = self.world.values.borrow().get(&(file, index)) {
             return found.clone();
         }
+        let mut defaults_left = MAX_BINDINGS;
         let found = Rc::new(
-            self.read(file, facts, facts.places.ty(index))
+            self.read(file, facts, facts.places.ty(index), &mut defaults_left)
                 .within_limit(),
         );
         let mut values = self.world.values.borrow_mut();
@@ -818,7 +823,7 @@ impl<'r> Resolver<'r> {
         found
     }
 
-    fn read(&self, file: u32, facts: &Facts, ty: &Ty) -> Val {
+    fn read(&self, file: u32, facts: &Facts, ty: &Ty, defaults_left: &mut u32) -> Val {
         match ty {
             Ty::Named(name, arguments) => {
                 let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
@@ -829,8 +834,12 @@ impl<'r> Resolver<'r> {
                         dynamic: false,
                     },
                     Some(at) => {
-                        let arguments = arguments.iter().map(|a| self.read(file, facts, a));
-                        Val::Type(at, arguments.collect())
+                        let mut args: Vec<_> = arguments
+                            .iter()
+                            .map(|a| self.read(file, facts, a, defaults_left))
+                            .collect();
+                        self.fill_defaults(at, &mut args, defaults_left);
+                        Val::Type(at, args.into())
                     }
                     None => Val::Foreign(name.name.clone()),
                 }
@@ -844,10 +853,35 @@ impl<'r> Resolver<'r> {
                 param: param.clone(),
                 dynamic: *dynamic,
             },
-            Ty::Held(holder, _, held) => Val::Held(*holder, Box::new(self.read(file, facts, held))),
+            Ty::Held(holder, _, held) => Val::Held(
+                *holder,
+                Box::new(self.read(file, facts, held, defaults_left)),
+            ),
             Ty::Same(own) => (*self.value(file, facts, *own)).clone(),
             Ty::Primitive(name) => Val::Primitive(name.clone()),
             Ty::Unknown => Val::Unknown,
+        }
+    }
+
+    // Defaults can refer to earlier parameters, including defaulted ones.
+    // Limit expansion across the whole type in case declarations cycle.
+    fn fill_defaults(&self, at: At, args: &mut Vec<Val>, left: &mut u32) {
+        let Some(facts) = (self.facts)(self.path(at.0)) else {
+            return;
+        };
+        let Some((params, defaults)) = facts.places.defaults(self.symbol(at).source_end_byte)
+        else {
+            return;
+        };
+        while let Some(&Some(index)) = defaults.get(args.len()) {
+            if *left == 0 {
+                args.push(Val::Unknown);
+                break;
+            }
+            *left -= 1;
+            let default = self.read(at.0, &facts, facts.places.ty(index), left);
+            let given = params.iter().cloned().zip(args.iter().cloned()).collect();
+            args.push(substitute(&default, &given).within_limit());
         }
     }
 
@@ -915,6 +949,7 @@ impl<'r> Resolver<'r> {
                         inherent: HashMap::new(),
                         impls: Vec::new(),
                         blanket: false,
+                        patterns: Vec::new(),
                     });
                 }
                 files.push((i, facts, ends));
@@ -960,7 +995,13 @@ impl<'r> Resolver<'r> {
                     let mut params = Vec::new();
                     let mut on = Rc::default();
                     let mut pointer = None;
+                    if let Some(Ok(t)) = of {
+                        if matches!(&*ty, Val::Held(..) | Val::Bounds { param: Some(_), .. }) {
+                            out.all[t].patterns.push((ty.clone(), arguments.clone()));
+                        }
+                    }
                     let key = match &*ty {
+                        Val::Primitive(_) => ty.key(),
                         Val::Foreign(name) => Some(match named {
                             Some(at) => Key::Type(at),
                             None => Key::Foreign(name.clone()),
@@ -1090,19 +1131,12 @@ impl<'r> Resolver<'r> {
     }
 
     /// Bind parameters once for the whole pattern, including nested holders.
-    fn matches_arguments(
-        &self,
-        ty: Option<At>,
-        pattern: &[Val],
-        actual: &[Val],
-        budget: &mut usize,
-    ) -> Fit {
-        self.match_args(ty, pattern, actual, &mut HashMap::new(), budget)
+    fn matches_arguments(&self, pattern: &[Val], actual: &[Val], budget: &mut usize) -> Fit {
+        self.match_args(pattern, actual, &mut HashMap::new(), budget)
     }
 
     fn match_args(
         &self,
-        ty: Option<At>,
         pattern: &[Val],
         actual: &[Val],
         bindings: &mut HashMap<String, Val>,
@@ -1110,19 +1144,8 @@ impl<'r> Resolver<'r> {
     ) -> Fit {
         let mut fit = Fit::Yes;
         for i in 0..pattern.len().max(actual.len()) {
-            let default = if i >= pattern.len().min(actual.len()) {
-                ty.and_then(|at| {
-                    let facts = (self.facts)(self.path(at.0))?;
-                    let end = self.symbol(at).source_end_byte;
-                    let index = (*facts.places.defaults(end).get(i)?)?;
-                    Some(self.value(at.0, &facts, index))
-                })
-            } else {
-                None
-            };
-            let omitted = default.as_deref().unwrap_or(&Val::Unknown);
-            let expected = pattern.get(i).unwrap_or(omitted);
-            let value = actual.get(i).unwrap_or(omitted);
+            let expected = pattern.get(i).unwrap_or(&Val::Unknown);
+            let value = actual.get(i).unwrap_or(&Val::Unknown);
             fit = fit.min(self.match_value(expected, value, bindings, budget));
             if fit == Fit::No {
                 break;
@@ -1164,7 +1187,7 @@ impl<'r> Resolver<'r> {
                 self.meets(value, traits, false, budget)
             }
             (Val::Type(a, left), Val::Type(b, right)) if a == b => {
-                self.match_args(Some(*a), left, right, bindings, budget)
+                self.match_args(left, right, bindings, budget)
             }
             (Val::Held(a, left), Val::Held(b, right)) if a == b => {
                 self.match_value(left, right, bindings, budget)
@@ -1203,9 +1226,9 @@ impl<'r> Resolver<'r> {
             };
         }
         let traits = self.traits();
-        let (ty, args) = match value {
-            Val::Type(at, args) => (Some(*at), args.as_ref()),
-            _ => (None, &[][..]),
+        let args = match value {
+            Val::Type(_, args) => args.as_ref(),
+            _ => &[][..],
         };
         let mut fit = Fit::Yes;
         for bound in required.iter().filter(|b| !b.external_marker()) {
@@ -1213,16 +1236,30 @@ impl<'r> Resolver<'r> {
                 fit = fit.min(Fit::External);
                 continue;
             };
-            let Some(key) = value.key() else {
-                fit = fit.min(Fit::Unknown);
-                continue;
-            };
-            let group = traits.groups.get(&(t, Some(key)));
-            let mut found = if traits.all[t].blanket {
+            let group = value
+                .key()
+                .and_then(|key| traits.groups.get(&(t, Some(key))));
+            let mut found = if matches!(value, Val::Unknown) {
                 Fit::Unknown
             } else {
                 Fit::No
             };
+            for (pattern, arguments) in &traits.all[t].patterns {
+                if *budget == 0 {
+                    return Fit::Unknown;
+                }
+                *budget -= 1;
+                if bound.agrees(arguments) {
+                    found =
+                        found.max(self.match_value(pattern, value, &mut HashMap::new(), budget));
+                    if found == Fit::Yes {
+                        break;
+                    }
+                }
+            }
+            if found == Fit::Yes {
+                continue;
+            }
             for i in group.into_iter().flat_map(|g| g.near(bound)) {
                 if *budget == 0 {
                     return Fit::Unknown;
@@ -1230,7 +1267,7 @@ impl<'r> Resolver<'r> {
                 *budget -= 1;
                 let im = &traits.impls[i];
                 if bound.agrees(&im.arguments) {
-                    found = found.max(self.matches_arguments(ty, &im.on, args, budget));
+                    found = found.max(self.matches_arguments(&im.on, args, budget));
                     if found == Fit::Yes {
                         break;
                     }
@@ -1246,13 +1283,13 @@ impl<'r> Resolver<'r> {
 
     fn type_method(&self, ty: At, arguments: &[Val], name: &str) -> Member {
         self.select_method(ty, arguments, name, false)
-            .unwrap_or(Member::Missing)
+            .unwrap_or(Member::Several)
     }
 
     fn value_method(&self, ty: At, arguments: &[Val], name: &str) -> Member {
         let find = || {
             self.select_method(ty, arguments, name, true)
-                .unwrap_or(Member::Missing)
+                .unwrap_or(Member::Several)
         };
         // Only argument-free receivers share a (type, name) cache entry.
         if !arguments.is_empty() {
@@ -1269,7 +1306,7 @@ impl<'r> Resolver<'r> {
 
     /// Paths prefer inherent functions. Dot calls also consider how each
     /// applicable method takes its receiver. An unknown constraint leaves
-    /// the call undecided without falling back to a name-only match.
+    /// the call undecided.
     fn select_method(&self, ty: At, arguments: &[Val], name: &str, dot: bool) -> Option<Member> {
         let traits = self.traits();
         let given = traits.given.get(&ty).and_then(|g| g.get(name));
@@ -1277,7 +1314,7 @@ impl<'r> Resolver<'r> {
         let mut budget = MAX_TRAITS;
         let mut applies = |i: usize| {
             budget = budget.checked_sub(1)?;
-            match self.matches_arguments(Some(ty), &traits.impls[i].on, arguments, &mut budget) {
+            match self.matches_arguments(&traits.impls[i].on, arguments, &mut budget) {
                 Fit::Unknown => None,
                 fit => Some(fit),
             }
@@ -1330,7 +1367,7 @@ impl<'r> Resolver<'r> {
             }
         }
         Some(match (own, other) {
-            (Some((_, Fit::External)), Some(_)) => return None,
+            (Some((_, Fit::External)), Some(_)) => Member::Uncertain,
             (Some(_), Some(_)) => Member::Several,
             (Some((m, _)), None) => Member::Own(m),
             (None, m) => m.unwrap_or(Member::Missing),
@@ -1366,10 +1403,10 @@ impl<'r> Resolver<'r> {
                     Fit::No
                 };
             }
-            if let Val::Type(at, args) = held {
+            if let Val::Type(_, args) = held {
                 let pattern = &traits.impls[im.index].on;
                 if specific {
-                    return self.matches_arguments(Some(*at), pattern, args, &mut budget);
+                    return self.matches_arguments(pattern, args, &mut budget);
                 }
             }
             self.meets(held, &im.bounds, im.unsized_parameter, &mut budget)
@@ -1660,18 +1697,32 @@ impl<'r> Resolver<'r> {
 
     // The methods by which a type implements the trait method of `reach`,
     // for the type arguments the call gives the trait.
-    fn implemented(&self, ty: At, reach: &Reach, name: &str) -> Vec<At> {
+    fn implemented(&self, ty: At, args: &[Val], reach: &Reach, name: &str) -> Vec<At> {
         let traits = self.traits();
         let Some(&of) = traits.declared.get(self.symbol(reach.method).id.as_str()) else {
             return Vec::new();
         };
         let group = traits.groups.get(&(of, Some(Key::Type(ty))));
         let mut found: Vec<At> = Vec::new();
+        let mut budget = MAX_TRAITS;
         for bound in &reach.asked {
             let near = group.into_iter().flat_map(|g| g.near(bound));
             for i in near.map(|i| &traits.impls[i]) {
-                let method = i.methods.get(name).filter(|m| !found.contains(m));
-                found.extend(method.filter(|_| bound.agrees(&i.arguments)));
+                let Some(&method) = i.methods.get(name) else {
+                    continue;
+                };
+                if !bound.agrees(&i.arguments) || found.contains(&method) {
+                    continue;
+                }
+                if budget == 0 {
+                    return Vec::new();
+                }
+                budget -= 1;
+                match self.matches_arguments(&i.on, args, &mut budget) {
+                    Fit::No => continue,
+                    Fit::Unknown => return Vec::new(),
+                    Fit::Yes | Fit::External => found.push(method),
+                }
                 if found.len() > FANOUT_CAP {
                     return Vec::new();
                 }
@@ -1815,16 +1866,16 @@ impl<'r> Resolver<'r> {
                     }
                     match argument {
                         // The trait's method, run as the type's own.
-                        Some(held @ Val::Type(at, _)) => {
+                        Some(ref held @ Val::Type(at, ref args)) => {
                             let reach = self.reach(&traits, false, None, &site.name, Access::Path);
                             return reach.map_or(Call::Undecided, |mut reach| {
                                 let given =
-                                    pointed.and_then(|p| self.pointer_method(p, &held, &site.name));
+                                    pointed.and_then(|p| self.pointer_method(p, held, &site.name));
                                 reach.implementations = match given {
                                     // The pointer implements the trait itself.
                                     Some(Member::Own(method)) if !dereferenced => vec![method],
                                     Some(_) => Vec::new(),
-                                    None => self.implemented(at, &reach, &site.name),
+                                    None => self.implemented(at, args, &reach, &site.name),
                                 };
                                 Call::Trait(reach, through)
                             });
@@ -2070,7 +2121,7 @@ fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
                     dynamic: *dynamic,
                 }
             }
-            None | Some(Val::Unknown | Val::Primitive(_)) => Val::Bounds {
+            None | Some(Val::Unknown) => Val::Bounds {
                 traits: traits.clone(),
                 param: Some(param.clone()),
                 dynamic: *dynamic,

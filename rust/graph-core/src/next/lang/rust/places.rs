@@ -345,11 +345,11 @@ impl Places {
         Some((*ty, &s.params))
     }
 
-    /// Type defaults indexed by type parameter, excluding lifetimes.
-    pub(crate) fn defaults(&self, end: usize) -> &[Option<usize>] {
-        self.structs
-            .binary_search_by_key(&end, |s| s.end)
-            .map_or(&[], |i| &self.structs[i].defaults)
+    /// Type parameters and their defaults, in declaration order.
+    pub(crate) fn defaults(&self, end: usize) -> Option<(&[String], &[Option<usize>])> {
+        let i = self.structs.binary_search_by_key(&end, |s| s.end).ok()?;
+        let s = &self.structs[i];
+        Some((&s.params, &s.defaults))
     }
 
     /// The declared return type of the function item that ends at `end`.
