@@ -59,7 +59,13 @@ class ReadyCITest(unittest.TestCase):
     def check_concurrency(self, name, concurrency, pr_only):
         # Groups must survive both a head change and a conversion to draft.
         if name == "release":
-            group = "${{ github.event_name == 'pull_request' && 'pr-release' || 'release' }}-${{ github.ref_name }}"
+            # PR updates cancel by ref. Tag pushes and dispatches serialize
+            # together. A main push must never replace a pending main run.
+            group = (
+                "${{ github.event_name == 'pull_request' && format('pr-release-{0}', github.ref_name) ||\n"
+                "    github.ref_type == 'tag' && format('release-{0}', github.ref_name) ||\n"
+                "    format('branch-release-{0}', github.run_id) }}"
+            )
         elif pr_only:
             group = name + "-${{ github.event.pull_request.number }}"
         elif name == "merge-conflict":

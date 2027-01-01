@@ -760,7 +760,7 @@ fn resolve_runtime(
         dependencies.observe(&r);
         emit(r)
     };
-    symbols::structural(inv, &mut observe);
+    let rust = symbols::structural(inv, &mut observe);
     let mut routes = registrations(inv, &mut observe);
     if !routes.failures.is_empty() {
         for failure in routes.failures.drain(..) {
@@ -797,8 +797,14 @@ fn resolve_runtime(
             .map(|s| s.name.clone()),
     );
     incremental::check_routes(inv, &routes.handled, &routes.changed_masks);
-    let mut failures =
-        edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
+    let mut failures = edges::resolve_masked_with_sites(
+        inv,
+        &mut observe,
+        &routes.masks,
+        &routes.handled,
+        sites,
+        rust,
+    );
     drop(routes);
     syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
     if !failures.is_empty() {

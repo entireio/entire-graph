@@ -1,0 +1,1 @@
+cases/rust-trait-method-eligibility full relation CALLS Rust:src/lib.rs:function:associated -> Rust:src/lib.rs:method:Run.go # The path explicitly selects Act for Box<&Item>. Run.go is a method on a different pointer type.

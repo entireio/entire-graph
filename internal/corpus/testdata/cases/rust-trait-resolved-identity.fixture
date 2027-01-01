@@ -1,0 +1,30 @@
+fixture-archive v1
+file "src/lib.rs" 1308
+pub fn left(n: u8) -> u8 {
+    fn walk(n: u8) -> u8 { if n == 0 { 1 } else { walk(n - 1) } }
+    walk(n)
+}
+pub fn right(n: u8) -> u8 {
+    fn walk(n: u8) -> u8 { if n == 0 { 2 } else { walk(n - 1) } }
+    walk(n)
+}
+pub struct Item;
+pub trait Take<T> { fn take(&self, value: T) -> u8; }
+impl Take<Vec<u8>> for Item { fn take(&self, _: Vec<u8>) -> u8 { 3 } }
+impl Take<String> for Item { fn take(&self, _: String) -> u8 { 4 } }
+pub fn vector<T: Take<Vec<u8>> + Take<String>>(x: T, v: Vec<u8>) -> u8 { x.take(v) }
+pub fn string<T: Take<Vec<u8>> + Take<String>>(x: T, s: String) -> u8 { x.take(s) }
+pub trait Pick<T> {}
+impl Pick<[u8;4]> for Item {}
+pub struct Store<T, const N: usize>(pub T);
+pub trait Read { fn read(&self) -> u8; }
+impl<T,const N: usize> Store<T,N> where T: Pick<[u8;N]> { pub fn load(&self) -> u8 { 5 } }
+impl<T,const N: usize> Read for Store<T,N> where T: Pick<[u8;N]> { fn read(&self) -> u8 { 6 } }
+pub fn inherent(x: &Store<Item,4>) -> u8 { x.load() }
+pub fn qualified(x: &Store<Item,4>) -> u8 { Read::read(x) }
+pub trait Act { fn go(&self) -> u8; }
+impl Item { pub fn go(&self) -> u8 { 7 } }
+impl Act for Box<&Item> { fn go(&self) -> u8 { 8 } }
+pub fn borrowed(x: Box<&Item>) -> u8 { x.go() }
+pub fn plain(x: Box<Item>) -> u8 { x.go() }
+pub fn explicit(x: Box<&Item>) -> u8 { (*x).go() }

@@ -1,0 +1,12 @@
+Omitted and explicit default arguments select the same implementation. Scalar and vector receivers select distinct methods, and a function result inherits its trait default.
++ Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870
++ Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870
+- Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3
++ Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#2
+- Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870
++ Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870#3
+- Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Store.read#sig:0e51cbdf420e6870
++ Rust:src/lib.rs:function:outside -> Rust:src/lib.rs:method:Store.dup
++ Rust:src/lib.rs:function:borrowed -> Rust:src/lib.rs:method:Store.dup
++ Rust:src/lib.rs:function:result -> Rust:src/lib.rs:function:source
++ Rust:src/lib.rs:function:result -> Rust:src/lib.rs:method:Save.save

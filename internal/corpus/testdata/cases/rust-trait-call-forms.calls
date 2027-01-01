@@ -1,0 +1,68 @@
+A Rust trait call takes only the traits and implementations its declarations allow: an outside supertrait blocks only the names it supplies and never `self` in the declaring trait, trait arguments, macro bindings, smart-pointer impls and private imports are respected, methods a macro holds are found, a path call keeps its certainty, and a nested function is linked from the one around it
+- Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForA.handle
++ Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForAll.handle type_inferred
+- Rust:src/args.rs:function:both -> Rust:src/args.rs:method:ForB.handle
++ Rust:src/args.rs:function:both -> Rust:src/args.rs:method:Handler.handle type_inferred
++ Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForA.handle type_inferred
++ Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForAll.handle type_inferred
++ Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:Handler.handle type_inferred
++ Rust:src/args.rs:function:number -> Rust:src/args.rs:method:ForAll.handle type_inferred
++ Rust:src/args.rs:function:number -> Rust:src/args.rs:method:ForNumber.handle type_inferred
++ Rust:src/args.rs:function:number -> Rust:src/args.rs:method:Handler.handle type_inferred
++ Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForA.handle type_inferred
++ Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForAll.handle type_inferred
++ Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForB.handle type_inferred
++ Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:ForNumber.handle type_inferred
++ Rust:src/args.rs:function:parameter -> Rust:src/args.rs:method:Handler.handle type_inferred
+- Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForAll.handle
+- Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForB.handle
++ Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:Handler.handle type_inferred
++ Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:method:Mem.load type_inferred
++ Rust:src/inner.rs:function:closure -> Rust:src/inner.rs:method:Store.load type_inferred
++ Rust:src/inner.rs:function:each -> Rust:src/inner.rs:method:Mem.load type_inferred
++ Rust:src/inner.rs:function:helper -> Rust:src/inner.rs:method:Mem.load type_inferred
++ Rust:src/inner.rs:function:not_bound -> Rust:src/inner.rs:method:Mem.load type_inferred
++ Rust:src/inner.rs:function:not_bound -> Rust:src/inner.rs:method:Store.load type_inferred
++ Rust:src/inner.rs:function:outer -> Rust:src/inner.rs:function:helper exact
++ Rust:src/inner.rs:function:passes_on -> Rust:src/inner.rs:function:each exact
++ Rust:src/lib.rs:function:by_trait -> Rust:src/lib.rs:method:Line.len type_inferred
++ Rust:src/lib.rs:function:by_trait -> Rust:src/lib.rs:method:Shape.len exact
++ Rust:src/lib.rs:function:by_type -> Rust:src/lib.rs:method:Shape.open exact
++ Rust:src/lib.rs:function:known_outside -> Rust:src/lib.rs:method:Line.len type_inferred
++ Rust:src/lib.rs:function:known_outside -> Rust:src/lib.rs:method:Shape.len type_inferred
++ Rust:src/lib.rs:method:Shape.is_empty -> Rust:src/lib.rs:method:Line.fmt type_inferred
++ Rust:src/lib.rs:method:Shape.is_empty -> Rust:src/lib.rs:method:Line.len type_inferred
++ Rust:src/lib.rs:method:Shape.is_empty -> Rust:src/lib.rs:method:Shape.fmt type_inferred
++ Rust:src/lib.rs:method:Shape.is_empty -> Rust:src/lib.rs:method:Shape.len type_inferred
++ Rust:src/macros.rs:function:by_parameter -> Rust:src/macros.rs:method:Builder.timed type_inferred
++ Rust:src/macros.rs:method:Builder.all -> Rust:src/macros.rs:method:Builder.inside type_inferred
++ Rust:src/macros.rs:method:Builder.all -> Rust:src/macros.rs:method:Builder.timed type_inferred
++ Rust:src/pointers.rs:function:blanket_applies -> Rust:src/pointers.rs:method:Rc.forward type_inferred
++ Rust:src/pointers.rs:function:blanket_does_not_apply -> Rust:src/pointers.rs:method:Plain.forward type_inferred
++ Rust:src/pointers.rs:function:of_other_pointer -> Rust:src/pointers.rs:method:Foo.go type_inferred
++ Rust:src/pointers.rs:function:of_pointer -> Rust:src/pointers.rs:method:Arc.go type_inferred
++ Rust:src/pointers.rs:method:Rc.forward -> Rust:src/pointers.rs:method:Bar.forward type_inferred
++ Rust:src/pointers.rs:method:Rc.forward -> Rust:src/pointers.rs:method:Forward.forward type_inferred
++ Rust:src/reexport.rs:function:private_import -> Rust:src/own.rs:method:Hidden.show type_inferred
++ Rust:src/reexport.rs:function:private_import -> Rust:src/own.rs:method:Shown.show type_inferred
++ Rust:src/through.rs:function:re_exported -> Rust:src/own.rs:method:Hidden.show type_inferred
++ Rust:src/through.rs:function:re_exported -> Rust:src/own.rs:method:Shown.show type_inferred
+- Rust:src/lib.rs:function:supplied_outside -> Rust:src/lib.rs:method:Shape.fmt
+- Rust:src/lib.rs:function:unknown_outside -> Rust:src/lib.rs:method:Shape.len
+- Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForB.handle
+- Rust:src/args.rs:function:dynamic -> Rust:src/args.rs:method:ForNumber.handle
+- Rust:src/args.rs:function:number -> Rust:src/args.rs:method:ForA.handle
+- Rust:src/args.rs:function:supertrait -> Rust:src/args.rs:method:ForA.handle
+- Rust:src/inner.rs:function:only_closure -> Rust:src/inner.rs:method:Store.load
+- Rust:src/inner.rs:function:only_match -> Rust:src/inner.rs:method:Store.load
+- Rust:src/inner.rs:function:only_matches -> Rust:src/inner.rs:method:Store.load
+- Rust:src/inner.rs:function:only_let -> Rust:src/inner.rs:method:Store.load
+- Rust:src/inner.rs:function:only_for -> Rust:src/inner.rs:method:Store.load
+- Rust:src/inner.rs:function:unused -> Rust:src/inner.rs:function:quiet
+- Rust:src/inner.rs:function:outer -> Rust:src/inner.rs:method:Mem.load
+- Rust:src/pointers.rs:function:of_pointer -> Rust:src/pointers.rs:method:Foo.go
+- Rust:src/pointers.rs:function:of_other_pointer -> Rust:src/pointers.rs:method:Arc.go
+- Rust:src/pointers.rs:function:blanket_applies -> Rust:src/pointers.rs:method:Bar.forward
+- Rust:src/pointers.rs:function:blanket_does_not_apply -> Rust:src/pointers.rs:method:Rc.forward
+- Rust:src/through.rs:function:not_the_private_import -> Rust:src/own.rs:method:Hidden.show
+- Rust:src/through.rs:function:not_the_private_import -> Rust:src/own.rs:method:Shown.show

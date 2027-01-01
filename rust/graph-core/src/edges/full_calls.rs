@@ -22,6 +22,7 @@ pub(in crate::edges) use direct::{FromImports, PythonStars};
 pub(in crate::edges) use receivers::scala::Parents as ScalaTypes;
 pub(in crate::edges) use receivers::{php_mask, rank, ZigSites};
 pub(super) mod variables;
+pub(super) use receivers::rust_pointer_method;
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
@@ -196,7 +197,9 @@ impl Calls<'_> {
         if matches!(lang, "C" | "C++" | "Go") {
             return self.scan(from, block, offset, emit);
         }
+        let typed = from.and_then(|from| self.rust_typed_paths(from, block, offset));
         let direct = |emit: &mut dyn FnMut(Relation)| {
+            let block = typed.as_deref().unwrap_or(block);
             if lang == "Python" {
                 self.python_calls(index, from, block, offset, emit);
             } else {
@@ -502,6 +505,10 @@ impl Calls<'_> {
             .or(template.as_deref())
             .or(zig_mask.as_deref())
             .unwrap_or(block);
+        let inner = from
+            .filter(|_| lang == "Rust")
+            .and_then(|f| self.rust_inner_mask(f, block, offset));
+        let block = inner.as_deref().unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let mut tokens = self.sites.map(|_| scip::Tokens::default());
@@ -667,7 +674,14 @@ impl Calls<'_> {
                 names.insert(name, false);
             }
         }
+        let nested = from
+            .filter(|_| lang == "Rust")
+            .map(|from| self.rust_nested_calls(from, block, offset, emit))
+            .unwrap_or_default();
         for (name, callback_only) in names {
+            if nested.contains(name) {
+                continue;
+            }
             if js(lang) && name.contains('.') {
                 self.namespace_call(from, name, &mut |mut r| {
                     if let Some(output) = self.sites {

@@ -1,0 +1,122 @@
+stats files=1 parsed=1 symbols=28 relations=89 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+external external:import:std::fmt::Debug import "std::fmt::Debug"
+symbol Rust:src/lib.rs:struct:Store 2-2 "pub struct Store<T>"
+symbol Rust:src/lib.rs:trait:Load 3-3 "pub trait Load"
+symbol Rust:src/lib.rs:method:Load.load 3-3 "fn load(&self) -> u8" qualified "Load.load" in Rust:src/lib.rs:trait:Load
+symbol Rust:src/lib.rs:method:Store.load 4-4 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:trait:Show 5-5 "pub trait Show"
+symbol Rust:src/lib.rs:method:Show.show 5-5 "fn show(&self) -> u8" qualified "Show.show" in Rust:src/lib.rs:trait:Show
+symbol Rust:src/lib.rs:method:Store.show 6-6 "fn show(&self) -> u8" qualified "Store.show" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:cloned 7-7 "pub fn cloned(x: &Store<u8>) -> u8"
+symbol Rust:src/lib.rs:function:displayed 8-8 "pub fn displayed(x: &Store<u8>) -> u8"
+symbol Rust:src/lib.rs:function:direct 9-9 "pub fn direct(x: &Store<u8>) -> u8"
+symbol Rust:src/lib.rs:function:qualified 10-10 "pub fn qualified(x: &Store<u8>) -> u8"
+symbol Rust:src/lib.rs:trait:Width 12-12 "pub trait Width<T = u8>"
+symbol Rust:src/lib.rs:method:Width.width 12-12 "fn width(&self) -> u8" qualified "Width.width" in Rust:src/lib.rs:trait:Width
+symbol Rust:src/lib.rs:struct:Small 13-13 "pub struct Small"
+symbol Rust:src/lib.rs:struct:Large 14-14 "pub struct Large"
+symbol Rust:src/lib.rs:method:Small.width 15-15 "fn width(&self) -> u8" qualified "Small.width" in Rust:src/lib.rs:struct:Small
+symbol Rust:src/lib.rs:method:Large.width 16-16 "fn width(&self) -> u8" qualified "Large.width" in Rust:src/lib.rs:struct:Large
+symbol Rust:src/lib.rs:function:narrow 17-17 "pub fn narrow(x: &dyn Width) -> u8"
+symbol Rust:src/lib.rs:function:wide 18-18 "pub fn wide(x: &dyn Width<u16>) -> u8"
+symbol Rust:src/lib.rs:function:inferred 19-19 "pub fn inferred(x: &Large) -> u8"
+symbol Rust:src/lib.rs:trait:Fetch 21-21 "pub trait Fetch<T>"
+symbol Rust:src/lib.rs:method:Fetch.fetch 21-21 "fn fetch(&self) -> u8" qualified "Fetch.fetch" in Rust:src/lib.rs:trait:Fetch
+symbol Rust:src/lib.rs:method:Store.fetch 22-22 "fn fetch(&self) -> u8" qualified "Store.fetch" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Small.fetch 23-23 "fn fetch(&self) -> u8" qualified "Small.fetch" in Rust:src/lib.rs:struct:Small
+symbol Rust:src/lib.rs:method:Large.fetch 24-24 "fn fetch(&self) -> u8" qualified "Large.fetch" in Rust:src/lib.rs:struct:Large
+symbol Rust:src/lib.rs:function:open 25-25 "pub fn open<U, X: Fetch<Option<U>>>(x: &X) -> u8"
+symbol Rust:src/lib.rs:function:byte 26-26 "pub fn byte(x: &dyn Fetch<Option<u8>>) -> u8"
+symbol Rust:src/lib.rs:function:word 27-27 "pub fn word(x: &dyn Fetch<Option<u16>>) -> u8"
+CALLS Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:method:Fetch.fetch type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:method:Small.fetch type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:method:Store.fetch type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:cloned -> Rust:src/lib.rs:method:Load.load exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:cloned -> Rust:src/lib.rs:method:Store.load type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:method:Store.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:displayed -> Rust:src/lib.rs:method:Show.show exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:displayed -> Rust:src/lib.rs:method:Store.show type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:inferred -> Rust:src/lib.rs:method:Large.width type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:inferred -> Rust:src/lib.rs:method:Width.width exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:method:Small.width type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:method:Width.width type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:open -> Rust:src/lib.rs:method:Fetch.fetch type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:open -> Rust:src/lib.rs:method:Large.fetch type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:open -> Rust:src/lib.rs:method:Small.fetch type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:open -> Rust:src/lib.rs:method:Store.fetch type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:method:Store.load name_only 0.62 file/symbol
+CALLS Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Large.width type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Width.width type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:word -> Rust:src/lib.rs:method:Fetch.fetch type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:word -> Rust:src/lib.rs:method:Large.fetch type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:word -> Rust:src/lib.rs:method:Store.fetch type_inferred 0.7 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Large -> Rust:src/lib.rs:method:Large.fetch exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Large -> Rust:src/lib.rs:method:Large.width exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Small -> Rust:src/lib.rs:method:Small.fetch exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Small -> Rust:src/lib.rs:method:Small.width exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.fetch exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.show exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Fetch -> Rust:src/lib.rs:method:Fetch.fetch exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Load -> Rust:src/lib.rs:method:Load.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Show -> Rust:src/lib.rs:method:Show.show exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Width -> Rust:src/lib.rs:method:Width.width exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:byte exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:cloned exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:direct exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:displayed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:inferred exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:narrow exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:open exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:qualified exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:wide exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:word exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Fetch.fetch exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Large.fetch exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Large.width exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Load.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Show.show exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Small.fetch exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Small.width exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.fetch exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.show exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Width.width exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Large exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Small exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Fetch exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Show exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Width exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Large -> Rust:src/lib.rs:trait:Width exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Small -> Rust:src/lib.rs:trait:Width exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Load exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Show exact 0.9 file/symbol
+IMPORTS file:src/lib.rs -> external:import:std::fmt::Debug name_only 0.8 external/external
+OVERRIDES Rust:src/lib.rs:method:Large.width -> Rust:src/lib.rs:method:Width.width exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Small.width -> Rust:src/lib.rs:method:Width.width exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Store.load -> Rust:src/lib.rs:method:Load.load exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Store.show -> Rust:src/lib.rs:method:Show.show exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:trait:Fetch exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:cloned -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:displayed -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:inferred -> Rust:src/lib.rs:struct:Large exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:trait:Width exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:trait:Width exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:word -> Rust:src/lib.rs:trait:Fetch exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:trait:Fetch exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:cloned -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:displayed -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:inferred -> Rust:src/lib.rs:struct:Large exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:trait:Width exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:open -> Rust:src/lib.rs:trait:Fetch exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:qualified -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:trait:Width exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:word -> Rust:src/lib.rs:trait:Fetch exact 0.85 file/symbol
+records sha256 192713c1bfa665aafcfc12fb95e522f0a5087b7cb387fc52fb6ecc7b7eccc6ff

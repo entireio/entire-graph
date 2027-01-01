@@ -1,0 +1,16 @@
+Trait and receiver slots use the same argument. A braced return macro keeps the method body distinct.
++ Rust:src/lib.rs:function:matching -> Rust:src/lib.rs:method:Pick.pick
++ Rust:src/lib.rs:function:matching -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7
+- Rust:src/lib.rs:function:matching -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7#2
++ Rust:src/lib.rs:function:specialized -> Rust:src/lib.rs:method:Pick.pick
+- Rust:src/lib.rs:function:specialized -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7
++ Rust:src/lib.rs:function:specialized -> Rust:src/lib.rs:method:Store.pick#sig:ca1eebddcf40dfd7#2
++ Rust:src/lib.rs:function:generic -> Rust:src/lib.rs:method:Read.read
++ Rust:src/lib.rs:function:generic -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82
+- Rust:src/lib.rs:function:generic -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82#2
++ Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Read.read
+- Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82
++ Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Store.read#sig:4ddc3080812a1d82#2
++ Rust:src/lib.rs:function:braces -> Rust:src/lib.rs:method:Item.get
++ Rust:src/lib.rs:function:parens -> Rust:src/lib.rs:method:Item.call
++ Rust:src/lib.rs:function:path -> Rust:src/lib.rs:method:Item.make
