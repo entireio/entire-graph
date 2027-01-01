@@ -109,6 +109,7 @@ impl Index<'_> {
             facts.call_names = Box::default();
             for method in facts.methods.values_mut() {
                 method.calls = Vec::new();
+                method.header_names = None;
             }
         }
     }
@@ -340,7 +341,14 @@ impl<'a> Calls<'a> {
                     } else {
                         None
                     };
-                    (owner, false)
+                    // Name means that no local covers this call site. A
+                    // header elsewhere in the method must not override it.
+                    let restored = matches!(call.receiver, Receiver::Name)
+                        && caller
+                            .header_names
+                            .as_ref()
+                            .is_some_and(|names| names.contains(label));
+                    (owner, restored)
                 }
             };
             let Some(owner) = owner else {
