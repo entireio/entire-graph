@@ -265,7 +265,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	// Echo the original bytes, including any byte order mark. Only the
 	// diagnostic scanner needs the UTF-8 view of the log.
 	echo := &explainEchoWriter{out: opts.Stdout}
-	var raw io.Reader = input
+	raw := opts.recorder.Input(input)
 	if flags.Echo {
 		raw = io.TeeReader(raw, echo)
 	}

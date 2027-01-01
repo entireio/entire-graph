@@ -336,6 +336,10 @@ local      internal/groundtruth/groundtruth_test.go
 local      internal/groundtruth/offline_git_test.go
 local      internal/identity/identity_test.go
 local      internal/identity/offline_git_test.go
+local      internal/invocationlog/config_test.go
+local      internal/invocationlog/server_test.go
+local      internal/invocationlog/transport_unix_test.go
+local      internal/invocationlog/transport_windows_test.go
 local      internal/membudget/budget_test.go
 local      internal/membudget/offline_git_test.go
 local      internal/membudget/peers_unix_test.go
@@ -853,6 +857,7 @@ local      internal/testenv/companion_test.go
 local      internal/testenv/offline_git_test.go
 diff-risk  tools/mergebasecompare/ci_inputs_test.go
 diff-risk  tools/mergebasecompare/compare_test.go
+diff-risk  tools/mergebasecompare/family_parity_test.go
 diff-risk  tools/mergebasecompare/offline_git_test.go
 diff-risk  tools/mergebasecompare/realbuild_test.go
 local      tools/releasescoping/offline_git_test.go

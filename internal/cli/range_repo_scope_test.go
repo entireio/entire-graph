@@ -14,7 +14,7 @@ import (
 var rangeRepoRootCommands = []string{"diff", "analyze", "commit", "checkpoint", "relation-diff", "risk"}
 
 var nonRangeCommands = []string{
-	"doctor", "cache", "capabilities",
+	"doctor", "configure", "cache", "capabilities",
 	"snapshot", "snapshot-query", "symbols", "edges", "query", "search", "context", "store", "index", "health", "def",
 	"explain", "neighbors", "impact", "file", "path", "entry-points", "cycles", "check-imports",
 	"stats", "statusline", "agent-guide",

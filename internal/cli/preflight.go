@@ -36,6 +36,7 @@ import (
 // through unexpectedArgumentsError, so the preflight's message is the same one the real call would
 // have produced.
 var preflightParsers = map[string]func(version string, args []string) error{
+	"configure": func(_ string, args []string) error { return parseConfigureArgs(args) },
 	"query": func(version string, args []string) error {
 		_, rest, err := parseSearchFlags(args)
 		if err != nil {
@@ -178,6 +179,13 @@ func checkPreflight(version, spec string) error {
 	}
 	if err := parse(version, args); err != nil {
 		return fmt.Errorf("--assert %q: %w", spec, err)
+	}
+	return nil
+}
+
+func parseConfigureArgs(args []string) error {
+	if len(args) != 2 || args[0] != "--log" || (args[1] != "true" && args[1] != "false") {
+		return fmt.Errorf("usage: entire graph configure --log=true|false")
 	}
 	return nil
 }

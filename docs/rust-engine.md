@@ -496,12 +496,13 @@ output is known to be wrong. `TestCorpus00` to `TestCorpus15` run it in
 moves a fixture's output fails it until the golden is regenerated and
 reviewed; see that directory's README.
 
-A regenerated golden passes whatever it removed. When a pull request is ready
-for review, CI replays the corpus through builds of its merge base and head
+A regenerated golden passes whatever it removed. On draft and ready pull requests,
+CI replays the corpus through builds of the merge base and head
 in all three profiles. The `merge-base compare` check fails when a symbol or
 relation recorded at the merge base is absent at the head and not listed, with
-a reason, as an intended removal. Run it locally with
-`mise run compare:merge-base`; see `tools/mergebasecompare/README.md`.
+a reason, as an intended removal. Wait for it to pass before marking a parser
+or resolver change ready. Run `mise run compare:merge-base` locally only to
+reproduce a CI failure. See `tools/mergebasecompare/README.md`.
 
 ```sh
 ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/corpus \

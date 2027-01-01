@@ -14,8 +14,9 @@ import verify_results
 
 
 # Exact top-level names. A renamed or removed test invalidates the experiment.
-# All unselected roots still run in the independent, required full suite.
+# Required jobs cover all roots, including those assigned to Linux.
 COMMON = {
+    "internal/termsafe": set(),  # No change to the sampled roots.
     "internal/cli": {
         "TestDefaultEngineCommands",
         "TestRustEngineRequiresCompanion",
@@ -77,7 +78,7 @@ def select(inventories, target):
         directory = item["packageDirectoryRelative"]
         wanted = COMMON[directory] | NATIVE[target.name].get(directory, set())
         available = {root["name"] for root in item["roots"]}
-        if wanted - available:
+        if not available or wanted - available:
             raise ValueError(f"{directory} missing shadow roots: {sorted(wanted - available)}")
         roots = [root for root in item["roots"] if root["name"] in wanted]
         selected.append({**item, "roots": roots})
@@ -95,8 +96,8 @@ def run(bundle, core, output, target, sha):
 
     selected, deferred = select(inventories, target)
     settings = plan_shards.load_settings(bundle / "settings.json")
-    plan = plan_shards.create_plan(selected, {**settings, "shardCount": 1}, {}, {})
-    assignments, processes, _ = verify_results.validate_plan(plan, selected, failures, target)
+    plan = plan_shards.create_plan(selected, {**settings, "shardCount": 1}, {}, {}, shadow=True)
+    assignments, processes, _ = verify_results.validate_plan(plan, selected, failures, target, shadow=True)
     if failures:
         raise ValueError(f"invalid shadow plan: {failures}")
     run_shard.write_json(output / "deferred.json", deferred)
@@ -124,7 +125,7 @@ def run(bundle, core, output, target, sha):
     run_shard.write_json(output / "verification.json", {**report, "failures": failures})
     if failures:
         raise ValueError(f"invalid shadow evidence: {failures}")
-    print(f"Verified {len(assignments)} of {full_plan['rootCount']} compiled roots on {target.name}")
+    print(f"Verified {len(assignments)} of {sum(map(len, all_roots.values()))} compiled roots on {target.name}")
     return 0
 
 

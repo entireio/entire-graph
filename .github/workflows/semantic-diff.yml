@@ -56,6 +56,11 @@ jobs:
         continue-on-error: true
         with: { go-version-file: go.mod }
 
+      - uses: ./.github/actions/graph-core
+        id: core
+        if: steps.go.outcome == 'success'
+        continue-on-error: true
+
       - name: Build and analyze the changeset
         id: risk
         if: steps.go.outcome == 'success'
@@ -66,8 +71,9 @@ jobs:
           # merge. Its first parent isolates this PR from intervening changes.
           base=$(git rev-parse --verify HEAD^1)
           report="$RUNNER_TEMP/risk.txt"
-          if ! go build -o "$RUNNER_TEMP/entire-graph" ./cmd/entire-graph ||
-             ! python3 scripts/graph-core.py build "$RUNNER_TEMP"; then
+          if [[ "${{ steps.core.outcome }}" != success ]] ||
+             ! go build -o "$RUNNER_TEMP/entire-graph" ./cmd/entire-graph ||
+             ! cp dist/core/standalone-graph "$RUNNER_TEMP/"; then
             echo "The graph build failed. No semantic diff is available." > "$report"
           elif ! "$RUNNER_TEMP/entire-graph" risk --repo . --base "$base" \
               --head HEAD --format text --max-entities 10 > "$report"; then

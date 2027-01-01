@@ -1823,16 +1823,23 @@ func StreamSnapshot(ctx context.Context, repo, providerVersion string, options P
 // used by tests to compare one-worker output with bounded parallel output.
 func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, workers int, emit func(record any) error) error {
 	started := time.Now()
-	engine, err := rustEnginePath()
+	engine, routed, err := selectedRustEngine()
 	if err != nil {
 		return err
 	}
+	// The registry exchange needs no source. Start it alongside inventory
+	// and finish before any verdict, provider request or public record.
+	var registry chan error
+	if routed {
+		registry = make(chan error, 1)
+		go func() { registry <- verifyFamilyRegistry(ctx, engine) }()
+	}
 	// A full pack is immutable after validation. Read and verify it during
 	// Git inventory setup when there is ample headroom. If the listing
-	// selects spooling, discard the pack without replacing it.
+	// selects spooling, apply the reduced budget before reading a routed pack.
 	var loaded chan struct{}
 	growth := membudget.Growth()
-	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && (growth == 0 || growth > 2*maxExtractionBytes) {
+	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && (c.routedProfile == "" || options.indexSpool == nil) && (growth == 0 || growth > 2*maxExtractionBytes) {
 		loaded = make(chan struct{})
 		go func() { defer close(loaded); c.start() }()
 	}
@@ -1840,11 +1847,18 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if loaded != nil {
 		<-loaded
 	}
+	var closeSource func()
+	if err == nil && sc.close != nil {
+		closeSource = sync.OnceFunc(func() { _ = sc.close() })
+		defer closeSource()
+	}
+	if registry != nil {
+		if probeErr := <-registry; probeErr != nil {
+			return probeErr
+		}
+	}
 	if err != nil {
 		return err
-	}
-	if sc.close != nil {
-		defer sc.close()
 	}
 	sc.searchText = options.searchText
 	if options.overlay != nil {
@@ -1940,7 +1954,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var aliasCandidateCount map[string]int
 	earlyProgress := false
 	if engine != "" {
-		if options.extraction != nil && !options.indexSpool.active() {
+		if options.extraction != nil && (!options.indexSpool.active() ||
+			options.extraction.boundForSpool(len(sc.paths), options.indexSpool.growth())) {
 			sc.extraction = options.extraction
 			if loaded == nil {
 				sc.extraction.start()
@@ -1986,6 +2001,12 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			return err
 		}
 		defer core.close()
+		// The routed committed index has finished reading its files, manifests
+		// and checkpoints. Release Git pack mappings before the workspace joins.
+		// Overlays and late project-version callbacks can still read the source.
+		if routed && !options.Worktree && options.extraction != nil && options.ProjectVersion == nil && sc.overlay == nil && closeSource != nil {
+			closeSource()
+		}
 	} else {
 		aliasesByHandler = collectRegistrationAliases(ctxStop(ctx), sc.paths, cancellableRead)
 		censusSource := sc

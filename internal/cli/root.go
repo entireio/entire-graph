@@ -22,16 +22,19 @@ import (
 
 	"github.com/entireio/entire-graph/internal/agentsetup"
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/invocationlog"
 	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
 type Options struct {
-	Version string
-	Env     EntireEnv
-	Stdout  io.Writer
-	Stderr  io.Writer
+	logging  invocationlog.Config
+	recorder *invocationlog.Recorder
+	Version  string
+	Env      EntireEnv
+	Stdout   io.Writer
+	Stderr   io.Writer
 	// Stdin supplies build output to explain by default. Query and context
 	// read it only when the caller explicitly selects "-" as the input file.
 	// OS files support cancellation directly. For a deadline-capable stream
@@ -148,6 +151,11 @@ func (e *SignalError) Unwrap() error { return e.Err }
 // runUnderSignals, split out so it is testable without going through real
 // command dispatch.
 func Execute(version string, args []string) error {
+	return executeRecorded(version, args, invocationlog.Config{}, nil)
+}
+
+// executeRecorded leaves final diagnostics and the actual exit status to RunProcess.
+func executeRecorded(version string, args []string, cfg invocationlog.Config, rec *invocationlog.Recorder) error {
 	// The stamped version decides whether the caches are keyed as a release's.
 	sem.SetBuildVersion(version)
 	// Use the same output policy for both spellings of command help.
@@ -161,12 +169,18 @@ func Execute(version string, args []string) error {
 		}
 	}
 	return runUnderSignals(func(ctx context.Context) error {
+		var stdin io.Reader = os.Stdin
+		if len(args) > 0 && (args[0] == "hook" || args[0] == "statusline") {
+			stdin = rec.Input(stdin)
+		}
 		return Run(ctx, Options{
 			Version:           version,
 			Env:               EnvFromOS(),
-			Stdout:            os.Stdout,
-			Stderr:            os.Stderr,
-			Stdin:             os.Stdin,
+			logging:           cfg,
+			recorder:          rec,
+			Stdout:            rec.Writer("stdout", os.Stdout),
+			Stderr:            rec.Writer("stderr", os.Stderr),
+			Stdin:             stdin,
 			startMemoryBudget: membudget.Start,
 		}, args)
 	})
@@ -406,6 +420,16 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runCheckpoint
 	case "analyze":
 		budgeted = runAnalyze
+	case "configure":
+		if err := parseConfigureArgs(args[1:]); err != nil {
+			return err
+		}
+		path, err := invocationlog.Configure(ctx, args[2] == "true")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(opts.Stdout, "graph.log=%s (%s)\n", args[2], termsafe.Line(path))
+		return err
 	case "doctor":
 		return runDoctor(ctx, opts, args[1:])
 	case "cache":
@@ -580,10 +604,18 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			fmt.Fprintf(opts.Stdout, "assert_ok=%q\n", spec)
 		}
 	}
+	if opts.logging.Source == "" {
+		cfg, err := loadInvocationSettings(ctx, opts.Env.PluginDataDir, opts.Stderr)
+		if err != nil {
+			return err
+		}
+		opts.logging = cfg
+	}
 	report := map[string]any{
 		"provider":  sem.ProviderName,
 		"version":   opts.Version,
 		"no_egress": true,
+		"logging":   opts.logging,
 		"environment": map[string]string{
 			envCLIVersion:    valueOrUnset(opts.Env.CLIVersion),
 			envRepoRoot:      valueOrUnset(opts.Env.RepoRoot),
@@ -608,6 +640,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 		fmt.Fprintf(opts.Stdout, "ENTIRE_REPO_ROOT=%s\n", valueOrUnset(opts.Env.RepoRoot))
 		fmt.Fprintf(opts.Stdout, "ENTIRE_PLUGIN_DATA_DIR=%s\n", valueOrUnset(opts.Env.PluginDataDir))
 		fmt.Fprintln(opts.Stdout, "no_egress=true")
+		fmt.Fprintf(opts.Stdout, "logging=%t\nlogging_source=%s\nlogging_directory=%s\n", opts.logging.Enabled, opts.logging.Source, termsafe.Line(opts.logging.Directory))
 	}
 
 	if opts.Env.PluginDataDir != "" {

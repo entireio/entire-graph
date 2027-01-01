@@ -33,7 +33,7 @@ type changeParser struct {
 }
 
 func newChangeParser(ctx context.Context, deadline time.Time) (*changeParser, error) {
-	binary, err := rustEnginePath()
+	binary, err := routedRustEnginePath(ctx)
 	if err != nil {
 		return nil, err
 	}

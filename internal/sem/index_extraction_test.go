@@ -113,6 +113,289 @@ import greet from './lib'
 	}
 }
 
+// A family selection owns its complete index, extraction pack and store.
+// Editing a callee must relink even a caller restored from a file-local frame.
+func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	write(t, repo, "app.go", "package app\nfunc Caller() { Target() }\n")
+	write(t, repo, "stable.go", "package app\nfunc Stable() { Helper() }\nfunc Helper() {}\n")
+	write(t, repo, "target.go", "package app\nfunc Target() {}\n")
+	ancestorTestCommit(t, repo, "base")
+	const version = "routed-index"
+	var reused int
+	var misses []IndexMiss
+	var resolution IndexResolutionStats
+	var store IndexStoreStats
+	opts := ProviderSnapshotOptions{
+		Profile: ProfileFull, IndexFilesReused: &reused, IndexMisses: &misses,
+		IndexResolution: &resolution, IndexStore: &store,
+	}
+	index := func(route, cache string, force, wantHit bool, wantReuse int) ProviderSnapshot {
+		t.Helper()
+		t.Setenv(nextEnv, route)
+		options := opts
+		options.ForceRebuild = force
+		snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, options, cache)
+		if err != nil || hit != wantHit || reused != wantReuse {
+			t.Fatalf("%s force=%v hit=%v reused=%d misses=%v error=%v", route, force, hit, reused, misses, err)
+		}
+		return snap
+	}
+	index("off", dir, false, false, 0)
+	index("go,rust", dir, false, false, 0)
+	index("rust,go", dir, false, true, 3)
+	base := index("go", dir, false, false, 0)
+	var target string
+	for _, s := range base.Symbols {
+		if s.Name == "Target" {
+			target = s.ID
+		}
+	}
+	callsTarget := func(snap ProviderSnapshot) bool {
+		for _, r := range snap.Relations {
+			if r.Type == "CALLS" && strings.Contains(r.FromID, ":app.go:") && r.ToID == target {
+				return true
+			}
+		}
+		return false
+	}
+	if target == "" || !callsTarget(base) {
+		t.Fatal("missing original cross-file call")
+	}
+	write(t, repo, "target.go", "package app\nfunc Renamed() {}\n")
+	ancestorTestCommit(t, repo, "rename target")
+	updated := index("go", dir, false, false, 2)
+	if len(misses) != 1 || misses[0].Path != "target.go" || callsTarget(updated) {
+		t.Fatalf("stale call or wrong extraction reused, misses=%v", misses)
+	}
+	if resolution.ResolutionFallback || resolution.FilesResolved != 2 {
+		t.Fatalf("expected the caller and renamed target to relink, got %+v", resolution)
+	}
+	if store.Mode != "incremental" || store.Kept == 0 {
+		t.Fatalf("expected reused store rows, got %+v", store)
+	}
+	fresh := t.TempDir()
+	index("go", fresh, true, false, 0)
+	compareIndexWithForce(t, dir, fresh)
+	checkRoutedIndexReplay(t, repo, dir, version, updated.Header)
+}
+
+// The search index sorts relations. Replay restores the original provider
+// order and interleaves each file with its symbols before writing edges.
+func checkRoutedIndexReplay(t *testing.T, repo, dir, version string, header SnapshotHeader) {
+	t.Helper()
+	ctx := t.Context()
+	request := ProviderSnapshotOptions{Profile: ProfileFull}
+	tx, err := BeginProviderRecordsCache(ctx, repo, version, header.Commit, header.Tree, "snapshot", dir, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want bytes.Buffer
+	hit, err := tx.ReplayIndex(json.NewEncoder(&got).Encode)
+	if err != nil || !hit {
+		t.Fatalf("updated index replay hit=%v err=%v", hit, err)
+	}
+	if err := StreamSnapshot(ctx, repo, version, request, json.NewEncoder(&want).Encode); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Bytes(), want.Bytes()) {
+		t.Fatalf("updated index replay differs from fresh output\ngot %s\nwant %s", got.Bytes(), want.Bytes())
+	}
+}
+
+func TestRoutedIndexResolutionNegativeLookup(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "all")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	// app.go contains a call to Beta. Its unrelated fragment should survive
+	// both edits, including publication of the first updated pack.
+	write(t, repo, "caller.go", "package app\nfunc Caller() { Missing() }\n")
+	write(t, repo, "defs.go", "package app\nfunc Another() {}\n")
+	ancestorTestCommit(t, repo, "no target")
+	const version = "routed-negative"
+	var resolution IndexResolutionStats
+	var reused int
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused, IndexResolution: &resolution}
+	index := func(wantTarget bool) ProviderSnapshot {
+		t.Helper()
+		snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir)
+		if err != nil || hit {
+			t.Fatalf("hit=%v err=%v", hit, err)
+		}
+		bound := false
+		for _, edge := range snap.Relations {
+			if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":caller.go:") && strings.Contains(edge.ToID, ":defs.go:") && strings.HasSuffix(edge.ToID, ":Missing") {
+				bound = true
+			}
+		}
+		if bound != wantTarget {
+			t.Fatalf("Missing bound=%v, want %v", bound, wantTarget)
+		}
+		return snap
+	}
+	index(false)
+	write(t, repo, "defs.go", "package app\nfunc Another() {}\nfunc Missing() {}\n")
+	ancestorTestCommit(t, repo, "satisfy negative lookup")
+	snap := index(true)
+	if reused != 2 || resolution.ResolutionFallback || resolution.FilesResolved != 2 {
+		t.Fatalf("expected to relink only caller.go and defs.go, reused=%d resolution=%+v", reused, resolution)
+	}
+	checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+	write(t, repo, "defs.go", "package app\nfunc Another() { println(1) }\nfunc Missing() {}\n")
+	ancestorTestCommit(t, repo, "unrelated body change")
+	snap = index(true)
+	if reused != 2 || resolution.ResolutionFallback || resolution.FilesResolved != 1 {
+		t.Fatalf("expected both unaffected files to reuse resolution, reused=%d resolution=%+v", reused, resolution)
+	}
+	checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+}
+
+// rustc MIR retains both calls when a sibling function defines its own
+// dbg! macro. A third spelling exercises another previously unseen tree.
+func TestRoutedIndexRustLocalMacroRename(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "rust")
+	t.Setenv(searchStoreEnv, "1")
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	git(t, repo, "rm", "app.go")
+	write(t, repo, "src/lib.rs", `pub struct Cup {}
+impl Cup { pub fn make() -> Cup { Cup {} } pub fn sip(&self) {} }
+pub mod client;
+pub mod extra;
+`)
+	write(t, repo, "src/client.rs", `use crate::Cup;
+pub fn test_it() { dbg!(Cup::make().sip()); }
+`)
+	const version = "routed-rust-macro"
+	var reused int
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
+	for i, name := range []string{"xyz", "dbg", "xyy"} {
+		write(t, repo, "src/extra.rs", "pub fn spare() { macro_rules! "+name+" { () => {} } }\n")
+		ancestorTestCommit(t, repo, name)
+		snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
+		if err != nil || hit || (i > 0 && reused != 2) {
+			t.Fatalf("macro=%s hit=%v reused=%d err=%v", name, hit, reused, err)
+		}
+		var sipCalls, makeCalls int
+		for _, edge := range snap.Relations {
+			if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":src/client.rs:") &&
+				strings.Contains(edge.FromID, "test_it") && strings.Contains(edge.ToID, ":src/lib.rs:") &&
+				strings.Contains(edge.ToID, "sip") {
+				sipCalls++
+			}
+			if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":src/client.rs:") && strings.Contains(edge.ToID, ":src/lib.rs:") && strings.Contains(edge.ToID, "make") {
+				makeCalls++
+			}
+		}
+		if sipCalls != 1 || makeCalls != 1 {
+			t.Fatalf("macro=%s calls to make=%d sip=%d, want one each", name, makeCalls, sipCalls)
+		}
+		checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+	}
+}
+
+// A Bash script lookup depends on the entire path, including punctuation.
+// Deletion invalidates the positive lookup, recreation the negative one.
+func TestRoutedIndexBashPythonScriptReappears(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "all")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	git(t, repo, "rm", "app.go")
+	const version = "routed-script"
+	const path = "tools/run-check.py"
+	write(t, repo, "runner.sh", "#!/bin/bash\npython3 "+path+"\n")
+	key := repoKey(ctx, repo)
+	from, to := fileID(key, "runner.sh"), fileID(key, path)
+	var reused int
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
+	index := func(step string, wantReuse, wantCalls int) {
+		t.Helper()
+		ancestorTestCommit(t, repo, step)
+		snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir)
+		if err != nil || hit || reused != wantReuse {
+			t.Fatalf("%s hit=%v reused=%d want=%d err=%v", step, hit, reused, wantReuse, err)
+		}
+		calls := 0
+		for _, edge := range snap.Relations {
+			if edge.Type == "CALLS" && edge.FromID == from && edge.ToID == to {
+				calls++
+			}
+		}
+		if calls != wantCalls {
+			t.Fatalf("%s got %d calls from runner.sh to %s, want %d", step, calls, path, wantCalls)
+		}
+		checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+	}
+	write(t, repo, path, "def main():\n    pass\n")
+	index("present", 0, 1)
+	git(t, repo, "rm", path)
+	index("removed", 1, 0)
+	// Keep the restored tree distinct so the first snapshot cannot satisfy it.
+	write(t, repo, path, "def main():\n    return 0\n")
+	index("restored", 1, 1)
+}
+
+func TestRoutedIndexResolutionMissingFragment(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "go")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-missing"
+	var resolution IndexResolutionStats
+	var reused int
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused, IndexResolution: &resolution}
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+		t.Fatalf("base hit=%v err=%v", hit, err)
+	}
+	policy, err := CaptureProviderCachePolicy(repo, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newIndexExtraction(ctx, dir, repo, repoKey(ctx, repo), policy)
+	c.start()
+	defer c.fragments.close()
+	file := c.previous["app.go"]
+	if err := c.fragments.load(&file); err != nil {
+		t.Fatal(err)
+	}
+	if file.resolutionSize() == 0 || len(file.Facts) == 0 {
+		t.Fatal("missing initial full-profile frames")
+	}
+	file.Resolution, file.span = nil, nil
+	file.Digest = file.checksum(file.Input)
+	c.previous["app.go"] = file
+	if err := c.writePack(c.previous); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "more.go", "package app\nfunc More() { Alpha() }\n")
+	ancestorTestCommit(t, repo, "missing fragment")
+	snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir)
+	if err != nil || hit || reused != 1 || resolution.FilesResolved != 2 {
+		t.Fatalf("expected local extraction reuse and fresh resolution, hit=%v reused=%d resolution=%+v err=%v", hit, reused, resolution, err)
+	}
+	checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+}
+
+func TestRoutedIndexResolutionInvalidationKeepsFacts(t *testing.T) {
+	for _, payload := range []string{"null", "[]", "{bad}", "{\n}", `{"over":"budget"}`} {
+		saved := declarationFrames{Input: "input", Rows: []byte("saved"), Facts: []byte("{}"), Resolution: []byte("{}")}
+		size := 32
+		if payload == `{"over":"budget"}` {
+			size = maxExtractionBytes
+		}
+		c := indexExtraction{routedProfile: ProfileFull, size: size, next: map[string]declarationFrames{"a": saved}}
+		c.addResolution("a", []byte(payload))
+		got := c.next["a"]
+		if got.Excluded != "" || len(got.Resolution) != 0 || c.size != size-len(saved.Resolution) ||
+			!bytes.Equal(got.Rows, saved.Rows) || !bytes.Equal(got.Facts, saved.Facts) || got.Digest != got.checksum(got.Input) {
+			t.Fatalf("payload=%q invalid replacement %+v size=%d", payload, got, c.size)
+		}
+	}
+}
+
 func TestIndexExtractionCorruptPack(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo, dir := cacheTestRepo(t), t.TempDir()
@@ -163,15 +446,20 @@ func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
 	}
 	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), optsKey)
 	c.start()
+	defer c.fragments.close()
 	d, ok := c.previous["app.go"]
 	if !ok {
 		t.Fatal("missing app.go")
 	}
 	// A valid envelope and checksum, but the companion cannot decode this symbol.
+	if err := c.fragments.load(&d); err != nil {
+		t.Fatal(err)
+	}
+	d.span, d.rows, d.facts = nil, nil, nil
 	d.Rows = []byte("{}\n")
 	d.Digest = d.checksum(d.Input)
 	c.previous["app.go"] = d
-	if err := writeExtractionPack(c.entry, c.previous); err != nil {
+	if err := c.writePack(c.previous); err != nil {
 		t.Fatal(err)
 	}
 	write(t, repo, "extra.go", "package app\nfunc Extra() {}\n")
@@ -451,6 +739,7 @@ func TestIndexResolutionMissingFragment(t *testing.T) {
 	}
 	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), policy)
 	c.start()
+	defer c.fragments.close()
 	d := c.previous["app.go"]
 	if len(d.Resolution) == 0 {
 		t.Fatal("no captured resolution")
@@ -458,7 +747,7 @@ func TestIndexResolutionMissingFragment(t *testing.T) {
 	d.Resolution = nil
 	d.Digest = d.checksum(d.Input)
 	c.previous["app.go"] = d
-	if err := writeExtractionPack(c.entry, c.previous); err != nil {
+	if err := c.writePack(c.previous); err != nil {
 		t.Fatal(err)
 	}
 	write(t, repo, "more.go", "package app\nfunc More(){ Alpha() }\n")
@@ -657,7 +946,7 @@ func TestInterruptedIndexResume(t *testing.T) {
 				t.Fatal(err)
 			}
 			pack := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), policy)
-			if err := writeExtractionPack(pack.entry, map[string]declarationFrames{"aac.h": header}); err != nil {
+			if err := pack.writePack(map[string]declarationFrames{"aac.h": header}); err != nil {
 				t.Fatal(err)
 			}
 			// A process can die partway through a length or a payload.
@@ -826,6 +1115,688 @@ func TestPartialIndexAllowsBoundedSelection(t *testing.T) {
 		s, hit, err := loadOrBuildSearchGraphSnapshot(t.Context(), repo, "test", opts, dir, false)
 		if err != nil || hit || len(s.Files) != 1 || s.Files[0].Path != tc.path {
 			t.Fatalf("%s: hit=%v files=%v err=%v", tc.path, hit, s.Files, err)
+		}
+	}
+}
+
+// Implicit search and focused lookups share the explicit index for their route.
+// The presence of another route's warm index must never count as a hit.
+func TestRoutedLookupCacheIsolation(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-lookup"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	for _, name := range []string{"BeforeEdit", "AfterEdit"} {
+		write(t, repo, "lookup.go", "package app\nfunc "+name+"() {}\n")
+		ancestorTestCommit(t, repo, name)
+		for _, route := range []string{"off", "go,rust", "go", "all", "rust,go"} {
+			t.Setenv(nextEnv, route)
+			snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir)
+			if err != nil || hit != (route == "rust,go") || !hasSymbolNamed(snap.Symbols, name) {
+				t.Fatalf("index %s %q: hit=%v err=%v", route, name, hit, err)
+			}
+			got, err := SearchRepository(ctx, repo, version, name, SearchOptions{
+				Profile: ProfileFull, TopK: 5, CacheDir: dir,
+			})
+			if err != nil || !got.Stats.IndexCacheHit || len(got.Results) == 0 || got.Results[0].SymbolName != name {
+				t.Fatalf("warm search %s %q: hit=%v results=%v err=%v", route, name, got.Stats.IndexCacheHit, got.Results, err)
+			}
+			lookup, hit, err := LoadOrBuildProviderSnapshot(ctx, repo, version, opts, dir, false)
+			if err != nil || !hit || !hasSymbolNamed(lookup.Symbols, name) {
+				t.Fatalf("warm lookup %s %q: hit=%v err=%v", route, name, hit, err)
+			}
+		}
+	}
+}
+
+func TestRoutedStoreDescriptorIsolation(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo := t.Context(), cacheTestRepo(t)
+	const version = "routed-store"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	for _, routes := range [][]string{{"off", "go", "all"}, {"go", "all", "off"}} {
+		dir := t.TempDir()
+		var canonical SearchStoreDescriptor
+		paths := make(map[string]string)
+		for _, route := range routes {
+			t.Setenv(nextEnv, route)
+			if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
+				t.Fatalf("unbuilt store %s: %v", route, err)
+			}
+			if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
+				t.Fatalf("unbuilt context %s: %v", route, err)
+			}
+			if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+				t.Fatalf("cold index %s: hit=%v error=%v", route, hit, err)
+			}
+			got, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+			if err != nil {
+				t.Fatalf("store %s: %v", route, err)
+			}
+			if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); err != nil {
+				t.Fatalf("context %s: %v", route, err)
+			}
+			if previous, ok := paths[got.Path]; ok || got.Path == "" {
+				t.Fatalf("route %s shares path %q with %s", route, got.Path, previous)
+			}
+			paths[got.Path] = route
+			entries, err := os.ReadDir(filepath.Dir(got.Path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if !searchStoreSidecarName(entry.Name()) {
+					continue
+				}
+				if _, ok := paths[filepath.Join(filepath.Dir(got.Path), entry.Name())]; !ok {
+					t.Fatalf("route %s published an extra descriptor: %s", route, entry.Name())
+				}
+			}
+			// The physical store belongs to this route. Equal records must
+			// still describe identical content to external consumers.
+			got.Path = ""
+			if len(paths) == 1 {
+				canonical = got
+			}
+			a, _ := json.Marshal(canonical)
+			b, _ := json.Marshal(got)
+			if !bytes.Equal(a, b) {
+				t.Fatalf("store %s: got %s want %s", route, b, a)
+			}
+		}
+	}
+}
+
+func TestRoutedStoreProtectsExistingDescriptor(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-store-preserve"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	t.Setenv(nextEnv, "off")
+	if _, _, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate unrelated contents at the public path. A routed command
+	// must neither replace the file nor hand out the unusable path.
+	sentinel := []byte("invalid store")
+	if err := os.WriteFile(ordinary.Path, sentinel, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(nextEnv, "all")
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+		t.Fatalf("routed hit=%v error=%v", hit, err)
+	}
+	got, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+	if err != nil || got.Path == ordinary.Path || got.EntryDigest != ordinary.EntryDigest {
+		t.Fatalf("routed descriptor %+v error=%v", got, err)
+	}
+	if data, err := os.ReadFile(ordinary.Path); err != nil || !bytes.Equal(data, sentinel) {
+		t.Fatalf("ordinary store changed: %v", err)
+	}
+}
+
+func TestRoutedStoreDoesNotPublishOrdinaryIndex(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(nextEnv, "all")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-store-disabled"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	if _, _, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(nextEnv, "off")
+	t.Setenv(searchStoreEnv, "0")
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+		t.Fatalf("ordinary index: hit=%v err=%v", hit, err)
+	}
+	for _, enabled := range []string{"0", "1"} {
+		t.Setenv(searchStoreEnv, enabled)
+		if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
+			t.Fatalf("ordinary store enabled=%s: %v", enabled, err)
+		}
+		if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
+			t.Fatalf("ordinary context enabled=%s: %v", enabled, err)
+		}
+	}
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || !hit {
+		t.Fatalf("repair: hit=%v err=%v", hit, err)
+	}
+	if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An ordinary gzip entry without a store must neither block a routed
+// descriptor nor become readable through the routed store.
+func TestRoutedStoreFollowsDisabledOrdinaryIndex(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
+	const version = "routed-store-disabled-first"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	t.Setenv(nextEnv, "off")
+	t.Setenv(searchStoreEnv, "0")
+	if _, _, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(nextEnv, "go,python")
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+		t.Fatalf("routed hit=%v err=%v", hit, err)
+	}
+	got, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(nextEnv, "off")
+	if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
+		t.Fatalf("ordinary store used routed sidecar: %v", err)
+	}
+	if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
+		t.Fatalf("ordinary context used routed sidecar: %v", err)
+	}
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || !hit {
+		t.Fatalf("repair hit=%v err=%v", hit, err)
+	}
+	want, err := DescribeSearchStore(ctx, repo, version, dir, opts)
+	if err != nil || got.Path == want.Path || got.EntryDigest != want.EntryDigest {
+		t.Fatalf("routed %q vs ordinary %q: %v", got.Path, want.Path, err)
+	}
+}
+
+// Exercise the retention pass with two different trees and profiles.
+// Each publication must occupy only one history slot.
+func TestRoutedStoreKeepsAncestor(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "go,python")
+	t.Setenv(searchStoreKeepEnv, "2")
+	repo, dir := ancestorTestRepo(t), t.TempDir()
+	ancestorTestBuildStore(t, repo, dir, ancestorTestVersion, ancestorTestOptions)
+	first := ancestorTestRev(t, repo, "HEAD")
+	ancestorTestRefactorCommit(t, repo)
+	fast := ancestorTestOptions
+	fast.Profile = ProfileFast
+	ancestorTestBuildStore(t, repo, dir, ancestorTestVersion, fast)
+	query := func() (SearchStoreContext, error) {
+		return LoadSearchStoreContextAllowingAncestor(t.Context(), repo, ancestorTestVersion, dir, "render", ancestorTestOptions, 10, 10, 0, 1)
+	}
+	got, err := query()
+	if err != nil || got.Stale == nil || got.Stale.AncestorCommit != first {
+		t.Fatalf("stale=%+v err=%v", got.Stale, err)
+	}
+	for _, route := range []string{"off", "go", "all"} {
+		t.Setenv(nextEnv, route)
+		if _, err := query(); !errors.Is(err, ErrSearchStoreMissing) {
+			t.Fatalf("cross-route ancestor %s: %v", route, err)
+		}
+	}
+}
+
+// The source count selects the genuine spool branch. A tiny ordinary index
+// would miss the joint extraction, boundary lookup and publication path.
+func TestRoutedSpoolResolution(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "all")
+	t.Setenv(searchStoreEnv, "1")
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	for n := 0; n < 175; n++ {
+		write(t, repo, fmt.Sprintf("p%03d.go", n), fmt.Sprintf("package app\nfunc Stable%d() int { return 1 }\n", n))
+	}
+	ancestorTestCommit(t, repo, "spool")
+	ctx := t.Context()
+	spool := &indexSpool{ctx: ctx, growth: func() int64 { return 16 << 20 }}
+	defer spool.close()
+	var resolution IndexResolutionStats
+	var reused int
+	options := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused, IndexResolution: &resolution, indexSpool: spool}
+	index := func() ProviderSnapshot {
+		t.Helper()
+		snap, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", options, dir)
+		if err != nil || hit || !spool.active() {
+			t.Fatalf("spool=%v hit=%v err=%v", spool.active(), hit, err)
+		}
+		return snap
+	}
+	index()
+	write(t, repo, "p001.go", "package app\nfunc Stable1() int { return 2 }\n")
+	ancestorTestCommit(t, repo, "edit")
+	updated := index()
+	if reused != 175 || resolution.ResolutionFallback || resolution.FilesResolved != 1 {
+		t.Fatalf("reused=%d resolution=%+v", reused, resolution)
+	}
+	checkRoutedIndexReplay(t, repo, dir, "dev", updated.Header)
+	for _, c := range []*indexExtraction{{}, {routedProfile: ProfileFull}} {
+		if c.boundForSpool(175, 1) || c.boundForSpool(1<<20, 16<<20) {
+			t.Fatal("retained an extraction pack without memory headroom")
+		}
+	}
+}
+
+func TestRoutedIndexRustStandaloneAliases(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "rust")
+	t.Setenv(searchStoreEnv, "1")
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	git(t, repo, "rm", "app.go")
+	write(t, repo, "east.rs", "pub fn rate() -> i32 { 1 }\n")
+	write(t, repo, "west.rs", "pub fn rate() -> i32 { 2 }\n")
+	write(t, repo, "unused.rs", "pub fn rate() -> i32 { 3 }\n")
+	const version = "routed-rust-standalone"
+	var reused int
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
+	for i, targets := range [][2]string{{"east", "west"}, {"west", "east"}} {
+		write(t, repo, "lib.rs", "pub mod east;\npub mod west;\n"+
+			"use "+targets[0]+"::rate as local_rate;\n"+
+			"use "+targets[1]+"::rate as foreign_rate;\n"+
+			"pub fn pickup() -> i32 { local_rate() }\n"+
+			"pub fn deliver() -> i32 { foreign_rate() }\n")
+		ancestorTestCommit(t, repo, targets[0])
+		snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
+		if err != nil || hit || (i > 0 && reused != 3) {
+			t.Fatalf("step=%d hit=%v reused=%d err=%v", i, hit, reused, err)
+		}
+		want := map[string]string{"pickup": targets[0], "deliver": targets[1]}
+		for _, edge := range snap.Relations {
+			if edge.Type != "CALLS" || !strings.Contains(edge.FromID, ":lib.rs:") {
+				continue
+			}
+			caller := edge.FromID[strings.LastIndexByte(edge.FromID, ':')+1:]
+			target, ok := want[caller]
+			if !ok || !strings.HasSuffix(edge.ToID, ":"+target+".rs:function:rate") {
+				t.Fatalf("step=%d unexpected call %s -> %s", i, edge.FromID, edge.ToID)
+			}
+			delete(want, caller)
+		}
+		if len(want) > 0 {
+			t.Fatalf("step=%d missing calls %v", i, want)
+		}
+		checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+	}
+}
+
+// The same pack may contain a reused resolution, a replacement and a revoked
+// fragment. Neither map may pin the payloads, including an oversized outlier.
+func TestRoutedResolutionSpoolRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	entry := cacheEntry{root: dir, relative: filepath.Join("extraction", extractionVersion(), "test.pack")}
+	newIndex := func() *indexExtraction {
+		c := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+		t.Cleanup(c.fragments.close)
+		c.start()
+		return c
+	}
+	files := []providerFileResult{}
+	first := newIndex()
+	initial := []string{`{"old":1}`, `{"old":2}`, `{"old":3}`, `{"old":4}`}
+	for i, raw := range initial {
+		path := fmt.Sprintf("f%d.ts", i)
+		r := providerFileResult{path: path, parsed: true, file: &FileRecord{ID: path}, source: "export const x = 1;", language: "TypeScript"}
+		files = append(files, r)
+		first.lookup(r)
+		first.capture(r, bytes.NewBufferString("{}\n"))
+		first.addFacts(path, []byte("{}"))
+		first.addResolution(path, []byte(raw))
+		if d := first.next[path]; d.Resolution != nil || d.span == nil {
+			t.Fatalf("resolution kept in memory for %q", path)
+		}
+	}
+	if err := first.writePack(first.next); err != nil {
+		t.Fatal(err)
+	}
+	edit := newIndex()
+	for i, r := range files {
+		if d := edit.previous[r.path]; d.span == nil || d.Resolution != nil {
+			t.Fatalf("old resolution not on disk for %q", r.path)
+		}
+		got, ok := edit.lookup(r)
+		if !ok || string(got.Resolution) != initial[i] || edit.next[r.path].Resolution != nil {
+			t.Fatalf("lookup %s: ok=%v, data=%s", r.path, ok, got.Resolution)
+		}
+	}
+	replacement := `{"large":"` + strings.Repeat("x", 300<<10) + `"}`
+	edit.addResolution(files[1].path, []byte(replacement))
+	edit.addResolution(files[2].path, []byte("null"))
+	edit.addResolution(files[3].path, []byte(`{"new":4}`))
+	edit.addFacts(files[3].path, []byte(`{"late":true}`))
+	if err := edit.writePack(edit.next); err != nil {
+		t.Fatal(err)
+	}
+	if edit.fragments.file != nil || edit.fragments.previous != nil {
+		t.Fatal("held files across rename")
+	}
+	blob, err := os.ReadFile(filepath.Join(dir, entry.relative))
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted := readExtractionPack(blob)
+	wants := []string{initial[0], replacement, "", `{"new":4}`}
+	warm := newIndex()
+	for i, r := range files {
+		if d := persisted[r.path]; string(d.Resolution) != wants[i] || string(d.Rows) != "{}\n" || len(d.Facts) == 0 {
+			t.Fatalf("bad wire frame for %s", r.path)
+		}
+		d, ok := warm.lookup(r)
+		if !ok || string(d.Resolution) != wants[i] {
+			t.Fatalf("bad reuse for %s", r.path)
+		}
+	}
+	if cap(warm.fragments.scratch) > 256<<10 {
+		t.Fatalf("retained oversized buffer %d", cap(warm.fragments.scratch))
+	}
+}
+
+func TestRoutedResolutionSpoolDamage(t *testing.T) {
+	dir := t.TempDir()
+	entry := cacheEntry{root: dir, relative: filepath.Join("extraction", extractionVersion(), "test.pack")}
+	path := filepath.Join(dir, entry.relative)
+	r := providerFileResult{path: "f.ts", parsed: true, file: &FileRecord{ID: "id"}, language: "TypeScript"}
+	makeIndex := func() *indexExtraction {
+		c := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+		t.Cleanup(c.fragments.close)
+		c.start()
+		return c
+	}
+	first := makeIndex()
+	first.lookup(r)
+	first.capture(r, bytes.NewBufferString("{}\n"))
+	first.addFacts(r.path, []byte("{}"))
+	first.addResolution(r.path, []byte(`{"n":1}`))
+	if err := first.writePack(first.next); err != nil {
+		t.Fatal(err)
+	}
+	base, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A changed file behind a held descriptor must not supply a forged
+	// resolution, even if the replacement is also valid JSON.
+	changed := makeIndex()
+	span := changed.previous[r.path].span
+	if span == nil {
+		t.Fatal("missing previous resolution")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt([]byte(`{"n":2}`), span.offset)
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatalf("edit: %v close: %v", err, closeErr)
+	}
+	d, ok := changed.lookup(r)
+	if !ok || len(d.Resolution) != 0 || d.span != nil || string(d.Facts) != "{}" || d.checksum(d.Input) != d.Digest {
+		t.Fatal("failed to isolate late damage")
+	}
+	changed.fragments.close()
+	if bad := makeIndex(); bad.previous != nil || bad.fragments.previous != nil {
+		t.Fatal("corrupt pack accepted")
+	}
+	if err := os.WriteFile(path, base, 0600); err != nil {
+		t.Fatal(err)
+	}
+	staged := makeIndex()
+	if _, hit := staged.lookup(r); !hit {
+		t.Fatal("no hit")
+	}
+	staged.addResolution(r.path, []byte(`{"n":3}`))
+	if err := staged.fragments.writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.fragments.file.Truncate(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.writePack(staged.next); err == nil {
+		t.Fatal("published torn replacement")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, base) {
+		t.Fatalf("lost previous pack: %v", err)
+	}
+	// Failure to open optional scratch storage only drops the new fragment.
+	noScratch := makeIndex()
+	noScratch.lookup(r)
+	noScratch.entry.root = path
+	noScratch.addResolution(r.path, []byte(`{"n":4}`))
+	kept := noScratch.next[r.path]
+	if err := noScratch.fragments.load(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept.resolutionSize() != 0 || string(kept.Facts) != "{}" || kept.Rows == nil || kept.Digest != kept.checksum(kept.Input) {
+		t.Fatal("missing scratch storage lost declarations or retained stale resolution")
+	}
+}
+
+func TestRoutedResolutionSpoolBudget(t *testing.T) {
+	entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "test.pack")}
+	frame := declarationFrames{Rows: []byte("{}\n"), Facts: []byte("{}")}
+	const data = `{"ok":true}`
+	localSize := len(frame.Rows) + len(frame.Facts)
+	c := indexExtraction{entry: entry, routedProfile: ProfileFull, spoolLimit: localSize + len(data), size: localSize, next: map[string]declarationFrames{"f": frame}}
+	defer c.fragments.close()
+	c.addResolution("f", []byte(data))
+	if c.size != c.limit() || c.fragments.size != len(data) {
+		t.Fatal("did not accept exact limit")
+	}
+	// Even repeated updates to the same path cannot grow the append-only
+	// scratch file past the separate disk budget. Simulate a nearly full file.
+	c.fragments.size = c.packLimit() - 1
+	c.addResolution("f", []byte(data))
+	if c.size != localSize || c.fragments.size != c.packLimit()-1 || c.next["f"].resolutionSize() != 0 {
+		t.Fatal("spool exceeded limit or kept stale resolution")
+	}
+}
+
+// Exercise a real v3 pack larger than twice the live budget. A resident
+// previous generation or a cumulative live-size check would lose these hits.
+func TestRoutedPressureKeepsDiskGenerations(t *testing.T) {
+	entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "spans.pack")}
+	path := filepath.Join(entry.root, entry.relative)
+	open := func() *indexExtraction {
+		t.Helper()
+		c := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+		if !c.boundForSpool(24, 16<<20) {
+			t.Fatal("insufficient metadata allowance")
+		}
+		c.start()
+		t.Cleanup(c.fragments.close)
+		return c
+	}
+	assertSpans := func(d declarationFrames) {
+		t.Helper()
+		if d.rows == nil || d.facts == nil || d.span == nil || d.Rows != nil || d.Facts != nil || d.Resolution != nil {
+			t.Fatal("expected three disk spans and no resident payloads")
+		}
+	}
+	languages := []string{"TypeScript", "Go", "Python", "C++", "Rust", "Lua"}
+	rows := "{\"name\":\"" + strings.Repeat("x", 64<<10) + "\"}\n"
+	facts := `{"files":"` + strings.Repeat("f", 48<<10) + `"}`
+	res := `{"calls":"` + strings.Repeat("r", 16<<10) + `"}`
+	var files []providerFileResult
+	base := open()
+	for i := 0; i < 24; i++ {
+		name := fmt.Sprintf("entry-%02d", i)
+		file := providerFileResult{path: name, parsed: true, source: "body", language: languages[i%len(languages)], file: &FileRecord{ID: name}}
+		files = append(files, file)
+		base.lookup(file)
+		base.capture(file, bytes.NewBufferString(rows))
+		base.addFacts(name, []byte(facts))
+		base.addResolution(name, []byte(res))
+		assertSpans(base.next[name])
+	}
+	if base.size <= 2*base.limit() {
+		t.Fatal("test did not cross old pack limit")
+	}
+	base.publish(SnapshotHeader{})
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold two independent readers. Neither may re-open spans by name.
+	weak, missing, update := open(), open(), open()
+	for _, idx := range []*indexExtraction{weak, update} {
+		for _, file := range files {
+			assertSpans(idx.previous[file.path])
+			d, ok := idx.lookup(file)
+			if !ok || string(d.Rows) != rows || string(d.Facts) != facts || string(d.Resolution) != res {
+				t.Fatalf("failed to read %s under pressure", file.path)
+			}
+			assertSpans(idx.next[file.path])
+		}
+	}
+	target := files[0].path
+	weak.addResolution(target, []byte("null"))
+	if weak.next[target].resolutionSize() > 0 {
+		t.Fatal("explicit null failed to revoke stale result")
+	}
+	weak.publish(SnapshotHeader{})
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("incomplete replacement evicted complete pack: %v", err)
+	}
+	weak.fragments.close()
+	// Even if a resolution arrived, a newly parsed file without facts
+	// cannot take the place of a reusable local extraction.
+	changed := files[0]
+	changed.source = "new"
+	missing.lookup(changed)
+	missing.capture(changed, bytes.NewBufferString(rows))
+	missing.addResolution(target, []byte(res))
+	missing.publish(SnapshotHeader{})
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("missing facts evicted complete pack: %v", err)
+	}
+	missing.fragments.close()
+	update.addFacts(target, []byte(`{"new":"facts"}`))
+	update.addResolution(target, []byte(`{"new":"resolution"}`))
+	update.publish(SnapshotHeader{})
+	after := open()
+	d, ok := after.lookup(files[0])
+	if !ok || string(d.Rows) != rows || string(d.Facts) != `{"new":"facts"}` || string(d.Resolution) != `{"new":"resolution"}` {
+		t.Fatal("late replacements or old declarations lost")
+	}
+}
+
+func TestRoutedPressureOutliers(t *testing.T) {
+	entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "outliers.pack")}
+	name := filepath.Join(entry.root, entry.relative)
+	base := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+	base.start()
+	t.Cleanup(base.fragments.close)
+	small := providerFileResult{path: "small.py", language: "Python", parsed: true, file: &FileRecord{ID: "small"}}
+	big := providerFileResult{path: "big.rs", language: "Rust", parsed: true, file: &FileRecord{ID: "big"}}
+	largeAnswer := providerFileResult{path: "service.ts", language: "TypeScript", parsed: true, file: &FileRecord{ID: "service"}}
+	for _, r := range []providerFileResult{big, small, largeAnswer} {
+		base.lookup(r)
+		data := "{}\n"
+		if r.path == big.path {
+			data = strings.Repeat(data, 400000)
+		}
+		base.capture(r, bytes.NewBufferString(data))
+		base.addFacts(r.path, []byte("{}"))
+		answer := "{}"
+		if r.path == largeAnswer.path {
+			answer = `{"result":"` + strings.Repeat("x", 1<<20) + `"}`
+		}
+		base.addResolution(r.path, []byte(answer))
+	}
+	base.publish(SnapshotHeader{})
+	old, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &indexExtraction{entry: entry, routedProfile: ProfileFull, spoolLimit: 1 << 20}
+	c.start()
+	defer c.fragments.close()
+	if !c.fragments.limited {
+		t.Fatal("expected oversized frame rejection")
+	}
+	if _, hit := c.lookup(big); hit {
+		t.Fatal("over-budget declaration accepted")
+	}
+	if d, hit := c.lookup(largeAnswer); !hit || len(d.Resolution) != 0 || string(d.Facts) != "{}" {
+		t.Fatal("oversized resolution displaced valid declarations")
+	}
+	if _, hit := c.lookup(small); !hit {
+		t.Fatal("oversized declaration disabled unrelated hit")
+	}
+	c.publish(SnapshotHeader{})
+	if got, err := os.ReadFile(name); err != nil || !bytes.Equal(got, old) {
+		t.Fatalf("outlier lost full pack: %v", err)
+	}
+}
+
+func TestRoutedPressureLatePayloadDamage(t *testing.T) {
+	for _, field := range []string{"rows", "facts"} {
+		t.Run(field, func(t *testing.T) {
+			entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "damage.pack")}
+			c := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+			c.start()
+			defer c.fragments.close()
+			r := providerFileResult{path: "app.go", language: "Go", parsed: true, file: &FileRecord{ID: "app"}}
+			c.lookup(r)
+			c.capture(r, bytes.NewBufferString("{}\n"))
+			c.addFacts(r.path, []byte("{}"))
+			c.addResolution(r.path, []byte("{}"))
+			c.publish(SnapshotHeader{})
+			read := &indexExtraction{entry: entry, routedProfile: ProfileFull}
+			read.start()
+			defer read.fragments.close()
+			d := read.previous[r.path]
+			p := d.rows
+			if field == "facts" {
+				p = d.facts
+			}
+			if p == nil {
+				t.Fatal("no span")
+			}
+			f, err := os.OpenFile(filepath.Join(entry.root, entry.relative), os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.WriteAt([]byte{'x'}, p.offset+1)
+			if closeErr := f.Close(); err != nil || closeErr != nil {
+				t.Fatalf("%v / %v", err, closeErr)
+			}
+			if _, ok := read.lookup(r); ok {
+				t.Fatal("supplied corrupt cached local data")
+			}
+		})
+	}
+}
+
+func TestRoutedPressurePartialPublisher(t *testing.T) {
+	for _, publishedFirst := range []bool{false, true} {
+		entry := cacheEntry{root: t.TempDir(), relative: filepath.Join("extraction", extractionVersion(), "start.pack")}
+		r := providerFileResult{path: "a.rs", language: "Rust", parsed: true, file: &FileRecord{ID: "one"}}
+		// Both publishers observe a cold cache before either has finished.
+		start := func(answer string) *indexExtraction {
+			c := &indexExtraction{entry: entry, routedProfile: ProfileFull, spoolLimit: 1 << 20}
+			t.Cleanup(c.fragments.close)
+			c.start()
+			c.lookup(r)
+			c.capture(r, bytes.NewBufferString("{}\n"))
+			c.addFacts(r.path, []byte("{}"))
+			c.addResolution(r.path, []byte(answer))
+			return c
+		}
+		partial, complete := start("null"), start(`{"answer":1}`)
+		if publishedFirst {
+			complete.publish(SnapshotHeader{})
+		}
+		partial.publish(SnapshotHeader{})
+		f, err := os.ReadFile(filepath.Join(entry.root, entry.relative))
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame := readExtractionPack(f)[r.path]
+		if string(frame.Facts) != "{}" || publishedFirst != (len(frame.Resolution) != 0) {
+			t.Fatalf("partial writer replaced existing pack or lost first publication, previous=%v", publishedFirst)
 		}
 	}
 }

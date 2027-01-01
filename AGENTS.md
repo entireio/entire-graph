@@ -181,6 +181,15 @@ entire graph version [--json]       # provider name + plugin version
 
 **When:** before assuming a language is semantically parsed, or to confirm which build is installed.
 
+### configure — private invocation logging
+
+Only change logging when the user requests it. `entire graph configure --log=true`
+records arguments, consumed input, output and exit status locally across all
+repositories for this user. Logs may contain secrets. Logging defaults to off.
+Use `entire graph configure --log=false` to disable it. `ENTIRE_GRAPH_LOG=1`
+or `0` overrides the setting for one process. Check `entire graph doctor` for
+the effective setting and [log directory](docs/operations.md#invocation-logging).
+
 ### 📊 stats — *did the graph actually save anything?* (for humans, not for you)
 ```sh
 entire graph stats --repo . [--since 30d|7d|all] [--format text|json] [--sessions-dir path|--transcript path]
@@ -274,17 +283,6 @@ See [the contract](docs/agent-coordination.md) and the
 6. **Optimize context after correctness.** Prefer precise queries and line ranges, but never trade resolution for fewer turns.
 7. **Account for semantic coverage.** Inventory-only files have file records but no semantic relations; verify incomplete results against current source.
 
-Quick mental model:
-
-```text
-locate  →  entire graph query --query "..."          (ranked code + file:line)
-impact  →  entire graph impact --symbol X              (one-shot blast radius: callers, types, data flow, co-change)
-callers →  entire graph neighbors --symbol X ...       (targeted callers/callees of X)
-change  →  entire graph diff --base A --head B          (entity-level, with dependents)
-ingest  →  entire graph snapshot --format ndjson        (whole graph)
-report  →  entire graph stats --repo .                  (human-facing: graph vs grep/read usage + estimated token savings)
-```
-
 ---
 
 ## Working on entire-graph itself
@@ -296,7 +294,6 @@ mise run test:focus -- ./internal/sem TestRev2FinderLanguages   # one package an
 mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
-mise run compare:merge-base   # corpus records of the working tree vs its merge base with origin/main
 ```
 
 The `check` task runs formatting, vet, builds, Rust tests and lints, script
@@ -329,12 +326,14 @@ timeout, keep the log and rerun just the unfinished or failed cases. A partial
 run cannot satisfy the full gate. Check docs-only work against the affected
 documents.
 
-Before pushing a parser or resolver change, run `mise run compare:merge-base`.
-It builds the merge base with `origin/main` and the working tree, replays the
-fixture corpus through both in every profile, and fails on a symbol or
-relation the merge base records and the working tree drops. CI runs the same
-check as `merge-base compare` on pull requests ready for review. Record each
-intended removal and its reason in a new file under
+**Push early.** Open a draft pull request. Before marking a parser or
+resolver change ready for review, require a passing `merge-base compare`
+check on its current head. CI runs it on drafts and ready pull requests.
+Run `mise run compare:merge-base` locally only to reproduce a CI failure.
+
+The check replays the fixture corpus in all profiles and fails on unlisted
+symbols or relations lost since the merge base. Record each intended
+removal and its reason in a new file under
 `tools/mergebasecompare/intended-removals/` in the same change.
 See `tools/mergebasecompare/README.md`.
 
@@ -393,7 +392,7 @@ would be served stale caches by users who upgrade. That cost is accepted:
 with the binary in release keys, every release would discard every cache and
 a bump of one language could not keep the others' caches. So every change
 that alters what the engine emits for a language bumps a revision, whether
-or not it re-keys symbols. Once a pull request is ready for review, the
+or not it re-keys symbols. On drafts and ready pull requests, the
 merge-base comparison lists each corpus record a change adds, removes or
 alters, which is where a missing bump shows. A development build (version
 `dev`, `v0.0.0-ci`, or a `git describe` result away from a tag), a nightly, and any
@@ -426,14 +425,10 @@ assembles the fragments at a release. Details are in
 when hosted Semantic Diff succeeds. Fetch the current target and PR commits.
 Compare their merge base with the exact PR head. Repeat after either ref moves.
 
-For open, same-repository PRs, use a trusted copy of the helper with Python 3,
-authenticated `gh` and the Graph plugin. Set `PR` to the GitHub PR number.
-
-- Review the published head with `python3 scripts/graph-evidence.py "$PR"`.
-- Before pushing, commit first and run
-  `python3 scripts/graph-evidence.py "$PR" --before-push`. Confirm the
-  reported head is the commit you intend to push. Verify the published head
-  again after the push.
+Before marking a PR ready for review, analyze its published head. For open
+same-repository PRs, set `PR` to the PR number and run a trusted copy of
+`python3 scripts/graph-evidence.py "$PR"` with authenticated `gh` and the
+Graph plugin. Confirm the reported head matches the published commit.
 
 For other PRs, run `entire graph diff --repo . --base "$MERGE_BASE" --head "$HEAD_SHA" --json`
 with the resolved commit IDs. Use trusted tooling throughout. If the installed
