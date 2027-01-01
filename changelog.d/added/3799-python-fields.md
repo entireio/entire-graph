@@ -8,8 +8,9 @@ known class. Constructor calls follow the return type of a custom
 `__new__`, including one inherited from a base. When the allocator returns
 the object it allocated for `cls`, field links keep the constructed class.
 An unknown decorator leaves the receiver and result uncertain. Explicit
-parameter types still identify fields. A replacement property getter
-supplies the new return type, which setters and deleters preserve.
+parameter types use the scope where the function is defined, even when a
+local variable reuses a type name. A replacement property getter supplies
+the new return type, which setters and deleters preserve.
 An annotation without a value declares a type without writing the field.
 Assignments, updates and deletions count as writes. The objects and indices
 used to reach a target count as reads.
@@ -25,10 +26,11 @@ symbol or relation changes, and `query` ranks as before. A changed class-level
 value or annotation now shows in `diff` and `commit` as a change of the
 field instead of the class. An edit to a shared value in a chained
 assignment appears on each affected field. Chained aliases of methods
-and descriptors stay out of the field list. A name that one function,
-method or class shares with fields still selects that definition in
-`def`, `neighbors`, `impact` and `path`. A `<file>:<line>` address inside a
-method still selects the method.
+and descriptors stay out of the field list. This includes potential
+descriptors whose factory a wildcard import could have replaced.
+A name that one function, method or class shares with fields still selects
+that definition in `def`, `neighbors`, `impact` and `path`. A `<file>:<line>`
+address inside a method still selects the method.
 The answer names the fields, in JSON as `other_fields` and `other_fields_total`
 (`from_other_fields` and `to_other_fields` in `path`).
 Cached Python indexes are rebuilt.

@@ -278,6 +278,7 @@ enum Bind {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Level {
     Module,
+    TypeParameters,
     Function,
     // A comprehension: its targets are its own, all else is outside.
     Inner,
@@ -325,8 +326,21 @@ struct Walker<'t> {
     // The enclosing scope and syntax node of each class.
     headers: Vec<(usize, Node)>,
     stars: Vec<String>,
+    last_star: Option<usize>,
     // The value of each assignment, read once: a name can have many uses.
     values: std::cell::RefCell<HashMap<usize, Option<Expr>>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClassValue {
+    Data,
+    Callable,
+    Unknown,
+}
+
+enum Reference<'a> {
+    Known(&'a str, &'a str),
+    Uncertain(&'a str),
 }
 
 #[derive(Clone, Copy)]
@@ -599,6 +613,7 @@ impl<'t> Walker<'t> {
             results: Vec::new(),
             headers: Vec::new(),
             stars: Vec::new(),
+            last_star: None,
             values: Default::default(),
         }
     }
@@ -633,7 +648,7 @@ impl<'t> Walker<'t> {
         let Some(list) = n.field(b"type_parameters") else {
             return parent;
         };
-        let scope = self.open(n, parent, Level::Function);
+        let scope = self.open(n, parent, Level::TypeParameters);
         for parameter in parts(list) {
             // `T: Bound`, `*Ts` and `**P` name the parameter first.
             let mut leaf = parameter;
@@ -717,7 +732,7 @@ impl<'t> Walker<'t> {
     fn bind(&mut self, root: Node) {
         let mut functions = Vec::new();
         let mut targets = Vec::new();
-        let mut aliases = HashSet::new();
+        let mut aliases = HashMap::new();
         let mut stack = vec![(root, 0usize)];
         while let Some((n, mut scope)) = stack.pop() {
             let holder = self.holder(scope);
@@ -793,17 +808,14 @@ impl<'t> Walker<'t> {
                     let value = right.map(unwrap_parens);
                     // Resolve the binding before even the first target can
                     // shadow it, including in `run = alias = run`.
-                    let callable = value.filter(|&v| {
-                        matches!(self.scopes[holder].kind, Level::Class(_))
-                            && self.class_callable(
-                                holder,
-                                v,
-                                &aliases,
-                                last.field(b"type").is_some(),
-                            )
-                    });
-                    if let Some(v) = callable {
-                        aliases.insert(v.start());
+                    let mut kind = ClassValue::Data;
+                    if let Some(v) =
+                        value.filter(|_| matches!(self.scopes[holder].kind, Level::Class(_)))
+                    {
+                        kind = self.class_value(holder, v, &aliases, last.field(b"type").is_some());
+                        if kind != ClassValue::Data {
+                            aliases.insert(v.start(), kind);
+                        }
                     }
                     for &(assignment, left) in &targets {
                         self.targets(holder, left, assignment.start(), op);
@@ -816,7 +828,7 @@ impl<'t> Walker<'t> {
                                 }
                             }
                         } else {
-                            self.class_body(holder, assignment, left, value, callable.is_some());
+                            self.class_body(holder, assignment, left, value, kind);
                         }
                     }
                     stack.extend(right.map(|r| (r, scope)));
@@ -1016,6 +1028,7 @@ impl<'t> Walker<'t> {
         if let Some(module) = star {
             if scope == 0 {
                 self.stars.push(module);
+                self.last_star = Some(n.start());
             }
         }
     }
@@ -1147,34 +1160,41 @@ impl<'t> Walker<'t> {
 
     // An alias keeps the classification of the value it captured, even
     // if the original name is later assigned a different value.
-    fn class_callable(
+    fn class_value(
         &self,
         scope: usize,
         value: Node,
-        aliases: &HashSet<usize>,
+        aliases: &HashMap<usize, ClassValue>,
         annotated: bool,
-    ) -> bool {
+    ) -> ClassValue {
+        use ClassValue::{Callable, Data, Unknown};
         match value.ty() {
-            b"lambda" => !annotated,
+            b"lambda" if !annotated => Callable,
             b"identifier" => match self.scopes[scope]
                 .binds
                 .get(self.text(value))
                 .and_then(|b| b.last())
             {
-                Some((_, Bind::Function(_) | Bind::Class(_))) => true,
-                Some((_, Bind::Value(v))) => aliases.contains(&v.start()),
-                _ => false,
+                Some((_, Bind::Function(_) | Bind::Class(_))) => Callable,
+                Some((_, Bind::Value(v))) => aliases.get(&v.start()).copied().unwrap_or(Data),
+                _ => Data,
             },
-            b"call" => value.field(b"function").is_some_and(|f| {
-                matches!(
-                    self.origin(scope, f, 0),
-                    Some(
-                        ("builtins", "property" | "staticmethod" | "classmethod")
-                            | ("functools", "cached_property")
-                    )
-                )
-            }),
-            _ => false,
+            b"call" => match value
+                .field(b"function")
+                .and_then(|f| self.reference(scope, f, 0))
+            {
+                Some(
+                    Reference::Known("builtins", "property" | "staticmethod" | "classmethod")
+                    | Reference::Known("functools", "cached_property"),
+                ) => Callable,
+                // A possible descriptor is not evidence of a data field.
+                // Other constructor names are unaffected by wildcard imports.
+                Some(Reference::Uncertain(
+                    "property" | "staticmethod" | "classmethod" | "cached_property",
+                )) => Unknown,
+                _ => Data,
+            },
+            _ => Data,
         }
     }
 
@@ -1185,7 +1205,7 @@ impl<'t> Walker<'t> {
         n: Node,
         left: Node,
         value: Option<Node>,
-        callable: bool,
+        kind: ClassValue,
     ) {
         let Level::Class(owner) = self.scopes[scope].kind else {
             return;
@@ -1210,7 +1230,7 @@ impl<'t> Walker<'t> {
             if name == "_" {
                 return;
             }
-            if callable {
+            if kind != ClassValue::Data {
                 self.others.push((owner, name, Member::Other));
                 return;
             }
@@ -1430,7 +1450,9 @@ impl<'t> Walker<'t> {
                 _ if visible && s.globals.contains(name) => Some(0),
                 _ => Some(s.parent),
             };
-            direct &= s.kind == Level::Inner;
+            // Type parameters hide matching names, but an annotation in
+            // a generic method can still see its enclosing class.
+            direct &= matches!(s.kind, Level::Inner | Level::TypeParameters);
             if visible {
                 return Some(at);
             }
@@ -1506,7 +1528,9 @@ impl<'t> Walker<'t> {
                         own.instance()
                     }
                 }
-                Bind::Parameter(ty) => self.annotation(home, (*ty)?, depth + 1)?,
+                // Parameter and return annotations share the enclosing
+                // declaration scope, outside the function's own bindings.
+                Bind::Parameter(ty) => self.annotation(scope_.parent, (*ty)?, depth + 1)?,
                 Bind::Annotated(ty) => self.annotation(home, *ty, depth + 1)?,
                 Bind::Value(value) => self.assigned(home, name, *value, depth + 1)?,
                 Bind::Unknown => return None,
@@ -1824,6 +1848,13 @@ impl<'t> Walker<'t> {
     // Follow a single unambiguous binding, including imports and aliases.
     // A wildcard import can hide an otherwise free builtin.
     fn origin(&self, scope: usize, n: Node, depth: usize) -> Option<(&str, &str)> {
+        match self.reference(scope, n, depth)? {
+            Reference::Known(module, name) => Some((module, name)),
+            Reference::Uncertain(_) => None,
+        }
+    }
+
+    fn reference(&self, scope: usize, n: Node, depth: usize) -> Option<Reference<'_>> {
         if depth > EXPR_DEPTH {
             return None;
         }
@@ -1843,20 +1874,48 @@ impl<'t> Walker<'t> {
             _ => return None,
         };
         let Some(home) = self.binding(scope, local) else {
-            return (member.is_none() && self.stars.is_empty()).then_some(("builtins", local));
+            return if self.stars.is_empty() {
+                member
+                    .is_none()
+                    .then_some(Reference::Known("builtins", local))
+            } else {
+                Some(Reference::Uncertain(member.unwrap_or(local)))
+            };
         };
-        if home == 0 && !self.stars.is_empty() {
-            return None;
-        }
-        match &self.scopes[home].binds[local][..] {
-            [(_, Bind::Import(module, item))] => match item {
-                Some(name) if member.is_none() => Some((module, name)),
-                None => Some((module, member?)),
+        let binds = &self.scopes[home].binds[local];
+        let [(at, bind)] = &binds[..] else {
+            return Some(Reference::Uncertain(member.unwrap_or(local)));
+        };
+        let source = match bind {
+            Bind::Import(module, item) => match item {
+                Some(name) if member.is_none() => Some(Reference::Known(module, name)),
+                None => Some(Reference::Known(module, member?)),
                 _ => None,
             },
-            [(_, Bind::Value(value))] if member.is_none() => self.origin(home, *value, depth + 1),
+            Bind::Value(value) if member.is_none() => self.reference(home, *value, depth + 1),
+            Bind::Unknown | Bind::Parameter(_) => {
+                Some(Reference::Uncertain(member.unwrap_or(local)))
+            }
             _ => None,
+        };
+        // Do not trust module origins under a wildcard import. Keep the
+        // potential factory name through aliases, including renamed imports.
+        if home == 0 && !self.stars.is_empty() {
+            return match source {
+                Some(Reference::Known(_, name) | Reference::Uncertain(name)) => {
+                    Some(Reference::Uncertain(name))
+                }
+                // A later local definition cannot have been replaced by the import.
+                None if self
+                    .last_star
+                    .is_some_and(|star| star < *at && *at < n.start()) =>
+                {
+                    None
+                }
+                None => Some(Reference::Uncertain(member.unwrap_or(local))),
+            };
         }
+        source
     }
 
     fn bases(&self, id: usize) -> impl Iterator<Item = Node> + '_ {

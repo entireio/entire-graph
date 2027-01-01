@@ -2128,3 +2128,98 @@ def read(s: Shadow): return s.left, s.right
         set(&["read > Shadow.left", "read > Shadow.right"])
     );
 }
+
+#[test]
+fn parameters_use_the_declaration_scope_before_function_locals() {
+    let files = [(
+        "model.py",
+        r#"class Account:
+    balance = 11
+class Other:
+    balance = 22
+def read(a: Account):
+    Account = Other
+    return a.balance
+def write(a: Account):
+    Account = Other
+    a.balance = 33
+def quoted(a: "Account", Account): return a.balance
+def same(Account: Account): return Account.balance
+def generic[Account](a: Account):
+    Account = Other
+    return a.balance
+class Scope:
+    Alias = Account
+    def view(self, a: Alias):
+        Alias = Other
+        return a.balance
+    def typed[T](self, a: Alias): return a.balance
+    def hidden[Alias](self, a: Alias): return a.balance
+"#,
+    )];
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "read > Account.balance",
+            "write = Account.balance",
+            "quoted > Account.balance",
+            "same > Account.balance",
+            "Scope.view > Account.balance",
+            "Scope.typed > Account.balance",
+        ])
+    );
+}
+
+#[test]
+fn wildcard_descriptor_candidates_stay_unknown_without_hiding_data() {
+    let model = r#"from builtins import property as prop
+from functools import cached_property
+factory = prop
+from base import *
+class Item:
+    ink = 7
+class C:
+    def run(self): return 4
+    a = b = (property)(run)
+    y = classmethod(run)
+    z = staticmethod(run)
+    alias = a
+    cached = cached_property(run)
+    renamed = prop(run)
+    indirect = factory(run)
+    data = Item()
+class Known:
+    def property(value): return value
+    p = q = property(11)
+def fields(c: C): return c.a, c.b, c.y, c.z, c.alias, c.cached, c.renamed, c.indirect, c.data.ink
+def update(c: C): c.a = 2
+def known(k: Known): return k.p, k.q
+def property(value): return value
+class Explicit:
+    ordinary = property(22)
+def confirmed(e: Explicit): return e.ordinary
+"#;
+    for exports in ["__all__ = []\n", "def property(value): return 42\n"] {
+        let files = [("base.py", exports), ("model.py", model)];
+        assert_eq!(
+            fields(&inventory(&files)),
+            set(&[
+                "6:Item.ink",
+                "16:C.data",
+                "19:Known.p",
+                "19:Known.q",
+                "25:Explicit.ordinary",
+            ])
+        );
+        assert_eq!(
+            accesses(&files),
+            set(&[
+                "fields > C.data",
+                "fields > Item.ink",
+                "known > Known.p",
+                "known > Known.q",
+                "confirmed > Explicit.ordinary",
+            ])
+        );
+    }
+}
