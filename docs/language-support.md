@@ -604,12 +604,16 @@ The reader follows quoted strings, heredocs and concatenations. A value
 can vary while the table stays known. A dynamic table name, a name hidden
 by a common table expression or an ambiguous declaration gets no link.
 A local table creation hides later reads of the same qualified name in
-that declaration. Lazy log messages add no links. Production queries
+that declaration. Lazy log messages add no links. Queries inside test
+blocks still count even when the test has a prose label. Production queries
 and mappings cannot use test-only declarations.
 
 Ruby `fetch` needs a client receiver and a path or URL for `HTTP_CALLS`.
 The resolver recognizes client names, constructors, local aliases and
-the client a session yields to its block. It follows literal paths through
+the client a session yields to its block. A persistent client or one
+initialized with `||=` can also issue requests. In fast and full profiles,
+calling a client does not register a route on the enclosing class or
+method. The resolver follows literal paths through
 local bindings, constants, parentheses, concatenation and URI parsing.
 A key passed to an environment, hash or cache lookup can itself look like
 a URL. That lookup creates no request. In a request such as

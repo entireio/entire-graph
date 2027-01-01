@@ -346,6 +346,101 @@ end"#,
     }
 
     #[test]
+    fn ruby_outbound_literal_does_not_call_its_own_container() {
+        let sources = [(
+            "requests.rb",
+            r#"class Source
+  def load(client)
+    client.get("/jobs")
+    client.post("/uploads", "body")
+  end
+end
+class Endpoint
+  def routes
+    get("/jobs") { serve }
+    post("/uploads") { store }
+  end
+end"#,
+        )];
+        for full in [false, true] {
+            let routes = links(full, &sources, "HANDLES_ROUTE");
+            assert!(
+                routes
+                    .iter()
+                    .any(|r| r.from_id.ends_with(":Endpoint.routes") && r.to_id.ends_with("/jobs")),
+                "{routes:?}"
+            );
+            assert!(
+                routes.iter().all(|r| !r.from_id.contains(":Source")),
+                "{routes:?}"
+            );
+        }
+        assert_eq!(links(true, &sources, "HTTP_CALLS").len(), 2);
+    }
+
+    #[test]
+    fn ruby_test_bodies_can_query_even_when_their_label_is_prose() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE books(id int); CREATE TABLE labels(id int);",
+                ),
+                (
+                    "reader_test.rb",
+                    r#"class ReaderTest
+  test "SELECT * FROM labels" do
+    rows = conn.select_all("SELECT * FROM books")
+    logger.debug { "SELECT * FROM labels" }
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].to_id.ends_with(":books"));
+    }
+
+    #[test]
+    fn ruby_client_factories_and_conditional_initialization() {
+        let mut paths: Vec<_> = links(
+            true,
+            &[(
+                "configured.rb",
+                r#"class Delivery
+  def perform
+    http = HTTP.persistent("https://internal")
+    http.get("/users")
+    @http ||= Net::HTTP.new("internal", 80)
+    @http.get("/memo")
+    svc = HTTP.headers("Accept" => "text/plain").timeout(3)
+    svc.get("/configured")
+    client = {}
+    client ||= ApiClient.new
+    client.fetch("/cache")
+    bag = Store.persistent("internal")
+    bag.fetch("/unknown")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        )
+        .into_iter()
+        .map(|r| r.to_id)
+        .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "external:route:/configured",
+                "external:route:/memo",
+                "external:route:/users"
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_fetch_uses_the_receiver_at_the_call() {
         let rows = links(
             true,

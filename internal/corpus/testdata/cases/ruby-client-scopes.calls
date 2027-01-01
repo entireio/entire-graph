@@ -19,3 +19,20 @@ Requests follow the active binding and belong to the method, module, task or tes
 + HTTP_CALLS Ruby:api_test.rb:test:reads -> external:route:/read
 - Ruby:api.rb:method:Api.connect -> Ruby:api.rb:class:Api
 - Ruby:api.rb:method:Api.change -> Ruby:api.rb:class:Api
++ HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/orders/#{id}
++ HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/live
++ HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/ready
++ HTTP_CALLS Ruby:api.rb:method:Api.configured -> external:route:/users
++ HTTP_CALLS Ruby:api.rb:method:Api.configured -> external:route:/memo
++ HTTP_CALLS Ruby:api.rb:method:Api.configured -> external:route:/configured
++ HANDLES_ROUTE Ruby:api.rb:method:Api.routes -> external:route:/registered
+- HANDLES_ROUTE Ruby:api.rb:method:Api.connect -> external:route:/health
+- HANDLES_ROUTE Ruby:api.rb:method:Api.connect -> external:route:/updates
+- HANDLES_ROUTE Ruby:api.rb:method:Api.change -> external:route:/jobs
+- HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/jobs
+- HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/health
+- HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/updates
+- HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/configured
+- HANDLES_ROUTE Ruby:api.rb:method:Api.configured -> external:route:/configured
++ USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books
+- USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:notes

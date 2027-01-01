@@ -327,8 +327,7 @@ fn message_channels<'a>(
 #[derive(Default)]
 pub(crate) struct Bridges {
     calls: BTreeMap<String, BTreeMap<String, f64>>,
-    // True only for inferred route literals, never for a registered route.
-    handlers: HashMap<String, BTreeMap<String, bool>>,
+    handlers: HashMap<String, BTreeMap<String, ()>>,
 }
 impl Bridges {
     pub(crate) fn observe(&mut self, r: &Relation) {
@@ -346,14 +345,10 @@ impl Bridges {
                 .iter()
                 .any(|c| c == "ROUTE_PREFIX_UNRESOLVED")
         {
-            let literal =
-                !r.evidence.is_empty() && r.evidence.iter().all(|e| e.kind == "route_literal");
             self.handlers
                 .entry(route.into())
                 .or_default()
-                .entry(r.from_id.clone())
-                .and_modify(|only_literals| *only_literals &= literal)
-                .or_insert(literal);
+                .insert(r.from_id.clone(), ());
         }
     }
     pub(crate) fn finish(mut self, inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
@@ -367,7 +362,7 @@ impl Bridges {
             self.handlers
                 .entry(route.name.clone())
                 .or_default()
-                .insert(route.id.clone(), false);
+                .insert(route.id.clone(), ());
         }
         let frontend = frontend_routes::resolve(
             inv,
@@ -398,12 +393,8 @@ impl Bridges {
         }
         let mut schema = BTreeMap::<String, BTreeMap<&str, &Symbol>>::new();
         let mut resolvers = HashMap::<String, BTreeMap<&str, &Symbol>>::new();
-        let mut ruby_parents = HashMap::new();
         for symbol in inv.files.iter().flat_map(|f| &f.symbols) {
             if let Some(path) = paths.get_mut(symbol.id.as_str()) {
-                if symbol.language == "Ruby" && !symbol.container_id.is_empty() {
-                    ruby_parents.insert(symbol.id.as_str(), symbol.container_id.as_str());
-                }
                 *path = &symbol.file_path
             }
             if matches!(
@@ -429,16 +420,9 @@ impl Bridges {
                 continue;
             };
             for (caller, confidence) in callers {
-                for (id, &literal) in handlers {
+                for id in handlers.keys() {
                     let file = paths[id.as_str()];
-                    // An outbound Ruby verb can look like a route in both
-                    // the method and its container. That repeated literal
-                    // is not independent evidence of a local handler.
-                    if caller == *id
-                        || (literal
-                            && handlers.get(&caller) == Some(&true)
-                            && ruby_parents.get(caller.as_str()) == Some(&id.as_str()))
-                    {
+                    if caller == *id {
                         continue;
                     }
                     joined.insert((caller.clone(), id.clone()));

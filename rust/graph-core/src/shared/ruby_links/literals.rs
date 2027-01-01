@@ -237,14 +237,45 @@ fn comment(node: Node) -> bool {
     matches!(node.ty(), b"comment" | b"line_comment" | b"block_comment")
 }
 
+fn log_method(name: &str) -> bool {
+    matches!(
+        name,
+        "info"
+            | "debug"
+            | "warn"
+            | "warning"
+            | "trace"
+            | "fatal"
+            | "critical"
+            | "notice"
+            | "error"
+            | "log"
+    )
+}
+
+/// A test description is prose, but its block contains ordinary code.
+/// Only a lazy logger treats the block result as its message.
+pub(super) fn block_context(call: Node, src: &[u8]) -> Use {
+    if call
+        .field(b"method")
+        .is_some_and(|m| log_method(m.text_str(src)))
+    {
+        Use::Prose
+    } else {
+        Use::Unknown
+    }
+}
+
 /// Decide whether the argument carries a query or a message.
 fn called(name: &str, outer: Use) -> Use {
+    if log_method(name) {
+        return Use::Prose;
+    }
     match name {
         // These hand the text on to whatever takes their result.
         "format" | "sprintf" | "strip" | "squish" | "join" | "concat" | "to_s" | "replace"
         | "freeze" => return outer,
         "_" | "t" | "tr" | "gettext" | "translate" | "describe" | "it" | "test" | "context"
-        | "info" | "debug" | "warn" | "warning" | "trace" | "fatal" | "critical" | "notice"
         | "puts" | "p" | "pp" | "fail" | "equal" | "require" | "skip" | "abort" | "raise"
         | "deprecated" => return Use::Prose,
         _ => {}

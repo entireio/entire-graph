@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=11 relations=38 partial_failures=1 completeness=degraded
+stats files=5 parsed=5 symbols=15 relations=48 partial_failures=1 completeness=degraded
 languages Ruby=semantic SQL=semantic
 failure E_PARSE_ERROR "partial.rb"  "tree-sitter syntax error nodes present: error ERROR at line 7 column 8 near \"= )\""
 file "api.rb" Ruby
@@ -9,52 +9,69 @@ file "tasks.rake" Ruby
 external external:route:/active route "/active"
 external external:route:/api/list route "/api/list"
 external external:route:/clean route "/clean"
+external external:route:/configured route "/configured"
 external external:route:/download route "/download"
 external external:route:/grouped route "/grouped"
 external external:route:/health route "/health"
 external external:route:/history route "/history"
 external external:route:/jobs route "/jobs"
+external external:route:/live route "/live"
+external external:route:/memo route "/memo"
+external external:route:/orders/#{id} route "/orders/#{id}"
 external external:route:/parsed route "/parsed"
 external external:route:/ping route "/ping"
 external external:route:/read route "/read"
+external external:route:/ready route "/ready"
+external external:route:/registered route "/registered"
 external external:route:/stable route "/stable"
 external external:route:/start route "/start"
 external external:route:/updates route "/updates"
-symbol Ruby:api.rb:class:Api 1-28 "class Api"
+external external:route:/users route "/users"
+symbol Ruby:api.rb:class:Api 1-44 "class Api"
 symbol Ruby:api.rb:method:Api.request 3-10 "def request" qualified "Api.request" in Ruby:api.rb:class:Api
-symbol Ruby:api.rb:method:Api.connect 11-18 "def connect" qualified "Api.connect" in Ruby:api.rb:class:Api
-symbol Ruby:api.rb:method:Api.change 19-27 "def change(client, cache)" qualified "Api.change" in Ruby:api.rb:class:Api
-symbol Ruby:api.rb:module:Boot 29-31 "module Boot"
-symbol Ruby:api_test.rb:class:RequestTest 1-5 "class RequestTest"
-symbol Ruby:api_test.rb:test:reads 2-4 "test \"reads\"" in Ruby:api_test.rb:class:RequestTest
+symbol Ruby:api.rb:method:Api.varying 11-15 "def varying(id, host)" qualified "Api.varying" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.configured 16-23 "def configured" qualified "Api.configured" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.routes 24-26 "def routes" qualified "Api.routes" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.connect 27-34 "def connect" qualified "Api.connect" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.change 35-43 "def change(client, cache)" qualified "Api.change" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:module:Boot 45-47 "module Boot"
+symbol Ruby:api_test.rb:class:RequestTest 1-7 "class RequestTest"
+symbol Ruby:api_test.rb:test:reads 2-6 "test \"reads\"" in Ruby:api_test.rb:class:RequestTest
 symbol Ruby:partial.rb:class:Valid 1-6 "class Valid"
 symbol Ruby:partial.rb:method:Valid.clean 2-5 "def clean" qualified "Valid.clean" in Ruby:partial.rb:class:Valid
 symbol SQL:schema.sql:table:books 1-1 "CREATE TABLE books(id int)"
+symbol SQL:schema.sql:table:notes 2-2 "CREATE TABLE notes(id int)"
 symbol Ruby:tasks.rake:task:download 1-4 "task :download"
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.change exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.configured exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.connect exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.request exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.routes exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.varying exact 1 file/symbol
 CONTAINS Ruby:api_test.rb:class:RequestTest -> Ruby:api_test.rb:test:reads exact 1 file/symbol
 CONTAINS Ruby:partial.rb:class:Valid -> Ruby:partial.rb:method:Valid.clean exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:Api exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.change exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.configured exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.connect exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.request exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.routes exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.varying exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:module:Boot exact 1 file/symbol
 DEFINES file:api_test.rb -> Ruby:api_test.rb:class:RequestTest exact 1 file/symbol
 DEFINES file:api_test.rb -> Ruby:api_test.rb:test:reads exact 1 file/symbol
 DEFINES file:partial.rb -> Ruby:partial.rb:class:Valid exact 1 file/symbol
 DEFINES file:partial.rb -> Ruby:partial.rb:method:Valid.clean exact 1 file/symbol
 DEFINES file:schema.sql -> SQL:schema.sql:table:books exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:notes exact 1 file/symbol
 DEFINES file:tasks.rake -> Ruby:tasks.rake:task:download exact 1 file/symbol
-HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/health pattern 0.7 external/route
-HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/jobs pattern 0.7 external/route
-HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/updates pattern 0.7 external/route
-HANDLES_ROUTE Ruby:api.rb:method:Api.change -> external:route:/jobs pattern 0.7 external/route
-HANDLES_ROUTE Ruby:api.rb:method:Api.connect -> external:route:/health pattern 0.7 external/route
-HANDLES_ROUTE Ruby:api.rb:method:Api.connect -> external:route:/updates pattern 0.7 external/route
+HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/registered pattern 0.7 external/route
+HANDLES_ROUTE Ruby:api.rb:method:Api.routes -> external:route:/registered pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/active pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/jobs pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.configured -> external:route:/configured pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.configured -> external:route:/memo pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.configured -> external:route:/users pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.connect -> external:route:/health pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.connect -> external:route:/ping pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.connect -> external:route:/updates pattern 0.7 external/route
@@ -63,10 +80,14 @@ HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/grouped pattern 0.7
 HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/history pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/parsed pattern 0.6 external/route
 HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/stable pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/live pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/orders/#{id} pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/ready pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:module:Boot -> external:route:/start pattern 0.7 external/route
 HTTP_CALLS Ruby:api_test.rb:test:reads -> external:route:/read pattern 0.7 external/route
 HTTP_CALLS Ruby:partial.rb:method:Valid.clean -> external:route:/clean pattern 0.7 external/route
 HTTP_CALLS Ruby:tasks.rake:task:download -> external:route:/download pattern 0.7 external/route
+USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:partial.rb:method:Valid.clean -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:tasks.rake:task:download -> SQL:schema.sql:table:books name_only 0.8 module/symbol
-records sha256 fdb3ce1325247c8a96f014bcac2ce1f9096456380bc7d99be1f2c88acfd4ed49
+records sha256 2785f9ba3781eb7cf27364e733e1651518df97f1df12902723a575eeca917e3d

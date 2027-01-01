@@ -12,14 +12,16 @@ mod http;
 #[path = "ruby_links/literals.rs"]
 mod literals;
 
+/// Return the byte ranges of client calls to exclude from route inference
+/// in fast and full. Only full supplies a catalog and emits dependencies.
 pub(crate) fn resolve(
     file: &File,
-    catalog: &Catalog<'_>,
+    catalog: Option<&Catalog<'_>>,
     emit: &mut dyn FnMut(Relation),
-) -> Result<(), Diagnostic> {
+) -> Result<Vec<(usize, usize)>, Diagnostic> {
     let src = file.content.as_slice();
     if !src.iter().any(|c| matches!(c, b'"' | b'\'' | b'%' | b'<')) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut parser = Parser::new(unsafe { tree_sitter_ruby() });
     let Some(tree) = parser.parse(src) else {
@@ -71,7 +73,8 @@ pub(crate) fn resolve(
     };
     let mut links = Vec::new();
     let mut created = Vec::new();
-    let sql = !catalog.reads().is_empty();
+    let sql = catalog.is_some_and(|index| !index.reads().is_empty());
+    let mut requests = Vec::new();
     let mut clients = http::Bindings::default();
     let mut stack = vec![(root, literals::Use::Unknown)];
     let mut openings = std::collections::VecDeque::new();
@@ -92,9 +95,17 @@ pub(crate) fn resolve(
         clients.enter(node, src);
         match node.ty() {
             b"call" if !node.has_error() => {
-                if let Some((method, value)) = clients.request(node, src) {
-                    if let Some(owner) = owner(node.start()).filter(|s| s.kind != "class") {
-                        services::http(owner, method, &value, emit);
+                if let Some((method, arg)) = clients.request(node, src) {
+                    // Mask only this call, leaving sibling registrations intact.
+                    if let Some(arguments) = node.field(b"arguments") {
+                        requests.push((node.start(), arguments.end()));
+                    }
+                    if catalog.is_some() {
+                        if let Some(owner) = owner(node.start()).filter(|s| s.kind != "class") {
+                            if let Some(value) = clients.request_path(arg, src) {
+                                services::http(owner, method, &value, emit);
+                            }
+                        }
                     }
                 }
             }
@@ -121,17 +132,20 @@ pub(crate) fn resolve(
         };
         let args = node.field(b"arguments");
         for child in node.children().into_iter().rev() {
-            let context = if node.ty() == b"call"
-                && !matches!(child.ty(), b"block" | b"do_block")
-                && !args.is_some_and(|a| a.start() == child.start())
-            {
-                used
-            } else {
-                inner
-            };
+            let context =
+                if node.ty() != b"call" || args.is_some_and(|a| a.start() == child.start()) {
+                    inner
+                } else if matches!(child.ty(), b"block" | b"do_block") {
+                    literals::block_context(node, src)
+                } else {
+                    used
+                };
             stack.push((child, context));
         }
     }
+    let Some(catalog) = catalog else {
+        return Ok(requests);
+    };
     // A local CREATE hides only subsequent references to the same
     // qualified name in the same enclosing declaration.
     let mut local = HashMap::new();
@@ -210,7 +224,7 @@ pub(crate) fn resolve(
         );
     }
     edges.into_iter().for_each(emit);
-    Ok(())
+    Ok(requests)
 }
 
 struct Site {

@@ -155,6 +155,9 @@ impl Bindings {
                 } else {
                     vec![right]
                 };
+                let initialize = n.ty() == b"operator_assignment"
+                    && n.field(b"operator")
+                        .is_some_and(|op| op.text(src) == b"||=");
                 let exact = n.ty() == b"assignment"
                     && (!multiple
                         || matches!(right.ty(), b"right_assignment_list" | b"array")
@@ -164,7 +167,16 @@ impl Bindings {
                     if matches!(l.ty(), b"identifier" | b"constant" | b"instance_variable") {
                         targets.push((
                             l.text_str(src).to_owned(),
-                            if exact {
+                            if initialize {
+                                // A known prior non-client cannot become a client
+                                // just because a fallback constructor is present.
+                                match self.lookup(l, src) {
+                                    Some(Value::Client) => Value::Client,
+                                    Some(_) => Value::Unknown,
+                                    None if self.client(right, src) => Value::Client,
+                                    None => Value::Unknown,
+                                }
+                            } else if exact {
                                 self.value(rhs[i], src)
                             } else {
                                 Value::Unknown
@@ -206,7 +218,7 @@ impl Bindings {
     }
 
     fn client(&self, mut n: Node, src: &[u8]) -> bool {
-        if n.ty() == b"call" {
+        while n.ty() == b"call" {
             if session(n, src) {
                 return n.field(b"block").is_none();
             }
@@ -216,8 +228,14 @@ impl Bindings {
             if receiver.ty() == b"self" && n.field(b"arguments").is_none() {
                 return client_name(method.text_str(src));
             }
-            if method.text(src) != b"new" {
-                return false;
+            // Only follow client-preserving operations to a recognized
+            // receiver. A result of get or fetch is not another client.
+            match method.text(src) {
+                b"new" if matches!(receiver.ty(), b"constant" | b"scope_resolution") => {}
+                b"persistent" | b"headers" | b"timeout" | b"follow" | b"auth" | b"basic_auth"
+                | b"cookies" | b"via" | b"accept" | b"use"
+                    if n.field(b"block").is_none() => {}
+                _ => return false,
             }
             n = receiver;
         }
@@ -233,7 +251,7 @@ impl Bindings {
         )
     }
 
-    pub(super) fn request(&self, call: Node, src: &[u8]) -> Option<(&'static str, String)> {
+    pub(super) fn request(&self, call: Node, src: &[u8]) -> Option<(&'static str, Node)> {
         let method = match call.field(b"method")?.text(src) {
             b"fetch" | b"get" | b"get_response" => "GET",
             b"post" => "POST",
@@ -251,9 +269,13 @@ impl Bindings {
             .children()
             .into_iter()
             .find(|c| c.ty() != b"comment")?;
+        Some((method, arg))
+    }
+
+    pub(super) fn request_path(&self, arg: Node, src: &[u8]) -> Option<String> {
         let path = self.path(arg, src, false)?;
         (path.starts_with('/') || path.starts_with("http://") || path.starts_with("https://"))
-            .then_some((method, path))
+            .then_some(path)
     }
 
     // Peel only transparent wrappers. In particular, a nested key lookup

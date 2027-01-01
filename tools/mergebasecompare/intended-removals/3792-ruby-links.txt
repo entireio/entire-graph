@@ -1,5 +1,15 @@
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/configured # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/health # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/jobs # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/updates # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.change -> external:route:/jobs # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.configured -> external:route:/configured # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.connect -> external:route:/health # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.connect -> external:route:/updates # outbound client call mistaken for a local route registration
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/key # client was reassigned to a hash
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/stale # captured client became a hash inside a block
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:#{host}/ready" # dynamic host excluded from the path, preserving /ready
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:/live?key=#{id}" # interpolated query excluded from the path, preserving /live
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.both -> "external:route:/api/fetch/items/\" + ENV.fetch(\"X" # the route ends before the concatenated lookup and remains as /api/fetch/items/
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached # cache lookup

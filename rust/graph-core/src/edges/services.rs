@@ -166,62 +166,6 @@ pub(super) fn boundaries(s: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)
 mod tests {
     use super::*;
     #[test]
-    fn ruby_outbound_literal_does_not_call_its_own_container() {
-        let mut inv = Inventory::default();
-        let client = Symbol {
-            id: "client".into(),
-            language: "Ruby".into(),
-            container_id: "parent".into(),
-            ..Default::default()
-        };
-        let parent = Symbol {
-            id: "parent".into(),
-            language: "Ruby".into(),
-            ..Default::default()
-        };
-        let other = Symbol {
-            id: "other".into(),
-            language: "Ruby".into(),
-            ..Default::default()
-        };
-        inv.files.push(File {
-            language: "Ruby".into(),
-            symbols: vec![client.clone(), parent.clone(), other.clone()],
-            ..Default::default()
-        });
-        for explicit in [false, true] {
-            let mut bridges = Bridges::default();
-            http(&client, "GET", "/jobs", &mut |edge| bridges.observe(&edge));
-            for symbol in [&client, &parent, &other] {
-                bridges.observe(&endpoint(
-                    symbol,
-                    "HANDLES_ROUTE",
-                    "route",
-                    "/jobs",
-                    0.7,
-                    "route",
-                    "route_literal",
-                ));
-            }
-            if explicit {
-                bridges.observe(&endpoint(
-                    &parent,
-                    "HANDLES_ROUTE",
-                    "route",
-                    "/jobs",
-                    0.9,
-                    "registration",
-                    "route_registration",
-                ));
-            }
-            let mut targets = vec![];
-            bridges.finish(&inv, &mut |r| targets.push(r.to_id));
-            assert!(targets.iter().any(|id| id == "other"));
-            assert_eq!(targets.iter().any(|id| id == "parent"), explicit);
-        }
-    }
-
-    #[test]
     fn graphql_respects_host_language_and_template_tag() {
         let mut rows = vec![];
         for language in ["Go", "TypeScript"] {
@@ -402,8 +346,7 @@ fn message_channels<'a>(
 #[derive(Default)]
 pub(crate) struct Bridges {
     calls: BTreeMap<String, BTreeMap<String, f64>>,
-    // True only for inferred route literals, never for a registered route.
-    handlers: HashMap<String, BTreeMap<String, bool>>,
+    handlers: HashMap<String, BTreeMap<String, ()>>,
 }
 impl Bridges {
     pub(crate) fn observe(&mut self, r: &Relation) {
@@ -421,14 +364,10 @@ impl Bridges {
                 .iter()
                 .any(|c| c == "ROUTE_PREFIX_UNRESOLVED")
         {
-            let literal =
-                !r.evidence.is_empty() && r.evidence.iter().all(|e| e.kind == "route_literal");
             self.handlers
                 .entry(route.into())
                 .or_default()
-                .entry(r.from_id.clone())
-                .and_modify(|only_literals| *only_literals &= literal)
-                .or_insert(literal);
+                .insert(r.from_id.clone(), ());
         }
     }
     pub(crate) fn finish(mut self, inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
@@ -442,7 +381,7 @@ impl Bridges {
             self.handlers
                 .entry(route.name.clone())
                 .or_default()
-                .insert(route.id.clone(), false);
+                .insert(route.id.clone(), ());
         }
         let frontend = frontend_routes::resolve(
             inv,
@@ -473,12 +412,8 @@ impl Bridges {
         }
         let mut schema = BTreeMap::<String, BTreeMap<&str, &Symbol>>::new();
         let mut resolvers = HashMap::<String, BTreeMap<&str, &Symbol>>::new();
-        let mut ruby_parents = HashMap::new();
         for symbol in inv.files.iter().flat_map(|f| &f.symbols) {
             if let Some(path) = paths.get_mut(symbol.id.as_str()) {
-                if symbol.language == "Ruby" && !symbol.container_id.is_empty() {
-                    ruby_parents.insert(symbol.id.as_str(), symbol.container_id.as_str());
-                }
                 *path = &symbol.file_path
             }
             if matches!(
@@ -504,16 +439,9 @@ impl Bridges {
                 continue;
             };
             for (caller, confidence) in callers {
-                for (id, &literal) in handlers {
+                for id in handlers.keys() {
                     let file = paths[id.as_str()];
-                    // An outbound Ruby verb can look like a route in both
-                    // the method and its container. That repeated literal
-                    // is not independent evidence of a local handler.
-                    if caller == *id
-                        || (literal
-                            && handlers.get(&caller) == Some(&true)
-                            && ruby_parents.get(caller.as_str()) == Some(&id.as_str()))
-                    {
+                    if caller == *id {
                         continue;
                     }
                     joined.insert((caller.clone(), id.clone()));

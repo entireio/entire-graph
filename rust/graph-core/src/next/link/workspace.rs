@@ -334,13 +334,22 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         });
     let c = inv.full.then(|| full_c::Index::new(inv, &type_imports.cpp));
     let mut failures = modules.js_maps.failures.clone();
-    if inv.full {
-        let tables = sql_tables::Tables::new(inv);
-        for f in inv.files.iter().filter(|f| !f.skip && f.language == "Ruby") {
-            if let Err(failure) = crate::syntax::ruby_links::resolve(f, tables.catalog(), emit) {
-                failures.push(failure);
+    let tables = inv.full.then(|| sql_tables::Tables::new(inv));
+    let mut ruby_masks = HashMap::new();
+    for f in inv.files.iter().filter(|f| !f.skip && f.language == "Ruby") {
+        let catalog = tables.as_ref().map(|tables| tables.catalog());
+        match crate::syntax::ruby_links::resolve(f, catalog, emit) {
+            Ok(mut ranges) if !ranges.is_empty() => {
+                if let Some(existing) = masks.get(&f.path) {
+                    ranges.extend_from_slice(existing);
+                }
+                ruby_masks.insert(f.path.as_str(), ranges);
             }
+            Ok(_) => {}
+            Err(failure) => failures.push(failure),
         }
+    }
+    if let Some(tables) = tables {
         for f in inv
             .files
             .iter()
@@ -904,19 +913,22 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         let ocaml_scope = (rules.pass == FilePass::Ocaml)
             .then(|| ocaml::scope(&f.path, &source, &f.symbols, &ocaml_files));
         let mut top = direct.as_bytes().to_vec();
-        let route_source = masks.get(&f.path).map(|ranges| {
-            let mut masked = top.clone();
-            for &(a, b) in ranges {
-                if let Some(span) = masked.get_mut(a..b) {
-                    for c in span {
-                        if *c != b'\n' {
-                            *c = b' '
+        let route_source = ruby_masks
+            .get(f.path.as_str())
+            .or_else(|| masks.get(&f.path))
+            .map(|ranges| {
+                let mut masked = top.clone();
+                for &(a, b) in ranges {
+                    if let Some(span) = masked.get_mut(a..b) {
+                        for c in span {
+                            if *c != b'\n' {
+                                *c = b' '
+                            }
                         }
                     }
                 }
-            }
-            String::from_utf8_lossy(&masked).into_owned()
-        });
+                String::from_utf8_lossy(&masked).into_owned()
+            });
         // All call producers must see the same exclusions, including the
         // file-level scan. Routes and services still need unmodified strings.
         let filtered = match &mut view {

@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 738
+file "api.rb" 1167
 class Api
   BASE = "/api"
   def request
@@ -9,6 +9,22 @@ class Api
     Net::HTTP.get_response(URI.parse("https://internal/parsed"))
     HTTP.get("/stable".freeze)
     self.client.fetch("/history")
+  end
+  def varying(id, host)
+    HTTP.get("/orders/#{id}")
+    HTTP.get("/live?key=#{id}")
+    HTTP.get("#{host}/ready")
+  end
+  def configured
+    http = HTTP.persistent("https://internal")
+    http.get("/users")
+    @http ||= Net::HTTP.new("internal", 80)
+    @http.get("/memo")
+    session = HTTP.headers("Accept" => "text/plain").timeout(3)
+    session.get("/configured")
+  end
+  def routes
+    get("/registered") { serve }
   end
   def connect
     Net::HTTP.start("internal") do |session|
@@ -38,10 +54,12 @@ task :download do
   db.execute("SELECT * FROM books")
 end
 
-file "api_test.rb" 68
+file "api_test.rb" 161
 class RequestTest
   test "reads" do
     HTTP.get("/read")
+    rows = conn.select_all("SELECT * FROM books")
+    logger.debug { "SELECT * FROM notes" }
   end
 end
 
@@ -54,5 +72,6 @@ class Valid
 end
 broken = )
 
-file "schema.sql" 27
+file "schema.sql" 55
 CREATE TABLE books(id int);
+CREATE TABLE notes(id int);
