@@ -1,0 +1,4 @@
+CREATE OR REPLACE PACKAGE shop AS
+  PROCEDURE run(a NUMBER);
+END shop;
+/

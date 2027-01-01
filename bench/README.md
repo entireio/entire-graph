@@ -30,6 +30,22 @@ linux/tensorflow/vscode), so its repos share the same `repos.lock.json` pins and
 clone cache — no separate lock needed. The full tier is comprehensive but gated
 by a handful of giant repositories and can take 1.5-3 hours.
 
+### SQL dialect cohort
+
+`bench/repos.sql.json` groups thirteen SQL repositories by dialect: three each
+for PostgreSQL, MySQL, SQL Server and Oracle, and one dbt project. Its groups
+are not analyzer languages, and its pins live in `bench/repos.sql.lock.json`.
+Pass both files:
+
+```sh
+go run ./cmd/graph-bench -manifest bench/repos.sql.json -lock bench/repos.sql.lock.json
+```
+
+The report covers whole repositories, and its peak RSS excludes the Rust
+companion. For counts over SQL files only, and for memory that includes the
+companion, run `tools/phase2/families/data/sql_dialects.py repos` on the same
+clones. See its [README](../tools/phase2/families/data/README.md#sql-dialects).
+
 ## Layout
 
 | Path                     | Purpose                                                |
@@ -37,6 +53,7 @@ by a handful of giant repositories and can take 1.5-3 hours.
 | `bench/repos.json`       | Full manifest: 10 popular repos per language.          |
 | `bench/repos.fast.json`  | Fast manifest: 3 repos per language (subset of full).  |
 | `bench/repos.lock.json`  | Commit pins for reproducibility (covers both tiers).   |
+| `bench/repos.sql.json`   | SQL dialect cohort, pinned by `repos.sql.lock.json`.   |
 | `bench/.cache/`          | Cloned repositories (gitignored).                      |
 | `bench/results/`         | JSON reports, one per run (gitignored, local-only).    |
 | `internal/bench`         | Measurement core (unit-tested, no network).            |
