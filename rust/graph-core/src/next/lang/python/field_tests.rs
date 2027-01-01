@@ -1772,3 +1772,142 @@ def plain(): return Default().balance
         ])
     );
 }
+
+#[test]
+fn replacements_hide_return_annotations_on_local_and_imported_calls() {
+    let rows = accesses(&[
+        (
+            "models.py",
+            r#"class Account:
+    balance = 11
+class Other:
+    balance = 22
+def replace(fn): return lambda *args: Other()
+def wrap(): return replace
+@replace
+def make() -> Account: return Account()
+@wrap()
+def factory() -> Account: return Account()
+def plain() -> Account: return Account()
+def read(): return make().balance
+def called(): return factory().balance
+def nested():
+    @replace
+    def inner() -> Account: return Account()
+    alias = inner
+    return alias().balance
+def local():
+    def inner() -> Account: return Account()
+    return inner().balance
+"#,
+        ),
+        (
+            "reader.py",
+            r#"from models import make, plain
+alias = make
+def write(): make().balance = 1
+def assigned():
+    item = alias()
+    return item.balance
+def read_plain(): return plain().balance
+"#,
+        ),
+    ]);
+    assert_eq!(
+        rows,
+        set(&["local > Account.balance", "read_plain > Account.balance"])
+    );
+}
+
+#[test]
+fn every_decorator_must_preserve_the_result_including_on_descriptors() {
+    let rows = accesses(&[(
+        "models.py",
+        r#"from typing import final
+class Account:
+    balance = 11
+class Other:
+    balance = 22
+def replace(fn): return lambda *args: Other()
+class Factory:
+    @staticmethod
+    @replace
+    def build() -> Account: return Account()
+    @replace
+    @classmethod
+    def create(cls) -> Account: return Account()
+    @property
+    @replace
+    def current(self) -> Account: return Account()
+    @replace
+    @property
+    def changed(self) -> Account: return Account()
+    @replace
+    def __new__(cls) -> Account: return Account()
+@final
+@replace
+def make() -> Account: return Account()
+def read(f: Factory):
+    return (Factory.build().balance, Factory.create().balance, f.current.balance,
+            f.changed().balance, Factory().balance, make().balance)
+def shadow(final):
+    @final
+    def local() -> Account: return Account()
+    return local().balance
+class Custom:
+    staticmethod = replace
+    @staticmethod
+    def make() -> Account: return Account()
+def qualified(): return Custom.make().balance
+@Custom.staticmethod
+def custom() -> Account: return Account()
+def lookalike(): return custom().balance
+"#,
+    )]);
+    assert!(rows.is_empty(), "{rows:?}");
+}
+
+#[test]
+fn known_decorators_preserve_result_types_through_aliases_and_properties() {
+    let rows = accesses(&[(
+        "models.py",
+        r#"import typing as t
+import functools as tools
+from builtins import staticmethod as static
+from typing import final as marker
+class Account:
+    balance = 11
+class Other:
+    balance = 22
+@marker
+def make() -> Account: return Account()
+class Factory:
+    @static
+    @t.final
+    def build() -> Account: return Account()
+    @classmethod
+    def create(cls) -> Account: return Account()
+    @property
+    def current(self) -> Account: return Account()
+    @current.setter
+    def current(self, value) -> Other: return Other()
+    @tools.cached_property
+    def cached(self) -> Account: return Account()
+def read(): return make().balance
+def plain(): return Factory.build().balance
+def cls(): return Factory.create().balance
+def prop(): return Factory().current.balance
+def cached(): return Factory().cached.balance
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&[
+            "read > Account.balance",
+            "plain > Account.balance",
+            "cls > Account.balance",
+            "prop > Account.balance",
+            "cached > Account.balance",
+        ])
+    );
+}

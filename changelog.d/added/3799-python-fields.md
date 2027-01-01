@@ -7,6 +7,8 @@ a field through `self`, a class, an annotated parameter or a variable with a
 known class. Constructor calls follow the return type of a custom
 `__new__`, including one inherited from a base. When the allocator returns
 the object it allocated for `cls`, field links keep the constructed class.
+Field links through a decorated function or property rely on its return
+annotation only when every decorator preserves the result.
 An annotation without a value declares a type without writing the field.
 Assignments, updates and deletions count as writes. The objects and indices
 used to reach a target count as reads.

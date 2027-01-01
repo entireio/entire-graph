@@ -320,7 +320,7 @@ struct Walker<'t> {
     declared: Vec<(usize, &'t str, Declared, Given)>,
     others: Vec<(usize, &'t str, Member)>,
     // Class-body functions, whose results need every scope to be known.
-    results: Vec<(usize, &'t str, Node, Decoration)>,
+    results: Vec<(usize, &'t str, Node, usize)>,
     // The enclosing scope and syntax node of each class.
     headers: Vec<(usize, Node)>,
     stars: Vec<String>,
@@ -343,6 +343,7 @@ enum Decoration {
     Static,
     Class,
     Property,
+    Accessor,
     Unknown,
 }
 
@@ -933,39 +934,59 @@ impl<'t> Walker<'t> {
         }
     }
 
-    fn decoration(&self, n: Node, name: &str) -> (Decoration, bool) {
-        let mut kind = if matches!(name, "__new__" | "__init_subclass__" | "__class_getitem__") {
+    // The receiver inside a method and the result exposed to callers
+    // are separate. An unknown wrapper anywhere in the stack can replace
+    // the result, even on a property or a static method.
+    fn decoration(&self, scope: usize, n: Node, name: &str) -> (Decoration, Decoration) {
+        let implicit = if matches!(name, "__new__" | "__init_subclass__" | "__class_getitem__") {
             Decoration::Class
         } else {
             Decoration::Plain
         };
-        let mut wrapped = false;
         let parent = unsafe { wrapper::ts_node_parent(n) };
         if parent.id.is_null() || parent.ty() != b"decorated_definition" {
-            return (kind, wrapped);
+            return (implicit, implicit);
         }
+        let mut descriptor = None;
+        let mut wrapped = false;
         for d in parts(parent) {
             if d.ty() != b"decorator" {
                 continue;
             }
-            let Some(&value) = parts(d).first() else {
+            let [value] = parts(d)[..] else {
+                wrapped = true;
                 continue;
             };
-            let callee = value
-                .field(b"function")
-                .filter(|_| is_named(value, b"call"))
-                .unwrap_or(value);
-            let leaf = callee.field(b"attribute").unwrap_or(callee);
-            match self.text(leaf) {
-                "staticmethod" => kind = Decoration::Static,
-                "classmethod" => kind = Decoration::Class,
-                "abstractmethod" | "override" | "final" | "overload" => {}
-                "property" | "cached_property" | "abstractproperty" | "setter" | "getter"
-                | "deleter" | "hybrid_property" => kind = Decoration::Property,
-                _ => wrapped = true,
+            let value = unwrap_parens(value);
+            let kind = match self.origin(scope, value, 0) {
+                Some(("builtins", "staticmethod")) => Decoration::Static,
+                Some(("builtins", "classmethod")) => Decoration::Class,
+                Some(
+                    ("builtins", "property")
+                    | ("functools", "cached_property")
+                    | ("abc", "abstractproperty"),
+                ) => Decoration::Property,
+                Some(("typing", "override" | "final") | ("abc", "abstractmethod")) => continue,
+                _ if value
+                    .field(b"object")
+                    .is_some_and(|o| is_named(o, b"identifier") && self.text(o) == name)
+                    && value
+                        .field(b"attribute")
+                        .is_some_and(|a| matches!(self.text(a), "setter" | "deleter")) =>
+                {
+                    Decoration::Accessor
+                }
+                _ => {
+                    wrapped = true;
+                    continue;
+                }
+            };
+            if descriptor.replace(kind).is_some() {
+                wrapped = true;
             }
         }
-        (kind, wrapped)
+        let kind = descriptor.unwrap_or(implicit);
+        (kind, if wrapped { Decoration::Unknown } else { kind })
     }
 
     fn parameters(&mut self, n: Node, outer: usize, inner: usize, name: &'t str) {
@@ -973,9 +994,9 @@ impl<'t> Walker<'t> {
             Level::Class(id) => Some(id),
             _ => None,
         };
-        let (kind, wrapped) = self.decoration(n, name);
         let mut own = None;
         if let Some(id) = owner {
+            let (kind, _) = self.decoration(outer, n, name);
             if kind != Decoration::Static {
                 own = Some((id, kind == Decoration::Class));
             }
@@ -985,12 +1006,7 @@ impl<'t> Walker<'t> {
                 _ => Origin::Method,
             };
             self.scopes[inner].method = Some((id, origin));
-            let result = if wrapped && kind != Decoration::Property {
-                Decoration::Unknown
-            } else {
-                kind
-            };
-            self.results.push((id, name, n, result));
+            self.results.push((id, name, n, outer));
         }
         let Some(list) = n.field(b"parameters") else {
             return;
@@ -1408,9 +1424,17 @@ impl<'t> Walker<'t> {
         self.expr(scope, value, depth)
     }
 
-    // The result of calling a function, as the annotation gives it. A
-    // coroutine has to be awaited first, which is not followed.
+    // A bare function binding is called without descriptor lookup.
     fn result(&self, f: Node, depth: usize) -> Option<Expr> {
+        let scope = self.scopes[*self.opened.get(&(f.id as usize))?].parent;
+        match self.decoration(scope, f, "").1 {
+            Decoration::Plain | Decoration::Static => self.return_type(f, depth),
+            _ => None,
+        }
+    }
+
+    // A coroutine has to be awaited first, which is not followed.
+    fn return_type(&self, f: Node, depth: usize) -> Option<Expr> {
         if f.all_children().first().is_some_and(|c| c.ty() == b"async") {
             return None;
         }
@@ -1679,9 +1703,14 @@ impl<'t> Walker<'t> {
         })
     }
 
-    // A builtin can be used directly or through a single, unambiguous
-    // import or alias. A wildcard import can hide an otherwise free name.
     fn builtin(&self, scope: usize, n: Node, depth: usize) -> Option<&str> {
+        let (module, name) = self.origin(scope, n, depth)?;
+        (module == "builtins").then_some(name)
+    }
+
+    // Follow a single unambiguous binding, including imports and aliases.
+    // A wildcard import can hide an otherwise free builtin.
+    fn origin(&self, scope: usize, n: Node, depth: usize) -> Option<(&str, &str)> {
         if depth > EXPR_DEPTH {
             return None;
         }
@@ -1701,18 +1730,18 @@ impl<'t> Walker<'t> {
             _ => return None,
         };
         let Some(home) = self.binding(scope, local) else {
-            return (member.is_none() && self.stars.is_empty()).then_some(local);
+            return (member.is_none() && self.stars.is_empty()).then_some(("builtins", local));
         };
         if home == 0 && !self.stars.is_empty() {
             return None;
         }
         match &self.scopes[home].binds[local][..] {
-            [(_, Bind::Import(module, item))] if module == "builtins" => match item {
-                Some(name) if member.is_none() => Some(name),
-                None => member,
+            [(_, Bind::Import(module, item))] => match item {
+                Some(name) if member.is_none() => Some((module, name)),
+                None => Some((module, member?)),
                 _ => None,
             },
-            [(_, Bind::Value(value))] if member.is_none() => self.builtin(home, *value, depth + 1),
+            [(_, Bind::Value(value))] if member.is_none() => self.origin(home, *value, depth + 1),
             _ => None,
         }
     }
@@ -2195,10 +2224,17 @@ impl<'t> Walker<'t> {
         for (owner, name, member) in std::mem::take(&mut self.others) {
             members[owner].insert(name.to_owned(), member);
         }
-        for &(owner, name, n, kind) in &self.results {
+        for &(owner, name, n, scope) in &self.results {
+            let (_, kind) = self.decoration(scope, n, name);
+            // A setter or deleter retains the existing getter, never its own return type.
+            if kind == Decoration::Accessor
+                && matches!(members[owner].get(name), Some(Member::Property(_)))
+            {
+                continue;
+            }
             let result = match kind {
-                Decoration::Unknown => None,
-                _ => self.result(n, 0),
+                Decoration::Unknown | Decoration::Accessor => None,
+                _ => self.return_type(n, 0),
             };
             let member = if kind == Decoration::Property {
                 Member::Property(result)
@@ -2212,13 +2248,7 @@ impl<'t> Walker<'t> {
             } else {
                 Member::Method(result)
             };
-            match members[owner].get(name) {
-                // A property's setter has no result of its own.
-                Some(Member::Property(_)) if kind == Decoration::Property => {}
-                _ => {
-                    members[owner].insert(name.to_owned(), member);
-                }
-            }
+            members[owner].insert(name.to_owned(), member);
         }
         // Every assignment of a field: the best declaration, and the class
         // all values share.
