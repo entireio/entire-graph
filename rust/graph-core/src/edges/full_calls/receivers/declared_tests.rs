@@ -5649,3 +5649,100 @@ fn exact(x: &Store<left::Token>) { x.get(); }";
     assert!(rust_lines(lib, "possible").is_empty());
     assert_eq!(rust_lines(lib, "exact"), [11]);
 }
+
+#[test]
+fn rust_nominal_defaults_are_independent_of_fields() {
+    let lib = "enum Choice<T = u8, U = T> { Left(T), Right(U) }
+impl Choice<u8,u8> { fn pick(&self) {} }
+impl Choice<u16,u16> { fn pick(&self) {} }
+fn omitted(x: &Choice) { x.pick(); }
+fn dependent(x: &Choice<u16>) { x.pick(); }
+fn explicit(x: &Choice<u16,u16>) { x.pick(); }
+fn wrong(x: &Choice<u8,u16>) { x.pick(); }
+enum Slots<'a, const N: usize = 3, T = u8, U = T> { Data(&'a [T;N], U) }
+impl Slots<'_,3,u8,u8> { fn read(&self) {} }
+impl Slots<'_,4,u16,u16> { fn read(&self) {} }
+fn first(x: &Slots<'_>) { x.read(); }
+fn second(x: &Slots<'_,4,u16>) { x.read(); }
+struct Empty<const N: usize = 2>;
+impl Empty<2> { fn read(&self) {} }
+fn empty(x: &Empty) { x.read(); }
+union Word<T: Copy = u16> { value: T }
+impl Word<u16> { fn read(&self) {} }
+fn union_value(x: &Word) { x.read(); }";
+    for (caller, line) in [
+        ("omitted", 2),
+        ("dependent", 3),
+        ("explicit", 3),
+        ("first", 9),
+        ("second", 10),
+        ("empty", 14),
+        ("union_value", 17),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [line], "{caller}");
+    }
+    assert!(rust_lines(lib, "wrong").is_empty());
+}
+
+#[test]
+fn rust_named_trait_dispatch_obeys_the_actual_receiver_bounds() {
+    let lib = "trait A { fn hit(&self); }
+trait B { fn hit(&self); }
+struct Both;
+struct OnlyA;
+impl A for Both { fn hit(&self) {} }
+impl B for Both { fn hit(&self) {} }
+impl A for OnlyA { fn hit(&self) {} }
+fn named<T: A+B>(x: &T) { A::hit(x); }
+fn other<T: A+B>(x: &T) { B::hit(x); }
+fn opaque(x: &(impl A+B)) { A::hit(x); }
+fn unrestricted(x: &impl A) { A::hit(x); }
+trait Sub: A+B {}
+impl Sub for Both {}
+fn object(x: &dyn Sub) { A::hit(x); }
+trait Make { fn make(x: &OnlyA) -> Self; }
+impl Make for Both { fn make(_: &OnlyA) -> Self { Both } }
+fn constructor(x: &OnlyA) -> Both { Make::make(x) }";
+    for caller in ["named", "opaque", "object"] {
+        assert_eq!(rust_lines(lib, caller), [1, 5], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "other"), [2, 6]);
+    assert_eq!(rust_lines(lib, "unrestricted"), [1, 5, 7]);
+    assert_eq!(rust_lines(lib, "constructor"), [15, 16]);
+}
+
+#[test]
+fn rust_qualified_calls_filter_specialized_supertraits_after_peeling_pointers() {
+    let lib = "use std::sync::Arc;
+trait Base<T> { fn hit(self: Arc<Arc<Self>>); }
+trait Sub<T>: Base<T> {}
+struct Both;
+struct Other;
+impl Base<u8> for Both { fn hit(self: Arc<Arc<Self>>) {} }
+impl Base<u16> for Both { fn hit(self: Arc<Arc<Self>>) {} }
+impl Base<u8> for Other { fn hit(self: Arc<Arc<Self>>) {} }
+impl Sub<u8> for Both {}
+fn inferred<T: Sub<u8>>(x: Arc<Arc<T>>) { Base::hit(x); }
+fn explicit<T: Sub<u8>>(x: Arc<Arc<T>>) { Base::<u8>::hit(x); }
+fn multiple<T: Base<u8> + Base<u16>>(x: Arc<Arc<T>>) { Base::<u16>::hit(x); }";
+    assert_eq!(rust_lines(lib, "inferred"), [2, 6]);
+    assert_eq!(rust_lines(lib, "explicit"), [2, 6]);
+    assert_eq!(rust_lines(lib, "multiple"), [2, 7]);
+}
+
+#[test]
+fn rust_qualified_dispatch_caps_only_the_filtered_implementations() {
+    let mut lib = String::from("trait A { fn hit(&self); }\ntrait B {}\n");
+    for i in 0..10 {
+        lib.push_str(&format!(
+            "struct S{i}; impl A for S{i} {{ fn hit(&self) {{}} }}\n"
+        ));
+    }
+    lib.push_str(
+        "impl B for S9 {}
+fn bounded<T: A+B>(x: &T) { A::hit(x); }
+fn all<T: A>(x: &T) { A::hit(x); }",
+    );
+    assert_eq!(rust_lines(&lib, "bounded"), [1, 12]);
+    assert_eq!(rust_lines(&lib, "all"), [1]);
+}

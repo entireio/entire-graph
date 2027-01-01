@@ -220,9 +220,9 @@ pub(crate) struct Impl {
     pub methods: Vec<Member>,
 }
 
-/// The type parameters of a struct, by position, and its fields' types.
+/// Ordered type and const parameters of a struct, enum or union, and any fields.
 #[derive(Debug)]
-struct Fields {
+struct Declaration {
     end: usize,
     params: Vec<String>,
     defaults: Vec<Option<usize>>,
@@ -251,7 +251,7 @@ pub(crate) struct Places {
     pub impls: Vec<Impl>,
     types: Vec<Ty>,
     locals: Vec<Local>,
-    structs: Vec<Fields>,
+    declarations: Vec<Declaration>,
     /// By name, each with a function item among them after `finish`.
     nested: HashMap<String, Nested>,
     /// Bare callees and callback arguments by enclosing function end.
@@ -339,16 +339,22 @@ impl Places {
     /// The type of a field of the struct whose declaration ends at `end`,
     /// and that struct's type parameters by position.
     pub(crate) fn field(&self, end: usize, name: &str) -> Option<(usize, &[String])> {
-        let i = self.structs.binary_search_by_key(&end, |s| s.end).ok()?;
-        let s = &self.structs[i];
+        let i = self
+            .declarations
+            .binary_search_by_key(&end, |s| s.end)
+            .ok()?;
+        let s = &self.declarations[i];
         let (_, ty) = s.fields.iter().find(|(field, _)| field == name)?;
         Some((*ty, &s.params))
     }
 
     /// Type parameters and their defaults, in declaration order.
     pub(crate) fn defaults(&self, end: usize) -> Option<(&[String], &[Option<usize>])> {
-        let i = self.structs.binary_search_by_key(&end, |s| s.end).ok()?;
-        let s = &self.structs[i];
+        let i = self
+            .declarations
+            .binary_search_by_key(&end, |s| s.end)
+            .ok()?;
+        let s = &self.declarations[i];
         Some((&s.params, &s.defaults))
     }
 
@@ -543,12 +549,34 @@ impl Places {
                     inputs: method_inputs(n, src, cx),
                 });
             }
-            b"struct_item" | b"union_item" => {
+            b"struct_item" | b"union_item" | b"enum_item" => {
                 let mut inner = cx.clone();
                 inner.around.own = None;
-                inner.around.generics = generics(n, src, cx, &[]).into();
+                let mut slots = Vec::new();
+                inner.around.generics = read_generics(n, src, cx, &[], |name, parameter| {
+                    let default = parameter
+                        .field(b"default_type")
+                        .or_else(|| parameter.field(b"value"));
+                    slots.push((name.to_owned(), default));
+                })
+                .into();
+                let (params, defaults) = slots
+                    .into_iter()
+                    .map(|(name, default)| {
+                        let default = default.map(|node| {
+                            let ty = self.read(node, src, &inner, 0);
+                            self.add(ty)
+                        });
+                        (name, default)
+                    })
+                    .unzip();
                 let mut fields = Vec::new();
-                let list = n.field(b"body").map(Node::children).unwrap_or_default();
+                // Variants are not positional fields of the enum.
+                let list = n
+                    .field(b"body")
+                    .filter(|_| n.ty() != b"enum_item")
+                    .map(Node::children)
+                    .unwrap_or_default();
                 let mut position = 0;
                 for f in list {
                     let (name, ty) = match f.ty() {
@@ -573,32 +601,12 @@ impl Places {
                         }
                     }
                 }
-                // Keep both lists in the same order, including const slots.
-                let (params, defaults): (Vec<_>, Vec<_>) = n
-                    .field(b"type_parameters")
-                    .map(Node::children)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|p| {
-                        let name = text(generic_name(p)?, src)?;
-                        let default =
-                            p.field(b"default_type")
-                                .or_else(|| p.field(b"value"))
-                                .map(|default| {
-                                    let ty = self.read(default, src, &inner, 0);
-                                    self.add(ty)
-                                });
-                        Some((name, default))
-                    })
-                    .unzip();
-                if !fields.is_empty() || defaults.iter().any(Option::is_some) {
-                    self.structs.push(Fields {
-                        defaults,
-                        end: n.end(),
-                        params,
-                        fields,
-                    });
-                }
+                self.declarations.push(Declaration {
+                    defaults,
+                    end: n.end(),
+                    params,
+                    fields,
+                });
             }
             b"function_item" | b"function_signature_item" => {
                 if !cx.items && cx.around.block.is_empty() {
@@ -1264,7 +1272,7 @@ impl Places {
         for i in &mut self.impls {
             i.of.iter_mut().for_each(|t| t.resolve(scopes));
         }
-        self.structs.sort_by_key(|s| s.end);
+        self.declarations.sort_by_key(|s| s.end);
         self.returns.sort_unstable();
         self.locals.sort_by_key(|l| l.span.start);
         self.nested
@@ -1787,6 +1795,18 @@ fn generic_name(p: Node) -> Option<Node> {
 
 // The type parameters a declaration adds to `outer`, with their bounds.
 fn generics(n: Node, src: &[u8], cx: &Context, outer: &[Generic]) -> Vec<Generic> {
+    read_generics(n, src, cx, outer, |_, _| {})
+}
+
+// Report declaration slots before adding where predicates, which can
+// mention a parameter repeatedly without introducing a new position.
+fn read_generics(
+    n: Node,
+    src: &[u8],
+    cx: &Context,
+    outer: &[Generic],
+    mut slot: impl FnMut(&str, Node),
+) -> Vec<Generic> {
     let mut all = outer.to_vec();
     let own = n
         .field(b"type_parameters")
@@ -1796,6 +1816,7 @@ fn generics(n: Node, src: &[u8], cx: &Context, outer: &[Generic]) -> Vec<Generic
         let Some(name) = generic_name(p).and_then(|n| text(n, src)) else {
             continue;
         };
+        slot(&name, p);
         // `T: Tr = Default` keeps its bound one level down.
         let bounded = match p.ty() {
             b"optional_type_parameter" => p.field(b"name").unwrap_or(p),

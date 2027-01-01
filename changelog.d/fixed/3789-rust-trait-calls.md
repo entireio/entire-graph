@@ -22,5 +22,8 @@ must hold on the same receiver. Equivalent const literals and imported
 type names now select the same methods as their explicit counterparts.
 Qualified calls match the named trait and the pointer layers around `Self`.
 Standard type reexports keep their methods across module paths.
+Union declarations now own their methods. Structs, enums and unions use
+their declared generic defaults. A qualified call filters implementations
+by the receiver's bounds before counting them.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.

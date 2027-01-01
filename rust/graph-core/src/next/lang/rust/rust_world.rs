@@ -557,7 +557,7 @@ struct Files {
     ids: HashMap<String, At>,
 }
 
-/// The arguments of `Resolver::find_reach`.
+/// The arguments of `Resolver::declaration`.
 type ReachKey = (Vec<Bound>, bool, bool, Access, String);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -858,7 +858,10 @@ impl<'r> Resolver<'r> {
             Argument::Named(name) => {
                 match name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty)) {
                     Some(at)
-                        if matches!(self.symbol(at).kind.as_str(), "struct" | "enum" | "union") =>
+                        if matches!(
+                            self.symbol(at).kind.as_str(),
+                            "struct" | "enum" | "union" | "type"
+                        ) =>
                     {
                         Some(Key::Type(at))
                     }
@@ -1694,12 +1697,17 @@ impl<'r> Resolver<'r> {
         if let Some(found) = self.world.reach.borrow().get(&key) {
             return found.clone();
         }
-        let found = self.find_reach(bounds, dynamic, own, name, access);
+        let found = self
+            .declaration(bounds, dynamic, own, name, access)
+            .map(|mut reach| {
+                reach.implementations = self.implemented(&reach, name, bounds, None);
+                reach
+            });
         self.world.reach.borrow_mut().insert(key, found.clone());
         found
     }
 
-    fn find_reach(
+    fn declaration(
         &self,
         bounds: &[Bound],
         dynamic: bool,
@@ -1779,37 +1787,9 @@ impl<'r> Resolver<'r> {
                 return None;
             }
         }
-        // Every local bound constrains the candidate even when no type
-        // implements it in this inventory.
-        let required: Vec<_> = bounds
-            .iter()
-            .filter(|b| position(b).is_some_and(|t| t != of || multiple))
-            .cloned()
-            .collect();
-        let group = traits.groups.get(&(of, None));
-        let near: Box<dyn Iterator<Item = usize>> = match (group, &asked[..]) {
-            (None, _) => Box::new(std::iter::empty()),
-            (Some(g), [bound]) => Box::new(g.near(bound)),
-            (Some(g), _) => Box::new(g.all.iter().copied()),
-        };
-        let mut implementations = Vec::new();
-        for i in near.map(|i| &traits.impls[i]) {
-            let given = i.methods.get(name);
-            let given = given.filter(|_| {
-                asked.iter().any(|bound| bound.agrees(&i.arguments)) && self.satisfies(i, &required)
-            });
-            if let Some(&m) = given {
-                implementations.push(m);
-                if implementations.len() > FANOUT_CAP {
-                    implementations.clear();
-                    break;
-                }
-            }
-        }
-        implementations.sort_by(|&a, &b| self.symbol(a).id.cmp(&self.symbol(b).id));
         Some(Reach {
             method,
-            implementations,
+            implementations: Vec::new(),
             asked: asked.into_iter().cloned().collect(),
         })
     }
@@ -1891,44 +1871,91 @@ impl<'r> Resolver<'r> {
         found
     }
 
-    // The methods by which a type implements the trait method of `reach`,
-    // for the type arguments the call gives the trait.
-    fn implemented(&self, receiver: &Val, reach: &Reach, name: &str) -> Vec<At> {
+    // Select the declaration before considering the receiver. A bound
+    // with a namesake method restricts Self but cannot change the trait.
+    fn implemented(
+        &self,
+        reach: &Reach,
+        name: &str,
+        bounds: &[Bound],
+        receiver: Option<&Val>,
+    ) -> Vec<At> {
         let traits = self.traits();
         let Some(&of) = traits.declared.get(self.symbol(reach.method).id.as_str()) else {
             return Vec::new();
         };
-        // Pointers have no nominal key. Start with the named trait's
-        // implementations and match the whole pointer pattern below.
-        let group = traits.groups.get(&(of, receiver.key()));
-        let mut found: Vec<At> = Vec::new();
-        let mut budget = MAX_TRAITS;
-        for bound in &reach.asked {
-            let near = group.into_iter().flat_map(|g| g.near(bound));
-            for i in near.map(|i| &traits.impls[i]) {
-                let Some(&method) = i.methods.get(name) else {
-                    continue;
+        let position = |b: &Bound| traits.by_symbol.get(&b.at?).copied();
+        let mut constraints = bounds.to_vec();
+        let mut specializations = Vec::new();
+        let concrete = match receiver {
+            Some(Val::Bounds { traits: actual, .. }) => {
+                let Some(expanded) = self.expanded_bounds(actual) else {
+                    return Vec::new();
                 };
-                if !bound.agrees(&i.arguments) || found.contains(&method) {
-                    continue;
+                for bound in expanded {
+                    if position(&bound) == Some(of) {
+                        specializations.push(bound.clone());
+                    }
+                    if !constraints.contains(&bound) {
+                        constraints.push(bound);
+                    }
                 }
+                None
+            }
+            Some(Val::Unknown) => return Vec::new(),
+            other => other,
+        };
+        // Distinct specializations of the selected trait must all hold
+        // on the same receiver, even if the call chooses just one.
+        let multiple = constraints
+            .iter()
+            .filter(|b| position(b) == Some(of))
+            .count()
+            > 1;
+        constraints.retain(|b| position(b).is_some_and(|t| t != of || multiple));
+        let key = concrete.and_then(Val::key);
+        let Some(group) = traits.groups.get(&(of, key)) else {
+            return Vec::new();
+        };
+        let near: Box<dyn Iterator<Item = usize>> = match &reach.asked[..] {
+            [bound] => Box::new(group.near(bound)),
+            _ => Box::new(group.all.iter().copied()),
+        };
+        let mut found = Vec::new();
+        let mut budget = MAX_TRAITS;
+        for im in near.map(|i| &traits.impls[i]) {
+            let Some(&method) = im.methods.get(name) else {
+                continue;
+            };
+            if !reach.asked.iter().any(|b| b.agrees(&im.arguments))
+                || (!specializations.is_empty()
+                    && !specializations.iter().any(|b| b.agrees(&im.arguments)))
+            {
+                continue;
+            }
+            if let Some(value) = concrete {
                 if budget == 0 {
                     return Vec::new();
                 }
                 budget -= 1;
-                let fit = match receiver {
-                    Val::Type(_, args) => self.matches_arguments(&i.on, args, &mut budget),
-                    _ => self.match_value(&i.receiver, receiver, &mut HashMap::new(), &mut budget),
+                let fit = match value {
+                    Val::Type(_, args) => self.matches_arguments(&im.on, args, &mut budget),
+                    _ => self.match_value(&im.receiver, value, &mut HashMap::new(), &mut budget),
                 };
-                match fit {
-                    Fit::No | Fit::Unknown => continue,
-                    Fit::Yes | Fit::External => found.push(method),
+                if fit < Fit::External
+                    || self.meets(value, &constraints, false, &mut budget) != Fit::Yes
+                {
+                    continue;
                 }
-                if found.len() > FANOUT_CAP {
-                    return Vec::new();
-                }
+            } else if !self.satisfies(im, &constraints) {
+                continue;
+            }
+            found.push(method);
+            if found.len() > FANOUT_CAP {
+                return Vec::new();
             }
         }
+        found.sort_by(|&a, &b| self.symbol(a).id.cmp(&self.symbol(b).id));
         found
     }
 
@@ -1979,11 +2006,12 @@ impl<'r> Resolver<'r> {
                     .argument
                     .as_ref()
                     .and_then(|a| self.evaluate(file, facts, a, 0)?.0.key());
-                self.reach(bounds, false, None, &site.name, Access::Dot(input))
+                self.declaration(bounds, false, false, &site.name, Access::Dot(input))
                     .map_or_else(
                         || self.unreached(bounds),
                         |mut reach| {
-                            reach.implementations = self.implemented(primitive, &reach, &site.name);
+                            reach.implementations =
+                                self.implemented(&reach, &site.name, bounds, Some(primitive));
                             Call::Trait(reach, through)
                         },
                     )
@@ -2057,17 +2085,18 @@ impl<'r> Resolver<'r> {
                     None | Some("Self") => Through::Named,
                     Some(_) => Through::Path,
                 };
-                let Some(mut reach) = self.reach(&traits, dynamic, own, &site.name, Access::Path)
-                else {
-                    return if through == Through::Path {
-                        self.unreached(&traits)
-                    } else {
-                        Call::Undecided
-                    };
-                };
                 if param.is_some() || dynamic {
-                    return Call::Trait(reach, through);
+                    return match self.reach(&traits, dynamic, own, &site.name, Access::Path) {
+                        Some(reach) => Call::Trait(reach, through),
+                        None if through == Through::Path => self.unreached(&traits),
+                        None => Call::Undecided,
+                    };
                 }
+                let Some(mut reach) =
+                    self.declaration(&traits, false, false, &site.name, Access::Path)
+                else {
+                    return Call::Undecided;
+                };
                 let declared = self.traits();
                 let pointers = declared.receivers.get(&reach.method);
                 let takes = declared
@@ -2076,41 +2105,26 @@ impl<'r> Resolver<'r> {
                     .copied()
                     .unwrap_or_default();
                 // Tr::make(x) need not be a call on x.
-                if pointers.is_none() && takes == Takes::None {
-                    return Call::Trait(reach, through);
-                }
-                let Some((value, _)) = site
+                let value = site
                     .argument
                     .as_ref()
-                    .and_then(|a| self.evaluate(file, facts, a, 0))
-                else {
-                    return Call::Trait(reach, through);
-                };
-                // Strip exactly the declared wrappers. Remaining pointers
-                // belong to the implementor, even when they also define name.
-                let mut receiver = &value;
+                    .filter(|_| pointers.is_some() || takes != Takes::None)
+                    .and_then(|a| self.evaluate(file, facts, a, 0));
+                let mut receiver = value.as_ref().map(|(v, _)| v);
                 if takes == Takes::Pointer && pointers.is_none() {
-                    reach.implementations.clear();
                     return Call::Trait(reach, through);
                 }
+                // Strip only the wrappers declared around Self.
                 for pointer in pointers.into_iter().flatten() {
                     match receiver {
-                        Val::Held(Holder::Pointer(actual), held) if actual == pointer => {
-                            receiver = held
+                        Some(Val::Held(Holder::Pointer(actual), held)) if actual == pointer => {
+                            receiver = Some(held)
                         }
-                        _ => {
-                            reach.implementations.clear();
-                            return Call::Trait(reach, through);
-                        }
+                        None => break,
+                        _ => return Call::Trait(reach, through),
                     }
                 }
-                match receiver {
-                    Val::Type(..) | Val::Primitive(..) | Val::Held(Holder::Pointer(_), _) => {
-                        reach.implementations = self.implemented(receiver, &reach, &site.name);
-                    }
-                    Val::Foreign(..) | Val::Held(..) => return Call::Undecided,
-                    _ => {}
-                }
+                reach.implementations = self.implemented(&reach, &site.name, &traits, receiver);
                 Call::Trait(reach, through)
             }
             // The passes that read a path bind a type's own function.

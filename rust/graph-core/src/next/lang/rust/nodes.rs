@@ -18,6 +18,7 @@ impl Rules for Rust {
             b"function_item" | b"function_signature_item" => Some(Kind::Function),
             b"struct_item" => Some(Kind::Struct),
             b"enum_item" => Some(Kind::Enum),
+            b"union_item" => Some(Kind::Type),
             b"trait_item" => Some(Kind::Trait),
             b"field_declaration" if scoped => Some(Kind::Field),
             _ => None,
