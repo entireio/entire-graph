@@ -5,7 +5,10 @@ from pathlib import Path
 import sys
 import unittest
 
-import linux_only
+import json
+import os
+
+import native
 
 HERE = Path(__file__).resolve().parent
 
@@ -25,8 +28,8 @@ def select(suite, reviewed, platform):
         raise ValueError("duplicate test ID")
     missing = set(reviewed) - ids
     if missing:
-        raise ValueError(f"missing Linux-only tests: {sorted(missing)}")
-    return [test for test in tests if platform == "linux" or test.id() not in reviewed]
+        raise ValueError(f"missing native tests: {sorted(missing)}")
+    return [test for test in tests if platform == "linux" or test.id() in reviewed]
 
 
 class Results(unittest.TextTestResult):
@@ -43,36 +46,34 @@ def platform_suite(loader, platform):
     if platform not in ("linux", "darwin", "win32"):
         raise ValueError(f"unsupported native test platform: {platform}")
     harness = loader.discover(str(HERE / "tests"), pattern="test_*.py")
-    selected = select(harness, linux_only.HARNESS, platform)
+    reviewed = {"linux": (), "darwin": native.MACOS_HARNESS, "win32": native.WINDOWS_HARNESS}[platform]
+    selected = select(harness, reviewed, platform)
     if not selected:
         raise ValueError("empty native harness")
-    print(f"{platform} harness: {len(selected)}/{harness.countTestCases()} selected", flush=True)
-
-    reviewed = linux_only.HARNESS
-    if platform != "win32":
+    ids = [test.id() for test in cases(harness)]
+    print(f"{platform} harness: {len(selected)}/{len(ids)} selected", flush=True)
+    if platform == "linux":
         helper = loader.loadTestsFromModule(importlib.import_module("graph-evidence_test"))
-        commands = select(helper, linux_only.EVIDENCE, platform)
-        print(f"{platform} review helper: {len(commands)}/{helper.countTestCases()} selected", flush=True)
-        if {test.id() for test in cases(harness)} & {test.id() for test in cases(helper)}:
-            raise ValueError("duplicate test ID across suites")
-        selected.extend(commands)
-        reviewed += linux_only.EVIDENCE
+        selected.extend(select(helper, (), platform))
     if loader.errors:
         raise RuntimeError("\n".join(loader.errors))
-    print(f"{platform} Linux-only IDs {'required here' if platform == 'linux' else 'covered by Linux'}: "
-          f"{len(reviewed)}", flush=True)
-    return selected, reviewed
+    return selected, ids
 
 
 def main():
-    if sys.platform in ("linux", "darwin"):
+    if sys.platform == "linux":
         sys.path.insert(0, str(HERE.parents[2] / "scripts"))
-    selected, reviewed = platform_suite(unittest.TestLoader(), sys.platform)
+    selected, ids = platform_suite(unittest.TestLoader(), sys.platform)
     result = unittest.TextTestRunner(verbosity=2, resultclass=Results).run(unittest.TestSuite(selected))
     if result.testsRun != len(selected) or not result.wasSuccessful():
         return 1
-    if sys.platform == "linux" and set(reviewed) - result.passed:
-        raise RuntimeError(f"Linux-only tests did not pass: {sorted(set(reviewed) - result.passed)}")
+    if sys.platform != "linux" and result.skipped:
+        raise RuntimeError(f"native tests skipped: {result.skipped}")
+    if "RUNNER_TEMP" in os.environ:
+        prefix = {"linux": "linux", "win32": "windows", "darwin": "macos"}[sys.platform]
+        out = Path(os.environ["RUNNER_TEMP"]) / f"{prefix}-test-other"
+        out.mkdir(exist_ok=True)
+        (out / "harness.json").write_text(json.dumps({"all": ids, "passed": sorted(result.passed)}))
     return 0
 
 

@@ -3,30 +3,16 @@
 from collections import Counter
 import re
 
-import portable_go
+import native
 
 
-def reviewed(goos, packages):
-    """Return the required and excluded package-qualified IDs for this host."""
-    if goos not in {"linux", "darwin", "windows"}:
-        raise ValueError(f"unknown test host: {goos}")
-    required, excluded = set(), set()
-    for table, hosts in ((portable_go.OTHER, {"linux"}),
-                         (portable_go.LINUX_WINDOWS, {"linux", "windows"})):
-        for package, names in table.items():
-            for name in names:
-                key = package, name
-                if key in required or key in excluded or not re.fullmatch(r"Test[A-Za-z0-9_]+", name):
-                    raise ValueError(f"invalid or duplicate reviewed ID: {key}")
-                (required if goos in hosts else excluded).add(key)
-    # These rules belong to this module. Independent fixture modules have
-    # their own inventories and no exceptions.
-    if not any(package.startswith(portable_go.MODULE) for package in packages):
+def reviewed(goos, packages, roots):
+    if goos == "linux":
         return set(), set()
-    missing = {package for package, _ in required | excluded} - set(packages)
-    if missing:
-        raise ValueError(f"missing reviewed non-heavy packages: {sorted(missing)}")
-    return required, excluded
+    required = {(p, n) for p, n in native.native(goos) if p not in native.HEAVY}
+    if required - roots:
+        raise ValueError(f"missing reviewed native roots: {sorted(required - roots)}")
+    return required, roots - required
 
 
 def inventory_roots(inventory, packages):
@@ -44,19 +30,13 @@ def inventory_roots(inventory, packages):
     return roots
 
 
-def skip_argument(roots, required, excluded):
-    # -skip applies to ALL packages. Refuse a new same-named test in a
-    # different package before it could be silently excluded.
-    missing = (required | excluded) - roots
-    if missing:
-        raise ValueError(f"missing reviewed non-heavy roots: {sorted(missing)}")
-    names = sorted({name for _, name in excluded})
-    if not names:
+def run_argument(roots, required):
+    if not required:
         return []
-    pattern = "^(" + "|".join(names) + ")$"
-    if {key for key in roots if re.fullmatch(pattern, key[1])} != excluded:
-        raise ValueError("non-heavy -skip would exclude an unreviewed root")
-    return ["-skip=" + pattern]
+    pattern = "^(" + "|".join(sorted({re.escape(name) for _, name in required})) + ")$"
+    if {key for key in roots if re.fullmatch(pattern, key[1])} != required:
+        raise ValueError("non-heavy -run would include an unreviewed root")
+    return ["-run=" + pattern]
 
 
 def verify(events, required, excluded, roots):
@@ -69,7 +49,12 @@ def verify(events, required, excluded, roots):
         action = event.get("Action")
         if key in excluded:
             raise ValueError(f"unassigned non-heavy root: {key}")
-        if key in required and action == "skip":
+        # A host may support a longer reparse chain than its documented
+        # limit. The root still has to run and pass.
+        if key in required and action == "skip" and not (
+            key == (native.MODULE + "internal/agentsetup", "TestInitAgentsHonorsWindowsReparseLimits")
+            and name != key[1]
+        ):
             raise ValueError(f"reviewed non-heavy test skipped: {key} {name}")
         if name == key[1]:
             if action == "run":

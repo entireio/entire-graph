@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import other_selection
+import native
 import targets
 
 
@@ -255,11 +256,11 @@ def run(args: argparse.Namespace, metadata: dict[str, Any]) -> int:
             if not isinstance(test_parallel, int) or isinstance(test_parallel, bool) or test_parallel <= 0:
                 raise ValueError("plan has invalid testParallel")
             command_arguments.append(f"-parallel={test_parallel}")
-        required, excluded = other_selection.reviewed(target.goos, packages)
-        if required or excluded:
+        if any(pkg.startswith(native.MODULE) for pkg in packages):
             roots = other_selection.inventory_roots(package_inventory, packages)
-            metadata["skipArguments"] = other_selection.skip_argument(roots, required, excluded)
-            command_arguments.extend(metadata["skipArguments"])
+            required, _ = other_selection.reviewed(target.goos, packages, roots)
+            metadata["runArguments"] = other_selection.run_argument(roots, required)
+            command_arguments.extend(metadata["runArguments"])
         command_arguments.extend(packages)
         command_units = target.command_line_cost(go, command_arguments)
         metadata[target.command_line_metric] = command_units

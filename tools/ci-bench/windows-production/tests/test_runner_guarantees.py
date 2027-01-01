@@ -488,13 +488,14 @@ class NonHeavyGuaranteeTests(unittest.TestCase):
 
     def test_filtered_launch_runs_once_and_preserves_test_failures(self):
         policy = (set(), {("example/other", "TestPortable")})
-        with mock.patch.object(run_other.other_selection, "reviewed", return_value=policy):
+        with mock.patch.object(run_other.native, "MODULE", "example/"), mock.patch.object(
+                run_other.other_selection, "reviewed", return_value=(policy[1], policy[0])):
             for target in (targets.WINDOWS_AMD64, targets.DARWIN_ARM64):
                 code, metadata, fake = self.run_other(target, adjust=lambda f: setattr(f, "test_code", 7))
                 self.assertEqual(code, 7)
                 self.assertEqual(metadata["testExitCode"], 7)
                 (call,) = fake.test_calls
-                self.assertIn("-skip=^(TestPortable)$", call)
+                self.assertIn("-run=^(TestPortable)$", call)
 
     def test_every_non_heavy_package_is_launched_once_with_go_test_semantics(self):
         for target in TARGETS:

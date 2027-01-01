@@ -75,7 +75,7 @@ TARGETS = {
         "label": "Windows",
         "settings": "settings.json",
         "weights": "historical-weights.json",
-        "shardCount": 28,
+        "shardCount": 4,
         "target": None,
         "shell": "pwsh",
         "runners": {
@@ -141,7 +141,7 @@ TARGETS = {
         "label": "macOS",
         "settings": "settings.darwin-arm64.json",
         "weights": "historical-weights.darwin-arm64.json",
-        "shardCount": 12,
+        "shardCount": 2,
         "target": "darwin/arm64",
         "shell": "bash",
         "runners": {"prepare": "macos-latest", "shards": "macos-latest", "other": "macos-latest"},
@@ -500,6 +500,8 @@ def aggregate_job(prefix, target):
     verify = f"python -B {H}/verify_results.py \\\n"
     if target["target"]:
         verify += f"  --target {target['target']} \\\n"
+    if prefix != "linux":
+        verify += '  --linux-report "${{ runner.temp }}/linux-test-verification/linux-test-verification.json" \\\n'
     verify += (
         f'  --bundle "${{{{ runner.temp }}}}/{prefix}-test-bundle" \\\n'
         f'  --shard-results "${{{{ runner.temp }}}}/{prefix}-test-shards" \\\n'
@@ -514,7 +516,7 @@ def aggregate_job(prefix, target):
         f"{prefix}-test-verification.json",
     )
     report["if"] = planned
-    return {
+    job = {
         # A skipped required check reads as passing. Drafts use a different
         # name and cancelled ready runs still reach the failure checks.
         "name": target["check"] + DRAFT_SUFFIX,
@@ -557,6 +559,12 @@ def aggregate_job(prefix, target):
             },
         ],
     }
+    if prefix != "linux":
+        job["needs"].insert(0, "linux-test")
+        steps = job["steps"]
+        steps.remove(next(step for step in steps if step.get("name") == "Require the fixture corpus replay"))
+        steps.insert(5, download("linux-test-verification", "linux-test-verification", **{"if": planned}))
+    return job
 
 
 BUILDERS = {"core": core_job, "prepare": prepare_job, "shards": shards_job, "other": other_job, "vet": vet_job}
@@ -1315,7 +1323,7 @@ python3 -B tools/phase1/gate.py --public-only --shard "$SHARD" \
                 self.assertEqual(job["name"].replace(DRAFT_SUFFIX, ""), target["check"])
                 self.assertEqual(job["if"], AGGREGATE_IF)
                 self.assertEqual(
-                    job["needs"], [f"{prefix}-test-{component}" for component in target["components"]]
+                    job["needs"], ([] if prefix == "linux" else ["linux-test"]) + [f"{prefix}-test-{component}" for component in target["components"]]
                 )
                 # Everything on the path to the check is in `needs`: each component, and
                 # nothing a component needs that the aggregate does not.

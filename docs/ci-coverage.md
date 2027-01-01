@@ -21,10 +21,10 @@ pull request parity.
   platform, package, test and outcome, including subtests and native skips.
   The [native harness](../tools/ci-bench/windows-production/README.md)
   checks the compiled inventory, process exits and fixture replay at each
-  aggregate. Linux and macOS use 12 shards each and Windows uses 28.
+  aggregate. Linux uses 12 shards, macOS uses two and Windows uses four.
 - [Platform selection](../tools/ci-bench/windows-production/README.md#which-tests-run-on-each-target)
-  assigns reviewed data checks to Linux and shell-dependent settings
-  checks to Linux and Windows. The macOS non-heavy job and Windows
+  runs every portable table and the complete corpus on Linux. Other
+  hosts run named native exceptions and check omissions against Linux. The macOS non-heavy job and Windows
   companion job run Rust assertions for Git configuration and filename
   constraints. Keep native allocation probes, paths, mounts, permissions,
   executable launch, process management, shell integrations, vet and builds

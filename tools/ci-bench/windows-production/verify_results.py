@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any, Iterable
 
-import linux_only
+import native
 import other_selection
 import plan_shards
 import targets
@@ -279,14 +279,13 @@ def validate_plan(
     # Derive the exception from the checkout, never from the submitted plan.
     # Regexes and every independent binary listing still see the full inventory.
     if not shadow:
-        for package in root_details.keys() & linux_only.GO.keys():
-            reviewed = {(package, name) for name in linux_only.GO[package]}
-            if not reviewed <= expected_roots:
-                failures.append(f"{package} missing Linux-only roots in compiled inventory")
-            if target is not targets.LINUX_AMD64:
-                expected_roots -= reviewed
-                if not set(root_details[package]) - set(linux_only.GO[package]):
-                    failures.append(f"{package} has no remaining native roots")
+        expected_roots = set()
+        for package, names in root_details.items():
+            try:
+                chosen = native.selected(target.goos, package, set(names))
+                expected_roots.update((package, name) for name in chosen)
+            except ValueError as error:
+                failures.append(str(error))
     missing_roots = expected_roots - set(assignment_for_root)
     unexpected_roots = set(assignment_for_root) - expected_roots
     if missing_roots:
@@ -483,8 +482,6 @@ def verify_shards(
                 failures.append(f"shard {index} emitted unassigned root {package}::{root}")
             if action == "fail":
                 failures.append(f"shard {index} has failed test event {package}::{test}")
-            if action == "skip" and root in linux_only.GO.get(package, ()):
-                failures.append(f"Linux-only test skipped: {package}::{test}")
             if test == root:
                 if action == "run":
                     top_runs[key] += 1
@@ -534,6 +531,8 @@ def verify_shards(
         "metadataCount": len(metadata_paths),
         "eventCount": event_count,
         "expectedRootCount": len(assignment_for_root),
+        "skipped": sorted(f"{p}::{n}" for (p, n, action), count in top_terminals.items()
+                          if action == "skip" and count),
         "topLevelRunCount": sum(top_runs.values()),
         "topLevelTerminalCount": sum(top_terminals.values()),
         "unexpectedRoots": sorted(unexpected_event_roots)[:100],
@@ -662,11 +661,12 @@ def verify_other(
         failures.append(f"non-heavy default invocation ran {len(benchmark_roots)} benchmarks")
     if failed_tests:
         failures.append(f"non-heavy stream contains {len(failed_tests)} failed test events")
-    required, excluded = other_selection.reviewed(target.goos, expected_packages)
+    required, excluded = set(), set()
     roots = None
-    if required or excluded:
+    if any(pkg.startswith(native.MODULE) for pkg in expected_packages):
         roots = other_selection.inventory_roots(package_inventory, expected_packages)
-        if metadata.get("skipArguments") != other_selection.skip_argument(roots, required, excluded):
+        required, excluded = other_selection.reviewed(target.goos, expected_packages, roots)
+        if metadata.get("runArguments") != other_selection.run_argument(roots, required):
             failures.append("non-heavy selection differs from reviewed IDs")
     try:
         other_selection.verify(events, required, excluded, roots)
@@ -685,6 +685,8 @@ def verify_other(
         "eventCount": len(events),
         "buildOutputCount": build_output_count,
         "expectedPackageCount": len(expected_packages),
+        "skipped": sorted(f"{e['Package']}::{e['Test']}" for e in events
+                          if e.get("Action") == "skip" and e.get("Test") and "/" not in e["Test"]),
         "reviewedRequired": sorted(f"{p}::{n}" for p, n in required),
         "reviewedExcluded": sorted(f"{p}::{n}" for p, n in excluded),
         "unexpectedPackages": sorted(unexpected_packages),
@@ -821,8 +823,8 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
         package_names.add(package)
         if row["heavy"]:
             heavy_names.add(package)
-    if not (package_names & linux_only.GO.keys()) <= heavy_names:
-        failures.append("a package with Linux-only roots was left out of the compiled inventory")
+    if not (package_names & native.HEAVY) <= heavy_names:
+        failures.append("a heavy package was left out of the compiled inventory")
     if heavy_names != set(root_details):
         failures.append(
             f"target-{target.host_label} heavy package declarations differ from compiled inventories"
@@ -867,15 +869,35 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
         "heavyPackageCount": len(heavy_names),
         "compiledRootCount": sum(map(len, root_details.values())),
         "runnableRootCount": len(assignment_for_root),
-        "linuxOnlyRoots": sorted(
+        "omittedRoots": sorted(
             f"{package}::{name}" for package, names in root_details.items()
-            for name in names if name in linux_only.GO.get(package, ())
+            for name in names if (package, name) not in assignment_for_root
         ),
         "excludedBenchmarkCount": sum(len(item["excludedBenchmarks"]) for item in inventories),
         "historicallyWeightedCount": plan.get("historicalWeights", {}).get("usedCount"),
         "defaultWeightedCount": plan.get("historicalWeights", {}).get("defaultedCount"),
     }
     report["exitCodes"] = exit_report
+    if heavy_names & native.HEAVY and not getattr(args, "shadow", False):
+        inventory = {f"{pkg}::{name}" for pkg, names in root_details.items() for name in names}
+        inventory.update(f"{pkg}::{name}" for pkg, names in package_inventory["otherRoots"].items()
+                         for name in names)
+        omitted = set(report["inventory"]["omittedRoots"] + report["otherPackages"]["reviewedExcluded"])
+        skipped = set(report["shards"]["skipped"] + report["otherPackages"]["skipped"])
+        harness = read_json(args.other_results / "harness.json")
+        if not harness["all"] or not harness["passed"]:
+            raise ValueError("empty harness evidence")
+        report["skipped"] = sorted(skipped | (set(harness["all"]) - set(harness["passed"])))
+        report["coverage"] = sorted((inventory - omitted - skipped) | set(harness["passed"]))
+        if target.goos != "linux":
+            if not args.linux_report:
+                raise ValueError("missing Linux reference")
+            reference = read_json(args.linux_report)
+            if not reference["passed"] or reference["inventory"]["repositorySha"] != plan["repositorySha"] or \
+                    reference["inventory"]["targetEnvironment"] != targets.LINUX_AMD64.environment:
+                raise ValueError("invalid Linux reference")
+            native.require_coverage(omitted | (set(harness["all"]) - set(harness["passed"])),
+                                    reference["coverage"], reference["skipped"])
     report["passed"] = not failures
     return report
 
@@ -885,6 +907,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--shard-results", type=Path, required=True)
     parser.add_argument("--other-results", type=Path, required=True)
+    parser.add_argument("--linux-report", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--expected-repository-sha", required=True)
     parser.add_argument("--target", default=targets.DEFAULT.name, choices=sorted(targets.TARGETS))
@@ -909,7 +932,7 @@ def main(argv: list[str] | None = None) -> int:
     inventory = report["inventory"]
     print(
         f"{args.target} compiled roots: {inventory['runnableRootCount']}/{inventory['compiledRootCount']} "
-        f"assigned here, {len(inventory['linuxOnlyRoots'])} Linux-only"
+        f"assigned here, {len(inventory['omittedRoots'])} omitted here"
     )
     print(
         f"{targets.resolve(args.target).host_label} shard coverage and integrity verification passed"

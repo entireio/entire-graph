@@ -10,73 +10,20 @@ downloaded by independent standard runners of the same target, one per shard.
 
 ## Which tests run on each target
 
-Each required aggregate checks its own assignments. All three must pass.
-Use [the Go groups](portable_go.py) and [the original sweeps and Python
-methods](linux_only.py) to look up exact IDs. Names include their package or
-module and class. New tests run on every applicable host until reviewed.
+Linux runs every Go root, the complete fixture replay, all harness methods
+and the review helper. New tests default to Linux. The other hosts still
+build and inventory everything, but only execute exact [native exceptions](native.py).
+Add a package-qualified root or method beside its production boundary
+and reason. Prefer one real smoke test per boundary. Temporary files,
+a helper process or a Git fixture alone do not justify repeating a table.
 
-To compare selections on a head, inspect the verification artifacts,
-package and shard event streams, [runner](run_suites.py) discovery totals
-and native Rust logs. Report counts and skips separately on the change.
-
-### How to review a group
-
-1. Check the root, nested cases, helpers and reached production calls.
-   Inspect build tags, dispatched implementations, runtime defaults, path
-   handling, word size, native libraries and process boundaries. Compare
-   the per-host run and terminal events. Leave skipped, uncertain and
-   host-dependent cases native. A common name or result is insufficient.
-2. For equal production paths, add exact names to the appropriate group.
-   Keep all table rows on Linux. Document any representatives retained
-   on other hosts. Run the selection tests below.
-3. An exact name check catches renames and deletions. It cannot detect
-   a change in what a test exercises. When editing test data, helpers
-   or production paths, check the affected callers against both lists.
-   Remove the exception in the same change if a new host dependency
-   appears or the classification is uncertain.
-4. Keep native builds, vet, packaging, shell and companion smoke tests,
-   corpus partitions, allocation probes, process supervision and live
-   filesystem cases on their applicable hosts. Keep the entire mutation
-   module set, shadow selection and full Linux Cargo matrix independent.
-
-The heavy exceptions cover in-memory parsing, formatting,
-search and record checks, explicit target rules and fixture contents.
-The focused route table runs a child for isolation. Its input is a fixed
-source string and the child computes route facts and masks. Keep the
-seeded closure, unknown mask, asynchronous escape and switch fallthrough
-parents on every host to exercise the same launch, environment and result
-channel. Keep the child entry point native too. The interrupted-stream
-test checks real exit, EOF and termination behavior on each host.
-
-Reviewed roots in the other packages use fixed data or supplied targets.
-The hook program check supplies both OS values. Settings merge
-checks also need Windows because the running OS chooses the shell.
-Linux exercises the common Unix settings branch. The native shell tests
-still execute commands on their respective hosts.
-
-The Python exceptions use synthetic events, target
-arguments, timestamps, regular expressions and verifier mutations.
-Temporary directories transport the mutated evidence. Native controls
-still check complete and failed streams, absent roots, artifact layout,
-hashes, modes, kernel limits, subprocesses and timeouts. Both Unix hosts
-discover review helper tests. Linux runs all reviewed methods.
-
-### Enforcement
-
-The heavy planner and aggregate use every compiled name when checking
-the exact expressions. Linux requires the reviewed roots to pass.
-
-For non-heavy packages the first TestMain inventory invocation also
-reads the internal and external test files selected by the target's
-existing `go list -json ./...`. It records test and fuzz declarations and
-runnable examples in `package-inventory.json`. Examples with an explicit
-empty output count. Examples without expected output do not. This step
-neither builds nor starts non-heavy test binaries. Each host runs one
-test command. Linux runs unfiltered. Since Go applies `-skip` across
-packages, an unreviewed name collision fails selection. The aggregate
-reconciles the inventory with the policy, skip argument, exits and runs.
-Missing, duplicate and skipped reviewed cases fail verification,
-including skipped children. Ordinary native skips remain visible.
+The native aggregates download the same commit's Linux verification report.
+Every omission needs a Linux pass. A Linux skip can only stand for an
+explicit helper or separate gate, or a case assigned to the other native
+host. Missing IDs fail even for host-only build tags. The aggregate checks
+the full compiled lists against the planned and observed runs. Non-heavy
+packages use one anchored positive filter and reject cross-package name
+collisions. Keep native exceptions current as production calls change.
 
 Windows runs two exact Rust tests after companion upload, using the
 same GNU toolchain selected before cache lookup. macOS runs them after
@@ -110,7 +57,7 @@ the host platform, `go env`, and every artifact.
 | --- | --- | --- | --- |
 | Settings | `settings.json` | `settings.darwin-arm64.json` | `settings.linux-amd64.json` |
 | Weights | `historical-weights.json` | `historical-weights.darwin-arm64.json` | `historical-weights.darwin-arm64.json` (seed) |
-| Shards | 28 | 12 | 12 |
+| Shards | 4 | 2 | 12 |
 | Test binaries | `*.test.exe` | `*.test` | `*.test` |
 | Command budget | 30000 UTF-16 units | 262144 argv bytes | 131072 argv bytes |
 | Budget record | `commandLineUtf16Units` | `commandLineArgvBytes` | `commandLineArgvBytes` |
@@ -387,8 +334,7 @@ of its own saves one runner start at the end of the critical path.
 Each aggregate verifies the following conditions against its own evidence.
 
 - Shards partition the assigned roots exactly once. Every compiled root
-  must be assigned locally or appear on the reviewed Linux-only list.
-  Linux assigns those roots locally and requires them to pass.
+  must run locally or have coverage in the same commit’s Linux report.
 - Each assigned root has one top-level run and one terminal pass or
   permitted skip. Package processes start and finish with the planned
   multiplicity. Each non-heavy package has one test run.
