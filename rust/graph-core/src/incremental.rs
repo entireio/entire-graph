@@ -472,10 +472,7 @@ fn lookup_names_for_source(content: &[u8], symbols: &[crate::model::Symbol]) -> 
 // registrations and before the first file slot is replayed.
 pub(crate) fn check_routes(
     inv: &mut Inventory,
-    (handled, data): (
-        &std::collections::HashSet<String>,
-        &std::collections::HashSet<String>,
-    ),
+    handled: &std::collections::HashSet<String>,
     changed_masks: &std::collections::HashSet<String>,
 ) {
     if !inv.files.iter().any(|f| f.resolution.is_some()) {
@@ -483,11 +480,6 @@ pub(crate) fn check_routes(
     }
     let mut hash = Sha256::new();
     for name in handled.iter().collect::<BTreeSet<_>>() {
-        field(&mut hash, name.as_bytes());
-    }
-    // These paths mask literals in the tests of other files.
-    field(&mut hash, b"data");
-    for name in data.iter().collect::<BTreeSet<_>>() {
         field(&mut hash, name.as_bytes());
     }
     let digest: Fingerprint = hash.finalize().into();
@@ -570,7 +562,7 @@ mod tests {
         let mut inv = fixture();
         let registration = std::collections::HashSet::from(["GET /items".to_owned()]);
         let empty = std::collections::HashSet::new();
-        check_routes(&mut inv, (&registration, &empty), &empty);
+        check_routes(&mut inv, &registration, &empty);
         for pass in 0..4 {
             rows(&inv.files[0], pass)
                 .unwrap()
@@ -578,9 +570,9 @@ mod tests {
                 .push(Relation::default());
         }
         prepare(&inv, Sha256::new()).apply(&mut inv);
-        check_routes(&mut inv, (&registration, &empty), &empty);
+        check_routes(&mut inv, &registration, &empty);
         assert!(reused(&inv.files[0]));
-        check_routes(&mut inv, (&empty, &registration), &empty);
+        check_routes(&mut inv, &Default::default(), &empty);
         assert!(!reused(&inv.files[0]));
         for pass in 0..4 {
             assert!(rows(&inv.files[0], pass).unwrap().1.is_empty());
@@ -680,11 +672,7 @@ mod tests {
         }
         let handled = std::collections::HashSet::new();
         // Prime handled_routes digest on both files first.
-        check_routes(
-            &mut inv,
-            (&handled, &Default::default()),
-            &std::collections::HashSet::new(),
-        );
+        check_routes(&mut inv, &handled, &std::collections::HashSet::new());
         for f in &mut inv.files {
             let state = f.resolution.as_mut().unwrap();
             state.reused = true;
@@ -694,7 +682,7 @@ mod tests {
 
         let mut changed_masks = std::collections::HashSet::new();
         changed_masks.insert("dirty.go".to_owned());
-        check_routes(&mut inv, (&handled, &Default::default()), &changed_masks);
+        check_routes(&mut inv, &handled, &changed_masks);
 
         let dirty = inv.files[0].resolution.as_ref().unwrap();
         assert!(!dirty.reused);

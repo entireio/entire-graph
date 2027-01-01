@@ -1,8 +1,0 @@
-Ruby's fetch takes a key unless it is given a URL, or a path on a client, and a path that spells fetch keeps its text
-+ HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:/users
-- HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL
-+ HTTP_CALLS Ruby:app.rb:method:Api.items -> external:route:/api/fetch/items
-+ HTTP_CALLS Ruby:app.rb:method:Api.both -> external:route:/api/fetch/items/
-+ HTTP_CALLS Ruby:app.rb:method:Api.remote -> external:route:/v1/jobs
-- HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached
-+ HTTP_CALLS Ruby:app.rb:method:Api.listed -> external:route:/v2/items

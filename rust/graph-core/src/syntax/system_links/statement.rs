@@ -432,10 +432,12 @@ struct Frame {
     /// The first token inside parentheses where a table was due.
     tables: bool,
     items: usize,
+    /// Token that opened this query block, distinct across subqueries and UNION arms.
+    block: usize,
 }
 
 impl Frame {
-    fn new(ctes: usize, tables: bool) -> Self {
+    fn new(ctes: usize, tables: bool, block: usize) -> Self {
         Self {
             clause: Clause::Start,
             verb: Verb::None,
@@ -447,6 +449,7 @@ impl Frame {
             run: 0,
             tables,
             items: 0,
+            block,
         }
     }
 }
@@ -481,7 +484,7 @@ impl Scope {
 struct Found {
     site: Site,
     /// The target of an UPDATE or DELETE, which may name an alias.
-    target: bool,
+    target: Option<usize>,
 }
 
 /// The tables a string names, or None when it is not a SQL statement.
@@ -496,29 +499,13 @@ pub(super) fn read(text: &str) -> Option<Statement> {
     let punct = |i: usize, b: u8| tokens.get(i).is_some_and(|t| t.kind == Kind::Punct(b));
     let mut out = Statement::default();
     let mut found: Vec<Found> = Vec::new();
-    let mut aliases: HashSet<String> = HashSet::new();
+    let mut aliases = HashMap::<usize, HashSet<String>>::new();
+    let mut sources = HashMap::<usize, HashSet<String>>::new();
     let mut ctes = Scope::default();
-    let mut frames = vec![Frame::new(0, false)];
+    let mut frames = vec![Frame::new(0, false, 0)];
     let (mut verbs, mut upper, mut evidence, mut star) = (0usize, true, false, false);
     let mut created = Vec::new();
     let mut i = 0;
-    let mut finish = |found: &mut Vec<Found>, aliases: &mut HashSet<String>| {
-        // `FROM t, t.items` reads a column of t, not a table of schema t.
-        let tables: HashSet<String> = found
-            .iter()
-            .filter(|f| f.site.table.len() == 1)
-            .map(|f| f.site.table[0].clone())
-            .collect();
-        for f in found.drain(..) {
-            let first = &f.site.table[0];
-            let column =
-                f.site.table.len() > 1 && (aliases.contains(first) || tables.contains(first));
-            if !(column || f.target && f.site.table.len() == 1 && aliases.contains(first)) {
-                out.sites.push(f.site);
-            }
-        }
-        aliases.clear();
-    };
     while let Some(token) = tokens.get(i) {
         let depth = frames.len();
         let frame = frames.last_mut()?;
@@ -564,9 +551,8 @@ pub(super) fn read(text: &str) -> Option<Statement> {
                 if unfinished(frame.clause, frame.verb) {
                     return None;
                 }
-                finish(&mut found, &mut aliases);
                 ctes.truncate(0);
-                frames = vec![Frame::new(0, false)];
+                frames = vec![Frame::new(0, false, 0)];
                 i += 1;
                 continue;
             }
@@ -585,7 +571,7 @@ pub(super) fn read(text: &str) -> Option<Statement> {
                 }
                 frame.items += 1;
                 let base = ctes.names.len();
-                frames.push(Frame::new(base, tables));
+                frames.push(Frame::new(base, tables, i));
                 i += 1;
                 continue;
             }
@@ -669,6 +655,7 @@ pub(super) fn read(text: &str) -> Option<Statement> {
                 verbs += 1;
                 upper &= shouted;
                 frame.verb = verb;
+                frame.block = i;
                 frame.items = 0;
                 frame.aliased = false;
                 i += 1;
@@ -771,9 +758,25 @@ pub(super) fn read(text: &str) -> Option<Statement> {
                 let (name, end) = object(text, &tokens, i)?;
                 let function = punct(end, b'(') && frame.verb != Verb::Insert;
                 if let Some(table) = name.filter(|_| !function) {
-                    if table.len() > 1 || !ctes.holds(&table[0]) {
+                    // FROM t, t.items reads a column of t. Only earlier sources
+                    // in this block can qualify a column. The alias in
+                    // FROM app.audit AS app cannot hide its own schema.
+                    let first = &table[0];
+                    let column = table.len() > 1
+                        && (sources.get(&frame.block).is_some_and(|s| s.contains(first))
+                            || aliases.get(&frame.block).is_some_and(|a| a.contains(first)));
+                    if table.len() == 1 && !write {
+                        sources
+                            .entry(frame.block)
+                            .or_default()
+                            .insert(first.clone());
+                    }
+                    if !column && (table.len() > 1 || !ctes.holds(first)) {
                         found.push(Found {
-                            target: write && matches!(frame.verb, Verb::Update | Verb::Delete),
+                            target: (write
+                                && table.len() == 1
+                                && matches!(frame.verb, Verb::Update | Verb::Delete))
+                            .then_some(frame.block),
                             site: Site {
                                 offset: token.start,
                                 table,
@@ -862,7 +865,10 @@ pub(super) fn read(text: &str) -> Option<Statement> {
                             // An alias may follow, whatever it is called.
                             let alias = tokens.get(i)?;
                             if matches!(alias.kind, Kind::Word | Kind::Quoted) {
-                                aliases.insert(plain(text, alias));
+                                aliases
+                                    .entry(frame.block)
+                                    .or_default()
+                                    .insert(plain(text, alias));
                                 frame.aliased = true;
                                 i += 1;
                             } else if alias.kind != Kind::Hole {
@@ -879,7 +885,10 @@ pub(super) fn read(text: &str) -> Option<Statement> {
                             if frame.aliased || !alias(&word) || frame.verb == Verb::Insert {
                                 return None;
                             }
-                            aliases.insert(plain(text, token));
+                            aliases
+                                .entry(frame.block)
+                                .or_default()
+                                .insert(plain(text, token));
                             frame.aliased = true;
                         }
                         _ if after => return None,
@@ -896,7 +905,17 @@ pub(super) fn read(text: &str) -> Option<Statement> {
     if verbs == 0 && created.is_empty() || frames.len() == 1 && unfinished(root.clause, root.verb) {
         return None;
     }
-    finish(&mut found, &mut aliases);
+    // An UPDATE or DELETE target may name an alias introduced later
+    // by FROM, but only in the same statement and query block.
+    for f in found {
+        if !f
+            .target
+            .and_then(|block| aliases.get(&block))
+            .is_some_and(|a| a.contains(&f.site.table[0]))
+        {
+            out.sites.push(f.site);
+        }
+    }
     out.strong = upper || evidence;
     out.star = star;
     out.created = created;
@@ -946,6 +965,9 @@ fn comma_before(tokens: &[Token], i: usize) -> bool {
 /// The name of an alias, folded as table names are.
 fn plain(text: &str, token: &Token) -> String {
     match token.kind {
+        Kind::Quoted if text[token.start..].starts_with('[') => {
+            text[token.start + 1..token.end - 1].to_ascii_lowercase()
+        }
         Kind::Quoted => text[token.start + 1..token.end - 1].to_owned(),
         _ => text[token.start..token.end].to_ascii_lowercase(),
     }
@@ -1120,6 +1142,17 @@ mod tests {
             ("SELECT * FROM unnest($1) AS users", ""),
             ("SELECT * FROM generate_series(1, 2) users", ""),
             ("SELECT * FROM t, t.items", "t"),
+            ("SELECT * FROM app.audit AS app", "app.audit"),
+            ("SELECT * FROM app.audit app, app.items", "app.audit"),
+            ("SELECT * FROM users AS app, app.items", "users"),
+            ("SELECT * FROM users AS [APP], [app].[items]", "users"),
+            ("SELECT * FROM app.audit JOIN users AS app ON true", "app.audit users"),
+            ("SELECT * FROM users app UNION SELECT * FROM app.audit", "users app.audit"),
+            ("SELECT * FROM (SELECT * FROM users app) q JOIN app.audit ON true", "users app.audit"),
+            ("SELECT * FROM users app; SELECT * FROM app.audit", "users app.audit"),
+            ("UPDATE app.audit AS app SET id = 3", "app.audit!"),
+            ("UPDATE u SET id = (SELECT id FROM users u)", "u! users"),
+            ("DELETE FROM u FROM users AS u", "users"),
         ] {
             assert_eq!(tables(sql).join(" "), want, "{sql}");
         }

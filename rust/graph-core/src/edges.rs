@@ -17,7 +17,6 @@ macro_rules! re {
         &*RE
     }};
 }
-pub(crate) use re as pattern_re;
 mod apex;
 #[cfg(test)]
 mod bare_call_tests;
@@ -41,7 +40,7 @@ pub(crate) mod services;
 pub(crate) mod signature;
 mod solidity;
 mod specialists;
-pub(crate) mod sql_tables;
+mod sql_tables;
 mod swift_exposure;
 mod templates;
 pub(crate) mod test_calls;

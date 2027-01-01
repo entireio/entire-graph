@@ -38,9 +38,6 @@ fn http_client_re() -> &'static regex::Regex {
         r#"(?i)(\bfetch\s*\(|\baxios\b|\brequests\s*\.|\bhttpx\b|\bhttp::\s*(get|post|put|patch|delete|head)\s*\(|\bhttp\.(get|post|put|patch|delete|head)\b|\.(get|post|put|patch|delete|head)(?:fromjson|asjson)?async(?:<[^>]+>)?\s*\(|\bhttpclient\b|\bresttemplate\b|\bwebclient\b|\bgot\s*\(|\bky\s*\()"#
     )
 }
-fn ruby_client_re() -> &'static regex::Regex {
-    re!(r"\b(?:Faraday|HTTParty|RestClient|Excon|Typhoeus)\.(?:get|post|put|patch|delete|head)\b")
-}
 fn http_verb_re() -> &'static regex::Regex {
     re!(
         r#"(?i)\b(?:http\.|http::\s*|requests\.|httpx\.|axios\.)?(get|post|put|patch|delete|head)(?:fromjson|asjson)?(?:async)?(?:<[^>]+>)?\s*\("#
@@ -189,34 +186,6 @@ mod tests {
         assert!(rows[0].to_id.ends_with("query viewer"));
     }
 }
-/// The matches of a client pattern in a line. Ruby has no global `fetch`:
-/// `ENV.fetch` and `Hash#fetch` take a key, so only one given a URL counts, or
-/// one given a path on a receiver that is named as a client.
-fn calls<'t>(s: &Symbol, pattern: &regex::Regex, line: &'t str) -> Vec<regex::Captures<'t>> {
-    let key = |at: usize| {
-        s.language == "Ruby"
-            && re!(r#"^fetch\s*\("#).is_match(&line[at..])
-            && !re!(r#"^fetch\s*\(\s*["']https?://"#).is_match(&line[at..])
-            && !(re!(r#"^fetch\s*\(\s*["']/"#).is_match(&line[at..])
-                && re!(r"(?:[Cc]lient|[Hh]ttp|HTTP)(?:\.new(?:\([^()]*\))?)?&?\.$")
-                    .is_match(&line[..at]))
-    };
-    let (mut out, mut at) = (Vec::new(), 0);
-    while let Some(c) = pattern.captures_at(line, at) {
-        let Some(m) = c.get(0) else { break };
-        if key(m.start()) {
-            // A client may still follow among its arguments.
-            at = m.start() + "fetch".len();
-        } else {
-            at = m.end().max(m.start() + 1);
-            out.push(c);
-        }
-        if !line.is_char_boundary(at) {
-            break;
-        }
-    }
-    out
-}
 pub(super) fn scan(
     s: &Symbol,
     block: &str,
@@ -230,11 +199,10 @@ pub(super) fn scan(
         return;
     }
     if !is_type(s) {
-        for line in block.split('\n').filter(|l| {
-            l.contains(['(', '\'', '"'])
-                && (!calls(s, http_client_re(), l).is_empty()
-                    || s.language == "Ruby" && ruby_client_re().is_match(l))
-        }) {
+        for line in block
+            .split('\n')
+            .filter(|l| l.contains(['(', '\'', '"']) && http_client_re().is_match(l))
+        {
             let method = http_verb_re()
                 .captures(line)
                 .map_or_else(|| "GET".into(), |c| c[1].to_ascii_uppercase());
@@ -265,7 +233,7 @@ pub(super) fn scan(
                 http_call_path_join_arg_re(),
                 http_call_arg_re(),
             ] {
-                for c in calls(s, pattern, line) {
+                for c in pattern.captures_iter(line) {
                     let arg = c[1].trim();
                     if ['\'', '"']
                         .iter()

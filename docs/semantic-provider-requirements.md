@@ -440,16 +440,10 @@ Relation vocabulary:
   from every same-named candidate when they agree; otherwise `INHERITS` alone
   names the unresolved supertype and its reason says the kind is undetermined.
 - `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`,
-  or a Go type satisfies a named interface. In the full profile, a class or
-  type built on the server code generated from a `.proto` service implements
-  that service (evidence `grpc_service`).
+  or a Go type satisfies a named interface.
 - `OVERRIDES` — a method that redefines a same-named method on a resolved
   supertype (derived from EXTENDS/IMPLEMENTS; only when both the supertype and
-  its methods are known local symbols). A method of a gRPC server overrides
-  the rpc it serves (evidence `grpc_method`), and a call of a generated
-  client's method is a `CALLS` edge to the rpc (evidence `grpc_client_call`).
-  All three are 0.9 `import_resolved` when the file's import or package names
-  the code generated from that `.proto` file, 0.8 `name_only` otherwise.
+  its methods are known local symbols).
 - `READS_FIELD` / `WRITES_FIELD` / `ACCESSES` — a function/method reads, writes
   (assignment target), or takes the address of a field. The `receiver.field`
   access is resolved to a known local field via the receiver's type (this/self,
@@ -518,14 +512,13 @@ Relation vocabulary:
   literals (`X.class`, `X::class`), PHP `instanceof`, `catch` types and
   `X::CONST` or `X::$static` access, and C# `typeof(X)` and type arguments in
   code (`Get<X>()`, `new List<X>()`) relate the enclosing declaration. In full-profile Rust snapshots, a SQL table, view or routine
-  also uses this edge for a referenced table. The file owns standalone
+  also uses this edge for a referenced table or a view it reads. The file owns standalone
   statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
   reads (`sql_read`) and writes (`sql_write`). A unique schema definition
   takes precedence over migration copies. Ambiguous targets are skipped.
-  A function whose string literal is a SQL statement uses the tables and views
-  the statement names, with the same evidence kinds, and a mapped class uses
-  the table it names (`orm_table`); see
-  [language support](language-support.md#sql-tables-used-by-code).
+  Only tests and fixtures can use a declaration found solely in test or
+  fixture files. They prefer a production declaration when one exists.
+  A foreign key must reference a table, even when a view has the same name.
   In full-profile TypeScript snapshots, the Rust engine uses `signature`
   evidence for callable annotations and `body` evidence for references
   inside the callable, including local annotations, casts, type arguments
@@ -643,9 +636,7 @@ Relation vocabulary:
   listeners are excluded. A literal `$emit('saved')` in a handler yields
   `EMITS` from that component. A GDScript signal connected to a method of the
   connecting script yields `LISTENS_ON` from that method to the signal
-  declaration in the full profile. In the full profile a literal Kafka topic
-  given to a Kafka client the file imports is a channel too (evidence
-  `kafka_topic`, confidence 0.7). Weak naming patterns carry confidence 0.6
+  declaration in the full profile. Weak naming patterns carry confidence 0.6
   and a `WEAK_PATTERN` code.
 - `HANDLES_TOOL`
 - `RESOURCE_DEPENDS_ON` — a Terraform/HCL block (resource/module) that

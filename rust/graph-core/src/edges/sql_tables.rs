@@ -1,212 +1,20 @@
-//! A SQL table defines the row type consumed by a view, constraint or query.
+//! A SQL table or view defines the row type consumed by a view, constraint or query.
 //! Use the full profile's existing type-dependency family so impact follows it.
 //! File endpoints own standalone statements, as for package initializers.
 use super::*;
 
-fn table_key(table: &Symbol, file: &File) -> Vec<String> {
-    // Keep identifier boundaries until we emit evidence. "Sales.Orders"
-    // is one table name, distinct from a schema-qualified "Sales"."Orders".
-    // Signatures collapse whitespace even inside a quoted identifier.
-    let source = file
-        .content
-        .get(table.source_start_byte..table.source_end_byte)
-        .filter(|text| !text.is_empty())
-        .and_then(|text| std::str::from_utf8(text).ok())
-        .unwrap_or(&table.signature);
-    let signature = crate::syntax::sql_tables::declaration_text(source);
-    let fallback = || {
-        table
-            .qualified_name
-            .split('.')
-            .map(str::to_ascii_lowercase)
-            .collect()
-    };
-    let Some(header) = re!(r"(?i)\b(?:table|view)\s+(?:if\s+not\s+exists\s+)?").find(&signature)
-    else {
-        return fallback();
-    };
-    let mut spelling = signature[header.end()..].trim_start();
-    let mut parts = Vec::new();
-    loop {
-        let Some(token) = re!(r#"^(?:"(?:""|[^"])*"|`(?:``|[^`])*`|[^\s.("`]+)"#).find(spelling)
-        else {
-            return fallback();
-        };
-        let part = token.as_str();
-        parts.push(if part.starts_with(['"', '`']) {
-            part[1..part.len() - 1].to_owned()
-        } else {
-            part.to_ascii_lowercase()
-        });
-        let Some(next) = spelling[token.end()..].trim_start().strip_prefix('.') else {
-            break;
-        };
-        spelling = next.trim_start();
-    }
-    parts
-}
+#[path = "../next/lang/data/query_tables.rs"]
+mod query_tables;
+pub(super) use query_tables::Catalog as Tables;
+use query_tables::{table_key, uses};
 
-/// A dependency on the row type a table or view defines.
-pub(crate) fn uses(
-    from: &str,
-    path: &str,
-    target: &Symbol,
-    qualified: bool,
-    reason: &str,
-) -> Relation {
-    Relation {
-        record_type: "relation",
-        from_id: from.into(),
-        to_id: target.id.clone(),
-        kind: "USES_TYPE".into(),
-        confidence: if qualified { 0.95 } else { 0.8 },
-        reason: reason.into(),
-        relation_scope: if path == target.file_path.as_str() {
-            "file"
-        } else if directory(path) == directory(&target.file_path) {
-            "module"
-        } else {
-            "workspace"
-        }
-        .into(),
-        resolution: if qualified { "exact" } else { "name_only" }.into(),
-        target_kind: "symbol".into(),
-        provenance: "EXTRACTED".into(),
-        ..Default::default()
-    }
-}
-
-type Names<'a> = HashMap<Vec<String>, Option<&'a Symbol>>;
-
-/// The declarations of some of the repository's SQL files by name.
-fn declared<'a>(
-    inv: &'a Inventory,
-    files: impl Fn(&File) -> bool,
-    keep: impl Fn(&Symbol) -> bool + Copy,
-    key: impl Fn(Vec<String>) -> Vec<String>,
-) -> Names<'a> {
-    let mut index = Names::new();
-    // Prefer a unique canonical definition over copies in migrations.
-    // Short-name resolution still has to consider every distinct schema.
-    let mut definitions = HashMap::new();
-    for (file, table) in inv
-        .files
-        .iter()
-        .filter(|f| !f.skip && f.language == "SQL" && files(f))
-        .flat_map(|f| {
-            f.symbols
-                .iter()
-                .filter(move |s| keep(s))
-                .map(move |s| (f, s))
-        })
-    {
-        let name = key(table_key(table, file));
-        let migration = full_calls::sql::derived(&table.file_path);
-        definitions
-            .entry(name)
-            .and_modify(|(derived, candidate)| {
-                if *derived && !migration {
-                    *derived = false;
-                    *candidate = Some(table);
-                } else if *derived == migration {
-                    *candidate = None;
-                }
-            })
-            .or_insert((migration, Some(table)));
-    }
-    for (name, (_, candidate)) in definitions {
-        if name.len() > 1 {
-            index
-                .entry(name[name.len() - 1..].to_vec())
-                .and_modify(|s| *s = None)
-                .or_insert(candidate);
-        }
-        index
-            .entry(name)
-            .and_modify(|s| *s = None)
-            .or_insert(candidate);
-    }
-    index
-}
-
-#[derive(Default)]
-pub(crate) struct Tables<'a> {
-    // None means ambiguous. Do not guess a search_path across schema files.
-    names: Names<'a>,
-    // Tables only test files and fixtures declare, for queries of test code.
-    tested: Names<'a>,
-}
-
-/// Whether a file belongs to tests or to the data they load.
-fn test_file(path: &str) -> bool {
-    let mut directories = path.split('/').rev().skip(1);
-    crate::syntax::js_scopes::specs::test_path(path)
-        || directories.any(|d| {
-            matches!(
-                d.to_ascii_lowercase().as_str(),
-                "fixture" | "fixtures" | "__fixtures__"
-            )
-        })
-}
-
-impl<'a> Tables<'a> {
-    pub(super) fn new(inv: &'a Inventory) -> Self {
-        Self {
-            names: declared(inv, |_| true, |s| s.kind == "table", |key| key),
-            ..Default::default()
-        }
-    }
-
-    /// The tables and views of the repository's SQL files, for a query
-    /// written in another language. Such a query spells a T-SQL name with or
-    /// without brackets, whichever its declaration has. A table that a test
-    /// or a fixture creates is no declaration of the repository's schema.
-    pub(crate) fn queried(inv: &'a Inventory) -> Self {
-        let read = |tests: bool| {
-            declared(
-                inv,
-                |f| test_file(&f.path) == tests,
-                |s| matches!(s.kind.as_str(), "table" | "view"),
-                |key| {
-                    key.into_iter()
-                        .map(|part| {
-                            match part.strip_prefix('[').and_then(|p| p.strip_suffix(']')) {
-                                Some(inner) => inner.to_ascii_lowercase(),
-                                None => part,
-                            }
-                        })
-                        .collect()
-                },
-            )
-        };
-        Self {
-            names: read(false),
-            tested: read(true),
-        }
-    }
-
-    /// The one declaration of a name the code of a file can mean. Test code
-    /// reaches the tables of tests where the schema has none of that name.
-    pub(crate) fn get(&self, name: &[String], path: &str) -> Option<&'a Symbol> {
-        match self.names.get(name) {
-            Some(found) => *found,
-            None if self.tested.contains_key(name) && test_file(path) => {
-                self.tested.get(name).copied().flatten()
-            }
-            None => None,
-        }
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.names.is_empty() && self.tested.is_empty()
-    }
-
+impl Tables<'_> {
     pub(super) fn resolve(
         &self,
         f: &File,
         emit: &mut dyn FnMut(Relation),
     ) -> Result<(), Diagnostic> {
-        if self.names.is_empty() {
+        if self.reads().is_empty() {
             return Ok(());
         }
         let mut owners: Vec<_> = f
@@ -218,13 +26,16 @@ impl<'a> Tables<'a> {
         let mut edges = Vec::<Relation>::new();
         let mut seen = HashMap::new();
         crate::syntax::sql_tables::references(f, |site| {
-            let Some(&Some(target)) = self.names.get(&site.table) else {
+            let Some(target) = self.for_site(site.kind).get(&site.table, &f.path) else {
                 return;
             };
             let (from, path) = if let Some(alter) = site.alter {
-                let Some(&Some(owner)) = self.names.get(&alter) else {
+                let Some(owner) = self.tables.get(&alter, &f.path) else {
                     return;
                 };
+                if !query_tables::visible_from(owner, target) {
+                    return;
+                }
                 (&owner.id, owner.file_path.as_str())
             } else {
                 let i = owners.partition_point(|s| s.source_start_byte <= site.offset);
@@ -236,9 +47,9 @@ impl<'a> Tables<'a> {
                     && owner.is_none_or(|s| {
                         s.kind != "table"
                             || self
-                                .names
-                                .get(&table_key(s, f))
-                                .is_some_and(|owner| owner.is_some_and(|t| t.id == target.id))
+                                .tables
+                                .get(&table_key(s, f), &f.path)
+                                .is_some_and(|t| t.id == target.id)
                     })
                 {
                     return;

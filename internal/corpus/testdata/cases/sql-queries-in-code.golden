@@ -1,132 +1,25 @@
-stats files=11 parsed=11 symbols=40 relations=74 partial_failures=0 completeness=ok
-languages C#=semantic Go=semantic Java=semantic JavaScript=semantic Python=semantic Ruby=semantic Rust=semantic SQL=semantic TypeScript=semantic
-file "cs/Store.cs" C#
+stats files=3 parsed=3 symbols=8 relations=11 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "db/constraints.sql" SQL
+file "db/report.sql" SQL
 file "db/schema.sql" SQL
-file "go/store.go" Go
-file "java/Store.java" Java
-file "py/models.py" Python
-file "py/own.py" Python
-file "py/store.py" Python
-file "rb/usr.rb" Ruby
-file "rs/store.rs" Rust
-file "web/db.ts" TypeScript
-file "web/plain.js" JavaScript
-external external:import:javax.persistence.* import "javax.persistence.*"
-external external:import:textwrap import "textwrap"
-external external:type:Base type "Base"
-external external:type:Model type "Model"
-symbol C#:cs/Store.cs:class:Store 1-5 "class Store"
-symbol C#:cs/Store.cs:method:Store.Load 2-4 "void Load(IDbConnection c, int id)" qualified "Store.Load" in C#:cs/Store.cs:class:Store
+symbol SQL:db/constraints.sql:table:details 1-1 "CREATE TABLE details (id int REFERENCES active(id))"
+symbol SQL:db/report.sql:view:report 1-1 "CREATE VIEW report AS SELECT * FROM active"
 symbol SQL:db/schema.sql:table:users 1-1 "CREATE TABLE users (id int, email text)"
 symbol SQL:db/schema.sql:table:orders 2-2 "CREATE TABLE orders (id int)"
 symbol SQL:db/schema.sql:table:app.audit 3-3 "CREATE TABLE app.audit (id int)" qualified "app.audit"
 symbol SQL:db/schema.sql:table:a.dup 4-4 "CREATE TABLE a.dup (id int)" qualified "a.dup"
 symbol SQL:db/schema.sql:table:b.dup 5-5 "CREATE TABLE b.dup (id int)" qualified "b.dup"
 symbol SQL:db/schema.sql:view:active 6-6 "CREATE VIEW active AS SELECT * FROM users"
-symbol Go:go/store.go:type:User 3-3 "User struct{ ID int }"
-symbol Go:go/store.go:field:User.ID 3-3 "ID int" qualified "User.ID" in Go:go/store.go:type:User
-symbol Go:go/store.go:method:User.TableName 5-5 "func (User) TableName() string" qualified "User.TableName" in Go:go/store.go:type:User
-symbol Go:go/store.go:function:Load 7-7 "func Load(db DB)"
-symbol Go:go/store.go:function:Fail 9-9 "func Fail() error"
-symbol Java:java/Store.java:class:Audit 3-4 "@Table(name = \"audit\", schema = \"app\") class Audit"
-symbol Java:java/Store.java:class:Store 6-14 "class Store"
-symbol Java:java/Store.java:method:Store.load 7-9 "void load(JdbcTemplate j)" qualified "Store.load" in Java:java/Store.java:class:Store
-symbol Java:java/Store.java:method:Store.entity 11-13 "void entity(EntityManager m)" qualified "Store.entity" in Java:java/Store.java:class:Store
-symbol Python:py/models.py:class:User 1-2 "class User(Base)"
-symbol Python:py/models.py:class:Order 5-7 "class Order(models.Model)"
-symbol Python:py/models.py:class:Order.Meta 6-7 "class Meta" qualified "Order.Meta" in Python:py/models.py:class:Order
-symbol Python:py/models.py:class:Computed 10-11 "class Computed(Base)"
-symbol Python:py/own.py:function:own 1-3 "def own(cur)"
-symbol Python:py/store.py:function:load 4-5 "def load(cur)"
-symbol Python:py/store.py:function:join 8-13 "def join(cur)"
-symbol Python:py/store.py:function:qualified 16-17 "def qualified(cur, cols)"
-symbol Python:py/store.py:function:documented 20-22 "def documented()"
-symbol Python:py/store.py:function:logged 25-27 "def logged(log)"
-symbol Python:py/store.py:function:prose 30-31 "def prose(ui)"
-symbol Python:py/store.py:function:interpolated 34-38 "def interpolated(cur, table)"
-symbol Python:py/store.py:function:shadowed 41-43 "def shadowed(cur)"
-symbol Python:py/store.py:function:unclear 46-48 "def unclear(cur)"
-symbol Ruby:rb/usr.rb:class:Usr 1-9 "class Usr < ApplicationRecord"
-symbol Ruby:rb/usr.rb:method:Usr.all 3-8 "def all" qualified "Usr.all" in Ruby:rb/usr.rb:class:Usr
-symbol Rust:rs/store.rs:function:load 1-3 "pub async fn load(db: &Pool)"
-symbol Rust:rs/store.rs:function:said 5-7 "pub fn said()"
-symbol TypeScript:web/db.ts:function:tagged 1-3 "async function tagged(sql: any)"
-symbol TypeScript:web/db.ts:function:update 4-7 "async function update(db: any)"
-symbol TypeScript:web/db.ts:function:dynamic 8-10 "function dynamic(sql: any, table: string)"
-symbol TypeScript:web/db.ts:function:failed 11-13 "function failed()"
-symbol JavaScript:web/plain.js:function:rows 1-3 "function rows(db)"
-CONTAINS C#:cs/Store.cs:class:Store -> C#:cs/Store.cs:method:Store.Load exact 1 file/symbol
-CONTAINS Go:go/store.go:type:User -> Go:go/store.go:field:User.ID exact 1 file/symbol
-CONTAINS Go:go/store.go:type:User -> Go:go/store.go:method:User.TableName exact 1 file/symbol
-CONTAINS Java:java/Store.java:class:Store -> Java:java/Store.java:method:Store.entity exact 1 file/symbol
-CONTAINS Java:java/Store.java:class:Store -> Java:java/Store.java:method:Store.load exact 1 file/symbol
-CONTAINS Python:py/models.py:class:Order -> Python:py/models.py:class:Order.Meta exact 1 file/symbol
-CONTAINS Ruby:rb/usr.rb:class:Usr -> Ruby:rb/usr.rb:method:Usr.all exact 1 file/symbol
-DEFINES file:cs/Store.cs -> C#:cs/Store.cs:class:Store exact 1 file/symbol
-DEFINES file:cs/Store.cs -> C#:cs/Store.cs:method:Store.Load exact 1 file/symbol
+DEFINES file:db/constraints.sql -> SQL:db/constraints.sql:table:details exact 1 file/symbol
+DEFINES file:db/report.sql -> SQL:db/report.sql:view:report exact 1 file/symbol
 DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:a.dup exact 1 file/symbol
 DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:app.audit exact 1 file/symbol
 DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:b.dup exact 1 file/symbol
 DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:orders exact 1 file/symbol
 DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:users exact 1 file/symbol
 DEFINES file:db/schema.sql -> SQL:db/schema.sql:view:active exact 1 file/symbol
-DEFINES file:go/store.go -> Go:go/store.go:field:User.ID exact 1 file/symbol
-DEFINES file:go/store.go -> Go:go/store.go:function:Fail exact 1 file/symbol
-DEFINES file:go/store.go -> Go:go/store.go:function:Load exact 1 file/symbol
-DEFINES file:go/store.go -> Go:go/store.go:method:User.TableName exact 1 file/symbol
-DEFINES file:go/store.go -> Go:go/store.go:type:User exact 1 file/symbol
-DEFINES file:java/Store.java -> Java:java/Store.java:class:Audit exact 1 file/symbol
-DEFINES file:java/Store.java -> Java:java/Store.java:class:Store exact 1 file/symbol
-DEFINES file:java/Store.java -> Java:java/Store.java:method:Store.entity exact 1 file/symbol
-DEFINES file:java/Store.java -> Java:java/Store.java:method:Store.load exact 1 file/symbol
-DEFINES file:py/models.py -> Python:py/models.py:class:Computed exact 1 file/symbol
-DEFINES file:py/models.py -> Python:py/models.py:class:Order exact 1 file/symbol
-DEFINES file:py/models.py -> Python:py/models.py:class:Order.Meta exact 1 file/symbol
-DEFINES file:py/models.py -> Python:py/models.py:class:User exact 1 file/symbol
-DEFINES file:py/own.py -> Python:py/own.py:function:own exact 1 file/symbol
-DEFINES file:py/store.py -> Python:py/store.py:function:documented exact 1 file/symbol
-DEFINES file:py/store.py -> Python:py/store.py:function:interpolated exact 1 file/symbol
-DEFINES file:py/store.py -> Python:py/store.py:function:join exact 1 file/symbol
-DEFINES file:py/store.py -> Python:py/store.py:function:load exact 1 file/symbol
-DEFINES file:py/store.py -> Python:py/store.py:function:logged exact 1 file/symbol
-DEFINES file:py/store.py -> Python:py/store.py:function:prose exact 1 file/symbol
-DEFINES file:py/store.py -> Python:py/store.py:function:qualified exact 1 file/symbol
-DEFINES file:py/store.py -> Python:py/store.py:function:shadowed exact 1 file/symbol
-DEFINES file:py/store.py -> Python:py/store.py:function:unclear exact 1 file/symbol
-DEFINES file:rb/usr.rb -> Ruby:rb/usr.rb:class:Usr exact 1 file/symbol
-DEFINES file:rb/usr.rb -> Ruby:rb/usr.rb:method:Usr.all exact 1 file/symbol
-DEFINES file:rs/store.rs -> Rust:rs/store.rs:function:load exact 1 file/symbol
-DEFINES file:rs/store.rs -> Rust:rs/store.rs:function:said exact 1 file/symbol
-DEFINES file:web/db.ts -> TypeScript:web/db.ts:function:dynamic exact 1 file/symbol
-DEFINES file:web/db.ts -> TypeScript:web/db.ts:function:failed exact 1 file/symbol
-DEFINES file:web/db.ts -> TypeScript:web/db.ts:function:tagged exact 1 file/symbol
-DEFINES file:web/db.ts -> TypeScript:web/db.ts:function:update exact 1 file/symbol
-DEFINES file:web/plain.js -> JavaScript:web/plain.js:function:rows exact 1 file/symbol
-EXTENDS Python:py/models.py:class:Computed -> external:type:Base name_only 0.8 external/external
-EXTENDS Python:py/models.py:class:Order -> external:type:Model name_only 0.8 external/external
-EXTENDS Python:py/models.py:class:User -> external:type:Base name_only 0.8 external/external
-IMPORTS file:java/Store.java -> external:import:javax.persistence.* name_only 0.8 external/external
-IMPORTS file:py/store.py -> external:import:textwrap name_only 0.8 external/external
-INHERITS Python:py/models.py:class:Computed -> external:type:Base name_only 0.8 external/external
-INHERITS Python:py/models.py:class:Order -> external:type:Model name_only 0.8 external/external
-INHERITS Python:py/models.py:class:User -> external:type:Base name_only 0.8 external/external
-USES_TYPE C#:cs/Store.cs:method:Store.Load -> SQL:db/schema.sql:table:orders name_only 0.8 workspace/symbol
-USES_TYPE Go:go/store.go:function:Load -> SQL:db/schema.sql:table:users name_only 0.8 workspace/symbol
-USES_TYPE Go:go/store.go:method:User.TableName -> Go:go/store.go:type:User exact 0.85 file/symbol
-USES_TYPE Go:go/store.go:type:User -> SQL:db/schema.sql:table:users name_only 0.8 workspace/symbol
-USES_TYPE Java:java/Store.java:class:Audit -> SQL:db/schema.sql:table:app.audit exact 0.95 workspace/symbol
-USES_TYPE Java:java/Store.java:method:Store.load -> SQL:db/schema.sql:table:orders name_only 0.8 workspace/symbol
-USES_TYPE JavaScript:web/plain.js:function:rows -> SQL:db/schema.sql:table:orders name_only 0.8 workspace/symbol
-USES_TYPE Python:py/models.py:class:Order -> SQL:db/schema.sql:table:orders name_only 0.8 workspace/symbol
-USES_TYPE Python:py/models.py:class:User -> SQL:db/schema.sql:table:users name_only 0.8 workspace/symbol
-USES_TYPE Python:py/store.py:function:join -> SQL:db/schema.sql:table:orders name_only 0.8 workspace/symbol
-USES_TYPE Python:py/store.py:function:join -> SQL:db/schema.sql:view:active name_only 0.8 workspace/symbol
-USES_TYPE Python:py/store.py:function:load -> SQL:db/schema.sql:table:users name_only 0.8 workspace/symbol
-USES_TYPE Python:py/store.py:function:qualified -> SQL:db/schema.sql:table:app.audit exact 0.95 workspace/symbol
-USES_TYPE Ruby:rb/usr.rb:class:Usr -> SQL:db/schema.sql:table:users name_only 0.8 workspace/symbol
-USES_TYPE Ruby:rb/usr.rb:method:Usr.all -> SQL:db/schema.sql:table:orders name_only 0.8 workspace/symbol
-USES_TYPE Rust:rs/store.rs:function:load -> SQL:db/schema.sql:table:users name_only 0.8 workspace/symbol
+USES_TYPE SQL:db/report.sql:view:report -> SQL:db/schema.sql:view:active name_only 0.8 module/symbol
 USES_TYPE SQL:db/schema.sql:view:active -> SQL:db/schema.sql:table:users name_only 0.8 file/symbol
-USES_TYPE TypeScript:web/db.ts:function:tagged -> SQL:db/schema.sql:table:users name_only 0.8 workspace/symbol
-USES_TYPE TypeScript:web/db.ts:function:update -> SQL:db/schema.sql:table:orders name_only 0.8 workspace/symbol
-records sha256 f40e3064efb3c17ae911e3c88e0729a0b75e4e0c807296d07157fda757706608
+USES_TYPE file:db/report.sql -> SQL:db/schema.sql:table:app.audit exact 0.95 module/symbol
+records sha256 acadc61a58a495a6619414ec9a330ed28070c9300a050e02a2f72357b723f794

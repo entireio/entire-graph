@@ -1,5 +1,0 @@
-A Kafka client the file imports shares its topic's channel between producer and listener, the same calls elsewhere name no topic; a subscription is no Tornado route and Ruby's ENV.fetch no HTTP request
-+ EMITS Java:java/Orders.java:method:Orders.created -> external:channel:orders.created
-+ LISTENS_ON Java:java/Orders.java:method:Orders.listen -> external:channel:orders.created
-+ LISTENS_ON Python:py/worker.py:function:work -> external:channel:orders.created
-+ EMITS TypeScript:web/orders.ts:function:publish -> external:channel:orders.created

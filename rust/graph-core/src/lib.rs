@@ -788,7 +788,7 @@ fn resolve_runtime(
             .filter(|s| s.kind == "route")
             .map(|s| s.name.clone()),
     );
-    incremental::check_routes(inv, (&routes.handled, &routes.data), &routes.changed_masks);
+    incremental::check_routes(inv, &routes.handled, &routes.changed_masks);
     let mut failures =
         edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);
@@ -801,7 +801,6 @@ fn resolve_runtime(
     if full {
         bridges.finish(inv, &mut emit);
         syntax::desktop_bridge::resolve(inv, &mut emit);
-        syntax::system_links::resolve(inv, &mut emit);
     }
     // After every pass that emits imports, before the passes that follow.
     dependencies.finish(inv, &mut emit);

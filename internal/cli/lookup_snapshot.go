@@ -164,8 +164,6 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 		{Types: []string{"X-ENTIRE:REFERENCES"}, In: true, Terminal: true},
 		// What imports the focus: the importers of a dependency record.
 		{Types: []string{"IMPORTS"}, In: true, Terminal: true},
-		// What implements or overrides the focus.
-		{Types: []string{"IMPLEMENTS", "OVERRIDES"}, In: true, Terminal: true},
 		// Blood service needers and providers.
 		{Types: []string{"RESOURCE_DEPENDS_ON", "IMPLEMENTS", "CONFIGURES"}, In: true, Terminal: true, FrontierLanguage: "Blood", FrontierKind: "service"},
 	}

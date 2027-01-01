@@ -19,14 +19,11 @@ macro_rules! re {
 #[path = "routes/go.rs"]
 mod go_routes;
 pub(super) use go_routes::go_route_callee;
-pub(crate) use go_routes::package_key;
 
 #[derive(Default)]
 pub(crate) struct Registered {
     pub masks: HashMap<String, Vec<(usize, usize)>>,
     pub handled: HashSet<String>,
-    // Paths a Python call took as data. They hide literals of tests alone.
-    pub data: HashSet<String>,
     pub failures: Vec<Diagnostic>,
     // File passes read masks as well as the global handled set.
     pub changed_masks: HashSet<String>,
@@ -73,109 +70,8 @@ fn edge(s: &Symbol, path: &str, reason: &str, unplaced: bool) -> Relation {
     r
 }
 
-// The call or tuple around a pattern and its target says whether it is a
-// route: a routing call of Tornado, Starlette, aiohttp, Flask or Django, or a
-// bare tuple of an application's route table. The arguments of any other
-// call, such as `bus.subscribe("created", f)`, look the same between the
-// parentheses.
-fn registers_route(
-    src: &str,
-    found: &regex::Captures,
-    target: &Symbol,
-    aliases: &HashMap<&str, &str>,
-    imports: &HashSet<&str>,
-) -> bool {
-    let (Some(all), Some(pattern)) = (found.get(0), found.get(1)) else {
-        return false;
-    };
-    let pattern = pattern.as_str();
-    let slash = pattern
-        .trim_start_matches('^')
-        .trim_start_matches('\\')
-        .starts_with('/');
-    // Tornado serves `api` as `/api`. Only its handler classes tell such a
-    // tuple from any other pair of a string and a name.
-    let handler = target.kind == "class" && target.signature.contains("Handler");
-    let before = src[..all.start()].trim_end_matches([' ', '\t']);
-    if before.ends_with([')', ']']) {
-        return false;
-    }
-    let start = before
-        .rfind(|c: char| !c.is_alphanumeric() && c != '_' && c != '.')
-        .map_or(0, |i| {
-            i + before[i..].chars().next().map_or(1, char::len_utf8)
-        });
-    let callee = &before[start..];
-    let imported = |name| aliases.get(name).copied().unwrap_or(name);
-    let (object, name) = match callee.rsplit_once('.') {
-        Some((object, name)) => (imported(object), name),
-        None => ("", imported(callee)),
-    };
-    match name {
-        "" | "return" | "yield" | "in" | "and" | "or" | "not" | "else" => slash || handler,
-        "url" | "URLSpec" | "Rule" => {
-            // Any pattern will do for the frameworks that have these, as in
-            // `url(r".*", Fallback)`.
-            slash
-                || handler
-                || pattern.starts_with('^')
-                || ["tornado", "django", "werkzeug"]
-                    .iter()
-                    .any(|name| imports.contains(name))
-        }
-        "Route"
-        | "WebSocketRoute"
-        | "Mount"
-        | "mount"
-        | "add_route"
-        | "add_websocket_route"
-        | "add_api_route"
-        | "add_api_websocket_route"
-        | "add_url_rule"
-        | "add_get"
-        | "add_post"
-        | "add_put"
-        | "add_patch"
-        | "add_delete"
-        | "add_head"
-        | "add_options"
-        | "add_view"
-        | "add_subapp" => slash,
-        "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "view" => {
-            slash && (object == "web" || object.ends_with(".web"))
-        }
-        _ => false,
-    }
-}
-
-/// The top-level packages a Python file imports.
-fn imported_packages(src: &str) -> HashSet<&str> {
-    re!(r"(?m)^[ \t]*(?:from|import)[ \t]+([A-Za-z_]\w*)")
-        .captures_iter(src)
-        .filter_map(|c| Some(c.get(1)?.as_str()))
-        .collect()
-}
-
-/// What `from module import name as alias` calls each alias.
-fn import_aliases(src: &str) -> HashMap<&str, &str> {
-    re!(r"(?m)^[ \t]*from[ \t]+[\w.]+[ \t]+import[ \t]*(\([^)]*\)|[^\n]*)")
-        .captures_iter(src)
-        .filter_map(|c| c.get(1))
-        .flat_map(|names| {
-            re!(r"\b([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)").captures_iter(names.as_str())
-        })
-        .filter_map(|c| Some((c.get(2)?.as_str(), c.get(1)?.as_str())))
-        .collect()
-}
-
-/// The routes of a file. Returns where some other call takes a path as data,
-/// for the scan for route-like literals to pass over: the same path may be a
-/// real route anywhere else.
-fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize, String)> {
-    let mut data = Vec::new();
+fn tornado(f: &File, out: &mut Vec<Relation>) {
     let src = String::from_utf8_lossy(&f.content);
-    let aliases = import_aliases(&src);
-    let imports = imported_packages(&src);
     for c in re!(r#"\(\s*[rRuUbB]*["']([^"']+)["']\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\b"#)
         .captures_iter(&src)
     {
@@ -191,41 +87,14 @@ fn tornado(f: &File, out: &mut Vec<Relation>) -> Vec<(usize, usize, String)> {
             .replace_all(&p, "{param}")
             .replace("\\/", "/")
             .replace("\\d+", "{param}");
-        let path = crate::edges::routes::normalize(&format!("/{p}"));
-        if registers_route(&src, &c, s, &aliases, &imports) {
-            out.push(edge(s, &path, TORNADO, false));
-        } else if let (Some(all), Some(pattern)) = (c.get(0), c.get(1)) {
-            // The opening parenthesis stays, so the call remains a call.
-            data.push((all.start() + 1, pattern.end() + 1, path));
-        }
+        out.push(edge(
+            s,
+            &crate::edges::routes::normalize(&format!("/{p}")),
+            TORNADO,
+            false,
+        ));
     }
-    data
 }
-
-/// The literals of a Python test that repeat a path some call took as data,
-/// such as `client.put("/a", "1")` beside `client.get("/a", key)`. A line
-/// that registers a route keeps its own.
-fn repeated(f: &File, data: &HashSet<String>) -> Vec<(usize, usize)> {
-    if data.is_empty() || !crate::syntax::js_scopes::specs::test_path(&f.path) {
-        return Vec::new();
-    }
-    let src = String::from_utf8_lossy(&f.content);
-    re!(r#"["'](/[A-Za-z0-9_\-/{}\[\]:.]*)["']"#)
-        .captures_iter(&src)
-        .filter_map(|c| {
-            let (all, path) = (c.get(0)?, c.get(1)?);
-            let line = src[..all.start()].rfind('\n').map_or(0, |i| i + 1);
-            let line = src[line..].lines().next()?.trim_start();
-            let kept = line.starts_with('@') || line.contains("route(");
-            (!kept && data.contains(&crate::edges::routes::normalize(path.as_str())))
-                .then(|| (all.start(), all.end()))
-        })
-        .collect()
-}
-
-#[cfg(test)]
-#[path = "routes/python_table_tests.rs"]
-mod python_table_tests;
 
 // ServeMux patterns may have a method and host before the path. Explicit
 // wildcards must occupy a whole segment, and catch-alls must be last.
@@ -316,20 +185,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
     go_routes::resolve_packages(inv, &mut reg, &mut named, &mut inline, &mut calls);
     for f in &inv.files {
         if f.language == "Python" {
-            let data = tornado(f, &mut python);
-            if !data.is_empty() {
-                let spans = data.iter().map(|(a, b, _)| (*a, *b)).collect();
-                reg.masks.insert(f.path.clone(), spans);
-                reg.data.extend(data.into_iter().map(|(_, _, path)| path));
-            }
-        }
-    }
-    for f in &inv.files {
-        if f.language == "Python" {
-            let spans = repeated(f, &reg.data);
-            if !spans.is_empty() {
-                reg.masks.entry(f.path.clone()).or_default().extend(spans);
-            }
+            tornado(f, &mut python);
         }
     }
     for list in [&mut named, &mut python] {

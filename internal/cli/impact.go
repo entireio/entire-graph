@@ -158,16 +158,11 @@ type impactResponse struct {
 	Needers *impactSection `json:"needers,omitempty"`
 	// Providers lists layers and provide sites supplying a Blood service
 	// (incoming IMPLEMENTS / CONFIGURES). Present only when focus.Kind == "service".
-	Providers *impactSection `json:"providers,omitempty"`
-	DataFlows impactSection  `json:"data_flows"`
-	CoChanges impactSection  `json:"co_changes"`
-	Siblings  impactSection  `json:"siblings"`
-	Importers *impactSection `json:"importers,omitempty"`
-	// Implementers lists what implements the focus (incoming IMPLEMENTS) or
-	// overrides it (incoming OVERRIDES): the classes behind an interface or a
-	// gRPC service, the methods behind an rpc. Absent when nothing does, and
-	// for a Blood service, whose layers are Providers.
-	Implementers    *impactSection         `json:"implementers,omitempty"`
+	Providers       *impactSection         `json:"providers,omitempty"`
+	DataFlows       impactSection          `json:"data_flows"`
+	CoChanges       impactSection          `json:"co_changes"`
+	Siblings        impactSection          `json:"siblings"`
+	Importers       *impactSection         `json:"importers,omitempty"`
 	Traversal       *impactPathReport      `json:"traversal,omitempty"`
 	Warnings        []sem.ProviderWarning  `json:"warnings,omitempty"`
 	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
@@ -607,7 +602,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// edges for every other section on the fly.
 	var contracts, proofs, ghostUses []impactEntry
 	callsIn := make(map[string][]sem.RelationRecord)
-	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries, neederEntries, providerEntries, implementerEntries []impactEntry
+	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries, neederEntries, providerEntries []impactEntry
 	isServiceFocus := focus.Kind == "service" && focus.Language == "Blood"
 	seenCallee := map[string]bool{}
 	var references []impactEntry
@@ -680,8 +675,6 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 			appendTouching(&neederEntries, relation)
 		case isServiceFocus && (relation.Type == "IMPLEMENTS" || relation.Type == "CONFIGURES") && relation.ToID == focus.ID:
 			appendTouching(&providerEntries, relation)
-		case (relation.Type == "IMPLEMENTS" || relation.Type == "OVERRIDES") && relation.ToID == focus.ID:
-			appendTouching(&implementerEntries, relation)
 		case relation.Type == "FILE_CHANGES_WITH" && focusFileID != "":
 			otherID := ""
 			if relation.FromID == focusFileID {
@@ -841,7 +834,6 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	response.Contracts = optional(contracts)
 	response.Proofs = optional(proofs)
 	response.GhostUses = optional(ghostUses)
-	response.Implementers = optional(implementerEntries)
 	if len(readerEntries) > 0 {
 		readers := impactSectionOf(readerEntries, limit)
 		response.Readers = &readers
@@ -1049,7 +1041,7 @@ func (response impactResponse) readers() impactSection {
 }
 
 func (response *impactResponse) optionalSections() []*impactSection {
-	return []*impactSection{response.Importers, response.Implementers, response.Contracts, response.Proofs, response.GhostUses}
+	return []*impactSection{response.Importers, response.Contracts, response.Proofs, response.GhostUses}
 }
 
 func capImpactSections(response impactResponse, limit int) impactResponse {

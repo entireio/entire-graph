@@ -1,7 +1,0 @@
-A client class written by hand is no generated one, and a handler is the function the entry gives, not a method of the same name
-+ TypeScript:use.ts:function:load -> TypeScript:user-client.ts:method:UserClient.getUser
-- TypeScript:use.ts:function:load -> Protocol Buffers:proto/user.proto:rpc:User.GetUser
-- OVERRIDES JavaScript:server.js:method:Repo.getUser -> Protocol Buffers:proto/user.proto:rpc:User.GetUser
-- OVERRIDES JavaScript:server.js:method:Repo.save -> Protocol Buffers:proto/user.proto:rpc:User.Save
-- OVERRIDES JavaScript:server.js:method:Repo.close -> Protocol Buffers:proto/user.proto:rpc:User.Close
-+ OVERRIDES JavaScript:server.js:function:shut -> Protocol Buffers:proto/user.proto:rpc:User.Close

@@ -55,15 +55,7 @@ func readCallCases(t *testing.T, fixtures []string) map[string]callCase {
 // An expectation names a CALLS relation unless its first word is another
 // relation type, as in `LISTENS_ON handler -> signal`.
 func relationOf(edge string) (string, []string) {
-	var parts []string
-	for _, field := range strings.Fields(edge) {
-		// The one language whose name, and so whose symbol IDs, hold a space.
-		if last := len(parts) - 1; last >= 0 && parts[last] == "Protocol" && strings.HasPrefix(field, "Buffers:") {
-			parts[last] += " " + field
-			continue
-		}
-		parts = append(parts, field)
-	}
+	parts := strings.Fields(edge)
 	if len(parts) > 0 && parts[0] != "CALLS" && strings.Trim(parts[0], "ABCDEFGHIJKLMNOPQRSTUVWXYZ_") == "" {
 		return parts[0], parts[1:]
 	}

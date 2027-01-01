@@ -1,8 +1,11 @@
-A table a fixture creates serves test code only and leaves the migration's table unambiguous; a menu text, an expected text and JPQL held in a variable name no table
-+ USES_TYPE Python:app.py:function:load -> SQL:migrations/001_init.up.sql:table:flow
-- USES_TYPE Python:app.py:function:load -> SQL:tests/fixtures/base.sql:table:flow
-- USES_TYPE Python:app.py:function:more -> SQL:tests/fixtures/base.sql:table:extra
-- USES_TYPE Python:app.py:function:menu -> SQL:migrations/001_init.up.sql:table:users
-+ USES_TYPE Python:tests/test_app.py:function:test_more -> SQL:tests/fixtures/base.sql:table:extra
-- USES_TYPE Java:Repo.java:method:Repo.jpql -> SQL:migrations/001_init.up.sql:table:users
-+ USES_TYPE Java:Repo.java:method:Repo.sql -> SQL:migrations/001_init.up.sql:table:users
+SQL reads prefer production declarations over fixture copies and only tests or fixtures may use test-only tables and views.
++ USES_TYPE file:src/list.sql -> SQL:migrations/001_init.up.sql:table:flow
+- USES_TYPE file:src/list.sql -> SQL:tests/fixtures/base.sql:table:flow
+- USES_TYPE file:src/list.sql -> SQL:tests/fixtures/base.sql:table:extra
+- USES_TYPE file:src/list.sql -> SQL:fixtures/views.sql:view:preview
++ USES_TYPE file:tests/list.sql -> SQL:migrations/001_init.up.sql:table:flow
+- USES_TYPE file:tests/list.sql -> SQL:tests/fixtures/base.sql:table:flow
++ USES_TYPE file:tests/list.sql -> SQL:tests/fixtures/base.sql:table:extra
++ USES_TYPE file:tests/list.sql -> SQL:fixtures/views.sql:view:preview
++ USES_TYPE SQL:fixtures/views.sql:view:preview -> SQL:tests/fixtures/base.sql:table:extra
+- USES_TYPE SQL:migrations/001_init.up.sql:table:users -> SQL:tests/fixtures/base.sql:table:extra
