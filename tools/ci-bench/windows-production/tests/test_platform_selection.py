@@ -164,6 +164,22 @@ class PlatformSelectionTests(unittest.TestCase):
         self.assertEqual(native.selected("windows", package, available) & {oracle, table}, {oracle})
         self.assertEqual(native.selected("linux", package, available), available)
 
+    def test_native_walks_and_resource_guards_keep_their_host_checks(self):
+        cli = native.MODULE + "internal/cli"
+        setup = native.MODULE + "internal/agentsetup"
+        darwin = {
+            (cli, "TestOutsideRouteHopLimitNeverExceedsTheHostPathnameLimit"),
+            (cli, "TestOutputPathsResolveDotDotThroughSymlinksLikeTheKernel"),
+            (native.MODULE + "cmd/graph-bench", "TestMaxRSSGuardFailsRunEvenWhenViolatingRowIsExcludedFromAggregates"),
+        }
+        self.assertLessEqual(darwin, native.native("darwin"))
+        self.assertTrue(darwin.isdisjoint(native.native("windows")))
+        for host in ("darwin", "windows"):
+            selected = native.native(host)
+            self.assertIn((setup, "TestInitAgentsAliasResolutionMatchesTheKernel"), selected)
+            self.assertNotIn((setup, "TestLinkHopLimitStaysAtOrBelowEachHostsOwnLimit"), selected)
+            self.assertNotIn((cli, "TestLinkTargetAnchorPinsEveryWindowsRootedSpelling"), selected)
+
     def test_cross_host_aggregate_requires_matching_passes(self):
         fixture = test_verify_results.VerifyResultsTests()
         write = test_verify_results.write_json

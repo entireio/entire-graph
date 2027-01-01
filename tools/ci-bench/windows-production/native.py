@@ -53,6 +53,8 @@ BOTH = (
     (MODULE + "internal/sem", "TestColdBuildLockLeftByKilledHolderIsFree"),
     (MODULE + "internal/sem", "TestColdBuildLockWaitHonoursCancellation"),
     (MODULE + "internal/sem", "TestPruneCacheSkipsVersionWithLiveLock"),
+    # Compare contained traversal and its landing with the host kernel.
+    (MODULE + "internal/agentsetup", "TestInitAgentsAliasResolutionMatchesTheKernel"),
     # Path containment, link identity and native build selection
     (MODULE + "internal/agentsetup", "TestInitAgentsFollowsAbsoluteAliasThroughSymlinkedRoot"),
     (MODULE + "internal/agentsetup", "TestInitAgentsRefusesHardLinkWhoseCountASymlinkAliasInflates"),
@@ -207,6 +209,12 @@ WINDOWS = (
 )
 
 MACOS = (
+    # The CLI expands links itself. Check Darwin's lower hop ceiling and
+    # the real destination when traversing a link back into a checkout.
+    (MODULE + "internal/cli", "TestOutsideRouteHopLimitNeverExceedsTheHostPathnameLimit"),
+    (MODULE + "internal/cli", "TestOutputPathsResolveDotDotThroughSymlinksLikeTheKernel"),
+    # Darwin reports peak RSS in bytes. Exercise the guard in a real child.
+    (MODULE + "cmd/graph-bench", "TestMaxRSSGuardFailsRunEvenWhenViolatingRowIsExcludedFromAggregates"),
     # Darwin redirects long temporary roots to /private/tmp.
     (MODULE + "internal/testenv", "TestRunPinsCompanionAndCleansUp"),
     # Host filesystem capability skipped on Linux in internal/agentsetup/agents_test.go
@@ -291,7 +299,6 @@ LINUX_ONLY = (
     (MODULE + "internal/cli", "TestIndexReportProtectsOtherFiles"),
     (MODULE + "internal/cli", "TestIndexReportRefusalDisplaysPath"),
     (MODULE + "internal/cli", "TestLinkTargetAnchorAgreesWithFilepathOnThisHost"),
-    (MODULE + "internal/cli", "TestOutsideRouteHopLimitNeverExceedsTheHostPathnameLimit"),
     (MODULE + "internal/cli", "TestRecordOutputErrorPaths"),
     (MODULE + "internal/cli", "TestWalkSkipsIgnoreDirectoryAndLink"),
     (MODULE + "internal/corpus", "TestBrokenEngineStopsTheCorpus"),
