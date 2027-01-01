@@ -1,5 +1,11 @@
 # SQL dialect detection
 
+All of this runs only where `ENTIRE_GRAPH_NEXT` selects the `data` family, which
+is SQL, Protocol Buffers and CUE, by name or with `all`. The variable needs the
+Rust engine, and each selection has caches of its own. Every other route reads SQL
+as before. It records no dialect and reports neither `E_UNSUPPORTED_DIALECT` nor
+`W_SQL_CONTEXT_UNAVAILABLE`.
+
 The data family decides the dialect of each SQL file in two steps.
 [Detection](../lang/data/sql/detect.rs) is a function of one path and one text.
 It never looks at another file. Where it leaves several dialects open,
@@ -205,6 +211,10 @@ closed list of values, also says what decided. No field was added.
 | `informix` | A dialect without a reader |
 | none | Undetermined |
 
+To compare dialects, split the value at the first `:` and the part before it at
+each `|`. `generic` is no dialect. Nothing in `schema_features` announces the
+field, so a reader must accept a file without it.
+
 ### Caches and partial requests
 
 What is read from a file now depends on other files. The facts that a cache keeps
@@ -249,6 +259,10 @@ skips, the skipped paths and the diagnostics, and
 `unsupported_dialect_files` counts them. The companion's own summary in
 `rust/graph-core/src/stream.rs` is shared with the production core and was not
 changed. It still counts them as flagged, but the host does not use it.
+
+In the skipped paths the reason is `dialect`. The count is there for the whole
+snapshot and for each language, and is left out where it is zero. Such files only
+degrade a graph that would be `ok` without them.
 
 **Compact snapshots.** Readers of schema 1.x refuse a file row that is not six
 fields long, and ignore a dictionary string that no row names. The dialect is
