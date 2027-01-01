@@ -5973,3 +5973,108 @@ impl Read<5> for Item {}
 fn bounded<T: Read<5>>(x: T) { x.pick(); }";
     assert_eq!(rust_lines(lib, "bounded"), [1, 5]);
 }
+
+#[test]
+fn rust_scoped_recursion_keeps_namesakes_and_ignores_callbacks() {
+    let lib = "fn walk() {}
+fn left() {
+    fn walk() { walk(); }
+    walk();
+}
+fn right() {
+    fn walk() { walk(); }
+    walk();
+}
+fn callback() {
+    fn accept(_: fn()) {}
+    fn walk() { accept(walk); }
+    walk();
+}
+fn shadow() {
+    fn walk(walk: fn()) { walk(); }
+}";
+    assert_eq!(rust_lines(lib, "left"), [3]);
+    assert_eq!(rust_lines(lib, "right"), [7]);
+    assert_eq!(rust_lines(lib, "callback"), [12]);
+    assert_eq!(rust_lines(lib, "walk"), [3, 7, 11]);
+}
+
+#[test]
+fn rust_structural_arguments_select_only_the_proven_trait_method() {
+    let lib = "struct Item;
+trait Take<T> { fn take(&self, v: T); }
+impl Take<Vec<u8>> for Item { fn take(&self, _: Vec<u8>) {} }
+impl Take<Vec<u16>> for Item { fn take(&self, _: Vec<u16>) {} }
+impl Take<String> for Item { fn take(&self, _: String) {} }
+fn bytes<T: Take<Vec<u8>>+Take<String>>(x:T, v:Vec<u8>) { x.take(v); }
+fn wide<T: Take<Vec<u8>>+Take<Vec<u16>>>(x:T, v:Vec<u16>) { x.take(v); }
+fn string<T: Take<Vec<u8>>+Take<String>>(x:T, s:String) { x.take(s); }
+fn unknown<T: Take<Vec<u8>>+Take<String>>(x:T, s:Missing) { x.take(s); }
+impl Take<([u8;4],)> for Item { fn take(&self, _: ([u8;4],)) {} }
+fn tuple<T: Take<([u8;4],)>+Take<String>>(x:T, v:([u8;0x04],)) { x.take(v); }
+struct Wrap<T>(T);
+impl Take<Wrap<Vec<u8>>> for Item { fn take(&self, _: Wrap<Vec<u8>>) {} }
+fn nested<T: Take<Wrap<Vec<u8>>>+Take<String>>(x:T, v:Wrap<Vec<u8>>) { x.take(v); }";
+    for (caller, line) in [
+        ("bytes", 3),
+        ("wide", 4),
+        ("string", 5),
+        ("tuple", 10),
+        ("nested", 13),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [2, line], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "unknown"), [2]);
+}
+
+#[test]
+fn rust_receiver_slots_instantiate_array_bounds_before_lookup() {
+    let lib = "trait Pick<T> {}
+struct Item;
+impl Pick<[u8;4]> for Item {}
+struct Store<T,const N:usize>(T);
+trait Read { fn read(&self); }
+impl<T,const N:usize> Store<T,N> where T: Pick<[u8;N]> { fn load(&self) {} }
+impl<T:Pick<[u8;N]>,const N:usize> Read for Store<T,N> { fn read(&self) {} }
+fn valid(x:&Store<Item,4>) { x.load(); Read::read(x); }
+fn wrong(x:&Store<Item,5>) { x.load(); Read::read(x); }
+fn unknown(x:&Store<Item,MISSING>) { x.load(); Read::read(x); }
+struct Other<const N:usize,T>(T);
+impl<const N:usize,T:Pick<[u8;N]>> Other<N,T> { fn open(&self) {} }
+fn reordered(x:&Other<0x4,Item>) { x.open(); }
+fn mismatch(x:&Other<5,Item>) { x.open(); }";
+    assert_eq!(rust_lines(lib, "valid"), [5, 6, 7]);
+    assert_eq!(rust_lines(lib, "wrong"), [5]);
+    assert_eq!(rust_lines(lib, "unknown"), [5]);
+    assert_eq!(rust_lines(lib, "reordered"), [12]);
+    assert!(rust_lines(lib, "mismatch").is_empty());
+}
+
+#[test]
+fn rust_pointer_methods_match_the_whole_layer_before_dereferencing() {
+    let lib = "struct Item;
+trait Act { fn go(&self); }
+impl Item { fn go(&self) {} }
+impl Act for Box<&Item> { fn go(&self) {} }
+impl Act for Box<&mut Item> { fn go(&self) {} }
+impl Act for Box<Box<&Item>> { fn go(&self) {} }
+impl Act for Box<[u8;4]> { fn go(&self) {} }
+fn borrowed(x:Box<&Item>) { x.go(); }
+fn mutable(x:Box<&mut Item>) { x.go(); }
+fn nested(x:Box<Box<&Item>>) { x.go(); }
+fn array(x:Box<[u8;4]>) { x.go(); }
+fn plain(x:Box<Item>) { x.go(); }
+fn explicit(x:Box<&Item>) { (*x).go(); }
+fn inner(x:Box<Box<&Item>>) { (*x).go(); }";
+    for (caller, line) in [
+        ("borrowed", 4),
+        ("mutable", 5),
+        ("nested", 6),
+        ("array", 7),
+        ("plain", 3),
+        ("explicit", 3),
+        ("inner", 4),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [line], "{caller}");
+    }
+}

@@ -29,5 +29,7 @@ Method selection distinguishes grouped types from tuples and checks
 the number, order and types of tuple elements.
 Method calls distinguish array lengths, slices, reference kinds and
 wrapper arguments. Nested functions mark their direct recursive calls.
+Scoped recursive calls retain their targets despite namesakes. Trait methods
+use the complete argument and smart pointer types, including const bounds.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.

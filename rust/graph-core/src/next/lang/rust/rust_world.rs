@@ -272,6 +272,51 @@ impl Val {
         self
     }
 
+    // Only the outer name is an index key. An argument compared with
+    // a written bound must keep every type and const slot.
+    fn argument_key(&self) -> Option<Key> {
+        let application = |base: Key, args: &[Val]| {
+            if args.is_empty() {
+                return base;
+            }
+            Key::Composite(
+                Shape::Application,
+                std::iter::once(Some(base))
+                    .chain(args.iter().map(Val::argument_key))
+                    .collect(),
+            )
+        };
+        let wrapper = |h: Holder, args: &[Val]| {
+            let name = match h {
+                Holder::Pointer(n) | Holder::Maybe(n) | Holder::Many(n) | Holder::Lock(n) => n,
+                Holder::Cell => "RefCell",
+            };
+            let path = match name {
+                "Arc" | "Mutex" | "RwLock" => format!("std::sync::{name}"),
+                "Rc" => "std::rc::Rc".into(),
+                "RefCell" => "std::cell::RefCell".into(),
+                "Pin" => "std::pin::Pin".into(),
+                "VecDeque" | "HashSet" | "BTreeSet" | "BinaryHeap" | "LinkedList" => {
+                    format!("std::collections::{name}")
+                }
+                _ => name.into(),
+            };
+            application(Key::Foreign(path), args)
+        };
+        Some(match self {
+            Val::Type(at, args) => application(Key::Type(*at), args),
+            Val::Foreign(name, args) => application(Key::Foreign(name.clone()), args),
+            Val::Primitive(name, _) => Key::Foreign(name.clone()),
+            Val::Literal(n) => Key::Literal(n.clone()),
+            Val::Held(h, inner) => wrapper(*h, std::slice::from_ref(inner)),
+            Val::Composite(Shape::Wrapper(h), args) => wrapper(*h, args),
+            Val::Composite(shape, items) => {
+                Key::Composite(*shape, items.iter().map(Val::argument_key).collect())
+            }
+            _ => return None,
+        })
+    }
+
     fn key(&self) -> Option<Key> {
         match self {
             Val::Type(at, _) => Some(Key::Type(*at)),
@@ -323,23 +368,26 @@ impl Val {
 enum Key {
     Type(At),
     Composite(Shape, Vec<Option<Key>>),
-    Parameter(usize),
+    Parameter(usize, String),
     Foreign(String),
     Literal(String),
 }
 
 impl Key {
-    fn has_parameter(&self) -> bool {
+    fn indexable(&self) -> bool {
         match self {
-            Self::Parameter(_) => true,
-            Self::Composite(_, parts) => parts.iter().flatten().any(Self::has_parameter),
-            _ => false,
+            Self::Parameter(..) => false,
+            Self::Composite(_, parts) => parts
+                .iter()
+                .all(|p| p.as_ref().is_some_and(Self::indexable)),
+            Self::Foreign(path) => path.starts_with("std::") || !path.contains("::"),
+            _ => true,
         }
     }
 
     fn fit<'a>(&'a self, other: &Self, bindings: &mut HashMap<usize, &'a Key>) -> Fit {
         match (self, other) {
-            (_, Self::Parameter(slot)) => match bindings.get(slot) {
+            (_, Self::Parameter(slot, _)) => match bindings.get(slot) {
                 Some(prev) if *prev != self => Fit::No,
                 Some(_) => Fit::Yes,
                 None => {
@@ -347,7 +395,7 @@ impl Key {
                     Fit::Yes
                 }
             },
-            (Self::Parameter(_), _) => Fit::Unknown,
+            (Self::Parameter(..), _) => Fit::Unknown,
             (Self::Foreign(a), Self::Foreign(b)) => foreign_fit(a, b),
             (Self::Composite(x, a), Self::Composite(y, b)) if x == y && a.len() == b.len() => a
                 .iter()
@@ -427,11 +475,15 @@ fn foreign_fit(a: &str, b: &str) -> Fit {
 impl Bound {
     // Parameters can occur anywhere in a supertrait argument. Bound the
     // expanded tree too, since each step may duplicate an earlier argument.
-    fn specialize(&self, sub: &Bound) -> Option<Bound> {
-        fn fill(slot: &mut Option<Key>, mut sub: Option<&Bound>, left: &mut usize) -> Option<()> {
+    fn specialize(&self, lookup: impl Fn(usize, &str) -> Option<Key>) -> Option<Bound> {
+        fn fill(
+            slot: &mut Option<Key>,
+            mut sub: Option<&dyn Fn(usize, &str) -> Option<Key>>,
+            left: &mut usize,
+        ) -> Option<()> {
             *left = left.checked_sub(1)?;
-            if let (Some(Key::Parameter(i)), Some(source)) = (&*slot, sub) {
-                *slot = source.arguments.get(*i).cloned().flatten();
+            if let (Some(Key::Parameter(i, name)), Some(source)) = (&*slot, sub) {
+                *slot = source(*i, name);
                 // Count inserted parts without substituting them a second time.
                 sub = None;
             }
@@ -445,7 +497,7 @@ impl Bound {
         let mut bound = self.clone();
         let mut left = MAX_PARTS;
         for arg in &mut bound.arguments {
-            fill(arg, Some(sub), &mut left)?;
+            fill(arg, Some(&lookup), &mut left)?;
         }
         Some(bound)
     }
@@ -486,9 +538,9 @@ struct Traits {
     implemented: HashMap<Key, Vec<usize>>,
     /// The `impl` blocks of each trait, for every type and for each.
     groups: HashMap<(usize, Option<Key>), Group>,
-    /// The `impl` blocks for a smart pointer to a type, by the pointer's
-    /// name, or to a type parameter.
-    pointers: HashMap<(&'static str, Option<At>), Vec<Pointed>>,
+    /// Pointer implementations indexed by wrapper and nominal pointee
+    /// when present. The complete pattern decides applicability.
+    pointers: HashMap<(&'static str, Option<At>), Vec<usize>>,
     /// The `impl` of each method.
     owner: HashMap<At, usize>,
     /// The trait of each method a trait declares, by symbol id.
@@ -525,13 +577,9 @@ struct Group {
 
 impl Group {
     fn add(&mut self, index: usize, arguments: &[Option<Key>]) {
-        // A parameter anywhere inside the first argument makes it a
-        // pattern. Check it structurally alongside the exact candidates.
-        let first = arguments
-            .first()
-            .cloned()
-            .flatten()
-            .filter(|a| !a.has_parameter());
+        // An unresolved argument or a possible reexport needs a structural
+        // comparison. Use the same criterion when looking up a bound.
+        let first = arguments.first().cloned().flatten().filter(Key::indexable);
         self.all.push(index);
         self.by.entry(first).or_default().push(index);
     }
@@ -540,21 +588,11 @@ impl Group {
     fn near(&self, bound: &Bound) -> impl Iterator<Item = usize> + '_ {
         let of = |key: &Option<Key>| self.by.get(key).map_or(&[][..], Vec::as_slice);
         let (known, open) = match bound.arguments.first() {
-            Some(first @ Some(_)) => (of(first), of(&None)),
+            Some(first @ Some(key)) if key.indexable() => (of(first), of(&None)),
             _ => (&self.all[..], &[][..]),
         };
         known.iter().chain(open).copied()
     }
-}
-
-struct Pointed {
-    index: usize,
-    /// The bounds of the type parameter a blanket `impl` is for, or the
-    /// traits of the `dyn Tr` it is for.
-    bounds: Vec<Bound>,
-    dynamic: bool,
-    /// Whether the type parameter may be `dyn Tr`.
-    unsized_parameter: bool,
 }
 
 /// What a call through a trait reaches.
@@ -939,12 +977,12 @@ impl<'r> Resolver<'r> {
                 items
                     .iter()
                     .map(|item| match item.as_ref()? {
-                        Argument::Parameter(i) => Some(Key::Parameter(*i)),
+                        Argument::Parameter(i, name) => Some(Key::Parameter(*i, name.clone())),
                         item => self.argument_key(file, item),
                     })
                     .collect(),
             )),
-            Argument::Parameter(_) => None,
+            Argument::Parameter(..) => None,
             Argument::Primitive(name) => Some(Key::Foreign(name.clone())),
             Argument::Literal(value) => Some(Key::Literal(value.clone())),
             Argument::Named(name) => {
@@ -1134,7 +1172,9 @@ impl<'r> Resolver<'r> {
                     out.take(&t.methods, &methods);
                     for (name, first) in &t.first_types {
                         let mut ty = first;
-                        let Some(&method) = methods.get(name) else { continue };
+                        let Some(&method) = methods.get(name) else {
+                            continue;
+                        };
                         let mut pointers = Vec::new();
                         while let Ty::Held(Holder::Pointer(pointer), _, held) = ty {
                             pointers.push(*pointer);
@@ -1156,10 +1196,10 @@ impl<'r> Resolver<'r> {
                             .supers
                             .iter()
                             .map(|s| {
-                                let mut bound = self.bound(i,s);
+                                let mut bound = self.bound(i, s);
                                 for (arg, slot) in s.arguments.iter().zip(&mut bound.arguments) {
-                                    if let Some(Argument::Parameter(index)) = arg {
-                                        *slot = Some(Key::Parameter(*index));
+                                    if let Some(Argument::Parameter(index, name)) = arg {
+                                        *slot = Some(Key::Parameter(*index, name.clone()));
                                     }
                                 }
                                 bound
@@ -1215,7 +1255,10 @@ impl<'r> Resolver<'r> {
                     let mut on = Rc::default();
                     let mut pointer = None;
                     if let Some(Ok(t)) = of {
-                        if matches!(&*ty, Val::Composite(..) | Val::Held(..) | Val::Bounds { param: Some(_), .. }) {
+                        if matches!(
+                            &*ty,
+                            Val::Composite(..) | Val::Held(..) | Val::Bounds { param: Some(_), .. }
+                        ) {
                             out.all[t].patterns.push((ty.clone(), arguments.clone()));
                         }
                     }
@@ -1251,21 +1294,13 @@ impl<'r> Resolver<'r> {
                             continue;
                         }
                         Val::Held(Holder::Pointer(name), held) => {
-                            pointer = match &**held {
-                                Val::Type(at, args) => {
-                                    on = args.clone();
-                                    Some(((*name, Some(*at)), Vec::new(), false))
-                                }
-                                Val::Bounds {
-                                    traits,
-                                    param,
-                                    dynamic,
-                                    ..
-                                } if param.is_some() || *dynamic => {
-                                    Some(((*name, None), traits.clone(), *dynamic))
-                                }
-                                _ => None,
-                            };
+                            pointer = Some((
+                                *name,
+                                match &**held {
+                                    Val::Type(at, _) => Some(*at),
+                                    _ => None,
+                                },
+                            ));
                             None
                         }
                         _ => None,
@@ -1283,14 +1318,8 @@ impl<'r> Resolver<'r> {
                             group.add(index, &arguments);
                         }
                     }
-                    if let Some((key, bounds, dynamic)) = pointer {
-                        let to = out.pointers.entry(key).or_default();
-                        to.push(Pointed {
-                            index,
-                            bounds,
-                            dynamic,
-                            unsized_parameter: matches!(&*ty, Val::Held(_, held) if matches!(&**held, Val::Bounds { allows_unsized: true, .. })),
-                        });
+                    if let Some(key) = pointer {
+                        out.pointers.entry(key).or_default().push(index);
                     }
                     if let Some(Key::Type(at)) = &key {
                         let given = out.given.entry(*at).or_default();
@@ -1302,7 +1331,9 @@ impl<'r> Resolver<'r> {
                                 && !given.own.iter().any(|m| {
                                     // A variant under another `cfg`.
                                     let i = out.owner.get(m).and_then(|&i| out.impls.get(i));
-                                    i.is_some_and(|i| i.on == on && !on.iter().any(Val::has_unknown))
+                                    i.is_some_and(|i| {
+                                        i.on == on && !on.iter().any(Val::has_unknown)
+                                    })
                                 })
                             {
                                 given.own.push(method);
@@ -1358,6 +1389,14 @@ impl<'r> Resolver<'r> {
         bindings: &mut HashMap<String, Val>,
         budget: &mut usize,
     ) -> Fit {
+        // A bound on T can mention N even in Store<T, N>. Bind all
+        // positions before testing the first one.
+        if bindings.is_empty() && pattern.len() > 1 {
+            let mut left = *budget;
+            for (p, v) in pattern.iter().zip(actual) {
+                collect_bindings(p, v, bindings, &mut left);
+            }
+        }
         let mut fit = Fit::Yes;
         for i in 0..pattern.len().max(actual.len()) {
             let expected = pattern.get(i).unwrap_or(&Val::Unknown);
@@ -1408,7 +1447,16 @@ impl<'r> Resolver<'r> {
                 } else {
                     bindings.insert(p.clone(), value.clone());
                 }
-                self.meets(value, traits, *allows_unsized, budget)
+                if traits.is_empty() {
+                    return self.meets(value, traits, *allows_unsized, budget);
+                }
+                let required = traits
+                    .iter()
+                    .map(|b| b.specialize(|_, name| bindings.get(name).and_then(Val::argument_key)))
+                    .collect::<Option<Vec<_>>>();
+                required.map_or(Fit::Unknown, |bounds| {
+                    self.meets(value, &bounds, *allows_unsized, budget)
+                })
             }
             (Val::Composite(x, a), Val::Composite(y, b)) if x == y && a.len() == b.len() => {
                 self.match_args(a, b, bindings, budget)
@@ -1424,6 +1472,18 @@ impl<'r> Resolver<'r> {
             (Val::Held(a, left), Val::Held(b, right)) if a == b => {
                 self.match_value(left, right, bindings, budget)
             }
+            (
+                Val::Bounds {
+                    dynamic: true,
+                    traits: a,
+                    ..
+                },
+                Val::Bounds {
+                    dynamic: true,
+                    traits: b,
+                    ..
+                },
+            ) if a.len() == b.len() && a.iter().all(|t| b.contains(t)) => Fit::Yes,
             (Val::Unknown, _) | (_, Val::Unknown) => Fit::Unknown,
             _ if expected == value => Fit::Yes,
             _ => Fit::No,
@@ -1498,17 +1558,11 @@ impl<'r> Resolver<'r> {
             if found == Fit::Yes {
                 continue;
             }
-            // An exact index miss is not a proof of absence for a
-            // foreign type. A different path may reexport the same item.
-            let foreign_argument = bound
-                .arguments
-                .iter()
-                .any(|a| matches!(a, Some(Key::Foreign(_))));
+            // A foreign receiver itself may be reached through a reexport.
             let candidates: Box<dyn Iterator<Item = usize>> = match group {
                 _ if matches!(value, Val::Foreign(..)) => {
                     Box::new(traits.all[t].impls.iter().copied())
                 }
-                Some(g) if foreign_argument => Box::new(g.all.iter().copied()),
                 Some(g) => Box::new(g.near(bound)),
                 None => Box::new(std::iter::empty()),
             };
@@ -1671,37 +1725,10 @@ impl<'r> Resolver<'r> {
     fn pointer_method(&self, pointer: &'static str, held: &Val, name: &str) -> Option<Member> {
         let ty = match held {
             Val::Type(at, _) => Some(*at),
-            Val::Bounds { .. } => None,
-            _ => return None,
+            _ => None,
         };
         let traits = self.traits();
         let mut budget = MAX_TRAITS;
-        let mut meets = |im: &Pointed, specific: bool| {
-            if im.dynamic {
-                let Val::Bounds {
-                    traits,
-                    dynamic: true,
-                    ..
-                } = held
-                else {
-                    return Fit::No;
-                };
-                return if traits.len() == im.bounds.len()
-                    && traits.iter().all(|b| im.bounds.contains(b))
-                {
-                    Fit::Yes
-                } else {
-                    Fit::No
-                };
-            }
-            if let Val::Type(_, args) = held {
-                let pattern = &traits.impls[im.index].on;
-                if specific {
-                    return self.matches_arguments(pattern, args, &mut budget);
-                }
-            }
-            self.meets(held, &im.bounds, im.unsized_parameter, &mut budget)
-        };
         let impls = [ty, None]
             .into_iter()
             .take(1 + usize::from(ty.is_some()))
@@ -1711,14 +1738,14 @@ impl<'r> Resolver<'r> {
                     .get(&(pointer, held))
                     .into_iter()
                     .flatten()
-                    .map(move |im| (im, held.is_some()))
+                    .map(|&index| &traits.impls[index])
             });
         let mut found = None;
-        for (i, (im, specific)) in impls.enumerate() {
+        for (i, im) in impls.enumerate() {
             if i == MAX_TRAITS {
                 return Some(Member::Several);
             }
-            let (of, methods) = (&traits.impls[im.index].of, &traits.impls[im.index].methods);
+            let (of, methods) = (&im.of, &im.methods);
             let default = || {
                 let Some(Ok(t)) = of else { return None };
                 let method = *traits.all[*t].methods.get(name)?;
@@ -1728,7 +1755,10 @@ impl<'r> Resolver<'r> {
             let Some(given) = given.or_else(default) else {
                 continue;
             };
-            match meets(im, specific) {
+            let Val::Held(_, pattern) = &*im.receiver else {
+                continue;
+            };
+            match self.match_value(pattern, held, &mut HashMap::new(), &mut budget) {
                 Fit::Yes if found.is_none() => found = Some(given),
                 Fit::No => {}
                 _ => return Some(Member::Several),
@@ -1756,7 +1786,8 @@ impl<'r> Resolver<'r> {
                     return None;
                 }
                 for parent in supers {
-                    stack.push(parent.specialize(&bound)?);
+                    stack
+                        .push(parent.specialize(|i, _| bound.arguments.get(i).cloned().flatten())?);
                 }
             }
             out.push(bound);
@@ -1905,12 +1936,24 @@ impl<'r> Resolver<'r> {
         // argument can select one, but the receiver must satisfy both.
         let multiple = asked.len() > 1;
         if multiple && asked.iter().any(|b| !b.agrees(&asked[0].arguments)) {
-            let Access::Dot(Some(key)) = access else {
+            let Access::Dot(key) = access else {
                 return None;
             };
             let slot = *traits.all[of].inputs.get(name)?;
-            asked.retain(|b| b.arguments.get(slot).and_then(Option::as_ref) == Some(&key));
-            if asked.len() != 1 {
+            // The declaration is unique even when the argument cannot
+            // prove which specialization the caller uses.
+            let mut uncertain = false;
+            asked.retain(|b| {
+                let fit = match (key.as_ref(), b.arguments.get(slot).and_then(Option::as_ref)) {
+                    (Some(value), Some(expected)) => value.fit(expected, &mut HashMap::new()),
+                    _ => Fit::Unknown,
+                };
+                uncertain |= fit == Fit::Unknown;
+                fit == Fit::Yes
+            });
+            if uncertain || asked.len() > 1 {
+                asked.clear();
+            } else if asked.is_empty() {
                 return None;
             }
         }
@@ -2109,30 +2152,42 @@ impl<'r> Resolver<'r> {
             return self.path_call(file, facts, site, ty);
         }
         let mut ty = ty;
-        let mut pointed = None;
-        let mut dereferenced = false;
-        let mut own = false;
+        let mut skip = false;
         while let Val::Held(Holder::Pointer(pointer), held) = ty {
-            dereferenced |= pointer == DEREF;
-            own |= pointer_answers(pointer, &site.name);
-            pointed = Some(pointer);
+            if pointer == DEREF {
+                skip = true;
+                ty = *held;
+                continue;
+            }
+            // Select on the intact layer. An explicit dereference skips
+            // that layer, leaving competing nominal trait methods open.
+            if !skip && pointer_answers(pointer, &site.name) {
+                return if through == Through::Result && matches!(*held, Val::Type(..)) {
+                    Call::Undecided
+                } else {
+                    Call::Nothing
+                };
+            }
+            if let Some(member) = self.pointer_method(pointer, &held, &site.name) {
+                if !skip {
+                    return match member {
+                        Member::Several => Call::Nothing,
+                        _ => member.call(through),
+                    };
+                }
+                if matches!(*held, Val::Type(..)) {
+                    return Call::Nothing;
+                }
+            }
+            skip = false;
             ty = held.unborrow();
         }
-        let given = pointed.and_then(|p| self.pointer_method(p, &ty, &site.name));
         match ty {
-            // The pointer answers it.
-            Val::Bounds { .. } if own => Call::Nothing,
-            // Its own method comes before those of the bounds. `(**self).go()`
-            // in that method is a call on the value.
-            Val::Bounds { .. } if given.is_some() && !dereferenced => match given {
-                Some(Member::Several) | None => Call::Nothing,
-                Some(member) => member.call(through),
-            },
             ref primitive @ Val::Primitive(_, ref bounds) if !bounds.is_empty() => {
                 let input = site
                     .argument
                     .as_ref()
-                    .and_then(|a| self.evaluate(file, facts, a, 0)?.0.key());
+                    .and_then(|a| self.evaluate(file, facts, a, 0)?.0.argument_key());
                 self.declaration(bounds, false, false, &site.name, Access::Dot(input))
                     .map_or_else(
                         || self.unreached(bounds),
@@ -2152,7 +2207,7 @@ impl<'r> Resolver<'r> {
                 let input = site
                     .argument
                     .as_ref()
-                    .and_then(|a| self.evaluate(file, facts, a, 0)?.0.key());
+                    .and_then(|a| self.evaluate(file, facts, a, 0)?.0.argument_key());
                 self.reach(
                     &traits,
                     dynamic,
@@ -2164,21 +2219,13 @@ impl<'r> Resolver<'r> {
             }
             // The chain passes handle concrete methods, but lose the type
             // arguments needed to choose an inherited default.
-            Val::Type(at, arguments) if through == Through::Result && given.is_none() => {
+            Val::Type(at, arguments) if through == Through::Result => {
                 match self.value_method(at, &arguments, &site.name) {
                     member @ Member::Inherited(_) => member.call(through),
                     _ => Call::Undecided,
                 }
             }
-            Val::Type(..) if through == Through::Result => Call::Undecided,
-            Val::Type(..) if own => Call::Nothing,
-            Val::Type(at, arguments) => match given {
-                // The method of the pointer, or that of the type it holds.
-                Some(_) if dereferenced => Call::Nothing,
-                Some(Member::Several) => Call::Nothing,
-                Some(member) => member.call(through),
-                None => self.value_method(at, &arguments, &site.name).call(through),
-            },
+            Val::Type(at, arguments) => self.value_method(at, &arguments, &site.name).call(through),
             _ => Call::Undecided,
         }
     }
@@ -2478,50 +2525,56 @@ fn pointer_answers(pointer: &str, name: &str) -> bool {
     holds && full_calls::rust_pointer_method(name)
 }
 
+fn collect_bindings(
+    pattern: &Val,
+    other: &Val,
+    given: &mut HashMap<String, Val>,
+    budget: &mut usize,
+) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    match (pattern, other) {
+        (_, Val::Bounds { param: Some(_), .. } | Val::Unknown) => {}
+        (
+            Val::Bounds {
+                param: Some(name), ..
+            },
+            value,
+        ) => {
+            given.insert(name.clone(), value.clone());
+        }
+        (Val::Composite(x, left), Val::Composite(y, right))
+            if x == y && left.len() == right.len() =>
+        {
+            for (p, v) in left.iter().zip(right.iter()) {
+                collect_bindings(p, v, given, budget);
+            }
+        }
+        (Val::Foreign(a, left), Val::Foreign(b, right)) if a == b => {
+            for (p, v) in left.iter().zip(right.iter()) {
+                collect_bindings(p, v, given, budget);
+            }
+        }
+        (Val::Type(a, left), Val::Type(b, right)) if a == b => {
+            for (p, v) in left.iter().zip(right.iter()) {
+                collect_bindings(p, v, given, budget);
+            }
+        }
+        (Val::Held(a, left), Val::Held(b, right)) if a == b => {
+            collect_bindings(left, right, given, budget)
+        }
+        _ => {}
+    }
+}
+
 // Propose substitutions from the concrete positions of another pattern.
 // The regular matcher checks repeated parameters, bounds and incompatible
 // types afterwards, so a partial assignment alone never proves a match.
 fn specialize_receiver(pattern: &Val, other: &Val, budget: &mut usize) -> Val {
-    fn collect(pattern: &Val, other: &Val, given: &mut HashMap<String, Val>, budget: &mut usize) {
-        if *budget == 0 {
-            return;
-        }
-        *budget -= 1;
-        match (pattern, other) {
-            (_, Val::Bounds { param: Some(_), .. } | Val::Unknown) => {}
-            (
-                Val::Bounds {
-                    param: Some(name), ..
-                },
-                value,
-            ) => {
-                given.insert(name.clone(), value.clone());
-            }
-            (Val::Composite(x, left), Val::Composite(y, right))
-                if x == y && left.len() == right.len() =>
-            {
-                for (p, v) in left.iter().zip(right.iter()) {
-                    collect(p, v, given, budget);
-                }
-            }
-            (Val::Foreign(a, left), Val::Foreign(b, right)) if a == b => {
-                for (p, v) in left.iter().zip(right.iter()) {
-                    collect(p, v, given, budget);
-                }
-            }
-            (Val::Type(a, left), Val::Type(b, right)) if a == b => {
-                for (p, v) in left.iter().zip(right.iter()) {
-                    collect(p, v, given, budget);
-                }
-            }
-            (Val::Held(a, left), Val::Held(b, right)) if a == b => {
-                collect(left, right, given, budget)
-            }
-            _ => {}
-        }
-    }
     let mut given = HashMap::new();
-    collect(pattern, other, &mut given, budget);
+    collect_bindings(pattern, other, &mut given, budget);
     substitute(pattern, &given).within_limit()
 }
 

@@ -214,7 +214,7 @@ impl<'a> Calls<'a> {
         let mut sites: BTreeMap<(&str, usize), (&Symbol, Vec<usize>)> = BTreeMap::new();
         let mut outside: HashMap<&str, Option<&Symbol>> = HashMap::new();
         let mut imported: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        for (name, pos) in calls {
+        for (name, pos, direct) in calls {
             let name = name.as_str();
             let Some(at) = pos.checked_sub(offset) else {
                 continue;
@@ -251,28 +251,24 @@ impl<'a> Calls<'a> {
                 }
             };
             if let Some(to) = to {
+                // A callback argument can name the caller without calling it.
+                if to.id == from.id && (!direct || flows::params(from).contains(name)) {
+                    continue;
+                }
                 let site = sites.entry((name, to.source_start_byte));
                 site.or_insert_with(|| (to, Vec::new())).1.push(at);
             }
         }
         for ((name, _), (to, at)) in sites {
-            if to.id == from.id {
-                if let Some(r) = self.recursion(Some(from), name, block, offset) {
-                    if let Some(output) = self.sites {
-                        output.record_offsets(&r, name, offset, at);
-                    }
-                    emit(r);
-                }
-                continue;
-            }
-            let mut r = resolved_call(
-                from,
-                to,
-                0.92,
-                "direct call expression resolved to same-file symbol",
-                "file",
-                "exact",
-            );
+            // The lexical lookup already picked the exact function. A
+            // namesake outside its scope cannot make the call ambiguous.
+            let reason = if to.id == from.id {
+                RECURSIVE_REASON
+            } else {
+                "direct call expression resolved to same-file symbol"
+            };
+            let mut r = resolved_call(from, to, 0.92, reason, "file", "exact");
+            mark_recursive(&mut r, from);
             evidence(&mut r, from, "call_site", name);
             if let Some(output) = self.sites {
                 output.record_offsets(&r, name, offset, at);

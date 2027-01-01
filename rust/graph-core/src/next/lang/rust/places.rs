@@ -40,7 +40,7 @@ pub(crate) enum Argument {
     Composite(Shape, Vec<Option<Argument>>),
     Literal(String),
     /// Index in the declaring trait, for substitution in a supertrait.
-    Parameter(usize),
+    Parameter(usize, String),
     /// `u8`, `str` and the like.
     Primitive(String),
 }
@@ -269,8 +269,8 @@ pub(crate) struct Places {
     declarations: Vec<Declaration>,
     /// By name, each with a function item among them after `finish`.
     nested: HashMap<String, Nested>,
-    /// Bare callees and callback arguments by enclosing function end.
-    pub(crate) bare_sites: HashMap<usize, Vec<(String, usize)>>,
+    /// Name, offset and whether the site calls the function directly.
+    pub(crate) bare_sites: HashMap<usize, Vec<(String, usize, bool)>>,
     /// The declared return type of each function item, by where it ends.
     returns: Vec<(usize, usize)>,
     /// Module functions, including collisions and functions without a return type.
@@ -761,11 +761,11 @@ impl Places {
             }
             b"call_expression" => {
                 if let Some(f) = n.field(b"function") {
-                    self.bare_site(f, src, cx);
+                    self.bare_site(f, src, cx, true);
                 }
                 if let Some(args) = n.field(b"arguments") {
                     for arg in args.children() {
-                        self.bare_site(arg, src, cx);
+                        self.bare_site(arg, src, cx, false);
                     }
                 }
                 if let Some(site) = self.call(n, src, cx) {
@@ -776,7 +776,7 @@ impl Places {
         }
     }
 
-    fn bare_site(&mut self, mut n: Node, src: &[u8], cx: &Context) {
+    fn bare_site(&mut self, mut n: Node, src: &[u8], cx: &Context, direct: bool) {
         let Some(function) = &cx.function else { return };
         if n.ty() == b"generic_function" {
             let Some(f) = n.field(b"function") else {
@@ -789,7 +789,7 @@ impl Places {
                 self.bare_sites
                     .entry(function.end)
                     .or_default()
-                    .push((name, n.start()));
+                    .push((name, n.start(), direct));
             }
         }
     }
@@ -807,7 +807,7 @@ impl Places {
                     && (i == 0 || !matches!(tokens[i - 1].ty(), b"." | b"::" | b"fn"))
                     && tokens.get(i + 1).is_some_and(|&n| opens(n, b'(', src))
                 {
-                    self.bare_site(node, src, cx);
+                    self.bare_site(node, src, cx, true);
                 }
             }
         }
@@ -1307,7 +1307,7 @@ impl Places {
             }
         }
         self.bare_sites.retain(|_, sites| {
-            sites.retain(|(name, _)| self.nested.contains_key(name));
+            sites.retain(|(name, _, _)| self.nested.contains_key(name));
             !sites.is_empty()
         });
         for nested in self.nested.values_mut() {
@@ -1420,14 +1420,6 @@ impl Argument {
             Self::Named(name) => name.resolve(scopes),
             Self::Composite(_, items) => items.iter_mut().flatten().for_each(|a| a.resolve(scopes)),
             _ => {}
-        }
-    }
-
-    fn uses_parameter(&self, names: &HashSet<String>) -> bool {
-        match self {
-            Self::Named(name) => names.contains(&name.path[0]),
-            Self::Composite(_, items) => items.iter().flatten().any(|a| a.uses_parameter(names)),
-            _ => false,
         }
     }
 }
@@ -1738,7 +1730,7 @@ fn trait_argument(a: Node, src: &[u8], cx: &Context, depth: u32) -> Option<Argum
                 .generics
                 .iter()
                 .position(|g| g.name == ident)
-                .map(Argument::Parameter)
+                .map(|i| Argument::Parameter(i, ident))
         }
         b"primitive_type" => text(a, src).map(Argument::Primitive),
         b"parenthesized_expression"
@@ -1752,7 +1744,7 @@ fn trait_argument(a: Node, src: &[u8], cx: &Context, depth: u32) -> Option<Argum
             if path[0] == "Self" {
                 None
             } else if let Some(i) = cx.around.generics.iter().position(|g| g.name == path[0]) {
-                (path.len() == 1).then_some(Argument::Parameter(i))
+                (path.len() == 1).then(|| Argument::Parameter(i, path[0].clone()))
             } else {
                 plain(path).map(Argument::Named)
             }
@@ -1941,32 +1933,32 @@ fn read_generics(
         .field(b"type_parameters")
         .map(Node::children)
         .unwrap_or_default();
+    // All slots are in scope in every bound, even when the bound
+    // precedes the parameter it mentions.
+    let mut inner = cx.clone();
+    let mut declared = Vec::new();
     for p in own {
         let Some(name) = generic_name(p).and_then(|n| text(n, src)) else {
             continue;
         };
         slot(&name, p);
-        // `T: Tr = Default` keeps its bound one level down.
-        let bounded = match p.ty() {
-            b"optional_type_parameter" => p.field(b"name").unwrap_or(p),
-            _ => p,
+        let bounded = if p.ty() == b"optional_type_parameter" {
+            p.field(b"name").unwrap_or(p)
+        } else {
+            p
         };
-        all.push(generic(name, bounded.field(b"bounds"), src, cx));
+        declared.push(bounded.field(b"bounds"));
+        all.push(generic(name, None, src, cx));
     }
-    for bound in where_bounds(n, src, cx) {
-        if all.iter().any(|g| g.name == bound.name) {
-            all.push(bound);
+    inner.around.generics = all.clone().into();
+    for (g, list) in all[outer.len()..].iter_mut().zip(declared) {
+        if list.is_some() {
+            *g = generic(g.name.clone(), list, src, &inner);
         }
     }
-    // A type argument written as one of them names no type.
-    let own: HashSet<String> = all[outer.len()..].iter().map(|g| g.name.clone()).collect();
-    for argument in all[outer.len()..]
-        .iter_mut()
-        .flat_map(|g| &mut g.traits)
-        .flat_map(|t| &mut t.arguments)
-    {
-        if argument.as_ref().is_some_and(|a| a.uses_parameter(&own)) {
-            *argument = None;
+    for bound in where_bounds(n, src, &inner) {
+        if all.iter().any(|g| g.name == bound.name) {
+            all.push(bound);
         }
     }
     all

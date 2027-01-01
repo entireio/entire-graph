@@ -48,4 +48,4 @@ SIMILAR_TO Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 -> Rust:src/li
 USES_TYPE Rust:src/lib.rs:function:five -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:function:four -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
-records sha256 04baf5476a70c73cea27748d1f5005a9e59f40d17f686049a33df0d58fbc2955
+records sha256 baad58228a4b52c78f6db163ba516335894f8df939379597edff74241ea3a29d
