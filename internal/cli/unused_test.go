@@ -979,3 +979,61 @@ func TestUnusedLargeInputsStayLinear(t *testing.T) {
 		t.Fatalf("%d entries", len(got))
 	}
 }
+
+func TestUnusedTargetAndMemberBoundaries(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"a.go":           "package audit\ntype local interface { activate(); send(int) }\n",
+		"Cargo.toml":     "[package]\nname = \"check\"\nversion = \"0.1.0\"\n[[bin]]\nname = \"other\"\npath = \"tools/other.rs\"\n",
+		"src/lib.rs":     "pub fn library_api() {}\n",
+		"src/main.rs":    "struct Ticket;\nimpl Ticket { fn stale(&self) {} } fn main() { let _ticket = Ticket; }\npub fn local_only() {}\n",
+		"tools/other.rs": "pub fn tool_only() {}\nfn main() {}\n",
+	})
+	for _, view := range []string{"--head", "--worktree"} {
+		response := decodeLookup[unusedResponse](t, mustLookup(t, repo, "unused", "--json", "--status", "all", view))
+		got := map[string]string{}
+		for _, e := range response.Entries {
+			got[e.Symbol.QualifiedName] = e.Status
+		}
+		want := map[string]string{"local": "unused", "Ticket": "mentioned", "Ticket.stale": "unused", "local_only": "unused", "tool_only": "unused", "library_api": "exported"}
+		if response.Checked != len(want) || response.NotChecked["Go"] != 0 || !maps.Equal(got, want) {
+			t.Errorf("%s: %v, checked %d, not checked %v", view, got, response.Checked, response.NotChecked)
+		}
+	}
+}
+
+func TestUnusedSiblingAttributes(t *testing.T) {
+	for _, order := range []string{
+		"#[no_mangle] fn upload() {} #[inline] fn plain() {}",
+		"#[inline] fn plain() {} #[no_mangle] fn upload() {}",
+	} {
+		got := unusedByStatus(t, map[string]string{"task.rs": `#[allow(dead_code)]
+#[allow(unused)]
+#[allow(non_snake_case)]
+mod tasks { ` + order + ` }
+`})
+		if want := []string{"implicit upload", "unused plain"}; !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", order, got, want)
+		}
+	}
+}
+
+func TestUnusedRustLibraryModules(t *testing.T) {
+	got := unusedByStatus(t, map[string]string{
+		"Cargo.toml":             "[lib]\npath = \"src/api.rs\"\n",
+		"src/api.rs":             "pub mod outer; pub mod inline { pub mod child; } #[path = \"alternate.rs\"] pub mod custom;\n",
+		"src/inline/child.rs":    "pub fn child_api() {}\n",
+		"other/Cargo.toml":       "[package]\nname = \"other\"\nversion = \"0.1.0\"\nautolib = false\n",
+		"other/src/lib.rs":       "pub fn disabled() {}\n",
+		"src/outer.rs":           "pub mod inner;\n",
+		"src/outer/inner/mod.rs": "pub fn nested_api() {}\n",
+		"src/alternate.rs":       "pub fn other_api() {}\n",
+		"src/lib.rs":             "pub fn displaced() {}\n",
+		"src/main.rs":            "mod helpers; fn main() {}\n",
+		"src/helpers.rs":         "pub fn binary_helper() {}\n",
+		"src/bin/extra.rs":       "pub fn extra_only() {} fn main() {}\n",
+	})
+	want := []string{"exported child_api", "exported nested_api", "exported other_api", "unused binary_helper", "unused disabled", "unused displaced", "unused extra_only"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"iter"
 	"path"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	sitter "github.com/smacker/go-tree-sitter"
@@ -20,12 +22,18 @@ func sourcePosition(p sitter.Point) SourcePosition {
 // DeclarationSyntax is a host-side view of a declaration. It does not
 // participate in extraction, resolution or snapshot serialization.
 type DeclarationSyntax struct {
-	Name, End                            SourcePosition
+	Start, Name, End                     SourcePosition
 	Bases, Annotations                   []string
 	Trait, Directive                     string
 	Public, Private, Static, Override    bool
 	Ambient, Expression, Metaclass, Test bool
 	Interface, EnumConstant, EnumAlias   bool
+}
+
+// RustModule identifies an out-of-line module relative to its declaring file.
+// Dir is the chain of inline modules enclosing the declaration.
+type RustModule struct {
+	Dir, Name, Path string
 }
 
 // FileSyntax contains only facts needed after the tree has been released.
@@ -35,6 +43,7 @@ type FileSyntax struct {
 	Prototypes, ImplTargets map[SourcePosition]bool
 	Exports                 map[string]bool
 	MainPackage             bool
+	RustModules             []RustModule
 	tests                   [][2]SourcePosition
 }
 
@@ -121,6 +130,7 @@ type syntaxScope struct {
 	ambient, test, exported, exportNames bool
 	trait, directive                     string
 	annotations                          []string
+	moduleDir, modulePath                string
 }
 
 func (r *syntaxReader) text(n *sitter.Node) string {
@@ -205,6 +215,18 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 				scope.exportNames = true
 			}
 		}
+	case "mod_item":
+		if r.language == "Rust" {
+			name := strings.TrimPrefix(r.text(n.ChildByFieldName("name")), "r#")
+			if n.ChildByFieldName("body") == nil {
+				if name != "" && !scope.test {
+					r.RustModules = append(r.RustModules, RustModule{Dir: scope.moduleDir, Name: name, Path: scope.modulePath})
+				}
+			} else {
+				scope.moduleDir = path.Join(scope.moduleDir, name)
+			}
+			scope.modulePath = ""
+		}
 	case "impl_item":
 		scope.trait = r.text(n.ChildByFieldName("trait"))
 		target := n.ChildByFieldName("type")
@@ -221,7 +243,7 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 	}
 	if name := r.declarationName(n); name != nil {
 		d := DeclarationSyntax{
-			Name: sourcePosition(name.StartPoint()), End: sourcePosition(n.EndPoint()),
+			Start: sourcePosition(n.StartPoint()), Name: sourcePosition(name.StartPoint()), End: sourcePosition(n.EndPoint()),
 			Test: scope.test, Ambient: scope.ambient, Public: scope.exported,
 			Trait: scope.trait, Directive: scope.directive, Annotations: scope.annotations,
 		}
@@ -242,6 +264,9 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 		scope.annotations = nil
 		scope.directive = ""
 	}
+	// Siblings may append different attributes to the inherited list.
+	// Keep earlier declarations independent of later appends.
+	scope.annotations = slices.Clip(scope.annotations)
 	pending := scope
 	for child := range syntaxChildren(n) {
 		if r.ctx.Err() != nil {
@@ -262,6 +287,9 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 				if attr != nil {
 					name := r.text(attr.NamedChild(0))
 					pending.annotations = append(pending.annotations, name)
+					if name == "path" {
+						pending.modulePath, _ = strconv.Unquote(r.text(attr.ChildByFieldName("value")))
+					}
 					args := attr.ChildByFieldName("arguments")
 					if name == "cfg" && args != nil && args.NamedChildCount() == 1 && r.text(args.NamedChild(0)) == "test" {
 						pending.test = true

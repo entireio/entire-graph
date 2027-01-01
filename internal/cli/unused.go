@@ -490,17 +490,21 @@ func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *u
 	unused := map[string]bool{}
 	var entries []unusedEntry
 	for _, candidate := range scan.candidates {
+		// Interface methods are contracts even when the method itself
+		// has no standalone declaration in the syntax view.
+		owner := scan.declarations[candidate.symbol.ContainerID]
+		if candidate.callable && owner != nil && owner.Interface {
+			response.Checked--
+			continue
+		}
 		if candidate.decl == nil {
 			// Without a matching parsed declaration we cannot judge its use.
 			response.Checked--
 			response.NotChecked[candidate.symbol.Language]++
 			continue
 		}
-		// A method declaration in a Go interface is a contract. A Java
-		// enum constant and a C enum alias are used through their values.
-		owner := scan.declarations[candidate.symbol.ContainerID]
-		if candidate.decl.Test || candidate.decl.EnumConstant || candidate.decl.EnumAlias ||
-			candidate.callable && owner != nil && owner.Interface {
+		// A Java enum constant and a C enum alias are used through their values.
+		if candidate.decl.Test || candidate.decl.EnumConstant || candidate.decl.EnumAlias {
 			response.Checked--
 			continue
 		}

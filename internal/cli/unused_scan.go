@@ -54,9 +54,7 @@ type unusedScan struct {
 	byFile             map[string][]*unusedCandidate
 	// Keep type declarations for inherited behavior and visibility even
 	// when the types are not themselves candidates.
-	named map[string][]sem.SymbolRecord
-	// members are the symbols inside a candidate type, by file.
-	members   map[string][]unusedMember
+	named     map[string][]sem.SymbolRecord
 	testSpans map[string][][2]int
 	files     map[string]sem.FileRecord
 	skipped   []string
@@ -64,14 +62,12 @@ type unusedScan struct {
 	absent    []string // tracked, but not present to read
 	subdir    string   // the scanned directory, when it is not the whole repository
 	// Facts exported needs.
-	goMain       map[string]bool // Go files of package main
-	declarations map[string]*sem.DeclarationSyntax
-	packaged     map[packageRoot]bool // directories that publish a Python package or a Rust library
-}
-
-type unusedMember struct {
-	typeID     string
-	start, end int
+	goMain         map[string]bool // Go files of package main
+	declarations   map[string]*sem.DeclarationSyntax
+	pythonPackages map[string]bool
+	rustRoots      map[string]string // package directory to library entry file
+	rustModules    map[string][]sem.RustModule
+	rustLibrary    map[string]bool // files reachable from a library entry
 }
 
 // unusedWaiting holds the candidates of one name still without a mention
@@ -101,9 +97,11 @@ func (waiting *unusedWaitingLists) list(candidate *unusedCandidate) *[]*unusedCa
 func newUnusedScan(snapshot sem.ProviderSnapshot, candidates []*unusedCandidate) *unusedScan {
 	scan := &unusedScan{
 		candidates: candidates, byName: map[string]*unusedWaiting{}, prefixes: map[string]bool{}, suffixes: map[string]bool{},
-		byFile: map[string][]*unusedCandidate{}, named: map[string][]sem.SymbolRecord{}, members: map[string][]unusedMember{},
+		byFile: map[string][]*unusedCandidate{}, named: map[string][]sem.SymbolRecord{},
 		testSpans: map[string][][2]int{}, files: map[string]sem.FileRecord{},
-		goMain: map[string]bool{}, declarations: map[string]*sem.DeclarationSyntax{}, packaged: map[packageRoot]bool{},
+		goMain: map[string]bool{}, declarations: map[string]*sem.DeclarationSyntax{},
+		pythonPackages: map[string]bool{}, rustRoots: map[string]string{},
+		rustModules: map[string][]sem.RustModule{}, rustLibrary: map[string]bool{},
 	}
 	types := map[string]bool{}
 	for _, candidate := range candidates {
@@ -123,17 +121,14 @@ func newUnusedScan(snapshot sem.ProviderSnapshot, candidates []*unusedCandidate)
 		if _, ok := tests[symbol.ID]; ok {
 			scan.testSpans[symbol.FilePath] = append(scan.testSpans[symbol.FilePath], [2]int{symbol.StartLine, symbol.EndLine})
 		}
-		if types[symbol.ContainerID] {
-			scan.members[symbol.FilePath] = append(scan.members[symbol.FilePath], unusedMember{symbol.ContainerID, symbol.StartLine, symbol.EndLine})
-		}
-		if unusedTypeKinds[symbol.Kind] || scan.byName[unusedTextName(symbol)] != nil && (symbol.Kind == "function" || symbol.Kind == "method") {
+		if types[symbol.ContainerID] || unusedTypeKinds[symbol.Kind] || scan.byName[unusedTextName(symbol)] != nil && (symbol.Kind == "function" || symbol.Kind == "method") {
 			scan.named[symbol.FilePath] = append(scan.named[symbol.FilePath], symbol)
 		}
 	}
 	for _, file := range snapshot.Files {
 		scan.files[file.Path] = file
-		if strings.HasSuffix(file.Path, "src/lib.rs") && (file.Path == "src/lib.rs" || strings.HasSuffix(file.Path, "/src/lib.rs")) {
-			scan.packaged[packageRoot{"Rust", strings.TrimSuffix(strings.TrimSuffix(file.Path, "src/lib.rs"), "/")}] = true
+		if path.Base(file.Path) == "lib.rs" && path.Base(path.Dir(file.Path)) == "src" {
+			scan.rustRoots[path.Dir(path.Dir(file.Path))] = file.Path
 		}
 	}
 	return scan
@@ -196,6 +191,7 @@ func (scan *unusedScan) run(ctx context.Context, snapshot sem.ProviderSnapshot, 
 			return err
 		}
 	}
+	scan.markRustLibraries()
 	scan.classify(snapshot)
 	scan.settleFragments()
 	return nil
@@ -300,11 +296,19 @@ func (scan *unusedScan) file(ctx context.Context, name string, lines []string) {
 	}
 	syntax := sem.InspectFileSyntax(ctx, name, language, lines)
 	scan.goMain[name] = syntax.MainPackage
+	if len(syntax.RustModules) != 0 {
+		scan.rustModules[name] = syntax.RustModules
+	}
+	// Keep only matched declarations in this file, grouped by their exact owner.
+	members := map[string][]*sem.DeclarationSyntax{}
 	declared := map[sem.SourcePosition][]sem.SymbolRecord{}
 	for _, symbol := range scan.named[name] {
 		if d := syntax.Declaration(symbol); d != nil {
 			declared[d.Name] = append(declared[d.Name], symbol)
 			scan.declarations[symbol.ID] = d
+			if symbol.ContainerID != "" {
+				members[symbol.ContainerID] = append(members[symbol.ContainerID], d)
+			}
 		}
 	}
 	for _, candidate := range scan.byFile[name] {
@@ -340,7 +344,7 @@ func (scan *unusedScan) file(ctx context.Context, name string, lines []string) {
 			visit := func(list *[]*unusedCandidate) {
 				remaining := (*list)[:0]
 				for _, candidate := range *list {
-					if scan.ownMention(candidate, name, at, syntax, declared[at]) {
+					if ownMention(candidate, name, at, syntax, declared[at], members[candidate.symbol.ID]) {
 						remaining = append(remaining, candidate)
 						continue
 					}
@@ -497,7 +501,7 @@ func (scan *unusedScan) suffix(token string) {
 
 // ownMention reports whether the token at `at` is part of the candidate itself
 // or a declaration, rather than a use of it.
-func (scan *unusedScan) ownMention(candidate *unusedCandidate, file string, at sem.SourcePosition, syntax sem.FileSyntax, declared []sem.SymbolRecord) bool {
+func ownMention(candidate *unusedCandidate, file string, at sem.SourcePosition, syntax sem.FileSyntax, declared []sem.SymbolRecord, members []*sem.DeclarationSyntax) bool {
 	symbol := candidate.symbol
 	for _, other := range declared {
 		if other.ID == symbol.ID || sameDeclaration(candidate, other) {
@@ -508,8 +512,8 @@ func (scan *unusedScan) ownMention(candidate *unusedCandidate, file string, at s
 		return true
 	}
 	if !candidate.callable {
-		for _, member := range scan.members[file] {
-			if member.typeID == symbol.ID && member.start <= at.Line && at.Line <= member.end {
+		for _, member := range members {
+			if !at.Before(member.Start) && at.Before(member.End) {
 				return true
 			}
 		}

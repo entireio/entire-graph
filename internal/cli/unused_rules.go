@@ -198,8 +198,6 @@ func (candidate *unusedCandidate) implicitUse() string {
 	return ""
 }
 
-type packageRoot struct{ language, dir string }
-
 // A build declaration publishes only names of the corresponding language.
 func (scan *unusedScan) manifest(name string, lines []string) {
 	dir := path.Dir(name)
@@ -208,20 +206,76 @@ func (scan *unusedScan) manifest(name string, lines []string) {
 	}
 	switch path.Base(name) {
 	case "setup.py", "setup.cfg":
-		scan.packaged[packageRoot{"Python", dir}] = true
+		scan.pythonPackages[dir] = true
 	case "pyproject.toml", "Cargo.toml":
 		var manifest struct {
 			Build *struct{} `toml:"build-system"`
-			Lib   *struct{} `toml:"lib"`
+			Lib   *struct {
+				Path string `toml:"path"`
+			} `toml:"lib"`
+			Package struct {
+				AutoLib *bool `toml:"autolib"`
+			} `toml:"package"`
 		}
 		if toml.Unmarshal([]byte(strings.Join(lines, "\n")), &manifest) != nil {
 			return
 		}
-		if path.Base(name) == "Cargo.toml" && manifest.Lib != nil {
-			scan.packaged[packageRoot{"Rust", dir}] = true
+		if path.Base(name) == "Cargo.toml" {
+			root := path.Dir(name)
+			switch {
+			case manifest.Lib != nil && manifest.Lib.Path != "":
+				scan.rustRoots[root] = path.Join(root, manifest.Lib.Path)
+			case manifest.Lib == nil && manifest.Package.AutoLib != nil && !*manifest.Package.AutoLib:
+				delete(scan.rustRoots, root)
+			}
 		}
 		if path.Base(name) == "pyproject.toml" && manifest.Build != nil {
-			scan.packaged[packageRoot{"Python", dir}] = true
+			scan.pythonPackages[dir] = true
+		}
+	}
+}
+
+// markRustLibraries follows module declarations from each library target.
+// A binary may share modules with a library. Only the reachable files belong
+// to the library, even when both targets live in the same directory.
+func (scan *unusedScan) markRustLibraries() {
+	type source struct{ file, dir string }
+	var pending []source
+	seen := map[source]bool{}
+	for _, root := range scan.rustRoots {
+		pending = append(pending, source{root, path.Dir(root)})
+	}
+	for len(pending) > 0 {
+		current := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[current] || scan.files[current.file].Language != "Rust" {
+			continue
+		}
+		seen[current] = true
+		scan.rustLibrary[current.file] = true
+		for _, mod := range scan.rustModules[current.file] {
+			dir := path.Join(current.dir, mod.Dir)
+			if mod.Path != "" {
+				// A path outside an inline module is relative to the source file.
+				if mod.Dir == "" {
+					dir = path.Dir(current.file)
+				}
+				file := path.Join(dir, mod.Path)
+				pending = append(pending, source{file, path.Dir(file)})
+				continue
+			}
+			base := path.Join(dir, mod.Name)
+			flat, nested := base+".rs", path.Join(base, "mod.rs")
+			_, hasFlat := scan.files[flat]
+			_, hasNested := scan.files[nested]
+			if hasFlat == hasNested {
+				continue // missing or ambiguous module
+			}
+			if hasFlat {
+				pending = append(pending, source{flat, base})
+			} else {
+				pending = append(pending, source{nested, base})
+			}
 		}
 	}
 }
@@ -229,14 +283,6 @@ func (scan *unusedScan) manifest(name string, lines []string) {
 // exported reports whether code outside the repository can use the candidate.
 func (scan *unusedScan) exported(candidate *unusedCandidate) bool {
 	symbol, d := candidate.symbol, candidate.decl
-	published := func() bool {
-		for _, dir := range ancestorDirs(symbol.FilePath) {
-			if scan.packaged[packageRoot{symbol.Language, dir}] {
-				return true
-			}
-		}
-		return false
-	}
 	switch symbol.Language {
 	case "C":
 		return candidate.callable && !d.Static
@@ -251,7 +297,7 @@ func (scan *unusedScan) exported(candidate *unusedCandidate) bool {
 		}
 		return !scan.goMain[symbol.FilePath] && !strings.HasPrefix(symbol.FilePath, "internal/") && !strings.Contains(symbol.FilePath, "/internal/")
 	case "Rust":
-		return d.Public && published()
+		return d.Public && scan.rustLibrary[symbol.FilePath]
 	case "Python":
 		if strings.HasPrefix(symbol.Name, "_") {
 			return false
@@ -266,7 +312,11 @@ func (scan *unusedScan) exported(candidate *unusedCandidate) bool {
 				return false
 			}
 		}
-		return published()
+		for _, dir := range ancestorDirs(symbol.FilePath) {
+			if scan.pythonPackages[dir] {
+				return true
+			}
+		}
 	case "Java", "C#":
 		if !d.Public {
 			return false
