@@ -6,6 +6,7 @@ pub(super) struct LocalFacts {
     /// Declarations including loop variables, retained until the walk ends.
     typed: Vec<Typed>,
     writes: Vec<Write>,
+    callbacks: Callbacks,
     // Only the repeated part of a loop can carry a write back to an earlier read.
     repeated: Vec<Range<usize>>,
     // Method name -> enclosing type start and declaration start.
@@ -22,6 +23,92 @@ pub(super) struct LocalFacts {
     loop_statements: HashSet<usize>,
     arguments: HashMap<usize, usize>,
     parameters: HashMap<usize, (usize, usize, usize)>,
+}
+
+// A closure captures a variable, not the value at its source position.
+// Keep the body and its possible execution sites separate. The lexical
+// walk visits parents first, so no upward tree walks are needed.
+#[derive(Default)]
+struct Callbacks {
+    bodies: Vec<Range<usize>>,
+    bindings: HashMap<usize, (String, usize)>,
+    calls: HashMap<String, Vec<Execution>>,
+    inline: HashMap<usize, Execution>,
+    identifiers: Vec<(String, usize)>,
+    body_end: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Execution {
+    at: usize,
+    after: usize,
+    // A callback passed as an argument may also run later.
+    escapes: bool,
+}
+
+fn callback_value(mut value: Node) -> Node {
+    while matches!(value.ty(), b"parenthesized_expression" | b"cast_expression") {
+        let Some(inner) = value.children().into_iter().rfind(|n| n.ty() != b"comment") else {
+            break;
+        };
+        value = inner;
+    }
+    value
+}
+
+impl Callbacks {
+    fn bind(&mut self, target: Node, value: Node, source: &str) {
+        let value = callback_value(value);
+        if matches!(
+            value.ty(),
+            b"lambda_expression" | b"anonymous_method_expression"
+        ) {
+            if let Some(name) = csharp_name(target, source) {
+                self.bindings
+                    .insert(value.start(), (name.to_owned(), target.start()));
+            }
+        }
+    }
+
+    fn call(&mut self, value: Node, after: usize, escapes: bool, source: &str) {
+        let mut value = callback_value(value);
+        if !escapes
+            && matches!(
+                value.ty(),
+                b"member_access_expression" | b"conditional_access_expression"
+            )
+        {
+            let member = value
+                .field(b"name")
+                .or_else(|| value.child(b"member_binding_expression")?.field(b"name"));
+            if member.and_then(|n| csharp_name(n, source)) != Some("Invoke") {
+                return;
+            }
+            let Some(receiver) = value
+                .field(b"expression")
+                .or_else(|| value.field(b"condition"))
+            else {
+                return;
+            };
+            value = callback_value(receiver);
+        }
+        let site = Execution {
+            at: value.start(),
+            after,
+            escapes,
+        };
+        match value.ty() {
+            b"identifier" => {
+                if let Some(name) = csharp_name(value, source) {
+                    self.calls.entry(name.to_owned()).or_default().push(site);
+                }
+            }
+            b"lambda_expression" | b"anonymous_method_expression" => {
+                self.inline.insert(value.start(), site);
+            }
+            _ => {}
+        }
+    }
 }
 
 struct Write {
@@ -136,6 +223,7 @@ impl Scopes {
         self.csharp.locals = csharp_locals(self);
         self.csharp.typed = Vec::new();
         self.csharp.writes = Vec::new();
+        self.csharp.callbacks = Callbacks::default();
         self.csharp.repeated = Vec::new();
         self.csharp.methods = HashMap::new();
         self.csharp.direct = HashMap::new();
@@ -225,7 +313,28 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
     if let Some(start) = repeat {
         out.csharp.repeated.push(start..n.end());
     }
+    let callbacks = &mut out.csharp.callbacks;
     let local = match n.ty() {
+        b"lambda_expression" | b"anonymous_method_expression" | b"local_function_statement" => {
+            if n.ty() == b"local_function_statement" {
+                if let Some(id) = name_of(n) {
+                    callbacks.bindings.insert(n.start(), (name(id), id.start()));
+                }
+            }
+            callbacks.bodies.push(n.start()..n.end());
+            callbacks.body_end = callbacks.body_end.max(n.end());
+            return;
+        }
+        b"identifier" if n.start() < callbacks.body_end => {
+            callbacks.identifiers.push((name(n), n.start()));
+            return;
+        }
+        b"invocation_expression" => {
+            if let Some(function) = n.field(b"function") {
+                callbacks.call(function, n.end(), false, source);
+            }
+            return;
+        }
         b"compilation_unit" => {
             if let Some(last) = n
                 .children()
@@ -269,6 +378,9 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
             // A ref/out passes a location. The callee cannot replace its
             // value until all arguments (including nested calls) have run.
             for arg in n.children().into_iter().filter(|a| a.ty() == b"argument") {
+                if let Some(value) = arg.children().into_iter().rfind(|c| c.ty() != b"comment") {
+                    out.csharp.callbacks.call(value, n.end(), true, source);
+                }
                 let parts = arg.all_children();
                 if parts.iter().any(|c| matches!(c.ty(), b"ref" | b"out")) {
                     // Only the expression, never a named argument's label.
@@ -308,6 +420,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
         b"assignment_expression" => {
             if let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) {
                 if left.ty() == b"identifier" {
+                    callbacks.bind(left, right, source);
                     if right.ty() != b"null_literal" {
                         let made = csharp_made(right, source).0;
                         out.csharp.writes.push(Write {
@@ -381,6 +494,9 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                     Some(v) if v.ty() == b"equals_value_clause" => v.children().into_iter().next(),
                     other => other,
                 };
+                if let Some(v) = value {
+                    callbacks.bind(declared, v, source);
+                }
                 let (made, held) = value.map_or((None, None), |v| csharp_made(v, source));
                 let implicit = ty.ty() == b"implicit_type";
                 // The static type of `var` is that of its first value.
@@ -520,6 +636,54 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
             _ => None,
         }
     };
+    let callbacks = &out.csharp.callbacks;
+    let bodies = Spans::new(callbacks.bodies.iter().cloned());
+    let captured_by = |i: usize, at| {
+        let local = &out.csharp.typed[i];
+        bodies
+            .around(at)
+            .next()
+            .filter(|&j| local.span.start < callbacks.bodies[j].start)
+    };
+    // Follow calls out through enclosing callbacks. Merely declaring a
+    // callback (even one that calls another writer) does not run it.
+    let executions = |i: usize, body: usize| {
+        let mut pending = vec![body];
+        let mut seen = HashSet::new();
+        let mut sites = Vec::new();
+        while let Some(j) = pending.pop() {
+            if !seen.insert(j) {
+                continue;
+            }
+            let start = callbacks.bodies[j].start;
+            let mut visit = |site: Execution| {
+                if let Some(parent) = captured_by(i, site.after - 1) {
+                    pending.push(parent);
+                } else {
+                    sites.push(site);
+                }
+            };
+            if let Some(&(ref name, at)) = callbacks.bindings.get(&start) {
+                let scope = around(name, at);
+                for &site in callbacks.calls.get(name).into_iter().flatten() {
+                    if scope == around(name, site.at) {
+                        visit(site);
+                    }
+                }
+            } else if let Some(&site) = callbacks.inline.get(&start) {
+                visit(site);
+            }
+        }
+        sites
+    };
+    let mut captures: HashMap<usize, HashSet<usize>> = HashMap::new();
+    for (name, at) in &callbacks.identifiers {
+        if let Some(i) = read(name, *at) {
+            if let Some(j) = captured_by(i, *at) {
+                captures.entry(i).or_default().insert(j);
+            }
+        }
+    }
     let repeated = Spans::new(out.csharp.repeated.iter().cloned());
     let mut writes: HashMap<usize, Vec<(usize, &Write)>> = HashMap::new();
     for w in &out.csharp.writes {
@@ -528,13 +692,22 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
             // loop that does not recreate this local. Merge at the outermost
             // such entry, preserving the narrower value before the loop.
             let local = &out.csharp.typed[i];
-            let after = repeated
-                .around(w.at)
-                .map(|j| &out.csharp.repeated[j])
-                .filter(|r| local.span.start < r.start && r.end <= local.span.end)
-                .last()
-                .map_or(w.after, |r| r.start);
-            writes.entry(i).or_default().push((after, w));
+            let mut record = |at, end| {
+                let after = repeated
+                    .around(at)
+                    .map(|j| &out.csharp.repeated[j])
+                    .filter(|r| local.span.start < r.start && r.end <= local.span.end)
+                    .last()
+                    .map_or(end, |r| r.start);
+                writes.entry(i).or_default().push((after, w));
+            };
+            if let Some(body) = captured_by(i, w.at) {
+                for site in executions(i, body) {
+                    record(site.after - 1, site.after);
+                }
+            } else {
+                record(w.at, w.after);
+            }
         }
     }
     let types: HashSet<_> = out
@@ -598,6 +771,7 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
             .map(Some)
             .or(t.unknown_initial.then_some(None));
         let mut chain = t.chain.clone();
+        let mut transitions = Vec::new();
         if let Some(changes) = writes.get_mut(&i) {
             changes.sort_by_key(|&(after, _)| after);
             for &(after, w) in changes.iter() {
@@ -614,12 +788,38 @@ fn csharp_locals(out: &Scopes) -> (Vec<TypedLocal>, Spans) {
                         value.flatten(),
                         chain.take(),
                     );
+                    transitions.push(after);
                     span.start = after;
                     value = Some(merged);
                 }
             }
         }
         emit(span, value.flatten(), chain);
+        // A read in a callback can see a write after its definition,
+        // including one made by a previous invocation. Shadow only this
+        // body when the intervening writes can change its receiver.
+        if let Some(bodies) = captures.get(&i).filter(|_| !transitions.is_empty()) {
+            for &j in bodies {
+                let body = &callbacks.bodies[j];
+                let sites = executions(i, j);
+                let mut from = body.start;
+                let mut to = if sites.is_empty() {
+                    t.span.end
+                } else {
+                    body.end
+                };
+                for site in sites {
+                    from = from.min(site.at);
+                    to = to.max(if site.escapes { t.span.end } else { site.after });
+                }
+                if transitions
+                    .iter()
+                    .any(|&after| from <= after && after <= to)
+                {
+                    emit(body.clone(), None, None);
+                }
+            }
+        }
     }
     locals.sort_by_key(|l| (l.span.start, std::cmp::Reverse(l.span.end)));
     let spans = Spans::new(locals.iter().map(|l| l.span.clone()));

@@ -934,6 +934,12 @@ includes values from earlier iterations, except for locals declared anew
 on each pass. Tuple writes take effect after the right-hand side and
 `ref` or `out` writes after all arguments have been evaluated.
 
+Declaring a lambda, anonymous method or local function leaves the outer
+receiver unchanged. A call can apply its captured writes after argument
+evaluation. Inside the callback, a captured value that may change before
+the call or between calls falls back to its declared type. Locals created
+inside the callback start fresh on each call.
+
 For `var r = create();`, methods on the enclosing type in the same file
 that accept the argument count must agree on the return type. A local
 that hides the method blocks this inference. An unknown local still

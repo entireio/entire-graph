@@ -1,0 +1,29 @@
+fixture-archive v1
+file "Callbacks.cs" 1763
+using System;
+using System.Collections.Generic;
+namespace Callbacks;
+class Base { public virtual int Run() => 1; }
+class Child : Base { public override int Run() => 2; }
+interface IJob { void Start(); }
+class First : IJob { public void Start() {} }
+class Next : IJob { public void Start() {} }
+class Work
+{
+    void Uncalled(Base other) { Base x = new Child(); Action set = () => { x = other; }; x.Run(); }
+    void Called(Base other) { Base x = new Child(); Action set = () => { x = other; }; set(); x.Run(); }
+    void Immediate() { Base x = new Child(); Action read = () => x.Run(); read(); x = new Base(); }
+    void Deferred() { Base x = new Child(); Action read = () => x.Run(); x = new Base(); read(); }
+    void Local() { Base x = new Child(); void Read() => x.Run(); x = new Base(); Read(); }
+    void Forward() { Base x = new Child(); Set(); x.Run(); void Set() { x = new Base(); } }
+    void Anonymous() { Base x = new Child(); Action read = delegate { x.Run(); }; x = new Base(); read.Invoke(); }
+    void Repeated(List<int> ids) { Base x = new Child(); ids.ForEach(i => { x.Run(); x = new Base(); }); }
+    void Interface() { IJob j = new First(); Action run = () => { j.Start(); j = new Next(); }; run(); run(); }
+    void Fresh() { Action run = () => { Base x = new Child(); x.Run(); x = new Base(); }; run(); run(); }
+    void Stable() { Base x = new Child(); Action read = () => x.Run(); read(); read(); }
+    void Nested() { Base x = new Child(); Action outer = () => { Action set = () => x = new Base(); set(); }; x.Run(); }
+    void Invoke(Action set, int n) { set(); }
+    void Arguments() { Base x = new Child(); Invoke(() => x = new Base(), x.Run()); }
+    void After() { Base x = new Child(); Invoke(() => x = new Base(), 0); x.Run(); }
+}
+
