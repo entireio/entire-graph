@@ -1047,6 +1047,79 @@ When a method returns a collection of a receiver type parameter, the
 resolver uses the explicit argument on the root receiver when known.
 An unknown argument supplies no target.
 
+## C# calls on locals and loop variables
+
+In the full profile, an explicit `foreach` type supplies the receiver type.
+Iteration variables are in scope only in the loop body. For example, in
+`foreach (Order item in item.Load()) item.Run();`, the collection reads
+the enclosing `item` and the body calls `Order.Run`. The same scope applies
+to each variable in a deconstruction. An element with an unknown type
+hides a field of the same name without supplying a call target.
+
+For `var`, the graph reads the element type of an array or a known generic
+collection such as `List<Order>`. A repository declaration of `List<T>`
+blocks that inference because its enumerator can yield a different type.
+
+A straight-line assignment in the declaring block takes effect after its
+right-hand side. For example, after `Base x = new Base(); x = new Fast();`,
+`x.Run()` uses `Fast`. Earlier calls keep their earlier receiver. Conflicting
+conditional writes fall back to the declared type. Inside a loop this
+includes values from earlier iterations, except for locals declared anew
+on each pass. Tuple writes take effect after the right-hand side and
+`ref` or `out` writes after all arguments have been evaluated.
+
+Declaring a lambda, anonymous method or local function, or copying it
+to another local, leaves the outer receiver unchanged. Calls through
+either local apply captured writes after argument evaluation. A callback
+stored in a field, property, event or collection may run at any later
+point. If a captured value can change before or between calls, the
+receiver falls back to its declared type. A nested callback sees the
+receiver at each invocation, including assignments in its caller. A
+straight-line assignment replaces the earlier value, but a stored writer
+can still change it. Delegate copies can reach the next loop iteration
+unless replaced or declared anew. A jump can skip a replacement. Testing
+a delegate for equality or null leaves the receiver unchanged. When a
+standalone call has one known target and that callback writes the local
+on every return path, the caller sees the new value. For an unawaited
+call, only writes before the first possible suspension are guaranteed.
+A known completed task can continue immediately. `CompletedTask` and
+`FromResult` provide that guarantee only when their owner resolves to
+`System.Threading.Tasks.Task` or `System.Threading.Tasks.ValueTask`.
+Local and global aliases participate in that lookup. An unknown task can
+either complete immediately or resume later, including after a reassignment.
+A direct await includes the callback's completion through `ConfigureAwait`
+and `AsTask`. Parentheses and postfix `!` preserve a constructed receiver.
+Calling an iterator and discarding the result leaves the receiver unchanged.
+Locals created inside a callback start fresh on each call.
+
+For `var x = (Job)value;`, the cast supplies the local's static type,
+`Job`. Parentheses and postfix `!` preserve that type. In a nested cast
+the outer cast determines the type. An explicit declaration such as
+`Job x = (Special)value;` keeps its declared type. A cast alone does
+not establish which override runs at runtime. The graph uses the static
+type for member lookup and leaves the call unlinked when the type cannot
+be resolved, even if a field has the same name as the local. For an
+interface cast, the interface method is the primary target. Implementing
+methods can also appear as lower-confidence candidates.
+
+For `var r = create();`, methods on the enclosing type in the same file
+that accept the argument count must agree on the return type. A local
+that hides the method blocks this inference. An unknown local still
+hides a field of the same name.
+Top-level locals stay within the file's top-level statements.
+
+For `var b = new Builder().Step.Add(1);`, the graph follows the field and
+method on their respective owners. It keeps `Builder` only if the chain
+returns that type. An unrelated `Add` cannot supply the return type.
+
+Lookup distinguishes `Policy` from `Policy<T>`, including inherited members.
+When only one overload accepts the number of arguments at a call site, the
+graph selects it. Optional parameters and `params` arrays count toward the
+accepted range. For interface dispatch the implementation must match
+the selected declaration's parameter count, including omitted arguments
+with defaults. Ties fall back to the first overload. This rule does not
+compare argument types.
+
 ## C# calls without a receiver
 
 For a plain invocation such as `Fetch()`, the fast and full profiles check

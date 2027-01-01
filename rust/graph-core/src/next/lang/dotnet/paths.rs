@@ -174,6 +174,7 @@ fn verbatim_in(n: Node, src: &str) -> bool {
 
 /// One C# namespace declaration, or the compilation unit, with the `using`
 /// directives it holds, read from the syntax tree.
+#[derive(Default)]
 pub(crate) struct UsingLevel {
     /// Where its directives apply: a block namespace's declaration, a
     /// file-scoped namespace's rest of the file, or the whole file.
@@ -189,6 +190,7 @@ pub(crate) struct UsingLevel {
 }
 
 /// A `using` directive.
+#[derive(Clone)]
 pub(crate) struct Using {
     pub(crate) kind: UsingKind,
     /// The namespace or type it names, segments without a verbatim `@`;
@@ -203,6 +205,7 @@ pub(crate) struct Using {
     pub(crate) verbatim: bool,
 }
 
+#[derive(Clone)]
 pub(crate) enum UsingKind {
     /// `using N;`
     Open,

@@ -1,0 +1,280 @@
+stats files=1 parsed=1 symbols=47 relations=226 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Deferred.cs" C#
+external external:import:System import "System"
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+external external:import:System.Threading.Tasks import "System.Threading.Tasks"
+symbol C#:Deferred.cs:class:Base 5-5 "class Base"
+symbol C#:Deferred.cs:method:Base.Run 5-5 "public virtual void Run()" qualified "Base.Run" in C#:Deferred.cs:class:Base
+symbol C#:Deferred.cs:class:Child 6-6 "class Child : Base"
+symbol C#:Deferred.cs:method:Child.Run 6-6 "public override void Run()" qualified "Child.Run" in C#:Deferred.cs:class:Child
+symbol C#:Deferred.cs:class:Work 7-51 "class Work"
+symbol C#:Deferred.cs:method:Work.Lambda 9-9 "void Lambda()" qualified "Work.Lambda" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Local 10-10 "void Local()" qualified "Work.Local" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Void 11-11 "void Void()" qualified "Work.Void" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Anonymous 12-12 "void Anonymous()" qualified "Work.Anonymous" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Copy 13-13 "void Copy()" qualified "Work.Copy" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Nested 14-14 "void Nested()" qualified "Work.Nested" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Wrapper 15-15 "void Wrapper()" qualified "Work.Wrapper" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Reset 16-16 "void Reset()" qualified "Work.Reset" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.BothSides 17-17 "void BothSides()" qualified "Work.BothSides" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Prefix 18-18 "void Prefix()" qualified "Work.Prefix" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.SyncTask 19-19 "void SyncTask()" qualified "Work.SyncTask" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.SyncNested 20-20 "void SyncNested()" qualified "Work.SyncNested" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.SyncName 21-21 "void SyncName()" qualified "Work.SyncName" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Iterator 22-22 "void Iterator()" qualified "Work.Iterator" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.NoIteration 23-23 "void NoIteration()" qualified "Work.NoIteration" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.YieldBreak 24-24 "void YieldBreak()" qualified "Work.YieldBreak" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.IteratorCopy 25-25 "void IteratorCopy()" qualified "Work.IteratorCopy" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Enumerated 26-26 "void Enumerated()" qualified "Work.Enumerated" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.SyncOuter 27-27 "void SyncOuter()" qualified "Work.SyncOuter" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.AsyncIterator 28-28 "void AsyncIterator()" qualified "Work.AsyncIterator" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.DelayedRead 29-29 "void DelayedRead()" qualified "Work.DelayedRead" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.EarlyRead 30-30 "void EarlyRead()" qualified "Work.EarlyRead" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.ResumedWrite 31-31 "void ResumedWrite()" qualified "Work.ResumedWrite" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Awaited 32-32 "async Task Awaited()" qualified "Work.Awaited" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.AwaitedLocal 33-33 "async Task AwaitedLocal()" qualified "Work.AwaitedLocal" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.AwaitedReset 34-34 "async Task AwaitedReset()" qualified "Work.AwaitedReset" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.AwaitedWrapper 35-35 "async Task AwaitedWrapper()" qualified "Work.AwaitedWrapper" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Suppressed 36-36 "void Suppressed()" qualified "Work.Suppressed" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Parenthesized 37-37 "void Parenthesized()" qualified "Work.Parenthesized" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Assigned 38-38 "void Assigned()" qualified "Work.Assigned" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.SuppressedReset 39-39 "void SuppressedReset()" qualified "Work.SuppressedReset" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Configured 40-40 "async Task Configured()" qualified "Work.Configured" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.ConfiguredCopy 41-41 "async Task ConfiguredCopy()" qualified "Work.ConfiguredCopy" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.ConfiguredValue 42-42 "async Task ConfiguredValue()" qualified "Work.ConfiguredValue" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Unobserved 43-43 "void Unobserved()" qualified "Work.Unobserved" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Completed 44-44 "void Completed()" qualified "Work.Completed" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Result 45-45 "void Result()" qualified "Work.Result" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.CompletedLocal 46-46 "void CompletedLocal()" qualified "Work.CompletedLocal" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.CompletedReset 47-47 "void CompletedReset()" qualified "Work.CompletedReset" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.MaybeReady 48-48 "void MaybeReady(Task gate)" qualified "Work.MaybeReady" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.ChangedGate 49-49 "void ChangedGate(Task other)" qualified "Work.ChangedGate" in C#:Deferred.cs:class:Work
+symbol C#:Deferred.cs:method:Work.Forced 50-50 "void Forced()" qualified "Work.Forced" in C#:Deferred.cs:class:Work
+CALLS C#:Deferred.cs:method:Work.Anonymous -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Assigned -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.AsyncIterator -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.AwaitedLocal -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.AwaitedReset -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.AwaitedWrapper -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Awaited -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.BothSides -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.ChangedGate -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.CompletedLocal -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.CompletedReset -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Completed -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.ConfiguredCopy -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.ConfiguredValue -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Configured -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Copy -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.DelayedRead -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.EarlyRead -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Enumerated -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Forced -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.IteratorCopy -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Iterator -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Lambda -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Local -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.MaybeReady -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Nested -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.NoIteration -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Parenthesized -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Prefix -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Reset -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Result -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.ResumedWrite -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.SuppressedReset -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Suppressed -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.SyncName -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.SyncNested -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.SyncOuter -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.SyncTask -> C#:Deferred.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Unobserved -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Void -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.Wrapper -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CALLS C#:Deferred.cs:method:Work.YieldBreak -> C#:Deferred.cs:method:Base.Run type_inferred 0.85 file/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Anonymous -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Anonymous -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Assigned -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Assigned -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.AsyncIterator -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.AsyncIterator -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.AwaitedLocal -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.AwaitedLocal -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.AwaitedReset -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.AwaitedReset -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.AwaitedWrapper -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.AwaitedWrapper -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Awaited -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Awaited -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.BothSides -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.BothSides -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.ChangedGate -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.ChangedGate -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.CompletedLocal -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.CompletedLocal -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.CompletedReset -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.CompletedReset -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Completed -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Completed -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.ConfiguredCopy -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.ConfiguredCopy -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.ConfiguredValue -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.ConfiguredValue -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Configured -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Configured -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Copy -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Copy -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.DelayedRead -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.DelayedRead -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.EarlyRead -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.EarlyRead -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Enumerated -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Enumerated -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Forced -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Forced -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.IteratorCopy -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.IteratorCopy -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Iterator -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Iterator -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Lambda -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Lambda -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Local -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Local -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.MaybeReady -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.MaybeReady -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Nested -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Nested -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.NoIteration -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.NoIteration -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Parenthesized -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Prefix -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Prefix -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Reset -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Reset -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Result -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Result -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.ResumedWrite -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.ResumedWrite -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SuppressedReset -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SuppressedReset -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Suppressed -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SyncName -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SyncName -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SyncNested -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SyncNested -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SyncOuter -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SyncOuter -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SyncTask -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.SyncTask -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Unobserved -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Unobserved -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Void -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Void -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Wrapper -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.Wrapper -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.YieldBreak -> C#:Deferred.cs:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Deferred.cs:method:Work.YieldBreak -> C#:Deferred.cs:class:Child import_resolved 0.86 module/symbol
+CONTAINS C#:Deferred.cs:class:Base -> C#:Deferred.cs:method:Base.Run exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Child -> C#:Deferred.cs:method:Child.Run exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Anonymous exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Assigned exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.AsyncIterator exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Awaited exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.AwaitedLocal exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.AwaitedReset exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.AwaitedWrapper exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.BothSides exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.ChangedGate exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Completed exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.CompletedLocal exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.CompletedReset exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Configured exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.ConfiguredCopy exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.ConfiguredValue exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Copy exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.DelayedRead exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.EarlyRead exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Enumerated exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Forced exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Iterator exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.IteratorCopy exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Lambda exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Local exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.MaybeReady exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Nested exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.NoIteration exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Parenthesized exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Prefix exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Reset exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Result exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.ResumedWrite exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Suppressed exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.SuppressedReset exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.SyncName exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.SyncNested exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.SyncOuter exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.SyncTask exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Unobserved exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Void exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.Wrapper exact 1 file/symbol
+CONTAINS C#:Deferred.cs:class:Work -> C#:Deferred.cs:method:Work.YieldBreak exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:class:Base exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:class:Child exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:class:Work exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Base.Run exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Child.Run exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Anonymous exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Assigned exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.AsyncIterator exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Awaited exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.AwaitedLocal exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.AwaitedReset exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.AwaitedWrapper exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.BothSides exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.ChangedGate exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Completed exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.CompletedLocal exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.CompletedReset exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Configured exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.ConfiguredCopy exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.ConfiguredValue exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Copy exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.DelayedRead exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.EarlyRead exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Enumerated exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Forced exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Iterator exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.IteratorCopy exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Lambda exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Local exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.MaybeReady exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Nested exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.NoIteration exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Parenthesized exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Prefix exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Reset exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Result exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.ResumedWrite exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Suppressed exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.SuppressedReset exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.SyncName exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.SyncNested exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.SyncOuter exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.SyncTask exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Unobserved exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Void exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.Wrapper exact 1 file/symbol
+DEFINES file:Deferred.cs -> C#:Deferred.cs:method:Work.YieldBreak exact 1 file/symbol
+EXTENDS C#:Deferred.cs:class:Child -> C#:Deferred.cs:class:Base exact 0.7 file/symbol
+IMPORTS file:Deferred.cs -> external:import:System name_only 0.8 external/external
+IMPORTS file:Deferred.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+IMPORTS file:Deferred.cs -> external:import:System.Threading.Tasks name_only 0.8 external/external
+INHERITS C#:Deferred.cs:class:Child -> C#:Deferred.cs:class:Base exact 0.7 file/symbol
+OVERRIDES C#:Deferred.cs:method:Child.Run -> C#:Deferred.cs:method:Base.Run exact 0.85 module/symbol
+SIMILAR_TO C#:Deferred.cs:method:Work.Awaited -> C#:Deferred.cs:method:Work.Lambda pattern 0.84 workspace/symbol
+SIMILAR_TO C#:Deferred.cs:method:Work.BothSides -> C#:Deferred.cs:method:Work.Prefix pattern 0.86 workspace/symbol
+SIMILAR_TO C#:Deferred.cs:method:Work.Completed -> C#:Deferred.cs:method:Work.ResumedWrite pattern 0.83 workspace/symbol
+SIMILAR_TO C#:Deferred.cs:method:Work.NoIteration -> C#:Deferred.cs:method:Work.YieldBreak pattern 0.88 workspace/symbol
+SIMILAR_TO C#:Deferred.cs:method:Work.Result -> C#:Deferred.cs:method:Work.Unobserved pattern 0.84 workspace/symbol
+records sha256 ea47279396a276ac75c4ecb450c6fc66a487dae4f1e7c7d321c7abe82ddba279

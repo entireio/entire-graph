@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=14 relations=31 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=32 partial_failures=0 completeness=ok
 languages C#=semantic
 file "F.cs" C#
 file "U.cs" C#
@@ -16,6 +16,7 @@ symbol C#:U.cs:class:Consumer 1-5 "public class Consumer"
 symbol C#:U.cs:method:Consumer.Run 2-2 "public void Run(object scope)" qualified "Consumer.Run" in C#:U.cs:class:Consumer
 symbol C#:U.cs:method:Consumer.Run2 3-3 "public void Run2()" qualified "Consumer.Run2" in C#:U.cs:class:Consumer
 symbol C#:U.cs:method:Consumer.Ctl 4-4 "public void Ctl(object scope)" qualified "Consumer.Ctl" in C#:U.cs:class:Consumer
+CALLS C#:U.cs:method:Consumer.Ctl -> C#:F.cs:method:IReport.Build type_inferred 0.85 module/symbol
 CALLS C#:U.cs:method:Consumer.Ctl -> C#:F.cs:method:ServiceFactory.Get name_only 0.66 module/symbol
 CALLS C#:U.cs:method:Consumer.Run2 -> C#:F.cs:method:ServiceFactory.Make name_only 0.66 module/symbol
 CALLS C#:U.cs:method:Consumer.Run -> C#:F.cs:method:ServiceFactory.Get name_only 0.66 module/symbol
@@ -47,4 +48,4 @@ SIMILAR_TO C#:F.cs:method:Other.Build -> C#:F.cs:method:Other.Spin pattern 1 wor
 USES_TYPE C#:F.cs:method:ServiceFactory.Make -> C#:F.cs:class:Widget exact 0.85 file/symbol
 USES_TYPE C#:U.cs:method:Consumer.Ctl -> C#:F.cs:interface:IReport name_only 0.75 module/symbol
 USES_TYPE C#:U.cs:method:Consumer.Run -> C#:F.cs:interface:IReport name_only 0.75 module/symbol
-records sha256 96f619368b846e135cddbb94e420c9a2d12f6267e206b04938573a2c088776df
+records sha256 0cb4c89388be0c9c597798c1baf75ddeb51b98a4927b9da8bafc1469b4b42942

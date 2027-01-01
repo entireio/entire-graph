@@ -1,0 +1,44 @@
+stats files=1 parsed=1 symbols=11 relations=28 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Batch.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:Batch.cs:class:Job 3-6 "class Job"
+symbol C#:Batch.cs:method:Job.Run#sig:c1844f144adfbb0a 4-4 "public void Run()" qualified "Job.Run" in C#:Batch.cs:class:Job
+symbol C#:Batch.cs:method:Job.Run#sig:97202f69776ebeea 5-5 "public void Run(string name)" qualified "Job.Run" in C#:Batch.cs:class:Job
+symbol C#:Batch.cs:class:Other 7-7 "class Other"
+symbol C#:Batch.cs:method:Other.Run 7-7 "public void Run()" qualified "Other.Run" in C#:Batch.cs:class:Other
+symbol C#:Batch.cs:class:List 8-10 "class List<T>"
+symbol C#:Batch.cs:method:List.GetEnumerator 9-9 "public IEnumerator<Other> GetEnumerator()" qualified "List.GetEnumerator" in C#:Batch.cs:class:List
+symbol C#:Batch.cs:class:Batch 11-22 "class Batch"
+symbol C#:Batch.cs:method:Batch.Replaced 12-15 "void Replaced(Job[] jobs, Job[] other)" qualified "Batch.Replaced" in C#:Batch.cs:class:Batch
+symbol C#:Batch.cs:method:Batch.Custom 16-18 "void Custom(List<Job> jobs)" qualified "Batch.Custom" in C#:Batch.cs:class:Batch
+symbol C#:Batch.cs:method:Batch.Unknown 19-21 "void Unknown(dynamic jobs)" qualified "Batch.Unknown" in C#:Batch.cs:class:Batch
+CALLS C#:Batch.cs:method:Batch.Replaced -> C#:Batch.cs:method:Job.Run#sig:97202f69776ebeea type_inferred 0.85 file/symbol
+CONTAINS C#:Batch.cs:class:Batch -> C#:Batch.cs:method:Batch.Custom exact 1 file/symbol
+CONTAINS C#:Batch.cs:class:Batch -> C#:Batch.cs:method:Batch.Replaced exact 1 file/symbol
+CONTAINS C#:Batch.cs:class:Batch -> C#:Batch.cs:method:Batch.Unknown exact 1 file/symbol
+CONTAINS C#:Batch.cs:class:Job -> C#:Batch.cs:method:Job.Run#sig:97202f69776ebeea exact 1 file/symbol
+CONTAINS C#:Batch.cs:class:Job -> C#:Batch.cs:method:Job.Run#sig:c1844f144adfbb0a exact 1 file/symbol
+CONTAINS C#:Batch.cs:class:List -> C#:Batch.cs:method:List.GetEnumerator exact 1 file/symbol
+CONTAINS C#:Batch.cs:class:Other -> C#:Batch.cs:method:Other.Run exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:class:Batch exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:class:Job exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:class:List exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:class:Other exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:method:Batch.Custom exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:method:Batch.Replaced exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:method:Batch.Unknown exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:method:Job.Run#sig:97202f69776ebeea exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:method:Job.Run#sig:c1844f144adfbb0a exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:method:List.GetEnumerator exact 1 file/symbol
+DEFINES file:Batch.cs -> C#:Batch.cs:method:Other.Run exact 1 file/symbol
+IMPORTS file:Batch.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+PARAM_TYPE C#:Batch.cs:method:Batch.Custom -> C#:Batch.cs:class:Job import_resolved 0.85 module/symbol
+PARAM_TYPE C#:Batch.cs:method:Batch.Custom -> C#:Batch.cs:class:List import_resolved 0.85 module/symbol
+PARAM_TYPE C#:Batch.cs:method:Batch.Replaced -> C#:Batch.cs:class:Job import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Batch.cs:method:List.GetEnumerator -> C#:Batch.cs:class:Other import_resolved 0.85 module/symbol
+USES_TYPE C#:Batch.cs:method:Batch.Custom -> C#:Batch.cs:class:Job import_resolved 0.85 module/symbol
+USES_TYPE C#:Batch.cs:method:Batch.Custom -> C#:Batch.cs:class:List import_resolved 0.85 module/symbol
+USES_TYPE C#:Batch.cs:method:Batch.Replaced -> C#:Batch.cs:class:Job import_resolved 0.85 module/symbol
+USES_TYPE C#:Batch.cs:method:List.GetEnumerator -> C#:Batch.cs:class:Other import_resolved 0.85 module/symbol
+records sha256 5d433cbd39b6eb10f6ab62164d514c824c3c105e79d4ef2a4b4cd0e0fabe2b09

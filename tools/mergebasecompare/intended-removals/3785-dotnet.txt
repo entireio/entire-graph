@@ -1,0 +1,14 @@
+cases/csharp-constructed-and-generic-locals full relation CALLS "C#:S.cs:method:Use.Passed" -> "C#:S.cs:method:Fast.Run" # An out argument gives the local another value before the call.
+cases/csharp-constructed-and-generic-locals full relation CALLS "C#:S.cs:method:Use.Replaced" -> "C#:S.cs:method:Fast.Run" # The local holds another value by the time of the call.
+cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.One" -> "C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e" # Another overload takes the number of arguments passed.
+cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.Three" -> "C#:S.cs:method:Basket.Add#sig:9d0a620e4548995e" # Another overload takes the number of arguments passed.
+cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.Through" -> "C#:S.cs:method:IStore.Put#sig:1003c032fe273b0a" # Another overload takes the number of arguments passed.
+cases/csharp-overload-by-argument-count full relation CALLS "C#:S.cs:method:Use.Through" -> "C#:S.cs:method:Shelf.Put#sig:d2f9b2c5c39f2c7b" # Another overload takes the number of arguments passed.
+cases/csharp-local-write-scope full relation CALLS "C#:Flow.cs:method:Use.Unknown" -> "C#:Flow.cs:method:Route.Trace" # An unknown local hides the field.
+cases/csharp-local-write-scope full relation CALLS "C#:Flow.cs:method:Use.Separate" -> "C#:Flow.cs:method:Route.Trace" # The construction belongs to a different block.
+cases/csharp-local-write-scope full relation CALLS "C#:Flow.cs:method:Use.Before" -> "C#:Flow.cs:method:Parent.Run" # The call still has a Child before the assignment to Parent.
+cases/csharp-local-write-scope full relation CALLS "C#:Flow.cs:method:Use.Conditional" -> "C#:Flow.cs:method:Child.Run" # The path that constructs a Child returns before the call.
+cases/csharp-local-write-scope full relation CALLS "C#:Flow.cs:method:Use.ChainResult" -> "C#:Flow.cs:method:Chain.Trace" # Link.Finish returns Other. The method returning Chain is unrelated.
+cases/csharp-local-write-scope full relation CALLS "C#:Flow.cs:method:Use.Written" -> "C#:Flow.cs:method:Maker.Start" # The out argument replaces the chain result.
+cases/csharp-local-write-scope full relation CALLS "C#:Flow.cs:method:Use.ByRef" -> "C#:Flow.cs:method:Maker.Start" # The ref argument replaces the chain result.
+cases/csharp-local-write-scope full relation CALLS "C#:Flow.cs:method:Use.Tuple" -> "C#:Flow.cs:method:Maker.Start" # The deconstruction replaces the chain result.

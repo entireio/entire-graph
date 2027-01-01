@@ -1,0 +1,130 @@
+stats files=1 parsed=1 symbols=29 relations=97 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Loop.cs" C#
+symbol C#:Loop.cs:class:Catalog 2-2 "class Catalog"
+symbol C#:Loop.cs:method:Catalog.Check 2-2 "public void Check()" qualified "Catalog.Check" in C#:Loop.cs:class:Catalog
+symbol C#:Loop.cs:class:Line 3-3 "class Line"
+symbol C#:Loop.cs:method:Line.Check 3-3 "public void Check()" qualified "Line.Check" in C#:Loop.cs:class:Line
+symbol C#:Loop.cs:class:Source 4-10 "class Source"
+symbol C#:Loop.cs:field:Source.link 5-5 "link Catalog" qualified "Source.link" in C#:Loop.cs:class:Source
+symbol C#:Loop.cs:method:Source.Load 6-6 "public Order[] Load()" qualified "Source.Load" in C#:Loop.cs:class:Source
+symbol C#:Loop.cs:method:Source.Pairs 7-7 "public (Order, int)[] Pairs()" qualified "Source.Pairs" in C#:Loop.cs:class:Source
+symbol C#:Loop.cs:method:Source.Run 8-8 "public void Run()" qualified "Source.Run" in C#:Loop.cs:class:Source
+symbol C#:Loop.cs:method:Source.After 9-9 "public void After()" qualified "Source.After" in C#:Loop.cs:class:Source
+symbol C#:Loop.cs:class:Order 11-16 "class Order"
+symbol C#:Loop.cs:field:Order.link 12-12 "link Line" qualified "Order.link" in C#:Loop.cs:class:Order
+symbol C#:Loop.cs:method:Order.Load 13-13 "public Order[] Load()" qualified "Order.Load" in C#:Loop.cs:class:Order
+symbol C#:Loop.cs:method:Order.Run 14-14 "public void Run()" qualified "Order.Run" in C#:Loop.cs:class:Order
+symbol C#:Loop.cs:method:Order.After 15-15 "public void After()" qualified "Order.After" in C#:Loop.cs:class:Order
+symbol C#:Loop.cs:class:Use 17-41 "class Use"
+symbol C#:Loop.cs:field:Use.item 18-18 "item Source" qualified "Use.item" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:field:Use.orders 19-19 "orders Order[]" qualified "Use.orders" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.Braces 20-20 "void Braces()" qualified "Use.Braces" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.Single 21-21 "void Single()" qualified "Use.Single" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.Implicit 22-22 "void Implicit()" qualified "Use.Implicit" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.Nested 23-23 "void Nested(Order[] outer)" qualified "Use.Nested" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.Tuple 24-24 "void Tuple()" qualified "Use.Tuple" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.TypedTuple 25-25 "void TypedTuple()" qualified "Use.TypedTuple" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.For 26-26 "void For()" qualified "Use.For" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.SameName 27-27 "void SameName()" qualified "Use.SameName" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.BeforeAfter 28-28 "void BeforeAfter()" qualified "Use.BeforeAfter" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.Qualified 29-34 "void Qualified()" qualified "Use.Qualified" in C#:Loop.cs:class:Use
+symbol C#:Loop.cs:method:Use.Chain 35-40 "void Chain()" qualified "Use.Chain" in C#:Loop.cs:class:Use
+CALLS C#:Loop.cs:method:Use.BeforeAfter -> C#:Loop.cs:method:Order.After type_inferred 0.85 file/symbol
+CALLS C#:Loop.cs:method:Use.BeforeAfter -> C#:Loop.cs:method:Source.Load type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.BeforeAfter -> C#:Loop.cs:method:Source.Run type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Braces -> C#:Loop.cs:method:Order.Run type_inferred 0.85 file/symbol
+CALLS C#:Loop.cs:method:Use.Braces -> C#:Loop.cs:method:Source.After type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Braces -> C#:Loop.cs:method:Source.Load type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Chain -> C#:Loop.cs:method:Catalog.Check type_inferred 0.75 file/symbol
+CALLS C#:Loop.cs:method:Use.Chain -> C#:Loop.cs:method:Line.Check type_inferred 0.75 file/symbol
+CALLS C#:Loop.cs:method:Use.Chain -> C#:Loop.cs:method:Source.Load type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.For -> C#:Loop.cs:method:Order.Run type_inferred 0.85 file/symbol
+CALLS C#:Loop.cs:method:Use.For -> C#:Loop.cs:method:Source.After type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Implicit -> C#:Loop.cs:method:Source.After type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Implicit -> C#:Loop.cs:method:Source.Load type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Nested -> C#:Loop.cs:method:Order.Run type_inferred 0.85 file/symbol
+CALLS C#:Loop.cs:method:Use.Nested -> C#:Loop.cs:method:Source.After type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Nested -> C#:Loop.cs:method:Source.Load type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Qualified -> C#:Loop.cs:method:Order.Run type_inferred 0.85 file/symbol
+CALLS C#:Loop.cs:method:Use.Qualified -> C#:Loop.cs:method:Source.Load type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Qualified -> C#:Loop.cs:method:Source.Run type_inferred 0.75 file/symbol
+CALLS C#:Loop.cs:method:Use.SameName -> C#:Loop.cs:method:Order.Run type_inferred 0.85 file/symbol
+CALLS C#:Loop.cs:method:Use.Single -> C#:Loop.cs:method:Order.Run type_inferred 0.85 file/symbol
+CALLS C#:Loop.cs:method:Use.Single -> C#:Loop.cs:method:Source.After type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Single -> C#:Loop.cs:method:Source.Load type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Tuple -> C#:Loop.cs:method:Source.After type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.Tuple -> C#:Loop.cs:method:Source.Pairs type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.TypedTuple -> C#:Loop.cs:method:Order.Run type_inferred 0.85 file/symbol
+CALLS C#:Loop.cs:method:Use.TypedTuple -> C#:Loop.cs:method:Source.After type_inferred 0.8 file/symbol
+CALLS C#:Loop.cs:method:Use.TypedTuple -> C#:Loop.cs:method:Source.Pairs type_inferred 0.8 file/symbol
+CONSTRUCTS C#:Loop.cs:field:Use.item -> C#:Loop.cs:class:Source import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Loop.cs:method:Use.For -> C#:Loop.cs:class:Order import_resolved 0.86 module/symbol
+CONTAINS C#:Loop.cs:class:Catalog -> C#:Loop.cs:method:Catalog.Check exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Line -> C#:Loop.cs:method:Line.Check exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Order -> C#:Loop.cs:field:Order.link exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Order -> C#:Loop.cs:method:Order.After exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Order -> C#:Loop.cs:method:Order.Load exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Order -> C#:Loop.cs:method:Order.Run exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Source -> C#:Loop.cs:field:Source.link exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Source -> C#:Loop.cs:method:Source.After exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Source -> C#:Loop.cs:method:Source.Load exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Source -> C#:Loop.cs:method:Source.Pairs exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Source -> C#:Loop.cs:method:Source.Run exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:field:Use.item exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:field:Use.orders exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.BeforeAfter exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.Braces exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.Chain exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.For exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.Implicit exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.Nested exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.Qualified exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.SameName exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.Single exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.Tuple exact 1 file/symbol
+CONTAINS C#:Loop.cs:class:Use -> C#:Loop.cs:method:Use.TypedTuple exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:class:Catalog exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:class:Line exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:class:Order exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:class:Source exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:class:Use exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:field:Order.link exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:field:Source.link exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:field:Use.item exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:field:Use.orders exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Catalog.Check exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Line.Check exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Order.After exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Order.Load exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Order.Run exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Source.After exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Source.Load exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Source.Pairs exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Source.Run exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.BeforeAfter exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.Braces exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.Chain exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.For exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.Implicit exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.Nested exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.Qualified exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.SameName exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.Single exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.Tuple exact 1 file/symbol
+DEFINES file:Loop.cs -> C#:Loop.cs:method:Use.TypedTuple exact 1 file/symbol
+PARAM_TYPE C#:Loop.cs:method:Use.Nested -> C#:Loop.cs:class:Order import_resolved 0.85 module/symbol
+READS_FIELD C#:Loop.cs:method:Use.Qualified -> C#:Loop.cs:field:Use.item type_inferred 0.9 file/symbol
+RETURNS_TYPE C#:Loop.cs:method:Order.Load -> C#:Loop.cs:class:Order import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Loop.cs:method:Source.Load -> C#:Loop.cs:class:Order import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Loop.cs:method:Source.Pairs -> C#:Loop.cs:class:Order import_resolved 0.85 module/symbol
+SIMILAR_TO C#:Loop.cs:method:Order.Load -> C#:Loop.cs:method:Source.Load pattern 1 workspace/symbol
+USES_TYPE C#:Loop.cs:class:Order -> C#:Loop.cs:class:Line import_resolved 0.85 module/symbol
+USES_TYPE C#:Loop.cs:class:Source -> C#:Loop.cs:class:Catalog import_resolved 0.85 module/symbol
+USES_TYPE C#:Loop.cs:class:Use -> C#:Loop.cs:class:Order import_resolved 0.85 module/symbol
+USES_TYPE C#:Loop.cs:class:Use -> C#:Loop.cs:class:Source import_resolved 0.85 module/symbol
+USES_TYPE C#:Loop.cs:method:Order.Load -> C#:Loop.cs:class:Order import_resolved 0.85 module/symbol
+USES_TYPE C#:Loop.cs:method:Source.Load -> C#:Loop.cs:class:Order import_resolved 0.85 module/symbol
+USES_TYPE C#:Loop.cs:method:Source.Pairs -> C#:Loop.cs:class:Order import_resolved 0.85 module/symbol
+USES_TYPE C#:Loop.cs:method:Use.Nested -> C#:Loop.cs:class:Order import_resolved 0.85 module/symbol
+records sha256 1dc391ce192cbad8b7e01882ab9fd87b942e72f63276908371628c6ed464c986

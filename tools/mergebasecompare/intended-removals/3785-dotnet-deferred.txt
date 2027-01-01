@@ -1,0 +1,16 @@
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Anonymous" -> "C#:Deferred.cs:method:Child.Run" # The anonymous method may suspend before assigning the child.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.AsyncIterator" -> "C#:Deferred.cs:method:Child.Run" # Discarding the async iterator leaves its body unexecuted.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.AwaitedWrapper" -> "C#:Deferred.cs:method:Child.Run" # The wrapper returns without waiting for the detached assignment of Base.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Copy" -> "C#:Deferred.cs:method:Child.Run" # Invoking the copied delegate can return before the assignment of Child.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.EarlyRead" -> "C#:Deferred.cs:method:Base.Run" # The callback reads the child before suspension and before the caller changes it.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Enumerated" -> "C#:Deferred.cs:method:Child.Run" # Enumerating the retained iterator can replace the child after the reset.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Iterator" -> "C#:Deferred.cs:method:Child.Run" # The discarded iterator never starts the assignment of Child.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.IteratorCopy" -> "C#:Deferred.cs:method:Child.Run" # Invoking the delegate constructs an iterator without running its body.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Lambda" -> "C#:Deferred.cs:method:Child.Run" # The lambda can return before the assignment of Child after the await.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Local" -> "C#:Deferred.cs:method:Child.Run" # The unawaited local function can suspend before assigning the child.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Nested" -> "C#:Deferred.cs:method:Child.Run" # The nested setter runs only after the outer callback resumes.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.NoIteration" -> "C#:Deferred.cs:method:Base.Run" # The write of Base is inside an iterator that never starts.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Reset" -> "C#:Deferred.cs:method:Child.Run" # The suspended callback can still replace the child after the reset.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Void" -> "C#:Deferred.cs:method:Child.Run" # The async void function can return before the assignment of Child.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Wrapper" -> "C#:Deferred.cs:method:Child.Run" # The wrapper can finish while the callback is still suspended.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.YieldBreak" -> "C#:Deferred.cs:method:Child.Run" # Even a body ending in yield break requires enumeration before the write runs.

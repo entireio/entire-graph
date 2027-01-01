@@ -1,0 +1,44 @@
+fixture-archive v1
+file "Loop.cs" 1595
+namespace Loops;
+class Catalog { public void Check() {} }
+class Line { public void Check() {} }
+class Source {
+    public Catalog link;
+    public Order[] Load() => null;
+    public (Order, int)[] Pairs() => null;
+    public void Run() {}
+    public void After() {}
+}
+class Order {
+    public Line link;
+    public Order[] Load() => null;
+    public void Run() {}
+    public void After() {}
+}
+class Use {
+    Source item = new Source();
+    Order[] orders;
+    void Braces() { foreach (Order item in item.Load()) { item.Run(); } item.After(); }
+    void Single() { foreach (Order item in item.Load()) item.Run(); item.After(); }
+    void Implicit() { foreach (var item in item.Load()) { item.Run(); } item.After(); }
+    void Nested(Order[] outer) { foreach (Order row in outer) { foreach (Order item in item.Load()) { row.Run(); item.Run(); } item.After(); } }
+    void Tuple() { foreach (var (item, n) in item.Pairs()) { item.Run(); } item.After(); }
+    void TypedTuple() { foreach ((Order item, int n) in item.Pairs()) item.Run(); item.After(); }
+    void For() { for (Order item = new Order(); ; ) { item.Run(); break; } item.After(); }
+    void SameName() { foreach (var orders in orders) orders.Run(); }
+    void BeforeAfter() { item.Run(); foreach (Order item in item.Load()) { item.After(); } item.Run(); }
+    void Qualified() {
+        foreach (Order item in item.Load()) {
+            this.item.Run();
+            item.Run();
+        }
+    }
+    void Chain() {
+        foreach (Order item in item.Load()) {
+            item.link.Check();
+        }
+        item.link.Check();
+    }
+}
+

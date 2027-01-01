@@ -379,13 +379,27 @@ impl<'a> Calls<'a> {
         type_imports::Choice<'a>,
         impl Iterator<Item = &'a Symbol> + Clone + 's,
     ) {
+        // A C# type can be spelled with its number of type arguments, as in
+        // ``Policy`1``; a type that declares another number is not it. An
+        // alias hides the number its target has.
+        let (name, arity) = match name.split_once('`') {
+            Some((name, arity)) if source.language == "C#" => (name, arity.parse().ok()),
+            _ => (name, None),
+        };
+        let lookup = self.type_imports.lookup_name(source, Some(from), name);
+        let arity: Option<usize> = arity.filter(|_| lookup == name);
         let candidates = self
-            .named(hierarchy::last_segment(self.type_imports.lookup_name(
-                source,
-                Some(from),
-                name,
-            )))
-            .filter(|s| is_type(s));
+            .named(hierarchy::last_segment(lookup))
+            .filter(|s| is_type(s))
+            .filter(move |s| {
+                arity.filter(|_| s.language == "C#").is_none_or(|arity| {
+                    self.lexical(&s.file_path).is_none_or(|scopes| {
+                        scopes
+                            .container(&s.name, s.source_start_byte)
+                            .is_none_or(|c| c.arity == arity)
+                    })
+                })
+            });
         // A C# type the caller cannot access takes no part in the lookup.
         let caller = (csharp_access && source.language == "C#")
             .then(|| {
@@ -566,9 +580,23 @@ impl<'a> Calls<'a> {
         if from.language == "Swift" {
             swift::variables(from, &stripped, idx, &mut vars);
         }
+        let csharp = (from.language == "C#")
+            .then(|| self.lexical(&from.file_path))
+            .flatten();
+        let local_types = csharp.as_deref().and_then(|s| self.csharp_local_types(s));
+        if let Some(locals) = local_types {
+            self.csharp_locals(
+                idx,
+                from,
+                locals,
+                offset..offset + stripped.len(),
+                &mut vars,
+            );
+        }
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
+        let argument_count = |open: usize| csharp.as_ref()?.argument_count(offset + open);
         // After typed_members, which types trailing lambda parameters from
         // their callback.
         if from.language == "Kotlin" {
@@ -621,9 +649,6 @@ impl<'a> Calls<'a> {
                 .get(&(offset + open))
                 .map(String::as_str)
         };
-        // The C# file's lexical scopes, held here so a receiver chain can
-        // borrow from them; `lexical` parses the file once per source file.
-        let csharp_scopes = std::cell::OnceCell::new();
         let mut calls = Vec::new();
         // The argument list of each Zig call `T.m()` whose path is a
         // `Member`, the only receivers whose type Zig chooses by scope.
@@ -827,22 +852,25 @@ impl<'a> Calls<'a> {
                 if before.ends_with('.') {
                     // After a dot only a type path, as in `Outer.Inner.Ping()`,
                     // is a receiver this pass can type. Its last segment is
-                    // a declared type; only then is the file's tree read.
+                    // a declared type.
                     if self.csharp_types(raw.as_str()).next().is_none() {
                         continue;
                     }
-                    let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
                     let at = offset + raw.start();
-                    match self.csharp_type_receiver(idx, from, scopes.as_deref(), at) {
+                    match self.csharp_type_receiver(idx, from, csharp.as_deref(), at) {
                         Some(path) => path,
                         None => continue,
                     }
-                } else if before.ends_with(['?', ')', ']']) {
+                } else if before.ends_with(['?', ']'])
+                    || before.ends_with(')')
+                        && !csharp
+                            .as_ref()
+                            .is_some_and(|scopes| scopes.foreach_statement_at(offset + raw.start()))
+                {
                     continue;
                 } else {
                     // A nested type `using static` imports is hidden by any
                     // value of its name, as an event is in `Foo.Invoke()`.
-                    // The tree is read only where such a directive applies.
                     let at = offset + raw.start();
                     if self
                         .type_imports
@@ -850,9 +878,8 @@ impl<'a> Calls<'a> {
                         .next()
                         .is_some()
                     {
-                        let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
                         nested =
-                            self.csharp_static_nested(from, scopes.as_deref(), raw.as_str(), at);
+                            self.csharp_static_nested(from, csharp.as_deref(), raw.as_str(), at);
                     }
                     self.qualified_receiver(&stripped, raw)
                 }
@@ -994,6 +1021,7 @@ impl<'a> Calls<'a> {
                     // Each such C# site keeps its own lookup: a local of
                     // one call site does not hide the type at another.
                     || csharp_static_nested.contains_key(&open)
+                    || argument_count(open).is_some()
                     || first((receiver, method, capture(open)), &c))
             {
                 calls.push(Site {
@@ -1448,6 +1476,27 @@ impl<'a> Calls<'a> {
                     reason = "method call resolved via PHP trait used by the receiver";
                 }
                 target
+            } else if from.language == "C#" {
+                self.csharp_method(idx, container, call.method)
+                    .map(|(method, up)| {
+                        let count = call.arg_open.and_then(argument_count);
+                        // Even with a known concrete receiver the call binds
+                        // to the declared signature before virtual dispatch.
+                        let declaration = call
+                            .arg_open
+                            .filter(|p| !this_dotted.contains(p) && !dotted.contains(p))
+                            .and_then(|p| local_types?.declared_receiver(name, offset + p))
+                            .and_then(|ty| self.receiver_owner(idx, from, ty, Some(call.method)))
+                            .and_then(|owner| self.csharp_method(idx, &owner.id, call.method));
+                        let target = match declaration {
+                            Some((declared, _)) => self.csharp_implementation(
+                                method,
+                                self.csharp_overload(declared, count),
+                            ),
+                            None => self.csharp_overload(method, count),
+                        };
+                        (target, up)
+                    })
             } else {
                 idx.lookup(container, call.method)
             };
@@ -1573,7 +1622,13 @@ impl<'a> Calls<'a> {
             ) && idx.interfaces.contains(container)
             {
                 for to in idx.implementations(container, call.method, Some(method)) {
-                    if to.id != from.id {
+                    let other = from.language == "C#" && !self.csharp_implements(to, container);
+                    let to = if from.language == "C#" {
+                        self.csharp_implementation(to, method)
+                    } else {
+                        to
+                    };
+                    if to.id != from.id && !other {
                         send(
                             call,
                             call.call(
