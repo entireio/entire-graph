@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -18,6 +17,7 @@ type event struct {
 	Seq      uint64    `json:"seq"`
 	Time     time.Time `json:"time"`
 	Kind     string    `json:"event"`
+	RawArgs  [][]byte  `json:"argv_base64,omitempty"`
 	Args     []string  `json:"argv,omitempty"`
 	Agent    string    `json:"agent,omitempty"`
 	Session  string    `json:"session_id,omitempty"`
@@ -30,15 +30,17 @@ type event struct {
 	Duration int64     `json:"duration_ns,omitempty"`
 }
 
+// A single sender orders stdout and stderr, including progress emitted
+// concurrently and cancellation racing an abandoned terminal write.
 type Recorder struct {
-	// Only orders concurrent streams inside one invocation. A blocked
-	// terminal write must never hold this mutex.
-	mu    sync.Mutex
-	id    string
-	seq   uint64
-	start time.Time
-	conn  net.Conn
-	err   error
+	start  time.Time
+	events chan delivery
+	done   chan struct{}
+}
+
+type delivery struct {
+	event  event
+	result chan error
 }
 
 func Start(c Config, version, repo string, args []string) (*Recorder, error) {
@@ -50,9 +52,26 @@ func Start(c Config, version, repo string, args []string) (*Recorder, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Recorder{conn: conn, id: rand.Text(), start: start}
+	r := &Recorder{start: start, events: make(chan delivery), done: make(chan struct{})}
+	go r.send(conn, c.Directory)
 	e := event{Kind: "request", Args: args, Version: version, Repo: repo}
-	for _, a := range [][2]string{{"codex", "CODEX_SESSION_ID"}, {"claude", "CLAUDE_CODE_SESSION_ID"}, {"copilot", "COPILOT_AGENT_SESSION_ID"}, {"cursor", "CURSOR_CONVERSATION_ID"}, {"pi", "PI_SESSION_ID"}, {"opencode", "OPENCODE_SESSION_ID"}} {
+	for _, arg := range args {
+		if !utf8.ValidString(arg) {
+			// JSON strings cannot represent arbitrary Unix argv bytes.
+			for _, raw := range args {
+				e.RawArgs = append(e.RawArgs, []byte(raw))
+			}
+			break
+		}
+	}
+	for _, a := range [][2]string{
+		{"codex", "CODEX_SESSION_ID"},
+		{"claude", "CLAUDE_CODE_SESSION_ID"},
+		{"copilot", "COPILOT_AGENT_SESSION_ID"},
+		{"cursor", "CURSOR_CONVERSATION_ID"},
+		{"pi", "PI_SESSION_ID"},
+		{"opencode", "OPENCODE_SESSION_ID"},
+	} {
 		if id := os.Getenv(a[1]); id != "" {
 			e.Agent, e.Session = a[0], id
 			if a[0] == "codex" {
@@ -62,44 +81,83 @@ func Start(c Config, version, repo string, args []string) (*Recorder, error) {
 		}
 	}
 	if err = r.record(e); err != nil {
-		conn.Close()
 		return nil, err
 	}
 	return r, nil
 }
 
 func (r *Recorder) record(e event) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.err != nil {
-		return r.err
-	}
-	if r.conn == nil {
+	d := delivery{e, make(chan error, 1)}
+	select {
+	case <-r.done:
 		return io.ErrClosedPipe
+	case r.events <- d:
+		return <-d.result
 	}
-	e.ID, e.Seq, e.Time = r.id, r.seq, time.Now().UTC()
-	r.seq++
-	b, err := json.Marshal(e)
-	if err == nil && len(b)+1 >= maxFrame {
-		err = errors.New("invocation exceeds log frame size")
-	}
-	if err == nil {
-		err = r.conn.SetDeadline(time.Now().Add(30 * time.Second))
-	}
-	if err == nil {
-		_, err = r.conn.Write(append(b, '\n'))
-	}
-	if err == nil {
-		var ack [1]byte
-		_, err = io.ReadFull(r.conn, ack[:])
-		if err == nil && ack[0] != 1 {
-			err = errors.New("writer could not persist event")
+}
+
+func (r *Recorder) send(conn net.Conn, dir string) {
+	defer close(r.done)
+	defer func() {
+		if conn != nil {
+			conn.Close()
+		}
+	}()
+	id := rand.Text()
+	var failure error
+	for seq := uint64(0); ; seq++ {
+		d := <-r.events
+		e := d.event
+		e.ID, e.Seq, e.Time = id, seq, time.Now().UTC()
+		if seq == 0 {
+			e.Time = r.start.UTC()
+		}
+		if failure == nil {
+			b, err := json.Marshal(e)
+			if err == nil && len(b)+1 >= maxFrame {
+				err = errors.New("invocation exceeds log frame size")
+			}
+			if err == nil {
+				b = append(b, '\n')
+				err = exchange(conn, b)
+				// A writer can exit between dial and the first event, or crash
+				// after writing but before ACK. Replay the identical ID and sequence.
+				if err != nil && !errors.Is(err, errRejected) {
+					conn.Close()
+					conn, err = connect(dir)
+					if err == nil {
+						err = exchange(conn, b)
+					}
+				}
+			}
+			if err != nil {
+				failure = fmt.Errorf("record %s: %w", e.Kind, err)
+			}
+		}
+		d.result <- failure
+		if e.Kind == "complete" || (seq == 0 && failure != nil) {
+			return
 		}
 	}
-	if err != nil {
-		r.err = fmt.Errorf("record %s: %w", e.Kind, err)
+}
+
+var errRejected = errors.New("writer could not persist event")
+
+func exchange(conn net.Conn, b []byte) error {
+	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return err
 	}
-	return r.err
+	if _, err := conn.Write(b); err != nil {
+		return err
+	}
+	var ack [1]byte
+	if _, err := io.ReadFull(conn, ack[:]); err != nil {
+		return err
+	}
+	if ack[0] != 1 {
+		return errRejected
+	}
+	return nil
 }
 
 func (r *Recorder) Finish(code int) error {
@@ -107,10 +165,7 @@ func (r *Recorder) Finish(code int) error {
 		return nil
 	}
 	err := r.record(event{Kind: "complete", Exit: &code, Duration: time.Since(r.start).Nanoseconds()})
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.conn.Close()
-	r.conn = nil
+	<-r.done
 	return err
 }
 
@@ -121,12 +176,14 @@ type stream struct {
 }
 
 func (s stream) Unwrap() io.Writer { return s.dst }
+
 func (r *Recorder) Writer(kind string, dst io.Writer) io.Writer {
 	if r == nil {
 		return dst
 	}
 	return stream{r, kind, dst}
 }
+
 func (s stream) Write(p []byte) (int, error) {
 	total := 0
 	for len(p) > 0 {

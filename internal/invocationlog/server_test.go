@@ -1,0 +1,224 @@
+package invocationlog
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+func testDirectory(base string, parts ...string) (*os.Root, error) {
+	dir := filepath.Join(base, filepath.Join(parts...))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	return os.OpenRoot(dir)
+}
+
+func startTestWriter(t *testing.T, open DirectoryOpener) Config {
+	t.Helper()
+	cfg := Config{Enabled: true, Directory: filepath.Join(t.TempDir(), "log")}
+	addr, _, err := locate(cfg.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, w := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := serve(cfg.Directory, addr, w, open, 500*time.Millisecond)
+		w.CloseWithError(err)
+		done <- err
+	}()
+	var marker [1]byte
+	if _, err := io.ReadFull(ready, marker[:]); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ready.Close()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("writer did not stop after last client")
+		}
+	})
+	return cfg
+}
+
+func TestConcurrentInvocations(t *testing.T) {
+	cfg := startTestWriter(t, testDirectory)
+	t.Setenv("CODEX_SESSION_ID", "session")
+	t.Setenv("CODEX_THREAD_ID", "thread")
+	payload := bytes.Repeat([]byte{0xff, 0, 10, 13}, 20000)
+	var wg sync.WaitGroup
+	for i := range 10 {
+		wg.Go(func() {
+			r, err := Start(cfg, "v1", "repo", []string{"query", fmt.Sprint(i)})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() {
+				if err := r.Finish(2); err != nil {
+					t.Error(err)
+				}
+			}()
+			if _, err := io.ReadAll(r.Input(bytes.NewBufferString("task"))); err != nil {
+				t.Error(err)
+				return
+			}
+			var out bytes.Buffer
+			w := r.Writer("stdout", &out)
+			if w.(interface{ Unwrap() io.Writer }).Unwrap() != &out {
+				t.Error("lost terminal identity")
+			}
+			if _, err := w.Write(payload); err != nil || !bytes.Equal(out.Bytes(), payload) {
+				t.Errorf("changed stdout: %v", err)
+			}
+			if _, err := r.Writer("stderr", io.Discard).Write([]byte("no match")); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	paths, err := filepath.Glob(filepath.Join(cfg.Directory, "*", "*.jsonl"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("paths: %v %v", paths, err)
+	}
+	seen := map[string][]event{}
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := bufio.NewScanner(f)
+		s.Buffer(nil, maxFrame)
+		for s.Scan() {
+			var e event
+			if err := json.Unmarshal(s.Bytes(), &e); err != nil {
+				t.Fatal(err)
+			}
+			seen[e.ID] = append(seen[e.ID], e)
+		}
+		if err := s.Err(); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	if len(seen) != 10 {
+		t.Fatalf("got %d invocations", len(seen))
+	}
+	for _, events := range seen {
+		if len(events) != 6 {
+			t.Fatalf("got %d records", len(events))
+		}
+		for i, kind := range []string{"request", "input", "stdout", "stdout", "stderr", "complete"} {
+			if events[i].Kind != kind || events[i].Seq != uint64(i) {
+				t.Fatalf("order at %d: %s", i, events[i].Kind)
+			}
+		}
+		if events[0].Session != "session" || events[0].Thread != "thread" || events[1].Text != "task" || !bytes.Equal(append(events[2].Binary, events[3].Binary...), payload) || events[4].Text != "no match" || events[5].Exit == nil || *events[5].Exit != 2 {
+			t.Fatal("incorrect content")
+		}
+	}
+}
+
+func TestRejectedRequest(t *testing.T) {
+	cfg := startTestWriter(t, func(string, ...string) (*os.Root, error) { return nil, os.ErrPermission })
+	if _, err := Start(cfg, "", "", nil); !errors.Is(err, errRejected) {
+		t.Fatalf("wanted rejection, got %v", err)
+	}
+}
+
+func TestRestartAndRollover(t *testing.T) {
+	j := journal{dir: filepath.Join(t.TempDir(), "log"), open: testDirectory}
+	defer j.close()
+	now := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	for _, tm := range []time.Time{now, now.Add(time.Second), now} {
+		if err := j.append([]byte("{}\n"), tm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := j.close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(j.dir, "*", "*.jsonl"))
+	if err != nil || len(files) != 3 {
+		t.Fatalf("segments: %v %v", files, err)
+	}
+	for _, file := range files {
+		if b, err := os.ReadFile(file); err != nil || string(b) != "{}\n" {
+			t.Fatalf("bad segment %q: %v", b, err)
+		}
+	}
+}
+
+func TestUnacknowledgedOutputIsNotForwarded(t *testing.T) {
+	client, server := net.Pipe()
+	defer server.Close()
+	r := &Recorder{start: time.Now(), events: make(chan delivery), done: make(chan struct{})}
+	go r.send(client, "")
+	go func() {
+		defer server.Close()
+		s := bufio.NewScanner(server)
+		if s.Scan() {
+			server.Write([]byte{1})
+		}
+		if s.Scan() {
+			server.Write([]byte{0})
+		}
+	}()
+	if err := r.record(event{Kind: "request"}); err != nil {
+		t.Fatal(err)
+	}
+	var dst bytes.Buffer
+	if _, err := r.Writer("stdout", &dst).Write([]byte("answer")); !errors.Is(err, errRejected) || dst.Len() != 0 {
+		t.Fatalf("unlogged delivery %q: %v", dst.String(), err)
+	}
+	if err := r.Finish(0); !errors.Is(err, errRejected) {
+		t.Errorf("command lost logging failure: %v", err)
+	}
+}
+
+// The old writer persisted a request but died before returning the ACK.
+// Recovery must replay exactly the same record, including ID and timestamp.
+func TestLostAcknowledgment(t *testing.T) {
+	cfg := startTestWriter(t, testDirectory)
+	client, old := net.Pipe()
+	r := &Recorder{start: time.Now(), events: make(chan delivery), done: make(chan struct{})}
+	go r.send(client, cfg.Directory)
+	original := make(chan []byte, 1)
+	go func() {
+		line, _ := bufio.NewReader(old).ReadBytes('\n')
+		original <- line
+		old.Close()
+	}()
+	if err := r.record(event{Kind: "request", Args: []string{"version"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Finish(0); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := filepath.Glob(filepath.Join(cfg.Directory, "*", "*.jsonl"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("paths %v: %v", paths, err)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := <-original
+	if len(first) == 0 || !bytes.HasPrefix(data, first) || bytes.Count(data, []byte{'\n'}) != 2 {
+		t.Fatalf("replayed %q, wanted %q and a completion", data, first)
+	}
+}

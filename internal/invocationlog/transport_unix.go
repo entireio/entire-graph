@@ -4,6 +4,7 @@ package invocationlog
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -26,8 +27,10 @@ func endpoint(dir string) (string, error) {
 	if !info.IsDir() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
 		return "", fmt.Errorf("unsafe IPC directory %s", base)
 	}
-	return filepath.Join(base, fmt.Sprintf("%x.sock", sha256.Sum256([]byte(dir)))[:32]), nil
+	return filepath.Join(base, fmt.Sprintf("%x", sha256.Sum256([]byte(dir)))[:32]), nil
 }
 func listen(addr string) (net.Listener, error) { return net.Listen("unix", addr) }
 func dial(addr string) (net.Conn, error)       { return net.DialTimeout("unix", addr, time.Second) }
 func detach(cmd *exec.Cmd)                     { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
+func stale(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }

@@ -12,8 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
-
-	"github.com/entireio/entire-graph/internal/sem"
 )
 
 const (
@@ -22,9 +20,13 @@ const (
 	maxFrame      = 16 << 20
 )
 
+// DirectoryOpener uses the same redirect checks as the Graph cache.
+type DirectoryOpener func(string, ...string) (*os.Root, error)
+
 // A new writer owns an exclusive segment, even after a crash. Never append
 // to a possibly incomplete line from a previous process.
 type journal struct {
+	open DirectoryOpener
 	dir  string
 	hour string
 	file *os.File
@@ -46,7 +48,7 @@ func (j *journal) append(line []byte, now time.Time) error {
 		if err := j.close(); err != nil {
 			return err
 		}
-		root, err := sem.OpenCacheDirectory(filepath.Dir(j.dir), filepath.Base(j.dir), now.Format("2006-01-02"))
+		root, err := j.open(filepath.Dir(j.dir), filepath.Base(j.dir), now.Format("2006-01-02"))
 		if err != nil {
 			return err
 		}
@@ -97,15 +99,15 @@ func readEvents(conn net.Conn, queue chan<- submission, done chan<- struct{}) {
 	}
 }
 
-// Serve is run only in the detached writer. Binding the local endpoint
+// serve is run only in the detached writer. Binding the local endpoint
 // arbitrates simultaneous starts. No invocation takes a file lock.
-func Serve(dir, addr string, ready io.Writer) error {
+func serve(dir, addr string, ready io.Writer, open DirectoryOpener, idle time.Duration) error {
 	listener, err := listen(addr)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	j := journal{dir: dir}
+	j := journal{dir: dir, open: open}
 	defer j.close()
 	incoming := make(chan net.Conn)
 	stopped := make(chan struct{})
@@ -129,7 +131,7 @@ func Serve(dir, addr string, ready io.Writer) error {
 	if _, err = ready.Write([]byte{1}); err != nil {
 		return err
 	}
-	timer := time.NewTimer(idleTimeout)
+	timer := time.NewTimer(idle)
 	defer timer.Stop()
 	queue := make(chan submission)
 	done := make(chan struct{})
@@ -146,7 +148,7 @@ func Serve(dir, addr string, ready io.Writer) error {
 		case <-done:
 			active--
 			if active == 0 {
-				timer.Reset(idleTimeout)
+				timer.Reset(idle)
 			}
 		case event := <-queue:
 			event.ack <- j.append(event.line, time.Now())
@@ -156,14 +158,31 @@ func Serve(dir, addr string, ready io.Writer) error {
 	}
 }
 
-func connect(dir string) (net.Conn, error) {
-	addr, err := endpoint(dir)
+// A killed Unix writer may leave a socket. Skip refused endpoints rather
+// than unlinking a socket that a competing restart might already own.
+func locate(dir string) (string, net.Conn, error) {
+	base, err := endpoint(dir)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	conn, err := dial(addr)
-	if err == nil {
-		return conn, nil
+	for slot := 0; slot < 1024; slot++ {
+		addr := fmt.Sprintf("%s-%d", base, slot)
+		c, err := dial(addr)
+		if stale(err) {
+			continue
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", nil, err
+		}
+		return addr, c, nil
+	}
+	return "", nil, errors.New("too many stale graph writer sockets")
+}
+
+func connect(dir string) (net.Conn, error) {
+	addr, conn, err := locate(dir)
+	if err != nil || conn != nil {
+		return conn, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -180,9 +199,9 @@ func connect(dir string) (net.Conn, error) {
 	}
 	defer ready.Close()
 	var marker [1]byte
+	// EOF can mean that another writer won the race to bind.
 	_, _ = io.ReadFull(ready, marker[:])
 	go cmd.Wait()
-	// A competing invocation may have started the writer first.
 	conn, err = dial(addr)
 	if err != nil {
 		return nil, fmt.Errorf("connect to local graph log writer: %w", err)
@@ -190,13 +209,16 @@ func connect(dir string) (net.Conn, error) {
 	return conn, nil
 }
 
-func RunWriter(c Config) error {
+func RunWriter(c Config, open DirectoryOpener) error {
 	if !c.Enabled {
 		return errors.New("logging disabled")
 	}
-	addr, err := endpoint(c.Directory)
+	addr, conn, err := locate(c.Directory)
 	if err != nil {
 		return err
 	}
-	return Serve(c.Directory, addr, os.Stdout)
+	if conn != nil {
+		return conn.Close()
+	}
+	return serve(c.Directory, addr, os.Stdout, open, idleTimeout)
 }

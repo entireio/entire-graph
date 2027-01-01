@@ -20,12 +20,43 @@ func listen(addr string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return winio.ListenPipe(addr, &winio.PipeConfig{SecurityDescriptor: "D:P(A;;GA;;;" + u.User.Sid.String() + ")"})
+	return winio.ListenPipe(addr, &winio.PipeConfig{SecurityDescriptor: "O:" + u.User.Sid.String() + "D:P(A;;GA;;;" + u.User.Sid.String() + ")"})
 }
 func dial(addr string) (net.Conn, error) {
 	timeout := time.Second
-	return winio.DialPipe(addr, &timeout)
+	c, err := winio.DialPipe(addr, &timeout)
+	if err != nil {
+		return nil, err
+	}
+	// A predictable pipe name alone cannot authenticate the server.
+	f, ok := c.(interface{ Fd() uintptr })
+	if !ok {
+		c.Close()
+		return nil, fmt.Errorf("cannot identify graph pipe")
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	if !owner.Equals(u.User.Sid) {
+		c.Close()
+		return nil, fmt.Errorf("graph pipe belongs to another user")
+	}
+	return c, nil
 }
 func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
 }
+
+func stale(error) bool { return false }

@@ -604,6 +604,13 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			fmt.Fprintf(opts.Stdout, "assert_ok=%q\n", spec)
 		}
 	}
+	if opts.logging.Source == "" {
+		cfg, err := invocationlog.Load(ctx, opts.Env.PluginDataDir)
+		if err != nil {
+			return err
+		}
+		opts.logging = cfg
+	}
 	report := map[string]any{
 		"provider":  sem.ProviderName,
 		"version":   opts.Version,

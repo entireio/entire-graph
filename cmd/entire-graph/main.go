@@ -13,6 +13,7 @@ import (
 
 	"github.com/entireio/entire-graph/internal/cli"
 	"github.com/entireio/entire-graph/internal/invocationlog"
+	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
@@ -25,7 +26,7 @@ func main() {
 		failLog(err)
 	}
 	if len(args) == 1 && args[0] == invocationlog.WriterCommand {
-		if err := invocationlog.RunWriter(cfg); err != nil {
+		if err := invocationlog.RunWriter(cfg, sem.OpenCacheDirectory); err != nil {
 			failLog(err)
 		}
 		return

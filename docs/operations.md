@@ -999,7 +999,12 @@ Manage retention separately from cache pruning.
 Files live under `$ENTIRE_PLUGIN_DATA_DIR/log/YYYY-MM-DD/HH.jsonl` in UTC.
 A restarted writer uses a fresh `HH-<id>.jsonl` segment if that hour exists.
 A call can span files. Group records by `invocation_id` and order by `seq`
-from zero. The request includes arguments and available agent identifiers.
+from zero. A disconnected client retries once with the same ID and sequence.
+Deduplicate by that pair if the acknowledgment was lost. The request
+includes arguments and available agent identifiers. For non-UTF-8 arguments,
+`argv_base64` preserves the original bytes of each argument. The `input`
+stream contains input consumed from query, context and explain files or
+stdin, as well as hook and status line payloads.
 Concatenate each stream's `text` bytes or decoded `base64` bytes in sequence.
 Output events record what Graph attempted to deliver, before terminal or
 pipe writes. The final `complete` carries `exit_code` and `duration_ns`.
@@ -1007,7 +1012,7 @@ A missing completion means the invocation is in progress or interrupted.
 
 A local helper starts on demand and exits after five idle minutes. It
 acknowledges each write before the command proceeds. A logging failure
-fails the command. If storage is unavailable, use
+fails the command. A malformed global setting fails closed too. If storage is unavailable, use
 `ENTIRE_GRAPH_LOG=0 entire graph configure --log=false` to turn logging off.
 A process kill can leave an incomplete last line. Writes do not wait for
 physical disk synchronization and do not protect against power loss.

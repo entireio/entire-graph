@@ -2,13 +2,14 @@
 package invocationlog
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"github.com/entireio/cli/cmd/entire/cli/settings/usersettings"
 )
@@ -23,6 +24,9 @@ func Load(ctx context.Context, data string) (Config, error) {
 	c := Config{Source: "default"}
 	if data == "" {
 		data = os.Getenv("XDG_DATA_HOME")
+		if runtime.GOOS == "windows" {
+			data = os.Getenv("LOCALAPPDATA")
+		}
 		if !filepath.IsAbs(data) {
 			home, err := os.UserHomeDir()
 			if err == nil {
@@ -51,7 +55,7 @@ func Load(ctx context.Context, data string) (Config, error) {
 			}
 			if v, ok := block["log"]; ok {
 				c.Source = "global"
-				switch string(bytes.TrimSpace(v)) {
+				switch strings.TrimSpace(string(v)) {
 				case "true":
 					c.Enabled = true
 				case "false":
@@ -63,8 +67,8 @@ func Load(ctx context.Context, data string) (Config, error) {
 	default:
 		return c, errors.New("ENTIRE_GRAPH_LOG must be 0 or 1")
 	}
-	if c.Enabled && !filepath.IsAbs(c.Directory) {
-		return c, errors.New("logging needs an absolute plugin data directory")
+	if c.Enabled && (!filepath.IsAbs(c.Directory) || strings.HasPrefix(filepath.ToSlash(c.Directory), "//")) {
+		return c, errors.New("logging needs a local absolute plugin data directory")
 	}
 	return c, nil
 }
