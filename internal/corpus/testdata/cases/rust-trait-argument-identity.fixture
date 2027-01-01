@@ -1,0 +1,29 @@
+fixture-archive v1
+file "src/lib.rs" 1298
+pub struct Buffer<const N: usize>;
+impl Buffer<4> { pub fn hit(&self) -> u8 { 4 } }
+impl Buffer<5> { pub fn hit(&self) -> u8 { 5 } }
+pub fn hex(x: &Buffer<0x4>) -> u8 { x.hit() }
+pub fn octal(x: &Buffer<0o4usize>) -> u8 { x.hit() }
+pub fn binary(x: &Buffer<0b1_00>) -> u8 { x.hit() }
+pub fn decimal(x: &Buffer<0_4_usize>) -> u8 { x.hit() }
+pub fn different(x: &Buffer<0b101>) -> u8 { x.hit() }
+
+use std::string::String as Text;
+use std::ffi::{CString as Bytes, OsString};
+use std::string as strings;
+pub struct Store<T>(pub T);
+impl Store<Text> { pub fn read(&self) -> u8 { 1 } }
+impl Store<Bytes> { pub fn read(&self) -> u8 { 2 } }
+impl Store<OsString> { pub fn read(&self) -> u8 { 3 } }
+pub fn plain(x: &Store<String>) -> u8 { x.read() }
+pub fn qualified(x: &Store<std::string::String>) -> u8 { x.read() }
+pub fn module(x: &Store<strings::String>) -> u8 { x.read() }
+pub fn renamed(x: &Store<std::ffi::CString>) -> u8 { x.read() }
+pub fn other(x: &Store<std::ffi::OsString>) -> u8 { x.read() }
+
+pub trait Load { fn load(&self) -> u8; }
+impl Load for Store<Vec<Text>> { fn load(&self) -> u8 { 6 } }
+impl Load for Store<Vec<Bytes>> { fn load(&self) -> u8 { 7 } }
+pub fn nested(x: &Store<Vec<String>>) -> u8 { Load::load(x) }
+pub fn nested_other(x: &Store<Vec<std::ffi::CString>>) -> u8 { x.load() }

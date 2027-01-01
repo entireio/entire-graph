@@ -1,0 +1,135 @@
+stats files=1 parsed=1 symbols=34 relations=97 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Pair 1-1 "pub struct Pair<T, U = T>"
+symbol Rust:src/lib.rs:method:Pair.same 2-2 "pub fn same(&self) -> u8" qualified "Pair.same" in Rust:src/lib.rs:struct:Pair
+symbol Rust:src/lib.rs:function:omitted 3-3 "pub fn omitted(p: &Pair<u8>) -> u8"
+symbol Rust:src/lib.rs:function:explicit 4-4 "pub fn explicit(p: &Pair<u8, u8>) -> u8"
+symbol Rust:src/lib.rs:struct:Cell 6-6 "pub struct Cell<T>"
+symbol Rust:src/lib.rs:trait:Read 7-7 "pub trait Read"
+symbol Rust:src/lib.rs:method:Read.read 7-7 "fn read(&self) -> u8" qualified "Read.read" in Rust:src/lib.rs:trait:Read
+symbol Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82 8-8 "fn read(&self) -> u8" qualified "Cell.read" in Rust:src/lib.rs:struct:Cell
+symbol Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82#2 9-9 "fn read(&self) -> u8" qualified "Cell.read" in Rust:src/lib.rs:struct:Cell
+symbol Rust:src/lib.rs:function:small 10-10 "pub fn small(c: &Cell<u8>) -> u8"
+symbol Rust:src/lib.rs:function:large 11-11 "pub fn large(c: &Cell<u16>) -> u8"
+symbol Rust:src/lib.rs:function:dot_small 12-12 "pub fn dot_small(c: &Cell<u8>) -> u8"
+symbol Rust:src/lib.rs:function:dot_large 13-13 "pub fn dot_large(c: &Cell<u16>) -> u8"
+symbol Rust:src/lib.rs:trait:Allowed 15-15 "pub trait Allowed"
+symbol Rust:src/lib.rs:struct:Sample 17-17 "pub struct Sample<T>"
+symbol Rust:src/lib.rs:method:Sample.read 18-18 "pub fn read(&self) -> u8" qualified "Sample.read" in Rust:src/lib.rs:struct:Sample
+symbol Rust:src/lib.rs:function:collection 19-19 "pub fn collection(x: &Sample<Vec<u8>>) -> u8"
+symbol Rust:src/lib.rs:trait:Any 21-21 "pub trait Any"
+symbol Rust:src/lib.rs:struct:Record 23-23 "pub struct Record<T>"
+symbol Rust:src/lib.rs:method:Record.show 24-24 "pub fn show(&self) -> u8" qualified "Record.show" in Rust:src/lib.rs:struct:Record
+symbol Rust:src/lib.rs:function:blanket 25-25 "pub fn blanket(x: &Record<u8>) -> u8"
+symbol Rust:src/lib.rs:struct:Parcel 27-27 "pub struct Parcel<T>"
+symbol Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a 28-28 "pub fn fetch(&self) -> u8" qualified "Parcel.fetch" in Rust:src/lib.rs:struct:Parcel
+symbol Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a#2 29-29 "pub fn fetch(&self) -> u8" qualified "Parcel.fetch" in Rust:src/lib.rs:struct:Parcel
+symbol Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a#3 30-30 "pub fn fetch(&self) -> u8" qualified "Parcel.fetch" in Rust:src/lib.rs:struct:Parcel
+symbol Rust:src/lib.rs:struct:One 31-31 "pub struct One<T>"
+symbol Rust:src/lib.rs:field:One.item 31-31 "item T" qualified "One.item" in Rust:src/lib.rs:struct:One
+symbol Rust:src/lib.rs:struct:Two 32-32 "pub struct Two<T>"
+symbol Rust:src/lib.rs:field:Two.item 32-32 "item Parcel<T>" qualified "Two.item" in Rust:src/lib.rs:struct:Two
+symbol Rust:src/lib.rs:function:byte 33-33 "pub fn byte(x: Two<u8>) -> u8"
+symbol Rust:src/lib.rs:function:wide 34-34 "pub fn wide(x: Two<u16>) -> u8"
+symbol Rust:src/lib.rs:function:vector 35-35 "pub fn vector(x: Two<Vec<u8>>) -> u8"
+symbol Rust:src/lib.rs:function:direct 36-36 "pub fn direct(x: One<Parcel<u8>>) -> u8"
+symbol Rust:src/lib.rs:function:other 37-37 "pub fn other(x: One<Parcel<u16>>) -> u8"
+CALLS Rust:src/lib.rs:function:blanket -> Rust:src/lib.rs:method:Record.show type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:collection -> Rust:src/lib.rs:method:Sample.read type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:dot_large -> Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82#2 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:dot_small -> Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:method:Pair.same type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:large -> Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82#2 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:large -> Rust:src/lib.rs:method:Read.read exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:method:Pair.same type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:other -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:small -> Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:small -> Rust:src/lib.rs:method:Read.read exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:vector -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a#3 type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a#2 type_inferred 0.81 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Cell -> Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Cell -> Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:One -> Rust:src/lib.rs:field:One.item exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Pair -> Rust:src/lib.rs:method:Pair.same exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Parcel -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Parcel -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Parcel -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a#3 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Record -> Rust:src/lib.rs:method:Record.show exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Sample -> Rust:src/lib.rs:method:Sample.read exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Two -> Rust:src/lib.rs:field:Two.item exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Read -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:One.item exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Two.item exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:blanket exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:byte exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:collection exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:direct exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:dot_large exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:dot_small exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:explicit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:large exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:omitted exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:small exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:vector exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:wide exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Pair.same exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a#3 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Record.show exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Sample.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Cell exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:One exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Pair exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Parcel exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Record exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Sample exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Two exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Allowed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Any exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Read exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Cell -> Rust:src/lib.rs:trait:Read exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82 -> Rust:src/lib.rs:method:Read.read exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:struct:Two exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:collection -> Rust:src/lib.rs:struct:Sample exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:struct:One exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:struct:Parcel exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:dot_large -> Rust:src/lib.rs:struct:Cell exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:dot_small -> Rust:src/lib.rs:struct:Cell exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:struct:Pair exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:large -> Rust:src/lib.rs:struct:Cell exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:struct:Pair exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:other -> Rust:src/lib.rs:struct:One exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:other -> Rust:src/lib.rs:struct:Parcel exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:small -> Rust:src/lib.rs:struct:Cell exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:vector -> Rust:src/lib.rs:struct:Two exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:struct:Two exact 0.85 file/symbol
+READS_FIELD Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:field:Two.item type_inferred 0.83 file/symbol
+READS_FIELD Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:field:One.item type_inferred 0.83 file/symbol
+READS_FIELD Rust:src/lib.rs:function:other -> Rust:src/lib.rs:field:One.item type_inferred 0.83 file/symbol
+READS_FIELD Rust:src/lib.rs:function:vector -> Rust:src/lib.rs:field:Two.item type_inferred 0.83 file/symbol
+READS_FIELD Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:field:Two.item type_inferred 0.83 file/symbol
+USES_TYPE Rust:src/lib.rs:function:blanket -> Rust:src/lib.rs:struct:Record exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:byte -> Rust:src/lib.rs:struct:Two exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:collection -> Rust:src/lib.rs:struct:Sample exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:struct:One exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:struct:Parcel exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:dot_large -> Rust:src/lib.rs:struct:Cell exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:dot_small -> Rust:src/lib.rs:struct:Cell exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:struct:Pair exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:large -> Rust:src/lib.rs:struct:Cell exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:omitted -> Rust:src/lib.rs:struct:Pair exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:other -> Rust:src/lib.rs:struct:One exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:other -> Rust:src/lib.rs:struct:Parcel exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:small -> Rust:src/lib.rs:struct:Cell exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:vector -> Rust:src/lib.rs:struct:Two exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:struct:Two exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:Two -> Rust:src/lib.rs:struct:Parcel exact 0.85 file/symbol
+records sha256 e449692378e17494fec23285d100d29d4b1f9424230ba4c2325f30b458778b65

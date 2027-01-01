@@ -70,6 +70,7 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             b"enum_specifier" if n.field(b"body").is_some() => Some(Kind::Enum),
             b"struct_item" => Some(Kind::Struct),
             b"enum_item" => Some(Kind::Enum),
+            b"union_item" if lang == Language::Rust => Some(Kind::Type),
             b"trait_item" => Some(Kind::Trait),
             b"field_declaration" if scope.is_some() => Some(Kind::Field),
             _ => None,

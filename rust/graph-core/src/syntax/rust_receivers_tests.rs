@@ -38,6 +38,7 @@ fn spell(src: &str, ty: &TypeRef) -> String {
             path.join("::"),
             if *exact { " only" } else { "" }
         ),
+        TypeRef::Among { name, modules } => format!("{name} among {}", modules.len()),
     }
 }
 
@@ -255,15 +256,16 @@ mod nine { use mine::*; use glam::*; fn f() { Circle {}.nine(); } }";
     // A glob in a block shadows the module's own `Circle`; one that cannot
     // be followed leaves it unknown. Beside globs into other crates, the
     // one glob of this repository that supplies the name does: code that
-    // compiles cannot take it from both. Two of this repository's globs
-    // that may both supply it, a package of this repository (`mine`)
-    // among them, leave it unknown.
+    // compiles cannot take it from both. Of two of this repository's globs
+    // the caller finds the one that supplies it, unless this file declares
+    // the name, as in `seven` and `eight`, where it stays unknown.
     assert_eq!(
         read(src),
         [
             row("len", "Vec3 in glam::", "::new()"),
             row("area", "Circle in crate::shapes only", "{}"),
             row("area", "Circle in crate::shapes only", "{}"),
+            row("area", "Circle among 2", "{}"),
             row("area", "Circle in crate::shapes only", "{}"),
             row("area", "Circle in glam:: only", "{}"),
             row("six", "Circle@7", "{}"),

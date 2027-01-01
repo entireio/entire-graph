@@ -530,7 +530,12 @@ pub(crate) fn syntax_only(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
 }
 
-pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
+/// Relate the symbols to what holds and types them. Returns the Rust files
+/// read on the way, for the call passes.
+pub(crate) fn structural(
+    inv: &mut Inventory,
+    emit: &mut dyn FnMut(Relation),
+) -> crate::edges::rust_world::Parsed {
     // Resolve only after public symbol records are emitted. Keep per-file
     // references by index until we're ready to write back the container IDs.
     let mut types = HashMap::<&str, Vec<&Symbol>>::new();
@@ -562,6 +567,34 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
+    // A Rust `impl` can sit in another file than its type. Where several
+    // types share the name, its path tells which one it is.
+    let shared = |s: &Symbol| {
+        s.language == "Rust"
+            && s.kind == "method"
+            && s.container_id.is_empty()
+            && parent(&s.qualified_name)
+                .and_then(|p| types.get(p))
+                .is_some_and(|bucket| bucket.len() > 1)
+    };
+    let ambiguous: Vec<_> = inv
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.language == "Rust" && !f.skip)
+        .flat_map(|(fi, f)| {
+            let symbols = f.symbols.iter().enumerate();
+            symbols
+                .filter(|(_, s)| shared(s))
+                .map(move |(si, _)| (fi, si))
+        })
+        .collect();
+    let mut parsed = Default::default();
+    let owners = if ambiguous.is_empty() {
+        HashMap::new()
+    } else {
+        crate::edges::rust_world::owners(inv, &ambiguous, &mut parsed)
+    };
     let mut updates = Vec::new();
     let mut resolved = HashMap::<&str, SharedText>::new();
     let mut shared_id = |id| {
@@ -593,7 +626,10 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                 });
                 if let Some(bucket) = bucket {
-                    let chosen = if bucket.len() == 1 {
+                    let owner = owners.get(&(fi, si));
+                    let chosen = if let Some(&(fi, si)) = owner {
+                        Some(&inv.files[fi as usize].symbols[si as usize])
+                    } else if bucket.len() == 1 {
                         Some(bucket[0])
                     } else {
                         let mut local = bucket
@@ -642,6 +678,7 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
     for (fi, si, id) in updates {
         inv.files[fi].symbols[si].container_id = id;
     }
+    parsed
 }
 
 #[cfg(test)]

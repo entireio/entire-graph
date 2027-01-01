@@ -1,0 +1,46 @@
+stats files=1 parsed=1 symbols=11 relations=31 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Store 1-1 "pub struct Store<T>"
+symbol Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb 2-2 "pub fn hit(&self) -> u8" qualified "Store.hit" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#2 3-3 "pub fn hit(&self) -> u8" qualified "Store.hit" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#3 4-4 "pub fn hit(&self) -> u8" qualified "Store.hit" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#4 5-5 "pub fn hit(&self) -> u8" qualified "Store.hit" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#5 6-6 "pub fn hit(&self) -> u8" qualified "Store.hit" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:scalar 7-7 "pub fn scalar(x: &Store<((u8))>) -> u8"
+symbol Rust:src/lib.rs:function:single 8-8 "pub fn single(x: &Store<((u8,))>) -> u8"
+symbol Rust:src/lib.rs:function:unit 9-9 "pub fn unit(x: &Store<()>) -> u8"
+symbol Rust:src/lib.rs:function:pair 10-10 "pub fn pair(x: &Store<(u8,u16,)>) -> u8"
+symbol Rust:src/lib.rs:function:nested 11-11 "pub fn nested(x: &Store<((u8,),)>) -> u8"
+CALLS Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#5 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:pair -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#4 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:scalar -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:single -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#2 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:unit -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#3 type_inferred 0.83 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#3 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#4 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#5 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:nested exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:pair exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:scalar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:single exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:unit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#3 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#4 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.hit#sig:2b2ec2c2db065bfb#5 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:pair -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:scalar -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:single -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:unit -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:nested -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:pair -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:scalar -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:single -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:unit -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+records sha256 e5c42f897833856dfbe253b4632771ac11d7a9794ee6a258a53c31e532252244

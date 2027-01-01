@@ -1,0 +1,3 @@
+cases/rust-trait-applicability full relation CALLS Rust:src/lib.rs:function:narrow -> "Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204" # Store<u8> has an inherent load that takes precedence over the generic trait implementation.
+cases/rust-trait-applicability full relation CALLS Rust:src/lib.rs:function:denied -> Rust:src/lib.rs:method:Store.save # Cold lacks the local Send bound on the inherent method. The Save default runs instead.
+cases/rust-trait-applicability full relation CALLS Rust:src/lib.rs:function:second -> "Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0" # Store<u16> uses its own Check implementation. This method is for Store<u8>.

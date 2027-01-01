@@ -6144,6 +6144,7 @@ fn cpp_site_recovery_failure_preserves_plain_calls_and_the_diagnostic() {
         &HashMap::new(),
         &HashSet::new(),
         None,
+        Default::default(),
     );
     targets(&rows, ":function:second", "CALLS", ":function:first");
     assert!(failures

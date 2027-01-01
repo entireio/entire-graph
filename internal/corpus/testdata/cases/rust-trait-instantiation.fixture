@@ -1,0 +1,39 @@
+fixture-archive v1
+file "src/lib.rs" 1497
+pub struct Pair<T, U = T>(pub T, pub U);
+impl Pair<u8, u8> { pub fn same(&self) -> u8 { 7 } }
+pub fn omitted(p: &Pair<u8>) -> u8 { p.same() }
+pub fn explicit(p: &Pair<u8, u8>) -> u8 { p.same() }
+
+pub struct Cell<T>(pub T);
+pub trait Read { fn read(&self) -> u8; }
+impl Read for Cell<u8> { fn read(&self) -> u8 { 8 } }
+impl Read for Cell<u16> { fn read(&self) -> u8 { 16 } }
+pub fn small(c: &Cell<u8>) -> u8 { Read::read(c) }
+pub fn large(c: &Cell<u16>) -> u8 { Read::read(c) }
+pub fn dot_small(c: &Cell<u8>) -> u8 { c.read() }
+pub fn dot_large(c: &Cell<u16>) -> u8 { c.read() }
+
+pub trait Allowed {}
+impl Allowed for Vec<u8> {}
+pub struct Sample<T>(pub T);
+impl<T: Allowed> Sample<T> { pub fn read(&self) -> u8 { 10 } }
+pub fn collection(x: &Sample<Vec<u8>>) -> u8 { x.read() }
+
+pub trait Any {}
+impl<T> Any for T {}
+pub struct Record<T>(pub T);
+impl<T: Any> Record<T> { pub fn show(&self) -> u8 { 12 } }
+pub fn blanket(x: &Record<u8>) -> u8 { x.show() }
+
+pub struct Parcel<T>(pub T);
+impl Parcel<u8> { pub fn fetch(&self) -> u8 { 1 } }
+impl Parcel<u16> { pub fn fetch(&self) -> u8 { 2 } }
+impl<T> Parcel<Vec<T>> { pub fn fetch(&self) -> u8 { 3 } }
+pub struct One<T> { pub item: T }
+pub struct Two<T> { pub item: Parcel<T> }
+pub fn byte(x: Two<u8>) -> u8 { x.item.fetch() }
+pub fn wide(x: Two<u16>) -> u8 { x.item.fetch() }
+pub fn vector(x: Two<Vec<u8>>) -> u8 { x.item.fetch() }
+pub fn direct(x: One<Parcel<u8>>) -> u8 { x.item.fetch() }
+pub fn other(x: One<Parcel<u16>>) -> u8 { x.item.fetch() }

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "src/lib.rs" 540
+pub struct Store<T: ?Sized>(pub T);
+pub trait Read { fn load(&self) -> u8; }
+impl Read for Store<[u8; 4]> { fn load(&self) -> u8 { 4 } }
+impl Read for Store<[u8; 5]> { fn load(&self) -> u8 { 5 } }
+impl Read for Store<[u8]> { fn load(&self) -> u8 { 0 } }
+pub fn four(x: &Store<[u8; 0x04usize]>) -> u8 { Read::load(x) }
+pub fn five(x: &Store<[u8; 5]>) -> u8 { Read::load(x) }
+pub fn slice(x: &Store<[u8]>) -> u8 { Read::load(x) }
+pub fn outer(n: u8) -> u8 {
+    fn inner(n: u8) -> u8 { if n == 0 { 0 } else { inner(n-1) + 1 } }
+    inner(n)
+}

@@ -1,0 +1,4 @@
+cases/rust-trait-instantiation full relation CALLS Rust:src/lib.rs:function:dot_large -> "Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82" # The receiver is Cell<u16>. Only the u16 implementation answers this dot call.
+cases/rust-trait-instantiation full relation CALLS Rust:src/lib.rs:function:small -> "Rust:src/lib.rs:method:Cell.read#sig:4ddc3080812a1d82#2" # Read::read takes a Cell<u8> here. The u16 implementation is incompatible.
+cases/rust-trait-instantiation full relation CALLS Rust:src/lib.rs:function:vector -> "Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a" # The field holds Parcel<Vec<u8>>. Its vector implementation replaces the scalar u8 target.
+cases/rust-trait-instantiation full relation CALLS Rust:src/lib.rs:function:wide -> "Rust:src/lib.rs:method:Parcel.fetch#sig:e56eb7b08635c00a" # The field holds Parcel<u16>. Its u16 implementation replaces the u8 target.

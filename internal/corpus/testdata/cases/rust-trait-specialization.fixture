@@ -1,0 +1,103 @@
+fixture-archive v1
+file "src/lib.rs" 1580
+use std::rc::Rc;
+use std::sync::Arc;
+
+pub struct Red;
+pub struct Blue;
+pub struct Tile;
+
+pub trait Paint<C> {
+    fn paint(&self) -> u8;
+}
+
+pub trait Tint<C> where Self: Paint<C> {}
+pub trait Palette<A, B>: Tint<B> {}
+
+impl Paint<Red> for Tile {
+    fn paint(&self) -> u8 { 1 }
+}
+
+impl Paint<Blue> for Tile {
+    fn paint(&self) -> u8 { 2 }
+}
+
+impl Tint<Blue> for Tile {}
+impl Palette<Red, Blue> for Tile {}
+
+pub fn inherited(x: &dyn Palette<Red, Blue>) -> u8 {
+    x.paint()
+}
+
+pub trait Draw {
+    fn draw(&self) -> u8;
+}
+
+impl Draw for Tile {
+    fn draw(&self) -> u8 { 3 }
+}
+
+impl<T: Draw /* ?Sized */> Draw for Rc<T> {
+    fn draw(&self) -> u8 { 4 }
+}
+
+impl<T> Draw for Arc<T> where T: Draw + ? Sized {
+    fn draw(&self) -> u8 { 5 }
+}
+
+pub fn sized(x: Rc<dyn Draw>) -> u8 {
+    x.draw()
+}
+
+pub fn relaxed(x: Arc<dyn Draw>) -> u8 {
+    x.draw()
+}
+
+pub trait Label {
+    fn label(&self) -> u8;
+}
+
+impl Label for Tile {
+    fn label(&self) -> u8 { 6 }
+}
+
+impl dyn Label + Send {
+    pub fn label(&self) -> u8 { 7 }
+    pub fn serial(&self) -> u8 { 8 }
+}
+
+pub fn plain(x: &dyn Label) -> u8 {
+    x.label()
+}
+
+pub fn sendable(x: &(dyn Label + Send + 'static)) -> u8 {
+    x.serial()
+}
+
+pub trait Factory {
+    fn draw() -> u8;
+}
+
+impl Factory for Tile {
+    fn draw() -> u8 { 9 }
+}
+
+pub trait Seal {}
+
+pub fn dotted<T: Draw + Factory>(x: T) -> u8 {
+    x.draw()
+}
+
+pub fn sealed<T: Draw + Seal>(x: T) -> u8 {
+    x.draw()
+}
+
+fn destination() -> u8 { 10 }
+
+pub fn entry() -> u8 {
+    fn/*local*/first() -> u8 { second() }
+    fn
+    second() -> u8 { destination() }
+    first()
+}
+

@@ -1,0 +1,164 @@
+stats files=1 parsed=1 symbols=44 relations=115 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+external external:import:std::sync::Arc import "std::sync::Arc"
+symbol Rust:src/lib.rs:trait:Send 3-3 "pub trait Send"
+symbol Rust:src/lib.rs:struct:Cold 4-4 "pub struct Cold"
+symbol Rust:src/lib.rs:struct:Warm 5-5 "pub struct Warm"
+symbol Rust:src/lib.rs:trait:Run 8-8 "pub trait Run"
+symbol Rust:src/lib.rs:method:Run.go 8-8 "fn go(&self) -> u8" qualified "Run.go" in Rust:src/lib.rs:trait:Run
+symbol Rust:src/lib.rs:method:Cold.go 9-9 "pub fn go(&self) -> u8" qualified "Cold.go" in Rust:src/lib.rs:struct:Cold
+symbol Rust:src/lib.rs:method:Warm.go 10-10 "pub fn go(&self) -> u8" qualified "Warm.go" in Rust:src/lib.rs:struct:Warm
+symbol Rust:src/lib.rs:method:Arc.go 11-11 "fn go(&self) -> u8" qualified "Arc.go"
+symbol Rust:src/lib.rs:function:cold 13-13 "pub fn cold(x: Arc<Cold>) -> u8"
+symbol Rust:src/lib.rs:function:warm 14-14 "pub fn warm(x: Arc<Warm>) -> u8"
+symbol Rust:src/lib.rs:trait:Job 16-16 "pub trait Job"
+symbol Rust:src/lib.rs:method:Job.work 16-16 "fn work(&self) -> u8" qualified "Job.work" in Rust:src/lib.rs:trait:Job
+symbol Rust:src/lib.rs:method:Cold.work 17-17 "fn work(&self) -> u8" qualified "Cold.work" in Rust:src/lib.rs:struct:Cold
+symbol Rust:src/lib.rs:method:Warm.work 18-18 "fn work(&self) -> u8" qualified "Warm.work" in Rust:src/lib.rs:struct:Warm
+symbol Rust:src/lib.rs:trait:Start 19-19 "pub trait Start"
+symbol Rust:src/lib.rs:method:Start.work 19-19 "fn work(&self) -> u8" qualified "Start.work" in Rust:src/lib.rs:trait:Start
+symbol Rust:src/lib.rs:method:Arc.work 21-21 "fn work(&self) -> u8" qualified "Arc.work"
+symbol Rust:src/lib.rs:function:job 23-23 "pub fn job<T: Job>(x: Arc<T>) -> u8"
+symbol Rust:src/lib.rs:function:ready 24-24 "pub fn ready<T: Job + Send>(x: Arc<T>) -> u8"
+symbol Rust:src/lib.rs:struct:Store 26-26 "pub struct Store<T>"
+symbol Rust:src/lib.rs:trait:ReadBack 27-27 "pub trait ReadBack"
+symbol Rust:src/lib.rs:method:ReadBack.load 27-27 "fn load(&self) -> u8" qualified "ReadBack.load" in Rust:src/lib.rs:trait:ReadBack
+symbol Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 28-28 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.load#sig:4382626d9817b57e 29-29 "pub fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:wide 31-31 "pub fn wide(x: &Store<u16>) -> u8"
+symbol Rust:src/lib.rs:function:narrow 32-32 "pub fn narrow(x: &Store<u8>) -> u8"
+symbol Rust:src/lib.rs:trait:Save 34-34 "pub trait Save"
+symbol Rust:src/lib.rs:method:Save.save 34-34 "fn save(&self) -> u8" qualified "Save.save" in Rust:src/lib.rs:trait:Save
+symbol Rust:src/lib.rs:method:Store.save 36-36 "pub fn save(&self) -> u8" qualified "Store.save" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:allowed 37-37 "pub fn allowed(x: &Store<Warm>) -> u8"
+symbol Rust:src/lib.rs:function:denied 38-38 "pub fn denied(x: &Store<Cold>) -> u8"
+symbol Rust:src/lib.rs:trait:Check 40-40 "pub trait Check"
+symbol Rust:src/lib.rs:method:Check.check 40-40 "fn check(&self) -> u8" qualified "Check.check" in Rust:src/lib.rs:trait:Check
+symbol Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0 41-41 "fn check(&self) -> u8" qualified "Store.check" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0#2 42-42 "fn check(&self) -> u8" qualified "Store.check" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:first 43-43 "pub fn first(x: &Store<u8>) -> u8"
+symbol Rust:src/lib.rs:function:second 44-44 "pub fn second(x: &Store<u16>) -> u8"
+symbol Rust:src/lib.rs:trait:Sync 46-46 "pub trait Sync"
+symbol Rust:src/lib.rs:trait:Find 48-48 "pub trait Find"
+symbol Rust:src/lib.rs:method:Find.find 48-48 "fn find(&self) -> u8" qualified "Find.find" in Rust:src/lib.rs:trait:Find
+symbol Rust:src/lib.rs:method:Arc.find 49-49 "fn find(&self) -> u8" qualified "Arc.find"
+symbol Rust:src/lib.rs:method:Store.find 50-50 "pub fn find(&self) -> u8" qualified "Store.find" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:function:synced 51-51 "pub fn synced(x: Arc<Store<u16>>) -> u8"
+symbol Rust:src/lib.rs:function:other 52-52 "pub fn other(x: Arc<Store<u8>>) -> u8"
+CALLS Rust:src/lib.rs:function:allowed -> Rust:src/lib.rs:method:Store.save type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:cold -> Rust:src/lib.rs:method:Cold.go type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:denied -> Rust:src/lib.rs:method:Save.save type_inferred 0.82 file/symbol
+CALLS Rust:src/lib.rs:function:first -> Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:job -> Rust:src/lib.rs:method:Cold.work type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:job -> Rust:src/lib.rs:method:Job.work type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:job -> Rust:src/lib.rs:method:Warm.work type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:method:Store.load#sig:4382626d9817b57e type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:other -> Rust:src/lib.rs:method:Store.find type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:ready -> Rust:src/lib.rs:method:Arc.work type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:second -> Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0#2 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:synced -> Rust:src/lib.rs:method:Arc.find type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:warm -> Rust:src/lib.rs:method:Arc.go type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 type_inferred 0.83 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Cold -> Rust:src/lib.rs:method:Cold.go exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Cold -> Rust:src/lib.rs:method:Cold.work exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.find exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load#sig:4382626d9817b57e exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.save exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Warm -> Rust:src/lib.rs:method:Warm.go exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Warm -> Rust:src/lib.rs:method:Warm.work exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Check -> Rust:src/lib.rs:method:Check.check exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Find -> Rust:src/lib.rs:method:Find.find exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Job -> Rust:src/lib.rs:method:Job.work exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:ReadBack -> Rust:src/lib.rs:method:ReadBack.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Run -> Rust:src/lib.rs:method:Run.go exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Save -> Rust:src/lib.rs:method:Save.save exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Start -> Rust:src/lib.rs:method:Start.work exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:allowed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:cold exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:denied exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:first exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:job exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:narrow exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:ready exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:second exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:synced exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:warm exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:wide exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Arc.find exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Arc.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Arc.work exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Check.check exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Cold.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Cold.work exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Find.find exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Job.work exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:ReadBack.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Run.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Save.save exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Start.work exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.find exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load#sig:4382626d9817b57e exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.save exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Warm.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Warm.work exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Cold exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Warm exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Check exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Find exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Job exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:ReadBack exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Run exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Save exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Send exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Start exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Sync exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Cold -> Rust:src/lib.rs:trait:Job exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Check exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:ReadBack exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Save exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Sync exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Warm -> Rust:src/lib.rs:trait:Job exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Warm -> Rust:src/lib.rs:trait:Send exact 0.9 file/symbol
+IMPORTS file:src/lib.rs -> external:import:std::sync::Arc name_only 0.8 external/external
+OVERRIDES Rust:src/lib.rs:method:Cold.work -> Rust:src/lib.rs:method:Job.work exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Store.check#sig:49f494b98e7579c0 -> Rust:src/lib.rs:method:Check.check exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:ReadBack.load exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Store.save -> Rust:src/lib.rs:method:Save.save exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:Warm.work -> Rust:src/lib.rs:method:Job.work exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:allowed -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:allowed -> Rust:src/lib.rs:struct:Warm exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:cold -> Rust:src/lib.rs:struct:Cold exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:denied -> Rust:src/lib.rs:struct:Cold exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:denied -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:first -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:other -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:second -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:synced -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:warm -> Rust:src/lib.rs:struct:Warm exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:allowed -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:allowed -> Rust:src/lib.rs:struct:Warm exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:cold -> Rust:src/lib.rs:struct:Cold exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:denied -> Rust:src/lib.rs:struct:Cold exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:denied -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:first -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:job -> Rust:src/lib.rs:trait:Job exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:narrow -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:other -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:ready -> Rust:src/lib.rs:trait:Job exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:ready -> Rust:src/lib.rs:trait:Send exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:second -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:synced -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:warm -> Rust:src/lib.rs:struct:Warm exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:struct:Store exact 0.85 file/symbol
+records sha256 0003f2fe233f5622b37bb4e928903dbe2272d41b701358fa6d547022978e087c

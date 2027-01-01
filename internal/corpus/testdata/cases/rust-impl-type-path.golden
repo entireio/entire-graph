@@ -1,0 +1,59 @@
+stats files=6 parsed=6 symbols=13 relations=33 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/a.rs" Rust
+file "src/b.rs" Rust
+file "src/c.rs" Rust
+file "src/glob.rs" Rust
+file "src/lib.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/a.rs:struct:Calls 1-3 "pub struct Calls"
+symbol Rust:src/a.rs:field:Calls.depth 2-2 "depth u8" qualified "Calls.depth" in Rust:src/a.rs:struct:Calls
+symbol Rust:src/b.rs:method:Calls.go 4-6 "pub fn go(&self) -> u8" qualified "Calls.go"
+symbol Rust:src/b.rs:method:Calls.other 8-10 "fn other(&self) -> u8" qualified "Calls.other"
+symbol Rust:src/b.rs:function:parameter 13-15 "pub fn parameter(calls: &Calls) -> u8"
+symbol Rust:src/c.rs:struct:Calls 1-1 "pub struct Calls"
+symbol Rust:src/c.rs:method:Calls.go 4-6 "pub fn go(&self) -> u8" qualified "Calls.go" in Rust:src/c.rs:struct:Calls
+symbol Rust:src/c.rs:method:Calls.other 8-10 "fn other(&self) -> u8" qualified "Calls.other" in Rust:src/c.rs:struct:Calls
+symbol Rust:src/glob.rs:method:Calls.wide 4-6 "pub fn wide(&self) -> u8" qualified "Calls.wide"
+CALLS Rust:src/b.rs:function:parameter -> Rust:src/b.rs:method:Calls.go type_inferred 0.83 file/symbol
+CALLS Rust:src/b.rs:method:Calls.go -> Rust:src/b.rs:method:Calls.other type_inferred 0.9 file/symbol
+CALLS Rust:src/c.rs:method:Calls.go -> Rust:src/c.rs:method:Calls.other type_inferred 0.9 file/symbol
+CALLS Rust:src/glob.rs:method:Calls.wide -> Rust:src/b.rs:method:Calls.go type_inferred 0.9 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/a.rs:struct:Calls -> Rust:src/a.rs:field:Calls.depth exact 1 file/symbol
+CONTAINS Rust:src/a.rs:struct:Calls -> Rust:src/b.rs:method:Calls.go exact 1 module/symbol
+CONTAINS Rust:src/a.rs:struct:Calls -> Rust:src/b.rs:method:Calls.other exact 1 module/symbol
+CONTAINS Rust:src/a.rs:struct:Calls -> Rust:src/glob.rs:method:Calls.wide exact 1 module/symbol
+CONTAINS Rust:src/c.rs:struct:Calls -> Rust:src/c.rs:method:Calls.go exact 1 file/symbol
+CONTAINS Rust:src/c.rs:struct:Calls -> Rust:src/c.rs:method:Calls.other exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/a.rs -> Rust:src/a.rs:field:Calls.depth exact 1 file/symbol
+DEFINES file:src/a.rs -> Rust:src/a.rs:struct:Calls exact 1 file/symbol
+DEFINES file:src/b.rs -> Rust:src/b.rs:function:parameter exact 1 file/symbol
+DEFINES file:src/b.rs -> Rust:src/b.rs:method:Calls.go exact 1 file/symbol
+DEFINES file:src/b.rs -> Rust:src/b.rs:method:Calls.other exact 1 file/symbol
+DEFINES file:src/c.rs -> Rust:src/c.rs:method:Calls.go exact 1 file/symbol
+DEFINES file:src/c.rs -> Rust:src/c.rs:method:Calls.other exact 1 file/symbol
+DEFINES file:src/c.rs -> Rust:src/c.rs:struct:Calls exact 1 file/symbol
+DEFINES file:src/glob.rs -> Rust:src/glob.rs:method:Calls.wide exact 1 file/symbol
+IMPORTS file:src/b.rs -> file:src/a.rs import_resolved 0.88 module/file
+IMPORTS file:src/glob.rs -> file:src/a.rs import_resolved 0.88 module/file
+PARAM_TYPE Rust:src/b.rs:function:parameter -> Rust:src/a.rs:struct:Calls import_resolved 0.85 module/symbol
+READS_FIELD Rust:src/b.rs:method:Calls.go -> Rust:src/a.rs:field:Calls.depth type_inferred 0.9 module/symbol
+SIMILAR_TO Rust:src/b.rs:method:Calls.other -> Rust:src/c.rs:method:Calls.other pattern 1 workspace/symbol
+USES_TYPE Rust:src/b.rs:function:parameter -> Rust:src/a.rs:struct:Calls import_resolved 0.85 module/symbol
+records sha256 fe1312d64db5d25cece84c7ee6fe4ce1e715daec4c81258217cf665b285ad4c4

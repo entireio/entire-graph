@@ -1,0 +1,18 @@
+fixture-archive v1
+file "src/lib.rs" 463
+macro_rules! cfg_enabled { ($item:item) => { $item }; }
+struct Item;
+trait Hit { fn go(&self) -> u8; }
+impl Hit for Item { fn go(&self) -> u8 { 1 } }
+cfg_enabled! {
+    impl Item {
+        fn go() -> u8 { 2 }
+        fn other() -> u8 { 3 }
+        fn real(&self) -> u8 { 4 }
+    }
+}
+fn dot(x: Item) -> u8 { x.go() }
+fn direct() -> u8 { Item::go() }
+fn plain() -> u8 { Item::other() }
+fn positive(x: Item) -> u8 { x.real() }
+fn invalid(x: Item) -> u8 { x.other() }
