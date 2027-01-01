@@ -237,6 +237,115 @@ end"#,
     }
 
     #[test]
+    fn ruby_requests_follow_bindings_and_the_order_of_evaluation() {
+        let mut paths: Vec<_> = links(
+            true,
+            &[(
+                "read.rb",
+                r#"class Reader
+  BASE = "/api".freeze
+  def run(client, cache, requests)
+    path = "/list"
+    HTTP.get(BASE + path)
+    HTTP.get(("/nested"))
+    HTTP.get("/ready?token=#{token}")
+    HTTP.get("/orders/#{id}")
+    HTTP.get("https://internal" + "/status")
+    HTTP.get(ENV.fetch("/unknown"))
+    client = client.get("/jobs")
+    client.fetch("/wrong")
+    client, cache = {}, ApiClient.new
+    client.fetch("/hash")
+    cache.fetch("/active")
+    [1].each { |cache| cache = {} }
+    cache.fetch("/still-active")
+    [1].each { cache = {} }
+    cache.fetch("/stale")
+    requests.fetch("/pending")
+    self.client.fetch("/explicit")
+    Net::HTTP.start("internal") { |session| session.get("/open") }
+    http = Net::HTTP.start("internal")
+    http.post("/post", "body")
+    Net::HTTP.get(URI.parse("https://internal/parsed"))
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        )
+        .into_iter()
+        .map(|r| r.to_id)
+        .collect();
+        paths.sort();
+        let expected = [
+            "/active",
+            "/api/list",
+            "/explicit",
+            "/jobs",
+            "/nested",
+            "/open",
+            "/orders/#{id}",
+            "/parsed",
+            "/post",
+            "/ready",
+            "/status",
+            "/still-active",
+        ]
+        .map(|p| format!("external:route:{p}"));
+        assert_eq!(paths, expected);
+    }
+
+    #[test]
+    fn ruby_sql_creation_order_escapes_and_lazy_logs() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE app.books(id int); CREATE TABLE authors(id int);",
+                ),
+                (
+                    "read.rb",
+                    r#"class Reader
+  def local
+    db.execute("CREATE TEMP TABLE books(id int); SELECT * FROM books")
+    db.execute("SELECT * FROM app.books")
+    db.execute("SELECT * FROM books")
+  end
+  def elsewhere
+    db.execute("SELECT * FROM books")
+    db.execute("CREATE TABLE archive.books(id int)")
+  end
+  def messages
+    logger.debug { "SELECT * FROM authors" }
+    logger.info do
+      "SELECT * FROM authors"
+    end
+  end
+  def escaped
+    logger.info(db.execute("SELECT * FROM\sauthors"))
+    db.execute("SELECT * FROM \x61uthors")
+    db.execute("SELECT * FROM \u0061uthors")
+  end
+end"#,
+                ),
+            ],
+        );
+        let mut facts: Vec<_> = rows
+            .iter()
+            .map(|r| (r.from_id.rsplit(':').next().unwrap(), r.evidence.len()))
+            .collect();
+        facts.sort();
+        assert_eq!(
+            facts,
+            [
+                ("Reader.elsewhere", 1),
+                ("Reader.escaped", 3),
+                ("Reader.local", 1)
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_fetch_uses_the_receiver_at_the_call() {
         let rows = links(
             true,

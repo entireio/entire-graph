@@ -1,0 +1,10 @@
+Local declarations and lazy log messages stay separate from actual database calls
++ USES_TYPE Ruby:reader.rb:method:Reader.temporary -> SQL:schema.sql:table:app.books
++ USES_TYPE Ruby:reader.rb:method:Reader.query -> SQL:schema.sql:table:app.books
++ USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:table:authors
++ USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:view:listed
++ USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:table:app.books
+- USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:table:recent
+- USES_TYPE Ruby:reader.rb:method:Reader.messages -> SQL:schema.sql:table:authors
+- USES_TYPE Ruby:reader.rb:method:Reader.messages -> SQL:schema.sql:view:listed
++ USES_TYPE Ruby:reader.rb:method:Reader.escaped -> SQL:schema.sql:table:authors

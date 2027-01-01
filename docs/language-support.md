@@ -603,13 +603,21 @@ links that method to `items`. The evidence distinguishes `orm_table`,
 The reader follows quoted strings, heredocs and concatenations. A value
 can vary while the table stays known. A dynamic table name, a name hidden
 by a common table expression or an ambiguous declaration gets no link.
-Production queries and mappings cannot use test-only declarations.
+A local table creation hides later reads of the same qualified name in
+that declaration. Lazy log messages add no links. Production queries
+and mappings cannot use test-only declarations.
 
 Ruby `fetch` needs a client receiver and a path or URL for `HTTP_CALLS`.
-The resolver recognizes client names, constructors and local aliases.
+The resolver recognizes client names, constructors, local aliases and
+the client a session yields to its block. It follows literal paths through
+local bindings, constants, parentheses, concatenation and URI parsing.
 A key passed to an environment, hash or cache lookup can itself look like
 a URL. That lookup creates no request. In a request such as
 `HTTP.get(ENV.fetch("HOST") + "/items")`, the path is `/items`.
+
+A task, test or module can own its own requests and SQL dependencies.
+When a file contains a syntax error, valid statements elsewhere in the
+file can still provide links alongside the parse diagnostic.
 
 ## Ruby constructor calls
 

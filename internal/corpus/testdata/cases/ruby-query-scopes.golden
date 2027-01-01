@@ -1,0 +1,37 @@
+stats files=2 parsed=2 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages Ruby=semantic SQL=semantic
+file "reader.rb" Ruby
+file "schema.sql" SQL
+symbol Ruby:reader.rb:class:Reader 1-24 "class Reader"
+symbol Ruby:reader.rb:method:Reader.temporary 2-5 "def temporary" qualified "Reader.temporary" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.query 6-9 "def query" qualified "Reader.query" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.ctes 10-14 "def ctes" qualified "Reader.ctes" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.messages 15-20 "def messages" qualified "Reader.messages" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.escaped 21-23 "def escaped" qualified "Reader.escaped" in Ruby:reader.rb:class:Reader
+symbol SQL:schema.sql:table:app.books 1-1 "CREATE TABLE app.books(id int)" qualified "app.books"
+symbol SQL:schema.sql:table:authors 2-2 "CREATE TABLE authors(id int)"
+symbol SQL:schema.sql:table:recent 3-3 "CREATE TABLE recent(id int)"
+symbol SQL:schema.sql:view:listed 4-4 "CREATE VIEW listed AS SELECT * FROM authors"
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.ctes exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.escaped exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.messages exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.query exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.temporary exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:class:Reader exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.ctes exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.escaped exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.messages exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.query exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.temporary exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:app.books exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:authors exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:recent exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:view:listed exact 1 file/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:view:listed name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.escaped -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.query -> SQL:schema.sql:table:app.books name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.temporary -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
+USES_TYPE SQL:schema.sql:view:listed -> SQL:schema.sql:table:authors name_only 0.8 file/symbol
+records sha256 e72538b93c2a1b551cee7b75dd5569334667e92cb8a1f5bdf215fd670fa006a7

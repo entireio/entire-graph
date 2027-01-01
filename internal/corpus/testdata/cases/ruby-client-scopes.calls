@@ -1,0 +1,21 @@
+Requests follow the active binding and belong to the method, module, task or test that issued them
++ HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/api/list
++ HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/grouped
++ HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/parsed
++ HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/stable
++ HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/history
++ HTTP_CALLS Ruby:api.rb:method:Api.connect -> external:route:/health
++ HTTP_CALLS Ruby:api.rb:method:Api.connect -> external:route:/updates
++ HTTP_CALLS Ruby:api.rb:method:Api.connect -> external:route:/ping
++ HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/jobs
++ HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/active
+- HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/stale
+- HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/key
++ HTTP_CALLS Ruby:api.rb:module:Boot -> external:route:/start
++ HTTP_CALLS Ruby:tasks.rake:task:download -> external:route:/download
++ USES_TYPE Ruby:tasks.rake:task:download -> SQL:schema.sql:table:books
++ HTTP_CALLS Ruby:partial.rb:method:Valid.clean -> external:route:/clean
++ USES_TYPE Ruby:partial.rb:method:Valid.clean -> SQL:schema.sql:table:books
++ HTTP_CALLS Ruby:api_test.rb:test:reads -> external:route:/read
+- Ruby:api.rb:method:Api.connect -> Ruby:api.rb:class:Api
+- Ruby:api.rb:method:Api.change -> Ruby:api.rb:class:Api

@@ -1,0 +1,58 @@
+fixture-archive v1
+file "api.rb" 738
+class Api
+  BASE = "/api"
+  def request
+    path = "/list"
+    HTTP.get(BASE + path)
+    HTTP.get(("/grouped"))
+    Net::HTTP.get_response(URI.parse("https://internal/parsed"))
+    HTTP.get("/stable".freeze)
+    self.client.fetch("/history")
+  end
+  def connect
+    Net::HTTP.start("internal") do |session|
+      session.get("/health")
+      session.post("/updates", "body")
+    end
+    http = Net::HTTP.start("internal")
+    http.get("/ping")
+  end
+  def change(client, cache)
+    client = client.get("/jobs")
+    client, cache = {}, ApiClient.new
+    client.fetch("/key")
+    [1].each { |cache| cache = {} }
+    cache.fetch("/active")
+    [1].each { cache = {} }
+    cache.fetch("/stale")
+  end
+end
+module Boot
+  HTTP.get("/start")
+end
+
+file "tasks.rake" 82
+task :download do
+  HTTP.get("/download")
+  db.execute("SELECT * FROM books")
+end
+
+file "api_test.rb" 68
+class RequestTest
+  test "reads" do
+    HTTP.get("/read")
+  end
+end
+
+file "partial.rb" 106
+class Valid
+  def clean
+    HTTP.get("/clean")
+    db.execute("SELECT * FROM books")
+  end
+end
+broken = )
+
+file "schema.sql" 27
+CREATE TABLE books(id int);

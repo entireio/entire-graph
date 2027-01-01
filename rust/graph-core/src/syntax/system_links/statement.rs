@@ -31,10 +31,8 @@ pub struct Statement {
     /// The spelling alone shows SQL: upper-case keywords, or a comparison,
     /// placeholder, `*` or function call no sentence would have.
     pub strong: bool,
-    /// Some select list has a `*`, which no JPQL query can have.
-    pub star: bool,
-    /// Tables and views the text itself creates.
-    pub created: Vec<Vec<String>>,
+    /// Statement offsets and qualified names of tables and views created here.
+    pub created: Vec<(usize, Vec<String>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -419,6 +417,8 @@ enum Clause {
 struct Frame {
     clause: Clause,
     verb: Verb,
+    /// True also when this frame encloses parenthesized query arms.
+    query: bool,
     /// WITH names visible outside this pair of parentheses.
     ctes: usize,
     recursive: bool,
@@ -441,6 +441,7 @@ impl Frame {
         Self {
             clause: Clause::Start,
             verb: Verb::None,
+            query: false,
             ctes,
             recursive: false,
             with: (0, 0),
@@ -503,7 +504,7 @@ pub fn read(text: &str) -> Option<Statement> {
     let mut sources = HashMap::<usize, HashSet<String>>::new();
     let mut ctes = Scope::default();
     let mut frames = vec![Frame::new(0, false, 0)];
-    let (mut verbs, mut upper, mut evidence, mut star) = (0usize, true, false, false);
+    let (mut verbs, mut upper, mut evidence) = (0usize, true, false);
     let mut created = Vec::new();
     let mut i = 0;
     while let Some(token) = tokens.get(i) {
@@ -530,7 +531,6 @@ pub fn read(text: &str) -> Option<Statement> {
             }
             Kind::Punct(b'*') if frame.clause == Clause::List => {
                 evidence = true;
-                star |= frame.items == 0;
             }
             _ => {}
         }
@@ -583,7 +583,11 @@ pub fn read(text: &str) -> Option<Statement> {
                 ctes.truncate(ended.ctes);
                 let parent = frames.last_mut()?;
                 parent.run = 0;
-                if parent.clause == Clause::Cte && ended.verb != Verb::None {
+                // A column list has no query. Parenthesized UNION arms
+                // and VALUES bodies do, even without a verb in this frame.
+                if parent.clause != Clause::Cte {
+                    parent.query |= ended.query;
+                } else if ended.query {
                     if let Some(name) = parent.pending.take() {
                         ctes.push(name);
                     }
@@ -632,11 +636,21 @@ pub fn read(text: &str) -> Option<Statement> {
                         }
                         "explain" | "analyze" | "verbose" | "all" | "distinct" => {}
                         "create" => {
-                            created.extend(creation(text, &tokens, i + 1));
+                            created.extend(
+                                creation(text, &tokens, i + 1).map(|name| (token.start, name)),
+                            );
                             frame.clause = Clause::Skip;
                         }
-                        "values" | "table" if depth > 1 || verbs > 0 => {
-                            frame.clause = Clause::Other
+                        "values" if depth > 1 || verbs > 0 => {
+                            frame.query = true;
+                            frame.clause = Clause::Other;
+                        }
+                        "table" if depth > 1 || verbs > 0 => {
+                            // TABLE source is shorthand for SELECT * FROM source.
+                            frame.clause = Clause::Table(false);
+                            frame.verb = Verb::Select;
+                            frame.query = true;
+                            verbs += 1;
                         }
                         // Parentheses that hold a join, or an expression.
                         _ if depth > 1 && frame.tables => {
@@ -655,6 +669,7 @@ pub fn read(text: &str) -> Option<Statement> {
                 verbs += 1;
                 upper &= shouted;
                 frame.verb = verb;
+                frame.query = true;
                 frame.block = i;
                 frame.items = 0;
                 frame.aliased = false;
@@ -917,7 +932,6 @@ pub fn read(text: &str) -> Option<Statement> {
         }
     }
     out.strong = upper || evidence;
-    out.star = star;
     out.created = created;
     Some(out)
 }
@@ -1099,6 +1113,18 @@ mod tests {
             ("SELECT id FROM users u JOIN ", "users"),
         ] {
             assert_eq!(tables(sql).join(" "), want, "{sql}");
+        }
+    }
+
+    #[test]
+    fn cte_bodies_publish_names_after_the_query_and_not_after_the_column_list() {
+        for (query, expected) in [
+            ("WITH a(id) AS (VALUES (1)) SELECT * FROM a JOIN books ON true", vec!["books"]),
+            ("WITH a AS (TABLE authors), b AS (TABLE a) SELECT * FROM b JOIN books ON true", vec!["authors","books"]),
+            ("WITH a AS MATERIALIZED ((SELECT * FROM authors) UNION (SELECT * FROM books)) SELECT * FROM a", vec!["authors","books"]),
+            ("WITH a AS (VALUES (1)) SELECT * FROM app.a", vec!["app.a"]),
+        ] {
+            assert_eq!(tables(query), expected, "{query}");
         }
     }
 

@@ -5,7 +5,7 @@ use crate::edges::{append_evidence, services, sql_tables};
 use crate::model::{Diagnostic, Evidence, File, Relation};
 use crate::sql_catalog::Catalog;
 use crate::sql_statement as statement;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[path = "ruby_links/http.rs"]
 mod http;
@@ -34,13 +34,17 @@ pub(crate) fn resolve(
         return Err(failure);
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if root.has_error() {
-        return Ok(());
-    }
+    // The file parser already reports E_PARSE_ERROR. Keep intact
+    // statements in other parts of a recovered tree.
     let mut owners: Vec<_> = file
         .symbols
         .iter()
-        .filter(|s| matches!(s.kind.as_str(), "class" | "method" | "function"))
+        .filter(|s| {
+            matches!(
+                s.kind.as_str(),
+                "class" | "method" | "function" | "task" | "test" | "module"
+            )
+        })
         .collect();
     owners.sort_by_key(|s| (s.source_start_byte, std::cmp::Reverse(s.source_end_byte)));
     // Jump past completed siblings when looking up the enclosing class.
@@ -66,18 +70,31 @@ pub(crate) fn resolve(
         Some(owners[i])
     };
     let mut links = Vec::new();
-    let mut created = HashSet::new();
+    let mut created = Vec::new();
     let sql = !catalog.reads().is_empty();
     let mut clients = http::Bindings::default();
     let mut stack = vec![(root, literals::Use::Unknown)];
     let mut openings = std::collections::VecDeque::new();
     while let Some((node, used)) = stack.pop() {
+        if node.ty() == b"ERROR"
+            || (node.has_error()
+                && matches!(
+                    node.ty(),
+                    b"assignment"
+                        | b"operator_assignment"
+                        | b"string"
+                        | b"heredoc_body"
+                        | b"binary"
+                ))
+        {
+            continue;
+        }
         clients.enter(node, src);
         match node.ty() {
-            b"call" => {
+            b"call" if !node.has_error() => {
                 if let Some((method, value)) = clients.request(node, src) {
                     if let Some(owner) = owner(node.start()).filter(|s| s.kind != "class") {
-                        services::http(owner, method, value, emit);
+                        services::http(owner, method, &value, emit);
                     }
                 }
             }
@@ -104,14 +121,26 @@ pub(crate) fn resolve(
         };
         let args = node.field(b"arguments");
         for child in node.children().into_iter().rev() {
-            let context =
-                if node.ty() == b"call" && !args.is_some_and(|a| a.start() == child.start()) {
-                    used
-                } else {
-                    inner
-                };
+            let context = if node.ty() == b"call"
+                && !matches!(child.ty(), b"block" | b"do_block")
+                && !args.is_some_and(|a| a.start() == child.start())
+            {
+                used
+            } else {
+                inner
+            };
             stack.push((child, context));
         }
+    }
+    // A local CREATE hides only subsequent references to the same
+    // qualified name in the same enclosing declaration.
+    let mut local = HashMap::new();
+    for (at, table) in &created {
+        let from = owner(*at).map_or(&file.id, |s| &s.id);
+        local
+            .entry((from, table.as_slice()))
+            .and_modify(|first: &mut usize| *first = (*first).min(*at))
+            .or_insert(*at);
     }
     let mut seen = HashMap::new();
     let mut edges = Vec::new();
@@ -123,9 +152,10 @@ pub(crate) fn resolve(
     for site in links {
         let mapped = site.kind == "orm_table";
         if !mapped
-            && site.table.last().is_some_and(|name| {
-                name.starts_with("sqlite_") || name.starts_with("pg_") || created.contains(name)
-            })
+            && site
+                .table
+                .last()
+                .is_some_and(|name| name.starts_with("sqlite_") || name.starts_with("pg_"))
         {
             continue;
         }
@@ -155,6 +185,13 @@ pub(crate) fn resolve(
             None if !mapped => &file.id,
             _ => continue,
         };
+        if !mapped
+            && local
+                .get(&(from, site.table.as_slice()))
+                .is_some_and(|at| *at < site.at)
+        {
+            continue;
+        }
         let index = *seen.entry((from, target.id)).or_insert_with(|| {
             let mut edge = sql_tables::uses(from, &file.path, target, site.table.len() > 1);
             edge.reason = if mapped {

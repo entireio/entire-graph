@@ -1,3 +1,5 @@
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/key # client was reassigned to a hash
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/stale # captured client became a hash inside a block
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.both -> "external:route:/api/fetch/items/\" + ENV.fetch(\"X" # the route ends before the concatenated lookup and remains as /api/fetch/items/
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached # cache lookup

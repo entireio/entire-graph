@@ -144,20 +144,67 @@ fn append(node: Node, src: &[u8], span: std::ops::Range<usize>, raw: bool, out: 
         let b = text[i];
         if b == b'\\' && !raw {
             let next = text.get(i + 1).copied().unwrap_or(0);
-            let value = match next {
-                b'n' => Some(b'\n'),
-                b't' | b'r' => Some(b' '),
-                b'\n' | b'\r' => None,
-                b'\\' | b'\'' | b'"' | b'`' | b'$' | b'#' | b'/' | b' ' => Some(next),
-                _ => Some(b'\\'),
-            };
-            if let Some(value) = value {
-                out.push(value, base + i);
-            } else {
-                // A continued line keeps the next token separate.
-                out.push(b' ', base + i);
-            }
+            let at = base + i;
             i += 2;
+            match next {
+                b'\n' => {}
+                b'\r' if text.get(i) == Some(&b'\n') => i += 1,
+                b'n' => out.push(b'\n', at),
+                b't' | b'r' | b's' | b'v' | b'f' => out.push(b' ', at),
+                b'x' | b'0'..=b'7' => {
+                    let (radix, max) = if next == b'x' {
+                        (16, 2)
+                    } else {
+                        i -= 1;
+                        (8, 3)
+                    };
+                    let start = i;
+                    let mut value = 0u8;
+                    while i < span.end && i - start < max {
+                        let Some(digit) = (text[i] as char).to_digit(radix) else {
+                            break;
+                        };
+                        value = value.wrapping_mul(radix as u8).wrapping_add(digit as u8);
+                        i += 1;
+                    }
+                    if start == i {
+                        out.hole(at)
+                    } else {
+                        out.push(value, at)
+                    }
+                }
+                b'u' => {
+                    let braced = text.get(i) == Some(&b'{');
+                    let start = i + usize::from(braced);
+                    let end = if braced {
+                        text[start..span.end]
+                            .iter()
+                            .position(|&b| b == b'}')
+                            .map(|n| start + n)
+                    } else {
+                        Some(start + 4)
+                    };
+                    let Some(end) = end.filter(|&end| end <= span.end) else {
+                        out.hole(at);
+                        continue;
+                    };
+                    let digits = std::str::from_utf8(&text[start..end]).unwrap_or_default();
+                    for code in digits.split_ascii_whitespace() {
+                        if let Some(c) = u32::from_str_radix(code, 16).ok().and_then(char::from_u32)
+                        {
+                            for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                                out.push(b, at);
+                            }
+                        } else {
+                            out.hole(at);
+                        }
+                    }
+                    i = end + usize::from(braced);
+                }
+                b'a' | b'b' | b'e' | b'c' | b'C' | b'M' => out.hole(at),
+                // Ruby discards the slash for ordinary unrecognized escapes.
+                _ => out.push(next, at),
+            }
         } else {
             out.push(b, base + i);
             i += 1;
@@ -194,23 +241,15 @@ fn comment(node: Node) -> bool {
 fn called(name: &str, outer: Use) -> Use {
     match name {
         // These hand the text on to whatever takes their result.
-        "format" | "sprintf" | "strip" | "stripmargin" | "stripindent" | "trim" | "trimspace"
-        | "dedent" | "cleandoc" | "squish" | "text" | "join" | "concat" | "to_string"
-        | "to_owned" | "string" | "into" | "replace" | "formatted" | "freeze" | "tostring" => {
-            return outer
-        }
-
-        "_" | "t" | "tr" | "gettext" | "i18n" | "translate" | "describe" | "it" | "test"
-        | "context" | "info" | "infof" | "infow" | "debug" | "debugf" | "debugw" | "warn"
-        | "warnf" | "warning" | "trace" | "tracef" | "fatal" | "fatalf" | "critical" | "notice"
-        | "puts" | "panic" | "panicf" | "fail" | "echo" | "fprintf" | "fprintln" | "fprint"
-        | "writeline" | "tobe" | "toequal" | "tostrictequal" | "tocontain" | "equal" | "equals"
-        | "require" | "skip" | "todo" | "help" | "alert" | "abort" | "raise" | "contains"
+        "format" | "sprintf" | "strip" | "squish" | "join" | "concat" | "to_s" | "replace"
+        | "freeze" => return outer,
+        "_" | "t" | "tr" | "gettext" | "translate" | "describe" | "it" | "test" | "context"
+        | "info" | "debug" | "warn" | "warning" | "trace" | "fatal" | "critical" | "notice"
+        | "puts" | "p" | "pp" | "fail" | "equal" | "require" | "skip" | "abort" | "raise"
         | "deprecated" => return Use::Prose,
-
         _ => {}
     }
-    if name.ends_with("error") || name.ends_with("exception") || name.ends_with("errorf") {
+    if name.ends_with("error") || name.ends_with("exception") {
         return Use::Prose;
     }
     if ["quer", "exec", "sql", "prepare", "statement", "stmt"]
@@ -231,7 +270,11 @@ fn called(name: &str, outer: Use) -> Use {
     {
         return Use::Prose;
     }
-    Use::Unknown
+    if outer == Use::Prose {
+        Use::Prose
+    } else {
+        Use::Unknown
+    }
 }
 
 /// What a variable, key or parameter of this name holds.
@@ -288,12 +331,20 @@ pub(super) fn context(node: Node, src: &[u8], outer: Use) -> Use {
         {
             Use::Prose
         }
-        b"argument_list" | b"array" | b"hash" | b"binary" | b"parenthesized_statements" => outer,
+        b"block"
+        | b"do_block"
+        | b"block_body"
+        | b"body_statement"
+        | b"argument_list"
+        | b"array"
+        | b"hash"
+        | b"binary"
+        | b"parenthesized_statements" => outer,
         _ => Use::Unknown,
     }
 }
 
-fn record(out: Text, used: Use, created: &mut HashSet<String>, links: &mut Vec<Site>) {
+fn record(out: Text, used: Use, created: &mut Vec<(usize, Vec<String>)>, links: &mut Vec<Site>) {
     let Some(literal) = out.literal(used) else {
         return;
     };
@@ -314,7 +365,9 @@ fn record(out: Text, used: Use, created: &mut HashSet<String>, links: &mut Vec<S
     if !accepted {
         return;
     }
-    created.extend(sql.created.into_iter().filter_map(|mut parts| parts.pop()));
+    for (offset, name) in sql.created {
+        created.push((literal.source_offset(offset), name));
+    }
     for site in sql.sites {
         links.push(Site {
             table: site.table,
@@ -331,7 +384,7 @@ pub(super) fn expression(
     src: &[u8],
     used: Use,
     stack: &mut Vec<(Node, Use)>,
-    created: &mut HashSet<String>,
+    created: &mut Vec<(usize, Vec<String>)>,
     links: &mut Vec<Site>,
 ) -> bool {
     if !matches!(node.ty(), b"string" | b"chained_string") && !operator(node, src, b"+") {
@@ -374,7 +427,7 @@ pub(super) fn heredoc(
     body: Node,
     src: &[u8],
     used: Use,
-    created: &mut HashSet<String>,
+    created: &mut Vec<(usize, Vec<String>)>,
     links: &mut Vec<Site>,
 ) {
     if used == Use::Prose {
