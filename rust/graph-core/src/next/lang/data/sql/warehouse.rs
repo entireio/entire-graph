@@ -2958,6 +2958,24 @@ impl<'t, 'o> Reader<'t, 'o> {
             (!(self.is(0, "NO") && torn)).then_some(())?;
             while self.eat_any(&["NO", "DATA", "SCHEMA", "BINDING", "CHECK", "OPTION"]) {}
         }
+        // HPL/SQL: PRIMARY INDEX (a) ON COMMIT PRESERVE ROWS, from Teradata.
+        while self.spec.procedural && !self.ended() {
+            if self.eat("ON") {
+                self.word("COMMIT")?;
+                self.eat_any(&["DELETE", "PRESERVE"]).then_some(())?;
+                self.word("ROWS")?;
+            } else {
+                self.eat("UNIQUE");
+                self.word("PRIMARY")?;
+                self.word("INDEX")?;
+                self.punct(b'(')?;
+                self.label()?;
+                while self.punct(b',').is_some() {
+                    self.label()?;
+                }
+                self.punct(b')')?;
+            }
+        }
         self.ended().then_some(())
     }
 
@@ -3867,6 +3885,10 @@ impl<'t, 'o> Reader<'t, 'o> {
             // SET alone lists the settings.
             let settings = self.is(0, "SET") && self.spec.transform;
             self.skip(1);
+            // HPL/SQL: SET CURRENT SCHEMA = a
+            if self.spec.procedural && self.is(0, "CURRENT") && self.is(1, "SCHEMA") {
+                self.skip(1);
+            }
             if settings && !self.any(0, &["VAR", "VARIABLE"]) && self.blocks == 0 {
                 // The value of a setting is any text, and its key one word.
                 let key = self.toks[self.i..]

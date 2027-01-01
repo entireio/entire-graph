@@ -186,3 +186,35 @@ fn hive_grammar_forms() {
         ],
     );
 }
+
+/// HPL/SQL takes the options of Teradata's tables, in any order.
+#[test]
+fn hplsql_reads_what_it_takes_from_teradata() {
+    warehouse::assert_reads(
+        SqlDialect::Hive,
+        &[
+            (
+                "CREATE SET VOLATILE TABLE a, NO LOG, NO FALLBACK AS (SELECT b, MAX(c) AS c FROM t GROUP BY 1) WITH DATA PRIMARY INDEX (b, c)\n  ON COMMIT PRESERVE ROWS;",
+                &["table a"],
+                &["1 read t"],
+            ),
+            (
+                "CREATE TABLE a, NO FALLBACK AS (SELECT b FROM t);\nCREATE VOLATILE TABLE d AS (SELECT b FROM u) ON COMMIT DELETE ROWS UNIQUE PRIMARY INDEX (b);",
+                &["table a", "table d"],
+                &["1 read t", "2 read u"],
+            ),
+            ("SET CURRENT SCHEMA = default;\nSET SCHEMA 'a' || 'b';", &[], &[]),
+        ],
+    );
+    for sql in [
+        "CREATE VOLATILE TABLE a AS (SELECT b FROM t) WITH DATA PRIMARY INDEX;",
+        "CREATE VOLATILE TABLE a AS (SELECT b FROM t) WITH DATA PRIMARY (b);",
+        "CREATE VOLATILE TABLE a AS (SELECT b FROM t) WITH DATA PRIMARY INDEX (b,);",
+        "CREATE VOLATILE TABLE a AS (SELECT b FROM t) WITH DATA ON COMMIT ROWS;",
+        "CREATE VOLATILE TABLE a AS (SELECT b FROM t) WITH DATA ON PRESERVE ROWS;",
+        "SET CURRENT SCHEMA SCHEMA = a;",
+        "SET CURRENT a = b;",
+    ] {
+        super::postgresql::assert_rejects(SqlDialect::Hive, sql);
+    }
+}
