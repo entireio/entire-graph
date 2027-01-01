@@ -906,6 +906,10 @@ impl<'a> Reader<'a> {
             self.saw(&[SqlDialect::Db2]);
         } else if line == b"-- Databricks notebook source" || line == b"-- COMMAND ----------" {
             self.saw(&[SqlDialect::Databricks]);
+        } else if self.count == 0 && tests_trino(line) {
+            self.saw(&[SqlDialect::Trino]);
+            // It names the system, as a directory does, and is nearer.
+            self.against = self.against.max(2);
         }
         self.at += self.line().len();
     }
@@ -1224,6 +1228,19 @@ fn find(text: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn word(c: u8) -> bool {
     c.is_ascii_alphabetic() || c == b'_' || !c.is_ascii()
+}
+
+/// The first line of a test for Tempto, `-- database: presto; groups: x`. It
+/// names the connection that runs the query, whatever system the tables are in.
+/// Presto's own tests have `presto_tpcds` too. A dump's `-- Database: presto`
+/// names a database, and has neither the small letter nor the semicolon.
+fn tests_trino(line: &[u8]) -> bool {
+    let name = line
+        .strip_prefix(b"-- database:")
+        .and_then(|rest| rest.split_at_checked(find(rest, b";")?))
+        .map(|(name, _)| name.trim_ascii());
+    name.and_then(|n| n.split(|b| *b == b'_').next())
+        .is_some_and(|n| matches!(n, b"presto" | b"trino"))
 }
 
 /// `'{{ x }}'` is a template expression. `'{{1,2},{3,4}}'` is an array.

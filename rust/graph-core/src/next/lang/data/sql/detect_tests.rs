@@ -852,3 +852,31 @@ fn a_directory_of_hplsql_is_hives() {
         Teradata
     );
 }
+
+/// The query of a connector's test runs on Trino, not on what it connects to.
+#[test]
+fn a_test_header_names_the_system_before_the_directory_does() {
+    let query = "--!\nselect * from mysql.test.workers\n--!\n";
+    for (path, header, expected) in [
+        (
+            "connectors/mysql/a.sql",
+            "-- database: presto; groups: mysql",
+            Trino,
+        ),
+        ("connectors/sqlserver/a.sql", "-- database: trino;", Trino),
+        ("a.sql", "-- database: presto_tpcds; tables: a", Trino),
+        // The name of a database, or of another connection.
+        ("mysql/a.sql", "-- Database: presto", MySql),
+        ("mysql/a.sql", "-- database: presto", MySql),
+        ("mysql/a.sql", "-- database: prestoshop; groups: a", MySql),
+        ("mysql/a.sql", "-- database: mysql; groups: a", MySql),
+        ("mysql/a.sql", "SELECT 1;\n-- database: presto; x", MySql),
+        ("a.sql", "-- Database: presto; x", Generic),
+    ] {
+        assert_eq!(
+            of(path, &format!("{header}\n{query}")),
+            expected,
+            "{path} {header}"
+        );
+    }
+}

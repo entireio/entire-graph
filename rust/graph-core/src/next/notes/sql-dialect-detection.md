@@ -68,6 +68,11 @@ spaces do not matter.
   MySQL's.
 - Two or more constructs that none of the named dialects has overrule the
   directories. One does not, because a single cue can be wrong.
+- The first line of a test for Tempto does, `-- database: presto; groups: x`. It
+  names the connection that runs the query. Presto keeps such tests of its
+  connectors in `connectors/mysql/` and the like. Only `presto` and `trino`
+  count, also before an underscore as in `presto_tpcds`. The `-- Database: a` of
+  a dump names a database and says nothing.
 - The files below a directory can show that its name is not about them: Spark
   keeps tests that it took from PostgreSQL in `postgreSQL/`, and `Oracle/` can be
   the company. If at least three have syntax that the named system and its
@@ -295,6 +300,8 @@ SQLite's trigger headers) do not run, so `rest` must be text the grammar can rea
   and the [Oracle FAQ](https://www.orafaq.com/wiki/File_extensions).
 - **Wrapped source.** [Oracle's wrap utility](https://docs.oracle.com/en/database/oracle/oracle-database/26/lnpls/wrapping-pl-sql-source-text-pl-sql-wrapper-utility.html).
 - **Platform scripts.** [Spring Boot data initialization](https://docs.spring.io/spring-boot/how-to/data-initialization.html).
+- **Test headers.** [Tempto's README](https://github.com/prestodb/tempto#readme), and
+  `tempto-configuration.yaml` in Presto's product tests for the connections.
 - **Notebooks.** [Databricks export format](https://docs.databricks.com/aws/en/notebooks/notebook-export-import).
 - **Redshift.** [CREATE TABLE](https://docs.aws.amazon.com/redshift/latest/dg/r_CREATE_TABLE_NEW.html).
 - **Clients.** psql's `command.c`, the MySQL client's `mysql.cc`, the sqlcmd page
