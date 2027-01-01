@@ -34,6 +34,7 @@ type DeclarationSyntax struct {
 // RustModule keeps the alternatives of a conditional path on its own
 // declaration. An empty path means normal module lookup.
 type RustModule struct {
+	Include  string // Literal include paths are relative to the containing source file.
 	Name     string
 	Paths    []string
 	Inline   bool
@@ -107,14 +108,8 @@ func InspectFileSyntax(ctx context.Context, file, language string, lines []strin
 		return FileSyntax{}
 	}
 	defer tree.Close()
-	r := syntaxReader{ctx: ctx, src: src, lines: lines, language: language, FileSyntax: FileSyntax{
-		declarations: map[string][]*DeclarationSyntax{},
-		CommentLines: map[int]bool{},
-		Prototypes:   map[SourcePosition]bool{},
-		ImplTargets:  map[SourcePosition]bool{},
-		Exports:      map[string]bool{},
-	}}
-	r.walk(tree.RootNode(), syntaxScope{
+	r := syntaxReader{ctx: ctx, src: src, lines: lines, language: language, expansionBytes: defaultMaxParseBytes}
+	r.read(tree.RootNode(), syntaxScope{
 		modules: &r.RustModules,
 		ambient: strings.HasSuffix(file, ".d.ts") || strings.HasSuffix(file, ".d.mts") || strings.HasSuffix(file, ".d.cts"),
 	}, 0)
@@ -124,13 +119,26 @@ func InspectFileSyntax(ctx context.Context, file, language string, lines []strin
 	return r.FileSyntax
 }
 
+func (r *syntaxReader) read(root *sitter.Node, scope syntaxScope, depth int) {
+	r.FileSyntax = FileSyntax{
+		declarations: map[string][]*DeclarationSyntax{},
+		CommentLines: map[int]bool{},
+		Prototypes:   map[SourcePosition]bool{},
+		ImplTargets:  map[SourcePosition]bool{},
+		Exports:      map[string]bool{},
+	}
+	r.walk(root, scope, depth)
+}
+
 type syntaxReader struct {
 	FileSyntax
-	ctx      context.Context
-	src      []byte
-	lines    []string
-	language string
-	cgo      bool
+	ctx            context.Context
+	src            []byte
+	lines          []string
+	language       string
+	cgo            bool
+	expansionBytes int
+	expansionDepth int
 }
 
 type syntaxScope struct {
@@ -139,7 +147,7 @@ type syntaxScope struct {
 	annotations                          []string
 	modules                              *[]RustModule
 	modulePaths                          []string
-	macros                               map[string]*sitter.Node
+	macros                               map[string]rustMacro
 }
 
 func (r *syntaxReader) text(n *sitter.Node) string {
@@ -295,11 +303,11 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 				if !localMacros {
 					scope.macros = maps.Clone(scope.macros)
 					if scope.macros == nil {
-						scope.macros = make(map[string]*sitter.Node)
+						scope.macros = make(map[string]rustMacro)
 					}
 					localMacros = true
 				}
-				scope.macros[r.text(child.ChildByFieldName("name"))] = child
+				scope.macros[r.text(child.ChildByFieldName("name"))] = rustMacro{child, r.src}
 			}
 		case "attribute_item":
 			if r.language == "Rust" {
@@ -397,90 +405,208 @@ func (r *syntaxReader) conditionalPaths(args *sitter.Node, paths []string) []str
 	return paths
 }
 
-// A macro's token tree contains keywords and delimiters, not mod_item
-// nodes. Inspect item tokens at the invocation site. A dormant macro or
-// a different arm must not publish a sibling binary's modules.
-func (r *syntaxReader) macroModules(call *sitter.Node, scope syntaxScope, depth int) {
-	args := call.NamedChild(1)
-	if args == nil || args.Type() != "token_tree" {
-		return
-	}
-	name := r.text(call.ChildByFieldName("macro"))
-	def := scope.macros[name]
-	if def == nil {
-		// Conditional item blocks contain the declarations themselves.
-		// Arbitrary macro input (for example stringify!) is just data.
-		if name == "cfg_if" || strings.HasSuffix(name, "::cfg_if") {
-			r.moduleTokens(args, scope, depth, "", "")
+// Keep the definition's source with its nodes. An invocation in an expanded
+// item can refer to a macro defined in a different syntax tree.
+type rustMacro struct {
+	def *sitter.Node
+	src []byte
+}
+
+// Delimiters of the outer matcher do not participate in arm selection.
+func rustTokens(group *sitter.Node) []*sitter.Node {
+	var tokens []*sitter.Node
+	for token := range syntaxChildren(group) {
+		switch token.Type() {
+		case "line_comment", "block_comment":
+			continue
 		}
-		return
+		if token.StartByte() != group.StartByte() && token.EndByte() != group.EndByte() {
+			tokens = append(tokens, token)
+		}
 	}
-	for rule := range syntaxChildren(def) {
+	return tokens
+}
+
+// Try arms in declaration order. Only a proven mismatch permits trying
+// another arm. Stop on matchers whose meaning we cannot determine.
+func (m rustMacro) selectArm(args []*sitter.Node, src []byte) (*sitter.Node, map[string]string) {
+rules:
+	for rule := range syntaxChildren(m.def) {
 		if rule.Type() != "macro_rule" {
 			continue
 		}
 		pattern, body := rule.ChildByFieldName("left"), rule.ChildByFieldName("right")
-		if pattern == nil || body == nil {
-			continue
+		if pattern == nil || body == nil || rule.HasError() {
+			return nil, nil
 		}
-		if pattern.ChildCount() == 2 && args.ChildCount() == 2 {
-			r.moduleTokens(body, scope, depth, "", "")
-			return
+		tokens := rustTokens(pattern)
+		var bindings map[string]string
+		for i, token := range tokens {
+			if token.Type() != "token_binding_pattern" {
+				if token.Type() == "token_repetition_pattern" || token.Type() == "token_tree_pattern" {
+					return nil, nil
+				}
+				if i >= len(args) || token.Content(m.src) != args[i].Content(src) {
+					continue rules
+				}
+				continue
+			}
+			kind, key := token.ChildByFieldName("type"), token.ChildByFieldName("name")
+			if kind == nil || key == nil {
+				return nil, nil
+			}
+			if bindings == nil {
+				bindings = make(map[string]string)
+			}
+			switch kind.Content(m.src) {
+			case "item":
+				// Only transparent forwarding is safe without parsing the
+				// captured item separately. Never infer a fixed output from
+				// arbitrary tokens that might not match an item at all.
+				output := rustTokens(body)
+				if len(args) == 0 {
+					continue rules
+				}
+				if len(tokens) != 1 || len(output) != 1 || output[0].Content(m.src) != key.Content(m.src) {
+					return nil, nil
+				}
+				bindings[key.Content(m.src)] = string(src[args[0].StartByte():args[len(args)-1].EndByte()])
+				return body, bindings
+			case "ident":
+				if i >= len(args) || strings.HasSuffix(args[i].Type(), "_literal") {
+					continue rules
+				}
+				if args[i].Type() != "identifier" {
+					return nil, nil
+				}
+			case "literal":
+				if i >= len(args) || args[i].Type() == "identifier" {
+					continue rules
+				}
+				if !strings.HasSuffix(args[i].Type(), "_literal") {
+					return nil, nil
+				}
+			case "tt":
+				if i >= len(args) {
+					continue rules
+				}
+			default:
+				return nil, nil
+			}
+			bindings[key.Content(m.src)] = args[i].Content(src)
 		}
-		if pattern.ChildCount() != 3 || pattern.Child(1).Type() != "token_binding_pattern" {
-			continue
+		if len(tokens) == len(args) {
+			return body, bindings
 		}
-		binding := pattern.Child(1)
-		key := r.text(binding.ChildByFieldName("name"))
-		switch r.text(binding.ChildByFieldName("type")) {
-		case "ident":
-			if args.ChildCount() == 3 && args.Child(1).Type() == "identifier" {
-				r.moduleTokens(body, scope, depth, key, r.text(args.Child(1)))
+	}
+	return nil, nil
+}
+
+// Substitute only parsed metavariables. Preserve the spelling and spacing
+// of every other token, including strings and comments.
+func (m rustMacro) expand(body *sitter.Node, bindings map[string]string, limit int) string {
+	var out strings.Builder
+	start := body.StartByte() + 1
+	var visit func(*sitter.Node, int) bool
+	visit = func(group *sitter.Node, depth int) bool {
+		if depth >= maxParseWalkDepth {
+			return false
+		}
+		for token := range syntaxChildren(group) {
+			switch token.Type() {
+			case "metavariable":
+				value, ok := bindings[token.Content(m.src)]
+				if !ok || out.Len()+int(token.StartByte()-start)+len(value) > limit {
+					return false
+				}
+				out.Write(m.src[start:token.StartByte()])
+				out.WriteString(value)
+				start = token.EndByte()
+			case "token_tree":
+				if !visit(token, depth+1) {
+					return false
+				}
+			case "token_repetition":
+				return false
+			}
+		}
+		return true
+	}
+	if !visit(body, 0) || out.Len()+int(body.EndByte()-1-start) > limit {
+		return ""
+	}
+	out.Write(m.src[start : body.EndByte()-1])
+	return out.String()
+}
+
+func (r *syntaxReader) macroModules(call *sitter.Node, scope syntaxScope, depth int) {
+	// Bound recursive expansion separately from ordinary syntax nesting.
+	if r.expansionDepth >= 128 || r.expansionBytes <= 0 {
+		return
+	}
+	parent := call.Parent()
+	if parent != nil && parent.Type() == "expression_statement" {
+		parent = parent.Parent()
+	}
+	if parent == nil || (parent.Type() != "source_file" && parent.Type() != "declaration_list") || call.HasError() {
+		return
+	}
+	args := call.NamedChild(int(call.NamedChildCount()) - 1)
+	if args == nil || args.Type() != "token_tree" {
+		return
+	}
+	name := r.text(call.ChildByFieldName("macro"))
+	if macro, ok := scope.macros[name]; ok {
+		if body, bindings := macro.selectArm(rustTokens(args), r.src); body != nil {
+			r.expandedItems(macro.expand(body, bindings, r.expansionBytes), scope, depth)
+		}
+		return
+	}
+	switch {
+	case name == "include" || name == "core::include" || name == "std::include":
+		tokens := rustTokens(args)
+		if len(tokens) == 1 || len(tokens) == 2 && tokens[1].Type() == "," {
+			if tokens[0].Type() != "string_literal" && tokens[0].Type() != "raw_string_literal" {
 				return
 			}
-		case "item":
-			if body.ChildCount() == 3 && r.text(body.Child(1)) == key {
-				r.moduleTokens(args, scope, depth, "", "")
-				return
+			if file := r.rustPath(tokens[0]); file != "" {
+				*scope.modules = append(*scope.modules, RustModule{Include: file})
+			}
+		}
+	case name == "cfg_if" || strings.HasSuffix(name, "::cfg_if"):
+		// Only the branch bodies contain items. Attribute arguments
+		// and the inputs of arbitrary macros are data.
+		for token := range syntaxChildren(args) {
+			if token.Type() == "token_tree" && token.Child(0).Type() == "{" {
+				r.expandedItems(string(r.src[token.StartByte()+1:token.EndByte()-1]), scope, depth)
 			}
 		}
 	}
 }
 
-func (r *syntaxReader) moduleTokens(tokens *sitter.Node, scope syntaxScope, depth int, key, value string) {
-	if tokens == nil || depth >= maxParseWalkDepth {
+// Parse selected output as Rust items so attributes and inline scopes obey
+// the same rules as written declarations. Only module links escape the
+// temporary tree. Charge each parse against a shared per-file budget.
+func (r *syntaxReader) expandedItems(items string, scope syntaxScope, depth int) {
+	if items == "" || depth >= maxParseWalkDepth || r.ctx.Err() != nil {
 		return
 	}
-	var keyword bool
-	var name string
-	for token := range syntaxChildren(tokens) {
-		if r.ctx.Err() != nil {
-			return
-		}
-		switch token.Type() {
-		case "line_comment", "block_comment":
-			continue
-		case "identifier", "metavariable":
-			if keyword {
-				name = r.text(token)
-				if name == key {
-					name = value
-				}
-				keyword = false
-				continue
-			}
-		case ";":
-			if name != "" {
-				scope.addModule(name, false)
-			}
-		case "token_tree":
-			nested := scope
-			if name != "" {
-				nested.modules = scope.addModule(name, true)
-			}
-			r.moduleTokens(token, nested, depth+1, key, value)
-		}
-		keyword, name = token.Type() == "mod", ""
+	// Count at least a KiB for parser setup, even for tiny expansions.
+	r.expansionBytes -= max(len(items), 1024)
+	if r.expansionBytes < 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, treeSitterParseTimeout)
+	defer cancel()
+	tree, src := parseScript(ctx, items, treeSitterLanguages[".rs"].grammar)
+	if tree == nil {
+		return
+	}
+	defer tree.Close()
+	if !tree.RootNode().HasError() {
+		nested := syntaxReader{ctx: r.ctx, src: src, lines: strings.Split(items, "\n"), language: "Rust", expansionBytes: r.expansionBytes, expansionDepth: r.expansionDepth + 1}
+		nested.read(tree.RootNode(), syntaxScope{modules: scope.modules, macros: scope.macros}, depth+1)
+		r.expansionBytes = nested.expansionBytes
 	}
 }
 

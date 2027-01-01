@@ -259,10 +259,19 @@ func (scan *unusedScan) markRustLibraries() {
 		dir string
 	}
 	visited := map[inlineScope]bool{}
-	var follow func([]sem.RustModule, string, string)
-	follow = func(modules []sem.RustModule, dir, pathBase string) {
+	var follow func([]sem.RustModule, string, string, string)
+	follow = func(modules []sem.RustModule, dir, pathBase, sourceDir string) {
 		for i := range modules {
 			mod := &modules[i]
+			if mod.Include != "" {
+				// Inline modules change module lookup, but include! is
+				// always relative to the file containing the invocation.
+				if !path.IsAbs(mod.Include) {
+					file := path.Join(sourceDir, mod.Include)
+					pending = append(pending, source{file, path.Dir(file)})
+				}
+				continue
+			}
 			paths := mod.Paths
 			if len(paths) == 0 {
 				paths = []string{""}
@@ -280,7 +289,7 @@ func (scan *unusedScan) markRustLibraries() {
 					key := inlineScope{mod, base}
 					if !visited[key] && (len(paths) == 1 || dirs[base]) {
 						visited[key] = true
-						follow(mod.Children, base, base)
+						follow(mod.Children, base, base, sourceDir)
 					}
 				case override != "":
 					pending = append(pending, source{base, path.Dir(base)})
@@ -303,7 +312,8 @@ func (scan *unusedScan) markRustLibraries() {
 		scan.rustLibrary[current.file] = true
 		// A path attribute at file scope is relative to the source
 		// file, even when ordinary children use a subdirectory.
-		follow(modules, current.dir, path.Dir(current.file))
+		dir := path.Dir(current.file)
+		follow(modules, current.dir, dir, dir)
 	}
 }
 

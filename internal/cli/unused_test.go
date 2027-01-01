@@ -1107,3 +1107,67 @@ func TestUnusedRustConditionalModules(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestUnusedRustExpandedItems(t *testing.T) {
+	files := map[string]string{
+		"src/api.rs":         "include!(\"parts/deeper.rs\"); pub fn included_api() {}\n",
+		"src/data.rs":        "pub fn data_action() {}\n",
+		"src/destination.rs": "pub fn destination_action() {}\n",
+		"src/endpoint.rs":    "pub fn endpoint_action() {}\n",
+		"src/lib.rs": `include!("api.rs");
+pub mod inline { include!(r#"piece.rs"#); }
+macro_rules! pick {
+    (live) => { pub mod shipped; };
+    ($other:ident) => { pub mod spare; };
+}
+pick!(live);
+macro_rules! routed { () => { #[path = "route.rs"] pub mod service; }; }
+routed!();
+macro_rules! label { () => { const _: &str = stringify!(mod private_data;); }; }
+label!();
+macro_rules! choose {
+    (skip) => { pub mod skipped; };
+    ($unit:ident) => { #[path = "mapped"] pub mod $unit { pub mod leaf; } };
+}
+choose![/* second */ actual];
+macro_rules! source { ($file:literal) => { include!($file); }; }
+macro_rules! nested { () => { source!("more.rs"); }; }
+nested!();
+macro_rules! forward { ($item:item) => { $item }; }
+forward! { #[path = "destination.rs"] pub mod endpoint; }
+macro_rules! ignore { ($tokens:tt) => { const _: &str = stringify!($tokens); }; }
+ignore!({mod data;});
+macro_rules! opaque {
+    ($e:expr) => {};
+    ($n:ident) => { pub mod $n; };
+}
+opaque!(data);
+`,
+		"src/main.rs":         "mod spare; mod service; mod private_data; mod skipped; mod data; mod endpoint; fn main() {}\n",
+		"src/mapped/leaf.rs":  "pub fn leaf_action() {}\n",
+		"src/more.rs":         "pub fn more_action() {}\n",
+		"src/parts/child.rs":  "pub fn child_action() {}\n",
+		"src/parts/deeper.rs": "include!(\"child.rs\");\n",
+		"src/piece.rs":        "pub fn piece_action() {}\n",
+		"src/private_data.rs": "pub fn private_data_action() {}\n",
+		"src/route.rs":        "pub fn route_action() {}\n",
+		"src/service.rs":      "pub fn service_action() {}\n",
+		"src/shipped.rs":      "pub fn shipped_action() {}\n",
+		"src/skipped.rs":      "pub fn skipped_action() {}\n",
+		"src/spare.rs":        "pub fn spare_action() {}\n",
+	}
+	want := []string{
+		"exported child_action", "exported destination_action", "exported included_api",
+		"exported leaf_action", "exported more_action", "exported piece_action",
+		"exported route_action", "exported shipped_action",
+		"unused data_action", "unused endpoint_action", "unused private_data_action",
+		"unused service_action", "unused skipped_action", "unused spare_action",
+	}
+	for _, view := range []string{"--head", "--worktree"} {
+		t.Run(view, func(t *testing.T) {
+			if got := unusedByStatus(t, files, view); !slices.Equal(got, want) {
+				t.Errorf("got %v, want %v", got, want)
+			}
+		})
+	}
+}
