@@ -1,10 +1,12 @@
 The full profile links C# calls on `foreach` variables and typed locals.
 It distinguishes generic types by arity, follows straight-line assignments
-and respects local scopes. It follows known factory returns, evaluates
-arguments before applying `ref` and `out` writes and accounts for assignments
-from earlier loop iterations. Interface defaults count when selecting an
-implementation. Declaring a callback preserves the outer receiver. Calls
-through delegate copies apply captured writes after argument evaluation.
+and respects local scopes. For `var x = (Job)value;`, member lookup uses
+the cast type `Job`, including through parentheses and postfix `!`.
+It follows known factory returns, evaluates arguments before applying
+`ref` and `out` writes and accounts for assignments from earlier loop
+iterations. Interface defaults count when selecting an implementation.
+Declaring a callback preserves the outer receiver. Calls through delegate
+copies apply captured writes after argument evaluation.
 Delegates can carry over to the next loop iteration. Nested callbacks see
 assignments in their callers, and stored writers can run again after a
 reassignment. Comparing delegates leaves the receiver unchanged. A definite

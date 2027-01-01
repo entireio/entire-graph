@@ -1,0 +1,4 @@
+cases/csharp-cast-receivers full relation CALLS "C#:Casts.cs:method:Use.Contract" -> "C#:Casts.cs:method:Job.Run" # The local has interface type IJob. The hidden field has type Job and does not implement that interface.
+cases/csharp-cast-receivers full relation CALLS "C#:Casts.cs:method:Use.Parameter" -> "C#:Casts.cs:method:Job.Run" # The cast names the type parameter T. The field named target cannot supply its receiver.
+cases/csharp-cast-receivers full relation CALLS "C#:Casts.cs:method:Use.Unknown" -> "C#:Casts.cs:method:Job.Run" # The local hides the field and the cast type has no repository declaration.
+cases/csharp-cast-receivers full relation CALLS "C#:Casts.cs:method:Use.Wrapped" -> "C#:Casts.cs:method:Job.Run" # The cast selects Special.Run, which hides Job.Run. Parentheses and null suppression preserve that type.

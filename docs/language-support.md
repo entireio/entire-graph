@@ -955,6 +955,16 @@ and `AsTask`. Parentheses and postfix `!` preserve a constructed receiver.
 Calling an iterator and discarding the result leaves the receiver unchanged.
 Locals created inside a callback start fresh on each call.
 
+For `var x = (Job)value;`, the cast supplies the local's static type,
+`Job`. Parentheses and postfix `!` preserve that type. In a nested cast
+the outer cast determines the type. An explicit declaration such as
+`Job x = (Special)value;` keeps its declared type. A cast alone does
+not establish which override runs at runtime. The graph uses the static
+type for member lookup and leaves the call unlinked when the type cannot
+be resolved, even if a field has the same name as the local. For an
+interface cast, the interface method is the primary target. Implementing
+methods can also appear as lower-confidence candidates.
+
 For `var r = create();`, methods on the enclosing type in the same file
 that accept the argument count must agree on the return type. A local
 that hides the method blocks this inference. An unknown local still

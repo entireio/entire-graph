@@ -1,0 +1,16 @@
+C# member lookup uses the static type of a cast initializer
++ C#:Casts.cs:method:Use.Inferred -> C#:Casts.cs:method:Job.Run
++ C#:Casts.cs:method:Use.Wrapped -> C#:Casts.cs:method:Special.Run
+- C#:Casts.cs:method:Use.Wrapped -> C#:Casts.cs:method:Job.Run
++ C#:Casts.cs:method:Use.Upcast -> C#:Casts.cs:method:Job.Run
+- C#:Casts.cs:method:Use.Upcast -> C#:Casts.cs:method:Special.Run
++ C#:Casts.cs:method:Use.Explicit -> C#:Casts.cs:method:Job.Run
+- C#:Casts.cs:method:Use.Explicit -> C#:Casts.cs:method:Special.Run
++ C#:Casts.cs:method:Use.Nested -> C#:Casts.cs:method:Job.Run
+- C#:Casts.cs:method:Use.Nested -> C#:Casts.cs:method:Special.Run
++ C#:Casts.cs:method:Use.Contract -> C#:Casts.cs:method:IJob.Run
++ C#:Casts.cs:method:Use.Contract -> C#:Casts.cs:method:Worker.Run
+- C#:Casts.cs:method:Use.Contract -> C#:Casts.cs:method:Job.Run
+- C#:Casts.cs:method:Use.Unknown -> C#:Casts.cs:method:Job.Run
+- C#:Casts.cs:method:Use.Parameter -> C#:Casts.cs:method:T.Run
+- C#:Casts.cs:method:Use.Parameter -> C#:Casts.cs:method:Job.Run
