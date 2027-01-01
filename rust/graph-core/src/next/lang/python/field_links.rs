@@ -33,6 +33,8 @@ fn enum_base(name: &str) -> bool {
 enum Value {
     // Keep the identity of an imported enumeration base through aliases.
     EnumBase,
+    /// The allocation method inherited from object.
+    Allocator,
     Class(Id),
     Instance(Id),
     /// The bases of a class, `super()`.
@@ -620,7 +622,14 @@ impl<'p, 'a> Fields<'p, 'a> {
                 _ => None,
             },
             Expr::Returns(result) => Some(Value::Function(file, (**result).clone(), own)),
-            Expr::Call(function) => match next(function)? {
+            Expr::Call(function) | Expr::New(function, _) => match next(function)? {
+                Value::Allocator => {
+                    let Expr::New(_, class) = e else { return None };
+                    let Value::Class(id) = next(class)? else {
+                        return None;
+                    };
+                    Some(Value::Instance(id))
+                }
                 Value::Class(id) => Some(Value::Instance(id)),
                 Value::Function(file, result, own) => self.eval(file, &result, own, depth + 1),
                 _ => None,
@@ -639,10 +648,34 @@ impl<'p, 'a> Fields<'p, 'a> {
                     Value::Instance(id) if name == "__class__" => return Some(Value::Class(id)),
                     Value::Instance(id) => (id, false, true),
                     Value::Super(id) => (id, true, true),
-                    Value::EnumBase | Value::Function(..) => return None,
+                    Value::EnumBase | Value::Allocator | Value::Function(..) => return None,
                 };
                 let (id, member) = match e {
                     Expr::Private(_, at, _) => self.private(class, (file, *at), name, skip)?,
+                    _ if name == "__new__" => {
+                        // Do not assume an unresolved base forwards to object.
+                        let line = self.line(class);
+                        let mut found = None;
+                        for &id in line.iter() {
+                            let current = self.class(id)?;
+                            if !(skip && id == class) {
+                                if let Some(member) = current.members.get(name) {
+                                    found = Some((id, member));
+                                    break;
+                                }
+                            }
+                            let bases = self.bases(id);
+                            if bases.len() != current.bases.len()
+                                || !bases.iter().all(|id| line.contains(id))
+                            {
+                                return None;
+                            }
+                        }
+                        let Some(found) = found else {
+                            return Some(Value::Allocator);
+                        };
+                        found
+                    }
                     _ => self.member(class, name, skip)?,
                 };
                 let value = |e: &Option<Expr>| self.eval(id.0, e.as_ref()?, Some(class), depth + 1);

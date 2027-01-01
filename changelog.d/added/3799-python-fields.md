@@ -4,7 +4,9 @@ TypeScript do: the names a class body assigns or annotates (dataclass,
 `__slots__`, and the attributes that methods give `self`. In the full
 profile, `READS_FIELD` and `WRITES_FIELD` link the code that reads or changes
 a field through `self`, a class, an annotated parameter or a variable with a
-known class. A read of `Color.RED.name` links to the enum member `RED` even
+known class. Calls to `object.__new__` identify the allocated class. For
+a custom `__new__`, field links follow its declared return type.
+A read of `Color.RED.name` links to the enum member `RED` even
 when its assigned value has a type annotation. Wildcard imports respect
 literal `__all__` lists. Field links follow base classes in the repository.
 When a subclass assigns a different or unknown type to an inherited field,

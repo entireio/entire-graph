@@ -35,6 +35,8 @@ pub(crate) enum Expr {
     /// file's class with this index. Only that class can declare it.
     Private(Box<Expr>, usize, String),
     Call(Box<Expr>),
+    /// A call to __new__, with the class argument for the default allocator.
+    New(Box<Expr>, Box<Expr>),
     /// `Class[T]` as a value: the class, but never an item of a container.
     Generic(Box<Expr>),
     /// A function, by the class of its result.
@@ -52,6 +54,7 @@ impl Expr {
             | Self::Call(e)
             | Self::Generic(e)
             | Self::Returns(e) => e.size(),
+            Self::New(function, class) => function.size() + class.size(),
             Self::Any(all) => all.iter().map(Self::size).sum(),
             _ => 0,
         }
@@ -257,8 +260,8 @@ struct Walker<'t> {
     others: Vec<(usize, &'t str, Member)>,
     // Class-body functions, whose results need every scope to be known.
     results: Vec<(usize, &'t str, Node, Decoration)>,
-    // The scope each class is written in, and the bases it names.
-    headers: Vec<(usize, Option<Node>)>,
+    // The enclosing scope and syntax node of each class.
+    headers: Vec<(usize, Node)>,
     stars: Vec<String>,
     // The value of each assignment, read once: a name can have many uses.
     values: std::cell::RefCell<HashMap<usize, Option<Expr>>>,
@@ -634,7 +637,7 @@ impl<'t> Walker<'t> {
                         ..Default::default()
                     });
                     let around = self.generic(n, scope);
-                    self.headers.push((around, n.field(b"superclasses")));
+                    self.headers.push((around, n));
                     self.put(holder, name, n.start(), Bind::Class(id));
                     if let Level::Class(owner) = self.scopes[holder].kind {
                         self.others.push((owner, name, Member::Class(id)));
@@ -1611,60 +1614,153 @@ impl<'t> Walker<'t> {
         })
     }
 
+    // A builtin can be used directly or through a single, unambiguous
+    // import or alias. A wildcard import can hide an otherwise free name.
+    fn builtin(&self, scope: usize, n: Node, depth: usize) -> Option<&str> {
+        if depth > EXPR_DEPTH {
+            return None;
+        }
+        let n = unwrap_parens(n);
+        let (local, member) = match n.ty() {
+            b"identifier" => (self.text(n), None),
+            b"attribute"
+                if !self.replaced(scope, n)
+                    && !self.scopes[0].assigned.contains(&self.attribute_path(n)) =>
+            {
+                let module = unwrap_parens(n.field(b"object")?);
+                if !is_named(module, b"identifier") {
+                    return None;
+                }
+                (self.text(module), Some(self.text(n.field(b"attribute")?)))
+            }
+            _ => return None,
+        };
+        let Some(home) = self.binding(scope, local) else {
+            return (member.is_none() && self.stars.is_empty()).then_some(local);
+        };
+        if home == 0 && !self.stars.is_empty() {
+            return None;
+        }
+        match &self.scopes[home].binds[local][..] {
+            [(_, Bind::Import(module, item))] if module == "builtins" => match item {
+                Some(name) if member.is_none() => Some(name),
+                None => member,
+                _ => None,
+            },
+            [(_, Bind::Value(value))] if member.is_none() => self.builtin(home, *value, depth + 1),
+            _ => None,
+        }
+    }
+
+    fn bases(&self, id: usize) -> impl Iterator<Item = Node> + '_ {
+        let (scope, class) = self.headers[id];
+        class
+            .field(b"superclasses")
+            .map(parts)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(move |b| {
+                !matches!(b.ty(), b"keyword_argument" | b"dictionary_splat")
+                    && self.builtin(scope, *b, 0) != Some("object")
+            })
+    }
+
+    // Declarations precede workspace linking. To declare a field on the
+    // result of super().__new__(cls), every base must be visible here and
+    // leave __new__ to object.
+    fn inherits_allocator(&self, owner: usize) -> bool {
+        let mut classes = vec![owner];
+        let mut at = 0;
+        while let Some(&id) = classes.get(at) {
+            at += 1;
+            let (scope, _) = self.headers[id];
+            for base in self.bases(id) {
+                let name = self.text(unwrap_parens(base));
+                let Some(home) = self.binding(scope, name) else {
+                    return false;
+                };
+                let [(_, Bind::Class(parent))] = self.scopes[home].binds[name][..] else {
+                    return false;
+                };
+                let Some(&body) = self.opened.get(&(self.headers[parent].1.id as usize)) else {
+                    return false;
+                };
+                if self.scopes[body].binds.contains_key("__new__") || classes.len() >= BINDS {
+                    return false;
+                }
+                if !classes.contains(&parent) {
+                    classes.push(parent);
+                }
+            }
+        }
+        true
+    }
+
     fn called(&self, scope: usize, n: Node, depth: usize) -> Option<Expr> {
-        let function = n.field(b"function")?;
+        let function = unwrap_parens(n.field(b"function")?);
         let args = n
             .field(b"arguments")
             .filter(|a| is_named(*a, b"argument_list"))
             .map(parts)
             .unwrap_or_default();
-        if is_named(function, b"identifier") && self.binding(scope, self.text(function)).is_none() {
-            match (self.text(function), &args[..]) {
-                ("super", []) => return Some(Expr::Super(self.method_of(scope)?)),
-                ("super", [class, _]) => {
-                    return match self.expr(scope, *class, depth + 1)? {
-                        Expr::Class(id) => Some(Expr::Super(id)),
-                        // `super(Name, self)` names the class it is in.
-                        Expr::Name(name) => {
-                            let id = self.method_of(scope)?;
-                            (self.classes[id].name == name).then_some(Expr::Super(id))
-                        }
-                        _ => None,
-                    };
-                }
-                ("type", [value]) => {
-                    return match self.expr(scope, *value, depth + 1)? {
-                        Expr::Of(class) => Some(*class),
-                        Expr::Call(class) => Some(*class),
-                        _ => None,
-                    }
-                }
-                _ => {}
+        match (self.builtin(scope, function, 0), &args[..]) {
+            (Some("super"), []) => {
+                let frame = &self.scopes[scope];
+                let (id, _) = frame.method?;
+                return frame
+                    .binds
+                    .values()
+                    .any(|binds| matches!(binds[..], [(_, Bind::Own(..))]))
+                    .then_some(Expr::Super(id));
             }
-        }
-        let leaf = function.field(b"attribute").unwrap_or(function);
-        // `super().__new__(cls)` and `object.__new__(cls)` make a `cls`.
-        if self.text(leaf) == "__new__" && is_named(function, b"attribute") {
-            return Some(self.expr(scope, *args.first()?, depth + 1)?.instance());
+            (Some("super"), [class, receiver]) => {
+                let id = match self.expr(scope, *class, depth + 1)? {
+                    Expr::Class(id) => id,
+                    Expr::Name(name) => match &self.scopes[0].binds.get(name.as_str())?[..] {
+                        [(_, Bind::Class(id))] => *id,
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                let receiver = match self.expr(scope, *receiver, depth + 1)? {
+                    Expr::Of(class) => *class,
+                    class => class,
+                };
+                return (receiver == Expr::Class(id)).then_some(Expr::Super(id));
+            }
+            (Some("type"), [value]) => {
+                return match self.expr(scope, *value, depth + 1)? {
+                    Expr::Of(class) | Expr::Call(class) => Some(*class),
+                    _ => None,
+                }
+            }
+            _ => {}
         }
         if args.len() == 2 && self.typing_cast(scope, function) {
             return self.annotation(scope, args[0], depth + 1);
         }
-        Some(self.expr(scope, function, depth + 1)?.call())
-    }
-
-    // The class whose method the code of `scope` belongs to.
-    fn method_of(&self, mut scope: usize) -> Option<usize> {
-        loop {
-            let s = &self.scopes[scope];
-            if let Some((id, _)) = s.method {
-                return Some(id);
-            }
-            if s.kind == Level::Module || matches!(s.kind, Level::Class(_)) {
+        if is_named(function, b"attribute") && self.text(function.field(b"attribute")?) == "__new__"
+        {
+            if self.replaced(scope, function)
+                || self.scopes[0]
+                    .assigned
+                    .contains(&self.attribute_path(function))
+            {
                 return None;
             }
-            scope = s.parent;
+            let allocator = function.field(b"object")?;
+            if self.builtin(scope, allocator, 0) == Some("object") {
+                return Some(self.expr(scope, *args.first()?, depth + 1)?.instance());
+            }
+            // Other allocators can override __new__. Keep the argument
+            // until lookup can distinguish an override from object.__new__.
+            let callee = self.expr(scope, function, depth + 1)?;
+            if let Some(class) = args.first().and_then(|a| self.expr(scope, *a, depth + 1)) {
+                return Some(Expr::New(Box::new(callee), Box::new(class)));
+            }
+            return Some(callee.call());
         }
+        Some(self.expr(scope, function, depth + 1)?.call())
     }
 
     // Second pass: each `receiver.name`, and the fields that methods give
@@ -1904,6 +2000,10 @@ impl<'t> Walker<'t> {
         // `__new__` the object it creates.
         let own = match self.variable(scope, name, object.start(), 0) {
             Some(Expr::Of(class)) => *class == Expr::Class(owner),
+            Some(Expr::New(function, class)) if *class == Expr::Class(owner) => {
+                matches!(*function, Expr::Attr(receiver, _) if *receiver == Expr::Super(owner))
+                    && self.inherits_allocator(owner)
+            }
             Some(Expr::Class(id)) => id == owner,
             _ => false,
         };
@@ -2024,14 +2124,8 @@ impl<'t> Walker<'t> {
     // Third pass: one member per class and name.
     fn finish(&mut self, module: &HashMap<String, Vec<Bound>>) {
         for id in 0..self.classes.len() {
-            let (scope, bases) = self.headers[id];
-            self.classes[id].bases = bases
-                .map(parts)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|b| !matches!(b.ty(), b"keyword_argument" | b"dictionary_splat"))
-                .map(|b| self.expr(scope, b, 0))
-                .collect();
+            let (scope, _) = self.headers[id];
+            self.classes[id].bases = self.bases(id).map(|b| self.expr(scope, b, 0)).collect();
         }
         let mut members: Vec<HashMap<String, Member>> = Vec::new();
         members.resize_with(self.classes.len(), HashMap::new);

@@ -1330,3 +1330,167 @@ def plain(): return Plain.RED.value
         ])
     );
 }
+
+#[test]
+fn only_proven_allocators_take_the_result_class_from_the_first_argument() {
+    let files = [
+        (
+            "models.py",
+            r#"class Account:
+    balance: int
+class Child(Account): pass
+class Other:
+    balance: int
+class Factory:
+    def __new__(cls) -> Other: return Other()
+class Opaque:
+    def __new__(cls): return Other()
+"#,
+        ),
+        (
+            "use.py",
+            r#"from models import Account, Child, Factory, Opaque
+import builtins as runtime
+from builtins import object as root
+
+def read(allocator): return allocator.__new__(Account).balance
+def indirect(allocator):
+    account = allocator.__new__(Account)
+    account.balance += 1
+def shadow(object): return object.__new__(Account).balance
+def outer(object):
+    def inner(): return object.__new__(Account).balance
+    def module():
+        global object
+        return object.__new__(Account).balance
+def local(allocator):
+    object = allocator
+    return object.__new__(Account).balance
+def rebound(root): return root.__new__(Account).balance
+def qualified(runtime): return runtime.object.__new__(Account).balance
+def opaque(): return Opaque.__new__(Account).balance
+def patched(unknown):
+    Child.__new__ = unknown
+    return Child.__new__(Child).balance
+def imported():
+    from elsewhere import object
+    return object.__new__(Account).balance
+def fake():
+    from elsewhere import super
+    return super().__new__(Account).balance
+def alias(): return root.__new__(Child).balance
+def direct(): return (object.__new__)(Account).balance
+def renamed():
+    allocate = runtime.object
+    return allocate.__new__(Account).balance
+def default(): return Child.__new__(Child).balance
+def annotated(value: Child): return value.balance
+class Derived(Factory):
+    @classmethod
+    def make(cls): return super().__new__(cls).balance
+def factory(): return Derived.__new__(Account).balance
+def annotated_factory(allocator: Factory): return allocator.__new__(Account).balance
+class Visible:
+    object = Opaque
+    def method(self): return object.__new__(Account).balance
+    def hidden(self, super): return super().__new__(Account).balance
+    def nested(self):
+        def invalid(): return super().__new__(Account).balance
+    def wrong(self, other): return super(Visible, other).__new__(Account).balance
+"#,
+        ),
+    ];
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "module > Account.balance",
+            "alias > Account.balance",
+            "direct > Account.balance",
+            "renamed > Account.balance",
+            "default > Account.balance",
+            "annotated > Account.balance",
+            "Derived.make > Other.balance",
+            "factory > Other.balance",
+            "annotated_factory > Other.balance",
+            "Visible.method > Account.balance",
+        ])
+    );
+}
+
+#[test]
+fn allocation_requires_a_known_base_and_does_not_declare_fields_on_unknown_results() {
+    let files = [(
+        "m.py",
+        r#"from unknown import *
+class Direct:
+    def __new__(cls):
+        from builtins import object as root
+        result = root.__new__(cls)
+        result.flag = True
+        return result
+    def read(self): return self.flag
+class Model:
+    balance: int
+    def __new__(cls, allocator):
+        result = allocator.__new__(cls)
+        result.phantom = 0
+        return result
+class Derived(External):
+    def test(self):
+        from builtins import super
+        return super().__new__(Model).balance
+def unproven(): return object.__new__(Model).balance
+def wildcard(): return super().__new__(Model).balance
+def missing(): return Derived.__new__(Model).balance
+"#,
+    )];
+    assert_eq!(
+        accesses(&files),
+        set(&["Direct.__new__ = Direct.flag", "Direct.read > Direct.flag"])
+    );
+    assert!(fields(&inventory(&files))
+        .iter()
+        .all(|f| !f.contains("phantom")));
+}
+
+#[test]
+fn super_allocation_follows_the_base_implementation() {
+    let files = [(
+        "m.py",
+        r#"class Account(object):
+    balance: int
+class Child(Account):
+    def __new__(cls):
+        instance = super().__new__(cls)
+        instance.flag = 1
+        return instance
+    def result(self): return self.flag
+    @classmethod
+    def make(cls): return super(Child, cls).__new__(cls).balance
+class Factory:
+    def __new__(cls) -> Account: return Account()
+class Derived(Factory):
+    def __new__(cls):
+        instance = super().__new__(cls)
+        instance.extra = 1
+        return instance.balance
+class Shadow:
+    def __new__(cls, super):
+        instance = super().__new__(cls)
+        instance.extra = 1
+        return instance
+"#,
+    )];
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "Child.__new__ = Child.flag",
+            "Child.result > Child.flag",
+            "Child.make > Account.balance",
+            "Derived.__new__ > Account.balance",
+        ])
+    );
+    assert!(fields(&inventory(&files))
+        .iter()
+        .all(|f| !f.contains("extra")));
+}
