@@ -198,6 +198,22 @@ fn breaks_loop(body: Node) -> bool {
     false
 }
 
+// A successful test precedes the body and updates of a basic for loop,
+// but a do loop executes its body before testing the condition. A false
+// match reaches following statements only if no break can bypass the test.
+pub(super) fn loop_pattern_range(
+    statement: Node,
+    condition: Node,
+    parent: Option<Node>,
+    on_true: bool,
+) -> Option<Range<usize>> {
+    if on_true {
+        return (statement.ty() != b"do_statement").then(|| condition.end()..statement.end());
+    }
+    let range = following(statement, parent)?;
+    (!breaks_loop(statement.field(b"body")?)).then_some(range)
+}
+
 fn following(statement: Node, block: Option<Node>) -> Option<Range<usize>> {
     let block = block?;
     matches!(
@@ -332,16 +348,8 @@ impl<'s> JavaBindings<'s> {
                     {
                         break;
                     }
-                    if on_true {
-                        // A for update also runs only after a successful test.
-                        // A do body runs before that test.
-                        if parent.ty() != b"do_statement" {
-                            bind(child.end()..parent.end());
-                        }
-                    } else if let Some(range) = following(parent, path.next()) {
-                        if parent.field(b"body").is_some_and(|body| !breaks_loop(body)) {
-                            bind(range);
-                        }
+                    if let Some(range) = loop_pattern_range(parent, child, path.next(), on_true) {
+                        bind(range);
                     }
                     break;
                 }

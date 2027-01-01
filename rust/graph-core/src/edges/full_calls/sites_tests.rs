@@ -960,3 +960,50 @@ class Peer { Runnable top() { return Tool::work; } }"#;
         ]
     );
 }
+
+#[test]
+fn java_loop_bindings_follow_evaluation_order() {
+    values(
+        "Java",
+        &[(
+            "Scope.java",
+            r#"class Tool { static void work() {} }
+class Other { void work() {} }
+class Scope {
+    void enhanced(Object x) {
+        for (final Other Tool : values(Tool::@work)) {
+            take(Tool::work);
+            for (Other item : values(Tool::work)) take(Tool::work);
+        }
+        for (var Tool : values(Tool::@work)) take(Tool::work);
+        if (x instanceof Other Tool) {
+            for (Other item : values(Tool::work)) take(Tool::work);
+        }
+        for (Other item : x instanceof Other Tool ? values(Tool::work) : values(Tool::@work))
+            take(Tool::@work);
+        take(Tool::@work);
+    }
+    void basic(Other initial) {
+        for (Other Tool = initial; test(Tool::work); take(Tool::work)) take(Tool::work);
+        take(Tool::@work);
+    }
+    void positive(Object x) {
+        for (; x instanceof Other Tool; take(Tool::work)) take(Tool::work);
+        take(Tool::@work);
+    }
+    void negative(Object x) {
+        for (; !(x instanceof Other Tool); take(Tool::@work)) take(Tool::@work);
+        take(Tool::work);
+    }
+    void exits(Object x) {
+        while (!(x instanceof Other Tool)) { break; }
+        take(Tool::@work);
+        do { take(Tool::@work); } while (!(x instanceof Other Tool));
+        take(Tool::work);
+    }
+}"#,
+        )],
+        "Scope.java",
+        "Tool.work",
+    );
+}

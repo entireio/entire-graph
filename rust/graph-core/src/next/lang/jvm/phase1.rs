@@ -778,3 +778,27 @@ class Peer { Runnable top() { return Tool::work; } }"#,
     refs.sort_unstable();
     assert_eq!(refs, [(4, 3), (6, 3), (10, 9), (13, 1)]);
 }
+
+#[test]
+fn java_reference_sites_distinguish_loop_headers_and_bodies() {
+    let mut refs: Vec<_> = relations(&[(
+        "Scope.java",
+        r#"class Tool { static void work() {} }
+class Other { void work() {} }
+class Scope {
+    void header() { for (var Tool : values(Tool::work)) {} }
+    void body(Other[] items) { for (Other Tool : items) take(Tool::work); }
+    void hidden(Other Tool) { for (var item : values(Tool::work)) {} }
+    void positive(Object x) { for (; x instanceof Other Tool; take(Tool::work)) take(Tool::work); }
+    void negative(Object x) { for (; !(x instanceof Other Tool); ) take(Tool::work); }
+    void after(Object x) { for (; !(x instanceof Other Tool); ) {} take(Tool::work); }
+    void exit(Object x) { while (!(x instanceof Other Tool)) { break; } take(Tool::work); }
+}"#,
+    )])
+    .into_iter()
+    .filter(|(kind, _, _)| kind == "X-ENTIRE:REFERENCES")
+    .map(|(_, from, to)| (from, to))
+    .collect();
+    refs.sort_unstable();
+    assert_eq!(refs, [(4, 1), (8, 1), (10, 1)]);
+}

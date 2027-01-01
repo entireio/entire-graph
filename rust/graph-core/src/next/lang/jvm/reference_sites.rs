@@ -1,5 +1,5 @@
 //! Java method-reference sites. Keep lexical bindings with their scopes so
-//! an enhanced-for variable, for example, hides a type only inside its loop.
+//! an enhanced-for variable, for example, hides a type only inside the loop body.
 use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::{HashMap, HashSet};
 
@@ -146,14 +146,7 @@ impl<'a> Patterns<'a> {
         if let Some(f) = other {
             self.cover(&no, f);
         }
-        if n.ty() == b"while_statement" {
-            // Only the false outcome exits through the loop condition.
-            // A possible break leaves the binding uncertain, so refrain
-            // from resolving that spelling as a type either way.
-            for name in no {
-                scope.bound.entry(name).or_insert(n.end());
-            }
-        } else if n.ty() == b"if_statement" {
+        if n.ty() == b"if_statement" {
             // After an abrupt arm only the other outcome can reach the
             // following statement, e.g. if (!(x instanceof T v)) return;
             for (arm, names) in [(then, no), (other, yes)] {
@@ -195,8 +188,8 @@ pub(crate) fn read(
     let mut scopes = vec![Scope::default()];
     let mut refs = Vec::new();
     let mut patterns = Patterns::default();
-    let mut pending = vec![(root, 0)];
-    while let Some((n, mut i)) = pending.pop() {
+    let mut pending = vec![(root, 0, None)];
+    while let Some((n, mut i, parent)) = pending.pop() {
         let body = matches!(
             n.ty(),
             b"class_body" | b"interface_body" | b"enum_body" | b"annotation_type_body"
@@ -251,11 +244,32 @@ pub(crate) fn read(
             i = scopes.len() - 1;
         }
         let scope = &mut scopes[i];
-        if matches!(
-            n.ty(),
-            b"if_statement" | b"ternary_expression" | b"while_statement"
-        ) {
-            patterns.branches(n, source, scope);
+        match n.ty() {
+            b"enhanced_for_statement" => {
+                // The iterable is evaluated in the enclosing environment.
+                if let (Some(name), Some(body)) = (n.field(b"name"), n.field(b"body")) {
+                    patterns.cover(&[text(name)], body);
+                }
+            }
+            b"while_statement" | b"for_statement" | b"do_statement" => {
+                if let Some(condition) = n.field(b"condition") {
+                    let (yes, no) = patterns.condition(condition, source, 64);
+                    for (names, on_true) in [(yes, true), (no, false)] {
+                        if names.is_empty() {
+                            continue;
+                        }
+                        if let Some(range) =
+                            super::java_scopes::loop_pattern_range(n, condition, parent, on_true)
+                        {
+                            for name in names {
+                                patterns.spans.entry(name).or_default().push(range.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            b"if_statement" | b"ternary_expression" => patterns.branches(n, source, scope),
+            _ => {}
         }
         if n.ty() == b"variable_declarator" {
             if let Some(init) = n.field(b"value") {
@@ -272,7 +286,6 @@ pub(crate) fn read(
         };
         match n.ty() {
             b"variable_declarator"
-            | b"enhanced_for_statement"
             | b"annotation_type_declaration"
             | b"formal_parameter"
             | b"catch_formal_parameter"
@@ -321,7 +334,7 @@ pub(crate) fn read(
             b"ERROR" => continue,
             _ => {}
         }
-        pending.extend(n.children().into_iter().rev().map(|c| (c, i)));
+        pending.extend(n.children().into_iter().rev().map(|c| (c, i, Some(n))));
     }
     // Prefix maxima let us check nested ranges in logarithmic time,
     // even when many methods reuse one pattern name.
