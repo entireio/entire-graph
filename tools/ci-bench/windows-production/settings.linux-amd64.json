@@ -52,6 +52,17 @@
           "normalizedSourceSha256": "e8608faf40d213786b6677ab641a5b2249017eeed5d9f7dac75033949bb7087f"
         }
       ]
+    },
+    {
+      "argument": "./internal/termsafe",
+      "importPath": "github.com/entireio/entire-graph/internal/termsafe",
+      "binaryName": "termsafe.test",
+      "expectedTestMainDeclarations": [
+        {
+          "file": "offline_git_test.go",
+          "normalizedSourceSha256": "e8608faf40d213786b6677ab641a5b2249017eeed5d9f7dac75033949bb7087f"
+        }
+      ]
     }
   ]
 }

@@ -70,6 +70,9 @@ func writeCacheKeyString(writer io.Writer, tag, value string) {
 // (tools/releasescoping) proves with real release builds that the keys move
 // as stated.
 func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
+	if err := writeNextRoute(writer); err != nil {
+		return err
+	}
 	if err := writeExtensionAliasesKey(writer); err != nil {
 		return err
 	}
@@ -114,7 +117,9 @@ func SetBuildVersion(version string) { buildVersion = version }
 // companion is the bundled one whose digest the host carries
 // (pinnedCompanionDigest: Rust engine, no ENTIRE_GRAPH_RUST_BINARY override).
 func releaseEngine() bool {
-	return pinnedCompanionDigest() != nil && isReleaseVersion(buildVersion)
+	// The experimental core is never release-scoped. Its identity follows
+	// the exact companion, even when bundled by a stamped release host.
+	return pinnedCompanionDigest() != nil && isReleaseVersion(buildVersion) && !nextRequested()
 }
 
 // isReleaseVersion reports whether version is one the release workflow stamps

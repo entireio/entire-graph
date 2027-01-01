@@ -970,6 +970,18 @@ only to the base method. In Java and Kotlin, a call on a class that inherits an
 interface default method links to that method when exactly one supertype
 supplies it.
 
+In the full profile, Go resolves method calls on the second variable of a
+`range` over a slice, array or map and on the single variable of a channel
+`range`. Indexing a collection or receiving from a channel also gives the
+declared element type. This includes named collections, variadic arguments
+and pointers to arrays. An index or map key alone supplies no element type.
+A map lookup or channel receive yields a nonaddressable value. A method
+declared on `*Item` therefore works directly on a `*Item` element. For an
+`Item` element, storing the value in a variable makes it addressable.
+When a method returns a collection of a receiver type parameter, the
+resolver uses the explicit argument on the root receiver when known.
+An unknown argument supplies no target.
+
 ## C# calls without a receiver
 
 For a plain invocation such as `Fetch()`, the fast and full profiles check

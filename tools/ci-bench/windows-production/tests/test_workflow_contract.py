@@ -20,11 +20,13 @@ version bump alone is not reported.
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_yaml  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import mutation_check  # noqa: E402
 import run_shard  # noqa: E402
 import watchdog  # noqa: E402
 
@@ -54,7 +57,7 @@ UPLOAD = f"actions/upload-artifact@{SHA}"
 DOWNLOAD = f"actions/download-artifact@{SHA}"
 CACHE = SHA
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
-UNIT_TESTS = f'python -B -m unittest discover -s {H}/tests -p "test_*.py" -v'
+UNIT_TESTS = f'python -B {H}/run_suites.py'
 AGGREGATE_RUNNER = "ubuntu-latest"
 NOT_DRAFT = "${{ !github.event.pull_request.draft }}"
 DRAFT_SUFFIX = "${{ github.event.pull_request.draft && ' (draft)' || '' }}"
@@ -72,7 +75,7 @@ TARGETS = {
         "label": "Windows",
         "settings": "settings.json",
         "weights": "historical-weights.json",
-        "shardCount": 16,
+        "shardCount": 28,
         "target": None,
         "shell": "pwsh",
         "runners": {
@@ -622,10 +625,11 @@ def differences(expected, actual, where):
 
 
 EXPECTED_MUTATION_CHECK_JOB = {
+    "strategy": {"fail-fast": False, "matrix": {"shard": [1, 2, 3]}},
     "if": NOT_DRAFT,
     "runs-on": AGGREGATE_RUNNER,
     "timeout-minutes": 15,
-    "steps": [checkout(), setup_python(), {"run": f"python -B {H}/mutation_check.py"}],
+    "steps": [checkout(), setup_python(), {"run": f"python -B {H}/mutation_check.py" + " --shard '${{ matrix.shard }}/3'"}],
 }
 
 
@@ -893,7 +897,7 @@ def per_target_mutations(prefix):
         "      - name: Validate the sharding harness\n",
         "      - name: Validate the sharding harness\n        if: false\n",
     )
-    yield "unit-test step removed", replace_in_job(other, "discover -s", "discover --help; echo -s")
+    yield "unit-test step removed", replace_in_job(other, UNIT_TESTS, "echo no tests")
     yield "non-heavy job continue-on-error", replace_in_job(
         other, f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n", f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n    continue-on-error: true\n"
     )
@@ -981,8 +985,8 @@ def workflow_mutations():
             "\n  macos-test-verify:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: exit 0\n\n  bm25-adapter:\n",
         )),
         ("harness mutation check may fail", replace_once(
-            "      - run: python -B tools/ci-bench/windows-production/mutation_check.py\n",
-            "      - run: python -B tools/ci-bench/windows-production/mutation_check.py || true\n",
+            "      - run: python -B tools/ci-bench/windows-production/mutation_check.py --shard '${{ matrix.shard }}/3'\n",
+            "      - run: python -B tools/ci-bench/windows-production/mutation_check.py --shard '${{ matrix.shard }}/3' || true\n",
         )),
         ("an anchor the reader cannot parse", replace_once("permissions:\n", "permissions: &p\n")),
         ("download-artifact unpinned to a tag", replace_every(
@@ -1020,6 +1024,179 @@ MUTATIONS = workflow_mutations()
 class WorkflowContractTests(unittest.TestCase):
     def setUp(self):
         self.text = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_mutation_matrix_is_an_exact_partition(self):
+        job = workflow_yaml.load(self.text)["jobs"]["harness-mutation-check"]
+        shards = job["strategy"]["matrix"]["shard"]
+        selected = [edit for i in shards for edit in mutation_check.select_mutations(f"{i}/3")]
+        self.assertCountEqual(selected, mutation_check.MUTATIONS)
+        for invalid in ("0/3", "4/3", "1/0", "1/10000", "a/b"):
+            with self.assertRaises(ValueError):
+                mutation_check.select_mutations(invalid)
+
+    def test_release_target_split_matches_local_gate(self):
+        # Capture the actual local test command without compiling. Drift in the
+        # default mode, flags, manifest or an extra step needs explicit review.
+        script = REPOSITORY / "scripts/graph-core.py"
+        with mock.patch.object(sys, "argv", [str(script), "test"]), \
+             mock.patch("os.chdir"), mock.patch("subprocess.check_output", return_value=b'{"Dir":"fixture"}'), \
+             mock.patch("subprocess.run") as run:
+            runpy.run_path(str(script), run_name="__main__")
+        manifest = REPOSITORY / "rust/graph-core/Cargo.toml"
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ("cargo", "fmt", "--manifest-path", manifest, "--", "--check"),
+            ("cargo", "test", "--release", "--locked", "--manifest-path", manifest),
+        ])
+        jobs = workflow_yaml.load(self.text)["jobs"]
+        self.assert_release_jobs(jobs)
+
+    def assert_release_jobs(self, jobs):
+        self.assertEqual(differences({
+            "if": NOT_DRAFT, "runs-on": "ubuntu-24.04",
+            "strategy": {"fail-fast": False, "matrix": {"suite": ["library", "binary", "integration"]}},
+            "steps": [
+                checkout(),
+                {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
+                {"name": "Test release targets", "env": {"SUITE": "${{ matrix.suite }}"},
+                 "run": """set -euo pipefail
+TREE_SITTER_DIR=$(python3 -c 'import runpy; print(runpy.run_path("scripts/graph-core.py")["cargo_environment"]()["TREE_SITTER_DIR"])')
+export TREE_SITTER_DIR
+manifest=rust/graph-core/Cargo.toml
+suite=(cargo --locked test --release --manifest-path "$manifest")
+case "$SUITE" in
+  library)
+    rustup component add rustfmt
+    cargo fmt --manifest-path "$manifest" -- --check
+    "${suite[@]}" --lib
+    "${suite[@]}" --doc
+    python3 -I scripts/merge-base-compare_test.py
+    ;;
+  binary)
+    "${suite[@]}" --bins
+    bash scripts/test-selected-families.sh
+    ;;
+  integration)
+    "${suite[@]}" --test '*' --examples
+    ;;
+  *) exit 1 ;;
+esac
+"""},
+            ],
+        }, jobs["rust-targets"], "rust-targets"), [])
+        self.assertEqual(jobs["rust-tests"], {
+            "needs": "rust-targets", "if": AGGREGATE_IF, "runs-on": "ubuntu-24.04",
+            "steps": [
+                {"name": "Require every release target", "if": "always()",
+                 "run": 'test "${{ needs.rust-targets.result }}" = success'},
+                REJECT_CANCELLED,
+            ],
+        })
+
+    def test_parity_workers_and_gates_cover_the_original_shards(self):
+        workflow = workflow_yaml.load(WORKFLOW.with_name("family-parity.yml").read_text())
+        self.assert_parity(workflow)
+
+    def assert_parity(self, workflow):
+        shared = {"timeout-minutes": 120, "runs-on": "ubuntu-24.04"}
+        shards = [1, 2, 3, 4]
+        core = "${{ needs.build.outputs.core }}"
+        bundle = "${{ needs.build.outputs.bundle }}"
+        shard = "${{ matrix.shard }}"
+        part = "${{ matrix.part }}"
+        prefix = f"parity-{bundle}-{shard}"
+        expected = {
+            "name": "Rust family parity",
+            "on": {"pull_request": EXPECTED_TOP_LEVEL["on"]["pull_request"]},
+            "permissions": {"contents": "read"},
+            "concurrency": {"group": "family-parity-${{ github.event.pull_request.number }}",
+                            "cancel-in-progress": True},
+            "jobs": {
+                "build": {
+                    **shared, "if": NOT_DRAFT,
+                    "outputs": {"core": "${{ steps.pin.outputs.core }}", "worker": "${{ steps.pin.outputs.worker }}",
+                                "bundle": "${{ steps.upload.outputs.artifact-id }}"},
+                    "steps": [
+                        checkout(), {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
+                        setup_python(), {"uses": "./.github/actions/graph-core"},
+                        {"name": "Check comparison failure cases",
+                         "run": "python3 -B -m unittest discover -s tools/phase1 -p '*_test.py'"},
+                        {"name": "Build and pin both executables for this run", "id": "pin",
+                         "run": '''go build -o dist/core/replay ./tools/phase1
+echo "core=$(sha256sum dist/core/standalone-graph | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+echo "worker=$(sha256sum dist/core/replay | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+'''},
+                        {"uses": UPLOAD, "id": "upload", "with": {
+                            "name": "parity-tools-${{ github.run_attempt }}",
+                            "path": "dist/core/replay\ndist/core/standalone-graph\n",
+                            "if-no-files-found": "error", "retention-days": 1}},
+                    ],
+                },
+                "replay": {
+                    **shared, "needs": "build",
+                    "strategy": {"fail-fast": False, "matrix": {"shard": shards, "part": [0, 1, 2, 3]}},
+                    "steps": [
+                        checkout(), setup_python(),
+                        {"uses": DOWNLOAD, "with": {"artifact-ids": bundle, "merge-multiple": True, "path": "dist/core"}},
+                        {"name": "Compare ordered snapshots, individual family selectors and cache replays",
+                         "env": {"CORE": core, "WORKER": "${{ needs.build.outputs.worker }}", "SHARD": shard, "PART": part},
+                         "run": r'''test "$(sha256sum dist/core/standalone-graph | cut -d' ' -f1)" = "$CORE"
+test "$(sha256sum dist/core/replay | cut -d' ' -f1)" = "$WORKER"
+chmod +x dist/core/{replay,standalone-graph}
+python3 -B tools/phase1/compare.py --selectors --shard "$((SHARD + 4 * PART))/16" --jobs 4 \
+  --worker "$PWD/dist/core/replay" --core "$PWD/dist/core/standalone-graph" \
+  --output "$RUNNER_TEMP/phase1"
+'''},
+                        {"uses": UPLOAD, "with": {"name": f"{prefix}-{part}", "path": "${{ runner.temp }}/phase1",
+                                                  "retention-days": 1, "overwrite": True, "if-no-files-found": "error"}},
+                    ],
+                },
+                "compare": {
+                    **shared, "needs": ["build", "replay"], "if": AGGREGATE_IF,
+                    "strategy": {"fail-fast": False, "matrix": {"shard": shards}},
+                    "env": {"PREFIX": prefix},
+                    "steps": [
+                        {"name": "Require every replay", "if": "always()",
+                         "run": 'test "${{ needs.build.result }}" = success\ntest "${{ needs.replay.result }}" = success\n'},
+                        checkout(), setup_python(), download("${{ env.PREFIX }}-*", "parts"),
+                        {"name": "Check the complete original shard against the ledger",
+                         "env": {"CORE": core, "SHARD": shard + "/4"},
+                         "run": r'''for part in 0 1 2 3; do
+  mv "$RUNNER_TEMP/parts/$PREFIX-$part" "$RUNNER_TEMP/parts/part-$part"
+done
+python3 -B tools/phase1/gate.py --public-only --shard "$SHARD" \
+  --parts-core "$CORE" "$RUNNER_TEMP/parts"
+'''},
+                        REJECT_CANCELLED,
+                    ],
+                },
+            },
+        }
+        self.assertEqual(differences(expected, workflow, "family-parity"), [])
+
+    def test_partition_contracts_reject_early_success_and_disabled_steps(self):
+        parity = WORKFLOW.with_name("family-parity.yml").read_text()
+        for source, name, command in (
+            (self.text, "rust-targets", '"${suite[@]}" --lib'),
+            (self.text, "rust-targets", '"${suite[@]}" --bins'),
+            (self.text, "rust-targets", '"${suite[@]}" --test'),
+            (parity, "build", "python3 -B -m unittest"),
+            (parity, "replay", "python3 -B tools/phase1/compare.py"),
+            (parity, "compare", "python3 -B tools/phase1/gate.py"),
+        ):
+            for edit in ("exit", "if", "continue-on-error"):
+                with self.subTest(job=name, command=command, edit=edit):
+                    workflow = workflow_yaml.load(source)
+                    steps = workflow["jobs"][name]["steps"]
+                    step, = [s for s in steps if command in s.get("run", "")]
+                    if edit == "exit":
+                        step["run"] = step["run"].replace(command, "exit 0\n" + command)
+                    else:
+                        step[edit] = edit == "continue-on-error"
+                    with self.assertRaises(AssertionError):
+                        if name == "rust-targets":
+                            self.assert_release_jobs(workflow["jobs"])
+                        else:
+                            self.assert_parity(workflow)
 
     def test_workflow_meets_the_contract(self):
         self.assertEqual(contract_failures(self.text), [])

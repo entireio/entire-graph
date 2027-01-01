@@ -1,0 +1,32 @@
+rust|Rust
+rattle|Rattle
+go|Go
+python|Python
+javascript|JavaScript,TypeScript,Vue,Astro,Svelte,EJS
+jvm|Java,Kotlin,Groovy
+scala|Scala
+dotnet|C#,F#,Visual Basic .NET,XAML,MSBuild Project,Razor
+swift|Swift
+c_family|C,C++,Objective-C,Objective-C++
+php|PHP,Blade
+ruby|Ruby,Liquid
+dart|Dart
+blood|Blood
+shell|Bash,Zsh,PowerShell
+lisp|Common Lisp,Clojure,ClojureScript
+beam|Elixir,Erlang
+legacy|COBOL,Fortran
+verilog|Verilog,SystemVerilog
+hcl|HCL
+yaml|YAML
+markup|XML,Markdown
+data|SQL,Protocol Buffers,CUE
+scientific|MATLAB,Julia,R
+scripting|Lua,Perl,GDScript,DreamMaker
+functional|Haskell,OCaml
+automation|Gherkin,Robot Framework
+zig|Zig
+solidity|Solidity
+apex|Apex
+pascal|Pascal
+qml|QML

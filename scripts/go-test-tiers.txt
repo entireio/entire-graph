@@ -853,6 +853,7 @@ local      internal/testenv/companion_test.go
 local      internal/testenv/offline_git_test.go
 diff-risk  tools/mergebasecompare/ci_inputs_test.go
 diff-risk  tools/mergebasecompare/compare_test.go
+diff-risk  tools/mergebasecompare/family_parity_test.go
 diff-risk  tools/mergebasecompare/offline_git_test.go
 diff-risk  tools/mergebasecompare/realbuild_test.go
 local      tools/releasescoping/offline_git_test.go
