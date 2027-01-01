@@ -239,7 +239,8 @@ func TestDiffReportsAPythonClassValueAsItsField(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
-	for _, rate := range []string{"0.1", "0.2"} {
+	for i, rate := range []string{"0.1", "0.2"} {
+		write(t, repo, "limits.py", fmt.Sprintf("class Limits:\n    floor, ceiling = 1, %d\n    left, (low, high) = 2, (3, %d)\n", 80+10*i, 4+i))
 		write(t, repo, "bank.py", "class Account:\n    RATE = "+rate+"\n\n    def interest(self):\n        return self.RATE\n")
 		git(t, repo, "add", ".")
 		git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", rate)
@@ -249,8 +250,52 @@ func TestDiffReportsAPythonClassValueAsItsField(t *testing.T) {
 		if err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "fields-test", Stdout: &out}, args); err != nil {
 			t.Fatalf("%v: %v\n%s", args, err, out.String())
 		}
-		if !strings.Contains(out.String(), "~ field Account.RATE body changed") || strings.Contains(out.String(), "class Account") {
-			t.Errorf("%v:\n%s", args, out.String())
+		for _, name := range []string{"Account.RATE", "Limits.ceiling", "Limits.high"} {
+			if !strings.Contains(out.String(), "~ field "+name+" body changed") {
+				t.Errorf("%v missing %s:\n%s", args, name, out.String())
+			}
+		}
+		for _, unexpected := range []string{"class Account", "class Limits", "Limits.floor", "Limits.left", "Limits.low"} {
+			if strings.Contains(out.String(), unexpected) {
+				t.Errorf("%v unexpected %s:\n%s", args, unexpected, out.String())
+			}
+		}
+	}
+}
+
+func TestDefJSONBudgetsSameNameFields(t *testing.T) {
+	t.Parallel()
+	response := buildDefResponse(defFixtureSnapshot(), defFlags{Symbol: "Edit", MemberLimit: defaultDefMemberLimit})
+	response.OtherFields = []neighborEndpoint{
+		{QualifiedName: "A.Edit", FilePath: strings.Repeat("a", 300)},
+		{QualifiedName: "B.Edit", FilePath: strings.Repeat("b", 300)},
+	}
+	response.OtherFieldsTotal = 2
+	response.NextSteps = []nextStep{{}}
+	// First fit the complete answer without hints. Then give it one byte
+	// less than the space needed for the remaining endpoints, before the
+	// omission note. Each path is long enough to make room for the note.
+	compact := response
+	compact.Truncated, compact.NextSteps = true, nil
+	for dropped := 0; dropped <= 2; dropped++ {
+		before, err := encodeDefJSON(compact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		budget := len(before)
+		if dropped > 0 {
+			budget--
+			compact.OtherFields = compact.OtherFields[:len(compact.OtherFields)-1]
+		}
+		raw, err := fitDefJSON(response, budget, budget)
+		var got defResponse
+		if err != nil || len(raw) > budget || json.Unmarshal(raw, &got) != nil || !got.Truncated || len(got.Declarations) != 1 ||
+			got.OtherFieldsTotal != 2 || len(got.OtherFields) != 2-dropped || len(got.OtherFields) > 0 && got.OtherFields[0].QualifiedName != "A.Edit" {
+			t.Fatalf("dropped=%d budget=%d err=%v\n%s", dropped, budget, err, raw)
+		}
+		if dropped > 0 && (got.BudgetOmitted == nil || got.BudgetOmitted.OtherFields != dropped ||
+			!strings.HasPrefix(got.BudgetOmitted.Note, fmt.Sprintf("%d more omitted", dropped))) {
+			t.Fatalf("dropped=%d omission=%+v", dropped, got.BudgetOmitted)
 		}
 	}
 }

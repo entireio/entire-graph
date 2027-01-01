@@ -15,7 +15,7 @@ const EXPR_SIZE: usize = 48;
 const BINDS: usize = 64;
 
 /// What an expression leads to, before imports are resolved.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq)]
 pub(crate) enum Expr {
     /// A name bound at the top level of the file.
     Name(String),
@@ -99,7 +99,7 @@ pub(crate) fn private(name: &str) -> bool {
 
 /// Where a class first says that it has a field. The first kind present
 /// decides where the field is defined.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(serde::Serialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Origin {
     Class,
     Init,
@@ -118,7 +118,7 @@ pub(crate) struct Declared {
 }
 
 /// What a class member is.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq)]
 pub(crate) enum Member {
     Field {
         origin: Origin,
@@ -170,7 +170,7 @@ pub(crate) struct Class {
 }
 
 /// What a top-level name of a module is bound to.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub(crate) enum Bound {
     Class(usize),
     Function(Option<Expr>),
@@ -223,8 +223,8 @@ struct Scope<'t> {
     // `isinstance(name, Type)` holds within the span.
     narrowed: HashMap<&'t str, Vec<Narrowing>>,
     outer: Vec<&'t str>,
-    // The attributes this code assigns, as written: `item.owner`.
-    assigned: HashSet<&'t str>,
+    // Attribute names from the leaf back to the receiver, ignoring grouping.
+    assigned: HashSet<Vec<&'t str>>,
 }
 
 struct Narrowing {
@@ -244,6 +244,8 @@ struct Walker<'t> {
     // Class-body and method assignments of fields: class, name, what the
     // assignment declares and the value it gives.
     declared: Vec<(usize, &'t str, Declared, Given)>,
+    // An in-place operator can replace a value, but does not declare a field.
+    updates: HashSet<(usize, &'t str)>,
     others: Vec<(usize, &'t str, Member)>,
     // Class-body functions, whose results need every scope to be known.
     results: Vec<(usize, &'t str, Node, Decoration)>,
@@ -323,7 +325,12 @@ pub(crate) fn facts(
 
 /// Adds a `field` entity for each data attribute of the classes `rows`
 /// declares. Existing entities are not touched.
-pub(super) fn entities(root: Node, src: &[u8], out: &Declarations, entities: &mut Vec<Entity>) {
+pub(super) fn entities(
+    root: Node,
+    src: &[u8],
+    out: &Declarations,
+    entities: &mut Vec<Entity>,
+) -> Facts {
     let owners: HashMap<usize, &[u8]> = out
         .rows
         .iter()
@@ -331,7 +338,7 @@ pub(super) fn entities(root: Node, src: &[u8], out: &Declarations, entities: &mu
         .filter_map(|r| Some((r.node.start(), out.names.get(r.name..r.name + r.len)?)))
         .collect();
     if owners.is_empty() {
-        return;
+        return Facts::default();
     }
     // Offsets must stay those of the file, so malformed bytes are blanked.
     let text = blanked(src);
@@ -385,6 +392,61 @@ pub(super) fn entities(root: Node, src: &[u8], out: &Declarations, entities: &mu
             });
         }
     }
+    Facts {
+        classes: walker.classes,
+        module,
+        stars: walker.stars,
+        sites: Vec::new(),
+    }
+}
+
+/// For a fixed-size unpacking the name and its value are separate nodes.
+/// Keep the public location on the name. Only the diff worker keys the field
+/// by its matching value, so neither a sibling nor the class owns that edit.
+pub(super) fn unpacked_values(root: Node, entities: &[Entity], ranges: &mut [Range<usize>]) {
+    let fields: HashMap<_, _> = entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.kind == "field")
+        .map(|(i, e)| (e.source_start_byte, i))
+        .collect();
+    if fields.is_empty() {
+        return;
+    }
+    let mut nodes = vec![root];
+    while let Some(n) = nodes.pop() {
+        nodes.extend(n.children());
+        if n.ty() != b"assignment" {
+            continue;
+        }
+        let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) else {
+            continue;
+        };
+        let mut pairs = vec![(left, right)];
+        while let Some((target, value)) = pairs.pop() {
+            let value = unwrap_parens(value);
+            match target.ty() {
+                b"identifier" if target.id != left.id => {
+                    if let Some(&i) = fields.get(&target.start()) {
+                        ranges[i] = value.start()..value.end();
+                    }
+                }
+                b"pattern_list" | b"tuple_pattern" | b"list_pattern"
+                    if matches!(value.ty(), b"expression_list" | b"tuple" | b"list") =>
+                {
+                    let names = parts(target);
+                    let values = parts(value);
+                    if names.len() == values.len()
+                        && !names.iter().any(|n| n.ty() == b"list_splat_pattern")
+                        && !values.iter().any(|n| n.ty() == b"list_splat")
+                    {
+                        pairs.extend(names.into_iter().zip(values));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// The text of a file with malformed bytes blanked, which keeps offsets.
@@ -417,6 +479,7 @@ impl<'t> Walker<'t> {
             opened: HashMap::new(),
             classes: Vec::new(),
             declared: Vec::new(),
+            updates: HashSet::new(),
             others: Vec::new(),
             results: Vec::new(),
             headers: Vec::new(),
@@ -467,14 +530,27 @@ impl<'t> Walker<'t> {
         scope
     }
 
+    fn attribute_path(&self, mut n: Node) -> Vec<&'t str> {
+        let mut path = Vec::new();
+        while is_named(n, b"attribute") && path.len() < EXPR_DEPTH {
+            let (Some(object), Some(name)) = (n.field(b"object"), n.field(b"attribute")) else {
+                break;
+            };
+            path.push(self.text(name));
+            n = unwrap_parens(object);
+        }
+        path.push(self.text(n));
+        path
+    }
+
     // The attributes a target assigns, at any depth of a pattern.
     fn assigns(&mut self, scope: usize, target: Node) {
         let mut stack = vec![target];
         while let Some(n) = stack.pop() {
             match n.ty() {
                 b"attribute" => {
-                    let text = self.text(n);
-                    self.scopes[scope].assigned.insert(text);
+                    let path = self.attribute_path(n);
+                    self.scopes[scope].assigned.insert(path);
                 }
                 b"identifier" | b"subscript" | b"call" => {}
                 _ => stack.extend(parts(n)),
@@ -611,6 +687,12 @@ impl<'t> Walker<'t> {
                     if let Some(left) = n.field(b"left") {
                         self.targets(holder, left, n.start(), None);
                         self.assigns(holder, left);
+                        if let Level::Class(owner) = self.scopes[holder].kind {
+                            let name = unwrap_parens(left);
+                            if is_named(name, b"identifier") {
+                                self.updates.insert((owner, self.text(name)));
+                            }
+                        }
                     }
                 }
                 b"named_expression" => {
@@ -1395,11 +1477,20 @@ impl<'t> Walker<'t> {
     // object, so that the class of that object no longer says what it
     // holds. What a method gives its own object counts for the class.
     fn replaced(&self, mut scope: usize, n: Node) -> bool {
-        let own = n.field(b"object").is_some_and(|object| {
-            is_named(object, b"identifier") && self.source(scope, object) == Receiver::Own
-        });
-        while !own && scope != 0 {
-            if self.scopes[scope].assigned.contains(self.text(n)) {
+        if n.field(b"object")
+            .is_some_and(|object| self.source(scope, unwrap_parens(object)) == Receiver::Own)
+        {
+            return false;
+        }
+        let mut path = None;
+        while scope != 0 {
+            let assigned = &self.scopes[scope].assigned;
+            if !assigned.is_empty()
+                && assigned.contains(
+                    path.get_or_insert_with(|| self.attribute_path(n))
+                        .as_slice(),
+                )
+            {
                 return true;
             }
             scope = self.scopes[scope].parent;
@@ -1577,8 +1668,9 @@ impl<'t> Walker<'t> {
                         continue;
                     };
                     let name = self.text(attribute);
-                    if context == Use::Write && is_named(object, b"identifier") {
-                        self.declare(scope, n, object, attribute, given);
+                    let base = unwrap_parens(object);
+                    if is_named(base, b"identifier") && context != Use::Read {
+                        self.declare(scope, n, base, attribute, given, context == Use::Update);
                     }
                     if wanted.is_some_and(|wanted| wanted(name)) {
                         if let Some(receiver) = self.expr(scope, object, 0) {
@@ -1768,6 +1860,7 @@ impl<'t> Walker<'t> {
         object: Node,
         attribute: Node,
         given: Option<(Option<Node>, Option<Node>)>,
+        update: bool,
     ) {
         // Every object has these.
         if matches!(self.text(attribute), "__class__" | "__dict__") {
@@ -1800,6 +1893,14 @@ impl<'t> Walker<'t> {
         // `__name` in a class within the method belongs to that class.
         let inner = self.class_of(scope, self.text(attribute));
         if inner.is_some_and(|class| class != owner) {
+            return;
+        }
+        if update {
+            // A deletion has no value. An augmented assignment has an
+            // operand, but its result depends on the operator implementation.
+            if value.is_some() {
+                self.updates.insert((owner, self.text(attribute)));
+            }
             return;
         }
         let given = match (annotation, value.map(unwrap_parens)) {
@@ -1965,7 +2066,12 @@ impl<'t> Walker<'t> {
         let mut kept = Vec::new();
         for ((owner, name), (declared, values, fixed)) in order {
             let annotated = fixed.is_some();
-            let value = fixed.or_else(|| any(values.into_iter().collect::<Option<Vec<_>>>()?));
+            let value = fixed.or_else(|| {
+                if self.updates.contains(&(owner, name)) {
+                    return None;
+                }
+                any(values.into_iter().collect::<Option<Vec<_>>>()?)
+            });
             members[owner].insert(
                 name.to_owned(),
                 Member::Field {

@@ -122,7 +122,7 @@ pub(crate) fn keys(
     parsed: Option<Tree>,
 ) -> Option<Change> {
     let mut starts = Vec::new();
-    let ranges: Vec<Range<usize>> = entities.iter().map(|e| span(e, src, &mut starts)).collect();
+    let mut ranges: Vec<Range<usize>> = entities.iter().map(|e| span(e, src, &mut starts)).collect();
     match tree_grammar(language, path, src) {
         Some(grammar) => {
             let tree = match parsed.filter(|t| unsafe { ts_tree_language(t.0) } == grammar) {
@@ -138,6 +138,9 @@ pub(crate) fn keys(
             // so one in a comment may end it (`// \u000a return 1;`).
             if matches!(language, "Java" | "Scala") && comment_with_unicode_escape(root, src) {
                 return None;
+            }
+            if language == "Python" {
+                python_fields::unpacked_values(root, entities, &mut ranges);
             }
             Some(tree_keys(root, language, src, entities, &ranges))
         }

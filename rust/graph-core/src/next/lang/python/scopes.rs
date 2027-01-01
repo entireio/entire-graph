@@ -501,6 +501,24 @@ fn projection(file: &super::File) -> Option<&Projection> {
     file.facts.as_ref()?.python.as_deref()
 }
 
+/// A reader follows module bindings and class members, including the
+/// inferred results of assignments in methods. Exclude access sites and
+/// source positions. Map iteration order must not affect the digest.
+pub(super) fn field_stamp(fields: &super::python_fields::Facts) -> Option<[u8; 32]> {
+    use crate::incremental::record;
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+
+    let mut hash = Sha256::new();
+    record(&mut hash, fields.module.iter().collect::<BTreeMap<_, _>>())?;
+    record(&mut hash, &fields.stars)?;
+    for class in &fields.classes {
+        let members = class.members.iter().collect::<BTreeMap<_, _>>();
+        record(&mut hash, (&class.name, &class.bases, members))?;
+    }
+    Some(hash.finalize().into())
+}
+
 /// Inputs used by another Python module. Keep fallback-sensitive class
 /// headers and inferred singleton exports on the full-source path.
 pub(crate) fn export_stamp(file: &super::File) -> Option<[u8; 32]> {
@@ -514,10 +532,7 @@ pub(crate) fn export_stamp(file: &super::File) -> Option<[u8; 32]> {
     let projection = projection(file)?;
     let calls = projection.calls.lock().ok()?;
     let calls = calls.as_ref()?;
-    // A method body can change the inferred value of a field without
-    // changing the class exports. Include its source in the dependency.
     if calls.malformed
-        || file.symbols.iter().any(|s| s.kind == "field")
         || !calls.singletons.is_empty()
         || file
             .symbols
@@ -527,6 +542,9 @@ pub(crate) fn export_stamp(file: &super::File) -> Option<[u8; 32]> {
         return None;
     }
     let mut hash = Sha256::new();
+    if file.symbols.iter().any(|s| s.kind == "field") {
+        record(&mut hash, file.facts.as_ref()?.python_field_stamp.as_deref()?)?;
+    }
     let mut exports = projection.exports.iter().collect::<Vec<_>>();
     // Collection iterates the module frame's binding map. Each name
     // appears once, at its last assignment or declaration.

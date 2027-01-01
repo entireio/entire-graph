@@ -182,6 +182,63 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 	checkRoutedIndexReplay(t, repo, dir, version, updated.Header)
 }
 
+// The reader's source never changes. Only a change to the inferred field
+// type should invalidate its links on the Python family route.
+func TestIndexPythonFieldProviderEdit(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, route := range []string{"off", "python", "all"} {
+		t.Run(route, func(t *testing.T) {
+			t.Setenv(nextEnv, route)
+			repo, dir := cacheTestRepo(t), t.TempDir()
+			// Keep only the two Python files in the index.
+			if err := os.Remove(filepath.Join(repo, "app.go")); err != nil {
+				t.Fatal(err)
+			}
+			const version = "python-fields"
+			write(t, repo, "reader.py", "from model import Box\n\ndef read(box: Box): return box.item.title\n")
+			for i, step := range []struct {
+				kind, result string
+				resolved     int
+			}{
+				{"Item", "1", 2}, {"Other", "1", 2}, {"Other", "2", 1},
+			} {
+				write(t, repo, "model.py", fmt.Sprintf(`class Item:
+    title = 1
+class Other:
+    title = 2
+class Box:
+    def __init__(self):
+        self.item = %s()
+    def count(self):
+        return %s
+`, step.kind, step.result))
+				ancestorTestCommit(t, repo, step.kind+step.result)
+				var reused int
+				var stats IndexResolutionStats
+				snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, ProviderSnapshotOptions{
+					Profile: ProfileFull, IndexFilesReused: &reused, IndexResolution: &stats,
+				}, dir)
+				if err != nil || hit || i > 0 && reused != 1 {
+					t.Fatalf("step %d hit=%v reused=%d err=%v", i, hit, reused, err)
+				}
+				var targets []string
+				for _, r := range snap.Relations {
+					if r.Type == "READS_FIELD" && strings.HasSuffix(r.FromID, ":read") && strings.HasSuffix(r.ToID, ".title") {
+						targets = append(targets, r.ToID)
+					}
+				}
+				if len(targets) != 1 || !strings.HasSuffix(targets[0], ":field:"+step.kind+".title") {
+					t.Fatalf("step %d targets=%v", i, targets)
+				}
+				if route != "off" && i > 0 && (stats.ResolutionFallback || stats.FilesResolved != step.resolved) {
+					t.Fatalf("step %d resolution=%+v", i, stats)
+				}
+				checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+			}
+		})
+	}
+}
+
 // The search index sorts relations. Replay restores the original provider
 // order and interleaves each file with its symbols before writing edges.
 func checkRoutedIndexReplay(t *testing.T, repo, dir, version string, header SnapshotHeader) {

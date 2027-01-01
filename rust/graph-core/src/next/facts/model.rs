@@ -105,6 +105,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) python_field_stamp: Option<Box<[u8; 32]>>,
     pub(crate) proto: Option<Box<crate::syntax::references::Facts>>,
     pub(crate) relation_text: std::sync::OnceLock<Option<String>>,
     // Unambiguous component-local calls: caller and target declaration byte
@@ -147,6 +148,8 @@ pub(crate) struct LocalFacts {
     pub(crate) javascript: Option<Box<crate::syntax::js_scopes::Projection>>,
     #[serde(skip)]
     pub(crate) python: Option<Box<crate::syntax::python_scopes::Projection>>,
+    #[serde(skip)]
+    pub(crate) python_field_stamp: Option<Box<[u8; 32]>>,
     pub(crate) receivers: Option<crate::syntax::receiver_code::Mask>,
     #[serde(skip)]
     pub(crate) projection: Option<Box<crate::next::Projection>>,

@@ -937,3 +937,71 @@ fn field_ordinals_do_not_displace_signature_jobs() {
         "{rows:?}"
     );
 }
+
+#[test]
+fn replacement_matches_the_attribute_path_across_spacing_and_grouping() {
+    let rows = accesses(&[(
+        "attributes.py",
+        r#"class Source:
+    balance = 17
+
+class Other:
+    balance = 99
+
+class Parcel:
+    owner: Source
+
+def spaced(p: Parcel, replacement):
+    p.owner = replacement
+    return p . owner.balance
+
+def grouped(p: Parcel, replacement):
+    (p) . owner = replacement
+    p.owner.balance = 41
+    return ((p).owner).balance
+
+def keep(p: Parcel):
+    return (p).owner.balance
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&[
+            "spaced = Parcel.owner",
+            "spaced > Parcel.owner",
+            "grouped = Parcel.owner",
+            "grouped > Parcel.owner",
+            "keep > Parcel.owner",
+            "keep > Source.balance"
+        ])
+    );
+}
+
+#[test]
+fn augmented_assignment_can_replace_an_inferred_value() {
+    let rows = accesses(&[(
+        "updates.py",
+        r#"class Item:
+    value = 1
+    def __iadd__(self, other):
+        return other
+
+class Box:
+    def __init__(self):
+        self.item = Item()
+    def change(self, other):
+        self.item += other
+
+def read(box: Box):
+    return box.item.value
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&[
+            "Box.__init__ = Box.item",
+            "Box.change = Box.item",
+            "read > Box.item"
+        ])
+    );
+}
