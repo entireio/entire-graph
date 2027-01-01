@@ -17,6 +17,7 @@ from gate import (
     repository_key,
     selector_keys,
 )
+from repos import environment
 from summary import PROFILES, STAGES, events
 from summary_test import stream
 
@@ -110,11 +111,26 @@ class Ledger(TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected"):
                 check_profile(entry, {"python"}, reviewed)
 
+    def test_explicit_replay_routes_preserve_legacy_reference_keys(self):
+        with mock.patch.dict(os.environ, ENTIRE_GRAPH_NEXT="python"):
+            for route in ("off", "all"):
+                env = environment(Path("."), "companion", route)
+                self.assertEqual(env["ENTIRE_GRAPH_NEXT"], route)
+
+        entry = sample()
+        entry["Selectors"]["fresh"]["python"] = "unset"
+        keys, selectors = review(entry)
+        self.assertEqual(selectors["fresh"]["python"], "unset")
+        check_profile(entry, {"python"}, (keys, selectors))
+        entry["Cached"]["unset-warm"] = entry["Runs"]["fresh"]
+        with self.assertRaisesRegex(ValueError, "unset-warm.*ENTIRE_GRAPH_NEXT=off"):
+            check_profile(entry, {"python"}, (keys, selectors))
+
     def test_no_selector_or_cache_escape(self):
         entry = sample()
         reviewed = review(entry)
         entry["Selectors"]["fresh"]["python"] = "unset"
-        with self.assertRaisesRegex(ValueError, "selectors"):
+        with self.assertRaisesRegex(ValueError, "selectors.*unset.*ENTIRE_GRAPH_NEXT=off"):
             check_profile(entry, {"python"}, reviewed)
         entry["Cached"]["all-edit"] = entry["Runs"]["fresh"]
         with self.assertRaisesRegex(ValueError, "cache differ"):

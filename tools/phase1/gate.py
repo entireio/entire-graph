@@ -9,7 +9,7 @@ from compare import ROOT, corpus, probes
 from repos import require
 from repos_report import LANG
 from shapes import fingerprint, repo_events
-from summary import PROFILES, events, fixture_rows
+from summary import PROFILES, REFERENCE, events, fixture_rows
 
 NOTES = ROOT / "rust/graph-core/src/next/notes"
 KEY = re.compile("[0-9a-f]{64}")
@@ -136,7 +136,7 @@ def check_profile(entry, routes, reviewed):
     prefix = f"{name} {profile}"
     require(
         not entry["Cached"],
-        f"{prefix}: fresh and cache differ: {list(entry['Cached'])}",
+        f"{prefix}: fresh and cache differ: {list(entry['Cached'])}. {REFERENCE}",
     )
     expected, selectors = reviewed or ({}, None)
     actual = {}
@@ -169,7 +169,7 @@ def check_profile(entry, routes, reviewed):
             selectors = {stage: dict.fromkeys(routes, "same")}
         if outcomes != selectors.get(stage):
             problems.append(
-                f"{stage} expected selectors {selectors.get(stage)}, got {outcomes}"
+                f"{stage} expected selectors {selectors.get(stage)}, got {outcomes}. {REFERENCE}"
             )
 
     require(

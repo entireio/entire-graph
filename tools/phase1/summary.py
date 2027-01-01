@@ -14,6 +14,7 @@ from repos_report import LANG, STAGES, deltas
 
 PROFILES = {"syntax-only", "fast", "full"}
 FAMILIES = set(LANG.values())
+REFERENCE = "The legacy label `unset` denotes the reference run with `ENTIRE_GRAPH_NEXT=off`."
 
 
 def differences(observation):
@@ -230,8 +231,8 @@ class Comparison:
         yield "# Phase 1 ordered comparison"
         yield ""
         yield f"Both routes ran Rust build `{source}` with companion SHA-256"
-        yield f"`{core}`. The baseline unset"
-        yield "`ENTIRE_GRAPH_NEXT`. The candidate set it to `all`."
+        yield f"`{core}`. {REFERENCE}"
+        yield "The candidate ran with `ENTIRE_GRAPH_NEXT=all`."
         yield ""
         yield f"Of {total:,} distinct inputs, {total-len(self.changed):,} matched throughout."
         yield f"The {len(fixtures)-len(self.inputs['probe']):,} corpus and language-matrix cases and"

@@ -113,6 +113,8 @@ func inspect(s stream) summary {
 	return end
 }
 
+// Keep the reviewed selector and cache keys stable. The reference runs with
+// ENTIRE_GRAPH_NEXT=off even when the default selects the new core.
 const referenceLabel = "unset"
 
 func run(dir, profile, label, selection string) (stream, stream) {

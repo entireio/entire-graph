@@ -75,9 +75,15 @@ canonical event including the input, profile, stage, direction and exact
 record or diagnostic. Order differences identify the moved records.
 Repeated records keep distinct positions.
 
-A selector value of `same`, `unset` or `all` identifies which stream the
-individual family matched. A mixed result records the directional event
-keys against the reference stream (`ENTIRE_GRAPH_NEXT=off`). Cached output
+Both fixture and repository replays force the old engine with
+`ENTIRE_GRAPH_NEXT=off` and the new core with `ENTIRE_GRAPH_NEXT=all`.
+Fixture replay keeps the historical label `unset` for the old engine in
+selector results, cache keys such as `unset-warm` and its cache directory.
+Keeping that label preserves reviewed records even when the default changes.
+
+A selector value of `same` means both streams matched. Otherwise `unset`
+or `all` identifies the matching stream. A mixed result records the
+directional event keys against the old engine. Cached output
 must match fresh output on each route and revision. Only the single
 index-hit progress line is removed.
 The gate rejects additional or missing events and unapproved decisions.

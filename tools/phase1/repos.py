@@ -59,11 +59,10 @@ def environment(root, companion, route):
         GIT_NO_REPLACE_OBJECTS="1",
         GIT_ATTR_NOSYSTEM="1",
         ENTIRE_GRAPH_ENGINE="rust",
+        ENTIRE_GRAPH_NEXT=route,
         ENTIRE_GRAPH_RUST_BINARY=str(companion),
         ENTIRE_PLUGIN_DATA_DIR=str(root / ("data-" + route)),
     )
-    if route == "all":
-        env["ENTIRE_GRAPH_NEXT"] = "all"
     return env
 
 
