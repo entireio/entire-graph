@@ -16,7 +16,8 @@ An unknown method decorator leaves the receiver and result uncertain.
 Explicit parameter types use the scope where the function is defined,
 even when a local variable reuses a type name. A generic class named
 `Optional` keeps its own fields. Imported typing wrappers also work
-under aliases. A replacement property getter supplies the new return
+under aliases and through fallback imports that agree on how to interpret
+the annotation. A replacement property getter supplies the new return
 type, which setters and deleters preserve.
 An annotation without a value declares a type without writing the field.
 Assignments, updates and deletions count as writes. The objects and indices

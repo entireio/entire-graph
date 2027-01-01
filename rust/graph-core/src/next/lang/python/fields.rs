@@ -387,8 +387,19 @@ enum Reference<'a> {
     Uncertain(&'a str),
 }
 
+impl Bind {
+    fn import_reference<'a>(&'a self, member: Option<&'a str>) -> Option<Reference<'a>> {
+        match (self, member) {
+            (Self::Import(module, Some(name)), None) => Some(Reference::Known(module, name)),
+            (Self::Import(module, None), Some(name)) => Some(Reference::Known(module, name)),
+            _ => None,
+        }
+    }
+}
+
 // Only the resolved binding can give an annotation special semantics.
 // A user-defined generic keeps its own identity even with the same name.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum AnnotationForm {
     Wrapped,
     Union,
@@ -1733,10 +1744,7 @@ impl<'t> Walker<'t> {
         let n = unwrap_parens(n);
         match n.ty() {
             b"identifier" | b"attribute" => {
-                if matches!(
-                    annotation_form(self.reference(scope, n, 0)),
-                    Some(AnnotationForm::Own)
-                ) {
+                if matches!(self.parsed_form(scope, n), Some(AnnotationForm::Own)) {
                     return Some(Expr::Own);
                 }
                 let mut ty = self.expr(scope, n, depth + 1)?;
@@ -1776,7 +1784,7 @@ impl<'t> Walker<'t> {
                 } else {
                     args.to_vec()
                 };
-                match annotation_form(self.reference(scope, *head, 0)) {
+                match self.parsed_form(scope, *head) {
                     Some(AnnotationForm::Wrapped) => {
                         self.annotation(scope, *args.first()?, depth + 1)
                     }
@@ -1803,9 +1811,48 @@ impl<'t> Walker<'t> {
         }
     }
 
+    fn parsed_form(&self, scope: usize, node: Node) -> Option<AnnotationForm> {
+        let (local, member) = self.reference_parts(scope, node)?;
+        let mut budget = BINDS;
+        self.bound_form(scope, local, member, 0, &mut budget)
+    }
+
+    // Fallback imports can name different modules yet have the same
+    // annotation semantics. Compare every alternative, including aliases,
+    // within one budget so that branching or cyclic aliases stay bounded.
+    fn bound_form(
+        &self,
+        scope: usize,
+        local: &'t str,
+        member: Option<&'t str>,
+        depth: usize,
+        budget: &mut usize,
+    ) -> Option<AnnotationForm> {
+        if depth > EXPR_DEPTH {
+            return None;
+        }
+        let Some(home) = self.binding(scope, local) else {
+            return annotation_form(self.free_reference(local, member));
+        };
+        if self.wildcard_uncertain(home) {
+            return None;
+        }
+        let binds = &self.scopes[home].binds[local];
+        *budget = budget.checked_sub(binds.len())?;
+        let mut forms = binds.iter().map(|(_, bind)| match bind {
+            Bind::Value(node) if member.is_none() => {
+                let (name, item) = self.reference_parts(home, *node)?;
+                self.bound_form(home, name, item, depth + 1, budget)
+            }
+            _ => annotation_form(bind.import_reference(member)),
+        });
+        let first = forms.next()??;
+        forms.all(|form| form == Some(first)).then_some(first)
+    }
+
     // Quoted annotations have a string content node instead of a name
     // expression. Resolve its dotted name through the same lexical bindings.
-    fn quoted_form(&self, scope: usize, name: &'t str, at: usize) -> Option<AnnotationForm> {
+    fn quoted_form(&self, scope: usize, name: &'t str) -> Option<AnnotationForm> {
         let (local, member) = match name.split_once('.') {
             Some((local, member)) => {
                 let path = [member, local];
@@ -1819,7 +1866,8 @@ impl<'t> Walker<'t> {
             }
             None => (name, None),
         };
-        annotation_form(self.reference_name(scope, local, member, at, 0))
+        let mut budget = BINDS;
+        self.bound_form(scope, local, member, 0, &mut budget)
     }
 
     // A quoted annotation: a dotted name, a simple generic or a nullable name.
@@ -1827,7 +1875,7 @@ impl<'t> Walker<'t> {
         let mut text = text.trim();
         if let Some((head, args)) = text.split_once('[') {
             let inner = args.strip_suffix(']')?.trim();
-            text = match self.quoted_form(scope, head.trim(), at) {
+            text = match self.quoted_form(scope, head.trim()) {
                 Some(AnnotationForm::Wrapped) => inner,
                 None if inner.split('.').all(identifier) => head.trim(),
                 _ => return None,
@@ -1840,7 +1888,7 @@ impl<'t> Walker<'t> {
             };
         }
         let text = text.trim_matches(['\'', '"']);
-        if matches!(self.quoted_form(scope, text, at), Some(AnnotationForm::Own)) {
+        if matches!(self.quoted_form(scope, text), Some(AnnotationForm::Own)) {
             return Some(Expr::Own);
         }
         let mut names = text.split('.');
@@ -2043,6 +2091,11 @@ impl<'t> Walker<'t> {
         if depth > EXPR_DEPTH {
             return None;
         }
+        let (local, member) = self.reference_parts(scope, n)?;
+        self.reference_name(scope, local, member, unwrap_parens(n).start(), depth)
+    }
+
+    fn reference_parts(&self, scope: usize, n: Node) -> Option<(&'t str, Option<&'t str>)> {
         let n = unwrap_parens(n);
         let (local, member) = match n.ty() {
             b"identifier" => (self.text(n), None),
@@ -2058,7 +2111,21 @@ impl<'t> Walker<'t> {
             }
             _ => return None,
         };
-        self.reference_name(scope, local, member, n.start(), depth)
+        Some((local, member))
+    }
+
+    fn wildcard_uncertain(&self, home: usize) -> bool {
+        home == 0 && !self.stars.is_empty()
+    }
+
+    fn free_reference(&self, local: &'t str, member: Option<&'t str>) -> Option<Reference<'_>> {
+        if self.stars.is_empty() {
+            member
+                .is_none()
+                .then_some(Reference::Known("builtins", local))
+        } else {
+            Some(Reference::Uncertain(member.unwrap_or(local)))
+        }
     }
 
     fn reference_name(
@@ -2070,24 +2137,14 @@ impl<'t> Walker<'t> {
         depth: usize,
     ) -> Option<Reference<'_>> {
         let Some(home) = self.binding(scope, local) else {
-            return if self.stars.is_empty() {
-                member
-                    .is_none()
-                    .then_some(Reference::Known("builtins", local))
-            } else {
-                Some(Reference::Uncertain(member.unwrap_or(local)))
-            };
+            return self.free_reference(local, member);
         };
         let binds = &self.scopes[home].binds[local];
         let [(at, bind)] = &binds[..] else {
             return Some(Reference::Uncertain(member.unwrap_or(local)));
         };
         let source = match bind {
-            Bind::Import(module, item) => match item {
-                Some(name) if member.is_none() => Some(Reference::Known(module, name)),
-                None => Some(Reference::Known(module, member?)),
-                _ => None,
-            },
+            Bind::Import(..) => bind.import_reference(member),
             Bind::Value(value) if member.is_none() => self.reference(home, *value, depth + 1),
             Bind::Unknown | Bind::Parameter(_) => {
                 Some(Reference::Uncertain(member.unwrap_or(local)))
@@ -2096,7 +2153,7 @@ impl<'t> Walker<'t> {
         };
         // Do not trust module origins under a wildcard import. Keep the
         // potential factory name through aliases, including renamed imports.
-        if home == 0 && !self.stars.is_empty() {
+        if self.wildcard_uncertain(home) {
             return match source {
                 Some(Reference::Known(_, name) | Reference::Uncertain(name)) => {
                     Some(Reference::Uncertain(name))

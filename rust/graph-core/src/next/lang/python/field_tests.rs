@@ -2608,3 +2608,71 @@ def same(x: Box): return x.same().value
         ])
     );
 }
+
+#[test]
+fn fallback_imports_must_agree_on_the_annotation_form() {
+    let rows = accesses(&[
+        (
+            "model.py",
+            r#"try:
+    import typing as t
+    from builtins import type as Kind
+    from typing import Self, Optional as Maybe, Union as Choice
+except ImportError:
+    import typing_extensions as t
+    from typing_extensions import Type as Kind
+    from typing_extensions import Self, Optional as Maybe, Union as Choice
+class Item:
+    value = 1
+    def copy(self) -> Self: return self
+    def again(self) -> "Self": return self
+Alias = Maybe
+def read(x: Alias[Item]): return x.value
+def quoted(x: "Maybe[Item]"): return x.value
+def kind(x: Kind[Item]): return x.value
+def choice(x: Choice[Item, None]): return x.value
+def write(x: "t.Optional[Item]"): x.value = 2
+def copy(x: Item): return x.copy().value
+def again(x: Item): return x.again().value
+"#,
+        ),
+        (
+            "conflict.py",
+            r#"from model import Item
+try:
+    from typing import Optional as Mixed, Optional as Opaque
+except ImportError:
+    from typing import Type as Mixed
+    from missing import Optional as Opaque
+def mixed(x: Mixed[Item]): return x.value
+def unknown(x: "Opaque[Item]"): return x.value
+"#,
+        ),
+        (
+            "wild.py",
+            r#"try:
+    from typing import Optional
+except ImportError:
+    from typing_extensions import Optional
+from outside import *
+from model import Item
+def hidden(x: Optional[Item]): return x.value
+def late(x: "Optional[Item]"): return x.value
+def known(x: Item): return x.value
+"#,
+        ),
+    ]);
+    assert_eq!(
+        rows,
+        set(&[
+            "read > Item.value",
+            "quoted > Item.value",
+            "kind > Item.value",
+            "choice > Item.value",
+            "write = Item.value",
+            "copy > Item.value",
+            "again > Item.value",
+            "known > Item.value",
+        ])
+    );
+}
