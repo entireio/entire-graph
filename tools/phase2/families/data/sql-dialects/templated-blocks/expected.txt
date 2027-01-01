@@ -1,0 +1,14 @@
+# Derived from dbt-core 1.13 parser/macros.py, generic_test.py, snapshots.py at 8105a72b; dbt-common utils/jinja.py at b0c9812f. Nothing was run.
+table orders
+function only_recent
+function wrapped
+function refresh
+function materialization_log_table_postgres
+function test_positive
+table orders_history
+USES_TYPE orders -> external:type:shop.orders
+CALLS orders -> only_recent
+CALLS refresh -> wrapped
+USES_TYPE refresh -> orders
+USES_TYPE file tests/orders_have_amounts.sql -> orders
+USES_TYPE orders_history -> orders

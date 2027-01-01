@@ -1,0 +1,15 @@
+# Derived from jinja src/jinja2/parser.py at b09c8735; dbt-core 1.13 context/providers.py at 8105a72b. Nothing was run.
+table customers
+table archive
+table branches
+table pivot
+table literal
+USES_TYPE customers -> external:type:crm.customers
+USES_TYPE archive -> external:type:crm.archive
+USES_TYPE branches -> archive
+USES_TYPE branches -> customers
+USES_TYPE pivot -> customers
+USES_TYPE literal -> customers
+table difference
+USES_TYPE difference -> customers
+USES_TYPE difference -> archive
