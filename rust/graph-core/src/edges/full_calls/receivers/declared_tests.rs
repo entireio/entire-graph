@@ -6117,3 +6117,52 @@ fn missing(x:Box<&mut Item>) { x.done(); }";
     assert_eq!(rust_lines(lib, "chain"), [3, 4]);
     assert!(rust_lines(lib, "missing").is_empty());
 }
+
+#[test]
+fn rust_macro_methods_need_a_receiver_for_dot_calls() {
+    let lib = "macro_rules! cfg_enabled { ($($i:item)*) => { $($i)* }; }
+struct Item;
+cfg_enabled! {
+    impl Item {
+        fn make() {}
+        fn with_arg(x: self::Item) {}
+        fn shared(&self) {}
+        fn owned(self) {}
+        fn typed(self: Box<Self>) {}
+        fn generic<'a,T: Fn()>(&'a mut self, f: T) {}
+    }
+}
+impl Item {
+    cfg_enabled! {
+        fn reset() {}
+        fn clear(&mut self) {}
+    }
+}
+fn missing(x: Item) { x.make(); x.with_arg(Item); x.reset(); }
+fn valid(mut x: Item) { x.shared(); x.clear(); x.generic(|| {}); x.owned(); }
+fn boxed(x: Box<Item>) { x.typed(); }
+fn paths() { Item::make(); Item::with_arg(Item); Item::reset(); }";
+    assert!(rust_lines(lib, "missing").is_empty());
+    assert_eq!(rust_lines(lib, "valid"), [7, 8, 10, 16]);
+    assert_eq!(rust_lines(lib, "boxed"), [9]);
+    assert_eq!(rust_lines(lib, "paths"), [5, 6, 15]);
+}
+
+#[test]
+fn rust_macro_methods_only_read_the_parameter_group() {
+    let lib = "macro_rules! cfg_enabled { ($item:item) => { $item }; }
+macro_rules! result { ($ignore:tt) => { u8 }; }
+struct Item;
+cfg_enabled! {
+    impl Item {
+        fn factory() -> result!(self) { 1 }
+        fn /* receiver */ supported(&self) -> u8 { 2 }
+    }
+}
+fn actual(x: Item) { x.supported(); }
+fn path() { Item::factory(); }
+fn invalid(x: Item) { x.factory(); }";
+    assert_eq!(rust_lines(lib, "actual"), [7]);
+    assert_eq!(rust_lines(lib, "path"), [6]);
+    assert!(rust_lines(lib, "invalid").is_empty());
+}

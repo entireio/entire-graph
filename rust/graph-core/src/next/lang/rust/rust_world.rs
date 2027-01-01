@@ -551,11 +551,27 @@ struct Traits {
     receivers: HashMap<At, Vec<&'static str>>,
 }
 
+#[test]
+fn rust_dot_eligibility_requires_positive_receiver_evidence() {
+    let mut traits = Traits::default();
+    let method = (0, 0);
+    assert!(!traits.has_receiver(method));
+    for (takes, eligible) in [
+        (Takes::None, false),
+        (Takes::Value, true),
+        (Takes::Shared, true),
+        (Takes::Mut, true),
+        (Takes::Pointer, true),
+    ] {
+        traits.takes.insert(method, takes);
+        assert_eq!(traits.has_receiver(method), eligible, "{takes:?}");
+    }
+}
+
 impl Traits {
-    // Only a declared receiverless function is excluded. A method from a
-    // macro can have a symbol without a parsed parameter list.
+    // A symbol alone does not establish that dot syntax is valid.
     fn has_receiver(&self, method: At) -> bool {
-        self.takes.get(&method) != Some(&Takes::None)
+        self.takes.get(&method).is_some_and(|t| *t != Takes::None)
     }
 
     fn take(&mut self, written: &[Declared], methods: &HashMap<String, At>) {
@@ -1152,14 +1168,22 @@ impl<'r> Resolver<'r> {
                 let Some(facts) = (self.facts)(&f.path) else {
                     continue;
                 };
-                if facts.places.traits.is_empty() && facts.places.impls.is_empty() {
+                let macros = &facts.places.macro_receivers;
+                if facts.places.traits.is_empty()
+                    && facts.places.impls.is_empty()
+                    && macros.is_empty()
+                {
                     continue;
                 }
                 let i = i as u32;
                 let mut ends = HashMap::new();
                 for (j, s) in f.symbols.iter().enumerate() {
                     if matches!(s.kind.as_str(), "method" | "function") || s.kind == "trait" {
-                        ends.insert((s.source_end_byte, s.name.as_str()), (i, j as u32));
+                        let at = (i, j as u32);
+                        ends.insert((s.source_end_byte, s.name.as_str()), at);
+                        if let Some(&takes) = macros.get(&s.source_end_byte) {
+                            out.takes.insert(at, takes);
+                        }
                     }
                 }
                 let traits = f
@@ -2323,6 +2347,15 @@ impl<'r> Resolver<'r> {
             // The passes that read a path bind a type's own function.
             Val::Type(at, arguments) => match self.type_method(at, &arguments, &site.name) {
                 member @ Member::Inherited(_) => member.call(Through::Named),
+                // A conditional item may have no ordinary impl record for
+                // the path pass. A unique associated function is callable
+                // by its type even though it is ineligible for dot syntax.
+                member @ Member::Own(m)
+                    if !self.traits().owner.contains_key(&m)
+                        && self.traits().takes.get(&m) == Some(&Takes::None) =>
+                {
+                    member.call(Through::Named)
+                }
                 _ => Call::Undecided,
             },
             _ => Call::Undecided,

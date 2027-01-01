@@ -266,6 +266,8 @@ pub(crate) struct Places {
     pub(crate) modules: Vec<(String, Option<String>)>,
     pub traits: Vec<Trait>,
     pub impls: Vec<Impl>,
+    /// Parameter evidence from item macros, keyed by the end of the body.
+    pub macro_receivers: HashMap<usize, Takes>,
     types: Vec<Ty>,
     locals: Vec<Local>,
     declarations: Vec<Declaration>,
@@ -802,7 +804,35 @@ impl Places {
         let mut stack = vec![args];
         while let Some(group) = stack.pop() {
             let tokens = inside(group);
+            // An item exposed by the declaration pass can still be only
+            // tokens here. Match its body end to the method symbol. Only
+            // the first parameter list outside generics counts, never a
+            // group in a bound or in the return type.
+            let mut angles: Option<usize> = None;
+            let mut receiver = None;
             for (i, &node) in tokens.iter().enumerate() {
+                if let Some(depth) = &mut angles {
+                    match node.ty() {
+                        b"<" => *depth += 1,
+                        b"<<" => *depth += 2,
+                        b">" => *depth = depth.saturating_sub(1),
+                        b">>" => *depth = depth.saturating_sub(2),
+                        b";" => angles = None,
+                        _ if *depth == 0 && receiver.is_none() && opens(node, b'(', src) => {
+                            receiver = Some(macro_receiver(node).unwrap_or_default());
+                        }
+                        _ if *depth == 0 && opens(node, b'{', src) => {
+                            if let Some(takes) = receiver {
+                                self.macro_receivers.insert(node.end(), takes);
+                            }
+                            angles = None;
+                        }
+                        _ => (),
+                    }
+                } else if node.ty() == b"fn" {
+                    angles = Some(0);
+                    receiver = None;
+                }
                 if node.ty() == b"token_tree" {
                     stack.push(node);
                 } else if node.ty() == b"identifier"
@@ -1540,6 +1570,40 @@ fn first_types(places: &Places, n: Node, src: &[u8], cx: &Context) -> HashMap<St
             ))
         })
         .collect()
+}
+
+// A parameter group in macro input has no self_parameter node. Require
+// a self token in the first parameter, before its type, never in a nested
+// group, a type path or a later argument.
+fn macro_receiver(params: Node) -> Option<Takes> {
+    let mut borrowed = false;
+    let mut mutable = false;
+    let mut tokens = inside(params)
+        .into_iter()
+        .filter(|n| !matches!(n.ty(), b"line_comment" | b"block_comment"));
+    while let Some(token) = tokens.next() {
+        match token.ty() {
+            b"&" => borrowed = true,
+            b"mut" | b"mutable_specifier" => mutable = true,
+            b"'" if borrowed && tokens.next()?.ty() == b"identifier" => (),
+            b"lifetime" | b"#" | b"token_tree" => (),
+            b"self" => {
+                return match tokens.next().map(|t| t.ty()) {
+                    Some(b":") => Some(Takes::Pointer),
+                    None | Some(b",") => Some(if !borrowed {
+                        Takes::Value
+                    } else if mutable {
+                        Takes::Mut
+                    } else {
+                        Takes::Shared
+                    }),
+                    _ => None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn takes(first: Option<Node>) -> Takes {
