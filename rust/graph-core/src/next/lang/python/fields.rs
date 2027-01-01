@@ -198,6 +198,8 @@ pub(crate) enum Member {
     },
     /// A property, with the class of its value.
     Property(Option<Expr>),
+    /// An unannotated __new__ that returns the default allocation of cls.
+    Allocator,
     /// A method, with the class of its result.
     Method(Option<Expr>),
     Class(usize),
@@ -1554,26 +1556,41 @@ impl<'t> Walker<'t> {
     // Whether the function around `n` assigns this attribute of another
     // object, so that the class of that object no longer says what it
     // holds. What a method gives its own object counts for the class.
-    fn replaced(&self, mut scope: usize, n: Node) -> bool {
+    fn replaced(&self, scope: usize, n: Node) -> bool {
         if n.field(b"object")
             .is_some_and(|object| self.source(scope, unwrap_parens(object)) == Receiver::Own)
         {
             return false;
         }
+        scope != 0 && self.assigned_path(scope, n, None)
+    }
+
+    // An implicit constructor call also depends on the binding of
+    // __new__. Check the same path as for an explicit attribute call.
+    fn assigned_path(&self, mut scope: usize, n: Node, member: Option<&str>) -> bool {
         let mut path = None;
-        while scope != 0 {
+        loop {
             let assigned = &self.scopes[scope].assigned;
-            if !assigned.is_empty()
-                && assigned.contains(
-                    path.get_or_insert_with(|| self.attribute_path(n))
-                        .as_slice(),
-                )
-            {
-                return true;
+            if !assigned.is_empty() {
+                let path = path.get_or_insert_with(|| {
+                    let mut path = self.attribute_path(n);
+                    if let Some(member) = member {
+                        path.insert(0, member);
+                    }
+                    path
+                });
+                if assigned.contains(path.as_slice()) {
+                    return true;
+                }
+            }
+            if scope == 0 {
+                return false;
             }
             scope = self.scopes[scope].parent;
+            if scope == 0 && member.is_none() {
+                return false;
+            }
         }
-        false
     }
 
     /// What an expression leads to, or None when nothing shows it.
@@ -1744,6 +1761,36 @@ impl<'t> Walker<'t> {
         true
     }
 
+    fn allocated_here(&self, owner: usize, value: &Expr) -> bool {
+        match value {
+            Expr::Of(class) => **class == Expr::Class(owner),
+            Expr::New(function, class) if **class == Expr::Class(owner) => {
+                matches!(&**function, Expr::Attr(receiver, _) if **receiver == Expr::Super(owner))
+                    && self.inherits_allocator(owner)
+            }
+            _ => false,
+        }
+    }
+
+    // A straight-line __new__ can return the allocated object through a
+    // local alias. Do not extrapolate from one branch or an arbitrary call.
+    fn forwarded_allocator(&self, owner: usize, f: Node) -> Option<Member> {
+        let scope = *self.opened.get(&(f.id as usize))?;
+        let body = parts(f.field(b"body")?);
+        let (last, setup) = body.split_last()?;
+        if !is_named(*last, b"return_statement")
+            || setup.iter().any(|s| !is_named(*s, b"expression_statement"))
+        {
+            return None;
+        }
+        let [value] = parts(*last)[..] else {
+            return None;
+        };
+        let value = self.expr(scope, value, 0)?;
+        self.allocated_here(owner, &value)
+            .then_some(Member::Allocator)
+    }
+
     fn called(&self, scope: usize, n: Node, depth: usize) -> Option<Expr> {
         let function = unwrap_parens(n.field(b"function")?);
         let args = n
@@ -1778,7 +1825,10 @@ impl<'t> Walker<'t> {
             }
             (Some("type"), [value]) => {
                 return match self.expr(scope, *value, depth + 1)? {
-                    Expr::Of(class) | Expr::Call(class) => Some(*class),
+                    Expr::Of(class) => Some(*class),
+                    call @ (Expr::Call(_) | Expr::New(..)) => {
+                        self.attribute(scope, call, "__class__")
+                    }
                     _ => None,
                 }
             }
@@ -1789,14 +1839,10 @@ impl<'t> Walker<'t> {
         }
         if is_named(function, b"attribute") && self.text(function.field(b"attribute")?) == "__new__"
         {
-            if self.replaced(scope, function)
-                || self.scopes[0]
-                    .assigned
-                    .contains(&self.attribute_path(function))
-            {
+            let allocator = unwrap_parens(function.field(b"object")?);
+            if self.assigned_path(scope, allocator, Some("__new__")) {
                 return None;
             }
-            let allocator = function.field(b"object")?;
             if self.builtin(scope, allocator, 0) == Some("object") {
                 return Some(self.expr(scope, *args.first()?, depth + 1)?.instance());
             }
@@ -1807,6 +1853,9 @@ impl<'t> Walker<'t> {
                 return Some(Expr::New(Box::new(callee), Box::new(class)));
             }
             return Some(callee.call());
+        }
+        if self.assigned_path(scope, function, Some("__new__")) {
+            return None;
         }
         Some(self.expr(scope, function, depth + 1)?.call())
     }
@@ -2013,15 +2062,9 @@ impl<'t> Walker<'t> {
         };
         // The receiver is the method's own object: never rebound, and in
         // `__new__` the object it creates.
-        let own = match self.variable(scope, name, object.start(), 0) {
-            Some(Expr::Of(class)) => *class == Expr::Class(owner),
-            Some(Expr::New(function, class)) if *class == Expr::Class(owner) => {
-                matches!(*function, Expr::Attr(receiver, _) if *receiver == Expr::Super(owner))
-                    && self.inherits_allocator(owner)
-            }
-            Some(Expr::Class(id)) => id == owner,
-            _ => false,
-        };
+        let own = self
+            .variable(scope, name, object.start(), 0)
+            .is_some_and(|value| value == Expr::Class(owner) || self.allocated_here(owner, &value));
         if !own {
             return;
         }
@@ -2159,6 +2202,13 @@ impl<'t> Walker<'t> {
             };
             let member = if kind == Decoration::Property {
                 Member::Property(result)
+            } else if name == "__new__"
+                && kind == Decoration::Class
+                && n.field(b"return_type").is_none()
+                && !n.all_children().first().is_some_and(|c| c.ty() == b"async")
+            {
+                self.forwarded_allocator(owner, n)
+                    .unwrap_or(Member::Method(None))
             } else {
                 Member::Method(result)
             };

@@ -1631,3 +1631,144 @@ def own(a: Own): return a.child.x
         ])
     );
 }
+
+#[test]
+fn constructor_calls_follow_the_allocator_result_in_its_defining_module() {
+    let rows = accesses(&[
+        (
+            "models.py",
+            r#"class Other:
+    balance = 22
+class Account:
+    balance = 11
+    def __new__(cls) -> "Other": return Other()
+    @classmethod
+    def fresh(cls): return cls().balance
+"#,
+        ),
+        (
+            "reader.py",
+            r#"from models import Account
+class Local:
+    balance = 0
+class Other(Local): pass
+class Derived(Account):
+    balance = 55
+class Wallet:
+    item = Account()
+Alias = Account
+def read(): return Account().balance
+def write(): Derived().balance = 1
+def assigned():
+    x = Alias()
+    return x.balance
+def result_type(): return type(Account()).balance
+def explicit(): return Account.__new__(Account).balance
+def stored(w: Wallet): return w.item.balance
+def annotated(a: Account): return a.balance
+def class_field(): return Account.balance
+def bypass(): return object.__new__(Account).balance
+def parameter(cls: type[Account]): return cls().balance
+"#,
+        ),
+    ]);
+    assert_eq!(
+        rows,
+        set(&[
+            "Account.fresh > Other.balance",
+            "read > Other.balance",
+            "write = Other.balance",
+            "assigned > Other.balance",
+            "result_type > Other.balance",
+            "explicit > Other.balance",
+            "stored > Wallet.item",
+            "stored > Other.balance",
+            "annotated > Account.balance",
+            "class_field > Account.balance",
+            "bypass > Account.balance",
+            "parameter > Other.balance",
+        ])
+    );
+}
+
+#[test]
+fn opaque_allocators_stop_constructor_inference_even_when_inherited() {
+    let rows = accesses(&[(
+        "unknown.py",
+        r#"class Other:
+    balance = 22
+class Opaque:
+    balance = 11
+    def __new__(cls): return Other()
+class Inherited(Opaque): pass
+class Missing:
+    balance = 44
+    def __new__(cls) -> Undefined: return make()
+class Split:
+    balance = 55
+    def __new__(cls, flag):
+        if flag: return Other()
+        return object.__new__(cls)
+class External(Unknown):
+    balance = 66
+def read(): return Opaque().balance
+def write(): Inherited().balance = 1
+def missing(): return Missing().balance
+def indirect(): return type(Opaque()).balance
+def split(flag): return Split(flag).balance
+def external(): return External().balance
+def patched(allocator):
+    Other.__new__ = allocator
+    return Other().balance
+def ordinary(): return Other().balance
+def typed(x: Inherited): return x.balance
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&["ordinary > Other.balance", "typed > Opaque.balance"])
+    );
+}
+
+#[test]
+fn default_forwarding_and_self_results_keep_the_constructed_subclass() {
+    let rows = accesses(&[(
+        "allocate.py",
+        r#"from typing import Self
+class Base:
+    balance = 5
+    def __new__(cls) -> Self: return object.__new__(cls)
+class Child(Base):
+    balance = 6
+class Ticket:
+    def __new__(cls):
+        item = super().__new__(cls)
+        item.number = 1
+        return item
+    @classmethod
+    def first(cls): return cls().number
+class Explicit:
+    balance = 8
+    def __new__(cls): return object.__new__(cls)
+class Derived(Explicit):
+    balance = 9
+class Default:
+    balance = 10
+def child(): return Child().balance
+def fresh(): return Ticket().number
+def derived(): return Derived().balance
+def plain(): return Default().balance
+"#,
+    )]);
+    assert_eq!(
+        rows,
+        set(&[
+            "Ticket.__new__ = Ticket.number",
+            "Ticket.first > Ticket.number",
+            "child > Child.balance",
+            "fresh > Ticket.number",
+            "derived > Derived.balance",
+            "plain > Default.balance",
+        ])
+    );
+}

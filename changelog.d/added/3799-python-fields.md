@@ -4,8 +4,9 @@ TypeScript do: the names a class body assigns or annotates (dataclass,
 `__slots__`, and the attributes that methods give `self`. In the full
 profile, `READS_FIELD` and `WRITES_FIELD` link the code that reads or changes
 a field through `self`, a class, an annotated parameter or a variable with a
-known class. Calls to `object.__new__` identify the allocated class. For
-a custom `__new__`, field links follow its declared return type.
+known class. Constructor calls follow the return type of a custom
+`__new__`, including one inherited from a base. When the allocator returns
+the object it allocated for `cls`, field links keep the constructed class.
 An annotation without a value declares a type without writing the field.
 Assignments, updates and deletions count as writes. The objects and indices
 used to reach a target count as reads.

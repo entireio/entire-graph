@@ -600,6 +600,31 @@ impl<'p, 'a> Fields<'p, 'a> {
         found
     }
 
+    // Calling a class and looking up its __new__ must agree on the
+    // allocator. An opaque override or missing base can hide the result.
+    fn allocator(&self, class: Id, skip: bool) -> Option<Value> {
+        let line = self.line(class);
+        for &id in line.iter() {
+            let current = self.class(id)?;
+            if !(skip && id == class) {
+                if let Some(member) = current.members.get("__new__") {
+                    return match member {
+                        Member::Allocator => Some(Value::Allocator),
+                        Member::Method(Some(result)) => {
+                            Some(Value::Function(id.0, result.clone(), Some(class)))
+                        }
+                        _ => None,
+                    };
+                }
+            }
+            let bases = self.bases(id);
+            if bases.len() != current.bases.len() || !bases.iter().all(|id| line.contains(id)) {
+                return None;
+            }
+        }
+        Some(Value::Allocator)
+    }
+
     fn eval(&self, file: usize, e: &Expr, own: Option<Id>, depth: usize) -> Option<Value> {
         if depth > DEPTH || self.steps.get() == 0 || self.work.get() == 0 {
             return self.cut_short();
@@ -622,18 +647,26 @@ impl<'p, 'a> Fields<'p, 'a> {
                 _ => None,
             },
             Expr::Returns(result) => Some(Value::Function(file, (**result).clone(), own)),
-            Expr::Call(function) | Expr::New(function, _) => match next(function)? {
-                Value::Allocator => {
-                    let Expr::New(_, class) = e else { return None };
-                    let Value::Class(id) = next(class)? else {
-                        return None;
-                    };
-                    Some(Value::Instance(id))
+            Expr::Call(function) | Expr::New(function, _) => {
+                let callable = match next(function)? {
+                    Value::Class(class) => match self.allocator(class, false)? {
+                        Value::Allocator => return Some(Value::Instance(class)),
+                        method => method,
+                    },
+                    other => other,
+                };
+                match callable {
+                    Value::Allocator => {
+                        let Expr::New(_, class) = e else { return None };
+                        let Value::Class(id) = next(class)? else {
+                            return None;
+                        };
+                        Some(Value::Instance(id))
+                    }
+                    Value::Function(file, result, own) => self.eval(file, &result, own, depth + 1),
+                    _ => None,
                 }
-                Value::Class(id) => Some(Value::Instance(id)),
-                Value::Function(file, result, own) => self.eval(file, &result, own, depth + 1),
-                _ => None,
-            },
+            }
             Expr::Any(all) => {
                 let mut all = all.iter().map(next);
                 let first = all.next()??;
@@ -652,30 +685,7 @@ impl<'p, 'a> Fields<'p, 'a> {
                 };
                 let (id, member) = match e {
                     Expr::Private(_, at, _) => self.private(class, (file, *at), name, skip)?,
-                    _ if name == "__new__" => {
-                        // Do not assume an unresolved base forwards to object.
-                        let line = self.line(class);
-                        let mut found = None;
-                        for &id in line.iter() {
-                            let current = self.class(id)?;
-                            if !(skip && id == class) {
-                                if let Some(member) = current.members.get(name) {
-                                    found = Some((id, member));
-                                    break;
-                                }
-                            }
-                            let bases = self.bases(id);
-                            if bases.len() != current.bases.len()
-                                || !bases.iter().all(|id| line.contains(id))
-                            {
-                                return None;
-                            }
-                        }
-                        let Some(found) = found else {
-                            return Some(Value::Allocator);
-                        };
-                        found
-                    }
+                    _ if name == "__new__" => return self.allocator(class, skip),
                     _ => self.member(class, name, skip)?,
                 };
                 let value = |e: &Option<Expr>| self.eval(id.0, e.as_ref()?, Some(class), depth + 1);
