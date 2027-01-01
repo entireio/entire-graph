@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -578,6 +579,19 @@ func retentionIndex(t *testing.T, repo, cache string, wantHit bool) {
 	}
 }
 
+// retentionIndexForCleanup is for assertions that require cleanup to make
+// progress within a fixed number of index calls. Start at wall time to
+// preserve fixture ages, then keep slow I/O from consuming the time budget.
+// The file budget still applies. Deadline tests use the real clock.
+func retentionIndexForCleanup(t *testing.T, repo, cache string, wantHit bool) {
+	t.Helper()
+	now := time.Now()
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(now.Sub(time.Now()))
+		retentionIndex(t, repo, cache, wantHit)
+	})
+}
+
 func retentionCount(t *testing.T, cache string, low, high int) {
 	t.Helper()
 	for _, suffix := range []string{".json.gz", ".counts.json", ".text", ".sqlite"} {
@@ -595,7 +609,7 @@ func TestSearchStoreRetentionLocalWorktrees(t *testing.T) {
 	repo, cache := retentionRepo(t), t.TempDir()
 	for i := range 6 {
 		retentionCommit(t, repo, i)
-		retentionIndex(t, repo, cache, false)
+		retentionIndexForCleanup(t, repo, cache, false)
 	}
 	retentionCount(t, cache, 3, 3)
 	retentionIndex(t, repo, cache, true)
@@ -608,7 +622,7 @@ func TestSearchStoreRetentionLocalWorktrees(t *testing.T) {
 		linked = append(linked, path)
 		for i := range 3 {
 			retentionCommit(t, path, i)
-			retentionIndex(t, path, cache, false)
+			retentionIndexForCleanup(t, path, cache, false)
 		}
 	}
 	retentionCount(t, cache, 3, 5)
@@ -618,7 +632,7 @@ func TestSearchStoreRetentionLocalWorktrees(t *testing.T) {
 	for _, path := range linked {
 		git(t, repo, "worktree", "remove", path)
 	}
-	retentionIndex(t, repo, cache, true)
+	retentionIndexForCleanup(t, repo, cache, true)
 	retentionCount(t, cache, 1, 1)
 }
 
@@ -746,7 +760,7 @@ func TestSearchStoreRetentionReclaim(t *testing.T) {
 	retentionCount(t, cache, 2, 2)
 	assertCacheFile(t, stale, true)
 	retentionCommit(t, repo, 2)
-	retentionIndex(t, repo, cache, false)
+	retentionIndexForCleanup(t, repo, cache, false)
 	assertCacheFile(t, stale, false)
 	assertCacheFile(t, fresh, true)
 	if err := os.Remove(fresh); err != nil {
@@ -774,7 +788,7 @@ func TestSearchStoreRetentionDisabledStores(t *testing.T) {
 	t.Setenv(searchStoreKeepEnv, "1")
 	for i := range 3 {
 		retentionCommit(t, repo, i)
-		retentionIndex(t, repo, cache, false)
+		retentionIndexForCleanup(t, repo, cache, false)
 	}
 	files, err := filepath.Glob(filepath.Join(cache, "search", searchSnapshotCacheVersion(), "*.json.gz"))
 	if err != nil || len(files) != 1 {
@@ -822,7 +836,7 @@ func TestSearchStoreRetentionSharedTreeProjection(t *testing.T) {
 	retentionIndex(t, other, cache, true)
 	retentionCount(t, cache, 1, 2)
 	git(t, repo, "worktree", "remove", other)
-	retentionIndex(t, repo, cache, true)
+	retentionIndexForCleanup(t, repo, cache, true)
 	retentionCount(t, cache, 1, 1)
 }
 
@@ -880,7 +894,7 @@ func TestSearchStoreRetentionIndexBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	retentionIndex(t, repo, cache, true)
+	retentionIndexForCleanup(t, repo, cache, true)
 	removed := 0
 	for _, f := range before {
 		if _, err := os.Stat(filepath.Join(version, f.Name())); errors.Is(err, fs.ErrNotExist) {
@@ -890,7 +904,7 @@ func TestSearchStoreRetentionIndexBudget(t *testing.T) {
 	if removed == 0 || removed > 256 {
 		t.Errorf("one warm index removed %d files", removed)
 	}
-	retentionIndex(t, repo, cache, true)
+	retentionIndexForCleanup(t, repo, cache, true)
 	retentionCount(t, cache, 1, 1)
 }
 
@@ -917,7 +931,7 @@ func TestSearchStoreRetentionPausedWriter(t *testing.T) {
 	active := filepath.Join(version, name)
 	ageRetentionTestStore(t, active, time.Now().Add(-48*time.Hour))
 	dead := plantCacheFile(t, version, testStagingName2, 48*time.Hour)
-	retentionIndex(t, repo, cache, true)
+	retentionIndexForCleanup(t, repo, cache, true)
 	assertCacheFile(t, dead, false)
 	assertCacheFile(t, active, true)
 	if _, err := file.WriteString("more"); err != nil {
@@ -943,10 +957,10 @@ func TestSearchStoreRetentionProjectionWindow(t *testing.T) {
 	git(t, linked, "checkout", "-q", "--detach")
 	retentionCommit(t, linked, 1)
 	retentionCommit(t, repo, 2)
-	retentionIndex(t, repo, cache, false)
+	retentionIndexForCleanup(t, repo, cache, false)
 	retentionCount(t, cache, 2, 3)
 	retentionCommit(t, repo, 3)
-	retentionIndex(t, repo, cache, false)
+	retentionIndexForCleanup(t, repo, cache, false)
 	retentionCount(t, cache, 2, 2)
 }
 
@@ -1049,12 +1063,12 @@ func TestSearchStoreRetentionLegacyWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	ageRetentionTestStore(t, name, time.Now().Add(-48*time.Hour))
-	retentionIndex(t, repo, cache, true)
+	retentionIndexForCleanup(t, repo, cache, true)
 	assertCacheFile(t, name, true)
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	retentionIndex(t, repo, cache, true)
+	retentionIndexForCleanup(t, repo, cache, true)
 	assertCacheFile(t, name, false)
 }
 
@@ -1078,7 +1092,7 @@ func TestSearchStoreRetentionLargeDirectory(t *testing.T) {
 	for _, dir := range []string{version, filepath.Join(cache, "records", providerRecordsCacheVersion()), filepath.Join(cache, "stats", "v5"), filepath.Join(cache, "extraction", extractionVersion())} {
 		stale = append(stale, plantCacheFile(t, dir, testStagingName, 48*time.Hour))
 	}
-	retentionIndex(t, repo, cache, true)
+	retentionIndexForCleanup(t, repo, cache, true)
 	retentionCount(t, cache, 1, 1)
 	for _, name := range stale {
 		assertCacheFile(t, name, false)
@@ -1109,7 +1123,7 @@ func TestSearchStoreRetentionIndependentWindows(t *testing.T) {
 				}
 				git(t, repo, "add", ".")
 				git(t, repo, "commit", "-qm", "step")
-				retentionIndex(t, repo, cache, hit)
+				retentionIndexForCleanup(t, repo, cache, hit)
 			}
 			for i := range 5 {
 				step(a, i, false)
@@ -1181,7 +1195,7 @@ func TestSearchStoreRetentionLegacyWorktree(t *testing.T) {
 	}
 	git(t, repo, "worktree", "remove", linked)
 	retentionCommit(t, repo, 1)
-	retentionIndex(t, repo, cache, false)
+	retentionIndexForCleanup(t, repo, cache, false)
 	retentionCount(t, cache, 1, 1)
 }
 
@@ -1258,7 +1272,7 @@ func TestSearchStoreRetentionWarmDeadline(t *testing.T) {
 		t.Fatal("an expired warm pass examined another file")
 	}
 	retentionCount(t, cache, 2, 2)
-	retentionIndex(t, repo, cache, true)
+	retentionIndexForCleanup(t, repo, cache, true)
 	retentionCount(t, cache, 1, 1)
 }
 
@@ -1339,7 +1353,7 @@ func TestSearchStoreRetentionMissingLegacyCounts(t *testing.T) {
 		if err != nil || report.ReclaimableFiles != 2 || report.RemovedFiles != 0 {
 			t.Fatalf("legacy report: %+v %v", report, err)
 		}
-		retentionIndex(t, repo, cache, true)
+		retentionIndexForCleanup(t, repo, cache, true)
 		assertCacheFile(t, filepath.Join(version, key+".json.gz"), false)
 		assertCacheFile(t, cacheGenerationMarkerPath(t, cache, key), true)
 	}
@@ -1571,7 +1585,7 @@ func TestSearchStoreRetentionLegacyClone(t *testing.T) {
 				}
 				for i := 1; i <= 4; i++ {
 					retentionCommit(t, b, i)
-					retentionIndex(t, b, cache, false)
+					retentionIndexForCleanup(t, b, cache, false)
 				}
 				meta = readSnapshotRetention(dir, name)
 				if meta == nil || !slices.Equal(meta.Consumers, []snapshotConsumer{first}) {
@@ -1650,13 +1664,13 @@ func TestSearchStoreRetentionOwnerProgress(t *testing.T) {
 		if err := publishCounts(dir, name, *record); err != nil {
 			t.Fatal(err)
 		}
-		retentionIndex(t, repo, cache, true)
+		retentionIndexForCleanup(t, repo, cache, true)
 		meta := readSnapshotRetention(dir, name)
 		if meta == nil || len(meta.Consumers) == 0 || len(meta.Consumers) >= 260 {
 			t.Fatalf("expected a smaller nonempty owner list: %+v", meta)
 		}
 		for range 2 {
-			retentionIndex(t, repo, cache, true)
+			retentionIndexForCleanup(t, repo, cache, true)
 		}
 		for _, suffix := range []string{".json.gz", ".counts.json", ".text", ".owners.json", ".sqlite"} {
 			assertCacheFile(t, filepath.Join(version, key+suffix), false)
