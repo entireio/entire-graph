@@ -40,6 +40,12 @@ struct Callbacks {
     initializers: HashSet<usize>,
     // End of a standalone invocation -> its enclosing block.
     standalone: HashMap<usize, usize>,
+    // An iterator starts on enumeration. An async body runs up to its
+    // first possible suspension before returning control to the caller.
+    yields: Vec<usize>,
+    suspensions: Vec<(usize, usize)>,
+    awaited: HashSet<usize>,
+    discarded: HashSet<usize>,
     jumps: Vec<(usize, Jump)>,
     switches: Vec<Range<usize>>,
     calls: HashMap<usize, Execution>,
@@ -324,7 +330,44 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
         out.csharp.repeated.push(start..n.end());
     }
     let callbacks = &mut out.csharp.callbacks;
+    if matches!(
+        n.ty(),
+        b"foreach_statement" | b"using_statement" | b"local_declaration_statement"
+    ) && n.all_children().iter().any(|c| c.ty() == b"await")
+    {
+        // Async enumeration may suspend before the first iteration.
+        // Async disposal happens on leaving the using scope.
+        let resume = match n.ty() {
+            b"foreach_statement" => n.field(b"body").map_or(n.end(), |body| body.start()),
+            b"local_declaration_statement" => block.end,
+            _ => n.end(),
+        };
+        callbacks.suspensions.push((n.start(), resume));
+    }
     let local = match n.ty() {
+        b"yield_statement" => {
+            callbacks.yields.push(n.start());
+            return;
+        }
+        b"await_expression" => {
+            callbacks.suspensions.push((n.start(), n.end()));
+            if let Some(value) = n.children().into_iter().find(|c| c.ty() != b"comment") {
+                let value = callback_value(value);
+                if value.ty() == b"invocation_expression" {
+                    callbacks.awaited.insert(value.end());
+                    if let Some(&scope) = callbacks.standalone.get(&n.end()) {
+                        callbacks.standalone.insert(value.end(), scope);
+                    }
+                }
+            }
+            return;
+        }
+        b"expression_statement" => {
+            if let Some(call) = n.child(b"invocation_expression") {
+                callbacks.discarded.insert(call.end());
+            }
+            return;
+        }
         b"lambda_expression" | b"anonymous_method_expression" | b"local_function_statement" => {
             if n.ty() == b"local_function_statement" {
                 if let Some(id) = name_of(n) {
@@ -466,7 +509,7 @@ pub(super) fn csharp_typed(n: Node, block: &Range<usize>, out: &mut Scopes, sour
                 .filter(|c| c.ty() == b"expression_statement")
             {
                 for expr in stmt.children() {
-                    if expr.ty() == b"invocation_expression" {
+                    if matches!(expr.ty(), b"invocation_expression" | b"await_expression") {
                         callbacks.standalone.insert(expr.end(), n.start());
                     } else if expr.ty() == b"assignment_expression"
                         && expr.all_children().iter().any(|c| c.ty() == b"=")
@@ -802,6 +845,23 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
     };
     let callbacks = &out.csharp.callbacks;
     let bodies = Spans::new(callbacks.bodies.iter().cloned());
+    // A nested function owns its own suspension points. Its enclosing
+    // function may still run entirely synchronously.
+    let iterators: HashSet<_> = callbacks
+        .yields
+        .iter()
+        .filter_map(|&at| bodies.around(at).next())
+        .collect();
+    let mut resumes: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &(at, after) in &callbacks.suspensions {
+        if let Some(j) = bodies.around(at).next() {
+            resumes.entry(j).or_default().push(after);
+        }
+    }
+    for points in resumes.values_mut() {
+        points.sort_unstable();
+    }
+    let delayed = |j: usize, after| resumes.get(&j).is_some_and(|points| points[0] <= after);
     let captured_by = |i: usize, at| {
         let local = &out.csharp.typed[i];
         bodies
@@ -1026,7 +1086,8 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
         callbacks
             .bodies
             .iter()
-            .map(|body| {
+            .enumerate()
+            .map(|(j, body)| {
                 let mut pending = vec![(body.start, true)];
                 let mut seen = HashSet::new();
                 let mut found = Vec::new();
@@ -1035,8 +1096,15 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                         continue;
                     }
                     if let Some(&site) = callbacks.calls.get(&at) {
+                        // A discarded iterator result cannot be enumerated.
+                        // A retained result may execute the body later.
+                        let lazy = iterators.contains(&j);
+                        if lazy && !site.escapes && callbacks.discarded.contains(&site.after) {
+                            continue;
+                        }
                         found.push(Execution {
-                            definite: definite && site.definite,
+                            definite: definite && site.definite && !lazy,
+                            escapes: site.escapes || lazy,
                             ..site
                         });
                         continue;
@@ -1145,15 +1213,22 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
         };
         let frame = captured_by(i, w.at);
         record(frame, w.at, w.after, false, true);
-        let mut pending: Vec<_> = frame.into_iter().map(|j| (j, false)).collect();
+        // Waiting for this callback covers its own continuation only.
+        // A detached writer that it started can still run after it returns.
+        let mut pending: Vec<_> = frame
+            .into_iter()
+            .map(|j| (j, false, delayed(j, w.after)))
+            .collect();
         let mut seen = HashSet::new();
-        while let Some((j, escaped)) = pending.pop() {
-            if !seen.insert((j, escaped)) {
+        while let Some((j, escaped, deferred)) = pending.pop() {
+            if !seen.insert((j, escaped, deferred)) {
                 continue;
             }
             for &site in &uses[j] {
                 let parent = parent_of(i, j, site);
-                let escapes = escaped || site.escapes;
+                let escapes = escaped
+                    || site.escapes
+                    || (deferred && !callbacks.awaited.contains(&site.after));
                 record(
                     parent,
                     site.after.saturating_sub(1),
@@ -1162,7 +1237,7 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                     false,
                 );
                 if let Some(p) = parent {
-                    pending.push((p, escapes));
+                    pending.push((p, escapes, delayed(p, site.after)));
                 }
             }
         }
@@ -1202,6 +1277,9 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
         .collect();
     while let Some((i, j)) = ready.pop() {
         let body = &callbacks.bodies[j];
+        // Summarize both the synchronous prefix and normal completion.
+        // An unawaited call can promise only the former.
+        let mut prefix = None;
         let mut result = ReceiverState::default();
         let mut replaced = false;
         if let Some(events) = effects.get_mut(&(i, Some(j))) {
@@ -1210,13 +1288,21 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                 e.direct &= !bypass(body.start, e.after, body.end);
                 replaced |= e.direct;
                 result.apply(e);
+                if replaced && !delayed(j, e.after) {
+                    prefix = result.value;
+                }
             }
         }
         for &(parent, after) in callers.get(&(i, j)).into_iter().flatten() {
-            if replaced {
+            let guaranteed = if callbacks.awaited.contains(&after) && replaced {
+                result.value
+            } else {
+                prefix
+            };
+            if let Some(made) = guaranteed {
                 effects.entry((i, parent)).or_default().push(Effect {
                     after,
-                    made: result.value.flatten(),
+                    made,
                     direct: true,
                     escapes: false,
                 });
@@ -1230,6 +1316,67 @@ fn csharp_locals<'a>(out: &'a Scopes) -> (Vec<TypedLocal>, Spans) {
                 }
             }
         }
+    }
+    // While a callback is suspended the caller can change a captured
+    // value. Join those writes at resumption, keeping earlier reads and
+    // direct assignments after the await in their original order.
+    let mut resumed = Vec::new();
+    for (&i, readers) in &captures {
+        if resumes.is_empty() {
+            break;
+        }
+        let mut pending: Vec<_> = readers.iter().copied().collect();
+        let mut seen = HashSet::new();
+        while let Some(j) = pending.pop() {
+            if !seen.insert(j) {
+                continue;
+            }
+            pending.extend(uses[j].iter().filter_map(|&site| parent_of(i, j, site)));
+            let Some(points) = resumes.get(&j) else {
+                continue;
+            };
+            let mut ancestors = vec![j];
+            let mut visited = HashSet::new();
+            let mut later = ReceiverState::default();
+            while let Some(child) = ancestors.pop() {
+                if !visited.insert(child) {
+                    continue;
+                }
+                for &site in &uses[child] {
+                    let parent = parent_of(i, child, site);
+                    ancestors.extend(parent);
+                    if callbacks.awaited.contains(&site.after) {
+                        continue;
+                    }
+                    for &effect in effects.get(&(i, parent)).into_iter().flatten() {
+                        if effect.after > site.after {
+                            later.apply(Effect {
+                                direct: false,
+                                ..effect
+                            });
+                        }
+                    }
+                }
+            }
+            for (value, escapes) in [(later.value, false), (later.escaped, true)] {
+                if let Some(made) = value {
+                    for &after in points {
+                        resumed.push((
+                            (i, Some(j)),
+                            Effect {
+                                after,
+                                made,
+                                direct: false,
+                                escapes,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    for (key, effect) in resumed {
+        effects.entry(key).or_default().push(effect);
     }
     for changes in effects.values_mut() {
         changes.sort_by_key(|e| (e.after, e.direct));

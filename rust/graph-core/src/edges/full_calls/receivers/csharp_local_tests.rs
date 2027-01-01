@@ -330,3 +330,42 @@ fn a_csharp_overload_is_chosen_by_the_number_of_arguments() {
         assert_eq!(calls(body), expected, "{body}");
     }
 }
+
+#[test]
+fn csharp_callback_writes_follow_execution_before_the_read() {
+    check(
+        &[(
+            "Steps.cs",
+            r#"using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+class Base { public virtual void Run() {} }
+class Child : Base { public override void Run() {} }
+class Steps {
+    void Now(Task gate) {
+        Base x = new Base();
+        Action set = async () => { x = new Child(); await gate; };
+        set();
+        x.Run();
+    }
+    void Later(Task gate) {
+        Base x = new Base();
+        Action set = async () => { await gate; x = new Child(); };
+        set();
+        x.Run();
+    }
+    void Lazy() {
+        Base x = new Child();
+        IEnumerable<int> Set() { x = new Base(); yield return 1; }
+        Set();
+        x.Run();
+    }
+}"#,
+        )],
+        &[
+            ("Steps.Now", "Child.Run"),
+            ("Steps.Later", "Base.Run"),
+            ("Steps.Lazy", "Child.Run"),
+        ],
+    );
+}

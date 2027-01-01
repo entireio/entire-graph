@@ -946,8 +946,12 @@ can still change it. Delegate copies can reach the next loop iteration
 unless replaced or declared anew. A jump can skip a replacement. Testing
 a delegate for equality or null leaves the receiver unchanged. When a
 standalone call has one known target and that callback writes the local
-on every return path, the caller sees the new value. Locals created
-inside a callback start fresh on each call.
+on every return path, the caller sees the new value. For an unawaited
+call, only writes before the first possible suspension are guaranteed.
+Later writes can still affect the receiver after a reassignment. A direct
+await includes the callback's completion. Calling an iterator and discarding
+the result leaves the receiver unchanged. Locals created inside a callback
+start fresh on each call.
 
 For `var r = create();`, methods on the enclosing type in the same file
 that accept the argument count must agree on the return type. A local

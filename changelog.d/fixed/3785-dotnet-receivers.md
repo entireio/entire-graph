@@ -9,5 +9,6 @@ Delegates can carry over to the next loop iteration. Nested callbacks see
 assignments in their callers, and stored writers can run again after a
 reassignment. Comparing delegates leaves the receiver unchanged. A definite
 write in a directly invoked callback replaces the previous value. A loop
-can carry a writer past a skipped reset. C# revision 10 refreshes cached
-graphs with these targets.
+can carry a writer past a skipped reset. Unawaited calls guarantee only
+writes before suspension. An iterator runs on enumeration. C# revision
+11 refreshes cached graphs with these targets.
