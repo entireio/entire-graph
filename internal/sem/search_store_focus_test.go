@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"database/sql"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -264,5 +265,59 @@ func TestWidenHopKeepsItsFrontier(t *testing.T) {
 	}
 	if !resizeCalls(true) {
 		t.Error("a widening hop dropped the frontier it expanded")
+	}
+}
+
+// Isolate the focused read from language extraction. Each reference is real
+// input to the store, even for languages that do not yet emit function items.
+func TestTerminalReferenceTestScope(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "scope.db")
+	cache := cachedSearchSnapshot{Snapshot: ProviderSnapshot{
+		Files: []FileRecord{{ID: "file", Path: "src/lib.rs", Language: "Rust"}},
+		Relations: []RelationRecord{
+			{Type: "X-ENTIRE:REFERENCES", FromID: "production", ToID: "target"},
+			{Type: "X-ENTIRE:REFERENCES", FromID: "test", ToID: "target"},
+			{Type: "X-ENTIRE:REFERENCES", FromID: "helper", ToID: "target"},
+			{Type: "TESTS", FromID: "test", ToID: "file", Evidence: []Evidence{{Kind: TestScopeEvidenceKind}}},
+			{Type: "TESTS", FromID: "helper", ToID: "file", Evidence: []Evidence{{Kind: TestSupportEvidenceKind}}},
+			{Type: "CALLS", FromID: "unrelated", ToID: "helper"},
+		},
+	}}
+	for _, name := range []string{"production", "test", "helper", "target", "unrelated"} {
+		cache.Snapshot.Symbols = append(cache.Snapshot.Symbols, SymbolRecord{
+			ID: name, Name: name, Kind: "function", FilePath: "src/lib.rs", Language: "Rust",
+		})
+	}
+	for i := range cache.Snapshot.Relations {
+		cache.Snapshot.Relations[i].RecordType = "relation"
+	}
+	cache.Snapshot.Header.Stats.Relations = len(cache.Snapshot.Relations)
+	cache.Snapshot.Header.Completeness.Relations = map[string]int{"X-ENTIRE:REFERENCES": 3, "TESTS": 2, "CALLS": 1}
+	if err := buildSearchStore(ctx, path, "scope", nil, &cache); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+sqliteURLPath(path)+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, enabled := range []bool{false, true} {
+		focus := SnapshotFocus{Hops: []FocusHop{
+			{Types: []string{"X-ENTIRE:REFERENCES"}, In: true, Terminal: true, SourceTests: enabled},
+			{Types: []string{"CALLS"}, In: true},
+			{Types: []string{"TESTS"}, Out: true, Terminal: true},
+		}}
+		got, _, err := readFocusedSearchStore(ctx, db, searchStoreMeta{}, []string{"target"}, focus, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := cache.Snapshot.Relations[:3]
+		if enabled {
+			want = cache.Snapshot.Relations[:5]
+		}
+		if !reflect.DeepEqual(got.Snapshot.Relations, want) {
+			t.Errorf("source tests %v: got %+v, want %+v", enabled, got.Snapshot.Relations, want)
+		}
 	}
 }

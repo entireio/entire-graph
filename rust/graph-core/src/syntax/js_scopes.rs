@@ -106,6 +106,8 @@ pub(crate) struct VueScript {
     pub refs: Vec<RefCall>,
     pub components: Vec<LocalComponent>,
     pub setup_bindings: Vec<(String, bool)>,
+    /// Explicit setup return keys mapped to their runtime import names.
+    pub setup_imports: HashMap<String, String>,
     pub setup_values: HashMap<String, (String, usize)>,
 }
 
@@ -419,9 +421,10 @@ pub(crate) struct ModuleFacts {
     pub local_values: HashMap<usize, usize>,
     /// Methods used as `this.method`, by the byte offset of the use.
     pub member_values: HashMap<usize, usize>,
-    /// Module-level names a statement of the file writes after declaring
-    /// them, so the name need not hold the declared value.
-    pub rewritten: HashSet<String>,
+    /// Writes and overload signatures rule out a unique function value.
+    pub unstable_values: HashSet<String>,
+    /// The corresponding local declarations, keyed by source offset.
+    pub unstable_locals: HashSet<usize>,
     /// Module-level destructured requires, keyed by local name. The pattern
     /// offset identifies the exact import binding even with nested shadows.
     pub require_patterns: HashMap<String, usize>,
@@ -2547,7 +2550,7 @@ impl Scan {
             bindings.extend(names.into_iter().map(|n| (n, scope.clone())));
         };
         let program = root.start()..root.end();
-        let mut writes = Vec::new();
+        let mut invalidations = Vec::new();
         let mut exports = Vec::new();
         let mut local_functions = HashMap::new();
         let mut values = ValueSites::default();
@@ -2576,7 +2579,14 @@ impl Scan {
                 if let Some(target) = write_target(node) {
                     let mut names = HashSet::new();
                     pattern_names(Some(target), src, &mut names);
-                    writes.extend(names.into_iter().map(|name| (name, target.start())));
+                    invalidations.extend(names.into_iter().map(|name| (name, target.start())));
+                }
+                // Signatures are separate syntax nodes even when only the
+                // implementation has a symbol. Invalidate just this binding.
+                if node.ty() == b"function_signature" {
+                    if let Some(id) = node.field(b"name") {
+                        invalidations.push((text(src, id).to_owned(), id.start()));
+                    }
                 }
             }
             let mut inner = path.clone();
@@ -2843,7 +2853,7 @@ impl Scan {
             let mut sites = values.names;
             let scope =
                 |name: &str, at| facts.declaration_at(name, at).map_or(&facts.program, |r| r);
-            let changed: HashSet<_> = writes
+            let changed: HashSet<_> = invalidations
                 .iter()
                 .map(|(name, at)| (name.as_str(), scope(name, *at).start))
                 .collect();
@@ -2881,12 +2891,13 @@ impl Scan {
                 }
                 false
             });
-            let rewritten = changed
-                .iter()
-                .filter(|(_, start)| *start == facts.program.start)
-                .map(|(name, _)| (*name).to_owned())
-                .collect();
-            facts.rewritten = rewritten;
+            for key in changed {
+                if key.1 == facts.program.start {
+                    facts.unstable_values.insert(key.0.to_owned());
+                } else if let Some(&start) = local_functions.get(&key) {
+                    facts.unstable_locals.insert(start);
+                }
+            }
             facts.local_values = locals;
             for (name, at, start) in members.resolve() {
                 facts.member_values.insert(at, start);
@@ -3023,6 +3034,33 @@ impl Scan {
         let mut setup = None;
         if let Some(script) = vue.as_deref_mut() {
             (script.components, setup) = script_options(root, src, file.vue_setup.as_ref());
+            if let Some(f) = setup.filter(|_| file.vue_setup.is_none()) {
+                // Use the same return-object and shadow rules as local handlers.
+                // Import names are slices of src, so their offsets identify the
+                // original bindings even when several keys expose one import.
+                let mut imports = HashMap::new();
+                for stmt in root
+                    .children()
+                    .into_iter()
+                    .filter(|n| n.ty() == b"import_statement")
+                {
+                    jsx_imports(src, stmt, &mut imports);
+                }
+                let mut locals = HashMap::new();
+                let mut by_decl = HashMap::new();
+                for &name in imports.keys().filter(|name| !name.is_empty()) {
+                    let at = name.as_ptr() as usize - src.as_ptr() as usize;
+                    locals.insert(name.to_owned(), at);
+                    by_decl.insert(at, name);
+                }
+                if !locals.is_empty() {
+                    for (key, at) in super::vue::setup_members(f, src, locals) {
+                        if let Some(&name) = by_decl.get(&at) {
+                            script.setup_imports.insert(key, name.to_owned());
+                        }
+                    }
+                }
+            }
             if let Some(range) = &file.vue_setup {
                 // The setup compiler exposes both scripts' direct runtime declarations.
                 for stmt in root.children() {

@@ -770,7 +770,7 @@ impl<'c> Calls<'c> {
             }
             let from = active.last().map_or(top_owner, |s| &s.id);
             let line = self.line_starts.partition_point(|&start| start <= at);
-            let edge = self.value_edge(from, to, name, line);
+            let edge = self.value_edge(from, to, name, line, None);
             if let Some(sites) = self.sites {
                 sites.token(&edge, name, at);
             }
@@ -794,26 +794,25 @@ impl<'c> Calls<'c> {
         let mut targets = HashMap::new();
         let mut resolve = |name: &str| {
             *targets.entry(name.to_owned()).or_insert_with(|| {
-                let rewritten = aliases.with(&self.source.path, |facts| {
-                    Some(facts.rewritten.contains(name))
-                })?;
                 self.value_target(aliases, name)
-                    .filter(|to| !rewritten && to.kind == "function" && js(&to.language))
+                    .filter(|to| to.kind == "function" && js(&to.language))
             })
         };
         for value in vue {
             let to = match value.target {
                 Some(to) if to.kind == "method" => Some(to),
-                // `return { handle: save }` in `setup`.
-                Some(to) if to.name != value.name => {
-                    resolve(&to.name).filter(|found| found.id == to.id)
-                }
-                _ => resolve(&value.name),
+                // The registry has already resolved the exact setup-local
+                // declaration. A module lookup could pick a different function.
+                Some(to) if to.local => aliases.with(&to.file_path, |facts| {
+                    (!facts.unstable_locals.contains(&to.source_start_byte)).then_some(to)
+                }),
+                Some(to) => resolve(&to.name).filter(|found| found.id == to.id),
+                None => resolve(value.import.as_deref().unwrap_or(&value.name)),
             };
             let Some(to) = to else {
                 continue;
             };
-            let edge = self.value_edge(owner, to, &value.name, value.line);
+            let edge = self.value_edge(owner, to, &value.name, value.line, value.import.as_deref());
             if let Some(sites) = self.sites {
                 match value.at {
                     Some(at) => sites.markup(&edge, &value.name, at),
@@ -827,7 +826,7 @@ impl<'c> Calls<'c> {
                 continue;
             };
             let line = self.line_starts.partition_point(|start| start <= at);
-            let edge = self.value_edge(owner, to, name, line);
+            let edge = self.value_edge(owner, to, name, line, None);
             if let Some(sites) = self.sites {
                 sites.markup(&edge, name, *at);
             }
@@ -835,11 +834,18 @@ impl<'c> Calls<'c> {
         }
     }
 
-    fn value_edge(&self, from: &str, to: &Symbol, name: &str, line: usize) -> Relation {
+    fn value_edge(
+        &self,
+        from: &str,
+        to: &Symbol,
+        name: &str,
+        line: usize,
+        import: Option<&str>,
+    ) -> Relation {
         let path = &self.source.path;
         let (scope, resolution, confidence) = if to.file_path == *path {
             ("file", "exact", 1.0)
-        } else if self.bindings.contains_key(name) {
+        } else if self.bindings.contains_key(import.unwrap_or(name)) {
             ("module", "import_resolved", 0.86)
         } else {
             ("module", "name_only", 0.7)
@@ -868,7 +874,27 @@ impl<'c> Calls<'c> {
 
     fn value_target(&self, aliases: &Aliases<'_, 'c>, name: &str) -> Option<&'c Symbol> {
         let file = self.modules.file(&self.source.path)?;
+        // Check the terminal declaration as well as the consuming name.
+        // This also covers aliases and re-exports without changing calls.
+        let to = self.resolve_value(aliases, file, name)?;
+        if to.file_path != file.path || to.name != name {
+            aliases.with(&to.file_path, |facts| {
+                (!facts.unstable_values.contains(&to.name)).then_some(())
+            })?;
+        }
+        Some(to)
+    }
+
+    fn resolve_value(
+        &self,
+        aliases: &Aliases<'_, 'c>,
+        file: &'c File,
+        name: &str,
+    ) -> Option<&'c Symbol> {
         let (bound, imports, module, pattern) = aliases.with(&file.path, |facts| {
+            if facts.unstable_values.contains(name) {
+                return None;
+            }
             Some((
                 facts.binds(name),
                 facts.imports.get(name).cloned(),
@@ -915,7 +941,9 @@ impl<'c> Calls<'c> {
                         let script = crate::fallback::components::scope(file, range, true);
                         Scan::module_facts(&script, self.scope_timeout, &mut Vec::new())
                     });
-                facts.as_ref().is_none_or(|f| f.rewritten.contains(name))
+                facts
+                    .as_ref()
+                    .is_none_or(|f| f.unstable_values.contains(name))
             };
             return (range.contains(&target.source_start_byte) && !rewritten()).then_some(*target);
         }

@@ -104,8 +104,9 @@ pub(crate) struct TemplateValue<'a> {
     pub(crate) line: usize,
     /// The name's offset in the file, when the markup spells it literally.
     pub(crate) at: Option<usize>,
-    /// The method or function of the component the name is, None for a name
-    /// the setup script may import.
+    /// Local import name when setup returns it under a template key.
+    pub(crate) import: Option<String>,
+    /// The component's method or function, if known.
     pub(crate) target: Option<&'a Symbol>,
 }
 impl Renders<'_> {
@@ -316,6 +317,7 @@ impl<'a> Vue<'a> {
                 sites.omit(edge, 1);
             }
         };
+        let exposed = scope.map(|script| &script.setup_imports);
         let mut visit = |name: &str, attrs: &str, line: usize, scope: &TemplateScope| {
             let custom = !native(name) && !raw_text(name);
             let child = if custom {
@@ -386,9 +388,12 @@ impl<'a> Vue<'a> {
                     && !scope.shadows(bare, name)
                 {
                     let target = handlers.get(bare).copied();
-                    // The component's own listeners are calls below. Only a
-                    // setup script exposes its imports to the template.
-                    if target.map_or(file.vue_setup.is_some() && file.path == f.path, |_| passed) {
+                    // Own listeners are calls below. Ordinary scripts expose
+                    // imports only through an explicit setup return key.
+                    let import = exposed.and_then(|names| names.get(bare));
+                    let visible =
+                        file.path == f.path && (file.vue_setup.is_some() || import.is_some());
+                    if target.map_or(visible, |_| passed) {
                         let trimmed = raw.trim();
                         let start = (trimmed.as_ptr() as usize)
                             .checked_sub(markup.as_ptr() as usize)
@@ -397,6 +402,7 @@ impl<'a> Vue<'a> {
                             name: bare.to_owned(),
                             line,
                             at: start,
+                            import: import.cloned(),
                             target,
                         });
                     }
