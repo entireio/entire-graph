@@ -4,7 +4,8 @@ Vue and Svelte templates also link function bindings. These uses produce
 `X-ENTIRE:REFERENCES` when the name resolves to one function. A quoted
 or computed literal field that hides a method prevents a value reference
 to that method. The JavaScript and TypeScript revisions refresh class
-member lookups for escaped keys and line continuations in fields and writes.
+member lookups for escaped keys in fields and writes, including line
+continuations and Unicode surrogate pairs.
 The Svelte revision also refreshes quoted attributes that pass a single
 function, such as `callback="{save}"`. Mixed text stays a string.
 The Vue revision refreshes template results.
