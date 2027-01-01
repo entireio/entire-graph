@@ -127,6 +127,8 @@ pub(crate) enum Member {
         explicit: bool,
         /// The class of the value, when every assignment shows one.
         value: Option<Expr>,
+        /// All assignments are neutral (e.g. `None`), so add no type constraint.
+        neutral: bool,
         /// An annotation gives the value, not what is assigned.
         annotated: bool,
     },
@@ -2085,9 +2087,10 @@ impl<'t> Walker<'t> {
         }
         let mut order: Vec<_> = fields.into_iter().collect();
         order.sort_by_key(|(key, (declared, ..))| (key.0, declared.name.start));
-        let mut kept = Vec::new();
+        let mut declarations = Vec::new();
         for ((owner, name), (declared, values, fixed)) in order {
             let annotated = fixed.is_some();
+            let neutral = values.is_empty();
             let value = fixed.or_else(|| {
                 if self.classes[owner].updates.contains(name) {
                     return None;
@@ -2098,32 +2101,24 @@ impl<'t> Walker<'t> {
                 name.to_owned(),
                 Member::Field {
                     origin: declared.origin,
+                    neutral,
                     explicit: declared.origin == Origin::Class || declared.ty.is_some(),
                     value,
                     annotated,
                 },
             );
-            kept.push((owner, name, declared));
+            declarations.push((owner, name, declared));
         }
-        kept.retain(|(owner, name, _)| {
-            members[*owner]
-                .get(*name)
-                .is_none_or(|member| !self.inherited(&members, module, *owner, name, member))
-        });
-        for (owner, known) in members.iter_mut().enumerate() {
-            let from = kept.partition_point(|k| k.0 < owner);
-            let to = kept.partition_point(|k| k.0 <= owner);
-            let names: HashSet<&str> = kept[from..to].iter().map(|k| k.1).collect();
-            known.retain(|name, m| {
-                !matches!(m, Member::Field { .. }) || names.contains(name.as_str())
-            });
-        }
-        let kept: Vec<_> = kept
-            .into_iter()
-            .map(|(owner, name, declared)| (owner, name.to_owned(), declared))
-            .collect();
-        for (owner, name, declared) in kept {
-            self.classes[owner].fields.push((name, declared));
+        // Coalesce declarations only. The subclass assignments still
+        // constrain the inherited value and belong in the field stamp.
+        for (owner, name, declared) in declarations {
+            if members[owner]
+                .get(name)
+                .is_some_and(|member| self.inherited(&members, module, owner, name, member))
+            {
+                continue;
+            }
+            self.classes[owner].fields.push((name.to_owned(), declared));
         }
         for (class, members) in self.classes.iter_mut().zip(members) {
             class.members = members;

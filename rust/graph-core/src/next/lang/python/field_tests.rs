@@ -1169,3 +1169,100 @@ def reset(x: Reset): return x.owner.balance
         ])
     );
 }
+
+#[test]
+fn inherited_assignments_constrain_only_the_receivers_branch() {
+    let base = r#"class Account: balance = 11
+class Other: balance = 22
+class Base:
+    def __init__(self): self.owner = Account()
+"#;
+    let children = r#"class Sub(Base):
+    def reset(self): self.owner = unknown()
+class Leaf(Sub): pass
+class Sibling(Base): pass
+class Same(Base):
+    def reset(self): self.owner = Alias()
+class Different(Base):
+    def reset(self): self.owner = Other()
+class Restored(Sub):
+    owner = Account()
+def read(x: Sub): return x.owner.balance
+def below(x: Leaf): return x.owner.balance
+def original(x: Base): return x.owner.balance
+def sibling(x: Sibling): return x.owner.balance
+def same(x: Same): return x.owner.balance
+def different(x: Different): return x.owner.balance
+def restored(x: Restored): return x.owner.balance
+"#;
+    let local = format!("{base}Alias = Account\n{children}");
+    let imported = format!("from base import Base, Account, Account as Alias, Other\n{children}");
+    let inv = inventory(&[("local.py", &local)]);
+    assert_eq!(
+        fields(&inv),
+        set(&[
+            "1:Account.balance",
+            "2:Other.balance",
+            "4:Base.owner",
+            "15:Restored.owner",
+        ])
+    );
+    let expected = set(&[
+        "Base.__init__ = Base.owner",
+        "Sub.reset = Base.owner",
+        "Same.reset = Base.owner",
+        "Different.reset = Base.owner",
+        "read > Base.owner",
+        "below > Base.owner",
+        "original > Base.owner",
+        "original > Account.balance",
+        "sibling > Base.owner",
+        "sibling > Account.balance",
+        "same > Base.owner",
+        "same > Account.balance",
+        "different > Base.owner",
+        "restored > Restored.owner",
+        "restored > Account.balance",
+    ]);
+    assert_eq!(accesses(&[("local.py", &local)]), expected);
+    assert_eq!(
+        accesses(&[("base.py", base), ("reader.py", &imported)]),
+        expected
+    );
+}
+
+#[test]
+fn inherited_assignments_resolve_in_the_writers_module() {
+    let rows = accesses(&[
+        (
+            "base.py",
+            r#"class Account: balance = 11
+class Base:
+    def __init__(self): self.owner = Account()
+"#,
+        ),
+        (
+            "child.py",
+            r#"from base import Base
+class Account: balance = 22
+class Replaced(Base):
+    def reset(self): self.owner = Account()
+class Cleared(Base):
+    def clear(self): self.owner = None
+def replaced(x: Replaced): return x.owner.balance
+def optional(x: Cleared): return x.owner.balance
+"#,
+        ),
+    ]);
+    assert_eq!(
+        rows,
+        set(&[
+            "Base.__init__ = Base.owner",
+            "Replaced.reset = Base.owner",
+            "Cleared.clear = Base.owner",
+            "replaced > Base.owner",
+            "optional > Base.owner",
+            "optional > Account.balance",
+        ])
+    );
+}

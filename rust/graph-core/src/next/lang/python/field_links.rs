@@ -646,23 +646,37 @@ impl<'p, 'a> Fields<'p, 'a> {
                         annotated,
                         ..
                     } => {
-                        // Keep the inherited field itself, but an update between
-                        // this receiver and its declaration can replace its value.
-                        if !annotated
-                            && class != id
-                            && !syntax::private(name)
-                            && self
+                        let inferred = value(v)?;
+                        // A write can target the base field without declaring a
+                        // new one. Resolve each intervening assignment in its
+                        // own module, stopping at the selected declaration.
+                        if !annotated && class != id && !syntax::private(name) {
+                            for &base in self
                                 .line(class)
                                 .iter()
                                 .skip(usize::from(skip))
                                 .take_while(|&&base| base != id)
-                                .any(|&base| {
-                                    self.class(base).is_some_and(|c| c.updates.contains(name))
-                                })
-                        {
-                            return None;
+                            {
+                                let branch = self.class(base)?;
+                                if branch.updates.contains(name) {
+                                    return None;
+                                }
+                                let Some(Member::Field {
+                                    value,
+                                    neutral: false,
+                                    ..
+                                }) = branch.members.get(name)
+                                else {
+                                    continue;
+                                };
+                                let assigned =
+                                    self.eval(base.0, value.as_ref()?, Some(class), depth + 1)?;
+                                if assigned != inferred {
+                                    return None;
+                                }
+                            }
                         }
-                        value(v).filter(|v| !self.answers(id, member, v, instance))
+                        (!self.answers(id, member, &inferred, instance)).then_some(inferred)
                     }
                     Member::Property(v) if instance => value(v),
                     Member::Method(Some(result)) => {
