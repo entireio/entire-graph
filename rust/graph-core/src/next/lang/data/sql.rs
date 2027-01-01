@@ -17,6 +17,8 @@ pub(crate) mod fallback;
 mod grammar;
 #[path = "sql/lists.rs"]
 mod lists;
+#[path = "sql/mysql.rs"]
+mod mysql;
 #[path = "sql/names.rs"]
 pub(crate) mod names;
 #[path = "sql/oracle.rs"]

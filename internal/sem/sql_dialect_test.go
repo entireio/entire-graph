@@ -411,17 +411,18 @@ func TestSQLChangesAgreeWithTheSnapshot(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(nextEnv, "data")
 	repo := cacheTestRepo(t)
+	// Without its neighbours this is a parse error, and so a warning.
 	write(t, repo, "db/a.sql", fmt.Sprintf(sqlMySQL, "a"))
 	write(t, repo, "db/b.sql", fmt.Sprintf(sqlMySQL, "b"))
-	write(t, repo, "db/f.sql", "CREATE FUNCTION f() RETURNS INT RETURN 1;\n")
+	write(t, repo, "db/f.sql", "CREATE FUNCTION f() RETURNS INT DETERMINISTIC RETURN 1;\n")
 	// The files here show that the directory is not named after the system.
 	for _, name := range []string{"c", "d", "e"} {
 		write(t, repo, "Oracle/"+name+".sql", fmt.Sprintf(sqlMySQL, name))
 	}
-	write(t, repo, "Oracle/g.sql", "CREATE FUNCTION g() RETURNS INT RETURN 1;\n")
+	write(t, repo, "Oracle/g.sql", "CREATE FUNCTION g() RETURNS INT DETERMINISTIC RETURN 1;\n")
 	ancestorTestCommit(t, repo, "base")
-	write(t, repo, "db/f.sql", "CREATE FUNCTION f() RETURNS INT RETURN 2;\n")
-	write(t, repo, "Oracle/g.sql", "CREATE FUNCTION g() RETURNS INT RETURN 2;\n")
+	write(t, repo, "db/f.sql", "CREATE FUNCTION f() RETURNS INT DETERMINISTIC RETURN 2;\n")
+	write(t, repo, "Oracle/g.sql", "CREATE FUNCTION g() RETURNS INT DETERMINISTIC RETURN 2;\n")
 	ancestorTestCommit(t, repo, "head")
 	snap, err := BuildProviderSnapshot(t.Context(), repo, "v")
 	if err != nil {
