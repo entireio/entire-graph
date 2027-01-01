@@ -761,6 +761,8 @@ fn resolve_runtime(
         emit(r)
     };
     let rust = symbols::structural(inv, &mut observe);
+    let mut detached = edges::python_fields::Detached::new(inv);
+    let inv = &mut *detached;
     let mut routes = registrations(inv, &mut observe);
     if !routes.failures.is_empty() {
         for failure in routes.failures.drain(..) {

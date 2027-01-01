@@ -155,7 +155,7 @@ fn module_imports(root: Node, src: &[u8]) -> ModuleImports {
     out
 }
 
-fn literal_all(root: Node, src: &[u8]) -> Option<Vec<String>> {
+pub(super) fn literal_all(root: Node, src: &[u8]) -> Option<Vec<String>> {
     let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
     // __all__ is read at module level only. Any form other than a literal
     // list or tuple of plain strings leaves it unknown.
@@ -499,6 +499,33 @@ fn projection(file: &super::File) -> Option<&Projection> {
     file.facts.as_ref()?.python.as_deref()
 }
 
+/// A reader follows module bindings and class members, including the
+/// inferred results of assignments in methods. Exclude access sites and
+/// source positions. Map iteration order must not affect the digest.
+pub(super) fn field_stamp(fields: &super::python_fields::Facts) -> Option<[u8; 32]> {
+    use crate::incremental::record;
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+
+    let mut hash = Sha256::new();
+    record(&mut hash, fields.module.iter().collect::<BTreeMap<_, _>>())?;
+    record(&mut hash, &fields.stars)?;
+    for class in &fields.classes {
+        let members = class.members.iter().collect::<BTreeMap<_, _>>();
+        record(
+            &mut hash,
+            (
+                &class.name,
+                &class.bases,
+                &class.metaclass,
+                members,
+                &class.updates,
+            ),
+        )?;
+    }
+    Some(hash.finalize().into())
+}
+
 /// Inputs used by another Python module. Keep fallback-sensitive class
 /// headers and inferred singleton exports on the full-source path.
 pub(crate) fn export_stamp(file: &super::File) -> Option<[u8; 32]> {
@@ -522,6 +549,10 @@ pub(crate) fn export_stamp(file: &super::File) -> Option<[u8; 32]> {
         return None;
     }
     let mut hash = Sha256::new();
+    record(
+        &mut hash,
+        file.facts.as_ref()?.python_field_stamp.as_deref()?,
+    )?;
     let mut exports = projection.exports.iter().collect::<Vec<_>>();
     // Collection iterates the module frame's binding map. Each name
     // appears once, at its last assignment or declaration.

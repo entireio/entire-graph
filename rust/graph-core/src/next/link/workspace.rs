@@ -149,6 +149,10 @@ pub(crate) fn resolution_candidate(f: &File) -> bool {
 
 #[path = "../lang/python/bindings.rs"]
 mod python;
+#[path = "../lang/python/field_links.rs"]
+pub(crate) mod python_fields;
+#[cfg(test)]
+use crate::next::link::resolve_with_sites as resolve_field_fixture;
 #[path = "../lang/python/imports.rs"]
 mod python_modules;
 #[path = "reach.rs"]
@@ -339,6 +343,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         });
     let c = inv.full.then(|| full_c::Index::new(inv, &type_imports.cpp));
     let mut failures = modules.js_maps.failures.clone();
+    let python_fields = python_fields::Fields::new(inv, modules, &mut failures);
     let tables = inv.full.then(|| sql_tables::Tables::new(inv));
     let mut ruby_masks = HashMap::new();
     for f in inv.files.iter().filter(|f| !f.skip && f.language == "Ruby") {
@@ -896,6 +901,9 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         }
         if inv.full && rules.names == Names::Python {
             calls.python_value_references(emit);
+            if let Some(fields) = &python_fields {
+                fields.resolve(index_file, offsets, sites, emit);
+            }
         }
         if inv.full && f.language == "Java" {
             let declared = || {

@@ -447,7 +447,9 @@ Relation vocabulary:
 - `READS_FIELD` / `WRITES_FIELD` / `ACCESSES` — a function/method reads, writes
   (assignment target), or takes the address of a field. The `receiver.field`
   access is resolved to a known local field via the receiver's type (this/self,
-  a Go method receiver variable, or a constructor-assigned local). Accesses with
+  a Go method receiver variable, or a constructor-assigned local). For Python
+  the receiver can also be an annotated name or another expression whose class
+  is known, and the field can belong to a base class in the repository. Accesses with
   an unresolved/dynamic receiver, or to a name that is not a known field, are
   skipped — no guessed edges. Bare implicit-`this` access (no `receiver.`) is
   not resolved in this pass. In full-profile snapshots `READS_FIELD` also

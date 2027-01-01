@@ -97,6 +97,9 @@ fn apply_declarations(
     if let Some(facts) = parsed.rattle.filter(|_| !syntax_only) {
         f.facts.get_or_insert_with(Default::default).rattle = Some(facts);
     }
+    if !syntax_only && parsed.python_field_stamp.is_some() {
+        f.facts.get_or_insert_with(Default::default).python_field_stamp = parsed.python_field_stamp;
+    }
     if !syntax_only && !parsed.component_calls.is_empty() {
         f.facts.get_or_insert_with(Default::default).component_calls =
             Some(parsed.component_calls.into_boxed_slice());

@@ -3,7 +3,7 @@
 use super::*;
 
 extern "C" {
-    fn ts_node_parent(n: Node) -> Node;
+    pub(super) fn ts_node_parent(n: Node) -> Node;
 }
 
 fn owns(outer: Node, inner: Node, src: &[u8]) -> bool {

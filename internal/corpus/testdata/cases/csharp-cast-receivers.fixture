@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Casts.cs" 888
+namespace Casts;
+interface IJob { void Run(); }
+class Worker : IJob { public void Run() {} }
+class Job { public void Run() {} }
+class Special : Job { public new void Run() {} }
+class T { public void Run() {} }
+class Use
+{
+    Job target = new Job();
+    void Inferred(object input) { var job = (Job)input; job.Run(); }
+    void Wrapped(object input) { var target = (((Special)input!)!)!; target.Run(); }
+    void Upcast() { var target = (Job)new Special(); target.Run(); }
+    void Explicit(object input) { Job target = (Special)input; target.Run(); }
+    void Nested(object input) { var target = (Job)((Special)input)!; target.Run(); }
+    void Contract(object input) { var target = (IJob)input; target.Run(); }
+    void Unknown(object input) { var target = (MissingJob)input; target.Run(); }
+    void Parameter<T>(object input) where T : IJob { var target = (T)input; target.Run(); }
+}
+

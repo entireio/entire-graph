@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=10 relations=18 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=11 relations=22 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a.py" Python
 file "ctl.py" Python
@@ -6,6 +6,7 @@ symbol Python:a.py:function:get 1-2 "def get(k)"
 symbol Python:a.py:function:helper 4-5 "def helper()"
 symbol Python:a.py:class:Store 7-17 "class Store"
 symbol Python:a.py:method:Store.__init__ 8-9 "def __init__(self, s)" qualified "Store.__init__" in Python:a.py:class:Store
+symbol Python:a.py:field:Store.store 9-9 "store" qualified "Store.store" in Python:a.py:class:Store
 symbol Python:a.py:method:Store.a 10-11 "def a(self, d)" qualified "Store.a" in Python:a.py:class:Store
 symbol Python:a.py:method:Store.b 12-13 "def b(self)" qualified "Store.b" in Python:a.py:class:Store
 symbol Python:a.py:method:Store.c 14-15 "def c(self, x)" qualified "Store.c" in Python:a.py:class:Store
@@ -13,6 +14,7 @@ symbol Python:a.py:method:Store.real 16-17 "def real(self)" qualified "Store.rea
 symbol Python:ctl.py:class:S2 1-3 "class S2"
 symbol Python:ctl.py:method:S2.a 2-3 "def a(self, d)" qualified "S2.a" in Python:ctl.py:class:S2
 CALLS Python:a.py:method:Store.real -> Python:a.py:function:get exact 0.92 file/symbol
+CONTAINS Python:a.py:class:Store -> Python:a.py:field:Store.store exact 1 file/symbol
 CONTAINS Python:a.py:class:Store -> Python:a.py:method:Store.__init__ exact 1 file/symbol
 CONTAINS Python:a.py:class:Store -> Python:a.py:method:Store.a exact 1 file/symbol
 CONTAINS Python:a.py:class:Store -> Python:a.py:method:Store.b exact 1 file/symbol
@@ -21,6 +23,7 @@ CONTAINS Python:a.py:class:Store -> Python:a.py:method:Store.real exact 1 file/s
 CONTAINS Python:ctl.py:class:S2 -> Python:ctl.py:method:S2.a exact 1 file/symbol
 DATA_FLOWS Python:a.py:function:get -> Python:a.py:method:Store.real exact 0.75 file/symbol
 DEFINES file:a.py -> Python:a.py:class:Store exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:field:Store.store exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:function:get exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:function:helper exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:method:Store.__init__ exact 1 file/symbol
@@ -30,4 +33,6 @@ DEFINES file:a.py -> Python:a.py:method:Store.c exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:method:Store.real exact 1 file/symbol
 DEFINES file:ctl.py -> Python:ctl.py:class:S2 exact 1 file/symbol
 DEFINES file:ctl.py -> Python:ctl.py:method:S2.a exact 1 file/symbol
-records sha256 756911e5de3a1ace0181445012abb22e1ca0858743ee194e8602232cd70fa6b6
+READS_FIELD Python:a.py:method:Store.b -> Python:a.py:field:Store.store type_inferred 0.9 file/symbol
+WRITES_FIELD Python:a.py:method:Store.__init__ -> Python:a.py:field:Store.store type_inferred 0.9 file/symbol
+records sha256 9b148dde54d6adf9077db4d3da824f500a67efe16345bec64316822c3d629c85

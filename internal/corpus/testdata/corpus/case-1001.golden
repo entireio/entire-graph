@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=36 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=13 relations=42 partial_failures=0 completeness=ok
 languages Python=semantic
 file "repo.py" Python
 file "service.py" Python
@@ -11,6 +11,7 @@ symbol Python:repo.py:method:TaskRepository.get 7-8 "def get(self, key) -> Task"
 symbol Python:repo.py:method:TaskRepository.all 10-11 "def all(self)" qualified "TaskRepository.all" in Python:repo.py:class:TaskRepository
 symbol Python:service.py:class:TaskService 3-15 "class TaskService"
 symbol Python:service.py:method:TaskService.__init__ 4-5 "def __init__(self, repository: TaskRepository)" qualified "TaskService.__init__" in Python:service.py:class:TaskService
+symbol Python:service.py:field:TaskService.repository 5-5 "repository" qualified "TaskService.repository" in Python:service.py:class:TaskService
 symbol Python:service.py:method:TaskService.create_task 7-8 "def create_task(self, t)" qualified "TaskService.create_task" in Python:service.py:class:TaskService
 symbol Python:service.py:method:TaskService.complete_task 10-12 "def complete_task(self, key)" qualified "TaskService.complete_task" in Python:service.py:class:TaskService
 symbol Python:service.py:method:TaskService.pending_tasks 14-15 "def pending_tasks(self)" qualified "TaskService.pending_tasks" in Python:service.py:class:TaskService
@@ -25,6 +26,7 @@ CONSTRUCTS Python:repo.py:method:TaskRepository.get -> Python:task.py:class:Task
 CONTAINS Python:repo.py:class:TaskRepository -> Python:repo.py:method:TaskRepository.add exact 1 file/symbol
 CONTAINS Python:repo.py:class:TaskRepository -> Python:repo.py:method:TaskRepository.all exact 1 file/symbol
 CONTAINS Python:repo.py:class:TaskRepository -> Python:repo.py:method:TaskRepository.get exact 1 file/symbol
+CONTAINS Python:service.py:class:TaskService -> Python:service.py:field:TaskService.repository exact 1 file/symbol
 CONTAINS Python:service.py:class:TaskService -> Python:service.py:method:TaskService.__init__ exact 1 file/symbol
 CONTAINS Python:service.py:class:TaskService -> Python:service.py:method:TaskService.complete_task exact 1 file/symbol
 CONTAINS Python:service.py:class:TaskService -> Python:service.py:method:TaskService.create_task exact 1 file/symbol
@@ -36,6 +38,7 @@ DEFINES file:repo.py -> Python:repo.py:method:TaskRepository.add exact 1 file/sy
 DEFINES file:repo.py -> Python:repo.py:method:TaskRepository.all exact 1 file/symbol
 DEFINES file:repo.py -> Python:repo.py:method:TaskRepository.get exact 1 file/symbol
 DEFINES file:service.py -> Python:service.py:class:TaskService exact 1 file/symbol
+DEFINES file:service.py -> Python:service.py:field:TaskService.repository exact 1 file/symbol
 DEFINES file:service.py -> Python:service.py:function:control exact 1 file/symbol
 DEFINES file:service.py -> Python:service.py:method:TaskService.__init__ exact 1 file/symbol
 DEFINES file:service.py -> Python:service.py:method:TaskService.complete_task exact 1 file/symbol
@@ -49,8 +52,12 @@ IMPORTS file:service.py -> external:import:repo.TaskRepository name_only 0.8 ext
 IMPORTS file:service.py -> file:repo.py import_resolved 0.88 module/file
 PARAM_TYPE Python:service.py:function:control -> Python:repo.py:class:TaskRepository import_resolved 0.85 module/symbol
 PARAM_TYPE Python:service.py:method:TaskService.__init__ -> Python:repo.py:class:TaskRepository import_resolved 0.85 module/symbol
+READS_FIELD Python:service.py:method:TaskService.complete_task -> Python:service.py:field:TaskService.repository type_inferred 0.9 file/symbol
+READS_FIELD Python:service.py:method:TaskService.create_task -> Python:service.py:field:TaskService.repository type_inferred 0.9 file/symbol
+READS_FIELD Python:service.py:method:TaskService.pending_tasks -> Python:service.py:field:TaskService.repository type_inferred 0.9 file/symbol
 RETURNS_TYPE Python:repo.py:method:TaskRepository.get -> Python:task.py:class:Task import_resolved 0.85 module/symbol
 USES_TYPE Python:repo.py:method:TaskRepository.get -> Python:task.py:class:Task import_resolved 0.85 module/symbol
 USES_TYPE Python:service.py:function:control -> Python:repo.py:class:TaskRepository import_resolved 0.85 module/symbol
 USES_TYPE Python:service.py:method:TaskService.__init__ -> Python:repo.py:class:TaskRepository import_resolved 0.85 module/symbol
-records sha256 b4a2268901b0914f9219c831f986c93ead5c20cacf74da2178f85efaefda7262
+WRITES_FIELD Python:service.py:method:TaskService.__init__ -> Python:service.py:field:TaskService.repository type_inferred 0.9 file/symbol
+records sha256 ba3c740037aa931207bc56f46d969a82089795e071a885f9ce7d2d83596c967d

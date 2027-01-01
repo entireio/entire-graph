@@ -59,6 +59,9 @@ pub(crate) mod laravel;
 pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 mod proto;
+// Compile the Python family rules against this engine’s own types.
+#[path = "next/lang/python/fields.rs"]
+pub(crate) mod python_fields;
 pub(crate) mod python_scopes;
 pub(crate) mod qml;
 mod recovery;
@@ -1084,6 +1087,9 @@ fn parse_masked(
             }
         }
         blocks::entities(root, src, lang, &mut parsed.entities);
+        if lang == Language::Python {
+            python_fields::entities(root, src, &out, &mut parsed.entities);
+        }
         if dialect == Some(dialect::Dialect::Rattle) && pass == 0 {
             rattle::declarations(root, src, path, &mut parsed);
         }

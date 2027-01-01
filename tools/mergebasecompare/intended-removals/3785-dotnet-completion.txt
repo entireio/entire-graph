@@ -1,0 +1,4 @@
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.ChangedGate" -> "C#:Deferred.cs:method:Child.Run" # The local now holds an unknown task, so the unawaited setter can suspend before assigning Child.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Forced" -> "C#:Deferred.cs:method:Child.Run" # Forced yielding can defer the assignment even when the task has already completed.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.SuppressedReset" -> "C#:Deferred.cs:method:Child.Run" # The later assignment constructs Base. Postfix null suppression preserves that value.
+cases/csharp-deferred-callbacks full relation CALLS "C#:Deferred.cs:method:Work.Unobserved" -> "C#:Deferred.cs:method:Child.Run" # Configuring the task without awaiting it does not wait for the assignment of Child.

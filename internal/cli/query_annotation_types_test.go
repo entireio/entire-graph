@@ -21,7 +21,20 @@ import (
 // Candidates, order and scores must match exactly.
 func TestQueryRanksAsIfAnnotationTypesWereAbsent(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile(filepath.Join("testdata", "search-annotation-types", "main-results.json"))
+	queryRanksAsRecorded(t, "search-annotation-types")
+}
+
+// TestQueryRanksAsIfPythonFieldsWereAbsent is the same for the fields of
+// Python classes. The classes of testdata/search-python-fields hold fields
+// named like the questions, next to the methods that answer them.
+func TestQueryRanksAsIfPythonFieldsWereAbsent(t *testing.T) {
+	t.Parallel()
+	queryRanksAsRecorded(t, "search-python-fields")
+}
+
+func queryRanksAsRecorded(t *testing.T, fixture string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", fixture, "main-results.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +42,7 @@ func TestQueryRanksAsIfAnnotationTypesWereAbsent(t *testing.T) {
 	if err := json.Unmarshal(data, &want); err != nil {
 		t.Fatal(err)
 	}
-	repo := fixtureRepo(t, filepath.Join("testdata", "search-annotation-types", "repo"), "repo")
+	repo := fixtureRepo(t, filepath.Join("testdata", fixture, "repo"), "repo")
 	cache := t.TempDir()
 	for key, results := range want {
 		mode, rest, _ := strings.Cut(key, "|")
