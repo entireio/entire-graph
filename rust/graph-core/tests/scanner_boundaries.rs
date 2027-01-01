@@ -55,7 +55,21 @@ fn names<'a>(rows: &'a [Value], path: &str) -> Vec<&'a str> {
 
 #[test]
 fn ruby_strings_keep_methods_and_calls() {
-    let cases = ["append", "twice", "leading", "nested", "empty"];
+    let cases = [
+        "append",
+        "twice",
+        "leading",
+        "nested",
+        "empty",
+        "inline",
+        "leadindent",
+        "collision",
+        "emptyinterp",
+        "emptyesc",
+        "param",
+        "receiver",
+        "shadow",
+    ];
     let files: Vec<_> = cases
         .iter()
         .map(|name| {
@@ -86,6 +100,21 @@ fn ruby_strings_keep_methods_and_calls() {
 #[test]
 fn delimiter_state_round_trips() {
     let mut files = Vec::new();
+    for (i, text) in [
+        "puts <<~\"\"\nhello\n  \n",
+        "puts <<-''\nhello\n\t\n",
+        "puts <<~\" \tEND\"\nhello\n   \tEND\n",
+        &format!("items = []\n{}", "items <<\"text\"\n".repeat(256)),
+    ]
+    .iter()
+    .enumerate()
+    {
+        files.push((
+            format!("extra{i}.rb"),
+            "Ruby",
+            format!("{text}def after; end\n"),
+        ));
+    }
     for n in [
         127, 128, 129, 254, 255, 256, 257, 300, 1000, 1011, 1012, 1018, 1019, 1020, 1023, 1024,
         1025, 1200,
@@ -149,6 +178,15 @@ fn broken_classes_recover_at_statement_boundaries() {
         for (name, body) in [
             ("flat", "x=/[;".repeat(40)),
             ("lines", "x=/[;\n".repeat(40)),
+            ("middle", "x=/[; function middle() {} x=/[;".into()),
+            ("middle_prefix", "x=/a[; function middle() {}".into()),
+            ("middle_escape", r"x=/\d[; function middle() {}".into()),
+            ("middle_sep", "x=/[;\u{2028}function middle() {}".into()),
+            (
+                "middle_array",
+                "oops = ;\nlet a = [function middle() { before() },\n  3];".into(),
+            ),
+            ("valid_prefix", r"const ok = /a[;\/\]]/;".into()),
             ("valid", r"const ok = /[;\/\]]/;".into()),
         ] {
             files.push((
@@ -159,11 +197,20 @@ fn broken_classes_recover_at_statement_boundaries() {
         }
     }
     scan(&files, |rows, failures| {
-        assert_eq!(failures.len(), 6, "{failures:?}");
+        assert_eq!(
+            failures.len(),
+            files
+                .iter()
+                .filter(|(path, _, _)| !path.starts_with("valid"))
+                .count(),
+            "{failures:?}"
+        );
         for (path, _, _) in &files {
             let found = names(rows, path);
             assert!(
-                found.contains(&"before") && found.contains(&"after"),
+                found.contains(&"before")
+                    && found.contains(&"after")
+                    && (!path.starts_with("middle") || found.contains(&"middle")),
                 "{path}: {found:?}"
             );
             assert_eq!(

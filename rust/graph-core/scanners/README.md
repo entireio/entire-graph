@@ -2,8 +2,16 @@
 
 The build reads the pinned scanner sources, applies the changes here in
 the build directory and compiles each copy against its own header. Both
-extraction routes receive the same recovered tree. When refreshing a pin,
-review the splice points and run the scanner boundary tests.
+extraction routes receive the same recovered tree. The build verifies the full
+source digest before applying any edits, including the shared scanner header
+in each TypeScript grammar. When refreshing a pin, compare the original
+scanner with the generated `OUT_DIR/<name>_scanner.c`, review the splice
+points and token tables, update the digests and run the boundary tests.
+
+These changes apply to the Rust companion. The frozen Go rollback
+(`ENTIRE_GRAPH_ENGINE=go`) and direct in-process Go parsers still use the
+original Ruby, HCL and JavaScript family scanners. They remain affected
+by the original delimiter and regex recovery problems.
 
 Ruby previously stored the word size in one byte. With no open literal,
 the state needs two counts, four fields and the word. At 256 characters
@@ -21,17 +29,27 @@ allocation budget. HCL used to reject words longer than `CHAR_MAX` even
 though its length field was wider.
 
 Ruby queues sibling words before any suspended parent, retains required
-leading spaces, and recognizes a quoted empty word on a blank line. A
-quoted operand with no terminating line leaves the shift token available
-for string appends.
+leading spaces and checks terminators only at physical line starts. Empty
+words end on a blank line, allowing indentation for `<<-` and `<<~`.
+Only consumed bytes count as content when interpolation resumes.
+
+For ambiguous plain quoted operands, the worker first parses shifts.
+A single syntax tree walk records the operator positions of local
+appends using assignments and parameters in scope. One replay uses those
+positions to distinguish appends from commands taking heredocs. Both passes
+share the file deadline. Neither scans the remaining file for each opener.
 
 In the JavaScript, TypeScript and TSX grammars, a failed character class
 used to rewind to the opening bracket and retry an array expression in
 error recovery. A long line could be scanned again from each bracket.
-The external scanner now handles this failure in the regex pattern state.
-It leaves the statement separator and the missing slash for the parser.
-A closed class still takes the generated grammar path.
+The scanner skips the all-tokens recovery state. In a regex it follows
+escapes and classes up to the closing slash or a line terminator. For an
+unclosed class it remembers the failed interval and leaves the first
+unescaped statement separator and the missing slash for the parser.
+Closed classes still take the generated grammar path.
 
-Run the integration target `scanner_boundaries` for both routes. On an
+The library test `regex_recovery_work_is_linear` checks parser actions and
+lexer operations at two sizes in CI. Run the integration target
+`scanner_boundaries` for both routes. On an
 idle machine, `python3 scripts/check-regex-growth.py ./standalone-graph`
 checks CPU and peak resident memory for two sizes of each malformed input.

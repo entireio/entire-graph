@@ -70,7 +70,7 @@ def main():
     parser.add_argument("companion", type=Path)
     args = parser.parse_args()
     for suffix in ("ts", "tsx", "js"):
-        for line in (b"x=/[;\n", b"x=/[;"):
+        for line in (b"x=/[;\n", b"x=/[;", b"x=/a[;", b"x=/\\d[;\n"):
             results = []
             for count in (2048, 8192):
                 samples = [sample(args.companion.resolve(), suffix, line, count) for _ in range(3)]

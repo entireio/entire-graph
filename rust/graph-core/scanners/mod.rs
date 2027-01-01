@@ -107,17 +107,53 @@ pub fn compile(dir: &Path, grammar: &str) -> bool {
     let source = fs::read_to_string(dir.join("scanner.c"))
         .unwrap_or_else(|e| panic!("{name}: {e}"))
         .replace("\r\n", "\n");
+    // The edits below assume these exact scanner layouts and token tables.
+    // Fail closed on pin changes, including changes outside splice anchors.
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(source.as_bytes());
+    if matches!(name, "tsx" | "typescript") {
+        let header =
+            fs::read_to_string(dir.join("scanner.h")).unwrap_or_else(|e| panic!("{name}: {e}"));
+        digest.update(header.replace("\r\n", "\n").as_bytes());
+    }
+    let expected = match name {
+        "ruby" => "872f658b9a8c7ae8721b4a91beb00ace64a7d02f745d670a3159c91265461526",
+        "hcl" => "cabba57495dbee3a863bb374e7cda267b95d5b178bba19dcdf5b7941f58f0c3f",
+        "javascript" => "f28201ecd6b7fdf471346de4da02998e5e7e69cc37c1472a729f3a1e5befde97",
+        "typescript" => "f0ded842bd0ffd5a6b801ac0f2a160f58f1359a2e458c00bf401449d71411bcf",
+        "tsx" => "bf599c10558d51bbc588d7a58ad1b77469a90d38d4c9c768d909839127660cc8",
+        _ => unreachable!(),
+    };
+    assert_eq!(
+        digest
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+        expected,
+        "review changes to {name} scanner"
+    );
     let source = match name {
         "ruby" => ruby(source),
         "hcl" => hcl(source),
         _ => format!(
             r#"
+#define tree_sitter_{name}_external_scanner_create original_{name}_create
+#define tree_sitter_{name}_external_scanner_destroy original_{name}_destroy
 #define tree_sitter_{name}_external_scanner_scan original_{name}_scan
 {source}
 #undef tree_sitter_{name}_external_scanner_scan
+#undef tree_sitter_{name}_external_scanner_create
+#undef tree_sitter_{name}_external_scanner_destroy
+#include "alloc.h"
 {}
+void *tree_sitter_{name}_external_scanner_create(void) {{ return ts_calloc(1, sizeof(Unclosed)); }}
+void tree_sitter_{name}_external_scanner_destroy(void *p) {{ ts_free(p); }}
 bool tree_sitter_{name}_external_scanner_scan(void *p, TSLexer *lexer, const bool *valid) {{
-    if (valid[REGEX_PATTERN] && lexer->lookahead == '[') return unfinished_class(lexer);
+    // During error recovery all external tokens are valid.
+    if (valid[REGEX_PATTERN] && !(valid[TEMPLATE_CHARS] && valid[AUTOMATIC_SEMICOLON]))
+        return unfinished_class(p, lexer);
     return original_{name}_scan(p, lexer, valid);
 }}
 "#,
@@ -129,6 +165,7 @@ bool tree_sitter_{name}_external_scanner_scan(void *p, TSLexer *lexer, const boo
     fs::write(&path, source).unwrap_or_else(|e| panic!("{name}: {e}"));
     cc::Build::new()
         .include(dir)
+        .include(env::var_os("TREE_SITTER_DIR").expect("grammar runtime"))
         .warnings(false)
         .flag_if_supported("-std=gnu11")
         .opt_level(2)

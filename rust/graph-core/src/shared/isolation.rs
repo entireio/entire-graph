@@ -10,6 +10,10 @@ extern "C" {
     fn tree_sitter_c() -> *const c_void;
     fn tree_sitter_cpp() -> *const c_void;
     fn tree_sitter_antt() -> *const c_void;
+    fn graph_ruby_start(shifts: *const u8);
+    fn graph_ruby_needs_replay() -> bool;
+    #[cfg(test)]
+    static ts_current_malloc: unsafe extern "C" fn(usize) -> *mut c_void;
     fn graph_worker_init();
     fn graph_worker_begin(bytes: usize);
     fn graph_worker_check();
@@ -404,6 +408,78 @@ fn worker_process() {
     }
 }
 
+// Ruby lexes a quoted operand differently after a known local than after
+// a command. Walk the shift interpretation once, in declaration order.
+// Keep positions, not spellings, so shadowing cannot leak across scopes.
+fn ruby_local_shifts(root: Node, src: &[u8]) -> Vec<u8> {
+    use std::collections::HashSet;
+    let mut shifts = vec![0; src.len() + 1];
+    let mut scopes = vec![HashSet::new()];
+    let mut base = 0;
+    let mut todo = vec![(Some(root), base)];
+    while let Some((node, previous)) = todo.pop() {
+        let Some(node) = node else {
+            scopes.pop();
+            base = previous;
+            continue;
+        };
+        let children = node.children();
+        let scope = scopes.len() - 1;
+        match node.ty() {
+            b"method" | b"singleton_method" | b"class" | b"module" | b"singleton_class"
+            | b"block" | b"do_block" | b"lambda" => {
+                todo.push((None, base));
+                if !matches!(node.ty(), b"block" | b"do_block" | b"lambda") {
+                    base = scopes.len();
+                }
+                scopes.push(HashSet::new());
+            }
+            b"assignment" | b"operator_assignment" | b"for" => {
+                if let Some(left) = node.field(b"left").or_else(|| node.field(b"pattern")) {
+                    if left.ty() == b"identifier" {
+                        scopes[scope].insert(left.text(src));
+                    }
+                }
+            }
+            b"method_parameters"
+            | b"block_parameters"
+            | b"lambda_parameters"
+            | b"left_assignment_list"
+            | b"destructured_parameter" => {
+                for child in &children {
+                    if child.ty() == b"identifier" {
+                        scopes[scope].insert(child.text(src));
+                    } else if let Some(name) = child.field(b"name") {
+                        scopes[scope].insert(name.text(src));
+                    }
+                }
+            }
+            b"binary" => {
+                if let (Some(left), Some(op)) = (node.field(b"left"), node.field(b"operator")) {
+                    // A receiver-qualified command can also take a heredoc.
+                    // With an explicit argument list the call is already complete.
+                    let operand = match left.ty() {
+                        b"identifier" => scopes[base..]
+                            .iter()
+                            .rev()
+                            .any(|s| s.contains(left.text(src))),
+                        b"call" => {
+                            left.field(b"arguments").is_some() || left.field(b"block").is_some()
+                        }
+                        _ => true,
+                    };
+                    if op.ty() == b"<<" && operand {
+                        shifts[unsafe { ts_node_end_byte(op) } as usize] = 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        todo.extend(children.into_iter().rev().map(|n| (Some(n), base)));
+    }
+    shifts
+}
+
 pub fn serve() -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     static DEADLINE: AtomicU64 = AtomicU64::new(0);
@@ -476,12 +552,30 @@ pub fn serve() -> io::Result<()> {
                 match id[1] {
                     1 => std::process::abort(),
                     4 => graph_worker_timeout(),
+                    5 => {
+                        // The allocator must reject this before requesting memory.
+                        ts_current_malloc(usize::MAX);
+                    }
                     2 => std::thread::sleep(std::time::Duration::from_secs(30)),
                     _ => {}
                 }
             }
-            let tree =
-                ts_parser_parse_string(parser, std::ptr::null(), src.as_ptr().cast(), size as u32);
+            let ruby = grammar == tree_sitter_ruby();
+            if ruby {
+                graph_ruby_start(std::ptr::null());
+            }
+            let parse = || {
+                ts_parser_parse_string(parser, std::ptr::null(), src.as_ptr().cast(), size as u32)
+            };
+            let mut tree = parse();
+            if ruby && !tree.is_null() && graph_ruby_needs_replay() {
+                // Both passes share the same worker deadline and allocation cap.
+                let shifts = ruby_local_shifts(ts_tree_root_node(tree), &src);
+                ts_tree_delete(tree);
+                graph_ruby_start(shifts.as_ptr());
+                tree = parse();
+                graph_ruby_start(std::ptr::null());
+            }
             ts_parser_delete(parser);
             let len = if tree.is_null() {
                 0
@@ -520,32 +614,34 @@ pub fn serve() -> io::Result<()> {
 
 #[test]
 fn python_fault_is_confined_to_the_active_file() {
-    let mut file = File {
-        path: "fault.py".into(),
-        language: "Python".into(),
-        content: b"def answer(): return 42\n".to_vec(),
-        ..Default::default()
-    };
-    let parse = |f: &mut File| {
-        Parser::new(unsafe { tree_sitter_python() })
-            .parse(&f.content)
-            .is_some()
-    };
-    assert!(crate::process_guarded(&mut file, parse));
-    INJECT.set(1);
-    assert!(!crate::process_guarded(&mut file, parse));
-    assert!(file.skip);
-    assert_eq!(file.failures.len(), 1);
-    assert_eq!(file.failures[0].code, "E_PARSE_CRASH");
-    assert_eq!(file.failures[0].file_path, "fault.py");
-    let mut other = File {
-        path: "healthy.py".into(),
-        language: "Python".into(),
-        content: b"def other(): return 1\n".to_vec(),
-        ..Default::default()
-    };
-    assert!(crate::process_guarded(&mut other, parse));
-    assert!(other.failures.is_empty());
+    for (fault, code) in [(1, "E_PARSE_CRASH"), (5, "E_PARSE_MEMORY")] {
+        let mut file = File {
+            path: "fault.py".into(),
+            language: "Python".into(),
+            content: b"def answer(): return 42\n".to_vec(),
+            ..Default::default()
+        };
+        let parse = |f: &mut File| {
+            Parser::new(unsafe { tree_sitter_python() })
+                .parse(&f.content)
+                .is_some()
+        };
+        assert!(crate::process_guarded(&mut file, parse));
+        INJECT.set(fault);
+        assert!(!crate::process_guarded(&mut file, parse));
+        assert!(file.skip);
+        assert_eq!(file.failures.len(), 1);
+        assert_eq!(file.failures[0].code, code);
+        assert_eq!(file.failures[0].file_path, "fault.py");
+        let mut other = File {
+            path: "healthy.py".into(),
+            language: "Python".into(),
+            content: b"def other(): return 1\n".to_vec(),
+            ..Default::default()
+        };
+        assert!(crate::process_guarded(&mut other, parse));
+        assert!(other.failures.is_empty());
+    }
 }
 
 #[test]
@@ -661,4 +757,80 @@ fn receiver_worker_failure_uses_the_inventory_language() {
     assert_eq!(d.file_path, "scan");
     assert_eq!(d.language, "Ruby");
     assert_eq!(d.effect_scope, "file");
+}
+
+// Count lexer advances and parser actions independently. This catches both
+// repeated suffix scans and an expanding recovery stack without depending
+// on machine speed. Keep the native allocator and parser in a child.
+#[test]
+fn regex_recovery_work_is_linear() {
+    const CHILD: &str = "GRAPH_TEST_REGEX_WORK";
+    if std::env::var_os(CHILD).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "syntax::isolation::regex_recovery_work_is_linear",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    #[repr(C)]
+    struct Logger {
+        payload: *mut [u64; 2],
+        log: unsafe extern "C" fn(*mut [u64; 2], i32, *const c_char),
+    }
+    unsafe extern "C" fn count(payload: *mut [u64; 2], kind: i32, _: *const c_char) {
+        (*payload)[usize::from(kind != 0)] += 1;
+    }
+    extern "C" {
+        fn ts_parser_set_logger(parser: *mut c_void, logger: Logger);
+    }
+    unsafe {
+        graph_worker_init();
+        for grammar in [
+            tree_sitter_javascript(),
+            tree_sitter_typescript(),
+            tree_sitter_tsx(),
+        ] {
+            for unit in ["x=/[;", "x=/[;\n", "x=/a[;", "x=/\\d[;\n"] {
+                let work = |n| {
+                    let src = unit.repeat(n);
+                    graph_worker_begin(src.len());
+                    let parser = ts_parser_new();
+                    assert!(ts_parser_set_language(parser, grammar));
+                    ts_parser_set_timeout_micros(parser, TIMEOUT_MICROS);
+                    let mut totals = [0; 2];
+                    ts_parser_set_logger(
+                        parser,
+                        Logger {
+                            payload: &mut totals,
+                            log: count,
+                        },
+                    );
+                    let tree = ts_parser_parse_string(
+                        parser,
+                        std::ptr::null(),
+                        src.as_ptr().cast(),
+                        src.len() as u32,
+                    );
+                    assert!(!tree.is_null() && ts_node_has_error(ts_tree_root_node(tree)));
+                    ts_tree_delete(tree);
+                    ts_parser_delete(parser);
+                    totals
+                };
+                let small = work(64);
+                let large = work(256);
+                for (a, b) in small.into_iter().zip(large) {
+                    assert!(
+                        a > 0 && b > a && b <= 5 * a,
+                        "{unit:?}: {small:?} -> {large:?}"
+                    );
+                }
+            }
+        }
+    }
 }
