@@ -158,7 +158,7 @@ fn module_imports(root: Node, src: &[u8]) -> ModuleImports {
     out
 }
 
-fn literal_all(root: Node, src: &[u8]) -> Option<Vec<String>> {
+pub(super) fn literal_all(root: Node, src: &[u8]) -> Option<Vec<String>> {
     let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
     // __all__ is read at module level only. Any form other than a literal
     // list or tuple of plain strings leaves it unknown.

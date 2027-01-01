@@ -1000,9 +1000,7 @@ fn parse_masked(
         blocks::entities(root, src, lang, &mut parsed.entities);
         if lang == Language::Python {
             let fields = python_fields::entities(root, src, &out, &mut parsed.entities);
-            if fields.classes.iter().any(|c| !c.fields.is_empty()) {
-                parsed.python_field_stamp = python_scopes::field_stamp(&fields).map(Box::new);
-            }
+            parsed.python_field_stamp = python_scopes::field_stamp(&fields).map(Box::new);
         }
         if let Some(adapter) = alternate.filter(|_| pass == 0) {
             (adapter.declarations)(root, src, path, &mut parsed);

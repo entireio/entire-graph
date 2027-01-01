@@ -641,7 +641,27 @@ impl<'p, 'a> Fields<'p, 'a> {
                 };
                 let value = |e: &Option<Expr>| self.eval(id.0, e.as_ref()?, Some(class), depth + 1);
                 match member {
-                    Member::Field { value: v, .. } => {
+                    Member::Field {
+                        value: v,
+                        annotated,
+                        ..
+                    } => {
+                        // Keep the inherited field itself, but an update between
+                        // this receiver and its declaration can replace its value.
+                        if !annotated
+                            && class != id
+                            && !syntax::private(name)
+                            && self
+                                .line(class)
+                                .iter()
+                                .skip(usize::from(skip))
+                                .take_while(|&&base| base != id)
+                                .any(|&base| {
+                                    self.class(base).is_some_and(|c| c.updates.contains(name))
+                                })
+                        {
+                            return None;
+                        }
                         value(v).filter(|v| !self.answers(id, member, v, instance))
                     }
                     Member::Property(v) if instance => value(v),
@@ -687,7 +707,7 @@ impl<'p, 'a> Fields<'p, 'a> {
                 }
                 found
             }
-            None if name.starts_with('_') || facts.stars.is_empty() => None,
+            None if facts.stars.is_empty() => None,
             None => self.star(file, name, depth),
         });
         if complete {
@@ -709,6 +729,16 @@ impl<'p, 'a> Fields<'p, 'a> {
             let Some(facts) = self.files[at].as_ref() else {
                 continue;
             };
+            // Apply the export rule at every hop, including re-exports.
+            // The importing file's own __all__ only affects its consumers.
+            if at != file {
+                match &facts.all {
+                    Some(names) if !names.contains(name) => continue,
+                    None if facts.module.contains_key("__all__") => return None,
+                    None if name.starts_with('_') => continue,
+                    _ => {}
+                }
+            }
             if at != file && facts.module.contains_key(name) {
                 let Some(value) = self.global(at, name, depth + 1) else {
                     if !self.circular.get() {

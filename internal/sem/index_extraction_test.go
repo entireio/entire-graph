@@ -239,6 +239,41 @@ class Box:
 	}
 }
 
+// A module with no fields can change the receiver in an unchanged reader.
+// Keep both imports and the width of the alias fixed across the edit.
+func TestIndexPythonFieldlessAliasEdit(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, route := range []string{"off", "python", "all"} {
+		t.Run(route, func(t *testing.T) {
+			t.Setenv(nextEnv, route)
+			repo, dir := cacheTestRepo(t), t.TempDir()
+			const version = "python-alias"
+			write(t, repo, "typeset.py", "class Item: title = 1\nclass Peer: title = 2\n")
+			write(t, repo, "reader.py", "from factory import Current\ndef see(): return Current.title\n")
+			for _, name := range []string{"Item", "Peer"} {
+				write(t, repo, "factory.py", "from typeset import Item, Peer\nCurrent = "+name+"\n")
+				ancestorTestCommit(t, repo, name)
+				snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, ProviderSnapshotOptions{
+					Profile: ProfileFull,
+				}, dir)
+				if err != nil || hit {
+					t.Fatalf("alias %s hit=%v err=%v", name, hit, err)
+				}
+				var targets []string
+				for _, r := range snap.Relations {
+					if r.Type == "READS_FIELD" && strings.HasSuffix(r.FromID, ":see") {
+						targets = append(targets, r.ToID)
+					}
+				}
+				if len(targets) != 1 || !strings.HasSuffix(targets[0], ":field:"+name+".title") {
+					t.Fatalf("alias %s targets=%v", name, targets)
+				}
+				checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+			}
+		})
+	}
+}
+
 // The search index sorts relations. Replay restores the original provider
 // order and interleaves each file with its symbols before writing edges.
 func checkRoutedIndexReplay(t *testing.T, repo, dir, version string, header SnapshotHeader) {

@@ -157,7 +157,7 @@ fn module_imports(root: Node, src: &[u8]) -> ModuleImports {
     out
 }
 
-fn literal_all(root: Node, src: &[u8]) -> Option<Vec<String>> {
+pub(super) fn literal_all(root: Node, src: &[u8]) -> Option<Vec<String>> {
     let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
     // __all__ is read at module level only. Any form other than a literal
     // list or tuple of plain strings leaves it unknown.
@@ -514,7 +514,10 @@ pub(super) fn field_stamp(fields: &super::python_fields::Facts) -> Option<[u8; 3
     record(&mut hash, &fields.stars)?;
     for class in &fields.classes {
         let members = class.members.iter().collect::<BTreeMap<_, _>>();
-        record(&mut hash, (&class.name, &class.bases, members))?;
+        record(
+            &mut hash,
+            (&class.name, &class.bases, members, &class.updates),
+        )?;
     }
     Some(hash.finalize().into())
 }
@@ -542,9 +545,10 @@ pub(crate) fn export_stamp(file: &super::File) -> Option<[u8; 32]> {
         return None;
     }
     let mut hash = Sha256::new();
-    if file.symbols.iter().any(|s| s.kind == "field") {
-        record(&mut hash, file.facts.as_ref()?.python_field_stamp.as_deref()?)?;
-    }
+    record(
+        &mut hash,
+        file.facts.as_ref()?.python_field_stamp.as_deref()?,
+    )?;
     let mut exports = projection.exports.iter().collect::<Vec<_>>();
     // Collection iterates the module frame's binding map. Each name
     // appears once, at its last assignment or declaration.

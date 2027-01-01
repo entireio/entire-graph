@@ -1005,3 +1005,74 @@ def read(box: Box):
         ])
     );
 }
+
+#[test]
+fn wildcard_fields_follow_each_modules_exports() {
+    let rows = accesses(&[
+        ("a.py", "__all__ = []\nclass Account: balance = 1\n"),
+        ("b.py", "class Account: balance = 2\nclass _Hidden: balance = 3\n"),
+        ("c.py", "from b import *\n__all__ = ('Cash',)\nclass Cash: balance = 4\n"),
+        ("d.py", "from b import _Hidden\n__all__ = []\n__all__ += ['_Hidden']\n"),
+        ("both.py", "from b import *\nfrom a import *\n__all__ = []\ndef both(x: Account): return x.balance\n"),
+        ("empty.py", "from a import *\ndef empty(x: Account): return x.balance\n"),
+        ("public.py", "from b import *\ndef hidden(x: _Hidden): return x.balance\n"),
+        ("named.py", "from a import Account\ndef named(x: Account): return x.balance\n"),
+        ("nested.py", "from c import *\ndef nested(x: Account): return x.balance\ndef cash(x: Cash): return x.balance\n"),
+        ("listed.py", "from d import *\ndef listed(x: _Hidden): return x.balance\n"),
+    ]);
+    assert_eq!(
+        rows,
+        set(&[
+            "both > Account.balance",
+            "named > Account.balance",
+            "cash > Cash.balance",
+            "listed > _Hidden.balance",
+        ])
+    );
+}
+
+#[test]
+fn subclass_updates_only_hide_the_inferred_value_on_that_branch() {
+    let rows = accesses(&[
+        (
+            "base.py",
+            r#"class Account:
+    balance = 11
+    def __iadd__(self, other): return other
+class Root:
+    def __init__(self): self.owner = Account()
+"#,
+        ),
+        (
+            "child.py",
+            r#"from base import Account, Root
+class Derived(Root):
+    def advance(self, other): self.owner += other
+class Child(Derived): pass
+class Sibling(Root): pass
+class Reset(Derived):
+    owner = Account()
+def inherited(x: Derived): return x.owner.balance
+def further(x: Child): return x.owner.balance
+def original(x: Root): return x.owner.balance
+def sibling(x: Sibling): return x.owner.balance
+def reset(x: Reset): return x.owner.balance
+"#,
+        ),
+    ]);
+    assert_eq!(
+        rows,
+        set(&[
+            "Root.__init__ = Root.owner",
+            "Derived.advance = Root.owner",
+            "inherited > Root.owner",
+            "further > Root.owner",
+            "original > Root.owner",
+            "original > Account.balance",
+            "sibling > Root.owner",
+            "sibling > Account.balance",
+            "reset > Reset.owner",
+            "reset > Account.balance",
+        ])
+    );
+}

@@ -4,7 +4,7 @@
 //! lead to another module stay as written, and `edges::python_fields`
 //! resolves them against the workspace.
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 // Bounds for hostile input: how deep an expression is read, and how many
@@ -167,6 +167,8 @@ pub(crate) struct Class {
     pub bases: Vec<Option<Expr>>,
     pub members: HashMap<String, Member>,
     pub fields: Vec<(String, Declared)>,
+    /// An in-place operator can replace an inherited value without declaring a field.
+    pub updates: BTreeSet<String>,
 }
 
 /// What a top-level name of a module is bound to.
@@ -184,6 +186,8 @@ pub(crate) struct Facts {
     pub module: HashMap<String, Vec<Bound>>,
     /// The modules `from module import *` names.
     pub stars: Vec<String>,
+    /// A literal wildcard export list, including an explicitly empty one.
+    pub all: Option<HashSet<String>>,
     pub sites: Vec<Site>,
 }
 
@@ -244,8 +248,6 @@ struct Walker<'t> {
     // Class-body and method assignments of fields: class, name, what the
     // assignment declares and the value it gives.
     declared: Vec<(usize, &'t str, Declared, Given)>,
-    // An in-place operator can replace a value, but does not declare a field.
-    updates: HashSet<(usize, &'t str)>,
     others: Vec<(usize, &'t str, Member)>,
     // Class-body functions, whose results need every scope to be known.
     results: Vec<(usize, &'t str, Node, Decoration)>,
@@ -319,6 +321,8 @@ pub(crate) fn facts(
         classes: walker.classes,
         module,
         stars: walker.stars,
+        all: python_scopes::literal_all(root, source.as_bytes())
+            .map(|names| names.into_iter().collect()),
         sites,
     })
 }
@@ -337,13 +341,18 @@ pub(super) fn entities(
         .filter(|r| r.kind == super::Kind::Class)
         .filter_map(|r| Some((r.node.start(), out.names.get(r.name..r.name + r.len)?)))
         .collect();
-    if owners.is_empty() {
-        return Facts::default();
-    }
     // Offsets must stay those of the file, so malformed bytes are blanked.
     let text = blanked(src);
     let mut walker = Walker::new(&text);
     walker.bind(root);
+    // A module with no classes can still export a class alias or a factory.
+    if walker.classes.is_empty() {
+        return Facts {
+            module: walker.module(),
+            stars: walker.stars,
+            ..Facts::default()
+        };
+    }
     walker.accesses(root, None);
     let module = walker.module();
     walker.finish(&module);
@@ -396,7 +405,7 @@ pub(super) fn entities(
         classes: walker.classes,
         module,
         stars: walker.stars,
-        sites: Vec::new(),
+        ..Facts::default()
     }
 }
 
@@ -479,7 +488,6 @@ impl<'t> Walker<'t> {
             opened: HashMap::new(),
             classes: Vec::new(),
             declared: Vec::new(),
-            updates: HashSet::new(),
             others: Vec::new(),
             results: Vec::new(),
             headers: Vec::new(),
@@ -690,7 +698,8 @@ impl<'t> Walker<'t> {
                         if let Level::Class(owner) = self.scopes[holder].kind {
                             let name = unwrap_parens(left);
                             if is_named(name, b"identifier") {
-                                self.updates.insert((owner, self.text(name)));
+                                let name = self.text(name).to_owned();
+                                self.classes[owner].updates.insert(name);
                             }
                         }
                     }
@@ -1899,7 +1908,8 @@ impl<'t> Walker<'t> {
             // A deletion has no value. An augmented assignment has an
             // operand, but its result depends on the operator implementation.
             if value.is_some() {
-                self.updates.insert((owner, self.text(attribute)));
+                let name = self.text(attribute).to_owned();
+                self.classes[owner].updates.insert(name);
             }
             return;
         }
@@ -2067,7 +2077,7 @@ impl<'t> Walker<'t> {
         for ((owner, name), (declared, values, fixed)) in order {
             let annotated = fixed.is_some();
             let value = fixed.or_else(|| {
-                if self.updates.contains(&(owner, name)) {
+                if self.classes[owner].updates.contains(name) {
                     return None;
                 }
                 any(values.into_iter().collect::<Option<Vec<_>>>()?)
