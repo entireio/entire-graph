@@ -365,6 +365,21 @@ fn grouped(pattern: Node) -> bool {
     !pattern.all_children().iter().any(|c| c.ty() == b",")
 }
 
+// Python evaluates one right-hand side before binding any target. The
+// parser represents each successive target as a nested assignment.
+fn assignment_chain(mut n: Node, targets: &mut Vec<(Node, Node)>) -> Node {
+    targets.clear();
+    loop {
+        if let Some(left) = n.field(b"left") {
+            targets.push((n, left));
+        }
+        match n.field(b"right") {
+            Some(right) if right.ty() == b"assignment" => n = right,
+            _ => return n,
+        }
+    }
+}
+
 fn unwrap_parens(mut n: Node) -> Node {
     while matches!(n.ty(), b"parenthesized_expression" | b"type") {
         let Some(&inner) = parts(n).first() else {
@@ -504,23 +519,15 @@ pub(super) fn field_values(root: Node, entities: &[Entity], ranges: &mut [Range<
     let mut nodes = vec![root];
     let mut targets = Vec::new();
     let mut pairs = Vec::new();
-    'nodes: while let Some(n) = nodes.pop() {
+    while let Some(n) = nodes.pop() {
         if n.ty() != b"assignment" {
             nodes.extend(n.children());
             continue;
         }
-        // The parser nests b = value inside a = b = value. Walk the
-        // right spine once, without revisiting each suffix as a new chain.
-        targets.clear();
-        let mut value = n;
-        while value.ty() == b"assignment" {
-            let (Some(left), Some(right)) = (value.field(b"left"), value.field(b"right")) else {
-                continue 'nodes;
-            };
-            targets.push(left);
-            value = right;
-        }
-        for &target in &targets {
+        let Some(value) = assignment_chain(n, &mut targets).field(b"right") else {
+            continue;
+        };
+        for &(_, target) in &targets {
             // An ordinary field keeps its whole declaration, including its type.
             if targets.len() > 1 || target.ty() != b"identifier" {
                 pairs.push((target, value));
@@ -709,6 +716,8 @@ impl<'t> Walker<'t> {
     // First pass: every scope and what it binds.
     fn bind(&mut self, root: Node) {
         let mut functions = Vec::new();
+        let mut targets = Vec::new();
+        let mut aliases = HashSet::new();
         let mut stack = vec![(root, 0usize)];
         while let Some((n, mut scope)) = stack.pop() {
             let holder = self.holder(scope);
@@ -778,9 +787,26 @@ impl<'t> Walker<'t> {
                     }
                 }
                 b"assignment" | b"augmented_assignment" => {
-                    if let Some(left) = n.field(b"left") {
-                        let op = Operation::assignment(n);
-                        self.targets(holder, left, n.start(), op);
+                    let last = assignment_chain(n, &mut targets);
+                    let op = Operation::assignment(last);
+                    let right = last.field(b"right");
+                    let value = right.map(unwrap_parens);
+                    // Resolve the binding before even the first target can
+                    // shadow it, including in `run = alias = run`.
+                    let callable = value.filter(|&v| {
+                        matches!(self.scopes[holder].kind, Level::Class(_))
+                            && self.class_callable(
+                                holder,
+                                v,
+                                &aliases,
+                                last.field(b"type").is_some(),
+                            )
+                    });
+                    if let Some(v) = callable {
+                        aliases.insert(v.start());
+                    }
+                    for &(assignment, left) in &targets {
+                        self.targets(holder, left, assignment.start(), op);
                         if matches!(op, Operation::Augment) {
                             if let Level::Class(owner) = self.scopes[holder].kind {
                                 let name = unwrap_parens(left);
@@ -790,9 +816,13 @@ impl<'t> Walker<'t> {
                                 }
                             }
                         } else {
-                            self.class_body(holder, n, left);
+                            self.class_body(holder, assignment, left, value, callable.is_some());
                         }
                     }
+                    stack.extend(right.map(|r| (r, scope)));
+                    stack.extend(last.field(b"type").map(|ty| (ty, scope)));
+                    stack.extend(targets.iter().rev().map(|&(_, left)| (left, scope)));
+                    continue;
                 }
                 b"delete_statement" => {
                     for target in parts(n) {
@@ -941,10 +971,6 @@ impl<'t> Walker<'t> {
         let value = unwrap_parens(value);
         match value.ty() {
             b"none" => Bind::Neutral,
-            // `a = b = value` gives both names the last value.
-            b"assignment" => value
-                .field(b"right")
-                .map_or(Bind::Unknown, |inner| self.given(inner)),
             _ => Bind::Value(value),
         }
     }
@@ -1119,18 +1145,64 @@ impl<'t> Walker<'t> {
         }
     }
 
+    // An alias keeps the classification of the value it captured, even
+    // if the original name is later assigned a different value.
+    fn class_callable(
+        &self,
+        scope: usize,
+        value: Node,
+        aliases: &HashSet<usize>,
+        annotated: bool,
+    ) -> bool {
+        match value.ty() {
+            b"lambda" => !annotated,
+            b"identifier" => match self.scopes[scope]
+                .binds
+                .get(self.text(value))
+                .and_then(|b| b.last())
+            {
+                Some((_, Bind::Function(_) | Bind::Class(_))) => true,
+                Some((_, Bind::Value(v))) => aliases.contains(&v.start()),
+                _ => false,
+            },
+            b"call" => value.field(b"function").is_some_and(|f| {
+                matches!(
+                    self.origin(scope, f, 0),
+                    Some(
+                        ("builtins", "property" | "staticmethod" | "classmethod")
+                            | ("functools", "cached_property")
+                    )
+                )
+            }),
+            _ => false,
+        }
+    }
+
     // An assignment directly in a class body.
-    fn class_body(&mut self, scope: usize, n: Node, left: Node) {
+    fn class_body(
+        &mut self,
+        scope: usize,
+        n: Node,
+        left: Node,
+        value: Option<Node>,
+        callable: bool,
+    ) {
         let Level::Class(owner) = self.scopes[scope].kind else {
             return;
         };
-        let (ty, right) = (n.field(b"type"), n.field(b"right"));
-        let left = unwrap_parens(left);
+        let ty = n.field(b"type");
+        let mut left = unwrap_parens(left);
+        let mut span = n.start()..n.end();
+        while left.ty() == b"tuple_pattern" && grouped(left) {
+            let [inner] = parts(left)[..] else { return };
+            left = inner;
+            span = left.start()..left.end();
+        }
         if is_named(left, b"identifier") {
             let name = self.text(left);
             if name == "__slots__" {
-                if let Some(right) = right {
-                    self.slots(owner, right);
+                if let Some(value) = value {
+                    self.slots(owner, value);
                 }
                 self.others.push((owner, name, Member::Other));
                 return;
@@ -1138,25 +1210,6 @@ impl<'t> Walker<'t> {
             if name == "_" {
                 return;
             }
-            let value = right.map(unwrap_parens);
-            // A method under a second name, a descriptor built from
-            // functions, and a function value are no data.
-            let callable = value.is_some_and(|v| match v.ty() {
-                b"lambda" => ty.is_none(),
-                b"identifier" => self.scopes[scope]
-                    .binds
-                    .get(self.text(v))
-                    .and_then(|b| b.last())
-                    .is_some_and(|(_, b)| matches!(b, Bind::Function(_) | Bind::Class(_))),
-                b"call" => v.field(b"function").is_some_and(|f| {
-                    is_named(f, b"identifier")
-                        && matches!(
-                            self.text(f),
-                            "property" | "staticmethod" | "classmethod" | "cached_property"
-                        )
-                }),
-                _ => false,
-            });
             if callable {
                 self.others.push((owner, name, Member::Other));
                 return;
@@ -1171,7 +1224,7 @@ impl<'t> Walker<'t> {
             let declared = Declared {
                 origin: Origin::Class,
                 name: left.start()..left.end(),
-                span: n.start()..n.end(),
+                span,
                 ty: ty.map(|t| t.start()..t.end()),
             };
             self.declared.push((owner, name, declared, given));
@@ -1953,6 +2006,7 @@ impl<'t> Walker<'t> {
     // their own object. Without `wanted` only the latter are read.
     fn accesses(&mut self, root: Node, wanted: Option<&dyn Fn(&str) -> bool>) -> Vec<Site> {
         let mut sites = Vec::new();
+        let mut targets = Vec::new();
         let mut stack = vec![(root, 0usize, Operation::Read)];
         while let Some((n, mut scope, op)) = stack.pop() {
             let ty = n.ty();
@@ -1995,15 +2049,19 @@ impl<'t> Walker<'t> {
                     continue;
                 }
                 b"assignment" | b"augmented_assignment" => {
-                    stack.extend(n.field(b"right").map(|r| (r, scope, Operation::Read)));
+                    let last = assignment_chain(n, &mut targets);
+                    let operation = Operation::assignment(last);
+                    stack.extend(last.field(b"right").map(|r| (r, scope, Operation::Read)));
                     // Local variable annotations supply types but their
                     // expressions do not run in a function body.
                     if !matches!(self.scopes[scope].kind, Level::Function) {
-                        stack.extend(n.field(b"type").map(|ty| (ty, scope, Operation::Read)));
+                        stack.extend(last.field(b"type").map(|ty| (ty, scope, Operation::Read)));
                     }
                     stack.extend(
-                        n.field(b"left")
-                            .map(|l| (l, scope, Operation::assignment(n))),
+                        targets
+                            .iter()
+                            .rev()
+                            .map(|&(_, left)| (left, scope, operation)),
                     );
                     continue;
                 }
@@ -2168,7 +2226,7 @@ impl<'t> Walker<'t> {
         if inner.is_some_and(|class| class != owner) {
             return;
         }
-        let (annotation, mut value) = match op {
+        let (annotation, value) = match op {
             Operation::Annotate(ty) => (Some(ty), None),
             Operation::Assign { annotation, value } => (annotation, value),
             Operation::Augment => {
@@ -2179,10 +2237,6 @@ impl<'t> Walker<'t> {
             }
             Operation::Read | Operation::Delete => return,
         };
-        // Chained assignments give every target the final value.
-        while let Some(inner) = value.filter(|v| is_named(*v, b"assignment")) {
-            value = inner.field(b"right");
-        }
         let given = match (annotation, value.map(unwrap_parens)) {
             (Some(ty), _) => Given::Annotated(ty, scope),
             (None, Some(v)) if v.ty() == b"none" => Given::Neutral,

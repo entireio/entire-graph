@@ -2038,3 +2038,93 @@ def unknown(f: Lookalike): return f.current.balance
         ])
     );
 }
+
+#[test]
+fn method_aliases_use_the_value_before_any_target_is_bound() {
+    let files = [(
+        "model.py",
+        r#"class C:
+    def run(self): return 11
+    a = b = run
+    (left) = (right) = (run)
+    run = other = run
+    again = other
+    first = second = lambda self: 1
+    class Inner: pass
+    x = y = Inner
+def read(c: C):
+    return c.a, c.b, c.left, c.right, c.other, c.again, c.first, c.second, c.x, c.y
+def write(c: C): c.a = c.b
+"#,
+    )];
+    assert!(fields(&inventory(&files)).is_empty());
+    assert!(accesses(&files).is_empty());
+}
+
+#[test]
+fn chained_data_fields_keep_their_value_and_the_binding_at_assignment() {
+    let files = [(
+        "model.py",
+        r#"class Item:
+    ink = 22
+class C:
+    def run(self): return 11
+    alias = copy = run
+    run = 5
+    data = number = run
+    saved = copy
+    first = (second) = Item()
+    def fill(self):
+        self.left = self.right = Item()
+def read(c: C): return c.data, c.number, c.alias, c.copy, c.saved
+def typed(c: C): return c.first.ink
+def grouped(c: C): return c.second.ink
+def items(c: C): return c.left.ink, c.right.ink
+"#,
+    )];
+    assert_eq!(
+        accesses(&files),
+        set(&[
+            "read > C.data",
+            "read > C.number",
+            "typed > C.first",
+            "typed > Item.ink",
+            "grouped > C.second",
+            "grouped > Item.ink",
+            "C.fill = C.left",
+            "C.fill = C.right",
+            "items > C.left",
+            "items > C.right",
+            "items > Item.ink",
+        ])
+    );
+}
+
+#[test]
+fn chained_descriptors_require_the_resolved_factory() {
+    let files = [(
+        "model.py",
+        r#"from builtins import property as prop
+import functools
+class C:
+    def run(self): return 1
+    a = b = property(run)
+    c = d = (prop)(run)
+    e = f = staticmethod(run)
+    g = h = classmethod(run)
+    i = functools.cached_property(run)
+class Shadow:
+    def property(value): return value
+    left = right = property(11)
+def read(s: Shadow): return s.left, s.right
+"#,
+    )];
+    assert_eq!(
+        fields(&inventory(&files)),
+        set(&["12:Shadow.left", "12:Shadow.right"])
+    );
+    assert_eq!(
+        accesses(&files),
+        set(&["read > Shadow.left", "read > Shadow.right"])
+    );
+}

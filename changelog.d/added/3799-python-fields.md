@@ -24,7 +24,8 @@ subclasses keep their links.
 symbol or relation changes, and `query` ranks as before. A changed class-level
 value or annotation now shows in `diff` and `commit` as a change of the
 field instead of the class. An edit to a shared value in a chained
-assignment appears on each affected field. A name that one function,
+assignment appears on each affected field. Chained aliases of methods
+and descriptors stay out of the field list. A name that one function,
 method or class shares with fields still selects that definition in
 `def`, `neighbors`, `impact` and `path`. A `<file>:<line>` address inside a
 method still selects the method.
