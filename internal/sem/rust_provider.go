@@ -417,7 +417,7 @@ func (p *rustProvider) decode(ctx context.Context, v any) error {
 }
 
 // The companion classifies ambiguous sources it parses and also inspects
-// the prefix of a skipped Pascal include.
+// skipped Pascal includes (only a prefix is available for oversized files).
 func (r *providerFileResult) mayBeUnclassified() bool {
 	return pascalInclude(r.path, r.language) || (r.parsed && rustMayDeclineSource(r.path, r.language))
 }

@@ -1,5 +1,8 @@
 //! Committed provider inventory. Always use object IDs from a single pinned
 //! listing, including when a path contains a newline or collides on disk.
+#[cfg(windows)]
+#[path = "../../shared/console.rs"]
+pub(crate) mod console;
 #[path = "../../inventory/history.rs"]
 pub(crate) mod history;
 #[path = "../../inventory/languages.rs"]
@@ -27,22 +30,7 @@ const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetConsoleProcessList(processes: *mut u32, count: u32) -> u32;
-        }
-        // As in gitutil, let Git share an existing console for Ctrl-C.
-        // A windowless console also counts. A short buffer returns the
-        // required count, so one slot suffices to test for attachment.
-        let mut pid = 0;
-        // SAFETY: pid provides one writable DWORD for the duration of the call.
-        if unsafe { GetConsoleProcessList(&mut pid, 1) } == 0 {
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-    }
+    console::hide_if_detached(&mut cmd);
     for (name, _) in std::env::vars_os() {
         if name
             .to_string_lossy()

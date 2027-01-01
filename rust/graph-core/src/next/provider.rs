@@ -73,8 +73,8 @@ impl Source {
         let content = decoded.as_deref().unwrap_or(&raw);
         // Preserve frame order through the file response. An unclassified
         // ambiguous extension has no public file or resolver entry.
-        // For skipped .inc files the host sends the minified source or
-        // a bounded prefix for binary or oversized input.
+        // Only oversized .inc files use a prefix. Binary and minified
+        // includes still need the full input for classification.
         let unclassified = if !failures.is_empty() || self.cached.is_some() {
             false
         } else if self.language == "Pascal" {

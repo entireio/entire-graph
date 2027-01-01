@@ -403,6 +403,8 @@ Each parsing thread reuses a child process for native grammar calls. The
 child receives source bytes and returns an immutable syntax tree. A crash
 discards the active file's partial declarations. The next file gets a new
 worker. If the provider itself dies, the command reports its exit status.
+On Windows, workers share the provider's console when it has one, including
+a windowless console. A detached provider starts workers without a window.
 
 The native allocator limits live allocations, including tree transfer
 storage, to 128 MiB plus 1 KiB per input byte, capped at 512 MiB.
@@ -422,7 +424,10 @@ available declarations, including cached ones, and reports `E_PARSE_TIMEOUT`.
 Separate relation-phase scans have deadlines of at most five seconds each.
 
 Shared extensions are classified before a binary skip, so a disk image
-with a `.vhd` suffix stays outside the inventory. The reader checks raw
+with a `.vhd` suffix stays outside the inventory. For a binary `.inc` file
+within the input limit, the Pascal classifier reads up to 1,024 tokens
+even when whitespace or comments extend past the first 1,024 bytes.
+Oversized files still use only the captured prefix. The reader checks raw
 transport streams for at least three consecutive 188-byte packets with
 sync bytes, adaptation or payload flags and evidence of non-text data.
 After decoding, a NUL or at least four non-text control bytes making up

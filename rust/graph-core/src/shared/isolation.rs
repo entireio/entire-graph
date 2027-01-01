@@ -289,6 +289,8 @@ impl Worker {
             "syntax::isolation::worker_process",
             "--nocapture",
         ]);
+        #[cfg(windows)]
+        crate::inventory::console::hide_if_detached(&mut cmd);
         let mut worker = Self(
             cmd.stdin(Stdio::piped())
                 .stdout(Stdio::piped())

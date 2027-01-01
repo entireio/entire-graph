@@ -407,6 +407,11 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 			{"bad.ts", "\x00\xff\x01\x02", "TypeScript", "E_BINARY"},
 			{"video.ts", strings.Repeat(string(packet), 128), "TypeScript", "E_BINARY"},
 			{"broken.inc", "procedure Foo;\n" + strings.Repeat("\x00", 100), "Pascal", "E_BINARY"},
+			// The semicolon is byte 1024, then 1025. Classification counts tokens,
+			// so leading whitespace and comments must not truncate a declaration.
+			{"at.inc", strings.Repeat(" ", 1009) + "procedure Ping;\n" + strings.Repeat("\x00", 1500), "Pascal", "E_BINARY"},
+			{"past.inc", strings.Repeat(" ", 1010) + "procedure Ping;\n" + strings.Repeat("\x00", 1500), "Pascal", "E_BINARY"},
+			{"comment.inc", "{" + strings.Repeat("x", 1024) + "}\nprocedure Entry;\n" + strings.Repeat("\x00", 1500), "Pascal", "E_BINARY"},
 			{"zeros.ts", strings.Repeat("\x00", 900000), "TypeScript", "E_BINARY"},
 		} {
 			t.Run(route+"/"+tc.path, func(t *testing.T) {

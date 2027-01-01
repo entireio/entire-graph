@@ -248,8 +248,8 @@ pub(crate) fn run() -> io::Result<()> {
                 }
                 // Preserve frame order through the file response. An unclassified
                 // ambiguous extension has no public file or resolver entry.
-                // For skipped .inc files the host sends the minified source or
-                // a bounded prefix for binary or oversized input.
+                // Only oversized .inc files use a prefix. Binary and minified
+                // includes still need the full input for classification.
                 let unclassified = if src.cached.is_some() || !failures.is_empty() {
                     false
                 } else if src.language == "Pascal" {

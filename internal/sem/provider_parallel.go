@@ -388,8 +388,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	// dispatch. Invalid marked input keeps its encoding diagnostic.
 	if !file.ByteOrderMarked && (transportStream(content) || binarySource(view)) {
 		if pascalInclude(path, language) {
-			// The companion still needs evidence to classify this shared extension.
-			result.source = content[:min(len(content), shebangSniffLimit)]
+			// The Pascal classifier counts tokens. Whitespace and comments can
+			// push the first declaration past any fixed byte prefix.
+			result.source = content
 		} else if !scriptContentMatches(path, language, view) {
 			return providerFileResult{index: index, path: path}
 		}
