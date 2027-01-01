@@ -131,13 +131,12 @@ class PlatformSelectionTests(unittest.TestCase):
         def event(action, name=None):
             return {"Package": package, "Action": action, "Test": name}
 
-        listing = [event("start"), dict(event("output"), Output="TestOther\n"),
-                   dict(event("output"), Output="TestNew\n"), event("pass")]
-        roots = other_selection.listed_roots(listing, [package])
+        listing = {"otherRoots": {package: ["TestOther", "TestNew"]}}
+        roots = other_selection.inventory_roots(listing, [package])
         self.assertEqual(roots, {(package, "TestOther"), (package, "TestNew")})
-        for bad in (listing[:-1], listing + listing[1:2], listing + [event("fail")]):
+        for bad in ({}, {package: ["TestNew", "TestNew"]}, {package: "TestNew"}):
             with self.assertRaises(ValueError):
-                other_selection.listed_roots(bad, [package])
+                other_selection.inventory_roots({"otherRoots": bad}, [package])
         assigned = {(package, "TestOther")}
         excluded = roots - assigned
         run = [event("run", "TestOther"), event("pass", "TestOther")]
@@ -154,27 +153,26 @@ class PlatformSelectionTests(unittest.TestCase):
         excluded = {(package, "TestPortable")}
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
                 other_selection, "reviewed", return_value=(required, excluded)):
-            args, report, _, _, other = fixture.make_fixture(Path(tmp))
-            listing = other / "other-list.jsonl"
-            test_verify_results.write_jsonl(listing, [
-                dict(Package=package, Action="start"),
-                dict(Package=package, Action="output", Output="TestOther\n"),
-                dict(Package=package, Action="output", Output="TestPortable\n"),
-                dict(Package=package, Action="pass"),
-                dict(Package="example/no-tests", Action="start"),
-                dict(Package="example/no-tests", Action="skip"),
-            ])
+            args, report, bundle, _, other = fixture.make_fixture(Path(tmp))
+            inventory = bundle / "package-inventory.json"
+            packages = json.loads(inventory.read_text())
+            packages["otherRoots"] = {package: ["TestOther", "TestPortable"], "example/no-tests": []}
+            test_verify_results.write_json(inventory, packages)
             path = other / "other-metadata.json"
             data = json.loads(path.read_text())
-            data.update(listExitCode=0, skipArguments=["-skip=^(TestPortable)$"])
+            data.update(packageInventorySha256=plan_shards.sha256_file(inventory),
+                        skipArguments=["-skip=^(TestPortable)$"])
             test_verify_results.write_json(path, data)
-            self.assertEqual(fixture.run_verifier(args), 0, report.read_text() if report.exists() else "")
-            for changes in (dict(listExitCode=1), dict(skipArguments=[])):
-                test_verify_results.write_json(path, dict(data, **changes))
-                self.assertEqual(fixture.run_verifier(args), 1)
+            self.assertEqual(fixture.run_verifier(args), 0)
+            test_verify_results.write_json(path, dict(data, skipArguments=[]))
+            self.assertEqual(fixture.run_verifier(args), 1)
+            self.assertIn("selection differs", report.read_text())
+            del packages["otherRoots"]
+            test_verify_results.write_json(inventory, packages)
+            data.update(packageInventorySha256=plan_shards.sha256_file(inventory))
             test_verify_results.write_json(path, data)
-            listing.unlink()
             self.assertNotEqual(fixture.run_verifier(args), 0)
+            self.assertIn("source inventory", report.read_text())
 
     def test_discovery_keeps_unknown_methods_and_refuses_stale_or_duplicate_ids(self):
         old, new = (mock.Mock() for _ in range(2))

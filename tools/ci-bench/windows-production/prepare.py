@@ -321,7 +321,9 @@ def prepare(args: argparse.Namespace) -> None:
         "cgoEnabled": "1",
         "packages": package_rows,
     }
-    write_json(output / "package-inventory.json", package_inventory)
+    # Reuse one existing syntax-helper invocation for all non-heavy files.
+    others = {item["ImportPath"]: {k: item.get(k) for k in ("Dir", "TestGoFiles", "XTestGoFiles")}
+              for item in package_objects if item["ImportPath"] not in configured_heavy}
 
     inventory_paths: list[Path] = []
     for configured in settings["heavyPackages"]:
@@ -365,7 +367,8 @@ def prepare(args: argparse.Namespace) -> None:
             environment=environment,
             stdout_path=logs / f"{binary_name}.testmain.json",
             stderr_path=logs / f"{binary_name}.testmain.stderr.log",
-            stdin_text=package_process.stdout,
+            stdin_text=json.dumps(dict(package_item, OtherPackages=others)) if not inventory_paths
+            else package_process.stdout,
         )
         operations.append(
             {
@@ -392,6 +395,12 @@ def prepare(args: argparse.Namespace) -> None:
                 f"TestMain declaration drift for {expected_import}: "
                 f"actual={test_main_declarations!r}, expected={configured['expectedTestMainDeclarations']!r}"
             )
+        if not inventory_paths:
+            roots = testmain_inventory.get("otherRoots", {})
+            if not isinstance(roots, dict) or roots.keys() != others.keys():
+                raise ValueError("non-heavy source inventory differs from go list")
+            package_inventory["otherRoots"] = roots
+            write_json(output / "package-inventory.json", package_inventory)
         binary_path = (binaries / binary_name).resolve()
         compile_process, compile_seconds = run_command(
             [go, "test", "-vet=off", "-c", "-o", str(binary_path), package_argument],

@@ -80,6 +80,7 @@ class FakePrepareCommands:
         self.listing = "TestA\nExampleB\nFuzzC\nBenchmarkD\n"
         self.listing_stderr = ""
         self.test_mains = []
+        self.other_roots = {"example/other": ["TestNative"]}
         self.environment = workspace.go_environment()
         self.packages = ["example/heavy", "example/other"]
 
@@ -108,7 +109,11 @@ class FakePrepareCommands:
         if arguments[1:3] == ["list", "-json"]:
             return done(json.dumps({"ImportPath": "example/heavy", "Dir": str(self.w.repository / "heavy")}))
         if arguments[1] == "run":
-            return done(json.dumps({"schema": prepare.TESTMAIN_SCHEMA, "declarations": self.test_mains}))
+            other = json.loads(stdin_text)["OtherPackages"]
+            if other["example/other"]["TestGoFiles"] != ["a_test.go"]:
+                raise AssertionError("non-heavy input differs from go list")
+            return done(json.dumps({"schema": prepare.TESTMAIN_SCHEMA, "declarations": self.test_mains,
+                                    "otherRoots": self.other_roots}))
         if arguments[1] == "test" and "-c" in arguments:
             Path(arguments[arguments.index("-o") + 1]).write_bytes(b"compiled test binary")
             return done()
@@ -185,6 +190,8 @@ class PrepareGuaranteeTests(unittest.TestCase):
             with self.subTest(target=target.name):
                 w = self.run_prepare(target)
                 plan = json.loads((w.root / "bundle" / "plan.json").read_text(encoding="utf-8"))
+                packages = json.loads((w.root / "bundle" / "package-inventory.json").read_text())
+                self.assertEqual(packages["otherRoots"], {"example/other": ["TestNative"]})
                 self.assertEqual(plan["rootCount"], 3)
                 self.assertEqual(plan["repositorySha"], SHA)
                 inventory = json.loads(
@@ -196,6 +203,9 @@ class PrepareGuaranteeTests(unittest.TestCase):
         for target in TARGETS:
             with self.subTest(target=target.name), self.assertRaisesRegex(error, pattern):
                 self.run_prepare(target, **keywords)
+
+    def test_missing_non_heavy_package_is_refused(self):
+        self.refused(ValueError, "source inventory differs", adjust=lambda fake: setattr(fake, "other_roots", {}))
 
     def test_checkout_at_another_commit_is_refused(self):
         self.refused(RuntimeError, "does not match expected", expected_sha=OTHER_SHA)
@@ -243,7 +253,6 @@ class FakeShardProcesses:
         self.w = workspace
         self.head = SHA
         self.listing = b"TestA\nTestB\nBenchmarkC\n"
-        self.list_code = 0
         self.list_stderr = b""
         self.test_code = 0
         self.environment = workspace.go_environment()
@@ -398,7 +407,6 @@ class FakeOtherProcesses:
         self.w = workspace
         self.head = SHA
         self.test_code = 0
-        self.list_code = 0
         self.listed = "example/heavy\nexample/other\nexample/third\n"
         self.test_calls = []
 
@@ -416,13 +424,6 @@ class FakeOtherProcesses:
         if argv[1:] == ["clean", "-testcache"]:
             return subprocess.CompletedProcess(argv, 0, b"", b"")
         if argv[1:3] == ["test", "-json"]:
-            if "-list=^(Test|Example|Fuzz)" in argv:
-                for package in ("example/other", "example/third"):
-                    for action, output in (("start", ""), ("output", "TestPortable\n" if package == "example/other"
-                                                            else "TestPortableNew\n"), ("pass", "")):
-                        event = dict(Package=package, Action=action, Output=output)
-                        kwargs["stdout"].write((json.dumps(event) + "\n").encode())
-                return subprocess.CompletedProcess(argv, self.list_code, stderr=b"")
             self.test_calls.append(list(argv))
             kwargs["stdout"].write(b'{"Action":"start","Package":"example/other"}\n')
             return subprocess.CompletedProcess(argv, self.test_code)
@@ -447,6 +448,7 @@ class NonHeavyGuaranteeTests(unittest.TestCase):
         }
         inventory = {
             "schema": run_other.PACKAGE_SCHEMA,
+            "otherRoots": {"example/other": ["TestPortable"], "example/third": ["TestPortableNew"]},
             "repositorySha": SHA,
             "goVersion": go_version(target),
             "goos": target.goos,
@@ -473,19 +475,15 @@ class NonHeavyGuaranteeTests(unittest.TestCase):
         code = run_other.run(arguments, metadata)
         return code, metadata, fake
 
-    def test_filtered_launch_preserves_listing_and_test_failures(self):
+    def test_filtered_launch_runs_once_and_preserves_test_failures(self):
         policy = (set(), {("example/other", "TestPortable")})
         with mock.patch.object(run_other.other_selection, "reviewed", return_value=policy):
-            for field in ("list_code", "test_code"):
-                code, metadata, fake = self.run_other(targets.WINDOWS_AMD64,
-                                                       adjust=lambda f: setattr(f, field, 7))
+            for target in (targets.WINDOWS_AMD64, targets.DARWIN_ARM64):
+                code, metadata, fake = self.run_other(target, adjust=lambda f: setattr(f, "test_code", 7))
                 self.assertEqual(code, 7)
-                if field == "list_code":
-                    self.assertEqual(metadata["listExitCode"], 7)
-                    self.assertEqual(fake.test_calls, [])
-                else:
-                    self.assertEqual(metadata["testExitCode"], 7)
-                    self.assertIn("-skip=^(TestPortable)$", fake.test_calls[0])
+                self.assertEqual(metadata["testExitCode"], 7)
+                (call,) = fake.test_calls
+                self.assertIn("-skip=^(TestPortable)$", call)
 
     def test_every_non_heavy_package_is_launched_once_with_go_test_semantics(self):
         for target in TARGETS:

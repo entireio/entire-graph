@@ -345,11 +345,8 @@ def core_job(prefix, target):
             checkout(),
             {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
             setup_python(),
-            {"uses": "./.github/actions/graph-core"},
-            *([] if prefix == "linux" else [{
-                "name": "Check native Git configuration and filename constraints",
-                "run": "python -B scripts/graph-core.py host-tests dist/core",
-            }]),
+            {"uses": "./.github/actions/graph-core",
+             **({} if prefix == "linux" else {"with": {"host-tests": "true"}})},
             {
                 "uses": UPLOAD,
                 "with": {
@@ -1037,6 +1034,49 @@ class WorkflowContractTests(unittest.TestCase):
         for invalid in ("0/3", "4/3", "1/0", "1/10000", "a/b"):
             with self.assertRaises(ValueError):
                 mutation_check.select_mutations(invalid)
+
+    def test_only_host_test_consumers_populate_the_test_cache(self):
+        action = workflow_yaml.load((REPOSITORY / ".github/actions/graph-core/action.yml").read_text())
+        self.assertEqual(action["inputs"]["host-tests"]["default"], "false")
+        steps = action["runs"]["steps"]
+        cache, = [step for step in steps if step.get("id") == "core"]
+        self.assertIn("${{ inputs.host-tests }}", cache["with"]["key"])
+        self.assertIn("inputs.host-tests == 'true' && hashFiles", cache["with"]["key"])
+        self.assertEqual(steps[-1], {
+            "if": "inputs.host-tests == 'true'",
+            "shell": "bash",
+            "run": "python -B scripts/graph-core.py host-tests dist/core",
+        })
+
+    def test_cold_native_rust_tests_stage_only_the_test_executable(self):
+        module = runpy.run_path(str(REPOSITORY / "scripts/graph-core.py"))
+        check = module["host_tests"]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("subprocess.check_output") as output, \
+             mock.patch("builtins.print"):
+            src = Path(tmp) / "compiled"
+            src.write_bytes(b"test binary")
+            dest = Path(tmp) / "staged"
+            binary = dest / ("host-tests" + module["SUFFIX"])
+            artifact = dict(reason="compiler-artifact", target={"name": "standalone-graph"},
+                            profile={"test": True}, executable=str(src))
+            unrelated = [dict(reason="build-finished"), dict(artifact, profile={"test": False}),
+                         dict(artifact, executable=None), dict(artifact, target={"name": "other"})]
+            for matches in (0, 2, 1):
+                rows = unrelated + [artifact] * matches
+                messages = "\n".join(map(json.dumps, rows)).encode()
+                output.side_effect = [b'{"Dir":"fixture"}', messages,
+                                      "".join(f"test {name} ... ok\n" for name in module["HOST_TESTS"])]
+                if matches != 1:
+                    with self.assertRaises(ValueError):
+                        check(dest, ["--release", "--locked"])
+                    self.assertFalse(binary.exists())
+                    continue
+                check(dest, ["--release", "--locked"])
+                self.assertEqual(binary.read_bytes(), src.read_bytes())
+                self.assertEqual(output.call_args_list[-2].args[0], (
+                    "cargo", "test", "--release", "--locked", "--bin", "standalone-graph",
+                    "--no-run", "--message-format=json-render-diagnostics"))
+                self.assertEqual(output.call_args.args[0][0], binary)
 
     def test_cached_native_rust_tests_require_both_passes_and_zero_exit(self):
         module = runpy.run_path(str(REPOSITORY / "scripts/graph-core.py"))

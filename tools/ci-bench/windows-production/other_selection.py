@@ -29,31 +29,18 @@ def reviewed(goos, packages):
     return required, excluded
 
 
-def listed_roots(events, packages):
-    """Read go test -json -list output independently of the run stream."""
+def inventory_roots(inventory, packages):
+    names = inventory.get("otherRoots")
+    if not isinstance(names, dict) or set(names) != set(packages):
+        raise ValueError("missing or unexpected non-heavy source inventory")
     roots = set()
-    starts, ends = Counter(), Counter()
-    for event in events:
-        action, package = event["Action"], event.get("Package")
-        if action == "build-output":
-            continue
-        if package not in packages or event.get("Test"):
-            raise ValueError(f"unexpected package or test in listing: {event}")
-        if action == "start":
-            starts[package] += 1
-        elif action in ("pass", "skip"):
-            ends[package] += 1
-        elif action == "output":
-            name = event["Output"].strip()
-            if name.startswith(("Test", "Fuzz", "Example")):
-                key = package, name
-                if key in roots or not name.isidentifier():
-                    raise ValueError(f"invalid or duplicate listed test: {key}")
-                roots.add(key)
-        else:
-            raise ValueError(f"unexpected list action: {action}")
-    if starts != Counter(packages) or ends != starts:
-        raise ValueError("incomplete non-heavy package listing")
+    for package, entries in names.items():
+        if not isinstance(entries, list):
+            raise ValueError(f"invalid non-heavy inventory for {package}")
+        for name in entries:
+            if not isinstance(name, str) or not name or (package, name) in roots:
+                raise ValueError(f"invalid or duplicate non-heavy root in {package}")
+            roots.add((package, name))
     return roots
 
 
@@ -89,8 +76,7 @@ def verify(events, required, excluded, roots):
                 runs[key] += 1
             elif action in ("pass", "skip", "fail"):
                 terminals[key] += 1
-    # Linux has no filter and needs no extra listing. The aggregate also
-    # checks all failed events, package terminals and process exits.
+    # The aggregate separately checks failed events, package terminals and exits.
     expected = roots - excluded if roots is not None else set(runs) | required
     if runs != Counter(expected) or terminals != runs:
         raise ValueError("non-heavy tests lack exactly one run and terminal per selected root")

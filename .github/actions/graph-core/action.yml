@@ -1,5 +1,9 @@
 name: Build graph companion
 description: Reuse a native test companion only for identical build inputs
+inputs:
+  host-tests:
+    description: Build, cache and run the native test executable alongside the companion
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -16,9 +20,12 @@ runs:
       id: core
       with:
         path: dist/core
-        # Native test binaries also embed fixtures outside src. Linux
-        # doesn't cache a test binary in this directory.
-        key: graph-core-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('rust/graph-core/Cargo.*', 'rust/graph-core/build.rs', 'rust/graph-core/src/**', 'rust/graph-core/*.c', 'internal/physicalcpu/*.c', 'internal/sem/grammars/**', 'internal/sem/zsh/**', 'internal/identity/revisions/**', 'internal/identity/families.txt', 'internal/redact/credential-names.json', 'go.mod', 'go.sum', 'scripts/graph-core.py', '.github/actions/graph-core/action.yml') }}-${{ runner.os != 'Linux' && hashFiles('rust/graph-core/tests/**', 'internal/identity/testdata/**', 'internal/redact/testdata/**', 'internal/sem/testdata/**') || 'core' }}
+        # A companion-only consumer must never populate the test cache.
+        # The test binary embeds additional fixtures outside src.
+        key: graph-core-${{ inputs.host-tests }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('rust/graph-core/Cargo.*', 'rust/graph-core/build.rs', 'rust/graph-core/src/**', 'rust/graph-core/*.c', 'internal/physicalcpu/*.c', 'internal/sem/grammars/**', 'internal/sem/zsh/**', 'internal/identity/revisions/**', 'internal/identity/families.txt', 'internal/redact/credential-names.json', 'go.mod', 'go.sum', 'scripts/graph-core.py', '.github/actions/graph-core/action.yml') }}-${{ inputs.host-tests == 'true' && hashFiles('rust/graph-core/tests/**', 'internal/identity/testdata/**', 'internal/redact/testdata/**', 'internal/sem/testdata/**') || 'core' }}
     - if: steps.core.outputs.cache-hit != 'true'
       shell: bash
       run: python scripts/graph-core.py build dist/core
+    - if: inputs.host-tests == 'true'
+      shell: bash
+      run: python -B scripts/graph-core.py host-tests dist/core

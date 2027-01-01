@@ -1,5 +1,7 @@
 //go:build ignore
 
+// The first invocation also inventories non-heavy roots from the target's
+// existing package list, without building or launching any test executable.
 // inventory_testmain reads one `go list -json` package from stdin and reports
 // every top-level TestMain declaration selected for that exact target. The
 // declaration slice is normalized to LF before hashing so Git checkout line-
@@ -13,15 +15,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/doc"
 	"go/parser"
 	"go/token"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const outputSchema = "entire-graph.windows-ci.testmain-inventory.v1"
+
+type inventoryInput struct {
+	packageInput
+	OtherPackages map[string]packageInput
+}
 
 type packageInput struct {
 	Dir          string
@@ -35,8 +46,9 @@ type declaration struct {
 }
 
 type output struct {
-	Schema       string        `json:"schema"`
-	Declarations []declaration `json:"declarations"`
+	OtherRoots   map[string][]string `json:"otherRoots,omitempty"`
+	Schema       string              `json:"schema"`
+	Declarations []declaration       `json:"declarations"`
 }
 
 func normalizedDeclarationHash(source []byte) string {
@@ -86,9 +98,68 @@ func inspectFile(directory, name string) ([]declaration, error) {
 	return result, nil
 }
 
+// Match cmd/go's test name rule. Signatures are checked by go test.
+func hasPrefix(name, prefix string) bool {
+	suffix, ok := strings.CutPrefix(name, prefix)
+	first, _ := utf8.DecodeRuneInString(suffix)
+	return ok && !unicode.IsLower(first)
+}
+
+// TestMain(*testing.T) is a regular test. TestMain(*testing.M) is not.
+func isMainTest(fn *ast.FuncDecl) bool {
+	if fn.Type.Params.NumFields() != 1 {
+		return false
+	}
+	star, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	switch id := star.X.(type) {
+	case *ast.Ident:
+		return id.Name == "T"
+	case *ast.SelectorExpr:
+		return id.Sel.Name == "T"
+	}
+	return false
+}
+
+func otherRoots(pkg packageInput) ([]string, error) {
+	roots := []string{}
+	for _, name := range append(pkg.TestGoFiles, pkg.XTestGoFiles...) {
+		if !filepath.IsAbs(pkg.Dir) || name == "" || filepath.Base(name) != name {
+			return nil, fmt.Errorf("invalid target test file %q in %q", name, pkg.Dir)
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(pkg.Dir, name), nil, parser.ParseComments)
+		if err != nil {
+			return nil, err
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil {
+				continue
+			}
+			n := fn.Name.Name
+			if n == "TestMain" && !isMainTest(fn) {
+				continue
+			}
+			if hasPrefix(n, "Test") || hasPrefix(n, "Fuzz") {
+				roots = append(roots, n)
+			}
+		}
+		// Use the same example discovery as cmd/go, including explicit empty output.
+		for _, example := range doc.Examples(file) {
+			if example.Output != "" || example.EmptyOutput {
+				roots = append(roots, "Example"+example.Name)
+			}
+		}
+	}
+	sort.Strings(roots)
+	return roots, nil
+}
+
 func run(reader io.Reader, writer io.Writer) error {
 	decoder := json.NewDecoder(reader)
-	var input packageInput
+	var input inventoryInput
 	if err := decoder.Decode(&input); err != nil {
 		return fmt.Errorf("decode go-list package: %w", err)
 	}
@@ -122,7 +193,16 @@ func run(reader io.Reader, writer io.Writer) error {
 		}
 		return declarations[i].NormalizedSourceSHA256 < declarations[j].NormalizedSourceSHA256
 	})
+	others := make(map[string][]string)
+	for path, pkg := range input.OtherPackages {
+		roots, err := otherRoots(pkg)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		others[path] = roots
+	}
 	return json.NewEncoder(writer).Encode(output{
+		OtherRoots:   others,
 		Schema:       outputSchema,
 		Declarations: declarations,
 	})
