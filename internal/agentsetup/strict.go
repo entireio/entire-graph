@@ -52,7 +52,7 @@ Do not automatically install, configure, or repair tools.
 // opener; strictGraphCommonGuide closes graph-containing strict guides with the
 // [complete]-marker doctrine, mirroring commonGuide/graphCommonGuide in normal mode.
 const strictCommonGuide = strictToolRules + verificationGuide + strictFallbackRules
-const strictGraphCommonGuide = strictToolRules + graphVerificationGuide + graphExitStatusGuide + strictFallbackRules
+const strictGraphCommonGuide = strictToolRules + graphVerificationGuide + graphExitStatusGuide + graphLoggingGuide + strictFallbackRules
 
 const strictGraphWorkflow = `Use Graph for code discovery, structural understanding, and semantic change analysis.
 ALWAYS check Graph availability and version once per session, at the first

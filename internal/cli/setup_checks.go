@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-graph/internal/agentsetup"
+	"github.com/entireio/entire-graph/internal/commandlimit"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/sem"
 )
@@ -122,7 +123,7 @@ func probeClaudeHookOnPath(ctx context.Context, root string, lookPath func(strin
 	if err != nil {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(ctx, claudeHookProbeTimeout)
+	ctx, cancel := commandlimit.Bound(ctx, entire, claudeHookProbeTimeout)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, entire, "graph", "hook", "claude-subagent-start")
@@ -133,6 +134,7 @@ func probeClaudeHookOnPath(ctx context.Context, root string, lookPath func(strin
 	// The writers are not files, so Run waits for the copies from the child's pipes, which a
 	// grandchild (the plugin process the CLI starts) can hold open after the CLI exits or is
 	// killed. WaitDelay closes them that long after either, so the check stays bounded.
+	commandlimit.Guard(ctx, cmd)
 	cmd.WaitDelay = claudeHookProbeWaitDelay
 	runErr := cmd.Run()
 	var answer struct {

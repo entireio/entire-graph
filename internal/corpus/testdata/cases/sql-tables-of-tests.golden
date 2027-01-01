@@ -1,0 +1,24 @@
+stats files=6 parsed=6 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "fixtures/views.sql" SQL
+file "migrations/001_init.up.sql" SQL
+file "src/list.sql" SQL
+file "tests/constraint.sql" SQL
+file "tests/fixtures/base.sql" SQL
+file "tests/list.sql" SQL
+symbol SQL:fixtures/views.sql:view:preview 1-1 "CREATE VIEW preview AS SELECT * FROM extra"
+symbol SQL:migrations/001_init.up.sql:table:flow 1-1 "CREATE TABLE flow (id int)"
+symbol SQL:migrations/001_init.up.sql:table:users 2-2 "CREATE TABLE users (id int)"
+symbol SQL:tests/fixtures/base.sql:table:flow 1-1 "CREATE TABLE flow (id int)"
+symbol SQL:tests/fixtures/base.sql:table:extra 2-2 "CREATE TABLE extra (id int)"
+DEFINES file:fixtures/views.sql -> SQL:fixtures/views.sql:view:preview exact 1 file/symbol
+DEFINES file:migrations/001_init.up.sql -> SQL:migrations/001_init.up.sql:table:flow exact 1 file/symbol
+DEFINES file:migrations/001_init.up.sql -> SQL:migrations/001_init.up.sql:table:users exact 1 file/symbol
+DEFINES file:tests/fixtures/base.sql -> SQL:tests/fixtures/base.sql:table:extra exact 1 file/symbol
+DEFINES file:tests/fixtures/base.sql -> SQL:tests/fixtures/base.sql:table:flow exact 1 file/symbol
+USES_TYPE SQL:fixtures/views.sql:view:preview -> SQL:tests/fixtures/base.sql:table:extra name_only 0.8 workspace/symbol
+USES_TYPE file:src/list.sql -> SQL:migrations/001_init.up.sql:table:flow name_only 0.8 workspace/symbol
+USES_TYPE file:tests/list.sql -> SQL:fixtures/views.sql:view:preview name_only 0.8 workspace/symbol
+USES_TYPE file:tests/list.sql -> SQL:migrations/001_init.up.sql:table:flow name_only 0.8 workspace/symbol
+USES_TYPE file:tests/list.sql -> SQL:tests/fixtures/base.sql:table:extra name_only 0.8 workspace/symbol
+records sha256 add42a0e80a633e9549ace6d0bd0cf702a4ebba981c17c24ba14b3d8f0a448ba

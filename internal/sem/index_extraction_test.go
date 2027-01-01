@@ -527,7 +527,7 @@ func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
 	if MeasureCache(dir).Families["extraction"] == 0 {
 		t.Fatal("pack not measured")
 	}
-	if _, err := PruneCache(dir, CachePruneOptions{Now: time.Now().Add(48 * time.Hour), OlderThan: 24 * time.Hour}); err != nil {
+	if _, err := PruneCache(t.Context(), dir, CachePruneOptions{Now: time.Now().Add(48 * time.Hour), OlderThan: 24 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	if f, err := c.entry.open(); err == nil {

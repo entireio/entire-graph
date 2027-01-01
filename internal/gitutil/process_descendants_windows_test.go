@@ -35,7 +35,8 @@ func TestStopPathOutputCommandTerminatesWindowsDescendants(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	cmd := newCmd(ctx, "", os.Args[0], "-test.run=^TestStopPathOutputCommandTerminatesWindowsDescendants$")
+	cmd, cmdStop := newCmd(ctx, "", os.Args[0], "-test.run=^TestStopPathOutputCommandTerminatesWindowsDescendants$")
+	defer cmdStop()
 	cmd.Env = append(cmd.Env, pathOutputDescendantHelperEnv+"=parent")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

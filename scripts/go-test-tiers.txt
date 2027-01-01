@@ -282,6 +282,7 @@ robustness internal/cli/termsafe_verbs_test.go
 local      internal/cli/testmain_unix_test.go
 robustness internal/cli/tf142r24_signal_order_test.go
 cache      internal/cli/truncated_snapshot_cache_test.go
+local      internal/cli/unused_test.go
 local      internal/cli/value_refs_test.go
 cache      internal/cli/verified_worktree_test.go
 local      internal/cli/verilog_test.go
@@ -335,6 +336,10 @@ local      internal/groundtruth/groundtruth_test.go
 local      internal/groundtruth/offline_git_test.go
 local      internal/identity/identity_test.go
 local      internal/identity/offline_git_test.go
+local      internal/invocationlog/config_test.go
+local      internal/invocationlog/server_test.go
+local      internal/invocationlog/transport_unix_test.go
+local      internal/invocationlog/transport_windows_test.go
 local      internal/membudget/budget_test.go
 local      internal/membudget/offline_git_test.go
 local      internal/membudget/peers_unix_test.go
@@ -391,6 +396,7 @@ search     internal/sem/declaration_line_review_regression_test.go
 search     internal/sem/declaration_line_test.go
 search     internal/sem/declaration_name_line_independent_review_test.go
 search     internal/sem/declaration_name_line_test.go
+local      internal/sem/declaration_syntax_test.go
 search     internal/sem/declaration_wrapper_test.go
 diff-risk  internal/sem/dependents_indexpolicy_test.go
 diff-risk  internal/sem/dependents_read_outcome_race_test.go

@@ -338,6 +338,8 @@ func findCommandFlag(command, flag string) (flagDoc, bool) {
 
 func parserAcceptsFlag(command, flag string) (accepted, reachable bool) {
 	switch command {
+	case "configure":
+		return parseConfigureArgs([]string{flag, "true"}) == nil, true
 	case "symbols", "edges", "snapshot":
 		_, rest, err := parseProviderFlags([]string{flag})
 		return err != nil || len(rest) == 0, true

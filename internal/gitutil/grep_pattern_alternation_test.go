@@ -53,7 +53,8 @@ func legacyGrepPatternLines(t *testing.T, repo, treeish string, patterns []strin
 		args = append(args, treeish)
 	}
 	args = append(args, "--")
-	cmd := newGitCmdWithCallerLocale(t.Context(), repo, args...)
+	cmd, cmdStop := newGitCmdWithCallerLocale(t.Context(), repo, args...)
+	defer cmdStop()
 	cmd.Stdin = strings.NewReader(strings.Join(patterns, "\n") + "\n")
 	out, err := cmd.Output()
 	var exitError *exec.ExitError

@@ -14,6 +14,11 @@ With the variable unset or any other value, both are enabled. Explicit
 `graph store` and `graph context` requests can still read an existing store
 with automatic use disabled. With it enabled, `graph index --head` rebuilds
 a missing, stale or undecodable store from the entry on a cache hit.
+If the entry lock is busy or inaccessible, the hit still succeeds.
+A readable store reports `cache_hit`. With automatic use disabled, the
+mode stays `disabled`. Neither case adds a warning. If an enabled store
+needs repair and the lock is busy, `W_SEARCH_STORE_UNAVAILABLE` reports
+the deferred repair. Run `graph index --head` again to retry.
 If the store write fails during this repair or a cold build by `index`,
 a `--head` lookup or `query`, the command still succeeds. Its `warnings` carry
 `W_SEARCH_STORE_UNAVAILABLE` with the reason (`explain`'s `warnings` is present
@@ -30,20 +35,61 @@ compare the JSON-encoded `meta.entry_digest` on that connection to the descripto
 before reading. Publication replaces the file atomically; a digest mismatch is a
 retryable resolution race. Never persist the path as a portable artifact.
 
-When publishing a store, Graph considers stores in the same repository and
-checkout scope, newest first by modification time. The default window ends
-at three stores or just before the next store would push the total over 1 GiB.
-Graph always keeps the newest store, even if it alone exceeds 1 GiB. It also
-protects the newly published store and stores for the publishing checkout's
-current HEAD tree, so retained stores can exceed both limits.
-`ENTIRE_GRAPH_SEARCH_STORE_KEEP` changes the count. Zero or a negative
-value disables store eviction within the current cache version.
+Graph keeps the three newest entries per repository by default. Local
+worktrees share the limit through the worktree registry in their common Git
+directory. Hosted repositories retain their repository key and checkout
+scope. The recency window stops before the next entry would take it over
+1 GiB, always admitting the newest entry. A store's modification time and
+size determine its place. A snapshot without a store uses its own.
 
-Store eviction leaves the gz snapshot entries intact, so
-`graph index --head` rebuilds an evicted store from its entry
-without reparsing. A store removed after it was resolved reads as
-`store_unavailable` on the next resolution. On POSIX a connection that already
-has the store open keeps reading it; on Windows an open store is not removed.
+For older entries without retention metadata, Graph reads the stored
+identity before adding the current checkout, even on a forced rebuild.
+A verified hit or replacement repairs damaged counts with the snapshot's
+totals. Shared local entries retain a separate copy of the owner list.
+
+For an older hosted snapshot without a store, the checkout scope can
+follow all the records. Once a publication starts reading that identity,
+it checks the full snapshot and saves the repository key, scope and tree
+in the counts file. Later publications use those fields without scanning
+the records again. The snapshot's own modification time still determines
+its place in that scope's window. A verified local snapshot without a
+scope uses its recorded checkout path, even during hosted publication.
+
+If verification fails or ownership cannot be saved, Graph keeps the
+verification result separately from the counts. Hosted publication skips
+decoding the same snapshot again. For a verified snapshot, it retries
+ownership recovery without overwriting unreadable local claims. A change
+in snapshot size or modification time triggers fresh verification. A store
+that arrives later takes precedence. Cancellation leaves verification
+eligible for retry.
+
+Three slots leave room for two recent ancestors in a single checkout.
+Graph also keeps the entry being published and every policy variant for
+the publishing checkout's HEAD tree. For local repositories the same
+protection extends to each linked worktree's HEAD. These exceptions can
+exceed both limits. Set `ENTIRE_GRAPH_SEARCH_STORE_KEEP` to change the
+count. Zero or a negative number disables automatic entry eviction and
+worktree reclamation within the current version.
+
+A local index records consumers in the counts file using their Git
+administrative directories. If the list exceeds the counts file limit,
+the counts file points to a same-key ownership file. Moving a linked
+worktree preserves its identity. When independent repositories share a
+snapshot, each counts it in its own window. The first claim by a new
+repository runs retention even if the store is reusable. Eviction releases that
+repository’s claim and the last claim releases the files. A private
+store for another local ID prefix shares its snapshot's slot and leaves
+with that snapshot or when its last checkout is removed.
+
+Eviction unlinks the store, snapshot, text, counts and other same-key
+artifacts together. Locks and generation markers stay in place. A marker
+keeps a selective result from before a forced rebuild invalid even if the
+writer finishes after eviction. A current selective result can still serve
+its selection. Rebuilding the complete entry requires indexing the tree
+again. A store removed after resolution reads as
+`store_unavailable` on the next resolution. On POSIX a connection with
+the store open keeps reading it. On Windows an open store can prevent
+removal, so Graph retries on a later publication.
 
 Separately, committed-tree cache users keep the current version and the newest
 previous cache in each family for rollback. They can reclaim versions older

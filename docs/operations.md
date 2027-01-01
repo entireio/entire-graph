@@ -132,6 +132,39 @@ accept repeatable `--ignore-file` and `--include-file` overrides, in that
 order. Relative flag paths resolve under `--repo`. A missing explicit file
 is an error. Use an include file to reopen paths inside an excluded directory.
 
+### Skipped walk inputs
+
+The working-tree walk skips named pipes, devices and directories in place of
+ignore files or manifests such as `go.mod` and `package.json`. It also skips
+links in place of repository ignore files. If a nested `.gitignore` could
+block file discovery, the provider switches to its bounded filesystem walk
+before asking Git to list untracked files. A symlink in place of a nested
+`.gitignore` on Unix does not require this fallback. The safety check still
+visits excluded directories, but special inputs found only there do not
+produce skipped-input warnings.
+
+When a pattern fails to compile, the remaining rules in that file still
+apply. The warning names the file and up to eight affected line numbers,
+then counts additional failures. This includes rules in `.git/info/exclude`
+and in files excluded from indexing. Skipped inputs and invalid patterns
+degrade completeness in lookups and snapshot summaries. If the filesystem
+walk cannot read a regular nested policy, it omits that subtree because its
+exclusions are unknown. Encoding requirements for Graph rules and the
+existing file and rule limits still apply.
+
+### Subprocess deadlines
+
+Git probes and single-object reads have 15 seconds. Listings, tree searches,
+attribute checks, history and diff scans, persistent batch readers and
+analysis engine processes have 15 minutes. For a streaming scan the limit
+includes time spent consuming its output. Engine and hook probes have 10
+seconds. An isolated benchmark worker has 30 minutes. An earlier caller
+deadline still applies.
+
+If a process reaches its deadline, the host stops it and fails the request
+with the program name and time limit. It closes streaming pipes on
+cancellation and allows up to one second for inherited output pipes to close.
+
 ### What a cache entry is keyed on
 
 A search-snapshot entry is a function of: the cache format version, the
@@ -397,14 +430,57 @@ named pipe or character device such as `/dev/null`, `--output` sends records
 directly to the checked destination. The writer never renames or removes
 the sink. A failed stream can leave the reader with a partial result.
 
-A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
-a snapshot that carries one is never stored, whether built by `index`, a
-lookup, a query or `snapshot`; `snapshot`, `symbols` and `edges` say so on
-stderr. `index` still succeeds, reports the timeout, and adds the run
-warning `W_SNAPSHOT_NOT_CACHED`; the next run parses the tree again instead
-of replaying the timeout. Before a timeout is reported, a file that ran out
-of time while other files were parsing is parsed once more on its own, for
-at most eight files per run. A cache entry that is present but cannot be
+### Parser limits and partial indexes
+
+Each parsing thread reuses a child process for native grammar calls. The
+child receives source bytes and returns an immutable syntax tree. A crash
+discards the active file's partial declarations. The next file gets a new
+worker. If the provider itself dies, the command reports its exit status.
+On Windows, workers share the provider's console when it has one, including
+a windowless console. A detached provider starts workers without a window.
+
+The native allocator limits live allocations, including tree transfer
+storage, to 128 MiB plus 1 KiB per input byte, capped at 512 MiB.
+This allows large, dense source trees while bounding amplification on
+small inputs. The worker sends each tree in 64 KiB chunks so it does
+not hold a second complete copy. The receiver accepts at most 256 MiB. A process
+limit also covers scanner allocations outside that allocator. Linux caps
+address space at 768 MiB and Windows caps committed memory at 768 MiB.
+macOS checks for resident memory above 640 MiB
+every 10 ms while parsing. This sampled guard can overshoot between checks.
+A watchdog checks deadlines every 10 ms even when a scanner stops responding.
+Each file has five seconds of native parsing per extraction attempt, shared
+across masks, recovery and projections. A primary timeout under concurrent
+extraction can be retried once alone, for up to eight files in input order.
+When a later scan exhausts the remaining time, the provider keeps the
+available declarations, including cached ones, and reports `E_PARSE_TIMEOUT`.
+Separate relation-phase scans have deadlines of at most five seconds each.
+
+Shared extensions are classified before a binary skip, so a disk image
+with a `.vhd` suffix stays outside the inventory. For a binary `.inc` file
+within the input limit, the Pascal classifier reads up to 1,024 tokens
+even when whitespace or comments extend past the first 1,024 bytes.
+Oversized files still use only the captured prefix. The reader checks raw
+transport streams for at least three consecutive 188-byte packets with
+sync bytes, adaptation or payload flags and evidence of non-text data.
+After decoding, a NUL or at least four non-text control bytes making up
+more than 5% of the input indicates binary content. These files retain
+inventory records with `E_BINARY`. Whitespace and escape bytes are allowed.
+Unmarked two-byte code units with a consistent zero high byte and printable
+Latin-1 characters or whitespace retain their usual encoding diagnostics
+when at least one character is ASCII. If complete, clean UTF-8 lines
+account for more than half the bytes, the file is treated as text with
+localized damage so declarations on unaffected lines remain available.
+
+A file-level timeout, crash or memory limit leaves a path-specific diagnostic
+in the cached result. The affected language reports `status: degraded` in
+`completeness.health.languages`. Repository health can still be `unsafe`
+when many files failed. Edit the source or run `index --force` to retry.
+An unavailable worker prevents publication and produces
+`W_SNAPSHOT_NOT_CACHED` on index. A file read error alone does not prevent
+caching. Truncated runs remain ineligible for caching.
+
+A cache entry that is present but cannot be
 read is rebuilt, and the rebuilt answer carries the run warning
 `W_CACHE_ENTRY_REBUILT`, which `index` names in its text summary and lookups
 print after the answer.
@@ -520,14 +596,19 @@ exists, its total bytes and files, the staging files in it, and bytes per
 family (`cache` in `--json`). It only reads, follows no link, and stops after
 one million files with `truncated` set.
 
-A writer fills a `.<prefix>-<random>.json.gz` staging file and renames it into
-place, so a killed run can leave one behind. The next command that writes the
-cache removes staging files older than 24 hours from the `search`, `records`
-and `stats` families. It runs only when the command refreshes the version
-directory's `last-used.marker`, which happens at most once per hour across
-every process sharing the cache, so a cache hit does not pay for the walk.
-`index` sweeps on every run, whatever the marker says. A live writer keeps touching its staging file, so it is
-never that old.
+A writer fills a `.<prefix>-<hex>.json.gz` staging file and renames it into
+place. A killed process can leave the file behind. Cache writes check for
+abandoned files older than 24 hours when they refresh the version directory's
+`last-used.marker`, at most once per hour across processes. The sweep covers
+the `search`, `records`, `extraction` and `stats` families. An explicit
+`index` checks on every run. A live owner protects its staging file even
+when writing pauses for longer than 24 hours. Reuse of a process ID can
+delay cleanup. For older names without a process ID, a writer in a
+different job can still hold the file open. Both automatic and manual
+cleanup defer removal when the file is in use or the operating system
+cannot establish that it is idle. On macOS the kernel refuses to unlink
+busy older files. A dry run uses a separate open-file check and skips
+these older names when built without that check.
 
 `entire graph cache prune` removes key-addressed artifacts no write has touched
 for `--older-than` (`<n>h`, `<n>d` or `<n>w`, default `30d`), staging files
@@ -537,6 +618,28 @@ Reads do not refresh an entry's age, so an entry still in use can be removed;
 the next command that needs it rebuilds it. A version directory with a lock
 another process holds is skipped. `--dry-run` reports without removing;
 `--format json` prints the counts.
+
+During `index`, staging cleanup, legacy snapshot identification and
+local worktree reclamation share a limit of 256 candidate checks and
+50 ms of cleanup work. Staging can use up to 128 checks and 40 ms.
+The other checks share the remainder.
+The scan reads names in batches, skips unrelated names such as permanent
+locks, and saves its position when it reaches the limit. It checks the
+deadline between operations. A single filesystem call can run past it.
+On hosted publication, one [legacy snapshot read](store-contract.md) can
+also finish past the deadline so the next pass can use its saved identity.
+Local cleanup reads only the header and tree of an older snapshot.
+A warm hit checks retired consumers without waiting for a busy publisher.
+For long lists of consumers, each pass can drop redundant claims from
+verified retired checkouts under the entry lock. The remaining claims
+protect the snapshot until cleanup can verify them. The recency sort
+on publication is separate.
+
+The `reclaimable_files` count reports artifacts of retired local worktrees
+and abandoned staging files over 24 hours old. Manual removal still uses
+the age threshold. The [retention window](store-contract.md) protects live
+HEAD trees across policy variants. Asking for an evicted tree requires a
+new index.
 
 Both the sweep and `prune` stay beneath the cache root, open every directory
 with the redirect checks above, never follow a link, and touch only the
@@ -980,3 +1083,75 @@ parity with an uncached selection is not the contract. The tests bound dropped
 edge classes and check exact ranking on fixture queries, without proving
 universal ranking equality. This semantic choice accompanies the cache-sharing
 change and is part of its manual review.
+
+## Invocation logging
+
+Run `entire graph configure --log=true` once to record subsequent Graph calls
+across repositories for your OS user. This includes terminal commands and
+agent calls. Use `entire graph configure --log=false` to stop. Both commands
+write the boolean `graph.log` in Entire's user settings file, normally
+`~/.config/entire/settings.json`. Other settings are preserved. Repository
+settings cannot turn logging on. The default is off. For a single process,
+`ENTIRE_GRAPH_LOG=1` or `0` takes precedence. Check `entire graph doctor`
+for the effective value, source and directory.
+
+Treat logs as private source material. They can include credentials, prompts,
+paths, build logs and code. There is no automatic upload, deletion or size cap.
+Manage retention separately from cache pruning.
+
+Files live under `$ENTIRE_PLUGIN_DATA_DIR/log/YYYY-MM-DD/HH.otlp.jsonl` in UTC.
+When invoked directly without a plugin data directory, Graph uses
+`$ENTIRE_PLUGIN_DIR/data/graph` or Entire's default plugin data location.
+That defaults to `~/.local/share/entire/plugins/data/graph` on Unix
+(under `$XDG_DATA_HOME` when set) and `%LOCALAPPDATA%\entire\plugins\data\graph`
+on Windows (under `%USERPROFILE%\AppData\Local` when unset).
+Windows stores a private random value in `.graph-writer-key` under the plugin
+data directory to derive named pipe addresses. Keep the directory private.
+First use requires a filesystem that supports hard links, such as NTFS.
+
+A restarted writer uses a fresh `HH-<id>.otlp.jsonl` segment if that hour
+exists. Older plain `.jsonl` segments are left untouched. Select only
+`*.otlp.jsonl` when importing into an OTLP Logs reader.
+
+Each line is a self-contained OTLP JSON `ExportLogsServiceRequest` with one
+record at `resourceLogs[0].scopeLogs[0].logRecords[0]`. The service name is
+`entire-graph` and the scope is `entire.graph.invocation`. Graph writes these
+files locally without contacting a collector. To list event names and IDs
+without displaying request or response bodies, run
+
+```sh
+jq -r '.resourceLogs[].scopeLogs[].logRecords[] |
+  [.eventName, (.attributes[] | select(.key=="invocation_id").value.stringValue)] |
+  @tsv' path/to/HH.otlp.jsonl
+```
+
+A call can span files. Group by the `invocation_id` attribute and order by
+`seq` numerically from zero. OTLP encodes integer attributes as decimal
+strings in `intValue`. A disconnected client retries once with the same ID
+and sequence. Deduplicate by that pair if the acknowledgment was lost.
+
+- `graph.request` includes `argv` and available agent identifiers. For
+  non-UTF-8 arguments, `argv_base64` contains a parallel array of the
+  original arguments as OTLP byte values. When a repository path or session
+  identifier contains invalid UTF-8, its attribute uses `bytesValue` instead
+  of `stringValue` to preserve the original bytes.
+- `graph.input` records input consumed from query, context and explain files
+  or stdin, as well as hook and status line payloads.
+- `graph.stdout` and `graph.stderr` record what Graph attempted to deliver
+  before terminal or pipe writes. For each input or output stream, concatenate
+  the UTF-8 bytes of `body.stringValue` or the base64-decoded bytes of
+  `body.bytesValue` in sequence.
+- `graph.complete` carries `exit_code` and `duration_ns`. A missing completion
+  means the invocation is in progress or interrupted.
+
+A local helper starts on demand and exits after five idle minutes. It
+acknowledges each write before the command proceeds. Graph warns and ignores
+an invalid environment override, keeping the user setting. If the settings
+file is unreadable or malformed, Graph warns on stderr and continues with
+logging off. Doctor reports `logging_source=invalid`. With logging enabled,
+a failed write stops delivery of unrecorded output. A failed completion write
+is reported on stderr and changes a successful exit to 1 while preserving an
+existing nonzero status. If storage is unavailable, use
+`ENTIRE_GRAPH_LOG=0 entire graph configure --log=false` to turn logging off.
+A process kill can leave an incomplete last line. Writes do not wait for
+physical disk synchronization and do not protect against power loss.

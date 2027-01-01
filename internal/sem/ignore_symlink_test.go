@@ -15,7 +15,7 @@ import (
 // outside the repo let a crafted matching path exfiltrate up to ~200 bytes of
 // an arbitrary local file — e.g. a sibling .env — into the disclosed rule
 // text. The fix: gate every ignore-file load on Lstat, so a symlinked ignore
-// file hits the SAME "not a regular file" hard failure a non-regular file
+// file gets the same refusal as a non-regular file
 // (e.g. a directory named .gitignore) already produced — it is never opened,
 // so its target's content is never read into a rule.
 func TestSymlinkedGitignoreIsRejectedNotFollowed(t *testing.T) {
@@ -36,12 +36,9 @@ func TestSymlinkedGitignoreIsRejectedNotFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := loadWorktreeIgnoreMatcher(repo, nil, nil)
-	if err == nil {
-		t.Fatal("a symlinked .gitignore must be rejected as not-a-regular-file, not silently followed")
-	}
-	if strings.Contains(err.Error(), "SECRET_TOKEN") {
-		t.Fatalf("the rejection error must not itself carry the symlink target's content: %v", err)
+	matcher, err := loadWorktreeIgnoreMatcher(repo, nil, nil)
+	if err != nil || len(matcher.skipped) != 1 || matcher.skipped[0].FilePath != ".gitignore" || matcher.Ignored("SECRET_TOKEN", false) || strings.Contains(matcher.skipped[0].Detail, "SECRET_TOKEN") {
+		t.Fatalf("must reject symlink without reading or disclosing its target: %v %v", matcher.skipped, err)
 	}
 }
 

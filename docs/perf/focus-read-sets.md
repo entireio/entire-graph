@@ -46,6 +46,11 @@ a terminal hop of outgoing `TESTS` from the symbols hop 1 reached, which
 `markTestScopedEndpoints` reads to classify test-scope endpoints (a Rust
 `#[cfg(test)]` module). No containment reads.
 
+When counting value uses, both neighbors and impact also read incoming
+`X-ENTIRE:REFERENCES` on the focus and outgoing `TESTS` on those sources.
+This keeps test filtering consistent without following calls through a
+reference-only user.
+
 ## impact (`impact.go`)
 
 Load at `:183`; answer built by `buildImpactResponseFromReader` `:367-633`.

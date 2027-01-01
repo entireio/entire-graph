@@ -183,6 +183,9 @@ const SHAPES: [&str; 5] = ["include", "alias", "open", "let open", "application"
 // One test, one chain at a time, so no parse shares the budget.
 #[test]
 fn chains_complete_on_a_small_stack() {
+    assert!(graph_core::PARSER_EXECUTABLE
+        .set(env!("CARGO_BIN_EXE_standalone-graph").into())
+        .is_ok());
     for shape in SHAPES {
         assert_chain(shape, 10);
     }

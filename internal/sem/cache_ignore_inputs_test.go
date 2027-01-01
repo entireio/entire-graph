@@ -393,15 +393,36 @@ func TestPrivateIgnoreRejectsInvalidInputs(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := CaptureProviderCachePolicy(repo, ProviderSnapshotOptions{}); err == nil {
-			t.Errorf("captured non-file %s", dir)
+		index := 1
+		if user {
+			index = 0
 		}
-		if _, err := loadWorktreeIgnoreMatcher(repo, nil, nil); err == nil {
-			t.Errorf("worktree accepted non-file %s", dir)
+		options, err := CaptureProviderCachePolicy(repo, ProviderSnapshotOptions{})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if _, err := loadExplicitIgnoreMatcher(repo, nil, nil); err == nil {
-			t.Errorf("HEAD accepted non-file %s", dir)
+		input := options.cachePolicy.privateFiles[index]
+		if !input.skipped || input.present || len(input.content) != 0 {
+			t.Fatalf("captured non-file %s as policy", dir)
 		}
+		check := func(m ignoreMatcher, err error) {
+			t.Helper()
+			warnings := m.withPolicyWarnings(nil)
+			if err != nil || len(warnings) != 1 || warnings[0] != skippedInput(privatePolicyName(index), false) {
+				t.Fatalf("non-file %s must be refused with one warning: %v %v", dir, err, warnings)
+			}
+		}
+		check(options.cachePolicy.matcher())
+		check(loadWorktreeIgnoreMatcher(repo, nil, nil))
+		check(loadExplicitIgnoreMatcher(repo, nil, nil))
+		root, err := os.OpenRoot(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if writeHeadPrivateIgnores(&bytes.Buffer{}, root) {
+			t.Errorf("fast path treated skipped policy as absent: %s", dir)
+		}
+		root.Close()
 	}
 }
 

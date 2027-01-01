@@ -1,110 +1,78 @@
-//! A SQL table defines the row type consumed by a view, constraint or query.
+//! A SQL table or view defines the row type consumed by a view, constraint or query.
 //! Use the full profile's existing type-dependency family so impact follows it.
 //! File endpoints own standalone statements, as for package initializers.
 use super::*;
 
-fn table_key(table: &Symbol, file: &File) -> Vec<String> {
-    // Keep identifier boundaries until we emit evidence. "Sales.Orders"
-    // is one table name, distinct from a schema-qualified "Sales"."Orders".
-    // Signatures collapse whitespace even inside a quoted identifier.
-    let source = file
-        .content
-        .get(table.source_start_byte..table.source_end_byte)
-        .filter(|text| !text.is_empty())
-        .and_then(|text| std::str::from_utf8(text).ok())
-        .unwrap_or(&table.signature);
-    let signature = crate::syntax::sql_tables::declaration_text(source);
-    let fallback = || {
-        table
-            .qualified_name
-            .split('.')
-            .map(str::to_ascii_lowercase)
-            .collect()
-    };
-    let Some(header) = re!(r"(?i)\btable\s+(?:if\s+not\s+exists\s+)?").find(&signature) else {
-        return fallback();
-    };
-    let mut spelling = signature[header.end()..].trim_start();
-    let mut parts = Vec::new();
-    loop {
-        let Some(token) = re!(r#"^(?:"(?:""|[^"])*"|`(?:``|[^`])*`|[^\s.("`]+)"#).find(spelling)
-        else {
-            return fallback();
-        };
-        let part = token.as_str();
-        parts.push(if part.starts_with(['"', '`']) {
-            part[1..part.len() - 1].to_owned()
-        } else {
-            part.to_ascii_lowercase()
-        });
-        let Some(next) = spelling[token.end()..].trim_start().strip_prefix('.') else {
-            break;
-        };
-        spelling = next.trim_start();
+use crate::sql_catalog::{Catalog, Declaration, Target};
+
+fn declaration<'a>(table: &'a Symbol, file: &'a File) -> Declaration<'a> {
+    Declaration {
+        target: Target {
+            id: &table.id,
+            file_path: &table.file_path,
+        },
+        view: table.kind == "view",
+        qualified_name: &table.qualified_name,
+        source: crate::syntax::sql_tables::declaration_text(
+            file.content
+                .get(table.source_start_byte..table.source_end_byte)
+                .filter(|text| !text.is_empty())
+                .and_then(|text| std::str::from_utf8(text).ok())
+                .unwrap_or(&table.signature),
+        ),
     }
-    parts
 }
 
-#[derive(Default)]
-pub(super) struct Tables<'a> {
-    // None means ambiguous. Do not guess a search_path across schema files.
-    names: HashMap<Vec<String>, Option<&'a Symbol>>,
-}
-
-impl<'a> Tables<'a> {
-    pub(super) fn new(inv: &'a Inventory) -> Self {
-        let mut index = Self::default();
-        // Prefer a unique canonical definition over copies in migrations.
-        // Short-name resolution still has to consider every distinct schema.
-        let mut definitions = HashMap::new();
-        for (file, table) in inv
-            .files
+fn catalog(inv: &Inventory) -> Catalog<'_> {
+    Catalog::new(
+        inv.files
             .iter()
             .filter(|f| !f.skip && f.language == "SQL")
             .flat_map(|f| {
                 f.symbols
                     .iter()
-                    .filter(|s| s.kind == "table")
-                    .map(move |s| (f, s))
-            })
-        {
-            let name = table_key(table, file);
-            let migration = full_calls::sql::derived(&table.file_path);
-            definitions
-                .entry(name)
-                .and_modify(|(derived, candidate)| {
-                    if *derived && !migration {
-                        *derived = false;
-                        *candidate = Some(table);
-                    } else if *derived == migration {
-                        *candidate = None;
-                    }
-                })
-                .or_insert((migration, Some(table)));
-        }
-        for (name, (_, candidate)) in definitions {
-            if name.len() > 1 {
-                index
-                    .names
-                    .entry(name[name.len() - 1..].to_vec())
-                    .and_modify(|s| *s = None)
-                    .or_insert(candidate);
-            }
-            index
-                .names
-                .entry(name)
-                .and_modify(|s| *s = None)
-                .or_insert(candidate);
-        }
-        index
-    }
+                    .filter(|s| matches!(s.kind.as_str(), "table" | "view"))
+                    .map(move |s| declaration(s, f))
+            }),
+    )
+}
 
+/// A dependency on the row type a table or view defines.
+fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation {
+    Relation {
+        record_type: "relation",
+        from_id: from.into(),
+        to_id: target.id.clone(),
+        kind: "USES_TYPE".into(),
+        confidence: if qualified { 0.95 } else { 0.8 },
+        reason: "SQL table dependency".into(),
+        relation_scope: if path == target.file_path {
+            "file"
+        } else if directory(path) == directory(target.file_path) {
+            "module"
+        } else {
+            "workspace"
+        }
+        .into(),
+        resolution: if qualified { "exact" } else { "name_only" }.into(),
+        target_kind: "symbol".into(),
+        provenance: "EXTRACTED".into(),
+        ..Default::default()
+    }
+}
+
+pub(super) struct Tables<'a>(Catalog<'a>);
+
+impl<'a> Tables<'a> {
+    pub(super) fn new(inv: &'a Inventory) -> Self {
+        Self(catalog(inv))
+    }
     pub(super) fn resolve(
         &self,
         f: &File,
         emit: &mut dyn FnMut(Relation),
     ) -> Result<(), Diagnostic> {
-        if self.names.is_empty() {
+        if self.0.reads().is_empty() {
             return Ok(());
         }
         let mut owners: Vec<_> = f
@@ -116,14 +84,14 @@ impl<'a> Tables<'a> {
         let mut edges = Vec::<Relation>::new();
         let mut seen = HashMap::new();
         crate::syntax::sql_tables::references(f, |site| {
-            let Some(&Some(target)) = self.names.get(&site.table) else {
+            let Some(target) = self.0.lookup(&site.table, &f.path, site.kind) else {
                 return;
             };
             let (from, path) = if let Some(alter) = site.alter {
-                let Some(&Some(owner)) = self.names.get(&alter) else {
+                let Some(owner) = self.0.lookup(&alter, &f.path, "sql_foreign_key") else {
                     return;
                 };
-                (&owner.id, owner.file_path.as_str())
+                (owner.id, owner.file_path)
             } else {
                 let i = owners.partition_point(|s| s.source_start_byte <= site.offset);
                 let owner = owners[..i]
@@ -134,40 +102,21 @@ impl<'a> Tables<'a> {
                     && owner.is_none_or(|s| {
                         s.kind != "table"
                             || self
-                                .names
-                                .get(&table_key(s, f))
-                                .is_some_and(|owner| owner.is_some_and(|t| t.id == target.id))
+                                .0
+                                .lookup(&declaration(s, f).key(), &f.path, site.kind)
+                                .is_some_and(|t| t.id == target.id)
                     })
                 {
                     return;
                 }
                 (owner.map_or(&f.id, |s| &s.id), f.path.as_str())
             };
-            if from == &target.id {
+            if from == target.id {
                 return;
             }
-            let index = *seen.entry((from, &target.id)).or_insert_with(|| {
+            let index = *seen.entry((from, target.id)).or_insert_with(|| {
                 let qualified = site.table.len() > 1;
-                edges.push(Relation {
-                    record_type: "relation",
-                    from_id: from.clone(),
-                    to_id: target.id.clone(),
-                    kind: "USES_TYPE".into(),
-                    confidence: if qualified { 0.95 } else { 0.8 },
-                    reason: "SQL table dependency".into(),
-                    relation_scope: if path == target.file_path.as_str() {
-                        "file"
-                    } else if directory(path) == directory(&target.file_path) {
-                        "module"
-                    } else {
-                        "workspace"
-                    }
-                    .into(),
-                    resolution: if qualified { "exact" } else { "name_only" }.into(),
-                    target_kind: "symbol".into(),
-                    provenance: "EXTRACTED".into(),
-                    ..Default::default()
-                });
+                edges.push(uses(from, path, target, qualified));
                 edges.len() - 1
             });
             append_evidence(
@@ -222,6 +171,88 @@ mod tests {
         );
         assert!(failures.is_empty(), "{failures:?}");
         edges
+    }
+
+    #[test]
+    fn values_bindings_shadow_only_unqualified_reads_in_their_scope() {
+        for query in [
+            "WITH ready(id) AS (VALUES (1)) SELECT * FROM ready;",
+            "WITH ready AS (SELECT 1) SELECT * FROM ready;",
+            "WITH ready(id) AS (/* source */ values(1), (2)) SELECT * FROM ready;",
+            "WITH first_row AS (VALUES(1)), ready AS (VALUES(2)) SELECT * FROM ready;",
+            "WITH RECURSIVE ready(id) AS (VALUES(1)) SELECT * FROM ready;",
+        ] {
+            let file = File {
+                path: "query.sql".into(),
+                language: "SQL".into(),
+                content: format!("{query} SELECT * FROM ready;").into_bytes(),
+                ..Default::default()
+            };
+            let mut reads = Vec::new();
+            crate::syntax::sql_tables::references(&file, |site| reads.push(site.offset)).unwrap();
+            assert_eq!(reads, [query.len() + " SELECT * FROM ".len()], "{query}");
+        }
+        let file = File {
+            path: "qualified.sql".into(),
+            language: "SQL".into(),
+            content: b"WITH ready AS (VALUES(1)) SELECT * FROM ready JOIN app.ready ON true;"
+                .to_vec(),
+            ..Default::default()
+        };
+        let mut names = Vec::new();
+        crate::syntax::sql_tables::references(&file, |site| names.push(site.table)).unwrap();
+        assert_eq!(names, [vec!["app", "ready"]]);
+    }
+
+    #[test]
+    fn fixture_constraints_cannot_modify_production_owners() {
+        let tables = "CREATE TABLE parent (id int); CREATE TABLE logs (id int PRIMARY KEY);";
+        let alter = "ALTER TABLE parent ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES logs(id);";
+        let schema = ("schema.sql", tables);
+        for path in ["fixtures/demo.sql", "db/demo_test.sql", "db/demo.spec.sql"] {
+            assert!(dependencies(true, &[schema, (path, alter)]).is_empty());
+            let fixture = format!("{tables} {alter}");
+            let edges = dependencies(true, &[schema, (path, &fixture), ("production.sql", alter)]);
+            assert_eq!(edges.len(), 2, "{edges:?}");
+            for (owner, source) in [(path, path), ("schema.sql", "production.sql")] {
+                assert!(
+                    edges.iter().any(|edge| edge.from_id.contains(owner)
+                        && edge.to_id.contains(owner)
+                        && edge.to_id.ends_with(":logs")
+                        && edge.evidence.len() == 1
+                        && edge.evidence[0].file_path == source),
+                    "{edges:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn foreign_keys_never_cross_between_fixture_and_production_schemas() {
+        let logs = "CREATE TABLE logs (id int PRIMARY KEY);";
+        let children = "CREATE TABLE inline_child (id int REFERENCES logs(id));
+            CREATE TABLE altered (id int);
+            ALTER TABLE altered ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES logs(id);";
+        for (source, other) in [
+            ("fixtures/child.sql", "schema.sql"),
+            ("schema.sql", "tests/child.sql"),
+        ] {
+            let same = if source == "schema.sql" {
+                "db/logs.sql"
+            } else {
+                "tests/logs.sql"
+            };
+            assert!(dependencies(true, &[(source, children), (other, logs)]).is_empty());
+            let edges = dependencies(true, &[(source, children), (other, logs), (same, logs)]);
+            assert_eq!(edges.len(), 2, "{edges:?}");
+            assert!(edges
+                .iter()
+                .all(|e| e.from_id.contains(source) && e.to_id.contains(same)));
+            let ambiguous = format!("{children} {logs}");
+            assert!(
+                dependencies(true, &[(source, &ambiguous), (same, logs), (other, logs)]).is_empty()
+            );
+        }
     }
 
     #[test]
@@ -505,5 +536,77 @@ CREATE FUNCTION clear_t() RETURNS void AS $$ TRUNCATE foo; $$ LANGUAGE SQL;"#,
                 .count(),
             2
         );
+    }
+}
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    fn schema() -> Inventory {
+        let mut inv = Inventory {
+            full: true,
+            key: "local/sql".into(),
+            ..Default::default()
+        };
+        for (path, src) in [
+            ("db/tables.sql", "CREATE TABLE app.audit (id int); CREATE VIEW app.live AS SELECT id FROM app.audit;"),
+            ("migrations/old.sql", "CREATE TABLE app.audit (id int); CREATE TABLE jobs (id int);"),
+            ("db/other.sql", "CREATE TABLE archive.audit (id int); CREATE VIEW archive.jobs AS SELECT 1;"),
+            ("fixtures/sample.sql", "CREATE TABLE sample (id int); CREATE TABLE audit (id int); CREATE VIEW preview AS SELECT 1;"),
+            ("tests/extra.sql", "CREATE TABLE app.audit (id int);"),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "SQL".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv
+    }
+
+    #[test]
+    fn test_only_declarations_never_disambiguate_production() {
+        let inv = schema();
+        let catalog = catalog(&inv);
+        for path in [
+            "ab_test/service.py",
+            "mock_server.go",
+            "api-spec/schema.sql",
+        ] {
+            for name in ["sample", "preview", "audit"] {
+                assert!(
+                    catalog.reads().get(&[name.into()], path).is_none(),
+                    "{path} {name}"
+                );
+            }
+        }
+        for path in [
+            "tests/q.sql",
+            "fixtures/q.sql",
+            "__fixtures__/q.sql",
+            "db_test.go",
+            "db/read_test.SQL",
+            "db/read_spec.sql",
+            "spec/q.rb",
+        ] {
+            for name in ["sample", "preview"] {
+                assert!(
+                    catalog.reads().get(&[name.into()], path).is_some(),
+                    "{path} {name}"
+                );
+            }
+            assert!(catalog.reads().get(&["audit".into()], path).is_none());
+            assert!(catalog
+                .reads()
+                .get(&["app".into(), "audit".into()], path)
+                .is_some_and(|s| s.file_path == "db/tables.sql"));
+        }
+        assert!(catalog
+            .lookup(&["live".into()], "report.sql", "sql_foreign_key")
+            .is_none());
     }
 }

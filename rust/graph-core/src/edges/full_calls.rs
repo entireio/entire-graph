@@ -28,6 +28,7 @@ pub(super) use receivers::rust_pointer_method;
 pub(super) struct Index<'a> {
     declared: receivers::Declarations<'a>,
     bases: HashMap<&'a str, Vec<hierarchy::Base<'a>>>,
+    unsettled_java: Vec<&'a str>,
     overrides: Vec<(&'a str, &'a str)>,
     other_named: ByName<'a>,
     pub(super) methods: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,

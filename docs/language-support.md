@@ -259,6 +259,50 @@ to see those uses separately from callers. A direct `fn()` still produces
 `CALLS`. Recognized Go route registrations retain their own handler call
 edges and route evidence.
 
+## Java method references
+
+In the full profile, `Tool::clean` and `this::clean` link to a single declared
+method through `X-ENTIRE:REFERENCES`. A direct call still produces `CALLS`.
+The lookup follows imports, packages and nested types. A member type in
+the nearest enclosing class takes precedence over a top-level type with the
+same name. A field or variable hiding the receiver name prevents the link,
+as does a known overload in the type or one of its bases.
+
+If a surrounding class extends or implements a type the repository cannot
+resolve, an inherited field or nested type could hide `Tool`. The lookup
+then omits `Tool::clean` even in the full profile. A missing link does not
+establish that the method is unused. A reference through `this` to a method
+declared in the class can still link, with confidence at most 0.75 because
+the unresolved base may supply an overload.
+
+Constructors, `super::method`, variable receivers and methods declared only
+in a base type are outside this lookup.
+
+## Functions used as values in JavaScript and TypeScript
+
+A function that is passed, stored or returned without being called gets an
+`X-ENTIRE:REFERENCES` edge from the function or component that uses it, or
+from the file for a use outside any function, such as a field or `static`
+initializer. A call of the same function
+stays a `CALLS` edge, and `run(fn())` is a call, not a value. JavaScript and
+TypeScript references, including Vue and Svelte components, are recorded in
+the fast and full profiles.
+
+| Language | Recorded |
+| --- | --- |
+| JavaScript, TypeScript | arguments, object and array members, assignments, defaults such as `{fn = work}`, returns, JSX attributes (`onClick={save}`), the branches of `a ? f : g`, both sides of `\|\|` and `??`, the right side of `&&`, `this.method` |
+| Vue | `:format="money"` and `v-bind:format="money"` for a method or setup function, also under another name from `setup() { return { handle: save } }`, and `@blur="onSave"` for a function imported by `<script setup>` |
+| Svelte | `on:click={save}`, `onclick={save}` and the shorthand `{save}` |
+
+A name must mean exactly one function of the repository. There is no edge for
+a name that a parameter, a local or a loop hides, for a variable that is
+assigned again, for a property or accessor, for a method a class overloads,
+inherits or replaces, or for a function of an external package.
+
+`entire graph neighbors` lists such uses with
+`--relation X-ENTIRE:REFERENCES`. Its default caller answer counts them below
+the callers, and `entire graph impact` lists them under `References`.
+
 ## C# calls through nested types
 
 Nested types and their members carry the full type path, such as

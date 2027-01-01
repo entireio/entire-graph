@@ -134,3 +134,14 @@ func TestLinuxResidentBytesSelf(t *testing.T) {
 		t.Fatalf("resident size = %d bytes, want at least 1 MiB in pages of %d", got, page)
 	}
 }
+
+func TestParserChildrenAcrossThreads(t *testing.T) {
+	root := fstest.MapFS{
+		"proc/17/task/17/children": {Data: []byte("18 ")},
+		"proc/17/task/19/children": {Data: []byte("20 21 ")},
+		"proc/99/task/99/children": {Data: []byte("100 ")},
+	}
+	if got := taskChildren(root, 17); len(got) != 3 || got[0] != 18 || got[1] != 20 || got[2] != 21 {
+		t.Fatalf("tracked children %v", got)
+	}
+}

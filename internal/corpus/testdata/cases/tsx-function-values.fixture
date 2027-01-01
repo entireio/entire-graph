@@ -1,0 +1,32 @@
+fixture-archive v1
+file "handlers.ts" 79
+export function onSave() {}
+export function onCall() {}
+export const data = 3;
+
+file "View.tsx" 1381
+import { onSave, onCall, data } from './handlers';
+import { external } from 'react-lib';
+function local() { return 1; }
+let swapped = () => 1;
+swapped = () => 2;
+export function Imported() { return <Button onClick={onSave} />; }
+export function Nested() { const press = () => 1; return <Button onClick={press} />; }
+export function Either(props: any) { return <Button a={props.a || local} b={props.b && onSave} c={props.c ? local : onSave} />; }
+export function Fallback({ render = local }: any) { return render(); }
+export function Shadowed({ onSave }: any) { return <Button onClick={onSave} />; }
+export function DataProp() { const local = 3; return <Button value={local} other={data} ext={external} />; }
+export function CallResult() { return <Button onClick={onCall()} />; }
+export function Reassigned() { return <Button onClick={swapped} />; }
+export function Tested(x: any) { return <Button a={local ? 1 : 2} b={onSave && x} />; }
+export class Panel extends Base {
+  constructor() { super(); this.bound = this.bound.bind(this); this.changed = data; }
+  bound() {}
+  changed() {}
+  get prop() { return 1; }
+  field = () => 1;
+  render() { return <Button a={this.bound} b={this.field} />; }
+  none() { return <Button a={this.changed} b={this.prop} c={this.inherited} d={this.constructor} />; }
+  callback() { return <Button a={function () { return pass(this.bound); }} />; }
+}
+

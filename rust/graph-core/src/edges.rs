@@ -33,6 +33,7 @@ mod haskell;
 mod julia;
 mod markdown;
 mod members;
+mod method_values;
 mod ocaml;
 mod powershell;
 pub(crate) mod rust_tests;
@@ -42,6 +43,7 @@ pub(crate) mod services;
 pub(crate) mod signature;
 mod solidity;
 mod specialists;
+pub mod sql_catalog;
 mod sql_tables;
 mod swift_exposure;
 mod templates;
@@ -529,6 +531,7 @@ pub(crate) fn resolve_masked_with_sites(
     let rust_macros = std::cell::OnceCell::new();
     // Which declarations Rust paths and trait bounds name.
     let rust_world = rust_world::World::default();
+    let java_declarations = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -807,10 +810,19 @@ pub(crate) fn resolve_masked_with_sites(
             .find(|s| s.kind == "component" && js(&f.language));
         if js(&f.language) && !scope_failed {
             // Top-level references have the same owner as top-level calls.
-            calls.value_references(component.map_or(&f.id, |s| &s.id), emit);
+            let owner = component.map_or(&f.id, |s| &s.id);
+            calls.value_references(owner, &vue_renders.values, emit);
         }
         if inv.full && f.language == "Python" {
             calls.python_value_references(emit);
+        }
+        if inv.full && f.language == "Java" {
+            let declared = || {
+                java_declarations.get_or_init(|| {
+                    method_values::Declared::new(&global, type_imports, extra.as_ref())
+                })
+            };
+            calls.method_values(&source, &declared, emit);
         }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);

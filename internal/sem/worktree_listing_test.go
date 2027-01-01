@@ -773,3 +773,49 @@ func TestVendoredBasenameNegationKeepsOnlyScopedMatches(t *testing.T) {
 		})
 	}
 }
+
+func TestExcludedDirectoryDoesNotDegradeWalk(t *testing.T) {
+	repo := t.TempDir()
+	initRepo(t, repo)
+	writeFile(t, repo, "root.go", "package root\n")
+	writeFile(t, repo, ".gitignore", "hidden/\n")
+	writeFile(t, repo, "src/.gitignore", "generated/\n")
+	writeFile(t, repo, "src/.graphignore", "local/\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "Exclude generated files")
+	for _, name := range []string{
+		"hidden/go.mod", "hidden/package.json", "hidden/.graphignore",
+		"src/generated/sub/go.mod", "src/local/package.json", "node_modules/pkg/package.json",
+	} {
+		if err := os.MkdirAll(filepath.Join(repo, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("../root.go", filepath.Join(repo, "hidden/.gitignore")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := loadWorktreeIgnoreMatcher(repo, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(paths []string, warnings []ProviderWarning, err error) {
+		t.Helper()
+		if err != nil || !slices.Contains(paths, "root.go") {
+			t.Fatalf("paths %v, err %v", paths, err)
+		}
+		for _, w := range warnings {
+			if IsWalkInputWarning(w.Code) || w.Code == "W_GIT_WORKTREE_FALLBACK" {
+				t.Fatalf("excluded input affected walk: %+v", w)
+			}
+		}
+	}
+	paths, warnings, _, err := worktreeSourceListing(t.Context(), repo, &m, false, nil, nil)
+	check(paths, warnings, err)
+	m, err = loadWorktreeIgnoreMatcher(repo, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(walkWorktreeFiles(t.Context(), repo, m, func(string) bool { return false }, nil))
+}
