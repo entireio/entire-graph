@@ -1,0 +1,34 @@
+# Symbols and dependencies from the PostgreSQL 18.4 catalog (pg_class, pg_proc, pg_trigger, pg_policy, pg_depend, pg_inherits) of a throwaway database.
+# Names are spelled as in the script. `file` is an edge of the script itself. DATA_FLOWS and DEFINES are not listed.
+# Not listed: table dynamic, which EXECUTE creates from a string, and the indexes that constraints create.
+
+table app.customers
+table scratch
+table app.orders
+table Odd "Name
+table readings
+table readings_2024
+table readings_rest
+table readings_new
+table points
+table vip
+table copied
+table picked
+table empty
+table far
+table notes
+index orders_open
+table made_in_block
+table nested.inner_table
+view nested.inner_view
+
+USES_TYPE app.orders -> app.customers
+USES_TYPE readings_2024 -> readings
+USES_TYPE readings_rest -> readings
+USES_TYPE readings_new -> readings
+USES_TYPE vip -> app.customers
+USES_TYPE copied -> app.orders
+USES_TYPE picked -> app.orders
+USES_TYPE notes -> app.orders
+USES_TYPE orders_open -> app.orders
+USES_TYPE nested.inner_view -> nested.inner_table

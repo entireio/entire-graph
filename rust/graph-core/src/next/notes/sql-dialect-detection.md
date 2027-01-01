@@ -301,6 +301,13 @@ SQLite's trigger headers) do not run, so `rest` must be text the grammar can rea
 `sql-qualified-names.md` has the signatures and defaults of the hooks for names
 and for the linker. Where the two notes differ, that one is newer.
 
+### What each reader sets
+
+The names are those on the branches of this trail on 1 January 2027.
+
+- **PostgreSQL and SQLite.** Done, and an example to follow. `pipeline` gives
+  their `PIPELINE`, and each `RULES` has `tables: Some(sites)`.
+
 `prepared(src, dialect, in_do_block)` is now `prepare(src, dialect)`. The two
 `cfg_attr(..., expect(dead_code))` kinds on the workers' functions and the one on
 `BaseView::src` go as soon as something uses them, and the compiler says so.

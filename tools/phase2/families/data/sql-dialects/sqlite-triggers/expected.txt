@@ -1,0 +1,24 @@
+# Symbols from sqlite_schema of a throwaway SQLite 3.53.2 database. SQLite records no dependencies, so edges are read from the source.
+# Names are spelled as in the script. `file` is an edge of the script itself. DATA_FLOWS and DEFINES are not listed.
+
+table items
+table log
+table stock
+view item_names
+trigger items_added
+trigger items_changed
+trigger names insert
+trigger items_gone
+table after_all
+
+USES_TYPE item_names -> items
+USES_TYPE items_added -> items
+USES_TYPE items_added -> log
+USES_TYPE items_added -> stock
+USES_TYPE items_changed -> items
+USES_TYPE items_changed -> stock
+USES_TYPE items_changed -> log
+USES_TYPE names insert -> item_names
+USES_TYPE names insert -> items
+USES_TYPE items_gone -> items
+USES_TYPE items_gone -> stock
