@@ -165,6 +165,8 @@ pub(crate) struct Site {
     /// The receiver; for a path call, the type or trait the path names.
     pub value: Value,
     pub path: bool,
+    /// The explicit Self type in a qualified pointer path.
+    pub qualified_self: Option<usize>,
     /// The first argument, including a method argument that selects a bound.
     pub argument: Option<Value>,
     unit: Option<usize>,
@@ -879,16 +881,21 @@ impl Places {
         if callee.ty() == b"generic_function" {
             callee = callee.field(b"function")?;
         }
-        let (method, value, path) = match callee.ty() {
+        let (method, value, path, qualified_self) = match callee.ty() {
             b"field_expression" => {
                 let method = callee
                     .field(b"field")
                     .filter(|f| f.ty() == b"field_identifier")?;
-                (method, self.value(callee.field(b"value")?, src, cx)?, false)
+                (
+                    method,
+                    self.value(callee.field(b"value")?, src, cx)?,
+                    false,
+                    None,
+                )
             }
             b"scoped_identifier" => {
-                let value = self.path_type(callee, src, cx)?;
-                (callee.field(b"name")?, value, true)
+                let (value, qualified_self) = self.path_type(callee, src, cx)?;
+                (callee.field(b"name")?, value, true, qualified_self)
             }
             _ => return None,
         };
@@ -917,6 +924,7 @@ impl Places {
                 && callee.field(b"value").is_some_and(|v| v.ty() == b"self"),
             value,
             path,
+            qualified_self,
             argument,
             unit,
             parameter: false,
@@ -925,7 +933,12 @@ impl Places {
 
     // The type or trait before the last segment of `T::make`, `Tr::load`,
     // `Self::load` or `<T as Tr>::load`.
-    fn path_type(&mut self, callee: Node, src: &[u8], cx: &Context) -> Option<Value> {
+    fn path_type(
+        &mut self,
+        callee: Node,
+        src: &[u8],
+        cx: &Context,
+    ) -> Option<(Value, Option<usize>)> {
         let mut path = callee.field(b"path")?;
         if path.ty() == b"bracketed_type" {
             path = path.children().into_iter().next()?;
@@ -947,14 +960,24 @@ impl Places {
                         param,
                         dynamic,
                     },
+                    Ty::Held(Holder::Pointer(_), ..) => {
+                        let receiver = self.add(ty);
+                        let named = Ty::Bounds {
+                            allows_unsized: false,
+                            traits: vec![of],
+                            param: None,
+                            dynamic: false,
+                        };
+                        return Some((self.declared(named), Some(receiver)));
+                    }
                     // `<Foo as Tr>::load` names one implementation, which
                     // the name lookup finds.
                     _ => return None,
                 };
-                return Some(self.declared(ty));
+                return Some((self.declared(ty), None));
             }
             let ty = self.read(path, src, cx, 0);
-            return Some(self.declared(ty));
+            return Some((self.declared(ty), None));
         }
         let ty = match path.ty() {
             b"identifier" | b"scoped_identifier" => {
@@ -974,7 +997,7 @@ impl Places {
             }
             _ => return None,
         };
-        (ty != Ty::Unknown).then(|| self.declared(ty))
+        (ty != Ty::Unknown).then(|| (self.declared(ty), None))
     }
 
     // The value an expression gives, when it starts at a name, at `self`,
@@ -1036,7 +1059,9 @@ impl Places {
                         }
                         b"scoped_identifier" => {
                             steps.push(Step::Path(raw_text(callee.field(b"name")?, src)?));
-                            let mut value = self.path_type(callee, src, cx)?;
+                            let (mut value, None) = self.path_type(callee, src, cx)? else {
+                                return None;
+                            };
                             steps.reverse();
                             value.steps = steps;
                             return Some(value);
@@ -1114,6 +1139,7 @@ impl Places {
                 own: steps.is_empty() && tokens[at].ty() == b"self",
                 value: Value { root, steps },
                 path: false,
+                qualified_self: None,
                 argument: None,
                 unit: None,
                 parameter: false,

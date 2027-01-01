@@ -6078,3 +6078,42 @@ fn inner(x:Box<Box<&Item>>) { (*x).go(); }";
         assert_eq!(rust_lines(lib, caller), [line], "{caller}");
     }
 }
+
+#[test]
+fn rust_pointer_dot_calls_skip_associated_functions_before_matching() {
+    let lib = "struct Item;
+impl Item { fn go(&self) {} }
+trait Act { fn go(); fn stop() {} }
+impl Act for Box<&Item> { fn go() {} }
+impl Act for Box<Box<&Item>> { fn go() {} }
+trait Run { fn go(&self) {} }
+impl Run for Box<Box<&Item>> {}
+fn borrowed(x:Box<&Item>) { x.go(); }
+fn defaulted(x:Box<&Item>) { x.stop(); }
+fn nested(x:Box<Box<&Item>>) { x.go(); }
+fn explicit(x:Box<Box<&Item>>) { (*x).go(); }
+fn path() { <Box<&Item> as Act>::go(); }
+fn provided() { <Box<&Item> as Act>::stop(); }
+fn bounded<T: Act>() { T::go(); }";
+    assert_eq!(rust_lines(lib, "borrowed"), [2]);
+    assert!(rust_lines(lib, "defaulted").is_empty());
+    assert_eq!(rust_lines(lib, "nested"), [6]);
+    assert_eq!(rust_lines(lib, "explicit"), [2]);
+    assert_eq!(rust_lines(lib, "path"), [3, 4]);
+    assert_eq!(rust_lines(lib, "provided"), [3]);
+    assert_eq!(rust_lines(lib, "bounded"), [3, 4, 5]);
+}
+
+#[test]
+fn rust_pointer_associated_functions_do_not_hide_method_results() {
+    let lib = "struct Item;
+struct Next;
+impl Next { fn done(&self) {} }
+impl Item { fn get(&self) -> Next { Next } }
+trait Factory { fn get() -> Item { Item } }
+impl Factory for Box<&mut Item> {}
+fn chain(x:Box<&mut Item>) { x.get().done(); }
+fn missing(x:Box<&mut Item>) { x.done(); }";
+    assert_eq!(rust_lines(lib, "chain"), [3, 4]);
+    assert!(rust_lines(lib, "missing").is_empty());
+}

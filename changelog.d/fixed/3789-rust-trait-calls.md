@@ -31,5 +31,7 @@ Method calls distinguish array lengths, slices, reference kinds and
 wrapper arguments. Nested functions mark their direct recursive calls.
 Scoped recursive calls retain their targets despite namesakes. Trait methods
 use the complete argument and smart pointer types, including const bounds.
+Dot calls skip associated functions without a receiver, including defaults
+on smart pointers. Qualified calls retain the named trait and pointer type.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.

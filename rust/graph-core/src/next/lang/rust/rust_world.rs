@@ -552,6 +552,12 @@ struct Traits {
 }
 
 impl Traits {
+    // Only a declared receiverless function is excluded. A method from a
+    // macro can have a symbol without a parsed parameter list.
+    fn has_receiver(&self, method: At) -> bool {
+        self.takes.get(&method) != Some(&Takes::None)
+    }
+
     fn take(&mut self, written: &[Declared], methods: &HashMap<String, At>) {
         for (name, _, takes) in written {
             if let Some(&method) = methods.get(name) {
@@ -1631,7 +1637,7 @@ impl<'r> Resolver<'r> {
         let mut uncertain = false;
         let mut own = None;
         for &m in given.into_iter().flat_map(|g| &g.own) {
-            if dot && takes(m) == Takes::None {
+            if dot && !traits.has_receiver(m) {
                 continue;
             }
             let fit = applies(*traits.owner.get(&m)?)?;
@@ -1654,8 +1660,10 @@ impl<'r> Resolver<'r> {
         if uncertain && !matches!(own, Some((_, Fit::Yes))) {
             return Some(Member::Uncertain);
         }
-        let relevant =
-            |m| !dot || own.is_none_or(|(o, fit)| fit != Fit::Yes || takes(m) < takes(o));
+        let relevant = |m| {
+            !dot || traits.has_receiver(m)
+                && own.is_none_or(|(o, fit)| fit != Fit::Yes || takes(m) < takes(o))
+        };
         let mut other = None;
         let mut proven = None;
         let mut possible = Vec::new();
@@ -1675,10 +1683,7 @@ impl<'r> Resolver<'r> {
         };
         for &m in given.into_iter().flat_map(|g| &g.of_traits) {
             let owner = traits.owner.get(&m).copied();
-            if relevant(m)
-                && (!dot || owner.is_none() || takes(m) != Takes::None)
-                && consider(owner, Member::Own(m))?
-            {
+            if relevant(m) && consider(owner, Member::Own(m))? {
                 return Some(Member::Several);
             }
         }
@@ -1690,7 +1695,6 @@ impl<'r> Resolver<'r> {
             };
             if !im.methods.contains_key(name)
                 && !self.symbol(m).bodyless
-                && (!dot || takes(m) != Takes::None)
                 && relevant(m)
                 && consider(Some(i), Member::Inherited(m))?
             {
@@ -1745,15 +1749,22 @@ impl<'r> Resolver<'r> {
             if i == MAX_TRAITS {
                 return Some(Member::Several);
             }
-            let (of, methods) = (&im.of, &im.methods);
-            let default = || {
-                let Some(Ok(t)) = of else { return None };
-                let method = *traits.all[*t].methods.get(name)?;
-                (!self.symbol(method).bodyless).then_some(Member::Inherited(method))
-            };
-            let given = methods.get(name).map(|&m| Member::Own(m));
-            let Some(given) = given.or_else(default) else {
-                continue;
+            // An associated function neither wins a dot call nor competes
+            // with a method on this pointer or a later dereference.
+            let given = if let Some(&m) = im.methods.get(name) {
+                if !traits.has_receiver(m) {
+                    continue;
+                }
+                Member::Own(m)
+            } else {
+                let Some(Ok(t)) = im.of else { continue };
+                let Some(&m) = traits.all[t].methods.get(name) else {
+                    continue;
+                };
+                if !traits.has_receiver(m) || self.symbol(m).bodyless {
+                    continue;
+                }
+                Member::Inherited(m)
             };
             let Val::Held(_, pattern) = &*im.receiver else {
                 continue;
@@ -1876,8 +1887,7 @@ impl<'r> Resolver<'r> {
         let traits = self.traits();
         let position = |b: &Bound| traits.by_symbol.get(&b.at?).copied();
         // A receiverless function participates in T::f, never in x.f().
-        let applicable =
-            |method: At| access == Access::Path || traits.takes.get(&method) != Some(&Takes::None);
+        let applicable = |method: At| access == Access::Path || traits.has_receiver(method);
         let mut object_method = None;
         if dynamic {
             let inherent = bounds.iter().find_map(position);
@@ -2097,7 +2107,8 @@ impl<'r> Resolver<'r> {
             let Some(&method) = im.methods.get(name) else {
                 continue;
             };
-            if !reach.asked.iter().any(|b| b.agrees(&im.arguments))
+            if traits.has_receiver(reach.method) != traits.has_receiver(method)
+                || !reach.asked.iter().any(|b| b.agrees(&im.arguments))
                 || (!specializations.is_empty()
                     && !specializations.iter().any(|b| b.agrees(&im.arguments)))
             {
@@ -2271,6 +2282,14 @@ impl<'r> Resolver<'r> {
                 else {
                     return Call::Undecided;
                 };
+                // In <Pointer<T> as Trait>::f the path supplies Self, even
+                // when f has no receiver. Never infer it from an argument.
+                if let Some(index) = site.qualified_self {
+                    let receiver = self.value(file, facts, index);
+                    reach.implementations =
+                        self.implemented(&reach, &site.name, &traits, Some(&receiver));
+                    return Call::Trait(reach, through);
+                }
                 let declared = self.traits();
                 let pointers = declared.receivers.get(&reach.method);
                 let takes = declared
