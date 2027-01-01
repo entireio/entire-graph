@@ -162,7 +162,8 @@ memory controller unchanged. Invalid values exit 1.
 The limit applies to CLI commands that start the memory controller, including
 indexing, graph lookups, exports, diffs, risk and stats. Help and version
 remain available even with a very small limit. The CLI samples its resident
-memory plus that of active Rust companions on Linux and macOS with cgo.
+memory plus that of active Rust companions and their parser processes on
+Linux and macOS with cgo.
 Shared pages can count in more than one process. Where resident size is
 unavailable the host uses Go-managed memory and unreadable children are
 excluded. Git processes are outside the budget.

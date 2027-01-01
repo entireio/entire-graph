@@ -2951,9 +2951,7 @@ impl Scan {
         // The entity and relation walks have independent time budgets.
         // Tree-sitter interprets zero as unlimited, even for an expired budget.
         if let Some(micros) = timeout_us {
-            unsafe {
-                super::ts_parser_set_timeout_micros(parser.0, micros.max(1));
-            }
+            parser.micros = micros.max(1);
         }
         // The component's position-preserving script view has no extension.
         // Use the same TypeScript masking as the content-only Go scope scan.

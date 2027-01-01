@@ -4,6 +4,12 @@
 include!("next/engine.rs");
 
 fn main() -> std::io::Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--parse-worker")
+    {
+        return syntax::isolation::serve();
+    }
     next::validate()?;
     if next::enabled()
         || std::env::args_os()
