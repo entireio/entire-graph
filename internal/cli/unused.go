@@ -458,9 +458,8 @@ func brokenFiles(snapshot sem.ProviderSnapshot) map[string]bool {
 
 // fillUnused gives every scanned candidate its status and lists the asked ones.
 func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *unusedScan, flags unusedFlags) {
-	// What can happen to a member can keep its type: a decorator registers it
-	// when the type is loaded, and a C# extension method is called without its
-	// class being named.
+	// A decorator can register a method or nested class when its owner is
+	// defined. A C# extension method can be called without naming its class.
 	keeps := map[string]*unusedCandidate{}
 	strength := func(member *unusedCandidate) int {
 		switch {
@@ -474,11 +473,11 @@ func fillUnused(response *unusedResponse, snapshot sem.ProviderSnapshot, scan *u
 		return 0
 	}
 	for _, candidate := range scan.candidates {
-		if !candidate.callable || len(candidate.containers) == 0 {
+		if len(candidate.containers) == 0 {
 			continue
 		}
 		container := scan.declarations[candidate.containers[0].ID]
-		extension := candidate.symbol.Language == "C#" && container != nil && container.Static
+		extension := candidate.callable && candidate.symbol.Language == "C#" && container != nil && container.Static
 		if candidate.annotated || extension && (strength(candidate) > 0 || candidate.testMention || candidate.testUsed) {
 			for _, container := range candidate.containers {
 				if held := keeps[container.ID]; held == nil || strength(candidate) > strength(held) {

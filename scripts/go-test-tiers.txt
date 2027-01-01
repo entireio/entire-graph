@@ -392,6 +392,7 @@ search     internal/sem/declaration_line_review_regression_test.go
 search     internal/sem/declaration_line_test.go
 search     internal/sem/declaration_name_line_independent_review_test.go
 search     internal/sem/declaration_name_line_test.go
+local      internal/sem/declaration_syntax_test.go
 search     internal/sem/declaration_wrapper_test.go
 diff-risk  internal/sem/dependents_indexpolicy_test.go
 diff-risk  internal/sem/dependents_read_outcome_race_test.go

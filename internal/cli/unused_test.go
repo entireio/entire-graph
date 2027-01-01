@@ -160,6 +160,17 @@ class ParseError(ValueError):
     pass
 `,
 		}, []string{"implicit Page", "implicit Page.save", "implicit task", "mentioned by_name", "mentioned cmd_start", "unused ParseError", "unused Plain", "unused cached", "unused dead"}},
+		"python nested class decorator": {map[string]string{
+			"owner.py": `class Holder:
+    @registry.register
+    class Resident:
+        pass
+
+class Empty:
+    class Passive:
+        pass
+`,
+		}, []string{"implicit Holder", "implicit Holder.Resident", "unused Empty"}},
 		"python package": {map[string]string{
 			"pyproject.toml": "[build-system]\nrequires = []\n",
 			"pkg/api.py":     "def public():\n    pass\n\n\ndef _private():\n    pass\n",
