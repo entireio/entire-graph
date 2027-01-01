@@ -5746,3 +5746,87 @@ fn all<T: A>(x: &T) { A::hit(x); }",
     assert_eq!(rust_lines(&lib, "bounded"), [1, 12]);
     assert_eq!(rust_lines(&lib, "all"), [1]);
 }
+
+#[test]
+fn rust_tuple_commas_and_arity_distinguish_inherent_implementations() {
+    let lib = "struct Store<T>(T);
+impl Store<(u8,)> { fn hit(&self) {} }
+impl Store<u8> { fn hit(&self) {} }
+impl Store<()> { fn hit(&self) {} }
+impl Store<(u8,u16)> { fn hit(&self) {} }
+impl Store<((u8,),)> { fn hit(&self) {} }
+impl Store<((),)> { fn hit(&self) {} }
+fn scalar(x: &Store<((u8 /* , */))>) { x.hit(); }
+fn single(x: &Store<((u8) /* element */, )>) { x.hit(); }
+fn grouped(x: &Store<((u8,))>) { x.hit(); }
+fn unit(x: &Store<(())>) { x.hit(); }
+fn pair(x: &Store<(u8,u16,)>) { x.hit(); }
+fn nested(x: &Store<((u8,),)>) { x.hit(); }
+fn one_unit(x: &Store<((),)>) { x.hit(); }
+fn order(x: &Store<(u16,u8)>) { x.hit(); }
+fn extra(x: &Store<(u8,u16,u32)>) { x.hit(); }
+fn unknown(x: &Store<(Missing,)>) { x.hit(); }";
+    for (caller, line) in [
+        ("scalar", 3),
+        ("single", 2),
+        ("grouped", 2),
+        ("unit", 4),
+        ("pair", 5),
+        ("nested", 6),
+        ("one_unit", 7),
+    ] {
+        assert_eq!(rust_lines(lib, caller), [line], "{caller}");
+    }
+    for caller in ["order", "extra", "unknown"] {
+        assert!(rust_lines(lib, caller).is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_tuple_arguments_survive_substitution_and_trait_selection() {
+    let lib = "struct Store<T>(T);
+trait Read { fn get(&self); }
+impl Read for Store<u8> { fn get(&self) {} }
+impl Read for Store<(u8,)> { fn get(&self) {} }
+impl Read for Store<(u16,)> { fn get(&self) {} }
+struct Wrap<T,U=(T,)>(Store<U>,T);
+fn defaulted(x: &Wrap<u8>) { x.0.get(); }
+fn explicit(x: &Store<(u16,)>) { Read::get(x); }
+fn scalar(x: &Store<(u8)>) { Read::get(x); }
+impl<T> Store<(T,T)> { fn same(&self) {} }
+fn equal(x: &Store<((u8,),(u8,))>) { x.same(); }
+fn unequal(x: &Store<((u8,),u8)>) { x.same(); }
+fn unknown(x: &Store<((Missing,),(Missing,))>) { x.same(); }
+trait Allowed {}
+impl Allowed for (u8,) {}
+impl<T: Allowed> Store<T> { fn checked(&self) {} }
+fn allowed(x: &Store<(u8,)>) { x.checked(); }
+fn denied(x: &Store<u8>) { x.checked(); }";
+    assert_eq!(rust_lines(lib, "defaulted"), [4]);
+    assert_eq!(rust_lines(lib, "explicit"), [2, 5]);
+    assert_eq!(rust_lines(lib, "scalar"), [2, 3]);
+    assert_eq!(rust_lines(lib, "equal"), [10]);
+    assert_eq!(rust_lines(lib, "allowed"), [16]);
+    for caller in ["unequal", "unknown", "denied"] {
+        assert!(rust_lines(lib, caller).is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_tuple_trait_arguments_keep_their_shape() {
+    let lib = "trait Pick<T> { fn pick(&self); }
+struct Item;
+impl Pick<u8> for Item { fn pick(&self) {} }
+impl Pick<(u8,)> for Item { fn pick(&self) {} }
+impl Pick<()> for Item { fn pick(&self) {} }
+impl Pick<(u8,u16)> for Item { fn pick(&self) {} }
+fn scalar<T: Pick<((u8))>>(x: T) { x.pick(); }
+fn single<T: Pick<((u8,))>>(x: T) { x.pick(); }
+fn unit(x: &Item) { Pick::<()>::pick(x); }
+fn pair(x: &Item) { Pick::<(u8,u16,)>::pick(x); }
+fn unknown(x: &Item) { Pick::<(Missing,)>::pick(x); }";
+    for (caller, line) in [("scalar", 3), ("single", 4), ("unit", 5), ("pair", 6)] {
+        assert_eq!(rust_lines(lib, caller), [1, line], "{caller}");
+    }
+    assert_eq!(rust_lines(lib, "unknown"), [1]);
+}

@@ -27,7 +27,7 @@ pub(crate) struct Name {
     pub ty: Option<TypeRef>,
     /// Whether it is written alone or under the standard library's crates.
     pub plain: bool,
-    /// For a trait: its type arguments, `None` where one is no plain name.
+    /// For a trait: its type arguments, `None` for unsupported arguments.
     pub arguments: Vec<Option<Argument>>,
     scope: usize,
     path: Vec<String>,
@@ -37,6 +37,7 @@ pub(crate) struct Name {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Argument {
     Named(Name),
+    Tuple(Vec<Option<Argument>>),
     Literal(String),
     /// Index in the declaring trait, for substitution in a supertrait.
     Parameter(usize),
@@ -63,6 +64,7 @@ pub(crate) enum Holder {
 pub(crate) enum Ty {
     /// A type name with its type arguments.
     Named(Name, Vec<Ty>),
+    Tuple(Vec<Ty>),
     /// Any type that implements the traits. `param` is the type parameter
     /// it is written as, `Self` in a trait; `dyn` and `impl` have none.
     Bounds {
@@ -1172,10 +1174,14 @@ impl Places {
             b"reference_type" => ty
                 .field(b"type")
                 .map_or(Ty::Unknown, |t| self.read(t, src, cx, depth + 1)),
-            // `&(dyn Tr + Send)`.
-            b"tuple_type" => match ty.children().as_slice() {
-                [one] => self.read(*one, src, cx, depth + 1),
-                _ => Ty::Unknown,
+            b"unit_type" | b"tuple_type" => match tuple_type(ty) {
+                TupleType::Grouped(inner) => self.read(inner, src, cx, depth + 1),
+                TupleType::Elements(elements) => Ty::Tuple(
+                    elements
+                        .into_iter()
+                        .map(|item| self.read(item, src, cx, depth + 1))
+                        .collect(),
+                ),
             },
             b"array_type" => {
                 let held = ty
@@ -1249,6 +1255,7 @@ impl Places {
                         }
                     }
                 }
+                Ty::Tuple(items) => items.iter_mut().for_each(|item| resolve(item, scopes)),
                 Ty::Bounds { traits, .. } => traits.iter_mut().for_each(|t| t.resolve(scopes)),
                 Ty::Held(_, wrapper, held) => {
                     let standard = wrapper
@@ -1391,13 +1398,29 @@ fn standard_holder(name: &str) -> Option<Holder> {
     }
 }
 
+impl Argument {
+    fn resolve(&mut self, scopes: &Scopes<'_>) {
+        match self {
+            Self::Named(name) => name.resolve(scopes),
+            Self::Tuple(items) => items.iter_mut().flatten().for_each(|a| a.resolve(scopes)),
+            _ => {}
+        }
+    }
+
+    fn uses_parameter(&self, names: &HashSet<String>) -> bool {
+        match self {
+            Self::Named(name) => names.contains(&name.path[0]),
+            Self::Tuple(items) => items.iter().flatten().any(|a| a.uses_parameter(names)),
+            _ => false,
+        }
+    }
+}
+
 impl Name {
     fn resolve(&mut self, scopes: &Scopes<'_>) {
         self.ty = scopes.type_at(self.scope, &std::mem::take(&mut self.path));
         for argument in self.arguments.iter_mut().flatten() {
-            if let Argument::Named(name) = argument {
-                name.resolve(scopes);
-            }
+            argument.resolve(scopes);
         }
     }
 }
@@ -1593,13 +1616,49 @@ fn literal(n: Node, src: &[u8]) -> Option<String> {
     }
 }
 
-// The type arguments written after a trait's name, `None` for one that is
-// no plain name.
+enum TupleType {
+    Grouped(Node),
+    Elements(Vec<Node>),
+}
+
+// Only a comma directly inside these parentheses makes a single
+// element a tuple. Nested commas and comments do not affect arity.
+fn tuple_type(n: Node) -> TupleType {
+    let elements: Vec<_> = n
+        .children()
+        .into_iter()
+        .filter(|c| !matches!(c.ty(), b"line_comment" | b"block_comment"))
+        .collect();
+    if let [one] = elements.as_slice() {
+        if !n.all_children().iter().any(|c| c.ty() == b",") {
+            return TupleType::Grouped(*one);
+        }
+    }
+    TupleType::Elements(elements)
+}
+
+// The type arguments written after a trait's name.
 fn trait_arguments(n: Node, src: &[u8], cx: &Context) -> Vec<Option<Argument>> {
     let arguments = n
         .field(b"type_arguments")
         .map(Node::children)
         .unwrap_or_default();
+    arguments
+        .into_iter()
+        .filter(|a| {
+            !matches!(
+                a.ty(),
+                b"lifetime" | b"type_binding" | b"line_comment" | b"block_comment"
+            )
+        })
+        .map(|a| trait_argument(a, src, cx, 0))
+        .collect()
+}
+
+fn trait_argument(a: Node, src: &[u8], cx: &Context, depth: u32) -> Option<Argument> {
+    if depth > TYPE_DEPTH {
+        return None;
+    }
     let plain = |path: Vec<String>| {
         Some(Name {
             name: path.last()?.clone(),
@@ -1610,31 +1669,31 @@ fn trait_arguments(n: Node, src: &[u8], cx: &Context) -> Vec<Option<Argument>> {
             path,
         })
     };
-    arguments
-        .into_iter()
-        .filter(|a| {
-            !matches!(
-                a.ty(),
-                b"lifetime" | b"type_binding" | b"line_comment" | b"block_comment"
-            )
-        })
-        .map(|a| match a.ty() {
-            b"primitive_type" => text(a, src).map(Argument::Primitive),
-            b"block" | b"integer_literal" | b"negative_literal" | b"boolean_literal"
-            | b"char_literal" => literal(a, src).map(Argument::Literal),
-            b"type_identifier" | b"scoped_type_identifier" => {
-                let path = segments(a, src)?;
-                if path[0] == "Self" {
-                    None
-                } else if let Some(i) = cx.around.generics.iter().position(|g| g.name == path[0]) {
-                    (path.len() == 1).then_some(Argument::Parameter(i))
-                } else {
-                    plain(path).map(Argument::Named)
-                }
+    match a.ty() {
+        b"unit_type" | b"tuple_type" => match tuple_type(a) {
+            TupleType::Grouped(inner) => trait_argument(inner, src, cx, depth + 1),
+            TupleType::Elements(items) => Some(Argument::Tuple(
+                items
+                    .into_iter()
+                    .map(|item| trait_argument(item, src, cx, depth + 1))
+                    .collect(),
+            )),
+        },
+        b"primitive_type" => text(a, src).map(Argument::Primitive),
+        b"block" | b"integer_literal" | b"negative_literal" | b"boolean_literal"
+        | b"char_literal" => literal(a, src).map(Argument::Literal),
+        b"type_identifier" | b"scoped_type_identifier" => {
+            let path = segments(a, src)?;
+            if path[0] == "Self" {
+                None
+            } else if let Some(i) = cx.around.generics.iter().position(|g| g.name == path[0]) {
+                (path.len() == 1).then_some(Argument::Parameter(i))
+            } else {
+                plain(path).map(Argument::Named)
             }
-            _ => None,
-        })
-        .collect()
+        }
+        _ => None,
+    }
 }
 
 // The trait a bound names, unless a type parameter is written there.
@@ -1730,7 +1789,12 @@ fn bounds(n: Node, src: &[u8], cx: &Context) -> Vec<Name> {
     let mut stack = vec![n];
     while let Some(n) = stack.pop() {
         match n.ty() {
-            b"trait_bounds" | b"bounded_type" | b"tuple_type" => {
+            b"tuple_type" => {
+                if let TupleType::Grouped(inner) = tuple_type(n) {
+                    stack.push(inner);
+                }
+            }
+            b"trait_bounds" | b"bounded_type" => {
                 stack.extend(n.children().into_iter().rev());
             }
             b"dynamic_type" | b"abstract_type" => stack.extend(n.field(b"trait")),
@@ -1836,7 +1900,7 @@ fn read_generics(
         .flat_map(|g| &mut g.traits)
         .flat_map(|t| &mut t.arguments)
     {
-        if matches!(argument, Some(Argument::Named(name)) if own.contains(&name.path[0])) {
+        if argument.as_ref().is_some_and(|a| a.uses_parameter(&own)) {
             *argument = None;
         }
     }

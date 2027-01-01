@@ -218,8 +218,7 @@ impl Bound {
             .iter()
             .zip(arguments)
             .map(|(a, b)| match (a, b) {
-                (Some(Key::Foreign(a)), Some(Key::Foreign(b))) => foreign_fit(a, b),
-                (Some(a), Some(b)) if a != b => Fit::No,
+                (Some(a), Some(b)) => a.fit(b),
                 _ => Fit::Yes,
             })
             .min()
@@ -231,6 +230,7 @@ impl Bound {
 #[derive(Clone, Debug, PartialEq)]
 enum Val {
     Type(At, Rc<[Val]>),
+    Tuple(Rc<[Val]>),
     /// A named type this repository does not declare.
     Foreign(String, Rc<[Val]>),
     Bounds {
@@ -256,15 +256,29 @@ impl Val {
         }
     }
 
+    // Equality of two unresolved slots does not establish type identity.
+    fn has_unknown(&self) -> bool {
+        match self {
+            Val::Unknown => true,
+            Val::Tuple(items) | Val::Type(_, items) | Val::Foreign(_, items) => {
+                items.iter().any(Val::has_unknown)
+            }
+            Val::Held(_, held) => held.has_unknown(),
+            _ => false,
+        }
+    }
+
     /// The number of its parts, counted up to `limit`.
     fn parts(&self, limit: usize) -> usize {
         if limit == 0 {
             return 1;
         }
         match self {
-            Val::Type(_, arguments) | Val::Foreign(_, arguments) => arguments
-                .iter()
-                .fold(1, |n, a| if n > limit { n } else { n + a.parts(limit - n) }),
+            Val::Tuple(arguments) | Val::Type(_, arguments) | Val::Foreign(_, arguments) => {
+                arguments
+                    .iter()
+                    .fold(1, |n, a| if n > limit { n } else { n + a.parts(limit - n) })
+            }
             Val::Bounds { traits, .. } => 1 + traits.len(),
             Val::Held(_, held) => 1 + held.parts(limit - 1),
             Val::Primitive(_, bounds) => 1 + bounds.len(),
@@ -284,8 +298,28 @@ impl Val {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Key {
     Type(At),
+    Tuple(Vec<Option<Key>>),
     Foreign(String),
     Literal(String),
+}
+
+impl Key {
+    fn fit(&self, other: &Self) -> Fit {
+        match (self, other) {
+            (Self::Foreign(a), Self::Foreign(b)) => foreign_fit(a, b),
+            (Self::Tuple(a), Self::Tuple(b)) if a.len() == b.len() => a
+                .iter()
+                .zip(b)
+                .map(|(a, b)| match (a, b) {
+                    (Some(a), Some(b)) => a.fit(b),
+                    _ => Fit::Unknown,
+                })
+                .min()
+                .unwrap_or(Fit::Yes),
+            _ if self == other => Fit::Yes,
+            _ => Fit::No,
+        }
+    }
 }
 
 // Keep the path selected by imports, including module aliases. A bare
@@ -836,22 +870,14 @@ impl<'r> Resolver<'r> {
         file == from || place.is_none_or(|(k, module)| k == krate && module.starts_with(path))
     }
 
-    fn bound(&self, file: u32, name: &Name) -> Bound {
-        let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
-        let at = at.filter(|&at| self.symbol(at).kind == "trait");
-        // A path into another crate names that crate's trait, not the
-        // standard one of its name.
-        let other = match &name.ty {
-            Some(TypeRef::Elsewhere {
-                module: (Root::Crate(head), _),
-                exact: false,
-                ..
-            }) => !matches!(head.as_str(), "std" | "core" | "alloc"),
-            Some(TypeRef::Elsewhere { exact: false, .. } | TypeRef::Here { .. }) => true,
-            None => !name.plain,
-            _ => false,
-        };
-        let argument = |a: &Argument| match a {
+    fn argument_key(&self, file: u32, a: &Argument) -> Option<Key> {
+        match a {
+            Argument::Tuple(items) => Some(Key::Tuple(
+                items
+                    .iter()
+                    .map(|item| self.argument_key(file, item.as_ref()?))
+                    .collect(),
+            )),
             Argument::Parameter(_) => None,
             Argument::Primitive(name) => Some(Key::Foreign(name.clone())),
             Argument::Literal(value) => Some(Key::Literal(value.clone())),
@@ -869,6 +895,23 @@ impl<'r> Resolver<'r> {
                     None => foreign_type(name).map(Key::Foreign),
                 }
             }
+        }
+    }
+
+    fn bound(&self, file: u32, name: &Name) -> Bound {
+        let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
+        let at = at.filter(|&at| self.symbol(at).kind == "trait");
+        // A path into another crate names that crate's trait, not the
+        // standard one of its name.
+        let other = match &name.ty {
+            Some(TypeRef::Elsewhere {
+                module: (Root::Crate(head), _),
+                exact: false,
+                ..
+            }) => !matches!(head.as_str(), "std" | "core" | "alloc"),
+            Some(TypeRef::Elsewhere { exact: false, .. } | TypeRef::Here { .. }) => true,
+            None => !name.plain,
+            _ => false,
         };
         Bound {
             name: if at.is_none() && other {
@@ -880,7 +923,7 @@ impl<'r> Resolver<'r> {
             arguments: name
                 .arguments
                 .iter()
-                .map(|a| argument(a.as_ref()?))
+                .map(|a| self.argument_key(file, a.as_ref()?))
                 .collect(),
         }
     }
@@ -940,6 +983,12 @@ impl<'r> Resolver<'r> {
                 param: param.clone(),
                 dynamic: *dynamic,
             },
+            Ty::Tuple(items) => Val::Tuple(
+                items
+                    .iter()
+                    .map(|item| self.read(file, facts, item, defaults_left))
+                    .collect(),
+            ),
             Ty::Held(holder, _, held) => Val::Held(
                 *holder,
                 Box::new(self.read(file, facts, held, defaults_left)),
@@ -1093,7 +1142,7 @@ impl<'r> Resolver<'r> {
                     let mut on = Rc::default();
                     let mut pointer = None;
                     if let Some(Ok(t)) = of {
-                        if matches!(&*ty, Val::Held(..) | Val::Bounds { param: Some(_), .. }) {
+                        if matches!(&*ty, Val::Tuple(_) | Val::Held(..) | Val::Bounds { param: Some(_), .. }) {
                             out.all[t].patterns.push((ty.clone(), arguments.clone()));
                         }
                     }
@@ -1180,7 +1229,7 @@ impl<'r> Resolver<'r> {
                                 && !given.own.iter().any(|m| {
                                     // A variant under another `cfg`.
                                     let i = out.owner.get(m).and_then(|&i| out.impls.get(i));
-                                    i.is_some_and(|i| i.on == on)
+                                    i.is_some_and(|i| i.on == on && !on.iter().any(Val::has_unknown))
                                 })
                             {
                                 given.own.push(method);
@@ -1270,7 +1319,7 @@ impl<'r> Resolver<'r> {
                 _,
             ) => {
                 if let Some(prev) = bindings.get(p) {
-                    if matches!(prev, Val::Unknown) || matches!(value, Val::Unknown) {
+                    if prev.has_unknown() || value.has_unknown() {
                         return Fit::Unknown;
                     }
                     if let (Val::Foreign(a, _), Val::Foreign(b, _)) = (prev, value) {
@@ -1287,6 +1336,9 @@ impl<'r> Resolver<'r> {
                     bindings.insert(p.clone(), value.clone());
                 }
                 self.meets(value, traits, *allows_unsized, budget)
+            }
+            (Val::Tuple(a), Val::Tuple(b)) if a.len() == b.len() => {
+                self.match_args(a, b, bindings, budget)
             }
             (Val::Primitive(a, _), Val::Primitive(b, _)) if a == b => Fit::Yes,
             (Val::Foreign(a, left), Val::Foreign(b, right)) => match foreign_fit(a, b) {
@@ -2360,6 +2412,11 @@ fn specialize_receiver(pattern: &Val, other: &Val, budget: &mut usize) -> Val {
             ) => {
                 given.insert(name.clone(), value.clone());
             }
+            (Val::Tuple(left), Val::Tuple(right)) if left.len() == right.len() => {
+                for (p, v) in left.iter().zip(right.iter()) {
+                    collect(p, v, given, budget);
+                }
+            }
             (Val::Foreign(a, left), Val::Foreign(b, right)) if a == b => {
                 for (p, v) in left.iter().zip(right.iter()) {
                     collect(p, v, given, budget);
@@ -2419,6 +2476,7 @@ fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
             },
             Some(other) => other.clone(),
         },
+        Val::Tuple(items) => Val::Tuple(items.iter().map(|item| substitute(item, given)).collect()),
         Val::Foreign(name, arguments) => Val::Foreign(
             name.clone(),
             arguments.iter().map(|a| substitute(a, given)).collect(),

@@ -25,5 +25,7 @@ Standard type reexports keep their methods across module paths.
 Union declarations now own their methods. Structs, enums and unions use
 their declared generic defaults. A qualified call filters implementations
 by the receiver's bounds before counting them.
+Method selection distinguishes grouped types from tuples and checks
+the number, order and types of tuple elements.
 The Rust identity revision increases to invalidate stale cached calls
 and owners.

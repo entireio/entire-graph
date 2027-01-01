@@ -1,0 +1,13 @@
+fixture-archive v1
+file "src/lib.rs" 540
+pub struct Store<T>(pub T);
+impl Store<u8> { pub fn hit(&self) -> u8 { 1 } }
+impl Store<(u8,)> { pub fn hit(&self) -> u8 { 2 } }
+impl Store<()> { pub fn hit(&self) -> u8 { 3 } }
+impl Store<(u8,u16)> { pub fn hit(&self) -> u8 { 4 } }
+impl Store<((u8,),)> { pub fn hit(&self) -> u8 { 5 } }
+pub fn scalar(x: &Store<((u8))>) -> u8 { x.hit() }
+pub fn single(x: &Store<((u8,))>) -> u8 { x.hit() }
+pub fn unit(x: &Store<()>) -> u8 { x.hit() }
+pub fn pair(x: &Store<(u8,u16,)>) -> u8 { x.hit() }
+pub fn nested(x: &Store<((u8,),)>) -> u8 { x.hit() }
