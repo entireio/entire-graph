@@ -235,6 +235,20 @@ func TestDownloadedReleasePairs(t *testing.T) {
 	if err != nil || !maps.Equal(got, want) {
 		t.Fatalf("downloaded hosts %v, want %v, error %v", got, want, err)
 	}
+	// A pattern download can succeed with fewer artifacts than requested.
+	// Even if the remaining uploads are valid, require every worker.
+	for _, variant := range variants {
+		dir := filepath.Join(work, "scope-"+variant.name)
+		if err := os.Rename(dir, dir+".absent"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := downloadedHosts(work); !os.IsNotExist(err) {
+			t.Fatalf("missing %s upload: got %v", variant.name, err)
+		}
+		if err := os.Rename(dir+".absent", dir); err != nil {
+			t.Fatal(err)
+		}
+	}
 	sibling := filepath.Join(filepath.Dir(got["typescript-nightly"]), "standalone-graph")
 	if runtime.GOOS != "windows" {
 		for _, file := range []string{got["python-ci"], sibling} {
