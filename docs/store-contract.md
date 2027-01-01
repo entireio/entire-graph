@@ -47,13 +47,13 @@ identity before adding the current checkout, even on a forced rebuild.
 A verified hit or replacement repairs damaged counts with the snapshot's
 totals. Shared local entries retain a separate copy of the owner list.
 
-Older storeless hosted snapshots put the checkout scope after the records.
-Graph reads up to 8 MiB of decompressed data within the cleanup deadline.
-It ranks identified snapshots by their own modification time. If the scan
-exceeds either limit, Graph leaves the snapshot in place and defers another
-scan of that generation for an hour. A replacement or a newly available
-store can be checked immediately. Indexing the tree directly can also
-restore its metadata.
+For an older hosted snapshot without a store, the checkout scope can
+follow all the records. Once a publication starts reading that identity,
+it checks the full snapshot and saves the repository key, scope and tree
+in the counts file. Later publications use those fields without scanning
+the records again. The snapshot's own modification time still determines
+its place in that scope's window. A cancelled or corrupt read leaves the
+entry out of the window until Graph can verify it.
 
 Three slots leave room for two recent ancestors in a single checkout.
 Graph also keeps the entry being published and every policy variant for
@@ -74,8 +74,11 @@ store for another local ID prefix shares its snapshot's slot and leaves
 with that snapshot or when its last checkout is removed.
 
 Eviction unlinks the store, snapshot, text, counts and other same-key
-artifacts together. Lock files stay in place. Asking for an evicted tree
-requires indexing it again. A store removed after resolution reads as
+artifacts together. Locks and generation markers stay in place. A marker
+keeps a selective result from before a forced rebuild invalid even if the
+writer finishes after eviction. A current selective result can still serve
+its selection. Rebuilding the complete entry requires indexing the tree
+again. A store removed after resolution reads as
 `store_unavailable` on the next resolution. On POSIX a connection with
 the store open keeps reading it. On Windows an open store can prevent
 removal, so Graph retries on a later publication.

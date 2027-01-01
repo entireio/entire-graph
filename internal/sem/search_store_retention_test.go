@@ -1204,7 +1204,7 @@ func TestSearchStoreRetentionLegacyPrefix(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	h, _, tree, err := snapshotIdentity(t.Context(), dir, name)
+	h, _, tree, err := snapshotIdentity(t.Context(), dir, name, false)
 	if err != nil || tree != "old" || h.RepoKey != "local/source" {
 		t.Fatalf("identity %v %s: %v", h, tree, err)
 	}
@@ -1329,15 +1329,19 @@ func TestSearchStoreRetentionMissingLegacyCounts(t *testing.T) {
 		t.Fatal(missing)
 	}
 	for key := range missing {
+		if err := bumpCacheGeneration(cache, "search", searchSnapshotCacheVersion(), key); err != nil {
+			t.Fatal(err)
+		}
 		if err := dir.Remove(key + ".counts.json"); err != nil {
 			t.Fatal(err)
 		}
 		report, err := PruneCache(t.Context(), cache, CachePruneOptions{OlderThan: 30 * 24 * time.Hour, DryRun: true})
-		if err != nil || report.ReclaimableFiles == 0 || report.RemovedFiles != 0 {
+		if err != nil || report.ReclaimableFiles != 2 || report.RemovedFiles != 0 {
 			t.Fatalf("legacy report: %+v %v", report, err)
 		}
 		retentionIndex(t, repo, cache, true)
 		assertCacheFile(t, filepath.Join(version, key+".json.gz"), false)
+		assertCacheFile(t, cacheGenerationMarkerPath(t, cache, key), true)
 	}
 }
 
@@ -1811,7 +1815,7 @@ func TestSearchStoreRetentionHitGeneration(t *testing.T) {
 func TestSearchStoreRetentionLegacyProgress(t *testing.T) {
 	dir, _ := openRetentionTestDirectory(t, t.TempDir())
 	key := retentionTestKey(95)
-	write := func(scope string, n int) {
+	write := func(key, scope string, n int) {
 		t.Helper()
 		f, err := dir.Create(key + ".json.gz")
 		if err != nil {
@@ -1833,47 +1837,126 @@ func TestSearchStoreRetentionLegacyProgress(t *testing.T) {
 		}
 	}
 	name := key + ".counts.json"
-	write("prefix:first/", legacyScanBytes/40)
+	write(key, "prefix:first/", (8<<20)/40)
 	if err := dir.WriteFile(name, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
-	}
-	upgrade := func() (*searchSnapshotCounts, fs.FileInfo) {
-		t.Helper()
-		b := newReclaimBudget()
-		info, _ := dir.Lstat(name)
-		got := upgradeLegacySnapshot(t.Context(), dir, key, &b, &info)
-		return got, info
-	}
-	if got, _ := upgrade(); got != nil {
-		t.Fatal("classified an oversized snapshot")
-	}
-	deferred := readRetentionCounts(dir, name)
-	if deferred == nil || deferred.Retention != nil || deferred.Deferred == nil {
-		t.Fatal("oversized snapshot was not deferred")
 	}
 	before, err := dir.Lstat(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := upgrade(); got != nil {
-		t.Fatal("classified a deferred snapshot")
-	}
-	if after, err := dir.Lstat(name); err != nil || !os.SameFile(before, after) {
-		t.Fatal("repeated an oversized scan", err)
-	}
-	write("prefix:replacement/", 30000)
-	got, info := upgrade()
-	if got == nil || got.Deferred != nil || got.Retention.Scope != "prefix:replacement/" || got.Retention.Tree != "old" || got.Symbols == nil || *got.Symbols != 30001 || got.Relations == nil || *got.Relations != 30001 {
+	b := newReclaimBudget()
+	info := before
+	got := upgradeLegacySnapshot(t.Context(), dir, key, &b, &info, true)
+	if got == nil || got.Retention.Scope != "prefix:first/" || got.Retention.Tree != "old" || got.Symbols == nil || *got.Symbols != 30001 || got.Relations == nil || *got.Relations != 30001 {
 		t.Fatalf("wrong identity or totals: %+v", got)
 	}
 	committed, err := dir.Lstat(name)
 	if err != nil || !os.SameFile(info, committed) || os.SameFile(info, before) {
 		t.Fatal("wrong committed generation", err)
 	}
-	b := newReclaimBudget()
-	entries, err := listPublishedSearchEntries(t.Context(), dir, searchStoreRetention{group: searchStoreRetentionGroup("gh/a/b", "prefix:replacement/")}, &b)
+	b = newReclaimBudget()
+	r := searchStoreRetention{group: searchStoreRetentionGroup("gh/a/b", "prefix:first/"), keep: 1, maxBytes: searchStoreRetainBytes, remove: (*os.Root).Remove}
+	entries, err := listPublishedSearchEntries(t.Context(), dir, r, &b)
 	snapshot, statErr := dir.Lstat(key + ".json.gz")
-	if err != nil || statErr != nil || len(entries) != 1 || !entries[0].modTime.Equal(snapshot.ModTime()) {
-		t.Fatal("expected snapshot modification time", entries, err, statErr)
+	if err != nil || statErr != nil || len(entries) != 1 || !entries[0].modTime.Equal(snapshot.ModTime()) || b.left != reclaimFiles {
+		t.Fatal("expected reuse and snapshot modification time", entries, err, statErr)
+	}
+
+	// The oversized entry has a newer counts file than its peer's snapshot.
+	// A different outer scope must never displace either of them.
+	other, newer := retentionTestKey(96), retentionTestKey(97)
+	write(other, "prefix:wrong/", 1)
+	write(newer, "prefix:first/", 1)
+	for i, k := range []string{key, newer, other} {
+		ageRetentionTestStore(t, filepath.Join(dir.Name(), k+".json.gz"), time.Now().Add(time.Duration(i-4)*time.Hour))
+	}
+	// Start eviction with no usable metadata for the unchanged large file.
+	snapshot, err = dir.Lstat(key + ".json.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hint := fmt.Appendf(nil, `{"deferred":{"Size":%d,"Modified":%d}}`, snapshot.Size(), snapshot.ModTime().UnixNano())
+	if err := dir.WriteFile(name, hint, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := evictSearchStoreSidecars(t.Context(), dir, dir.Name(), r); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dir.Lstat(key + ".json.gz"); errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+	}
+	assertCacheFile(t, filepath.Join(dir.Name(), key+".json.gz"), false)
+	assertCacheFile(t, filepath.Join(dir.Name(), name), false)
+	for _, k := range []string{other, newer} {
+		assertCacheFile(t, filepath.Join(dir.Name(), k+".json.gz"), true)
+	}
+}
+
+func TestSearchStoreRetentionLegacyIntegrity(t *testing.T) {
+	dir, _ := openRetentionTestDirectory(t, t.TempDir())
+	key := retentionTestKey(98)
+	name := key + ".json.gz"
+	writeCachedSnapshotFile(t, filepath.Join(dir.Name(), name), *retentionTestCache(t)("gh/a/b", "prefix:", "old"))
+	data, err := dir.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	check := func(ctx context.Context) {
+		t.Helper()
+		b := newReclaimBudget()
+		var info fs.FileInfo
+		if upgradeLegacySnapshot(ctx, dir, key, &b, &info, true) != nil || info != nil {
+			t.Fatal("accepted incomplete identity")
+		}
+		assertCacheFile(t, filepath.Join(dir.Name(), key+".counts.json"), false)
+	}
+	check(cancelled)
+	data[len(data)-8] ^= 1
+	if err := dir.WriteFile(name, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(t.Context())
+}
+
+func TestSearchStoreRetentionSelectiveGeneration(t *testing.T) {
+	t.Setenv(searchStoreKeepEnv, "1")
+	for _, retired := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retired=%t", retired), func(t *testing.T) {
+			f := newGenerationMarkerFixture(t)
+			index := func(force bool) {
+				t.Helper()
+				options := f.complete()
+				options.ForceRebuild = force
+				if _, hit, err := PreindexProviderSnapshot(t.Context(), f.repo, "v", options, f.cacheDir); err != nil || hit {
+					t.Fatal(hit, err)
+				}
+			}
+			if retired {
+				late := readCachedSnapshotFile(t, f.derivedPath)
+				for i := range late.Snapshot.Symbols {
+					late.Snapshot.Symbols[i].Name = "EarlierView"
+				}
+				index(true)
+				if err := os.MkdirAll(filepath.Dir(f.derivedPath), 0700); err != nil {
+					t.Fatal(err)
+				}
+				writeCachedSnapshotFile(t, f.derivedPath, late)
+			}
+			retentionCommit(t, f.repo, 1)
+			index(false)
+			assertCacheFile(t, filepath.Join(filepath.Dir(f.markerPath), f.completeKey+".json.gz"), false)
+			assertCacheFile(t, f.derivedPath, true)
+			git(t, f.repo, "checkout", "-q", "--detach", "HEAD^")
+			got, hit, err := loadOrBuildSearchSnapshot(t.Context(), f.repo, "v", f.selective(), f.cacheDir, false, nil)
+			if err != nil || snapshotHasSymbolNamed(got, "EarlierView") || !snapshotHasSymbolNamed(got, "Alpha") || (!retired && !hit) {
+				t.Fatalf("hit %v err %v symbols %+v", hit, err, got.Symbols)
+			}
+			assertCacheFile(t, f.markerPath, retired)
+		})
 	}
 }

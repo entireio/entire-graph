@@ -589,7 +589,7 @@ func pruneCacheVersionDirectory(ctx context.Context, directory *os.Root, now tim
 				result.ReclaimableFiles++
 			}
 		}
-		if parent == directory && cacheArtifactName(name) && missing[name[:64]] {
+		if parent == directory && evictableSearchArtifact(name) && missing[name[:64]] {
 			result.ReclaimableFiles++
 		}
 		switch {

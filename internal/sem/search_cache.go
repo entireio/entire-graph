@@ -2440,7 +2440,6 @@ const searchSnapshotCountsMaxBytes = 4 << 10
 // and relations. It is stored beside the entry as raw JSON, so the status line reads it without
 // decoding the entry.
 type searchSnapshotCounts struct {
-	Deferred  *deferredSnapshot  `json:"deferred,omitempty"`
 	External  bool               `json:"external_retention,omitempty"`
 	Retention *snapshotRetention `json:"retention,omitempty"`
 	Symbols   *int               `json:"symbols"`
