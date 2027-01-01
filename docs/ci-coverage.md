@@ -24,11 +24,11 @@ pull request parity.
   aggregate. Linux and macOS use 12 shards each and Windows uses 28.
 - [Platform selection](../tools/ci-bench/windows-production/README.md#which-tests-run-on-each-target)
   assigns reviewed data checks to Linux and shell-dependent settings
-  checks to Linux and Windows. The two native companion jobs outside Linux
-  also run Rust assertions for Git configuration and filename constraints.
-  Keep native
-  allocation probes, paths, mounts, permissions, executable launch,
-  process management, shell integrations, vet and builds on their targets.
+  checks to Linux and Windows. The non-heavy jobs on macOS and
+  Windows also run Rust assertions for Git configuration and filename
+  constraints. Keep native allocation probes, paths, mounts, permissions,
+  executable launch, process management, shell integrations, vet and builds
+  on their targets.
 - Three mutation groups each run an unmodified control and all selected
   unit modules per edit. A stale or surviving edit fails its job.
 - Release library and documentation, binaries, and integration and example

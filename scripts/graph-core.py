@@ -164,29 +164,25 @@ HOST_TESTS = (
 )
 
 
-def host_tests(dest, flags):
-    # The companion action caches this directory on exact build inputs. Only
-    # standalone-graph* is uploaded to consumers. Run the tests even on a hit.
-    binary = dest / ("host-tests" + SUFFIX)
-    if not binary.is_file():
-        messages = output("cargo", "test", *flags, "--bin", "standalone-graph",
-                          "--no-run", "--message-format=json-render-diagnostics", env=cargo_environment())
-        artifacts = (json.loads(line) for line in messages.splitlines())
-        executable, = (row["executable"] for row in artifacts
-                       if row["reason"] == "compiler-artifact" and row.get("executable")
-                       and row["profile"]["test"] and row["target"]["name"] == "standalone-graph")
-        dest.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(executable, binary)
-    # libtest accepts stale filters and ignored tests with exit status zero.
-    try:
-        result = output(binary, "--exact", *HOST_TESTS, "--format=pretty", "--color=never",
-                        "--test-threads=1", text=True)
-    except subprocess.CalledProcessError as error:
-        print(error.output or "", end="")
-        raise
+def host_tests():
+    # No Cargo build, companion cache or grammar dependencies.
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = Path(tmp) / ("host-tests" + SUFFIX)
+        run("rustc", "--edition=2021", "--test", MANIFEST.parent / "host_tests.rs", "-o", binary)
+        # libtest accepts stale filters and ignored tests with exit status zero.
+        try:
+            result = output(binary, "--exact", *HOST_TESTS, "--format=pretty", "--color=never",
+                            "--test-threads=1", text=True)
+        except subprocess.CalledProcessError as error:
+            print(error.output or "", end="")
+            raise
     print(result, end="")
+    lines = result.splitlines()
+    summary = f"test result: ok. {len(HOST_TESTS)} passed; 0 failed; 0 ignored;"
+    if sum(line.startswith(summary) for line in lines) != 1:
+        sys.exit("Incomplete native Rust test result")
     for name in HOST_TESTS:
-        if result.splitlines().count(f"test {name} ... ok") != 1:
+        if lines.count(f"test {name} ... ok") != 1:
             sys.exit(f"Native Rust test did not pass exactly once: {name}")
 
 
@@ -205,7 +201,7 @@ def main():
     os.chdir(ROOT)
     flags = ["--release", "--locked", "--manifest-path", MANIFEST]
     if args.action == "host-tests":
-        host_tests(dest, flags)
+        host_tests()
         return
     env = cargo_environment()
     if args.action == "test":
