@@ -849,6 +849,22 @@ func PreindexProviderSnapshot(
 	)
 }
 
+// Tests can evict or replace the optimistic read before we acquire its pin.
+var beforeSearchHitPin func()
+
+func searchEntryGeneration(entry cacheEntry) fs.FileInfo {
+	root, err := os.OpenRoot(entry.root)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	info, err := root.Lstat(entry.relative)
+	if err != nil || !info.Mode().IsRegular() || pathMayRedirect(info) {
+		return nil
+	}
+	return info
+}
+
 // preindexProviderSnapshotWithPersistenceVerifier takes the function that re-reads a persisted
 // entry's digest as a parameter so tests can observe or fail that read.
 func preindexProviderSnapshotWithPersistenceVerifier(
@@ -936,39 +952,47 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if options.IndexFilesReused != nil {
 		*options.IndexFilesReused = 0
 	}
-	// The load below writes nothing (persistBuilt is false), so a digest it
-	// hashes while checking the store sidecar still describes the entry when
-	// the hit's sidecar repair checks it again.
-	hitCtx := withEntryDigestMemo(ctx)
-	damage := &cacheDamageNote{}
-	// Setup has already pinned a complete, non-derived entry. Use the
-	// same validating reader as queries without repeating HEAD and key discovery.
-	if !options.ForceRebuild {
-		options.cacheDamage = damage
-		if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
-			snapshot, cacheHit = cached.Snapshot, true
-		}
-	}
 	var pin *completeBuildLock
-	if cacheHit {
-		// Never queue behind another publisher or an eviction on a hit.
-		pin = tryPinSearchEntry(entry, key)
-		defer pin.release()
-	} else {
-		// Publish under the same lock as cold queries. A waiter checks
-		// the complete entry again before interpreting a leftover journal.
-		lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion(), key)
-		if lockErr != nil {
-			return ProviderSnapshot{}, false, lockErr
+	var hitCtx context.Context
+	damage := &cacheDamageNote{}
+	options.cacheDamage = damage
+	load := func() bool {
+		// Neither a digest nor a validated store survives a generation change.
+		hitCtx = withEntryDigestMemo(ctx)
+		cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx)
+		if !ok || cached.DerivedFrom != "" {
+			return false
 		}
-		pin = lock
-		defer pin.release()
-		if !options.ForceRebuild && lock != nil {
-			if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
-				snapshot, cacheHit = cached.Snapshot, true
+		snapshot = cached.Snapshot
+		return true
+	}
+	if !options.ForceRebuild {
+		// The lock file survives eviction. Check the snapshot itself across
+		// the optimistic load, including when a busy key prevents pinning.
+		before := searchEntryGeneration(entry)
+		if before != nil && load() {
+			if beforeSearchHitPin != nil {
+				beforeSearchHitPin()
 			}
+			pin = tryPinSearchEntry(entry, key)
+			after := searchEntryGeneration(entry)
+			cacheHit = after != nil && os.SameFile(before, after) &&
+				before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
 		}
 	}
+	if !cacheHit {
+		if pin == nil {
+			lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion(), key)
+			if lockErr != nil {
+				return ProviderSnapshot{}, false, lockErr
+			}
+			pin = lock
+		}
+		// A replacement is a fresh load under the lock. A missing or
+		// invalid generation follows the normal verified build path.
+		cacheHit = !options.ForceRebuild && pin != nil && load()
+	}
+	defer pin.release()
 	if !cacheHit {
 		if options.extraction != nil {
 			defer func() { options.extraction.fragments.close() }()
@@ -2416,6 +2440,7 @@ const searchSnapshotCountsMaxBytes = 4 << 10
 // and relations. It is stored beside the entry as raw JSON, so the status line reads it without
 // decoding the entry.
 type searchSnapshotCounts struct {
+	Deferred  *deferredSnapshot  `json:"deferred,omitempty"`
 	External  bool               `json:"external_retention,omitempty"`
 	Retention *snapshotRetention `json:"retention,omitempty"`
 	Symbols   *int               `json:"symbols"`

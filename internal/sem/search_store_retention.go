@@ -355,8 +355,15 @@ func (record *searchSnapshotCounts) needsOwnership() bool {
 		(strings.HasPrefix(record.Retention.Header.RepoKey, "local/") && len(record.Retention.Consumers) == 0)
 }
 
-// Persist recovered identities under the same key lock as writers. A
-// deadline or a busy key leaves the entry eligible on the next pass.
+// An over-budget hosted scan leaves only a generation hint in the counts
+// file. A hit, a replacement or a newly available store can repair it
+// immediately. Retry an unchanged file occasionally after transient load.
+type deferredSnapshot struct {
+	Size, Modified int64
+}
+
+const legacyScanBytes = 8 << 20
+
 func upgradeLegacySnapshot(ctx context.Context, dir *os.Root, key string, budget *reclaimBudget, countsInfo *fs.FileInfo) *searchSnapshotCounts {
 	if !budget.reserve(12) {
 		return nil
@@ -368,18 +375,38 @@ func upgradeLegacySnapshot(ctx context.Context, dir *os.Root, key string, budget
 	defer lock.release()
 	counts := key + ".counts.json"
 	record := readRetentionCounts(dir, counts)
-	unreadable := record == nil && *countsInfo != nil
+	current, err := dir.Lstat(counts)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	unreadable := record == nil && current != nil
 	if record == nil {
 		record = &searchSnapshotCounts{}
 	} else if !record.needsOwnership() {
 		return nil
 	}
-	bounded, cancel := context.WithDeadline(ctx, budget.until)
+	info, err := dir.Lstat(key + ".json.gz")
+	if err != nil || !info.Mode().IsRegular() || pathMayRedirect(info) {
+		return nil
+	}
+	generation := deferredSnapshot{info.Size(), info.ModTime().UnixNano()}
+	if record.Deferred != nil && *record.Deferred == generation && current != nil && time.Since(current.ModTime()) < time.Hour {
+		if _, err := dir.Lstat(key + ".sqlite"); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+	record.Deferred = nil
+	// Leave part of the pass for other entries and committing metadata.
+	bounded, cancel := context.WithTimeout(ctx, time.Until(budget.until)/2)
 	defer cancel()
 	record.Retention = recoverRetention(bounded, dir, key, record)
 	// A damaged counts file might hide additional local claims. Hosted
 	// ownership is fully determined by the persisted key and scope.
 	if record.Retention == nil {
+		if record.Deferred != nil && ctx.Err() == nil && budget.active() {
+			record.Deferred = &generation
+			_ = publishCounts(dir, counts, *record)
+		}
 		return nil
 	}
 	if strings.HasPrefix(record.Retention.Header.RepoKey, "local/") {
@@ -390,15 +417,6 @@ func upgradeLegacySnapshot(ctx context.Context, dir *os.Root, key string, budget
 		}
 	}
 	if bounded.Err() != nil || !budget.active() || publishCounts(dir, counts, *record) != nil {
-		return nil
-	}
-	if !budget.active() {
-		return nil
-	}
-	if !strings.HasPrefix(record.Retention.Header.RepoKey, "local/") {
-		_ = dir.Remove(key + ".legacy.json")
-	}
-	if !budget.active() {
 		return nil
 	}
 	*countsInfo, _ = dir.Lstat(counts)
@@ -431,10 +449,10 @@ func retentionIdentity(ctx context.Context, directory *os.Root, name string) (re
 }
 
 func snapshotIdentity(ctx context.Context, directory *os.Root, name string) (retentionHeader, string, string, error) {
-	return readSnapshotIdentity(ctx, directory, name, false)
+	return readSnapshotIdentity(ctx, directory, name, nil)
 }
 
-func readSnapshotIdentity(ctx context.Context, directory *os.Root, name string, upgrading bool) (retentionHeader, string, string, error) {
+func readSnapshotIdentity(ctx context.Context, directory *os.Root, name string, counts *searchSnapshotCounts) (retentionHeader, string, string, error) {
 	var header retentionHeader
 	file, err := OpenCacheRegularFile(directory, name)
 	if err != nil {
@@ -446,32 +464,44 @@ func readSnapshotIdentity(ctx context.Context, directory *os.Root, name string, 
 		return header, "", "", err
 	}
 	defer reader.Close()
-	// A publication stops at the header. Resume large record arrays
-	// separately so later publications need not repeat the same scan.
 	var tree, scope string
-	decoder := json.NewDecoder(retentionReader{ctx, reader})
+	var source io.Reader = retentionReader{ctx, reader}
+	limit := &io.LimitedReader{R: source, N: legacyScanBytes + 1}
+	if counts != nil {
+		source = limit
+	}
+	decoder := json.NewDecoder(source)
 	done := func() bool {
-		// Local grouping needs only a checkout root. The scope comes
-		// after all records in older entries. Walk up from the recorded
-		// path for these, just as for a path-scoped checkout.
-		return tree != "" && header.RepoKey != "" && (upgrading || scope != "" || strings.HasPrefix(header.RepoKey, "local/"))
+		// A local header already identifies the original checkout. Hosted
+		// scope can follow the records and must come from the outer object.
+		return tree != "" && header.RepoKey != "" && (strings.HasPrefix(header.RepoKey, "local/") || (counts == nil && scope != ""))
 	}
 	err = readRetentionFields(ctx, decoder, done, map[string]any{
 		"tree": &tree, "repo_scope": &scope,
 		"snapshot": map[string]any{"header": &header},
-	})
-	if scope == "" && strings.HasPrefix(header.RepoKey, "local/") {
-		scope = "path:" + header.RepoRoot
-	} else if err == nil && upgrading && scope == "" && header.RepoKey != "" {
-		until, _ := ctx.Deadline()
-		scope, err = legacyScope(ctx, directory, strings.TrimSuffix(name, ".json.gz"), until, 256)
+	}, counts != nil)
+	if strings.HasPrefix(header.RepoKey, "local/") {
+		if scope == "" {
+			scope = "path:" + header.RepoRoot
+		}
+	} else if counts != nil && header.RepoKey != "" {
+		// Read through the gzip trailer before admitting a hosted scope.
+		if err == nil {
+			if _, end := decoder.Token(); end != io.EOF {
+				err = fs.ErrInvalid
+			}
+		}
+		if limit.N == 0 || ctx.Err() != nil {
+			counts.Deferred = &deferredSnapshot{}
+			err = fs.ErrInvalid
+		}
 	}
 	return header, scope, tree, err
 }
 
 // Decode only the selected fields at their expected object paths. In
 // particular, records and maps may themselves contain a field named tree.
-func readRetentionFields(ctx context.Context, decoder *json.Decoder, done func() bool, fields map[string]any) error {
+func readRetentionFields(ctx context.Context, decoder *json.Decoder, done func() bool, fields map[string]any, bounded bool) error {
 	token, err := decoder.Token()
 	if err != nil {
 		return err
@@ -486,9 +516,15 @@ func readRetentionFields(ctx context.Context, decoder *json.Decoder, done func()
 		}
 		switch target := fields[strings.ToLower(key.(string))].(type) {
 		case map[string]any:
-			err = readRetentionFields(ctx, decoder, done, target)
+			err = readRetentionFields(ctx, decoder, done, target, bounded)
 		case nil:
-			err = skipRetentionValue(ctx, decoder)
+			if bounded {
+				// Skip whole record arrays in the byte-limited reader.
+				var ignored json.RawMessage
+				err = decoder.Decode(&ignored)
+			} else {
+				err = skipRetentionValue(ctx, decoder)
+			}
 		default:
 			err = decoder.Decode(target)
 		}
@@ -548,7 +584,7 @@ func legacyRetention(ctx context.Context, dir *os.Root, key string) *snapshotRet
 func recoverRetention(ctx context.Context, dir *os.Root, key string, counts *searchSnapshotCounts) *snapshotRetention {
 	h, scope, tree, err := retentionIdentity(ctx, dir, key+".sqlite")
 	if err != nil {
-		h, scope, tree, err = readSnapshotIdentity(ctx, dir, key+".json.gz", counts != nil)
+		h, scope, tree, err = readSnapshotIdentity(ctx, dir, key+".json.gz", counts)
 	}
 	if err != nil || tree == "" || h.RepoKey == "" || scope == "" {
 		return nil

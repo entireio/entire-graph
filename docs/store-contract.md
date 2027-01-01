@@ -48,11 +48,12 @@ A verified hit or replacement repairs damaged counts with the snapshot's
 totals. Shared local entries retain a separate copy of the owner list.
 
 Older storeless hosted snapshots put the checkout scope after the records.
-When the scan needs several passes, Graph saves a compressed block position
-and up to 32 KiB of decoded history beside the entry. It verifies the
-stream checksum and length before recording the scope. A replacement
-starts a new scan. The progress file leaves with the entry or on successful
-identification.
+Graph reads up to 8 MiB of decompressed data within the cleanup deadline.
+It ranks identified snapshots by their own modification time. If the scan
+exceeds either limit, Graph leaves the snapshot in place and defers another
+scan of that generation for an hour. A replacement or a newly available
+store can be checked immediately. Indexing the tree directly can also
+restore its metadata.
 
 Three slots leave room for two recent ancestors in a single checkout.
 Graph also keeps the entry being published and every policy variant for

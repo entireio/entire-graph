@@ -1733,13 +1733,85 @@ func TestSearchStoreRetentionRepairCounts(t *testing.T) {
 	}
 }
 
-// A single long string misses both costs that led to starvation: skipping
-// thousands of separate JSON objects and restarting a multi-block stream.
-// Force a checkpoint with a block limit rather than relying on CPU speed.
+// Force the race between validation and pinning without depending on
+// scheduling. A surviving lock file alone cannot prove a durable hit.
+func TestSearchStoreRetentionHitGeneration(t *testing.T) {
+	for _, enabled := range []string{"0", "1"} {
+		for _, replace := range []bool{false, true} {
+			t.Run(fmt.Sprintf("store=%s/replace=%t", enabled, replace), func(t *testing.T) {
+				t.Setenv(searchStoreEnv, enabled)
+				repo, cache := retentionRepo(t), t.TempDir()
+				retentionCommit(t, repo, 0)
+				retentionIndex(t, repo, cache, false)
+				version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+				dir := mustOpenRoot(t, version)
+				files, err := filepath.Glob(filepath.Join(version, "*.json.gz"))
+				if err != nil || len(files) != 1 {
+					t.Fatal(files, err)
+				}
+				key := filepath.Base(files[0])[:64]
+				entry, err := newCacheEntry(cache, "search", searchSnapshotCacheVersion(), key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ran := false
+				t.Cleanup(func() { beforeSearchHitPin = nil })
+				beforeSearchHitPin = func() {
+					ran = true
+					if replace {
+						lock := tryCacheLock(dir, key+".build.lock")
+						if lock == nil {
+							t.Fatal("could not replace snapshot")
+						}
+						defer lock.release()
+						cached, err := readSearchSnapshot(entry)
+						if err != nil {
+							t.Fatal(err)
+						}
+						cached.Snapshot.Symbols[0].Name = "Replacement"
+						if err := writeSearchSnapshot(entry, cached); err != nil {
+							t.Fatal(err)
+						}
+						return
+					}
+					names := []string{key + ".json.gz", key + ".counts.json", key + ".text"}
+					if enabled == "1" {
+						names = append(names, key+".sqlite")
+					}
+					info, err := dir.Lstat(key + ".counts.json")
+					if err != nil {
+						t.Fatal(err)
+					}
+					c, ok := listedSearchEntry(dir, key, names, info)
+					if !ok {
+						t.Fatal("entry not listed")
+					}
+					if err := removeSearchCandidate(dir, c, nil, (*os.Root).Remove); err != nil {
+						t.Fatal(err)
+					}
+				}
+				got, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull}, cache)
+				beforeSearchHitPin = nil
+				if err != nil || !ran || hit != replace || len(got.Symbols) == 0 || (got.Symbols[0].Name == "Replacement") != replace {
+					t.Fatalf("ran %v hit %v err %v symbols %+v", ran, hit, err, got.Symbols)
+				}
+				assertCacheFile(t, files[0], true)
+				assertCacheFile(t, filepath.Join(version, key+".sqlite"), enabled == "1")
+				again, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull}, cache)
+				if err != nil || !hit || len(again.Symbols) == 0 || again.Symbols[0].Name != got.Symbols[0].Name {
+					t.Fatalf("durable hit %v err %v symbols %+v", hit, err, again.Symbols)
+				}
+			})
+		}
+	}
+}
+
+// A single long string would miss the cost of skipping thousands of
+// separate objects and the risk of accepting a nested scope.
 func TestSearchStoreRetentionLegacyProgress(t *testing.T) {
 	dir, _ := openRetentionTestDirectory(t, t.TempDir())
 	key := retentionTestKey(95)
-	write := func(scope string) {
+	write := func(scope string, n int) {
 		t.Helper()
 		f, err := dir.Create(key + ".json.gz")
 		if err != nil {
@@ -1749,7 +1821,8 @@ func TestSearchStoreRetentionLegacyProgress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = fmt.Fprintf(w, `{"tree":"old","snapshot":{"Header":{"repo_key":"gh/a/b","stats":{"symbols":30001,"relations":30001}},"Symbols":[%s{}]},"repo_scope":%q}`, strings.Repeat(`{"tree":"other","repo_scope":"prefix:wrong/"},`, 30000), scope); err != nil {
+		w.Comment = "snapshot"
+		if _, err = fmt.Fprintf(w, `{"tree":"old","snapshot":{"Header":{"repo_key":"gh/a/b","stats":{"symbols":30001,"relations":30001}},"Symbols":[%s{}]},"repo_scope":%q}`, strings.Repeat(`{"tree":"other","repo_scope":"prefix:wrong/"},`, n), scope); err != nil {
 			t.Fatal(err)
 		}
 		if err = w.Close(); err != nil {
@@ -1759,42 +1832,48 @@ func TestSearchStoreRetentionLegacyProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("prefix:first/")
-	progress := func() {
-		t.Helper()
-		if _, err := legacyScope(t.Context(), dir, key, time.Now().Add(reclaimTime), 1); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal(err)
-		}
-	}
-	progress()
-	before, err := dir.ReadFile(key + ".legacy.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	progress()
-	after, err := dir.ReadFile(key + ".legacy.json")
-	if err != nil || string(before) == string(after) {
-		t.Fatal("scan repeated its first block", err)
-	}
-	write("prefix:replacement/")
 	name := key + ".counts.json"
+	write("prefix:first/", legacyScanBytes/40)
 	if err := dir.WriteFile(name, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for range 30 {
+	upgrade := func() (*searchSnapshotCounts, fs.FileInfo) {
+		t.Helper()
 		b := newReclaimBudget()
 		info, _ := dir.Lstat(name)
 		got := upgradeLegacySnapshot(t.Context(), dir, key, &b, &info)
-		if got == nil {
-			continue
-		}
-		if got.Retention.Scope != "prefix:replacement/" || got.Retention.Tree != "old" || got.Symbols == nil || *got.Symbols != 30001 || got.Relations == nil || *got.Relations != 30001 {
-			t.Fatalf("wrong identity or totals: %+v", got)
-		}
-		if _, err := dir.Lstat(key + ".legacy.json"); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatal("progress left behind", err)
-		}
-		return
+		return got, info
 	}
-	t.Fatal("no progress on replacement")
+	if got, _ := upgrade(); got != nil {
+		t.Fatal("classified an oversized snapshot")
+	}
+	deferred := readRetentionCounts(dir, name)
+	if deferred == nil || deferred.Retention != nil || deferred.Deferred == nil {
+		t.Fatal("oversized snapshot was not deferred")
+	}
+	before, err := dir.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := upgrade(); got != nil {
+		t.Fatal("classified a deferred snapshot")
+	}
+	if after, err := dir.Lstat(name); err != nil || !os.SameFile(before, after) {
+		t.Fatal("repeated an oversized scan", err)
+	}
+	write("prefix:replacement/", 30000)
+	got, info := upgrade()
+	if got == nil || got.Deferred != nil || got.Retention.Scope != "prefix:replacement/" || got.Retention.Tree != "old" || got.Symbols == nil || *got.Symbols != 30001 || got.Relations == nil || *got.Relations != 30001 {
+		t.Fatalf("wrong identity or totals: %+v", got)
+	}
+	committed, err := dir.Lstat(name)
+	if err != nil || !os.SameFile(info, committed) || os.SameFile(info, before) {
+		t.Fatal("wrong committed generation", err)
+	}
+	b := newReclaimBudget()
+	entries, err := listPublishedSearchEntries(t.Context(), dir, searchStoreRetention{group: searchStoreRetentionGroup("gh/a/b", "prefix:replacement/")}, &b)
+	snapshot, statErr := dir.Lstat(key + ".json.gz")
+	if err != nil || statErr != nil || len(entries) != 1 || !entries[0].modTime.Equal(snapshot.ModTime()) {
+		t.Fatal("expected snapshot modification time", entries, err, statErr)
+	}
 }
