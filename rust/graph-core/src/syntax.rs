@@ -48,11 +48,10 @@ pub(crate) mod julia_scopes;
 pub(crate) mod lexical;
 pub(crate) mod local_bindings;
 mod mask;
-#[path = "next/lang/jvm/reference_sites.rs"]
-pub(crate) mod member_values;
 pub(crate) mod module_sites;
 pub(crate) mod namespaces;
 pub(crate) mod objc;
+pub(crate) mod reference_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 pub(crate) mod laravel;
 pub(crate) mod php_scopes;

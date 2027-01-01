@@ -20,6 +20,7 @@ struct Scope<'a> {
     bound: HashMap<&'a str, usize>,
     methods: HashMap<&'a str, Option<usize>>,
     body: bool,
+    block: bool,
 }
 
 fn code(n: Node) -> impl DoubleEndedIterator<Item = Node> {
@@ -46,6 +47,143 @@ fn path(node: Node, source: &str) -> Option<String> {
     (!names.is_empty()).then(|| names.join("."))
 }
 
+// A match introduces its variables only on paths where it succeeds. Keep
+// the spans separately from ordinary lexical declarations: two references
+// in one block may see different receivers.
+#[derive(Default)]
+struct Patterns<'a> {
+    handled: HashSet<usize>,
+    spans: HashMap<&'a str, Vec<std::ops::Range<usize>>>,
+}
+
+impl<'a> Patterns<'a> {
+    fn cover(&mut self, names: &[&'a str], n: Node) {
+        for &name in names {
+            self.spans.entry(name).or_default().push(n.start()..n.end());
+        }
+    }
+
+    // Bindings guaranteed when the condition is true and false respectively.
+    fn condition(
+        &mut self,
+        n: Node,
+        source: &'a str,
+        depth: usize,
+    ) -> (Vec<&'a str>, Vec<&'a str>) {
+        if depth == 0 {
+            return Default::default();
+        }
+        let op = n.field(b"operator").map(|op| op.ty());
+        match n.ty() {
+            b"instanceof_expression" => {
+                let mut names = Vec::new();
+                let mut pending = vec![n];
+                while let Some(part) = pending.pop() {
+                    let name = match part.ty() {
+                        b"instanceof_expression" => part.field(b"name"),
+                        b"record_pattern_component" | b"type_pattern" => {
+                            code(part).find(|c| c.ty() == b"identifier")
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = name {
+                        self.handled.insert(name.start());
+                        names.push(&source[name.start()..name.end()]);
+                    }
+                    pending.extend(code(part).filter(|c| {
+                        matches!(
+                            c.ty(),
+                            b"record_pattern"
+                                | b"record_pattern_body"
+                                | b"record_pattern_component"
+                                | b"type_pattern"
+                        )
+                    }));
+                }
+                (names, Vec::new())
+            }
+            b"parenthesized_expression" => code(n)
+                .next()
+                .map(|c| self.condition(c, source, depth - 1))
+                .unwrap_or_default(),
+            b"unary_expression" if op == Some(b"!") => {
+                let Some(arg) = n.field(b"operand") else {
+                    return Default::default();
+                };
+                let (yes, no) = self.condition(arg, source, depth - 1);
+                (no, yes)
+            }
+            b"binary_expression" if matches!(op, Some(b"&&" | b"||")) => {
+                let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) else {
+                    return Default::default();
+                };
+                let (mut yes, mut no) = self.condition(left, source, depth - 1);
+                let and = op == Some(b"&&");
+                self.cover(if and { &yes } else { &no }, right);
+                let (right_yes, right_no) = self.condition(right, source, depth - 1);
+                if and {
+                    yes.extend(right_yes);
+                    (yes, Vec::new())
+                } else {
+                    no.extend(right_no);
+                    (Vec::new(), no)
+                }
+            }
+            _ => Default::default(),
+        }
+    }
+
+    fn branches(&mut self, n: Node, source: &'a str, scope: &mut Scope<'a>) {
+        let Some(condition) = n.field(b"condition") else {
+            return;
+        };
+        let (yes, no) = self.condition(condition, source, 64);
+        let then = n.field(b"consequence").or_else(|| n.field(b"body"));
+        let other = n.field(b"alternative");
+        if let Some(t) = then {
+            self.cover(&yes, t);
+        }
+        if let Some(f) = other {
+            self.cover(&no, f);
+        }
+        if n.ty() == b"while_statement" {
+            // Only the false outcome exits through the loop condition.
+            // A possible break leaves the binding uncertain, so refrain
+            // from resolving that spelling as a type either way.
+            for name in no {
+                scope.bound.entry(name).or_insert(n.end());
+            }
+        } else if n.ty() == b"if_statement" {
+            // After an abrupt arm only the other outcome can reach the
+            // following statement, e.g. if (!(x instanceof T v)) return;
+            for (arm, names) in [(then, no), (other, yes)] {
+                if arm.is_some_and(exits) {
+                    for name in names {
+                        scope.bound.entry(name).or_insert(n.end());
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn exits(mut n: Node) -> bool {
+    while n.ty() == b"block" {
+        let Some(last) = code(n).next_back() else {
+            return false;
+        };
+        n = last;
+    }
+    matches!(
+        n.ty(),
+        b"return_statement"
+            | b"throw_statement"
+            | b"continue_statement"
+            | b"break_statement"
+            | b"yield_statement"
+    )
+}
+
 pub(crate) fn read(
     file: &File,
     source: &str,
@@ -56,6 +194,7 @@ pub(crate) fn read(
     let text = |n: Node| source.get(n.start()..n.end()).unwrap_or_default();
     let mut scopes = vec![Scope::default()];
     let mut refs = Vec::new();
+    let mut patterns = Patterns::default();
     let mut pending = vec![(root, 0)];
     while let Some((n, mut i)) = pending.pop() {
         let body = matches!(
@@ -69,6 +208,19 @@ pub(crate) fn read(
                     .entry(text(name))
                     .and_modify(|m| *m = None)
                     .or_insert(Some(name.start()));
+            }
+        }
+        if scopes[i].block
+            && matches!(
+                n.ty(),
+                b"class_declaration"
+                    | b"interface_declaration"
+                    | b"record_declaration"
+                    | b"enum_declaration"
+            )
+        {
+            if let Some(name) = n.field(b"name") {
+                scopes[i].bound.insert(text(name), name.start());
             }
         }
         if body
@@ -93,12 +245,28 @@ pub(crate) fn read(
             scopes.push(Scope {
                 parent: Some(i),
                 body,
+                block: n.ty() == b"block",
                 ..Default::default()
             });
             i = scopes.len() - 1;
         }
         let scope = &mut scopes[i];
+        if matches!(
+            n.ty(),
+            b"if_statement" | b"ternary_expression" | b"while_statement"
+        ) {
+            patterns.branches(n, source, scope);
+        }
+        if n.ty() == b"variable_declarator" {
+            if let Some(init) = n.field(b"value") {
+                // A boolean initializer cannot export a pattern variable.
+                patterns.condition(init, source, 64);
+            }
+        }
         let mut bind = |name: Node| {
+            if patterns.handled.contains(&name.start()) {
+                return;
+            }
             let from = if scope.body { 0 } else { name.start() };
             scope.bound.entry(text(name)).or_insert(from);
         };
@@ -155,6 +323,16 @@ pub(crate) fn read(
         }
         pending.extend(n.children().into_iter().rev().map(|c| (c, i)));
     }
+    // Prefix maxima let us check nested ranges in logarithmic time,
+    // even when many methods reuse one pattern name.
+    for ranges in patterns.spans.values_mut() {
+        ranges.sort_unstable_by_key(|span| span.start);
+        let mut end = 0;
+        for span in ranges {
+            end = end.max(span.end);
+            span.end = end;
+        }
+    }
     let mut uses = Vec::new();
     for (i, receiver, name) in refs {
         let key = text(name);
@@ -171,7 +349,12 @@ pub(crate) fn read(
                 continue;
             };
             let head = path.split('.').next().unwrap_or_default();
-            if enclosing.any(|s| s.bound.get(head).is_some_and(|&at| at <= receiver.start())) {
+            if patterns.spans.get(head).is_some_and(|ranges| {
+                let at = receiver.start();
+                let limit = ranges.partition_point(|span| span.start <= at);
+                limit > 0 && at < ranges[limit - 1].end
+            }) || enclosing.any(|s| s.bound.get(head).is_some_and(|&at| at <= receiver.start()))
+            {
                 continue;
             }
             Target::Path(path)
@@ -189,11 +372,14 @@ pub(crate) fn read(
 pub(crate) struct Members {
     pub(crate) fields: HashMap<usize, HashSet<String>>,
     pub(crate) parameters: HashMap<usize, Vec<String>>,
+    pub(crate) type_parameters: HashMap<usize, Vec<String>>,
+    pub(crate) arguments: HashMap<(usize, String), Vec<String>>,
     pub(crate) overrides: HashSet<usize>,
 }
 
-/// Fields inherited from a repository base can hide a visible type.
-/// Read direct fields only, never local variables or text in comments.
+/// Read direct fields, declaration type parameters and base arguments,
+/// method parameter types and explicit override annotations. These facts
+/// distinguish field receivers and inherited overloads from overrides.
 pub(crate) fn members(
     file: &File,
     source: &str,
@@ -210,8 +396,53 @@ pub(crate) fn members(
                 | b"enum_declaration"
                 | b"record_declaration"
         ) {
+            let text = |n: Node| source.get(n.start()..n.end()).unwrap_or_default();
+            if let Some(params) = n.field(b"type_parameters") {
+                let names = code(params)
+                    .filter_map(|param| code(param).find(|c| c.ty() == b"type_identifier"))
+                    .map(|param| text(param).to_owned())
+                    .collect();
+                found.type_parameters.insert(n.start(), names);
+            }
+            for clause in code(n).filter(|c| {
+                matches!(
+                    c.ty(),
+                    b"superclass" | b"super_interfaces" | b"extends_interfaces"
+                )
+            }) {
+                let mut bases: Vec<_> = code(clause).collect();
+                while let Some(base) = bases.pop() {
+                    if base.ty() == b"type_list" {
+                        bases.extend(code(base));
+                        continue;
+                    }
+                    if base.ty() != b"generic_type" {
+                        continue;
+                    }
+                    let Some(name) = code(base).next().and_then(|x| path(x, source)) else {
+                        continue;
+                    };
+                    let args = code(base)
+                        .filter(|c| c.ty() == b"type_arguments")
+                        .flat_map(code)
+                        .map(|a| text(a).split_whitespace().collect())
+                        .collect();
+                    found.arguments.insert(
+                        (
+                            n.start(),
+                            name.rsplit('.').next().unwrap_or_default().to_owned(),
+                        ),
+                        args,
+                    );
+                }
+            }
             if let Some(body) = n.field(b"body") {
-                let names = code(body)
+                let mut names: HashSet<String> = code(body)
+                    .chain(
+                        code(body)
+                            .filter(|n| n.ty() == b"enum_body_declarations")
+                            .flat_map(code),
+                    )
                     .filter(|c| matches!(c.ty(), b"field_declaration" | b"constant_declaration"))
                     .flat_map(code)
                     .filter(|c| c.ty() == b"variable_declarator")
@@ -219,6 +450,12 @@ pub(crate) fn members(
                     .filter_map(|n| source.get(n.start()..n.end()))
                     .map(str::to_owned)
                     .collect();
+                names.extend(
+                    code(body)
+                        .filter(|n| n.ty() == b"enum_constant")
+                        .filter_map(|c| c.field(b"name"))
+                        .map(|n| text(n).to_owned()),
+                );
                 found.fields.insert(n.start(), names);
             }
         }

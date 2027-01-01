@@ -32,9 +32,8 @@ pub(crate) mod full_go;
 mod haskell;
 mod julia;
 mod markdown;
-#[path = "next/lang/jvm/method_values.rs"]
-mod member_values;
 mod members;
+mod method_values;
 mod ocaml;
 mod powershell;
 pub(crate) mod rust_tests;
@@ -813,10 +812,10 @@ pub(crate) fn resolve_masked_with_sites(
         if inv.full && f.language == "Java" {
             let declared = || {
                 java_declarations.get_or_init(|| {
-                    member_values::Declared::new(&global, type_imports, extra.as_ref())
+                    method_values::Declared::new(&global, type_imports, extra.as_ref())
                 })
             };
-            calls.member_values(&source, &declared, emit);
+            calls.method_values(&source, &declared, emit);
         }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);

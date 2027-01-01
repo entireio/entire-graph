@@ -724,3 +724,31 @@ class Use {
     assert_eq!(uses[0].1.len(), 1);
     assert_eq!(uses[0].1[0].start_line, 10);
 }
+
+#[test]
+fn java_reference_sites_follow_bindings_and_inheritance() {
+    let mut refs: Vec<_> = relations(&[
+        ("p/Tool.java", "package p;\npublic class Tool {\n public static void run() {}\n public static class Nested {\n public static void go() {}\n }\n}"),
+        ("q/Use.java", r#"package q;
+import p.*;
+class Sibling { class Tool {} }
+class Use {
+    Runnable pick(Object x) {
+        if (x instanceof Other Tool) return Tool::run;
+        return Tool::run;
+    }
+    Runnable nested() { return Tool.Nested::go; }
+}
+class Base<T> { void read(T x) {} }
+class Child extends Base<String> {
+    static class T {}
+    void read(T x) {}
+    void use() { take(this::read); }
+}
+class UnknownBase extends External {
+    Runnable pick() { return Tool::run; }
+}"#),
+    ]).into_iter().filter(|(kind,_,_)|kind=="X-ENTIRE:REFERENCES").map(|(_,from,to)|(from,to)).collect();
+    refs.sort_unstable();
+    assert_eq!(refs, [(5, 3), (9, 5)]);
+}

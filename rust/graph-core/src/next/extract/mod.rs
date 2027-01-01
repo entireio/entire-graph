@@ -82,12 +82,12 @@ pub(crate) mod julia_scopes;
 pub(crate) mod lexical;
 pub(crate) mod local_bindings;
 mod mask;
-#[path = "../lang/jvm/reference_sites.rs"]
-pub(crate) mod member_values;
 pub(crate) mod module_sites;
 pub(crate) mod namespaces;
 #[path = "../lang/c_family/objc.rs"]
 pub(crate) mod objc;
+#[path = "../lang/jvm/reference_sites.rs"]
+pub(crate) mod reference_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 #[path = "../lang/php/laravel.rs"]
 pub(crate) mod laravel;

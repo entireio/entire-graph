@@ -798,3 +798,128 @@ fn java_same_name_in_many_packages() {
     });
     assert_eq!(count, files.len());
 }
+
+#[test]
+fn java_pattern_names_follow_the_matching_paths() {
+    values(
+        "Java",
+        &[(
+            "Use.java",
+            r#"class Tool { static void ping() {} }
+class Use {
+    Runnable pick(Object x) {
+        if (x instanceof Other Tool) return Tool::ping;
+        return Tool::@ping;
+    }
+    Runnable guard(Object x) {
+        if (!(x instanceof Other Tool)) { return Tool::@ping; }
+        return Tool::ping;
+    }
+    Runnable choose(Object x) {
+        return x instanceof Other Tool ? Tool::ping : Tool::@ping;
+    }
+    Runnable repeat(Object x) {
+        while (!(x instanceof Other Tool)) { take(Tool::@ping); x = next(); }
+        return Tool::ping;
+    }
+    void condition(Object x) {
+        boolean ok = x instanceof Other Tool && ok(Tool::ping);
+        take(Tool::@ping);
+        if (x instanceof Other Tool && ok(Tool::ping)) take(Tool::ping);
+        else take(Tool::@ping);
+        if (!(x instanceof Other Tool) || ok(Tool::ping)) take(Tool::@ping);
+        else take(Tool::ping);
+        take(Tool::@ping);
+    }
+}"#,
+        )],
+        "Use.java",
+        "Tool.ping",
+    );
+}
+
+#[test]
+fn java_only_visible_names_hide_types() {
+    let tool = (
+        "p/Tool.java",
+        "package p;\npublic class Tool { public static void ping() {} }",
+    );
+    for imports in [
+        "package p;",
+        "package q;\nimport p.Tool;",
+        "package q;\nimport p.*;",
+    ] {
+        let code=format!("{imports}\nclass Sibling {{ class Tool {{}} }}\nclass Use {{ Runnable pick() {{ return Tool::@ping; }} }}");
+        values("Java", &[tool, ("Use.java", &code)], tool.0, "Tool.ping");
+    }
+    values("Java",&[("p/Outer.java","package p;\npublic class Outer { public static class Part { public static void ping() {} } }"),("Use.java","import p.*;\nclass Use { Runnable pick() { return Outer.Part::@ping; } }")],"p/Outer.java","Outer.Part.ping");
+    let hidden = |files: &[(&str, &str)]| {
+        assert!(value_edges("Java", &sources(files)).is_empty(), "{files:?}")
+    };
+    hidden(&[
+        tool,
+        (
+            "p/Use.java",
+            "package p;\nclass Use extends Unknown { Runnable pick() { return Tool::ping; } }",
+        ),
+    ]);
+    hidden(&[("Outer.java","class Outer { static class Part { static void ping() {} } static Other Part; }\nclass Use { Runnable pick() { return Outer.Part::ping; } }")]);
+    for spec in ["*", "Tool"] {
+        hidden(&[tool,("s/Holders.java","package s;\npublic class Holders { public static Other Tool; }"),("p/Use.java",&format!("package p;\nimport static s.Holders.{spec};\nclass Use {{ Runnable pick() {{ return Tool::ping; }} }}"))]);
+    }
+}
+
+#[test]
+fn java_inherited_parameter_identity() {
+    for (parameter, linked) in [("T", false), ("String", true)] {
+        let code=format!("class Child extends Base<String> {{ static class T {{}} void load({parameter} x) {{}} void use() {{ take(this::load); }} }}");
+        let files = [
+            ("Base.java", "class Base<T> { void load(T x) {} }"),
+            ("Child.java", code.as_str()),
+        ];
+        assert_eq!(
+            value_edges("Java", &sources(&files)).len(),
+            usize::from(linked),
+            "{code}"
+        );
+    }
+    for (package, linked) in [("sql", false), ("util", true)] {
+        let code=format!("import java.{package}.Date;\nclass Child extends Base {{ void load(Date x) {{}} void use() {{ take(this::load); }} }}");
+        let files = [
+            (
+                "Base.java",
+                "import java.util.Date;\nclass Base { void load(Date x) {} }",
+            ),
+            ("Child.java", code.as_str()),
+        ];
+        assert_eq!(
+            value_edges("Java", &sources(&files)).len(),
+            usize::from(linked),
+            "{code}"
+        );
+    }
+    let wildcard = [
+        ("Base.java", "import java.util.*;\nclass Base { void load(Date x) {} }"),
+        ("Child.java", "import java.sql.*;\nclass Child extends Base { void load(Date x) {} void use() { take(this::load); } }"),
+    ];
+    assert!(value_edges("Java", &sources(&wildcard)).is_empty());
+    for (method, args, linked) in [
+        ("equals", "Child x", false),
+        ("equals", "Object x", true),
+        ("toString", "int x", false),
+        ("toString", "", true),
+        ("wait", "String x", false),
+    ] {
+        let result = if method == "equals" {
+            "boolean"
+        } else {
+            "String"
+        };
+        let code=format!("abstract class Child {{ public abstract {result} {method}({args}); void use() {{ take(this::{method}); }} }}");
+        assert_eq!(
+            value_edges("Java", &sources(&[("Child.java", &code)])).len(),
+            usize::from(linked),
+            "{code}"
+        );
+    }
+}

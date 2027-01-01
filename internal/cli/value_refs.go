@@ -51,9 +51,9 @@ func valueReferenceSummary(match neighborFocus) string {
 
 // valueReferenceProfileCode marks an answer whose profile reads no value uses
 // of the focus's language, so their absence is not evidence.
-const valueReferenceProfileCode = "W_VALUE_REFERENCES_NOT_READ"
+const valueReferenceProfileCode = "W_JAVA_METHOD_REFERENCES_NOT_READ"
 
-const valueReferenceProfileText = "Uses as a value are not read in this profile; rerun with --profile full"
+const valueReferenceProfileText = "Java method references are not read in this profile; rerun with --profile full"
 
 // valueReferenceProfileNote is the text form of that warning, or "" when
 // warnings do not carry it, so text and JSON cannot disagree.
@@ -65,9 +65,7 @@ func valueReferenceProfileNote(warnings []sem.ProviderWarning) string {
 }
 
 // withValueReferenceProfileWarning returns warnings plus the one for a profile
-// that leaves the value uses of focus out. Fast snapshots hold them for
-// scripts only; the Go disclosure names its own check. The input is never
-// mutated.
+// that omits Java method references. The input is never mutated.
 func withValueReferenceProfileWarning(warnings []sem.ProviderWarning, profile string, focus neighborEndpoint) []sem.ProviderWarning {
 	if profile == "full" || focus.External || (focus.Kind != "function" && focus.Kind != "method") {
 		return warnings

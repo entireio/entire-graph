@@ -1,7 +1,6 @@
-//! Full-profile Java method references. Each engine instantiates this
-//! pass against its own declarations, import index, hierarchy and site sink.
+//! Full-profile Java method references resolved against the file and repository.
 use super::*;
-use crate::syntax::member_values::{self, Target, Use};
+use crate::syntax::reference_sites::{self, Target, Use};
 
 /// The innermost symbol of a kind around each offset, for offsets asked in
 /// ascending order.
@@ -35,14 +34,16 @@ impl<'a> Owners<'a> {
 pub(super) struct Declared<'a> {
     /// The functions and methods by container and name.
     members: HashMap<(&'a str, &'a str), Vec<&'a Symbol>>,
+    owners: HashMap<&'a str, &'a Symbol>,
     types: HashMap<&'a str, Vec<&'a Symbol>>,
     /// The names more than one of those paths ends in.
     shared: HashSet<&'a str>,
+    shadows_object: bool,
     /// The bases of each type, with None for one the repository does not
     /// declare or that could not be settled.
     bases: HashMap<&'a str, Vec<Option<&'a Symbol>>>,
 
-    facts: std::cell::RefCell<HashMap<String, Option<std::rc::Rc<member_values::Members>>>>,
+    facts: std::cell::RefCell<HashMap<String, Option<std::rc::Rc<reference_sites::Members>>>>,
 }
 impl<'a> Declared<'a> {
     pub(super) fn new(
@@ -52,8 +53,10 @@ impl<'a> Declared<'a> {
     ) -> Self {
         let mut found = Self {
             members: HashMap::new(),
+            owners: HashMap::new(),
             types: HashMap::new(),
             shared: HashSet::new(),
+            shadows_object: false,
             bases: hierarchy.map(|h| h.declared_bases()).unwrap_or_default(),
 
             facts: Default::default(),
@@ -68,6 +71,7 @@ impl<'a> Declared<'a> {
                 let key = (s.container_id.as_str(), s.name.as_str());
                 found.members.entry(key).or_default().push(s);
             } else if is_type(s) {
+                found.owners.insert(&s.id, s);
                 if let Some(path) = type_imports.type_path(&s.id) {
                     found.types.entry(path).or_default().push(s);
                 }
@@ -76,6 +80,7 @@ impl<'a> Declared<'a> {
         let mut names = HashSet::new();
         for path in found.types.keys() {
             let name = path.rsplit('.').next().unwrap_or(path);
+            found.shadows_object |= name == "Object" && *path != "java.lang.Object";
             if !names.insert(name) {
                 found.shared.insert(name);
             }
@@ -87,7 +92,11 @@ impl<'a> Declared<'a> {
         self.types.get(path).into_iter().flatten().copied()
     }
 
-    fn facts(&self, calls: &Calls, symbol: &Symbol) -> Option<std::rc::Rc<member_values::Members>> {
+    fn facts(
+        &self,
+        calls: &Calls,
+        symbol: &Symbol,
+    ) -> Option<std::rc::Rc<reference_sites::Members>> {
         let mut all = self.facts.borrow_mut();
         all.entry(symbol.file_path.to_string())
             .or_insert_with(|| {
@@ -97,7 +106,7 @@ impl<'a> Declared<'a> {
                     calls.modules.file(&symbol.file_path)?
                 };
                 let source = std::str::from_utf8(&file.content).ok()?;
-                member_values::members(file, source, calls.scope_timeout)
+                reference_sites::members(file, source, calls.scope_timeout)
                     .map(std::rc::Rc::new)
                     .map_err(|d| {
                         calls
@@ -111,13 +120,112 @@ impl<'a> Declared<'a> {
             .clone()
     }
 
+    // Resolve explicit imports in the declaring file, including when
+    // neither imported type has a declaration in the repository.
+    fn imports(calls: &Calls, ty: &Symbol) -> HashMap<String, String> {
+        calls
+            .type_imports
+            .specs(&ty.file_path)
+            .filter_map(|path| {
+                let (_, name) = path.rsplit_once('.')?;
+                (name != "*").then(|| (name.to_owned(), path.to_owned()))
+            })
+            .collect()
+    }
+
+    // Map the type variables along this inheritance path before comparing
+    // parameter types. Raw or incomplete generic information is ambiguous.
+    fn inherited(&self, calls: &Calls, ty: &Symbol, name: &str) -> Option<Vec<Vec<String>>> {
+        let wildcards = |file: &Symbol| {
+            calls
+                .type_imports
+                .specs(&file.file_path)
+                .filter(|path| path.ends_with(".*"))
+                .collect::<HashSet<_>>()
+        };
+        let opened = wildcards(ty);
+        let mut pending = vec![(ty, Self::imports(calls, ty))];
+        let mut seen = HashSet::new();
+        let mut result = Vec::new();
+        while let Some((child, bindings)) = pending.pop() {
+            if !seen.insert(child.id.as_str()) {
+                continue;
+            }
+            if seen.len() > 64 {
+                return None;
+            }
+            for base in self
+                .bases
+                .get(child.id.as_str())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let parent = self.facts(calls, base)?;
+                let mut actual = Self::imports(calls, base);
+                if let Some(params) = parent.type_parameters.get(&base.source_start_byte) {
+                    let declared = self.facts(calls, child)?;
+                    let args = declared
+                        .arguments
+                        .get(&(child.source_start_byte, base.name.to_string()))?;
+                    if params.len() != args.len() {
+                        return None;
+                    }
+                    for (param, arg) in params.iter().zip(args) {
+                        actual.insert(param.clone(), substitute(arg, &bindings)?);
+                    }
+                }
+                for method in self
+                    .members
+                    .get(&(base.id.as_str(), name))
+                    .into_iter()
+                    .flatten()
+                {
+                    let shape = parent.parameters.get(&method.source_start_byte)?;
+                    // A simple name can denote different external types
+                    // under different on-demand imports.
+                    if wildcards(base) != opened
+                        && shape.iter().any(|arg| {
+                            arg.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+                                .any(|s| {
+                                    !s.is_empty()
+                                        && !actual.contains_key(s)
+                                        && !matches!(
+                                            s,
+                                            "boolean"
+                                                | "byte"
+                                                | "char"
+                                                | "short"
+                                                | "int"
+                                                | "long"
+                                                | "float"
+                                                | "double"
+                                        )
+                                })
+                        })
+                    {
+                        return None;
+                    }
+                    result.push(
+                        shape
+                            .iter()
+                            .map(|ty| substitute(ty, &actual))
+                            .collect::<Option<_>>()?,
+                    );
+                }
+                pending.push((base, actual));
+            }
+        }
+        Some(result)
+    }
+
     // None means an overload, false means an unknown external base.
     fn sole(&self, calls: &Calls, to: &Symbol) -> Option<bool> {
         let owner = to.container_id.as_str();
         let mut known = true;
         let mut seen = HashSet::new();
         let mut pending = vec![owner];
-        let mut inherited = Vec::new();
+        let mut inherited = false;
         while let Some(id) = pending.pop() {
             if !seen.insert(id) {
                 continue;
@@ -125,15 +233,7 @@ impl<'a> Declared<'a> {
             if seen.len() > 64 {
                 return None;
             }
-            if id != owner {
-                inherited.extend(
-                    self.members
-                        .get(&(id, to.name.as_str()))
-                        .into_iter()
-                        .flatten()
-                        .copied(),
-                );
-            }
+            inherited |= id != owner && self.members.contains_key(&(id, to.name.as_str()));
             for base in self.bases.get(id).into_iter().flatten() {
                 match base {
                     Some(base) => pending.push(&base.id),
@@ -141,20 +241,49 @@ impl<'a> Declared<'a> {
                 }
             }
         }
-        if inherited.is_empty() {
+        // Object is normally outside the inventory. Its final methods
+        // cannot be overridden. A same-name declaration is an overload.
+        let implicit = match to.name.as_str() {
+            "getClass" | "notify" | "notifyAll" | "wait" => return None,
+            "equals" | "hashCode" | "toString" | "clone" | "finalize" => true,
+            _ => false,
+        };
+        if !inherited && !implicit {
             return Some(known);
         }
         let own = self.facts(calls, to)?;
-        let shape = own.parameters.get(&to.source_start_byte)?;
+        let imports = Self::imports(calls, to);
+        let shape: Vec<_> = own
+            .parameters
+            .get(&to.source_start_byte)?
+            .iter()
+            .map(|ty| substitute(ty, &imports))
+            .collect::<Option<_>>()?;
+        if implicit {
+            let replaces = if to.name == "equals" {
+                match shape.as_slice() {
+                    [arg] if arg == "java.lang.Object" => true,
+                    [arg] if arg == "Object" => !self.shadows_object,
+                    _ => false,
+                }
+            } else {
+                shape.is_empty()
+            };
+            if !replaces {
+                return None;
+            }
+        }
+        if !inherited {
+            return Some(known);
+        }
+        let inherited = self.inherited(calls, self.owners.get(owner)?, &to.name)?;
         // Two different parameter types can have the same simple name.
         let unclear = shape.iter().any(|ty| {
             ty.split(|c: char| !(c.is_alphanumeric() || c == '_'))
                 .any(|name| self.shared.contains(name))
         });
-        for method in &inherited {
-            let base = self.facts(calls, method)?;
-            let other = base.parameters.get(&method.source_start_byte)?;
-            if !unclear && shape == other {
+        for other in &inherited {
+            if !unclear && &shape == other {
                 continue;
             }
             // An override can substitute the arguments of a generic base.
@@ -169,9 +298,39 @@ impl<'a> Declared<'a> {
     }
 }
 
+// Types come from parsed parameter nodes. Substitute whole identifiers
+// only, preserving array dimensions and nested type arguments.
+fn substitute(ty: &str, bindings: &HashMap<String, String>) -> Option<String> {
+    // Repeated type variables can double the expanded size at each base.
+    const MAX_BYTES: usize = 16384;
+    let mut out = String::new();
+    let mut start = 0;
+    for (i, ch) in ty.char_indices().chain(std::iter::once((ty.len(), ' '))) {
+        if ch.is_alphanumeric() || matches!(ch, '_' | '$') {
+            continue;
+        }
+        let word = &ty[start..i];
+        let replacement = if ty[..start].ends_with('.') {
+            word
+        } else {
+            bindings.get(word).map_or(word, String::as_str)
+        };
+        if replacement.len() > MAX_BYTES.saturating_sub(out.len()) {
+            return None;
+        }
+        out.push_str(replacement);
+        if i < ty.len() {
+            out.push(ch);
+        }
+        start = i + ch.len_utf8();
+    }
+    Some(out)
+}
+
 /// What a lookup needs to know of the whole file, read once.
 struct Whole<'a> {
     repo: &'a Declared<'a>,
+    statics: Vec<java_header::StaticImport>,
     /// The container of each symbol of the file.
     outer: HashMap<&'a str, &'a str>,
 }
@@ -223,7 +382,7 @@ fn place(own: bool, other: (&'static str, &'static str, f64)) -> (&'static str, 
 }
 
 impl<'c> Calls<'c> {
-    pub(super) fn member_values(
+    pub(super) fn method_values(
         &self,
         source: &str,
         declared: &dyn Fn() -> &'c Declared<'c>,
@@ -232,7 +391,7 @@ impl<'c> Calls<'c> {
         if !source.contains("::") {
             return;
         }
-        let uses = match member_values::read(self.source, source, self.scope_timeout) {
+        let uses = match reference_sites::read(self.source, source, self.scope_timeout) {
             Ok(uses) => uses,
             Err(mut d) => {
                 d.effect_on_semantic_completeness =
@@ -250,6 +409,7 @@ impl<'c> Calls<'c> {
         }
         let whole = Whole {
             repo: declared(),
+            statics: java_header::java_class_header(source).static_imports,
             outer: self
                 .source
                 .symbols
@@ -376,8 +536,9 @@ impl<'c> Calls<'c> {
             if seen.len() > 64 {
                 return true;
             }
-            let bases = whole.repo.bases.get(id).into_iter().flatten().flatten();
+            let bases = whole.repo.bases.get(id).into_iter().flatten();
             for base in bases {
+                let Some(base) = base else { return true };
                 if !seen.insert(base.id.as_str()) {
                     continue;
                 }
@@ -415,80 +576,111 @@ impl<'c> Calls<'c> {
         name: &str,
     ) -> Option<Found<'c>> {
         let own = self.source.path.as_str();
-        let (head, rest) = path
-            .split_once('.')
-            .map_or((path, None), |(h, r)| (h, Some(r)));
-        let in_file: Vec<_> = self.in_file(head).filter(|s| is_type(s)).collect();
+        let head = path.split('.').next()?;
+        let surrounding = whole.around(container);
+        let in_file: Vec<_> = self
+            .in_file(head)
+            .filter(|s| {
+                is_type(s)
+                    && (s.container_id.is_empty() || surrounding.contains(s.container_id.as_str()))
+            })
+            .collect();
         if self.inherits_name(whole, container, head) {
             return None;
         }
-        let java = |path: &str| {
-            let found: Vec<_> = whole.repo.types_at(path).collect();
-            found.into_iter().filter(|s| s.language == "Java")
-        };
+        // A static import can introduce a field before a package type.
+        for import in &whole.statics {
+            if import.member.as_deref().is_some_and(|m| m != head) {
+                continue;
+            }
+            let owner = only(whole.repo.types_at(&import.class))?;
+            if self.field_or_inherited(whole, owner, head) {
+                return None;
+            }
+        }
         let package = self.type_imports.namespace(own, 0);
-        let inside = |package: &str| match package {
-            "" => head.to_owned(),
-            package => format!("{package}.{head}"),
+        let inside = |p: &str| {
+            if p.is_empty() {
+                head.to_owned()
+            } else {
+                format!("{p}.{head}")
+            }
         };
         let mut imports = self
             .type_imports
             .specs(own)
-            .filter(|spec| spec.rsplit_once('.').is_some_and(|(_, last)| last == head));
-        let first = if !in_file.is_empty() {
-            // A nested type is in scope only inside its own container.
-            let ty = only(in_file.into_iter())?;
-            (ty.container_id.is_empty()
-                || whole.around(container).contains(ty.container_id.as_str()))
-            .then_some(ty)?
+            .filter(|s| s.rsplit_once('.').is_some_and(|(_, leaf)| leaf == head));
+        let mut parts = path.split('.');
+        parts.next();
+        let mut ty = if !in_file.is_empty() {
+            only(in_file.into_iter())?
         } else if let Some(class) = imports.next() {
-            // Two imports of one name do not compile.
             if imports.any(|other| other != class) {
                 return None;
             }
-            only(java(class))?
+            only(whole.repo.types_at(class))?
         } else {
-            let mut found = java(&inside(package)).filter(|s| s.container_id.is_empty());
-            match (found.next(), found.next()) {
-                (Some(ty), None) => ty,
-                (Some(_), Some(_)) => return None,
-                // `import package.*;` opens another package of the repository.
-                _ if rest.is_none() => {
-                    let mut opened: Vec<_> = self
-                        .type_imports
-                        .specs(own)
-                        .filter_map(|spec| spec.strip_suffix(".*"))
-                        .collect();
-                    opened.sort_unstable();
-                    opened.dedup();
-                    only(
-                        opened
-                            .into_iter()
-                            .flat_map(|package| java(&inside(package)))
-                            .filter(|s| s.container_id.is_empty()),
-                    )?
-                }
-                // A path from the package down.
-                _ => {
-                    let ty = only(java(path))?;
-                    let to = whole.method(&[ty], name)?;
-                    return Some((to, place(to.file_path == own, IMPORT)));
+            let local = inside(package);
+            let mut peers = whole
+                .repo
+                .types_at(&local)
+                .filter(|s| s.container_id.is_empty())
+                .peekable();
+            if peers.peek().is_some() {
+                only(peers)?
+            } else {
+                let mut seen = HashSet::new();
+                let mut opened = self
+                    .type_imports
+                    .specs(own)
+                    .filter_map(|s| s.strip_suffix(".*"))
+                    .filter(|p| seen.insert(*p))
+                    .flat_map(|p| whole.repo.types_at(&inside(p)))
+                    .peekable();
+                if opened.peek().is_some() {
+                    only(opened)?
+                } else {
+                    // Consume package segments until the first visible type.
+                    let mut prefix = head.to_owned();
+                    loop {
+                        prefix.push('.');
+                        prefix.push_str(parts.next()?);
+                        let mut types = whole.repo.types_at(&prefix).peekable();
+                        if types.peek().is_some() {
+                            break only(types)?;
+                        }
+                    }
                 }
             }
         };
-        let ty = match rest {
-            None => first,
-            Some(rest) => {
-                let full = format!("{}.{rest}", self.type_imports.type_path(&first.id)?);
-                only(java(&full).filter(|s| s.file_path == first.file_path))?
+        for part in parts {
+            if self.field_or_inherited(whole, ty, part) {
+                return None;
             }
-        };
+            let full = format!("{}.{part}", self.type_imports.type_path(&ty.id)?);
+            ty = only(
+                whole
+                    .repo
+                    .types_at(&full)
+                    .filter(|nested| nested.container_id == ty.id),
+            )?;
+        }
         let to = whole.method(&[ty], name)?;
-        let other = if directory(&to.file_path) == directory(own) {
-            PACKAGE
-        } else {
-            IMPORT
-        };
-        Some((to, place(to.file_path == own, other)))
+        let same = package == self.type_imports.namespace(&to.file_path, 0)
+            && directory(&to.file_path) == directory(own);
+        Some((
+            to,
+            place(to.file_path == own, if same { PACKAGE } else { IMPORT }),
+        ))
+    }
+
+    fn field_or_inherited(&self, whole: &Whole<'c>, ty: &'c Symbol, name: &str) -> bool {
+        whole
+            .repo
+            .facts(self, ty)
+            .as_ref()
+            .and_then(|m| m.fields.get(&ty.source_start_byte))
+            .is_none_or(|fields| fields.contains(name))
+            || self.inherits_name(whole, &ty.id, name)
     }
 }

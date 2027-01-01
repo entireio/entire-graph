@@ -50,10 +50,10 @@ mod julia;
 mod legacy_erlang;
 #[path = "../lang/markup/links.rs"]
 mod markdown;
-#[path = "../lang/jvm/method_values.rs"]
-mod member_values;
 #[path = "members.rs"]
 mod members;
+#[path = "../lang/jvm/method_values.rs"]
+mod method_values;
 #[path = "../lang/functional/ocaml.rs"]
 mod ocaml;
 #[path = "../lang/shell/ps_bindings.rs"]
@@ -881,10 +881,10 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         if inv.full && f.language == "Java" {
             let declared = || {
                 java_declarations.get_or_init(|| {
-                    member_values::Declared::new(&global, type_imports, extra.as_ref())
+                    method_values::Declared::new(&global, type_imports, extra.as_ref())
                 })
             };
-            calls.member_values(&source, &declared, emit);
+            calls.method_values(&source, &declared, emit);
         }
         if rules.pass == FilePass::ObjCpp {
             calls.objcpp_calls(extra.as_ref(), emit);

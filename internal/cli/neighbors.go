@@ -1197,7 +1197,7 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 			appendVariant(note+"\n", fmt.Sprintf("!value-references: %d\n", match.ValueReferencesTotal))
 		}
 		if note := valueReferenceProfileNote(response.Warnings); note != "" {
-			appendVariant(note+"\n", "!value-references-unread; use --profile full\n")
+			appendVariant(note+"\n", "!java-method-references-unread; use --profile full\n")
 		}
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")
