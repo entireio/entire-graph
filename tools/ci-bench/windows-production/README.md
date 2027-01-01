@@ -20,7 +20,9 @@ a helper process or a Git fixture alone do not justify repeating a table.
 The source inventory flags direct Go test uses of `runtime.GOOS`,
 `runtime.GOARCH` and `filepath.VolumeName` outside simple skip guards.
 Classify these roots explicitly. Use `LINUX_ONLY` when the branch only
-restricts inputs or assertions to the portable run. Review indirect helper
+restricts inputs or assertions to the portable run. Each such entry must
+still be flagged in the Linux inventory and cannot also be assigned to
+a native host or an opt-in gate. Review indirect helper
 and production calls manually. Native roots must pass except for the
 listed Windows-only filesystem capability probes.
 

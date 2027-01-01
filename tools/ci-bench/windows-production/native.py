@@ -65,6 +65,8 @@ BOTH = (
 )
 
 WINDOWS = (
+    # Win32 collapses missing/../probe before opening the file. Compare the compiled rule to a real write.
+    (MODULE + "internal/cli", "TestTheDotDotRuleMatchesTheFilesystemUnderTheTest"),
     # Drive roots, case folding, PATHEXT, USERPROFILE, Git path syntax, reparse and open-file semantics
     (MODULE + "internal/agentsetup", "TestClaudeLocalSettingsRootFindsTheMainCheckout"),
     (MODULE + "internal/agentsetup", "TestContextHonoursGitCeilingDirectories"),
@@ -311,9 +313,18 @@ LINUX_ONLY = (
 )
 
 
-def check_platform_roots(roots):
-    reviewed = set(BOTH + WINDOWS + MACOS + OPT_IN + LINUX_ONLY)
-    missing = {(p, name) for p, names in roots.items() for name in names} - reviewed
+def check_platform_roots(goos, roots):
+    flagged = {(p, name) for p, names in roots.items() for name in names}
+    reviewed = set(BOTH + WINDOWS + MACOS + OPT_IN)
+    linux_only = set(LINUX_ONLY)
+    if len(linux_only) != len(LINUX_ONLY):
+        raise ValueError("duplicate LINUX_ONLY entry")
+    if overlap := linux_only & reviewed:
+        raise ValueError(f"conflicting LINUX_ONLY entries: {sorted(overlap)}")
+    # Linux must see every exemption. Build tags can hide it on another host.
+    if goos == "linux" and (stale := linux_only - flagged):
+        raise ValueError(f"stale LINUX_ONLY entries: {sorted(stale)}")
+    missing = flagged - reviewed - linux_only
     if missing:
         raise ValueError(f"classify host-dependent tests in native.py: {sorted(missing)}")
 

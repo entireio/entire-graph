@@ -133,9 +133,36 @@ class PlatformSelectionTests(unittest.TestCase):
 
     def test_host_decisions_need_review(self):
         package = native.MODULE + "internal/cli"
-        native.check_platform_roots({package: ["TestSetupDetectHosts"]})
-        with self.assertRaisesRegex(ValueError, "classify"):
-            native.check_platform_roots({package: ["TestNewHostDecision"]})
+        native.check_platform_roots("windows", {package: ["TestSetupDetectHosts"]})
+        for goos in ("windows", "darwin", "linux"):
+            with self.subTest(goos=goos), mock.patch.object(native, "LINUX_ONLY", ()):
+                with self.assertRaisesRegex(ValueError, "classify"):
+                    native.check_platform_roots(goos, {package: ["TestNewHostDecision"]})
+
+    def test_linux_only_requires_a_current_unambiguous_host_decision(self):
+        root = ("example/pkg", "TestMode")
+        flagged = {root[0]: [root[1]]}
+        with mock.patch.object(native, "LINUX_ONLY", (root,)):
+            native.check_platform_roots("linux", flagged)
+            native.check_platform_roots("windows", {})  # excluded by build tags
+            for inventory in ({}, {"example/other": [root[1]]}):
+                with self.assertRaisesRegex(ValueError, "stale LINUX_ONLY"):
+                    native.check_platform_roots("linux", inventory)
+            for group in ("BOTH", "WINDOWS", "MACOS", "OPT_IN"):
+                with self.subTest(group=group), mock.patch.object(native, group, (root,)):
+                    with self.assertRaisesRegex(ValueError, "conflicting LINUX_ONLY"):
+                        native.check_platform_roots("linux", flagged)
+        with mock.patch.object(native, "LINUX_ONLY", (root, root)):
+            with self.assertRaisesRegex(ValueError, "duplicate LINUX_ONLY"):
+                native.check_platform_roots("linux", flagged)
+
+    def test_windows_checks_the_compiled_path_rule_against_the_filesystem(self):
+        package = native.MODULE + "internal/cli"
+        oracle = "TestTheDotDotRuleMatchesTheFilesystemUnderTheTest"
+        table = "TestRealOutputPathFollowsThePlatformsDotDotRule"
+        available = {name for pkg, name in native.native("windows") if pkg == package} | {oracle, table}
+        self.assertEqual(native.selected("windows", package, available) & {oracle, table}, {oracle})
+        self.assertEqual(native.selected("linux", package, available), available)
 
     def test_cross_host_aggregate_requires_matching_passes(self):
         fixture = test_verify_results.VerifyResultsTests()

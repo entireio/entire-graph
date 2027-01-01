@@ -184,7 +184,8 @@ class PrepareGuaranteeTests(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        prepare.prepare(arguments)
+        with mock.patch.object(prepare.native, "LINUX_ONLY", ()):
+            prepare.prepare(arguments)
         return w
 
     def for_targets(self):
