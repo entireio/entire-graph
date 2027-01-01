@@ -1,0 +1,1 @@
+cases/sql-scoped-dependencies full relation USES_TYPE file:db/read.sql -> SQL:db/accounts_test.sql:table:expected # Production reads cannot use a table that only a test creates and rolls back.
