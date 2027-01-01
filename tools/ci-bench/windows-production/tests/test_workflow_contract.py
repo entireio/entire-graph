@@ -75,7 +75,7 @@ TARGETS = {
         "label": "Windows",
         "settings": "settings.json",
         "weights": "historical-weights.json",
-        "shardCount": 28,
+        "shardCount": 4,
         "target": None,
         "shell": "pwsh",
         "runners": {
@@ -141,7 +141,7 @@ TARGETS = {
         "label": "macOS",
         "settings": "settings.darwin-arm64.json",
         "weights": "historical-weights.darwin-arm64.json",
-        "shardCount": 12,
+        "shardCount": 2,
         "target": "darwin/arm64",
         "shell": "bash",
         "runners": {"prepare": "macos-latest", "shards": "macos-latest", "other": "macos-latest"},
@@ -336,7 +336,7 @@ def launch(prefix, target, script, output, shard):
 
 
 def core_job(prefix, target):
-    return {
+    job = {
         "name": f"Rust companion ({prefix})",
         "if": NOT_DRAFT,
         "runs-on": target["runners"]["prepare"],
@@ -357,6 +357,12 @@ def core_job(prefix, target):
             },
         ],
     }
+    if prefix == "windows":
+        job["steps"].append({
+            "name": "Check native Rust inventory behavior",
+            "run": "python -B scripts/graph-core.py host-tests",
+        })
+    return job
 
 
 def companion_steps(prefix):
@@ -424,9 +430,10 @@ def shards_job(prefix, target):
 
 
 def other_job(prefix, target):
-    unit_tests = {"name": "Validate the sharding harness", "run": UNIT_TESTS}
+    command = UNIT_TESTS + f' --harness-output "${{{{ runner.temp }}}}/{prefix}-test-other/harness.json"'
+    unit_tests = {"name": "Validate the sharding harness", "run": command}
     if target["shell"] == "bash":
-        unit_tests = {"name": "Validate the sharding harness", "shell": "bash", "run": UNIT_TESTS}
+        unit_tests = {"name": "Validate the sharding harness", "shell": "bash", "run": command}
     steps = [
         checkout(),
         setup_go_shared_cache(),
@@ -441,6 +448,12 @@ def other_job(prefix, target):
         },
         upload("Upload non-heavy package evidence", f"{prefix}-test-other", f"{prefix}-test-other"),
     ]
+    if prefix == "macos":
+        steps.append({
+            "name": "Check native Rust inventory behavior",
+            "if": "${{ !cancelled() }}",
+            "run": "python -B scripts/graph-core.py host-tests",
+        })
     if "vet" not in target["components"]:
         steps.append(
             {
@@ -488,6 +501,8 @@ def aggregate_job(prefix, target):
     verify = f"python -B {H}/verify_results.py \\\n"
     if target["target"]:
         verify += f"  --target {target['target']} \\\n"
+    if prefix != "linux":
+        verify += '  --linux-report "${{ runner.temp }}/linux-test-verification/linux-test-verification.json" \\\n'
     verify += (
         f'  --bundle "${{{{ runner.temp }}}}/{prefix}-test-bundle" \\\n'
         f'  --shard-results "${{{{ runner.temp }}}}/{prefix}-test-shards" \\\n'
@@ -502,7 +517,7 @@ def aggregate_job(prefix, target):
         f"{prefix}-test-verification.json",
     )
     report["if"] = planned
-    return {
+    job = {
         # A skipped required check reads as passing. Drafts use a different
         # name and cancelled ready runs still reach the failure checks.
         "name": target["check"] + DRAFT_SUFFIX,
@@ -545,6 +560,12 @@ def aggregate_job(prefix, target):
             },
         ],
     }
+    if prefix != "linux":
+        job["needs"].insert(0, "linux-test")
+        steps = job["steps"]
+        steps.remove(next(step for step in steps if step.get("name") == "Require the fixture corpus replay"))
+        steps.insert(5, download("linux-test-verification", "linux-test-verification", **{"if": planned}))
+    return job
 
 
 BUILDERS = {"core": core_job, "prepare": prepare_job, "shards": shards_job, "other": other_job, "vet": vet_job}
@@ -956,7 +977,19 @@ def workflow_mutations():
             "windows-test-prepare", "          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n", ""
         )),
         ("macos vet step if: false", replace_in_job(
-            "macos-test-other", "        if: ${{ !cancelled() }}\n", "        if: false\n"
+            "macos-test-other", "        if: ${{ !cancelled() }}\n        shell: bash\n        run: go vet ./...\n",
+            "        if: false\n        shell: bash\n        run: go vet ./...\n",
+        )),
+        ("macos native Rust assertions dropped", replace_in_job(
+            "macos-test-other", "python -B scripts/graph-core.py host-tests", "echo skipped"
+        )),
+        ("windows native Rust assertions skipped on cache hit", replace_in_job(
+            "windows-test-core", "        run: python -B scripts/graph-core.py host-tests\n",
+            "        if: steps.core.outputs.cache-hit != 'true'\n        run: python -B scripts/graph-core.py host-tests\n",
+        )),
+        ("windows native Rust failure ignored", replace_in_job(
+            "windows-test-core", "      - name: Check native Rust inventory behavior\n",
+            "      - name: Check native Rust inventory behavior\n        continue-on-error: true\n",
         )),
         ("pull_request trigger removed", replace_once(
             "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]\n", ""
@@ -1034,6 +1067,47 @@ class WorkflowContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mutation_check.select_mutations(invalid)
 
+    def test_native_rust_build_uses_only_the_focused_crate(self):
+        module = runpy.run_path(str(REPOSITORY / "scripts/graph-core.py"))
+        with mock.patch("subprocess.run") as build, mock.patch("subprocess.check_output") as output, \
+             mock.patch("builtins.print"):
+            output.return_value = ("".join(f"test {name} ... ok\n" for name in module["HOST_TESTS"])
+                                   + "test result: ok. 2 passed; 0 failed; 0 ignored;\n")
+            module["host_tests"]()
+            binary = output.call_args.args[0][0]
+            build.assert_called_once_with((
+                "rustc", "--edition=2021", "--test", REPOSITORY / "rust/graph-core/host_tests.rs",
+                "-o", binary), check=True)
+            self.assertEqual(output.call_args.args[0][1:4], ("--exact", *module["HOST_TESTS"]))
+            self.assertFalse(binary.parent.exists())
+
+    def test_native_rust_compile_failure_stops_before_execution(self):
+        module = runpy.run_path(str(REPOSITORY / "scripts/graph-core.py"))
+        with mock.patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "rustc")), \
+             mock.patch("subprocess.check_output") as output:
+            with self.assertRaises(subprocess.CalledProcessError):
+                module["host_tests"]()
+            output.assert_not_called()
+
+    def test_native_rust_tests_require_both_passes_and_zero_exit(self):
+        module = runpy.run_path(str(REPOSITORY / "scripts/graph-core.py"))
+        tests = ("inventory::platform::tests::constraints",
+                 "inventory::standalone_git_disables_transport_and_lazy_fetch")
+        self.assertEqual(module["HOST_TESTS"], tests)
+        passes = "".join(f"test {name} ... ok\n" for name in tests)
+        summary = "test result: ok. 2 passed; 0 failed; 0 ignored;\n"
+        good = passes + summary
+        with mock.patch("subprocess.run"), mock.patch("subprocess.check_output") as output, \
+             mock.patch("builtins.print"):
+            for text in ("", passes, good.replace("ok", "ignored", 1), good.replace(tests[0], "renamed"),
+                         passes.splitlines(keepends=True)[0] + summary, passes + good, good + summary):
+                output.return_value = text
+                with self.assertRaises(SystemExit):
+                    module["host_tests"]()
+            output.side_effect = subprocess.CalledProcessError(1, "host-tests")
+            with self.assertRaises(subprocess.CalledProcessError):
+                module["host_tests"]()
+
     def test_release_target_split_matches_local_gate(self):
         # Capture the actual local test command without compiling. Drift in the
         # default mode, flags, manifest or an extra step needs explicit review.
@@ -1068,12 +1142,12 @@ case "$SUITE" in
     rustup component add rustfmt
     cargo fmt --manifest-path "$manifest" -- --check
     "${suite[@]}" --lib
-    "${suite[@]}" --doc
     python3 -I scripts/merge-base-compare_test.py
     ;;
   binary)
     "${suite[@]}" --bins
     bash scripts/test-selected-families.sh
+    "${suite[@]}" --doc
     ;;
   integration)
     "${suite[@]}" --test '*' --examples
@@ -1178,6 +1252,7 @@ python3 -B tools/phase1/gate.py --public-only --shard "$SHARD" \
         for source, name, command in (
             (self.text, "rust-targets", '"${suite[@]}" --lib'),
             (self.text, "rust-targets", '"${suite[@]}" --bins'),
+            (self.text, "rust-targets", '"${suite[@]}" --doc'),
             (self.text, "rust-targets", '"${suite[@]}" --test'),
             (parity, "build", "python3 -B -m unittest"),
             (parity, "replay", "python3 -B tools/phase1/compare.py"),
@@ -1250,7 +1325,7 @@ python3 -B tools/phase1/gate.py --public-only --shard "$SHARD" \
                 self.assertEqual(job["name"].replace(DRAFT_SUFFIX, ""), target["check"])
                 self.assertEqual(job["if"], AGGREGATE_IF)
                 self.assertEqual(
-                    job["needs"], [f"{prefix}-test-{component}" for component in target["components"]]
+                    job["needs"], ([] if prefix == "linux" else ["linux-test"]) + [f"{prefix}-test-{component}" for component in target["components"]]
                 )
                 # Everything on the path to the check is in `needs`: each component, and
                 # nothing a component needs that the aggregate does not.
