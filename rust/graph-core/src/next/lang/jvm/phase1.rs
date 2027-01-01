@@ -677,3 +677,215 @@ fn phase1_jvm_annotation_static_import() {
     assert_eq!(owners.len(), 1);
     assert!(owners[0].ends_with("Flag.Processor.process"));
 }
+
+#[test]
+fn java_reference_sites_keep_calls_and_reject_hidden_methods() {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:Task.java".into(),
+            path: "Task.java".into(),
+            language: "Java".into(),
+            content: br#"class Task {
+    static void run() {}
+    static void choose(int x) {}
+    static void choose(String x) {}
+}
+class Use {
+    Runnable pick(Other[] items) {
+        for (Other Task : items) { Runnable hidden = Task::run; }
+        Task.run();
+        return Task::run;
+    }
+    void other() { accept(Task::choose); }
+}"#
+            .to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut uses = Vec::new();
+    let mut called = false;
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if r.kind == "X-ENTIRE:REFERENCES" {
+                uses.push((r.to_id, r.evidence));
+            } else if r.kind == "CALLS" && r.to_id.ends_with("Task.run") {
+                called = true;
+            }
+        },
+        None,
+    );
+    assert!(called);
+    assert_eq!(uses.len(), 1);
+    assert!(uses[0].0.ends_with("Task.run"));
+    assert_eq!(uses[0].1.len(), 1);
+    assert_eq!(uses[0].1[0].start_line, 10);
+}
+
+#[test]
+fn java_reference_sites_follow_bindings_and_inheritance() {
+    let mut refs: Vec<_> = relations(&[
+        ("p/Tool.java", "package p;\npublic class Tool {\n public static void run() {}\n public static class Nested {\n public static void go() {}\n }\n}"),
+        ("q/Use.java", r#"package q;
+import p.*;
+class Sibling { class Tool {} }
+class Use {
+    Runnable pick(Object x) {
+        if (x instanceof Other Tool) return Tool::run;
+        return Tool::run;
+    }
+    Runnable nested() { return Tool.Nested::go; }
+}
+class Base<T> { void read(T x) {} }
+class Child extends Base<String> {
+    static class T {}
+    void read(T x) {}
+    void use() { take(this::read); }
+}
+class UnknownBase extends External {
+    Runnable pick() { return Tool::run; }
+}"#),
+    ]).into_iter().filter(|(kind,_,_)|kind=="X-ENTIRE:REFERENCES").map(|(_,from,to)|(from,to)).collect();
+    refs.sort_unstable();
+    assert_eq!(refs, [(5, 3), (9, 5)]);
+}
+
+#[test]
+fn java_reference_sites_choose_nearest_member_type() {
+    let mut refs: Vec<_> = relations(&[(
+        "Use.java",
+        r#"class Tool { static void work() {} }
+class Use {
+    static class Tool { static void work() {} }
+    Runnable outer() { return Tool::work; }
+    class Child {
+        Runnable inheritedScope() { return Tool::work; }
+    }
+    class Inner {
+        class Tool { static void work() {} }
+        Runnable inner() { return Tool::work; }
+    }
+}
+class Peer { Runnable top() { return Tool::work; } }"#,
+    )])
+    .into_iter()
+    .filter(|(kind, _, _)| kind == "X-ENTIRE:REFERENCES")
+    .map(|(_, from, to)| (from, to))
+    .collect();
+    refs.sort_unstable();
+    assert_eq!(refs, [(4, 3), (6, 3), (10, 9), (13, 1)]);
+}
+
+#[test]
+fn java_reference_sites_distinguish_loop_headers_and_bodies() {
+    let mut refs: Vec<_> = relations(&[(
+        "Scope.java",
+        r#"class Tool { static void work() {} }
+class Other { void work() {} }
+class Scope {
+    void header() { for (var Tool : values(Tool::work)) {} }
+    void body(Other[] items) { for (Other Tool : items) take(Tool::work); }
+    void hidden(Other Tool) { for (var item : values(Tool::work)) {} }
+    void positive(Object x) { for (; x instanceof Other Tool; take(Tool::work)) take(Tool::work); }
+    void negative(Object x) { for (; !(x instanceof Other Tool); ) take(Tool::work); }
+    void after(Object x) { for (; !(x instanceof Other Tool); ) {} take(Tool::work); }
+    void exit(Object x) { while (!(x instanceof Other Tool)) { break; } take(Tool::work); }
+}"#,
+    )])
+    .into_iter()
+    .filter(|(kind, _, _)| kind == "X-ENTIRE:REFERENCES")
+    .map(|(_, from, to)| (from, to))
+    .collect();
+    refs.sort_unstable();
+    assert_eq!(refs, [(4, 1), (8, 1), (10, 1)]);
+}
+
+#[test]
+fn java_reference_sites_obey_resource_and_pattern_boundaries() {
+    let mut references:Vec<_>=relations(&[("Flow.java", r#"class Tool { static void work() {} }
+class Flow {
+    void before() { try (R a=open(Tool::work); R Tool=open()) {} }
+    void after() { try (R Tool=open(); R a=open(Tool::work)) { take(Tool::work); } }
+    void caught() { try (R Tool=open()) {} catch(E ex) { take(Tool::work); } }
+    void cleanup() { try (R Tool=open()) {} finally { take(Tool::work); } }
+    void nested() { try (R Tool=open()) { try (R b=open()) {} finally { take(Tool::work); } } }
+    void label(Object x) { a: b: while (!(x instanceof Item Tool)) {} take(Tool::work); }
+    void escape(Object x) { a: while (!(x instanceof Item Tool)) { for (;;) break a; } take(Tool::work); }
+    void inner(Object x) { a: do { while (ok()) break; } while (!(x instanceof Item Tool)); take(Tool::work); }
+    void guard(Object x) { a: if (!(x instanceof Item Tool)) break a; take(Tool::work); }
+    void shadow(Object x) { a: if (!(x instanceof Item Tool)) return; take(Tool::work); }
+}"#)]).into_iter().filter(|(kind,_,_)|kind=="X-ENTIRE:REFERENCES").map(|(_,from,to)|(from,to)).collect();
+    references.sort_unstable();
+    assert_eq!(references, [(3, 1), (5, 1), (6, 1), (9, 1), (11, 1)]);
+}
+
+#[test]
+fn java_reference_sites_require_matching_inherited_signatures() {
+    let mut uses: Vec<_> = relations(&[(
+        "Check.java",
+        r#"import java.util.function.*;
+class Parent { public boolean equals(String value) { return true; } }
+class Check extends Parent {
+    @Override public boolean equals(Object value) { return false; }
+    Predicate<String> bound() { return this::equals; }
+    BiPredicate<Check,String> unbound() { return Check::equals; }
+}
+class Base<T> {
+    public void work(T x) {}
+    private void work(int x) {}
+}
+class Child extends Base<String> {
+    @Override public void work(String x) {}
+    Consumer<String> pick() { return this::work; }
+    BiConsumer<Child,String> next() { return Child::work; }
+}"#,
+    )])
+    .into_iter()
+    .filter(|(kind, _, _)| kind == "X-ENTIRE:REFERENCES")
+    .map(|(_, from, to)| (from, to))
+    .collect();
+    uses.sort_unstable();
+    assert_eq!(uses, [(14, 13), (15, 13)]);
+}
+
+#[test]
+fn java_reference_sites_preserve_qualified_parameter_identity() {
+    let uses: Vec<_> = relations(&[
+        (
+            "p/Outer.java",
+            "package p;\npublic class Outer { public static class Arg {} }",
+        ),
+        (
+            "q/Outer.java",
+            "package q;\npublic class Outer { public static class Arg {} }",
+        ),
+        (
+            "p/Base.java",
+            r#"package p;
+public class Base {
+    public void put(Outer.Arg arg) {}
+    public void keep(p.Outer.Arg arg) {}
+}"#,
+        ),
+        (
+            "q/Child.java",
+            r#"package q;
+import p.Base;
+import java.util.function.Consumer;
+class Child extends Base {
+    public void put(Outer.Arg arg) {}
+    @Override public void keep(p.Outer.Arg arg) {}
+    Consumer<p.Outer.Arg> inherited() { return this::put; }
+    Consumer<p.Outer.Arg> direct() { return this::keep; }
+}"#,
+        ),
+    ])
+    .into_iter()
+    .filter(|(kind, _, _)| kind == "X-ENTIRE:REFERENCES")
+    .map(|(_, from, to)| (from, to))
+    .collect();
+    assert_eq!(uses, [(8, 6)]);
+}

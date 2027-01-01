@@ -71,6 +71,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_HEAD_WORKTREE_DIFFERS` | `file` | A `--head` answer shows the committed version of a file that differs in the working tree. |
 | `W_INDEX_POLICY_CHANGED` | `snapshot` | An ignore or include policy file changed in the compared range, so unchanged files may have entered or left the graph. |
 | `W_INVENTORY_MENTIONS_UNMODELLED` | `snapshot` | A JavaScript, TypeScript or Vue symbol is mentioned in a source without full call coverage, so callers there may be missing. |
+| `W_JAVA_METHOD_REFERENCES_NOT_READ` | `snapshot` | This profile omits Java method references. Run again with `--profile full`. |
 | `W_MERGED_BRANCH_FALLBACK` | `snapshot` | The head was already merged into the base, so it was compared with its merge base against the merge's first parent. |
 | `W_MERGE_BASE_COMPARISON` | `snapshot` | `A...B` or `--merge-base` compared the head with the merge base, not the base's tip. |
 | `W_MOVE_AMBIGUOUS` | `snapshot` | A moved entity had several equally similar destinations, so it is reported as a removal and an addition. |

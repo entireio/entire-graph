@@ -401,6 +401,9 @@ impl<'a> Index<'a> {
                     && candidates.clone().next().is_some()
                     && aliased.is_none()
                 {
+                    if from.language == "Java" {
+                        index.unsettled_java.push(&from.id);
+                    }
                     continue;
                 }
                 let visible = kotlin
@@ -475,6 +478,23 @@ impl<'a> Index<'a> {
         );
         index.objc = super::objc::Methods::new(inv, &index.parent);
         index
+    }
+
+    /// Keep missing and ambiguous bases visible to Java overload checks.
+    pub(in crate::edges) fn declared_bases(&self) -> HashMap<&'a str, Vec<Option<&'a Symbol>>> {
+        let mut found: HashMap<&str, Vec<_>> = HashMap::new();
+        for base in self
+            .bases
+            .values()
+            .flatten()
+            .filter(|b| b.from.language == "Java")
+        {
+            found.entry(&base.from.id).or_default().push(base.to);
+        }
+        for &id in &self.unsettled_java {
+            found.entry(id).or_default().push(None);
+        }
+        found
     }
 
     pub(in crate::edges) fn finish(&self, emit: &mut dyn FnMut(Relation)) {
