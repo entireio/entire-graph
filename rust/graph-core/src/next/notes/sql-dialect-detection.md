@@ -288,9 +288,9 @@ change undetermined files, even in a dialect whose other rules those run.
 | Scanner for comments and literals | `shared::scan` | `SqlRules::scan` |
 | Calls not written `name(` | none | `SqlRules::call_forms` |
 | Client commands | part of `BaseRules::inline_data` | `SqlRules::client`, which also runs for calls. `inline_data` still works for declarations and table uses |
-| Name splitter | `tables::object` and `table_key` | `SqlRules::name`, for a name at the start of a text |
+| Name splitter | `tables::object` and `table_key` | `SqlRules::name`, which returns the parts as written |
 | Folding of one identifier | `tables::identifier` | `SqlRules::fold` |
-| Name in a whole declaration | `tables_index::table_key` | `SqlRules::declared_name`, tried before `name` |
+| Name in a whole declaration | `tables_index::table_key` | `SqlRules::declared_name`, which returns the parts as written |
 | Template mask | none | `TEMPLATES` in `lang/data/sql.rs`, a `TemplateRules`. It runs before any dialect reads the text |
 
 All offsets are offsets in the file. A `rest` or a template's `masked` with
@@ -298,9 +298,18 @@ another length than its input is ignored. With a `tables` hook the steps for
 undetermined files (`inline_data`, the blanking of a dialect's own comments and
 SQLite's trigger headers) do not run, so `rest` must be text the grammar can read.
 
+`sql-qualified-names.md` has the signatures and defaults of the hooks for names
+and for the linker. Where the two notes differ, that one is newer.
+
 `prepared(src, dialect, in_do_block)` is now `prepare(src, dialect)`. The two
 `cfg_attr(..., expect(dead_code))` kinds on the workers' functions and the one on
 `BaseView::src` go as soon as something uses them, and the compiler says so.
+
+### Changes to the linker
+
+`sql-qualified-names.md` describes them: the owner of a table
+use, nested routines, names that are the end of a longer one, and passes for
+Oracle's packages.
 
 ## Sources
 
