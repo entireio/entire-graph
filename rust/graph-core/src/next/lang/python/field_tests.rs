@@ -1266,3 +1266,67 @@ def optional(x: Cleared): return x.owner.balance
         ])
     );
 }
+
+#[test]
+fn enum_members_do_not_expose_their_annotated_payload() {
+    let rows = accesses(&[
+        (
+            "base.py",
+            r#"from enum import Enum as Kind
+class Owner:
+    name = "owner"
+    value = 42
+class Palette(Kind):
+    detail: Owner
+    def __init__(self, raw): self.detail = raw
+class Normal:
+    RED: Owner = Owner()
+"#,
+        ),
+        (
+            "reader.py",
+            r#"from base import Owner, Palette, Normal, Kind
+from enum import Enum
+import enum as types
+class Color(Enum):
+    RED: Owner = Owner()
+    ALIAS: Owner = RED
+class Extra(Palette):
+    GREEN: Owner = Owner()
+class Qualified(types.Enum):
+    BLUE: Owner = Owner()
+Alias = Kind
+class Imported(Alias):
+    BLACK: Owner = Owner()
+class Plain(Normal): pass
+def read(): return Color.RED.name
+def alias(): return Color.ALIAS.value
+def instance(x: Color): return x.RED.name
+def inherited(): return Extra.GREEN.name
+def qualified(): return Qualified.BLUE.value
+def imported(): return Imported.BLACK.name
+def detail(x: Extra): return x.detail.name
+def normal(): return Normal.RED.name
+def plain(): return Plain.RED.value
+"#,
+        ),
+    ]);
+    let reads: BTreeSet<_> = rows.into_iter().filter(|r| r.contains('>')).collect();
+    assert_eq!(
+        reads,
+        set(&[
+            "read > Color.RED",
+            "alias > Color.ALIAS",
+            "instance > Color.RED",
+            "inherited > Extra.GREEN",
+            "qualified > Qualified.BLUE",
+            "imported > Imported.BLACK",
+            "detail > Palette.detail",
+            "detail > Owner.name",
+            "normal > Normal.RED",
+            "normal > Owner.name",
+            "plain > Normal.RED",
+            "plain > Owner.value",
+        ])
+    );
+}

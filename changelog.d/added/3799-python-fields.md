@@ -4,11 +4,13 @@ TypeScript do: the names a class body assigns or annotates (dataclass,
 `__slots__`, and the attributes that methods give `self`. In the full
 profile, `READS_FIELD` and `WRITES_FIELD` link the code that reads or changes
 a field through `self`, a class, an annotated parameter or a variable with a
-known class. Wildcard imports respect literal `__all__` lists. Field links
-follow base classes in the repository. When a subclass assigns a different
-or unknown type to an inherited field, links through the old inferred type
-stop for that subclass and its descendants. This includes updates with
-`+=`. The base class and its other subclasses keep their links.
+known class. A read of `Color.RED.name` links to the enum member `RED` even
+when its assigned value has a type annotation. Wildcard imports respect
+literal `__all__` lists. Field links follow base classes in the repository.
+When a subclass assigns a different or unknown type to an inherited field,
+links through the old inferred type stop for that subclass and its
+descendants. This includes updates with `+=`. The base class and its other
+subclasses keep their links.
 `entire graph impact --symbol Account.balance` lists the readers. No other
 symbol or relation changes, and `query` ranks as before. A changed class-level
 value or annotation now shows in `diff` and `commit` as a change of the

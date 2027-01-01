@@ -22,8 +22,17 @@ const STARS: usize = 1 << 16;
 
 type Id = (usize, usize);
 
+fn enum_base(name: &str) -> bool {
+    matches!(
+        name,
+        "Enum" | "IntEnum" | "StrEnum" | "ReprEnum" | "Flag" | "IntFlag"
+    )
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
+    // Keep the identity of an imported enumeration base through aliases.
+    EnumBase,
     Class(Id),
     Instance(Id),
     /// The bases of a class, `super()`.
@@ -404,8 +413,8 @@ impl<'p, 'a> Fields<'p, 'a> {
             .any(|c| names.iter().any(|&name| c.members.contains_key(name)))
     }
 
-    // Whether a class is an enumeration: one of its bases leads out of the
-    // workspace to one, going by its name.
+    // Follow aliases and inherited bases. Only use the spelling as a
+    // fallback when the workspace cannot resolve the base.
     fn enumeration(&self, class: Id) -> bool {
         self.line(class).iter().any(|&id| {
             let bases = self.class(id).into_iter().flat_map(|c| &c.bases).flatten();
@@ -421,18 +430,14 @@ impl<'p, 'a> Fields<'p, 'a> {
                     }
                     _ => return false,
                 };
-                matches!(
-                    leaf.as_str(),
-                    "Enum"
-                        | "IntEnum"
-                        | "StrEnum"
-                        | "ReprEnum"
-                        | "Flag"
-                        | "IntFlag"
-                        | "Choices"
-                        | "TextChoices"
-                        | "IntegerChoices"
-                ) && self.eval(id.0, base, None, 0).is_none()
+                match self.eval(id.0, base, None, 0) {
+                    Some(Value::EnumBase) => true,
+                    Some(_) => false,
+                    None => {
+                        enum_base(leaf)
+                            || matches!(leaf.as_str(), "Choices" | "TextChoices" | "IntegerChoices")
+                    }
+                }
             })
         })
     }
@@ -443,6 +448,7 @@ impl<'p, 'a> Fields<'p, 'a> {
     fn answers(&self, class: Id, member: &Member, value: &Value, instance: bool) -> bool {
         let Member::Field {
             origin: syntax::Origin::Class,
+            class_value,
             annotated,
             ..
         } = member
@@ -456,7 +462,7 @@ impl<'p, 'a> Fields<'p, 'a> {
             }
             _ => false,
         };
-        descriptor || !annotated && self.enumeration(class)
+        descriptor || *class_value && self.enumeration(class)
     }
 
     // Runs one lookup, and says whether its answer holds for every use.
@@ -633,7 +639,7 @@ impl<'p, 'a> Fields<'p, 'a> {
                     Value::Instance(id) if name == "__class__" => return Some(Value::Class(id)),
                     Value::Instance(id) => (id, false, true),
                     Value::Super(id) => (id, true, true),
-                    Value::Function(..) => return None,
+                    Value::EnumBase | Value::Function(..) => return None,
                 };
                 let (id, member) = match e {
                     Expr::Private(_, at, _) => self.private(class, (file, *at), name, skip)?,
@@ -826,6 +832,8 @@ impl<'p, 'a> Fields<'p, 'a> {
             if bound || found.is_some() {
                 return found;
             }
+        } else if module == "enum" && enum_base(member) {
+            return Some(Value::EnumBase);
         }
         // `from package import module`.
         let inner = if module.ends_with('.') {

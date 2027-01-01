@@ -122,6 +122,8 @@ pub(crate) struct Declared {
 pub(crate) enum Member {
     Field {
         origin: Origin,
+        /// A bare class annotation describes an attribute without binding a value.
+        class_value: bool,
         /// Written in the class body or with an annotation, rather than
         /// only assigned in a method.
         explicit: bool,
@@ -264,6 +266,7 @@ struct Walker<'t> {
 
 #[derive(Clone, Copy)]
 enum Given {
+    AnnotationOnly(Node, usize),
     Annotated(Node, usize),
     Value(Node, usize),
     Neutral,
@@ -1029,7 +1032,8 @@ impl<'t> Walker<'t> {
                 return;
             }
             let given = match (ty, value) {
-                (Some(ty), _) => Given::Annotated(ty, scope),
+                (Some(ty), None) => Given::AnnotationOnly(ty, scope),
+                (Some(ty), Some(_)) => Given::Annotated(ty, scope),
                 (None, Some(v)) if v.ty() == b"none" => Given::Neutral,
                 (None, Some(v)) => Given::Value(v, scope),
                 _ => Given::Unknown,
@@ -2054,7 +2058,7 @@ impl<'t> Walker<'t> {
         }
         // Every assignment of a field: the best declaration, and the class
         // all values share.
-        let mut fields: HashMap<(usize, &str), (Declared, Vec<Option<Expr>>, Option<Expr>)> =
+        let mut fields: HashMap<(usize, &str), (Declared, Vec<Option<Expr>>, Option<Expr>, bool)> =
             HashMap::new();
         for (owner, name, declared, given) in &self.declared {
             if members[*owner].contains_key(*name) {
@@ -2062,7 +2066,7 @@ impl<'t> Walker<'t> {
             }
             let mut fixed = None;
             let value = match given {
-                Given::Annotated(ty, scope) => {
+                Given::Annotated(ty, scope) | Given::AnnotationOnly(ty, scope) => {
                     fixed = self.annotation(*scope, *ty, 0);
                     // An annotation this cannot read hides nothing else.
                     Some(fixed.clone())
@@ -2073,7 +2077,9 @@ impl<'t> Walker<'t> {
             };
             let entry = fields
                 .entry((*owner, *name))
-                .or_insert_with(|| (declared.clone(), Vec::new(), None));
+                .or_insert_with(|| (declared.clone(), Vec::new(), None, false));
+            entry.3 |=
+                declared.origin == Origin::Class && !matches!(given, Given::AnnotationOnly(..));
             if (declared.origin, declared.name.start) < (entry.0.origin, entry.0.name.start) {
                 entry.0 = declared.clone();
             }
@@ -2088,7 +2094,7 @@ impl<'t> Walker<'t> {
         let mut order: Vec<_> = fields.into_iter().collect();
         order.sort_by_key(|(key, (declared, ..))| (key.0, declared.name.start));
         let mut declarations = Vec::new();
-        for ((owner, name), (declared, values, fixed)) in order {
+        for ((owner, name), (declared, values, fixed, class_value)) in order {
             let annotated = fixed.is_some();
             let neutral = values.is_empty();
             let value = fixed.or_else(|| {
@@ -2101,6 +2107,7 @@ impl<'t> Walker<'t> {
                 name.to_owned(),
                 Member::Field {
                     origin: declared.origin,
+                    class_value,
                     neutral,
                     explicit: declared.origin == Origin::Class || declared.ty.is_some(),
                     value,
