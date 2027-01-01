@@ -308,3 +308,38 @@ The names of all declared packages need no hook. A qualified call binds only to 
 routine with that whole name, so `dbms_lock.sleep()` finds a package of the
 repository or nothing. Oracle's `calls` can therefore stop leaving out the
 packages in `SUPPLIED`.
+
+## Damage
+
+One random token was removed, repeated, misspelled or cut off in the
+`qualified-names-*` fixtures, 1548 variants of each. A new edge is one that the
+intact files do not have. In brackets are those without any diagnostic.
+
+| Edit | Before | Now |
+|---|---|---|
+| removed | 192 (32) | 163 (13) |
+| repeated | 55 (23) | 12 (0) |
+| misspelled | 261 (0) | 261 (0) |
+| cut off | 25 (0) | 25 (0) |
+
+The same edits on the binder with systems, databases and torn declarations give 97
+(17), 31 (0), 156 (0) and 0 (0) of 1548. Of these 284, 232 are true uses that
+belong to the file, because the edit took the declaration around them. About 40
+lost the dot in a declared name, which leaves valid SQL. The others have a lost or
+doubled `$$`, or a lost semicolon, and a diagnostic.
+
+The 13 of the version before are right: `hr.v` without its dot is the view `hrv`, and
+that is valid SQL. The other 42 were of two classes:
+
+- The caller's own name is damaged (39): `hr.()`, `.f()`, `hr..f()`,
+  `FUNCTION hr.f()`, `hr hr.f()`, `"hr"f()`. Such a symbol has no edges, and no
+  name means it.
+- A lost semicolon joins two routines (3). The first one now ends before the
+  `CREATE` that follows its quoted body.
+
+The shared header reader rejects these with a diagnostic and declares nothing:
+a second word before the parenthesis, or a missing part. It still reads
+`hr..f()`, which is valid in some dialects.
+
+The name of a CTE is compared like an alias. BigQuery documents that aliases in a
+query ignore case. It does not mention CTEs there, so that part is assumed.

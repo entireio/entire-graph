@@ -1,0 +1,23 @@
+# From the CockroachDB 26.2.3 catalog, which loads shop.sql. It also lists the inline indexes, which have no symbol, and keeps what on_order writes on the trigger.
+table shop.buyers
+table defaultdb.shop.orders
+table shop.audit
+index by_hash
+view shop.totals
+view shop.large
+function shop.order_total
+function shop.record
+function shop.on_order
+trigger orders_audit
+USES_TYPE defaultdb.shop.orders -> shop.buyers
+USES_TYPE shop.totals -> defaultdb.shop.orders
+USES_TYPE shop.totals -> shop.buyers
+USES_TYPE shop.large -> defaultdb.shop.orders
+USES_TYPE shop.order_total -> defaultdb.shop.orders
+USES_TYPE shop.record -> shop.audit
+CALLS shop.record -> shop.order_total
+USES_TYPE shop.on_order -> shop.audit
+USES_TYPE orders_audit -> defaultdb.shop.orders
+CALLS orders_audit -> shop.on_order
+CALLS file -> shop.record
+USES_TYPE file -> shop.audit

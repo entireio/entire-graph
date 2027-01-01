@@ -1,0 +1,16 @@
+# Syntax checked against Hive's Hplsql.g4.
+# Relations worked out by hand. No database was available to confirm them.
+table shop.orders
+table shop.seen
+function doubled
+function mark_seen
+module counters
+function counters.reset
+function nightly
+USES_TYPE mark_seen -> shop.orders
+USES_TYPE mark_seen -> shop.seen
+USES_TYPE counters.reset -> shop.seen
+CALLS mark_seen -> doubled
+CALLS nightly -> counters.reset
+CALLS nightly -> mark_seen
+CONTAINS counters -> counters.reset

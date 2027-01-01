@@ -1,0 +1,21 @@
+# Syntax checked against Trino's SqlBase.g4 and docs.
+# Relations worked out by hand. No database was available to confirm them.
+table hive.shop.users
+table hive.shop.orders
+table hive.shop.orders_empty
+table hive.shop.totals
+view hive.shop.order_totals
+view hive.shop.runs
+function hive.shop.doubled
+function hive.shop.until_big
+function hive.shop.slug
+USES_TYPE hive.shop.orders_empty -> hive.shop.orders
+USES_TYPE hive.shop.totals -> hive.shop.orders
+USES_TYPE hive.shop.order_totals -> hive.shop.users
+USES_TYPE hive.shop.order_totals -> hive.shop.orders
+USES_TYPE hive.shop.runs -> hive.shop.orders
+USES_TYPE file shop.sql -> hive.shop.totals
+USES_TYPE file shop.sql -> hive.shop.orders
+CALLS hive.shop.until_big -> hive.shop.doubled
+CALLS file shop.sql -> hive.shop.until_big
+DATA_FLOWS hive.shop.doubled -> hive.shop.until_big

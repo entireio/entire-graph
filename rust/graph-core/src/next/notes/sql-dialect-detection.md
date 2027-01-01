@@ -15,8 +15,9 @@ of their own.
 
 An extension decides first. Then the directories and the text decide together.
 
-A dialect without a reader gets the shared rules, like an undetermined file. The
-dialect also decides the value on the file record and how names are compared.
+Every one of the 17 dialects has a reader. An undetermined file gets the shared
+rules. The dialect also decides the value on the file record and how names are
+compared.
 
 ## Extensions
 
@@ -187,15 +188,32 @@ dialect that allows the result. So there is no trial for a text with the marks o
 a broken edit: a word, comma or operator written twice, a list or statement that
 stops halfway, an unbalanced parenthesis (`damage.rs` has the list). And one of the
 accepting readers must be Trino's, DuckDB's or Databricks', which reject a
-statement that they do not know. None of these three exists yet, so until then a
-trial chooses nothing. A reader that accepts a statement without reading how it is
-built lists its range in `BaseView::skipped`. It counts neither as one of the three
-nor among those that must agree.
+statement that they do not know. A reader that passed over any statement counts
+neither as one of them nor among those that must agree (next section).
 
 Among those that agree the file is read as the one that takes the fewest
 spellings for a name. If a quoted name has capitals they can differ in what else
 refers to it, so nothing is chosen. The exception is a name such as `"A.b"`, which
 needs its quotes, when PostgreSQL is among them: it accepts only that spelling.
+
+### Statements that a reader passes over
+
+Some readers accept a statement because they know all of its words, or up to the
+next semicolon, without reading how it is built. They list its range in
+`BaseView::skipped`. What they saw in it is still emitted, and two things follow,
+both in shared code (`skipped.rs` and `fallback.rs`):
+
+- The verdict of the generic rules on that statement stands. If they report an
+  error in it, so does the file.
+- In a trial the reader does not count.
+
+The generic rules do not know every statement of every dialect, so the first
+applies only to kinds that they handle: those of which they accepted every
+statement that the reader skipped in the undamaged files of that dialect, with at
+least two of them in the files. `KINDS` in `skipped.rs` lists them: three for
+BigQuery, Snowflake, Databricks and Trino, ten for Redshift and for Hive. None
+qualified for the others. PostgreSQL's, SQLite's, MySQL's and MariaDB's readers
+skip nothing.
 
 ### What is recorded
 
@@ -245,7 +263,7 @@ A file that a dialect's reader or the shared rules reject reports
 `E_PARSE_ERROR`.
 
 `E_UNSUPPORTED_DIALECT` replaces that code for a dialect that is known by name and
-has no reader: one that `SqlDialect::handled` leaves out, a directory or script suffix in `FOREIGN_NAMES`, or a construct in
+has no reader: a directory or script suffix in `FOREIGN_NAMES`, or a construct in
 `FOREIGN`. The record and the detail name it. The shared rules read the file, and
 what they could read stays in the graph. Without an error there is no diagnostic.
 Only a parse error is replaced. A timeout, a depth limit or binary content keeps
@@ -315,6 +333,12 @@ The names are those on the branches of this trail on 1 January 2027.
 - **Oracle.** `pipeline` gives `&oracle::PIPELINE`. In `oracle::RULES`,
   `tables: Some(|src| TableSites { sites: table_sites(src), ..TableSites::default() })`.
   `BaseView::src` has the comments that its signatures miss.
+- **Cloud warehouses.** `pipeline` gives `warehouse::pipeline` of each dialect.
+  Each needs an `SqlRules` of its own, because a hook cannot capture the dialect:
+  `tables: Some(|src| TableSites { sites: warehouse::sites(SqlDialect::X, src).unwrap_or_default(), ..TableSites::default() })`.
+- **ClickHouse, DuckDB, Db2, Teradata and CockroachDB.** One `SqlRules` each.
+  `tables` calls `engines::project` and returns its `sites` and
+  `rest: Some(text)`, with `routines: true` for CockroachDB only.
 
 `prepared(src, dialect, in_do_block)` is now `prepare(src, dialect)`. The two
 `cfg_attr(..., expect(dead_code))` kinds on the workers' functions and the one on

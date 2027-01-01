@@ -1,0 +1,29 @@
+# Derived by hand from the Db2 11.5 documentation, the ANTLR grammar and the samples in IBM/db2-samples (not installed here). An alias has no symbol and leads to the table it names.
+table app.buyers
+table APP.ORDERS
+table app.totals
+table app.audit
+view app.bought
+view app.recent
+function app.helper
+function app.doubled
+function app.run
+trigger app.orders_audit
+table notes
+function clear_notes
+USES_TYPE clear_notes -> notes
+USES_TYPE APP.ORDERS -> app.buyers
+USES_TYPE app.totals -> APP.ORDERS
+USES_TYPE app.audit -> APP.ORDERS
+USES_TYPE app.bought -> APP.ORDERS
+USES_TYPE app.recent -> APP.ORDERS
+USES_TYPE app.helper -> app.audit
+USES_TYPE app.helper -> APP.ORDERS
+USES_TYPE app.helper -> app.totals
+USES_TYPE app.run -> APP.ORDERS
+CALLS app.run -> app.helper
+CALLS app.run -> app.doubled
+USES_TYPE app.orders_audit -> APP.ORDERS
+USES_TYPE app.orders_audit -> app.audit
+CALLS app.orders_audit -> app.run
+CALLS file -> app.run
