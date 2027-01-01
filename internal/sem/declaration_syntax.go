@@ -3,6 +3,7 @@ package sem
 import (
 	"context"
 	"iter"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -30,10 +31,13 @@ type DeclarationSyntax struct {
 	Interface, EnumConstant, EnumAlias   bool
 }
 
-// RustModule identifies an out-of-line module relative to its declaring file.
-// Dir is the chain of inline modules enclosing the declaration.
+// RustModule keeps the alternatives of a conditional path on its own
+// declaration. An empty path means normal module lookup.
 type RustModule struct {
-	Dir, Name, Path string
+	Name     string
+	Paths    []string
+	Inline   bool
+	Children []RustModule
 }
 
 // FileSyntax contains only facts needed after the tree has been released.
@@ -110,7 +114,10 @@ func InspectFileSyntax(ctx context.Context, file, language string, lines []strin
 		ImplTargets:  map[SourcePosition]bool{},
 		Exports:      map[string]bool{},
 	}}
-	r.walk(tree.RootNode(), syntaxScope{ambient: strings.HasSuffix(file, ".d.ts") || strings.HasSuffix(file, ".d.mts") || strings.HasSuffix(file, ".d.cts")}, 0)
+	r.walk(tree.RootNode(), syntaxScope{
+		modules: &r.RustModules,
+		ambient: strings.HasSuffix(file, ".d.ts") || strings.HasSuffix(file, ".d.mts") || strings.HasSuffix(file, ".d.cts"),
+	}, 0)
 	if r.cgo {
 		r.CommentLines = nil
 	}
@@ -130,7 +137,9 @@ type syntaxScope struct {
 	ambient, test, exported, exportNames bool
 	trait, directive                     string
 	annotations                          []string
-	moduleDir, modulePath                string
+	modules                              *[]RustModule
+	modulePaths                          []string
+	macros                               map[string]*sitter.Node
 }
 
 func (r *syntaxReader) text(n *sitter.Node) string {
@@ -216,16 +225,15 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 			}
 		}
 	case "mod_item":
-		if r.language == "Rust" {
-			name := strings.TrimPrefix(r.text(n.ChildByFieldName("name")), "r#")
-			if n.ChildByFieldName("body") == nil {
-				if name != "" && !scope.test {
-					r.RustModules = append(r.RustModules, RustModule{Dir: scope.moduleDir, Name: name, Path: scope.modulePath})
-				}
-			} else {
-				scope.moduleDir = path.Join(scope.moduleDir, name)
+		if r.language == "Rust" && !scope.test {
+			if name := r.text(n.ChildByFieldName("name")); name != "" {
+				scope.modules = scope.addModule(name, n.ChildByFieldName("body") != nil)
 			}
-			scope.modulePath = ""
+			scope.modulePaths = nil
+		}
+	case "macro_invocation":
+		if r.language == "Rust" && !scope.test {
+			r.macroModules(n, scope, depth)
 		}
 	case "impl_item":
 		scope.trait = r.text(n.ChildByFieldName("trait"))
@@ -267,6 +275,7 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 	// Siblings may append different attributes to the inherited list.
 	// Keep earlier declarations independent of later appends.
 	scope.annotations = slices.Clip(scope.annotations)
+	localMacros := false
 	pending := scope
 	for child := range syntaxChildren(n) {
 		if r.ctx.Err() != nil {
@@ -281,16 +290,30 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 				pending.directive = directive
 			}
 			continue
+		case "macro_definition":
+			if r.language == "Rust" && !pending.test {
+				if !localMacros {
+					scope.macros = maps.Clone(scope.macros)
+					if scope.macros == nil {
+						scope.macros = make(map[string]*sitter.Node)
+					}
+					localMacros = true
+				}
+				scope.macros[r.text(child.ChildByFieldName("name"))] = child
+			}
 		case "attribute_item":
 			if r.language == "Rust" {
 				attr := child.NamedChild(0)
 				if attr != nil {
 					name := r.text(attr.NamedChild(0))
 					pending.annotations = append(pending.annotations, name)
-					if name == "path" {
-						pending.modulePath, _ = strconv.Unquote(r.text(attr.ChildByFieldName("value")))
-					}
 					args := attr.ChildByFieldName("arguments")
+					switch name {
+					case "path":
+						pending.modulePaths = []string{r.rustPath(attr.ChildByFieldName("value"))}
+					case "cfg_attr":
+						pending.modulePaths = r.conditionalPaths(args, pending.modulePaths)
+					}
 					if name == "cfg" && args != nil && args.NamedChildCount() == 1 && r.text(args.NamedChild(0)) == "test" {
 						pending.test = true
 					}
@@ -312,6 +335,152 @@ func (r *syntaxReader) walk(n *sitter.Node, scope syntaxScope, depth int) {
 		}
 		r.walk(child, pending, depth+1)
 		pending = scope
+	}
+}
+
+func (scope syntaxScope) addModule(name string, inline bool) *[]RustModule {
+	mods := append(*scope.modules, RustModule{
+		Name: strings.TrimPrefix(name, "r#"), Paths: scope.modulePaths, Inline: inline,
+	})
+	*scope.modules = mods
+	return &mods[len(mods)-1].Children
+}
+
+func (r *syntaxReader) rustPath(value *sitter.Node) string {
+	if value != nil && value.Type() == "raw_string_literal" {
+		return r.text(value.NamedChild(0))
+	}
+	name, _ := strconv.Unquote(r.text(value))
+	return name
+}
+
+// cfg_attr arguments are token trees. Only path assignments after the
+// predicate apply to the module. For a target-dependent predicate keep
+// both possible layouts, without guessing the build configuration.
+func (r *syntaxReader) conditionalPaths(args *sitter.Node, paths []string) []string {
+	if args == nil {
+		return paths
+	}
+	var group []*sitter.Node
+	first, always := true, false
+	for token := range syntaxChildren(args) {
+		switch token.Type() {
+		case "(", "line_comment", "block_comment":
+			continue
+		case ",", ")":
+			if first {
+				if len(group) == 2 && group[1].Type() == "token_tree" && group[1].NamedChildCount() == 0 {
+					switch r.text(group[0]) {
+					case "any":
+						return paths
+					case "all":
+						always = true
+					}
+				}
+				first = false
+			} else if len(group) == 3 && r.text(group[0]) == "path" && group[1].Type() == "=" {
+				if value := r.rustPath(group[2]); value != "" {
+					if always {
+						return []string{value}
+					}
+					if len(paths) == 0 {
+						paths = []string{""}
+					}
+					paths = append(paths, value)
+				}
+			}
+			group = group[:0]
+		default:
+			group = append(group, token)
+		}
+	}
+	return paths
+}
+
+// A macro's token tree contains keywords and delimiters, not mod_item
+// nodes. Inspect item tokens at the invocation site. A dormant macro or
+// a different arm must not publish a sibling binary's modules.
+func (r *syntaxReader) macroModules(call *sitter.Node, scope syntaxScope, depth int) {
+	args := call.NamedChild(1)
+	if args == nil || args.Type() != "token_tree" {
+		return
+	}
+	name := r.text(call.ChildByFieldName("macro"))
+	def := scope.macros[name]
+	if def == nil {
+		// Conditional item blocks contain the declarations themselves.
+		// Arbitrary macro input (for example stringify!) is just data.
+		if name == "cfg_if" || strings.HasSuffix(name, "::cfg_if") {
+			r.moduleTokens(args, scope, depth, "", "")
+		}
+		return
+	}
+	for rule := range syntaxChildren(def) {
+		if rule.Type() != "macro_rule" {
+			continue
+		}
+		pattern, body := rule.ChildByFieldName("left"), rule.ChildByFieldName("right")
+		if pattern == nil || body == nil {
+			continue
+		}
+		if pattern.ChildCount() == 2 && args.ChildCount() == 2 {
+			r.moduleTokens(body, scope, depth, "", "")
+			return
+		}
+		if pattern.ChildCount() != 3 || pattern.Child(1).Type() != "token_binding_pattern" {
+			continue
+		}
+		binding := pattern.Child(1)
+		key := r.text(binding.ChildByFieldName("name"))
+		switch r.text(binding.ChildByFieldName("type")) {
+		case "ident":
+			if args.ChildCount() == 3 && args.Child(1).Type() == "identifier" {
+				r.moduleTokens(body, scope, depth, key, r.text(args.Child(1)))
+				return
+			}
+		case "item":
+			if body.ChildCount() == 3 && r.text(body.Child(1)) == key {
+				r.moduleTokens(args, scope, depth, "", "")
+				return
+			}
+		}
+	}
+}
+
+func (r *syntaxReader) moduleTokens(tokens *sitter.Node, scope syntaxScope, depth int, key, value string) {
+	if tokens == nil || depth >= maxParseWalkDepth {
+		return
+	}
+	var keyword bool
+	var name string
+	for token := range syntaxChildren(tokens) {
+		if r.ctx.Err() != nil {
+			return
+		}
+		switch token.Type() {
+		case "line_comment", "block_comment":
+			continue
+		case "identifier", "metavariable":
+			if keyword {
+				name = r.text(token)
+				if name == key {
+					name = value
+				}
+				keyword = false
+				continue
+			}
+		case ";":
+			if name != "" {
+				scope.addModule(name, false)
+			}
+		case "token_tree":
+			nested := scope
+			if name != "" {
+				nested.modules = scope.addModule(name, true)
+			}
+			r.moduleTokens(token, nested, depth+1, key, value)
+		}
+		keyword, name = token.Type() == "mod", ""
 	}
 }
 

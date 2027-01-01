@@ -245,38 +245,65 @@ func (scan *unusedScan) markRustLibraries() {
 	for _, root := range scan.rustRoots {
 		pending = append(pending, source{root, path.Dir(root)})
 	}
+	// Only follow paths in the scan. Restrict inline alternatives to
+	// existing directories so nested cfg_attr choices cannot multiply
+	// into paths that aren't present.
+	dirs := map[string]bool{}
+	for file := range scan.rustModules {
+		for dir := path.Dir(file); !dirs[dir]; dir = path.Dir(dir) {
+			dirs[dir] = true
+		}
+	}
+	type inlineScope struct {
+		mod *sem.RustModule
+		dir string
+	}
+	visited := map[inlineScope]bool{}
+	var follow func([]sem.RustModule, string, string)
+	follow = func(modules []sem.RustModule, dir, pathBase string) {
+		for i := range modules {
+			mod := &modules[i]
+			paths := mod.Paths
+			if len(paths) == 0 {
+				paths = []string{""}
+			}
+			for _, override := range paths {
+				base := path.Join(dir, mod.Name)
+				if override != "" {
+					if path.IsAbs(override) {
+						continue
+					}
+					base = path.Join(pathBase, override)
+				}
+				switch {
+				case mod.Inline:
+					key := inlineScope{mod, base}
+					if !visited[key] && (len(paths) == 1 || dirs[base]) {
+						visited[key] = true
+						follow(mod.Children, base, base)
+					}
+				case override != "":
+					pending = append(pending, source{base, path.Dir(base)})
+				default:
+					// Keep both candidates for an ambiguous module. A
+					// missing one is filtered by the scan below.
+					pending = append(pending, source{base + ".rs", base}, source{path.Join(base, "mod.rs"), base})
+				}
+			}
+		}
+	}
 	for len(pending) > 0 {
 		current := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		if seen[current] || scan.files[current.file].Language != "Rust" {
+		modules, present := scan.rustModules[current.file]
+		if seen[current] || !present {
 			continue
 		}
 		seen[current] = true
 		scan.rustLibrary[current.file] = true
-		for _, mod := range scan.rustModules[current.file] {
-			dir := path.Join(current.dir, mod.Dir)
-			if mod.Path != "" {
-				// A path outside an inline module is relative to the source file.
-				if mod.Dir == "" {
-					dir = path.Dir(current.file)
-				}
-				file := path.Join(dir, mod.Path)
-				pending = append(pending, source{file, path.Dir(file)})
-				continue
-			}
-			base := path.Join(dir, mod.Name)
-			flat, nested := base+".rs", path.Join(base, "mod.rs")
-			_, hasFlat := scan.files[flat]
-			_, hasNested := scan.files[nested]
-			if hasFlat == hasNested {
-				continue // missing or ambiguous module
-			}
-			if hasFlat {
-				pending = append(pending, source{flat, base})
-			} else {
-				pending = append(pending, source{nested, base})
-			}
-		}
+		// A path attribute at file scope is relative to the source
+		// file, even when ordinary children use a subdirectory.
+		follow(modules, current.dir, path.Dir(current.file))
 	}
 }
 

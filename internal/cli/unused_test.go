@@ -1037,3 +1037,73 @@ func TestUnusedRustLibraryModules(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestUnusedRustModuleOwnership(t *testing.T) {
+	files := map[string]string{
+		".graphignore": "src/link.rs\n",
+		"src/lib.rs": `#[path = "mapped"] pub mod layer { pub mod sub; }
+macro_rules! attach { () => { mod hidden; }; }
+attach!();
+pub use hidden::*;
+#[cfg_attr(all(), path = "chosen.rs")] mod part;
+pub use part::*;
+pub mod link;
+macro_rules! dormant { () => { mod helpers; }; }
+macro_rules! items { ($item:item) => { $item }; }
+items! { pub mod wrapped; }
+macro_rules! publish { ($name:ident) => { pub mod $name; }; }
+publish!(named);
+const _: &str = stringify!(mod helpers;);
+`,
+		"src/mapped/sub.rs": "pub fn inline_entry() {}\n",
+		"src/hidden.rs":     "pub fn macro_entry() {}\n",
+		"src/chosen.rs":     "pub fn selected_entry() {}\n",
+		"src/link.rs":       "pub mod leaf;\n",
+		"src/link/leaf.rs":  "pub fn leaf_entry() {}\n",
+		"src/named.rs":      "pub fn named_entry() {}\n",
+		"src/wrapped.rs":    "pub fn wrapped_entry() {}\n",
+		"src/main.rs":       "mod helpers; mod part; mod layer { pub mod sub; } fn main() {}\n",
+		"src/helpers.rs":    "pub fn binary_helper() {}\n",
+		"src/part.rs":       "pub fn binary_default() {}\n",
+		"src/layer/sub.rs":  "pub fn binary_inline() {}\n",
+	}
+	want := []string{"exported inline_entry", "exported leaf_entry", "exported macro_entry", "exported named_entry", "exported selected_entry", "exported wrapped_entry", "unused binary_default", "unused binary_helper", "unused binary_inline"}
+	for _, view := range []string{"--head", "--worktree"} {
+		if got := unusedByStatus(t, files, view); !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", view, got, want)
+		}
+	}
+}
+
+func TestUnusedRustAmbiguousModules(t *testing.T) {
+	got := unusedByStatus(t, map[string]string{
+		"src/lib.rs":      "pub mod fork; pub mod missing; pub mod sibling;\n",
+		"src/fork.rs":     "pub fn flat_entry() {}\n",
+		"src/fork/mod.rs": "pub fn nested_entry() {}\n",
+		"src/sibling.rs":  "pub fn sibling_entry() {}\n",
+		"src/main.rs":     "pub fn binary_only() {} fn main() {}\n",
+	})
+	want := []string{"exported flat_entry", "exported nested_entry", "exported sibling_entry", "unused binary_only"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestUnusedRustConditionalModules(t *testing.T) {
+	got := unusedByStatus(t, map[string]string{
+		".graphignore": "src/lib.rs\n",
+		"src/lib.rs": `#[cfg_attr(any(), path = "helpers.rs")] pub mod normal;
+#[cfg_attr(feature = "alternate", path = r#"mapped"#)] pub mod api { pub mod child; }
+#[cfg(test)] mod helpers;
+`,
+		"src/normal.rs":       "pub fn normal_api() {}\n",
+		"src/api/child.rs":    "pub fn default_api() {}\n",
+		"src/mapped/child.rs": "pub fn alternate_api() {}\n",
+		"src/helpers.rs":      "pub fn binary_only() {}\n",
+		"src/main.rs":         "mod helpers; fn main() {}\n",
+	})
+	want := []string{"exported alternate_api", "exported default_api", "exported normal_api", "unused binary_only"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

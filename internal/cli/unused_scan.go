@@ -127,9 +127,6 @@ func newUnusedScan(snapshot sem.ProviderSnapshot, candidates []*unusedCandidate)
 	}
 	for _, file := range snapshot.Files {
 		scan.files[file.Path] = file
-		if path.Base(file.Path) == "lib.rs" && path.Base(path.Dir(file.Path)) == "src" {
-			scan.rustRoots[path.Dir(path.Dir(file.Path))] = file.Path
-		}
 	}
 	return scan
 }
@@ -181,6 +178,13 @@ func (scan *unusedScan) run(ctx context.Context, snapshot sem.ProviderSnapshot, 
 		}
 		budget -= file.Size
 		paths = append(paths, file.Path)
+	}
+	// Discover default roots before any manifest can replace or disable
+	// them. A library entry itself may be outside the graph index.
+	for _, name := range paths {
+		if path.Base(name) == "lib.rs" && path.Base(path.Dir(name)) == "src" {
+			scan.rustRoots[path.Dir(path.Dir(name))] = name
+		}
 	}
 	for _, name := range paths {
 		// A binary file outside the index is not text that names anything.
@@ -296,8 +300,12 @@ func (scan *unusedScan) file(ctx context.Context, name string, lines []string) {
 	}
 	syntax := sem.InspectFileSyntax(ctx, name, language, lines)
 	scan.goMain[name] = syntax.MainPackage
-	if len(syntax.RustModules) != 0 {
+	if language == "Rust" {
 		scan.rustModules[name] = syntax.RustModules
+	} else if !indexed && path.Ext(name) == ".rs" {
+		// This text already passed the scan's listing and byte limits.
+		// Retain only module links. Mentions still use the unindexed text.
+		scan.rustModules[name] = sem.InspectFileSyntax(ctx, name, "Rust", lines).RustModules
 	}
 	// Keep only matched declarations in this file, grouped by their exact owner.
 	members := map[string][]*sem.DeclarationSyntax{}
