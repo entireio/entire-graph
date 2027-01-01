@@ -48,6 +48,7 @@ var valueFlagRules = map[string]struct {
 	"statusline":     {nonEmpty: []string{"--cache-dir"}},
 	"setup":          {nonEmpty: []string{"--repo"}, switches: []string{"--strict", "--normal", "--dry-run", "--no-claude-hook", "--statusline", "--no-statusline"}, singleDash: true},
 	"agent-guide":    {nonEmpty: []string{"--repo"}, switches: []string{"--strict", "--normal"}, singleDash: true},
+	"configure":      {},
 	"doctor":         {nonEmpty: []string{"--cache-dir", "--repo"}},
 	"cache":          {nonEmpty: []string{"--repo", "--cache-dir", "--older-than"}, switches: []string{"--dry-run"}, singleDash: true},
 	"capabilities":   {},

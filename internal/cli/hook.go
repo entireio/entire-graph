@@ -28,7 +28,7 @@ func runHook(opts Options, args []string) error {
 	if isTerminalReader(opts.Stdin) {
 		return fmt.Errorf("hook %s: pipe the event JSON to stdin", claudeSubagentStartHook)
 	}
-	writeClaudeSubagentStart(opts.Stdin, opts.Stdout)
+	writeClaudeSubagentStart(opts.recorder.Input(opts.Stdin), opts.Stdout)
 	return nil
 }
 

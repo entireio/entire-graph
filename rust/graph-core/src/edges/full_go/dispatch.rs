@@ -1,6 +1,6 @@
 use super::receivers::Hit;
 use super::*;
-use crate::syntax::go_dispatch::{Dispatch, Receiver};
+use crate::syntax::go_dispatch::{element_type, Dispatch, Receiver, ELEMENT, RECEIVED};
 
 impl<'a> Index<'a> {
     // Parse each file once for dispatch. Import names depend on package
@@ -313,27 +313,29 @@ impl<'a> Index<'a> {
         } else {
             site
         };
-        let (mut typ, mut addr) = (&root.root, site.addressable || site.global);
+        let (mut typ, mut addr): (&str, bool) = (&root.root, site.addressable || site.global);
         if root.factory {
             // Otherwise only a visible named type can establish a conversion.
             if let Some(f) = self.lookup(file, typ, true) {
                 file = &f.file_path;
                 typ = self.dispatch.results.get(&f.id)?;
             } else if let Some(candidate) = &root.new_type {
-                if self.imports.get(file)?.contains_key("new")
+                let builtin = root.root.as_str();
+                if self.imports.get(file)?.contains_key(builtin)
                     || self.dispatch.globals.contains_key(&(
                         directory(file).into(),
                         self.dispatch.packages.get(file)?.clone(),
-                        "new".into(),
+                        builtin.into(),
                     ))
                 {
                     return None;
                 }
-                if self.lookup(file, "new", false).is_none() {
+                if self.lookup(file, builtin, false).is_none() {
                     typ = candidate;
                 }
             }
         }
+        let mut instantiated;
         for (i, name) in site
             .steps
             .iter()
@@ -342,6 +344,18 @@ impl<'a> Index<'a> {
             .enumerate()
         {
             addr |= i < u16::BITS as usize && site.stored_at & (1 << i) != 0;
+            if name == ELEMENT || name == RECEIVED {
+                if let Some(item) = element_type(typ, name, addr) {
+                    (typ, addr) = item;
+                } else {
+                    let pointer = typ.starts_with('*');
+                    let owner = self.lookup(file, typ.strip_prefix('*').unwrap_or(typ), false)?;
+                    file = &owner.file_path;
+                    let collection = self.dispatch.fields.get(&owner.id)?.get(name)?;
+                    (typ, addr) = element_type(collection, name, addr || pointer)?;
+                }
+                continue;
+            }
             let mut ptr = typ.starts_with('*');
             let mut owner = self.lookup(file, typ.strip_prefix('*').unwrap_or(typ), false)?;
             if ptr && self.dispatch.interfaces.contains_key(&owner.id) {
@@ -404,8 +418,23 @@ impl<'a> Index<'a> {
                 if i == site.steps.len() {
                     return Some((m, root.factory));
                 }
-                file = &m.file_path;
-                typ = self.dispatch.results.get(&m.id)?;
+                let result = self.dispatch.results.get(&m.id)?;
+                if let Some((prefix, slot)) = result.split_once('$') {
+                    // Only the root has known arguments. Do not apply them to
+                    // another receiver reached through a field or method.
+                    if i != 0 {
+                        return None;
+                    }
+                    let arg = root.arguments.get(slot.parse::<usize>().ok()?)?;
+                    if arg.is_empty() {
+                        return None;
+                    }
+                    instantiated = format!("{prefix}{arg}");
+                    typ = &instantiated;
+                } else {
+                    file = &m.file_path;
+                    typ = result;
+                }
                 addr = false;
             } else {
                 file = &owner.file_path;

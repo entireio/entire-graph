@@ -608,3 +608,15 @@ with `--head`. Bulk streams and ref-based analysis default to committed state
 (`--worktree` opts the streams into the working tree). A result is therefore
 always attributable to one requested repository view; the cache keying that
 preserves this is described in the [operations cache guide](operations.md#cache).
+
+## Local invocation records
+
+[Invocation logging](operations.md#invocation-logging) is off by default.
+When enabled by the user, the CLI sends arguments, input, output, diagnostics
+and available caller session identifiers to a local writer over a Unix
+domain socket or Windows named pipe. It opens no network listener. The
+writer creates private JSONL files under the plugin data directory outside
+the cache families. They may contain sensitive material even when Graph's
+source indexing exclusions apply. Neither `--no-cache` nor cache pruning
+disables or clears this log. Only enable it for a trusted local user profile
+and private local storage.

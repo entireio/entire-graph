@@ -105,6 +105,11 @@ func (r taskStdin) Read(p []byte) (int, error) {
 const maxTaskInputBytes = 1 << 20
 
 func readTaskInput(ctx context.Context, path string, stdin io.Reader) (string, error) {
+	return (Options{Stdin: stdin}).readTaskInput(ctx, path)
+}
+
+func (opts Options) readTaskInput(ctx context.Context, path string) (string, error) {
+	stdin := opts.Stdin
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -118,7 +123,7 @@ func readTaskInput(ctx context.Context, path string, stdin io.Reader) (string, e
 	if path == "-" && ctx.Done() != nil {
 		source = taskStdin{ctx, stdin}
 	}
-	raw := &io.LimitedReader{R: source, N: maxTaskInputBytes + 1}
+	raw := &io.LimitedReader{R: opts.recorder.Input(source), N: maxTaskInputBytes + 1}
 	data, err := io.ReadAll(io.LimitReader(decodeTextInput(raw), maxTaskInputBytes+1))
 	if err != nil {
 		return "", err

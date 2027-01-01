@@ -181,6 +181,15 @@ entire graph version [--json]       # provider name + plugin version
 
 **When:** before assuming a language is semantically parsed, or to confirm which build is installed.
 
+### configure — private invocation logging
+
+Only change logging when the user requests it. `entire graph configure --log=true`
+records arguments, consumed input, output and exit status locally across all
+repositories for this user. Logs may contain secrets. Logging defaults to off.
+Use `entire graph configure --log=false` to disable it. `ENTIRE_GRAPH_LOG=1`
+or `0` overrides the setting for one process. Check `entire graph doctor` for
+the effective setting and [log directory](docs/operations.md#invocation-logging).
+
 ### 📊 stats — *did the graph actually save anything?* (for humans, not for you)
 ```sh
 entire graph stats --repo . [--since 30d|7d|all] [--format text|json] [--sessions-dir path|--transcript path]
