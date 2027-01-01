@@ -199,6 +199,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 		subcommands: []string{"install", "uninstall", "detect"},
 	},
 	"agent-guide":  {values: []string{"--repo"}, singleDash: true, switches: []string{"--strict", "--normal"}},
+	"configure":    {values: []string{"--log"}},
 	"doctor":       {values: []string{"--assert", "--cache-dir", "--repo"}, repeatable: []string{"--assert"}, json: jsonViaBool},
 	"cache":        {values: []string{"--repo", "--cache-dir", "--older-than", "--format"}, json: jsonViaFormat, singleDash: true, switches: []string{"--dry-run"}, subcommands: []string{"prune"}},
 	"capabilities": {json: jsonViaBool},

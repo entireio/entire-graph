@@ -3,7 +3,8 @@
 The [original comparison](comparison.md) and supplemental replays recorded 282 decisions.
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
-evidence leaves 247 active decisions, each with at least one matching difference.
+evidence left 247 active decisions. The Go range change resolved two more,
+leaving 245 active decisions.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -18,7 +19,7 @@ Agreement alone does not establish correctness.
 | [data](#family-data) | 7 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
-| [go](#family-go) | 17 | 0 | 2 | 0 |
+| [go](#family-go) | 16 | 0 | 2 | 0 |
 | [hcl](#family-hcl) | 1 | 0 | 0 | 0 |
 | [javascript](#family-javascript) | 26 | 0 | 7 | 3 |
 | [jvm](#family-jvm) | 34 | 0 | 3 | 3 |
@@ -31,12 +32,15 @@ Agreement alone does not establish correctness.
 | [rust](#family-rust) | 25 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 18 | 7 | 3 | 0 |
+| [shared](#family-shared) | 18 | 6 | 3 | 0 |
 | [swift](#family-swift) | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 240 | 7 | 26 | 10 |
+| **Total** | 239 | 6 | 26 | 10 |
 
-Active totals are 240 New core right, 7 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+The two resolved columns count the original Old engine right and Both wrong
+judgments. The two later resolutions were New core right and Equivalent.
+
+Active totals are 239 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -869,7 +873,9 @@ A Go method invokes an unqualified same-named package function.
 
 ### go-range
 
-**New core right** · 5,452 events
+**Resolved** · originally **New core right** · 5,452 events
+
+Both engines now resolve the second range variable in `corpus/case-1686` to the slice element and link `s.Stop()`.
 
 Range values and values derived from them retain element method sets.
 
@@ -3850,7 +3856,9 @@ Elixir component-local and imported invocations in one source file.
 
 ### shared-order-go-chain
 
-**Equivalent** · 8 events
+**Resolved** · originally **Equivalent** · 8 events
+
+Both engines now find the range call first, so `Reader.Read` precedes `Factory.First` in both streams.
 
 Go calls on the original receiver and an inferred receiver.
 

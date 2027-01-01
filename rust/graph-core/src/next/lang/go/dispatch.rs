@@ -1,6 +1,6 @@
 use super::receivers::Hit;
 use super::*;
-use crate::syntax::go_dispatch::{Dispatch, Receiver};
+use crate::syntax::go_dispatch::{element_type, Dispatch, Receiver, ELEMENT, RECEIVED};
 
 impl<'a> Index<'a> {
     // Parse each file once for dispatch. Import names depend on package
@@ -351,6 +351,7 @@ impl<'a> Index<'a> {
                 }
             }
         }
+        let mut instantiated;
         for (i, name) in site
             .steps
             .iter()
@@ -359,18 +360,16 @@ impl<'a> Index<'a> {
             .enumerate()
         {
             addr |= i < u16::BITS as usize && site.stored_at & (1 << i) != 0;
-            // [] is a structural selector produced by a slice index or
-            // the second range variable. It cannot name an ordinary field.
-            // Require a proven slice, never guess from a map or generic type.
-            if name == "[]" {
-                if let Some(element) = typ.strip_prefix("[]") {
-                    typ = element;
+            if name == ELEMENT || name == RECEIVED {
+                if let Some(item) = element_type(typ, name, addr) {
+                    (typ, addr) = item;
                 } else {
-                    let slice = self.lookup(file, typ, false)?;
-                    file = &slice.file_path;
-                    typ = self.dispatch.slice_elements.get(&slice.id)?;
+                    let pointer = typ.starts_with('*');
+                    let owner = self.lookup(file, typ.strip_prefix('*').unwrap_or(typ), false)?;
+                    file = &owner.file_path;
+                    let collection = self.dispatch.fields.get(&owner.id)?.get(name)?;
+                    (typ, addr) = element_type(collection, name, addr || pointer)?;
                 }
-                addr = true;
                 continue;
             }
             let mut ptr = typ.starts_with('*');
@@ -435,8 +434,23 @@ impl<'a> Index<'a> {
                 if i == site.steps.len() {
                     return Some((m, root.factory));
                 }
-                file = &m.file_path;
-                typ = self.dispatch.results.get(&m.id)?;
+                let result = self.dispatch.results.get(&m.id)?;
+                if let Some((prefix, slot)) = result.split_once('$') {
+                    // Only the root has known arguments. Do not apply them to
+                    // another receiver reached through a field or method.
+                    if i != 0 {
+                        return None;
+                    }
+                    let arg = root.arguments.get(slot.parse::<usize>().ok()?)?;
+                    if arg.is_empty() {
+                        return None;
+                    }
+                    instantiated = format!("{prefix}{arg}");
+                    typ = &instantiated;
+                } else {
+                    file = &m.file_path;
+                    typ = result;
+                }
                 addr = false;
             } else {
                 file = &owner.file_path;

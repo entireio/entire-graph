@@ -1,0 +1,134 @@
+fixture-archive v1
+file "go.mod" 33
+module example.com/shop
+
+go 1.22
+
+file "shop.go" 1167
+package shop
+
+import "example.com/other/remote"
+
+type Order struct{}
+
+func (o *Order) Settle() {}
+
+type Refund struct{}
+
+func (r *Refund) Settle() {}
+
+type Book []*Order
+
+type Shop struct {
+	orders []Order
+	byName map[string]*Order
+}
+
+func Slice(orders []*Order) {
+	for _, o := range orders {
+		o.Settle()
+	}
+}
+
+func Map(orders map[string]Order) {
+	for _, o := range orders {
+		o.Settle()
+	}
+}
+
+func Named(book Book) {
+	for _, o := range book {
+		o.Settle()
+	}
+}
+
+func Made() {
+	orders := []Order{{}}
+	for i := range orders {
+		orders[i].Settle()
+	}
+}
+
+func Variadic(orders ...*Order) { orders[0].Settle() }
+
+func Received(orders chan *Order) {
+	for o := range orders {
+		o.Settle()
+	}
+}
+
+func (s *Shop) Field() {
+	for _, o := range s.orders {
+		o.Settle()
+	}
+	s.byName["a"].Settle()
+}
+
+func Key(orders map[Order]*Refund) {
+	for o := range orders {
+		o.Settle()
+	}
+}
+
+func Index(orders []*Order) {
+	for o := range orders {
+		o.Settle()
+	}
+}
+
+func Shadowed(orders []*Order, refunds []*Refund) {
+	for _, o := range orders {
+		for _, o := range refunds {
+			o.Settle()
+		}
+		_ = o
+	}
+}
+
+func Remote(orders []remote.Order) {
+	for _, o := range orders {
+		o.Settle()
+	}
+}
+
+file "extra.go" 727
+package shop
+
+type Queue <-chan *Order
+
+func Take(q Queue) { (<-q).Settle() }
+
+func PointerRange(batch *[2]Order) {
+	for _, order := range batch {
+		order.Settle()
+	}
+}
+
+func PointerIndex(batch *[2]Order) { batch[0].Settle() }
+
+func Window() {
+	batch := make([]*Order, 2)
+	batch[1:][0].Settle()
+}
+
+func Reassigned(batch []*Order, other interface{ Settle() }) {
+	for _, order := range batch {
+		var current interface{ Settle() } = order
+		current = other
+		current.Settle()
+	}
+}
+
+func Changed(batch []interface{ Settle() }, other interface{ Settle() }) {
+	batch[0] = other
+	for _, item := range batch {
+		item.Settle()
+	}
+}
+
+func Hidden[Order interface{ Settle() }](q <-chan Order) {
+	for item := range q {
+		item.Settle()
+	}
+}
+
