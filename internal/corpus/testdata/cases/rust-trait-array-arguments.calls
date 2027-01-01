@@ -1,0 +1,17 @@
+Array length and slice shape distinguish the implementations. The recursive call belongs to the nested function.
++ Rust:src/lib.rs:function:four -> Rust:src/lib.rs:method:Read.load
++ Rust:src/lib.rs:function:four -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204
+- Rust:src/lib.rs:function:four -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2
+- Rust:src/lib.rs:function:four -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3
++ Rust:src/lib.rs:function:five -> Rust:src/lib.rs:method:Read.load
+- Rust:src/lib.rs:function:five -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204
++ Rust:src/lib.rs:function:five -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2
+- Rust:src/lib.rs:function:five -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3
++ Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:method:Read.load
+- Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204
+- Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2
++ Rust:src/lib.rs:function:slice -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3
++ Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:function:inner
+- Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:function:outer
++ Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:function:inner
+- Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:function:outer

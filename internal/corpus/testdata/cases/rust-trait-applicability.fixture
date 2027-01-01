@@ -1,0 +1,55 @@
+fixture-archive v1
+file "src/lib.rs" 1825
+use std::sync::Arc;
+
+pub trait Send {}
+pub struct Cold;
+pub struct Warm;
+impl Send for Warm {}
+
+pub trait Run { fn go(&self) -> u8; }
+impl Cold { pub fn go(&self) -> u8 { 61 } }
+impl Warm { pub fn go(&self) -> u8 { 62 } }
+impl<T: Send> Run for Arc<T> { fn go(&self) -> u8 { 63 } }
+
+pub fn cold(x: Arc<Cold>) -> u8 { x.go() }
+pub fn warm(x: Arc<Warm>) -> u8 { x.go() }
+
+pub trait Job { fn work(&self) -> u8; }
+impl Job for Cold { fn work(&self) -> u8 { 64 } }
+impl Job for Warm { fn work(&self) -> u8 { 65 } }
+pub trait Start { fn work(&self) -> u8; }
+impl<T> Start for Arc<T> where T: Job + Send {
+    fn work(&self) -> u8 { 66 }
+}
+pub fn job<T: Job>(x: Arc<T>) -> u8 { x.work() }
+pub fn ready<T: Job + Send>(x: Arc<T>) -> u8 { x.work() }
+
+pub struct Store<T>(pub T);
+pub trait ReadBack { fn load(&self) -> u8; }
+impl<T> ReadBack for Store<T> { fn load(&self) -> u8 { 71 } }
+impl Store<u8> { pub fn load(&self) -> u8 { 72 } }
+
+pub fn wide(x: &Store<u16>) -> u8 { x.load() }
+pub fn narrow(x: &Store<u8>) -> u8 { x.load() }
+
+pub trait Save { fn save(&self) -> u8 { 73 } }
+impl<T> Save for Store<T> {}
+impl<T: Send> Store<T> { pub fn save(&self) -> u8 { 74 } }
+pub fn allowed(x: &Store<Warm>) -> u8 { x.save() }
+pub fn denied(x: &Store<Cold>) -> u8 { x.save() }
+
+pub trait Check { fn check(&self) -> u8; }
+impl Check for Store<u8> { fn check(&self) -> u8 { 75 } }
+impl Check for Store<u16> { fn check(&self) -> u8 { 76 } }
+pub fn first(x: &Store<u8>) -> u8 { x.check() }
+pub fn second(x: &Store<u16>) -> u8 { x.check() }
+
+pub trait Sync {}
+impl Sync for Store<u16> {}
+pub trait Find { fn find(&self) -> u8; }
+impl<T: Sync> Find for Arc<T> { fn find(&self) -> u8 { 77 } }
+impl<T> Store<T> { pub fn find(&self) -> u8 { 78 } }
+pub fn synced(x: Arc<Store<u16>>) -> u8 { x.find() }
+pub fn other(x: Arc<Store<u8>>) -> u8 { x.find() }
+

@@ -84,14 +84,15 @@ type importViolation struct {
 }
 
 type importCheckResponse struct {
-	From            importScope           `json:"from"`
-	ForbidImport    importScope           `json:"forbid_import"`
-	Violations      []importViolation     `json:"violations"`
-	Missing         []importScope         `json:"missing,omitempty"`
-	Incomplete      bool                  `json:"incomplete"`
-	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
-	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
-	NextSteps       []nextStep            `json:"next_steps,omitempty"`
+	From            importScope             `json:"from"`
+	ForbidImport    importScope             `json:"forbid_import"`
+	Violations      []importViolation       `json:"violations"`
+	Missing         []importScope           `json:"missing,omitempty"`
+	Incomplete      bool                    `json:"incomplete"`
+	PartialFailures []sem.PartialFailure    `json:"partial_failures"`
+	Completeness    *sem.CompletenessReport `json:"completeness,omitempty"`
+	Warnings        []sem.ProviderWarning   `json:"warnings,omitempty"`
+	NextSteps       []nextStep              `json:"next_steps,omitempty"`
 }
 
 func runCheckImports(ctx context.Context, opts Options, args []string) error {
@@ -115,7 +116,7 @@ func runCheckImports(ctx context.Context, opts Options, args []string) error {
 
 func buildImportCheck(ctx context.Context, snapshot sem.ProviderSnapshot, flags importCheckFlags) importCheckResponse {
 	paths, edges := fileImports(snapshot)
-	r := importCheckResponse{
+	r := importCheckResponse{Completeness: walkCompleteness(snapshot),
 		From: flags.from, ForbidImport: flags.forbidden,
 		Violations: []importViolation{}, PartialFailures: []sem.PartialFailure{},
 	}

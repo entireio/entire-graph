@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/entireio/entire-graph/internal/commandlimit"
 )
 
 // ErrHeaderMacrosOverflow reports that the macro names passed the caller's
@@ -43,13 +45,15 @@ func HeaderFunctionMacros(ctx context.Context, repo, treeish string, limit int) 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
+	cmd, cmdStop := newGitCmdWithCallerLocale(ctx, repo, args...)
+	defer cmdStop()
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
+	commandlimit.CloseOnCancel(cmd, stdout)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

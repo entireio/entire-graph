@@ -5,6 +5,7 @@ pub(crate) use cache::Bindings;
 use cache::{Change, Dependencies};
 
 use super::{Position, Store};
+use crate::edges::rust_world;
 use crate::{
     model::{Evidence, Inventory, Relation, SharedText, Symbol},
     symbols::{directory, emit_structure},
@@ -34,7 +35,28 @@ fn choose<'a>(inv: &'a Inventory, bucket: &[Position], member: &Symbol) -> Optio
 }
 
 impl Store {
-    pub(in crate::next) fn structural(&self, inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
+    pub(in crate::next) fn structural(
+        &self,
+        inv: &mut Inventory,
+        emit: &mut dyn FnMut(Relation),
+    ) -> rust_world::Parsed {
+        let ambiguous: Vec<_> = self
+            .owners
+            .iter()
+            .filter_map(|(pos, name)| {
+                let member = pos.symbol(inv);
+                (member.language == "Rust"
+                    && member.kind == "method"
+                    && self.types.get(name)?.len() > 1)
+                    .then_some((pos.file as usize, pos.symbol as usize))
+            })
+            .collect();
+        let mut parsed = rust_world::Parsed::default();
+        let rust_owners = if ambiguous.is_empty() {
+            HashMap::new()
+        } else {
+            rust_world::owners(inv, &ambiguous, &mut parsed)
+        };
         let mut partials = HashMap::with_capacity(self.partials.len());
         for (pos, key) in &self.partials {
             partials.insert(pos.symbol(inv).id.as_str(), *key);
@@ -53,16 +75,23 @@ impl Store {
                 remaining.split_at(remaining.partition_point(|(pos, _)| pos.file as usize == file));
             remaining = rest;
             let mut owners = members.iter().peekable();
-            let mut slot = f.resolution.as_deref().and_then(|state| {
-                let stamp = dependencies
-                    .as_mut()?
-                    .stamp(inv, self, f, members, &partials)?;
-                let saved = state
-                    .structural
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                Some((state, stamp, saved))
-            });
+            // A sibling module may change the path of an impl without
+            // changing the names in the local structural stamp.
+            let path_dependent = ambiguous.binary_search_by_key(&file, |&(f, _)| f).is_ok();
+            let mut slot = f
+                .resolution
+                .as_deref()
+                .filter(|_| !path_dependent)
+                .and_then(|state| {
+                    let stamp = dependencies
+                        .as_mut()?
+                        .stamp(inv, self, f, members, &partials)?;
+                    let saved = state
+                        .structural
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    Some((state, stamp, saved))
+                });
             let mut replay = slot
                 .as_ref()
                 .and_then(|(_, stamp, saved)| saved.lookup(stamp))
@@ -81,7 +110,12 @@ impl Store {
                     let owner = owners
                         .next_if(|(pos, _)| pos.symbol as usize == ordinal)
                         .and_then(|(_, name)| self.types.get(name))
-                        .and_then(|bucket| choose(inv, bucket, s))
+                        .and_then(|bucket| {
+                            rust_owners
+                                .get(&(file, ordinal))
+                                .map(|&(fi, si)| &inv.files[fi as usize].symbols[si as usize])
+                                .or_else(|| choose(inv, bucket, s))
+                        })
                         .filter(|owner| owner.id != s.id);
                     anchor
                         .or(owner)
@@ -140,5 +174,6 @@ impl Store {
                     update.target.clone();
             }
         }
+        parsed
     }
 }

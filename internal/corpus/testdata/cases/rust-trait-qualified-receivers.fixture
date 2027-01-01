@@ -1,0 +1,21 @@
+fixture-archive v1
+file "src/lib.rs" 904
+use std::sync::Arc;
+pub struct Item;
+pub trait Read { fn go(self: Arc<Self>) -> u8; }
+pub trait Other { fn go(self) -> u8; }
+impl Read for Item { fn go(self: Arc<Self>) -> u8 { 1 } }
+impl Other for Arc<Item> { fn go(self) -> u8 { 2 } }
+impl Read for Arc<Item> { fn go(self: Arc<Self>) -> u8 { 3 } }
+pub fn inner(x: Arc<Item>) -> u8 { Read::go(x) }
+pub fn outer(x: Arc<Item>) -> u8 { Other::go(x) }
+pub fn nested(x: Arc<Arc<Item>>) -> u8 { Read::go(x) }
+
+use std::collections::hash_map::HashMap as Map;
+pub struct Store<T>(pub T);
+impl Store<core::fmt::Error> { pub fn read(&self) -> u8 { 4 } }
+impl Store<std::io::Error> { pub fn read(&self) -> u8 { 5 } }
+impl Store<Map<u8, u8>> { pub fn read(&self) -> u8 { 6 } }
+pub fn fmt(x: &Store<std::fmt::Error>) -> u8 { x.read() }
+pub fn io(x: &Store<std::io::Error>) -> u8 { x.read() }
+pub fn map(x: &Store<std::collections::HashMap<u8, u8>>) -> u8 { x.read() }

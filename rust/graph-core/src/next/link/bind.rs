@@ -485,6 +485,7 @@ pub(crate) fn resolve<'a>(
     modules: &Modules<'a>,
     emit: &mut dyn FnMut(Relation),
     routes: Registered,
+    rust: super::rust_world::Parsed,
     sites: Option<&scip::Sink<'_>>,
 ) -> Vec<Diagnostic> {
     independent(inv, emit);
@@ -496,6 +497,7 @@ pub(crate) fn resolve<'a>(
             &routes.masks,
             &routes.handled,
             sites,
+            rust,
             scope,
         )
     })

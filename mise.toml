@@ -232,5 +232,10 @@ run = ["python3 -B scripts/unwrap-allowlist_test.py", "python3 -B scripts/unwrap
 
 # Needs PyYAML, so CI runs it (security workflow) rather than `check`.
 [tasks."lint:actions"]
-description = "Check that every GitHub Action is pinned to a commit SHA (needs PyYAML)"
-run = ["python3 -B scripts/check-action-pins-test.py", "python3 -B scripts/check-action-pins.py .github/workflows/*.yml .github/actions/*/action.yml action.yml"]
+description = "Check action pins, pull request guards and release targets (needs PyYAML)"
+run = [
+    "python3 -B scripts/check-action-pins-test.py",
+    "python3 -B scripts/check-action-pins.py .github/workflows/*.yml .github/actions/*/action.yml action.yml",
+    "python3 -I scripts/ready-ci-test.py",
+    "python3 -I scripts/release-workflow-test.py",
+]

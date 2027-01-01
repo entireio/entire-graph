@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Form.vue" 237
+<template>
+  <button :onClick="handle" :onBlur="other">Save</button>
+</template>
+
+<script>
+function save() {}
+let moved = () => 1;
+moved = () => 2;
+export default {
+  setup() {
+    return { handle: save, other: moved };
+  }
+};
+</script>
+

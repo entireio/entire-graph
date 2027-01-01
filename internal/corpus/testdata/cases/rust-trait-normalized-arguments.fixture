@@ -1,0 +1,29 @@
+fixture-archive v1
+file "src/lib.rs" 1269
+use std::fmt::Debug;
+pub struct Store<T>(pub T);
+pub trait Load { fn load(&self) -> u8; }
+impl<T: Clone> Load for Store<T> { fn load(&self) -> u8 { 1 } }
+pub trait Show { fn show(&self) -> u8; }
+impl<T: Debug> Show for Store<T> { fn show(&self) -> u8 { 2 } }
+pub fn cloned(x: &Store<u8>) -> u8 { Load::load(x) }
+pub fn displayed(x: &Store<u8>) -> u8 { Show::show(x) }
+pub fn direct(x: &Store<u8>) -> u8 { x.load() }
+pub fn qualified(x: &Store<u8>) -> u8 { <Store<u8> as Load>::load(x) }
+
+pub trait Width<T = u8> { fn width(&self) -> u8; }
+pub struct Small;
+pub struct Large;
+impl Width for Small { fn width(&self) -> u8 { 3 } }
+impl Width<u16> for Large { fn width(&self) -> u8 { 4 } }
+pub fn narrow(x: &dyn Width) -> u8 { x.width() }
+pub fn wide(x: &dyn Width<u16>) -> u8 { x.width() }
+pub fn inferred(x: &Large) -> u8 { Width::width(x) }
+
+pub trait Fetch<T> { fn fetch(&self) -> u8; }
+impl<T> Fetch<Option<T>> for Store<T> { fn fetch(&self) -> u8 { 5 } }
+impl Fetch<Option<u8>> for Small { fn fetch(&self) -> u8 { 6 } }
+impl Fetch<Option<u16>> for Large { fn fetch(&self) -> u8 { 7 } }
+pub fn open<U, X: Fetch<Option<U>>>(x: &X) -> u8 { x.fetch() }
+pub fn byte(x: &dyn Fetch<Option<u8>>) -> u8 { x.fetch() }
+pub fn word(x: &dyn Fetch<Option<u16>>) -> u8 { x.fetch() }

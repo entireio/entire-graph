@@ -512,10 +512,18 @@ Relation vocabulary:
   literals (`X.class`, `X::class`), PHP `instanceof`, `catch` types and
   `X::CONST` or `X::$static` access, and C# `typeof(X)` and type arguments in
   code (`Get<X>()`, `new List<X>()`) relate the enclosing declaration. In full-profile Rust snapshots, a SQL table, view or routine
-  also uses this edge for a referenced table. The file owns standalone
+  also uses this edge for a referenced table or a view it reads. The file owns standalone
   statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
   reads (`sql_read`) and writes (`sql_write`). A unique schema definition
   takes precedence over migration copies. Ambiguous targets are skipped.
+  A local common table expression, including one defined with `VALUES`,
+  shadows an unqualified read within its scope. Only tests and fixtures
+  can use a declaration found solely in test or fixture files, including
+  `*_test.sql` and `*_spec.sql`. Reads prefer production declarations.
+  For both inline and `ALTER TABLE` foreign keys, the constraint's file
+  determines where to look up both tables. Tests and fixtures use only
+  test and fixture tables. Production constraints use only production
+  tables. A view cannot be a foreign key target.
   In full-profile TypeScript snapshots, the Rust engine uses `signature`
   evidence for callable annotations and `body` evidence for references
   inside the callable, including local annotations, casts, type arguments

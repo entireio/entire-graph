@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Vue=semantic
+file "Form.vue" Vue
+symbol Vue:Form.vue:document:Form 1-15 "html document Form"
+symbol Vue:Form.vue:component:Form 1-15 "Vue component Form"
+symbol Vue:Form.vue:function:save 6-6 "function save()" in Vue:Form.vue:component:Form
+symbol Vue:Form.vue:function:moved 7-7 "moved = () =>" in Vue:Form.vue:component:Form
+symbol Vue:Form.vue:method:setup 10-12 "setup()" in Vue:Form.vue:component:Form
+CONTAINS Vue:Form.vue:component:Form -> Vue:Form.vue:function:moved exact 1 file/symbol
+CONTAINS Vue:Form.vue:component:Form -> Vue:Form.vue:function:save exact 1 file/symbol
+CONTAINS Vue:Form.vue:component:Form -> Vue:Form.vue:method:setup exact 1 file/symbol
+DEFINES file:Form.vue -> Vue:Form.vue:component:Form exact 1 file/symbol
+DEFINES file:Form.vue -> Vue:Form.vue:document:Form exact 1 file/symbol
+DEFINES file:Form.vue -> Vue:Form.vue:function:moved exact 1 file/symbol
+DEFINES file:Form.vue -> Vue:Form.vue:function:save exact 1 file/symbol
+DEFINES file:Form.vue -> Vue:Form.vue:method:setup exact 1 file/symbol
+X-ENTIRE:REFERENCES Vue:Form.vue:component:Form -> Vue:Form.vue:function:save exact 1 file/symbol
+X-ENTIRE:REFERENCES Vue:Form.vue:method:setup -> Vue:Form.vue:function:save exact 1 file/symbol
+records sha256 300fd1298d80da41453161a58e74b89af166dbb97fbb6860ff6d9926212a0df2

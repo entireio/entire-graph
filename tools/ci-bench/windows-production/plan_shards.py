@@ -13,7 +13,7 @@ from collections import defaultdict
 from pathlib import Path, PureWindowsPath
 from typing import Any, Iterable
 
-import linux_only
+import native
 import targets
 
 
@@ -504,14 +504,10 @@ def create_plan(
     used_weight_keys: set[tuple[str, str]] = set()
     for inventory in inventories:
         package = inventory["importPath"]
-        reviewed = set() if shadow else set(linux_only.GO.get(package, ()))
         available = {root["name"] for root in inventory["roots"]}
-        if reviewed - available:
-            raise ValueError(f"{package} missing Linux-only roots: {sorted(reviewed - available)}")
-        if target is not targets.LINUX_AMD64 and reviewed and not available - reviewed:
-            raise ValueError(f"{package} has no remaining native roots")
+        selected = available if shadow else native.selected(target.goos, package, available)
         for root in inventory["roots"]:
-            if target is not targets.LINUX_AMD64 and root["name"] in reviewed:
+            if root["name"] not in selected:
                 continue
             key = (package, root["name"])
             if key in weights:

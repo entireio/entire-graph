@@ -1,0 +1,57 @@
+fixture-archive v1
+file "Cargo.toml" 60
+[package]
+name = "paths"
+version = "0.1.0"
+edition = "2021"
+
+file "src/a.rs" 40
+pub struct Calls {
+    pub depth: u8,
+}
+
+file "src/b.rs" 209
+use crate::a::Calls;
+
+impl Calls {
+    pub fn go(&self) -> u8 {
+        self.other() + self.depth
+    }
+
+    fn other(&self) -> u8 {
+        1
+    }
+}
+
+pub fn parameter(calls: &Calls) -> u8 {
+    calls.go()
+}
+
+file "src/c.rs" 135
+pub struct Calls;
+
+impl Calls {
+    pub fn go(&self) -> u8 {
+        self.other()
+    }
+
+    fn other(&self) -> u8 {
+        2
+    }
+}
+
+file "src/glob.rs" 88
+use super::a::*;
+
+impl Calls {
+    pub fn wide(&self) -> u8 {
+        self.go()
+    }
+}
+
+file "src/lib.rs" 47
+pub mod a;
+pub mod b;
+pub mod c;
+pub mod glob;
+

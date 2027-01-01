@@ -1,0 +1,11 @@
+SQL reads prefer production declarations over fixture copies and only tests or fixtures may use test-only tables and views.
++ USES_TYPE file:src/list.sql -> SQL:migrations/001_init.up.sql:table:flow
+- USES_TYPE file:src/list.sql -> SQL:tests/fixtures/base.sql:table:flow
+- USES_TYPE file:src/list.sql -> SQL:tests/fixtures/base.sql:table:extra
+- USES_TYPE file:src/list.sql -> SQL:fixtures/views.sql:view:preview
++ USES_TYPE file:tests/list.sql -> SQL:migrations/001_init.up.sql:table:flow
+- USES_TYPE file:tests/list.sql -> SQL:tests/fixtures/base.sql:table:flow
++ USES_TYPE file:tests/list.sql -> SQL:tests/fixtures/base.sql:table:extra
++ USES_TYPE file:tests/list.sql -> SQL:fixtures/views.sql:view:preview
++ USES_TYPE SQL:fixtures/views.sql:view:preview -> SQL:tests/fixtures/base.sql:table:extra
+- USES_TYPE SQL:migrations/001_init.up.sql:table:users -> SQL:tests/fixtures/base.sql:table:extra

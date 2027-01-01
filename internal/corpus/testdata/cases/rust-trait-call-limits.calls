@@ -1,0 +1,66 @@
+A Rust trait call keeps to the trait its bound names: not a namesake elsewhere, an external trait, one of two traits that declare the method, the type behind a type parameter of the same name, an inherent method or, past eight, any implementation; an inherent method wins over the trait's
++ Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:method:Store.load type_inferred
++ Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:method:Mem.load type_inferred
++ Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred
+- Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e
+- Rust:src/lib.rs:function:own_trait -> Rust:src/lib.rs:method:T.load
+- Rust:src/lib.rs:function:own_trait -> Rust:src/elsewhere.rs:method:Far.load
++ Rust:src/lib.rs:function:beside_external -> Rust:src/lib.rs:method:Store.load type_inferred
++ Rust:src/lib.rs:function:beside_external -> Rust:src/lib.rs:method:Mem.load type_inferred
++ Rust:src/lib.rs:function:beside_external -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred
+- Rust:src/lib.rs:function:beside_external -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e
+- Rust:src/lib.rs:function:beside_external -> Rust:src/lib.rs:method:T.load
+- Rust:src/lib.rs:function:beside_external -> Rust:src/elsewhere.rs:method:Far.load
++ Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/lib.rs:method:Store.load type_inferred
++ Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/lib.rs:method:Mem.load type_inferred
++ Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred
+- Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e
+- Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/lib.rs:method:T.load
+- Rust:src/lib.rs:function:parameter_named_as_type -> Rust:src/elsewhere.rs:method:Far.load
++ Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Store.load type_inferred
++ Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Mem.load type_inferred
++ Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred
+- Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e
+- Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:T.load
+- Rust:src/lib.rs:function:outer -> Rust:src/elsewhere.rs:method:Far.load
++ Rust:src/lib.rs:method:T.extra -> Rust:src/lib.rs:method:Store.load type_inferred
++ Rust:src/lib.rs:method:T.extra -> Rust:src/lib.rs:method:Mem.load type_inferred
++ Rust:src/lib.rs:method:T.extra -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204 type_inferred
+- Rust:src/lib.rs:method:T.extra -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e
+- Rust:src/lib.rs:method:T.extra -> Rust:src/lib.rs:method:T.load
+- Rust:src/lib.rs:method:T.extra -> Rust:src/elsewhere.rs:method:Far.load
++ Rust:src/lib.rs:function:imported_trait -> Rust:src/elsewhere.rs:method:Store.load type_inferred
++ Rust:src/lib.rs:function:imported_trait -> Rust:src/elsewhere.rs:method:Far.load type_inferred
+- Rust:src/lib.rs:function:imported_trait -> Rust:src/lib.rs:method:Store.load
+- Rust:src/lib.rs:function:imported_trait -> Rust:src/lib.rs:method:Mem.load
++ Rust:src/lib.rs:function:inherent_first -> Rust:src/lib.rs:method:Both.load#sig:4382626d9817b57e type_inferred
+- Rust:src/lib.rs:function:inherent_first -> Rust:src/lib.rs:method:Both.load#sig:ab600f49478a7204
+- Rust:src/lib.rs:function:inherent_first -> Rust:src/lib.rs:method:Store.load
+- Rust:src/lib.rs:function:external_trait -> Rust:src/lib.rs:method:Store.load
+- Rust:src/lib.rs:function:external_trait -> Rust:src/lib.rs:method:Mem.load
+- Rust:src/lib.rs:function:external_trait -> Rust:src/lib.rs:method:T.load
+- Rust:src/lib.rs:function:external_trait -> Rust:src/elsewhere.rs:method:Store.load
+- Rust:src/lib.rs:function:external_trait -> Rust:src/lib.rs:method:Other.load
+- Rust:src/lib.rs:function:external_only -> Rust:src/lib.rs:method:Store.load
+- Rust:src/lib.rs:function:external_only -> Rust:src/lib.rs:method:Mem.load
+- Rust:src/lib.rs:function:external_only -> Rust:src/lib.rs:method:T.load
+- Rust:src/lib.rs:function:external_only -> Rust:src/elsewhere.rs:method:Store.load
+- Rust:src/lib.rs:function:external_only -> Rust:src/lib.rs:method:Other.load
+- Rust:src/lib.rs:function:two_traits -> Rust:src/lib.rs:method:Store.load
+- Rust:src/lib.rs:function:two_traits -> Rust:src/lib.rs:method:Mem.load
+- Rust:src/lib.rs:function:two_traits -> Rust:src/lib.rs:method:T.load
+- Rust:src/lib.rs:function:two_traits -> Rust:src/elsewhere.rs:method:Store.load
+- Rust:src/lib.rs:function:two_traits -> Rust:src/lib.rs:method:Other.load
+- Rust:src/lib.rs:function:standard_name -> Rust:src/lib.rs:method:Store.clone
++ Rust:src/lib.rs:function:blanket_beside_own -> Rust:src/lib.rs:method:Plain.extra type_inferred
+- Rust:src/lib.rs:function:blanket_beside_own -> Rust:src/lib.rs:method:T.extra
+- Rust:src/lib.rs:function:blanket_beside_own -> Rust:src/lib.rs:method:Extra.extra
++ Rust:src/lib.rs:function:type_itself -> Rust:src/lib.rs:method:T.load type_inferred
+- Rust:src/lib.rs:function:type_itself -> Rust:src/lib.rs:method:Store.load
+- Rust:src/lib.rs:function:outer -> Rust:src/lib.rs:method:Other.load
++ Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:method:Other.load type_inferred
+- Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:method:Store.load
+- Rust:src/lib.rs:function:inner -> Rust:src/lib.rs:method:T.load
++ Rust:src/lib.rs:function:cyclic -> Rust:src/lib.rs:method:Second.second type_inferred
++ Rust:src/wide.rs:function:capped -> Rust:src/wide.rs:method:Wide.go type_inferred
+- Rust:src/wide.rs:function:capped -> Rust:src/wide.rs:method:W0.go

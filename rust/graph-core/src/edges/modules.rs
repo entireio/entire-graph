@@ -11,6 +11,7 @@ mod module_calls;
 mod packages;
 #[path = "rust_modules.rs"]
 mod rust_modules;
+pub(super) use rust_modules::Registry as RustRegistry;
 pub(super) use rust_modules::{mask_codegen, rust_bindings};
 
 // Scan masked source at statement boundaries. Re-exports with a following
@@ -790,14 +791,12 @@ impl<'a> Modules<'a> {
         self.rust.module(path, spec)
     }
 
-    // The crate and module path of a Rust file.
-    pub(super) fn rust_place(&self, path: &str) -> Option<(String, Vec<String>)> {
-        self.rust.place(path)
+    pub(super) fn rust_registry(&self) -> &RustRegistry {
+        &self.rust
     }
 
-    // The package of this repository a Rust path's first segment names.
-    pub(super) fn rust_crate(&self, path: &str, head: &str) -> Option<String> {
-        self.rust.crate_named(path, head)
+    pub(super) fn inventory(&self) -> &'a Inventory {
+        self.inv
     }
 
     // The Rust files of this repository.

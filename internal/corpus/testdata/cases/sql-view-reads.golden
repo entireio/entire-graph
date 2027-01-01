@@ -1,0 +1,25 @@
+stats files=3 parsed=3 symbols=8 relations=11 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "db/constraints.sql" SQL
+file "db/report.sql" SQL
+file "db/schema.sql" SQL
+symbol SQL:db/constraints.sql:table:details 1-1 "CREATE TABLE details (id int REFERENCES active(id))"
+symbol SQL:db/report.sql:view:report 1-1 "CREATE VIEW report AS SELECT * FROM active"
+symbol SQL:db/schema.sql:table:users 1-1 "CREATE TABLE users (id int, email text)"
+symbol SQL:db/schema.sql:table:orders 2-2 "CREATE TABLE orders (id int)"
+symbol SQL:db/schema.sql:table:app.audit 3-3 "CREATE TABLE app.audit (id int)" qualified "app.audit"
+symbol SQL:db/schema.sql:table:a.dup 4-4 "CREATE TABLE a.dup (id int)" qualified "a.dup"
+symbol SQL:db/schema.sql:table:b.dup 5-5 "CREATE TABLE b.dup (id int)" qualified "b.dup"
+symbol SQL:db/schema.sql:view:active 6-6 "CREATE VIEW active AS SELECT * FROM users"
+DEFINES file:db/constraints.sql -> SQL:db/constraints.sql:table:details exact 1 file/symbol
+DEFINES file:db/report.sql -> SQL:db/report.sql:view:report exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:a.dup exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:app.audit exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:b.dup exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:orders exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:users exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:view:active exact 1 file/symbol
+USES_TYPE SQL:db/report.sql:view:report -> SQL:db/schema.sql:view:active name_only 0.8 module/symbol
+USES_TYPE SQL:db/schema.sql:view:active -> SQL:db/schema.sql:table:users name_only 0.8 file/symbol
+USES_TYPE file:db/report.sql -> SQL:db/schema.sql:table:app.audit exact 0.95 module/symbol
+records sha256 acadc61a58a495a6619414ec9a330ed28070c9300a050e02a2f72357b723f794

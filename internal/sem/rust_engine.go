@@ -10,7 +10,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/entireio/entire-graph/internal/commandlimit"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/membudget"
 )
@@ -205,7 +207,9 @@ const (
 // rustEnginePath. Every mode is stdin-only. Do not pass repository paths,
 // user-supplied arguments, Git configuration, or credentials to a worker.
 func rustCommand(ctx context.Context, binary, mode string) *membudget.Command {
+	ctx, stop := commandlimit.Bound(ctx, binary, 15*time.Minute)
 	cmd := exec.CommandContext(ctx, binary, mode)
+	commandlimit.Guard(ctx, cmd)
 	gitutil.HideConsoleWindow(cmd)
 	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
 	if route, err := nextRoute(); err != nil {
@@ -213,5 +217,7 @@ func rustCommand(ctx context.Context, binary, mode string) *membudget.Command {
 	} else if route != "" {
 		cmd.Env = append(cmd.Env, nextEnv+"="+route)
 	}
-	return membudget.NewCommand(ctx, cmd)
+	c := membudget.NewCommand(ctx, cmd)
+	c.Stop = stop
+	return c
 }

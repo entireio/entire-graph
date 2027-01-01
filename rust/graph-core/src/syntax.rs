@@ -51,6 +51,7 @@ mod mask;
 pub(crate) mod module_sites;
 pub(crate) mod namespaces;
 pub(crate) mod objc;
+pub(crate) mod reference_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 pub(crate) mod laravel;
 pub(crate) mod php_scopes;

@@ -1,0 +1,31 @@
+fixture-archive v1
+file "Actions.ts" 266
+class Actions {
+  send() {}
+  save() {}
+  𐐀run() {}
+  keep() {}
+  constructor() {
+    this['s\end'] = 0;
+    this["sa\
+ve"] = 0;
+    this[`\u{D801}\uDC00run`] = 0;
+    this['\\keep'] = 0;
+  }
+  show() { consume(this.send, this.save, this.𐐀run, this.keep); }
+}
+
+file "Panel.js" 264
+class Panel {
+  work() {}
+  ["\work"] = 0;
+  task() {}
+  [`ta\
+sk`] = 0;
+  𐐀load() {}
+  ["\uD801\uDC00load"] = 0;
+  𐐁load() {}
+  visible() {}
+  static ['v\isible'] = 0;
+  show() { consume(this.work, this.task, this.𐐀load, this.𐐁load, this.visible); }
+}

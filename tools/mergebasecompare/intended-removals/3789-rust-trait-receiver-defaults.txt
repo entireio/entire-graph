@@ -1,0 +1,1 @@
+cases/rust-trait-receiver-defaults full relation CALLS Rust:src/lib.rs:function:named -> Rust:src/lib.rs:method:C.merge # Merge::merge receives an A. The implementation for C requires a C receiver even though its right-hand argument is A.

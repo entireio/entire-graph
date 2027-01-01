@@ -12,7 +12,7 @@ import (
 // independent revisions and do not inherit the current checkout selection.
 func supportsCheckouts(command string) bool {
 	switch command {
-	case "index", "health", "snapshot", "symbols", "edges", "query", "def", "neighbors", "impact", "explain", "file", "path", "entry-points", "cycles", "context", "store":
+	case "index", "health", "snapshot", "symbols", "edges", "query", "def", "neighbors", "impact", "explain", "file", "path", "entry-points", "unused", "cycles", "context", "store":
 		return true
 	}
 	return false

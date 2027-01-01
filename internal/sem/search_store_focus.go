@@ -68,6 +68,9 @@ type FocusHop struct {
 	// it reached. impact reads its focus's callees and type edges that way:
 	// only its callers are walked a second hop.
 	Terminal bool
+	// SourceTests retains TESTS markers for sources of this hop without
+	// adding those sources or their test targets to the next frontier.
+	SourceTests bool
 	// Widen keeps the frontier this hop expanded in the next one, beside the
 	// symbols it reached. impact reaches its focus's overridden methods and
 	// members that way, and then walks the callers of all of them.
@@ -142,7 +145,12 @@ func LoadFocusedProviderSnapshot(ctx context.Context, repo, providerVersion stri
 		}
 		disableCache = true
 	}
-	return loadProviderLookup(ctx, repo, providerVersion, options, cacheDir, disableCache, focus)
+	snapshot, focused, hit, err := loadProviderLookup(ctx, repo, providerVersion, options, cacheDir, disableCache, focus)
+	header := &snapshot.Header
+	if degradeForIgnorePolicy(&header.Completeness, header.Warnings) {
+		header.Stats.CompletenessLevel = header.Completeness.Health.Status
+	}
+	return snapshot, focused, hit, err
 }
 
 func loadProviderLookup(ctx context.Context, repo, providerVersion string,
@@ -523,6 +531,15 @@ func (read *focusedStoreRead) walk(names []string, focus SnapshotFocus) error {
 				return err
 			}
 			reached = append(reached, relations...)
+		}
+		if hop.SourceTests && len(reached) > 0 {
+			sources := make([]string, 0, len(reached))
+			for _, relation := range reached {
+				sources = append(sources, relation.FromID)
+			}
+			if _, err := read.relationsWhere("from_id", dedupeStrings(sources), []string{"TESTS"}); err != nil {
+				return err
+			}
 		}
 		if hop.Terminal {
 			// Its endpoints are loaded with every retained relation's below.

@@ -18,7 +18,7 @@ impl File {
 mod rattle_roots;
 
 #[derive(Default)]
-pub(super) struct Registry {
+pub(in crate::edges) struct Registry {
     crates: HashSet<String>,
     dependencies: HashMap<String, HashSet<String>>,
     roots: Vec<(String, String)>,

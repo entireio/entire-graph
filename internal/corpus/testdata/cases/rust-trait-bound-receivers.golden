@@ -1,0 +1,97 @@
+stats files=1 parsed=1 symbols=25 relations=68 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Slots 1-1 "pub struct Slots<const N: usize, T = u8, U = u16>"
+symbol Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521 2-2 "pub fn pick(&self) -> u8" qualified "Slots.pick" in Rust:src/lib.rs:struct:Slots
+symbol Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521#2 3-3 "pub fn pick(&self) -> u8" qualified "Slots.pick" in Rust:src/lib.rs:struct:Slots
+symbol Rust:src/lib.rs:function:three 4-4 "pub fn three(x: &Slots<3>) -> u8"
+symbol Rust:src/lib.rs:function:four 5-5 "pub fn four(x: &Slots<4, u8>) -> u8"
+symbol Rust:src/lib.rs:trait:Read 7-7 "pub trait Read"
+symbol Rust:src/lib.rs:method:Read.read 7-7 "fn read(&self) -> u8" qualified "Read.read" in Rust:src/lib.rs:trait:Read
+symbol Rust:src/lib.rs:function:read#sig:4ddc3080812a1d82 8-8 "fn read(&self) -> u8"
+symbol Rust:src/lib.rs:function:read#sig:4ddc3080812a1d82#2 9-9 "fn read(&self) -> u8"
+symbol Rust:src/lib.rs:struct:Field 10-10 "pub struct Field<T: Read = u8>"
+symbol Rust:src/lib.rs:field:Field.value 10-10 "value T" qualified "Field.value" in Rust:src/lib.rs:struct:Field
+symbol Rust:src/lib.rs:method:Field.get 11-11 "pub fn get(&self) -> &T" qualified "Field.get" in Rust:src/lib.rs:struct:Field
+symbol Rust:src/lib.rs:function:field 12-12 "pub fn field(x: &Field) -> u8"
+symbol Rust:src/lib.rs:function:result 13-13 "pub fn result(x: &Field<u16>) -> u8"
+symbol Rust:src/lib.rs:struct:Wrap 15-15 "pub struct Wrap<T: ?Sized>"
+symbol Rust:src/lib.rs:method:Wrap.hit 16-16 "pub fn hit(&self) -> u8" qualified "Wrap.hit" in Rust:src/lib.rs:struct:Wrap
+symbol Rust:src/lib.rs:function:wrapped 17-17 "pub fn wrapped(x: &Wrap<dyn Read>) -> u8"
+symbol Rust:src/lib.rs:struct:Store 19-19 "pub struct Store<T>"
+symbol Rust:src/lib.rs:trait:Load 20-20 "pub trait Load"
+symbol Rust:src/lib.rs:method:Load.load 20-20 "fn load(&self) -> u8" qualified "Load.load" in Rust:src/lib.rs:trait:Load
+symbol Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 21-21 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 22-22 "fn load(&self) -> u8" qualified "Store.load" in Rust:src/lib.rs:struct:Store
+symbol Rust:src/lib.rs:trait:Allowed 23-23 "pub trait Allowed"
+symbol Rust:src/lib.rs:function:selected 25-25 "pub fn selected<T: Load + Allowed>(x: T) -> u8"
+symbol Rust:src/lib.rs:function:both 26-26 "pub fn both<T: Load>(x: T) -> u8"
+ACCESSES Rust:src/lib.rs:method:Field.get -> Rust:src/lib.rs:field:Field.value type_inferred 0.9 file/symbol
+CALLS Rust:src/lib.rs:function:both -> Rust:src/lib.rs:method:Load.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:both -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:both -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:field -> Rust:src/lib.rs:function:read#sig:4ddc3080812a1d82 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:field -> Rust:src/lib.rs:method:Read.read type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:four -> Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521#2 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:result -> Rust:src/lib.rs:function:read#sig:4ddc3080812a1d82#2 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:result -> Rust:src/lib.rs:method:Field.get type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:result -> Rust:src/lib.rs:method:Read.read type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:function:selected -> Rust:src/lib.rs:method:Load.load type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:selected -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:three -> Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521 type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:wrapped -> Rust:src/lib.rs:method:Wrap.hit type_inferred 0.83 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Field -> Rust:src/lib.rs:field:Field.value exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Field -> Rust:src/lib.rs:method:Field.get exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Slots -> Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Slots -> Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Wrap -> Rust:src/lib.rs:method:Wrap.hit exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Load -> Rust:src/lib.rs:method:Load.load exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Read -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Field.value exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:both exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:field exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:four exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:read#sig:4ddc3080812a1d82 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:read#sig:4ddc3080812a1d82#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:result exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:selected exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:three exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:wrapped exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Field.get exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Load.load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#2 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Wrap.hit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Field exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Slots exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Store exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Wrap exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Allowed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Load exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Read exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Allowed exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Store -> Rust:src/lib.rs:trait:Load exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204 -> Rust:src/lib.rs:method:Load.load exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:field -> Rust:src/lib.rs:struct:Field exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:four -> Rust:src/lib.rs:struct:Slots exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:result -> Rust:src/lib.rs:struct:Field exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:three -> Rust:src/lib.rs:struct:Slots exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:wrapped -> Rust:src/lib.rs:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:wrapped -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+READS_FIELD Rust:src/lib.rs:function:field -> Rust:src/lib.rs:field:Field.value type_inferred 0.83 file/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521 -> Rust:src/lib.rs:method:Slots.pick#sig:54fa47cb902f0521#2 pattern 1 workspace/symbol
+USES_TYPE Rust:src/lib.rs:function:both -> Rust:src/lib.rs:trait:Load exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:field -> Rust:src/lib.rs:struct:Field exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:four -> Rust:src/lib.rs:struct:Slots exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:result -> Rust:src/lib.rs:struct:Field exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:selected -> Rust:src/lib.rs:trait:Allowed exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:selected -> Rust:src/lib.rs:trait:Load exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:three -> Rust:src/lib.rs:struct:Slots exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:wrapped -> Rust:src/lib.rs:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:wrapped -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+records sha256 b285ed7de281d14b7ffb13d48153b8ef13750224d224c8659d8864ac7ba28b68

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Form.svelte" 280
+<script context="module">
+  let handler = () => 1;
+  handler = () => 2;
+  function kept() {}
+  function late() {}
+</script>
+
+<script>
+  let label = "Save";
+  late = null;
+ run(handler); run(kept);
+</script>
+
+<button onclick={handler} onblur={kept} onfocus={late}>{label}</button>
+

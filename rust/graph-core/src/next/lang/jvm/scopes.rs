@@ -73,6 +73,9 @@ pub(crate) struct Method {
     pub(crate) result: String,
     pub(crate) variable_result: bool,
     pub(crate) calls: Vec<Call>,
+    // The method-wide fallback cannot distinguish header declarations
+    // from uses of the same name outside that statement.
+    pub(crate) header_names: Option<Box<std::collections::HashSet<String>>>,
 }
 
 // Invocation labels, receiver types and argument spellings are repeatedly
@@ -223,12 +226,16 @@ fn unwrapped(mut n: Node) -> Option<Node> {
 }
 
 // Only carry a match past an if when the other branch cannot fall through.
-fn exits(n: Node) -> bool {
+fn exits(n: Node, source: &str, depth: usize) -> bool {
+    if depth == 0 {
+        return false;
+    }
     let mut pending = vec![n];
     while let Some(n) = pending.pop() {
         match n.ty() {
             b"return_statement"
             | b"throw_statement"
+            | b"yield_statement"
             | b"break_statement"
             | b"continue_statement" => {}
             b"block" => {
@@ -244,39 +251,230 @@ fn exits(n: Node) -> bool {
                 };
                 pending.extend([yes, no]);
             }
+            b"synchronized_statement" | b"catch_clause" | b"finally_clause" => {
+                let Some(body) = code(n).find(|c| c.ty() == b"block") else {
+                    return false;
+                };
+                pending.push(body);
+            }
+            b"try_statement" | b"try_with_resources_statement" => {
+                // A finally that always exits overrides all try and catch paths.
+                if code(n).any(|c| c.ty() == b"finally_clause" && exits(c, source, depth - 1)) {
+                    continue;
+                }
+                let Some(body) = n.field(b"body") else {
+                    return false;
+                };
+                pending.push(body);
+                pending.extend(code(n).filter(|c| c.ty() == b"catch_clause"));
+            }
+            b"labeled_statement" => {
+                let mut parts = code(n);
+                let (Some(label), Some(body)) = (parts.next(), parts.next()) else {
+                    return false;
+                };
+                if bypasses(n, &[text(label, source)], source) {
+                    return false;
+                }
+                pending.push(body);
+            }
+            b"while_statement" | b"for_statement" | b"do_statement" => {
+                let endless = match n.field(b"condition") {
+                    Some(test) => unwrapped(test).is_some_and(|test| test.ty() == b"true"),
+                    None => n.ty() == b"for_statement",
+                };
+                if !endless || bypasses(n, &[], source) {
+                    return false;
+                }
+            }
             _ => return false,
         }
     }
     true
 }
 
-// A break out of this loop can bypass its false condition. An unlabeled
-// break inside a nested loop or switch belongs to that construct instead.
-fn breaks_loop(body: Node) -> bool {
-    let mut pending = vec![body];
-    while let Some(n) = pending.pop() {
+// A label forwards the binding introduced by its statement unless a
+// reachable break targets that label. Unlabeled breaks belong to the
+// innermost loop or switch, even when the outer statement has a label.
+fn bypasses(statement: Node, labels: &[&str], source: &str) -> bool {
+    let is_loop = matches!(
+        statement.ty(),
+        b"while_statement" | b"do_statement" | b"for_statement"
+    );
+    if !is_loop && labels.is_empty() {
+        return false;
+    }
+    let mut pending: Vec<_> = code(statement).map(|child| (child, is_loop)).collect();
+    while let Some((n, mut plain)) = pending.pop() {
         match n.ty() {
-            b"break_statement" if code(n).next().is_none() => return true,
+            b"break_statement" => {
+                let targets = match code(n).next() {
+                    Some(label) => labels.contains(&text(label, source)),
+                    None => plain,
+                };
+                if targets {
+                    return true;
+                }
+                continue;
+            }
             b"while_statement"
             | b"do_statement"
             | b"for_statement"
             | b"enhanced_for_statement"
-            | b"switch_expression"
-            | b"lambda_expression"
-            | b"class_body" => {}
-            _ => pending.extend(code(n)),
+            | b"switch_expression" => {
+                if labels.is_empty() {
+                    continue;
+                }
+                plain = false;
+            }
+            b"lambda_expression" | b"class_body" | b"interface_body" | b"enum_body" => continue,
+            _ => {}
         }
+        pending.extend(code(n).map(|child| (child, plain)));
     }
     false
 }
 
-fn following(statement: Node, block: Option<Node>) -> Option<Range<usize>> {
-    let block = block?;
-    matches!(
-        block.ty(),
-        b"block" | b"constructor_body" | b"switch_block_statement_group"
-    )
-    .then(|| statement.end()..block.end())
+// Only a statement in a list can introduce a binding at the following
+// statement. Cross a chain of labels, never a block or another control arm.
+fn following(
+    statement: Node,
+    ancestors: impl Iterator<Item = Node>,
+    source: &str,
+) -> Option<Range<usize>> {
+    let mut labels = Vec::new();
+    for parent in ancestors {
+        match parent.ty() {
+            b"labeled_statement" => {
+                let label = code(parent).find(|node| node.ty() == b"identifier")?;
+                labels.push(text(label, source));
+            }
+            b"block" | b"constructor_body" | b"switch_block_statement_group" => {
+                return (!bypasses(statement, &labels, source))
+                    .then(|| statement.end()..parent.end());
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+// Resources are visible from the declaration through the last resource
+// and the try body. The catch and finally clauses are outside this range.
+pub(super) fn resource_binding(n: Node, parents: &[Node]) -> Option<(Node, Node, Range<usize>)> {
+    let name = n.field(b"name")?;
+    let owner = parents
+        .iter()
+        .rev()
+        .find(|p| p.ty() == b"try_with_resources_statement")?;
+    Some((
+        name,
+        n.field(b"type")?,
+        name.start()..owner.field(b"body")?.end(),
+    ))
+}
+
+// Walk out from the declaration while the result of the enclosing
+// expression still proves a match. A plain lexical block would hide
+// the field in the other branch and after the condition as well.
+pub(super) fn pattern_ranges(
+    n: Node,
+    parents: &[Node],
+    source: &str,
+    mut emit: impl FnMut(Node, Node, Range<usize>),
+) {
+    let (ty, name) = if n.ty() == b"instanceof_expression" {
+        (n.field(b"right"), n.field(b"name"))
+    } else {
+        let mut parts = code(n).filter(|c| c.ty() != b"modifiers");
+        (parts.next(), parts.next())
+    };
+    let (Some(ty), Some(name)) = (ty, name.filter(|c| c.ty() == b"identifier")) else {
+        return;
+    };
+    let mut bind = |range| emit(name, ty, range);
+    let mut on_true = true;
+    let mut operands: Option<Range<usize>> = None;
+    let mut child = n;
+    let mut path = parents.iter().rev().copied();
+    while let Some(parent) = path.next() {
+        match parent.ty() {
+            b"parenthesized_expression"
+            | b"pattern"
+            | b"record_pattern"
+            | b"record_pattern_body" => {}
+            b"instanceof_expression" if child.ty() == b"record_pattern" => {}
+            b"unary_expression" if parent.field(b"operator").is_some_and(|op| op.ty() == b"!") => {
+                on_true = !on_true;
+            }
+            b"binary_expression" => {
+                // The right operand sees the left's true bindings for
+                // && and its false bindings for ||.
+                let op = if on_true { b"&&" } else { b"||" };
+                if !parent.field(b"operator").is_some_and(|c| c.ty() == op) {
+                    break;
+                }
+                if let Some(right) = parent.field(b"right").filter(|c| c.start() >= child.end()) {
+                    // Store one range per pattern even in a long chain.
+                    operands.get_or_insert(right.start()..right.end()).end = right.end();
+                }
+            }
+            b"if_statement" | b"ternary_expression" => {
+                if !parent
+                    .field(b"condition")
+                    .is_some_and(|c| c.start() == child.start())
+                {
+                    break;
+                }
+                let yes = parent.field(b"consequence");
+                let no = parent.field(b"alternative");
+                let (inside, other) = if on_true { (yes, no) } else { (no, yes) };
+                if let Some(branch) = inside {
+                    bind(branch.start()..branch.end());
+                }
+                if parent.ty() == b"if_statement" && other.is_some_and(|arm| exits(arm, source, 64))
+                {
+                    if let Some(range) = following(parent, path, source) {
+                        bind(range);
+                    }
+                }
+                break;
+            }
+            b"while_statement" | b"for_statement" | b"do_statement" => {
+                if !parent
+                    .field(b"condition")
+                    .is_some_and(|c| c.start() == child.start())
+                {
+                    break;
+                }
+                if on_true {
+                    // A basic for update follows a successful test. A do
+                    // body precedes the test, even on its first iteration.
+                    if parent.ty() != b"do_statement" {
+                        bind(child.end()..parent.end());
+                    }
+                } else if let Some(range) = following(parent, path, source) {
+                    bind(range);
+                }
+                break;
+            }
+            b"guard" if on_true => {}
+            b"switch_label" => {
+                if let Some(arm) = path
+                    .next()
+                    .filter(|p| matches!(p.ty(), b"switch_rule" | b"switch_block_statement_group"))
+                {
+                    bind(child.end()..arm.end());
+                }
+                break;
+            }
+            _ => break,
+        }
+        child = parent;
+    }
+    if let Some(range) = operands {
+        bind(range);
+    }
 }
 
 #[derive(Clone)]
@@ -326,113 +524,6 @@ impl<'s> JavaBindings<'s> {
             .entry(name)
             .or_default()
             .push(Binding { range, ty, kind });
-    }
-
-    // Walk out from the declaration while the result of the enclosing
-    // expression still proves a match. A plain lexical block would hide
-    // the field in the other branch and after the condition as well.
-    fn pattern(&mut self, n: Node, parents: &[Node], source: &'s str) {
-        let (ty, name) = if n.ty() == b"instanceof_expression" {
-            (n.field(b"right"), n.field(b"name"))
-        } else {
-            let mut parts = code(n).filter(|c| c.ty() != b"modifiers");
-            (parts.next(), parts.next())
-        };
-        let (Some(ty), Some(name)) = (ty, name.filter(|c| c.ty() == b"identifier")) else {
-            return;
-        };
-        // An untyped record component still hides the field. Never look up
-        // a concrete class named after the inferred-type placeholder.
-        let ty = match self.java_type_name(ty, source) {
-            ty if ty == "var" => String::new(),
-            ty => ty,
-        };
-        let mut bind = |range| self.add(text(name, source), ty.clone(), Kind::Inferred, range);
-        let mut on_true = true;
-        let mut operands: Option<Range<usize>> = None;
-        let mut child = n;
-        let mut path = parents.iter().rev().copied();
-        while let Some(parent) = path.next() {
-            match parent.ty() {
-                b"parenthesized_expression"
-                | b"pattern"
-                | b"record_pattern"
-                | b"record_pattern_body" => {}
-                b"instanceof_expression" if child.ty() == b"record_pattern" => {}
-                b"unary_expression"
-                    if parent.field(b"operator").is_some_and(|op| op.ty() == b"!") =>
-                {
-                    on_true = !on_true;
-                }
-                b"binary_expression" => {
-                    // The right operand sees the left's true bindings for
-                    // && and its false bindings for ||.
-                    let op = if on_true { b"&&" } else { b"||" };
-                    if !parent.field(b"operator").is_some_and(|c| c.ty() == op) {
-                        break;
-                    }
-                    if let Some(right) = parent.field(b"right").filter(|c| c.start() >= child.end())
-                    {
-                        // Store one range per pattern even in a long chain.
-                        operands.get_or_insert(right.start()..right.end()).end = right.end();
-                    }
-                }
-                b"if_statement" | b"ternary_expression" => {
-                    if !parent
-                        .field(b"condition")
-                        .is_some_and(|c| c.start() == child.start())
-                    {
-                        break;
-                    }
-                    let yes = parent.field(b"consequence");
-                    let no = parent.field(b"alternative");
-                    let (inside, other) = if on_true { (yes, no) } else { (no, yes) };
-                    if let Some(branch) = inside {
-                        bind(branch.start()..branch.end());
-                    }
-                    if parent.ty() == b"if_statement" && other.is_some_and(exits) {
-                        if let Some(range) = following(parent, path.next()) {
-                            bind(range);
-                        }
-                    }
-                    break;
-                }
-                b"while_statement" | b"for_statement" | b"do_statement" => {
-                    if !parent
-                        .field(b"condition")
-                        .is_some_and(|c| c.start() == child.start())
-                    {
-                        break;
-                    }
-                    if on_true {
-                        // A for update also runs only after a successful test.
-                        // A do body runs before that test.
-                        if parent.ty() != b"do_statement" {
-                            bind(child.end()..parent.end());
-                        }
-                    } else if let Some(range) = following(parent, path.next()) {
-                        if parent.field(b"body").is_some_and(|body| !breaks_loop(body)) {
-                            bind(range);
-                        }
-                    }
-                    break;
-                }
-                b"guard" if on_true => {}
-                b"switch_label" => {
-                    if let Some(arm) = path.next().filter(|p| {
-                        matches!(p.ty(), b"switch_rule" | b"switch_block_statement_group")
-                    }) {
-                        bind(child.end()..arm.end());
-                    }
-                    break;
-                }
-                _ => break,
-            }
-            child = parent;
-        }
-        if let Some(range) = operands {
-            bind(range);
-        }
     }
 
     fn switch_type(&self, switch: Node, parents: &[Node], source: &'s str) -> Option<String> {
@@ -970,6 +1061,14 @@ fn from_tree(
     while let Some((n, mut owner, mut end, anonymous, depth)) = pending.pop() {
         parents.truncate(depth);
         let children = n.children();
+        let mut header_name = |name: Node| {
+            if let Some(method) = owner.and_then(|key| methods.get_mut(&key)) {
+                method
+                    .header_names
+                    .get_or_insert_with(Default::default)
+                    .insert(text(name, source).to_owned());
+            }
+        };
         match n.ty() {
             b"import_declaration"
                 if !n
@@ -1000,24 +1099,25 @@ fn from_tree(
             }
             b"block" | b"constructor_body" | b"for_statement" | b"switch_block" => end = n.end(),
             b"instanceof_expression" | b"type_pattern" | b"record_pattern_component" => {
-                bindings.pattern(n, &parents, source)
-            }
-            b"try_with_resources_statement" => {
-                // A resource is visible to later resources and in the try
-                // body. Its name is out of scope in a catch or finally.
-                if let Some(body) = n.field(b"body") {
-                    end = body.end();
-                }
+                pattern_ranges(n, &parents, source, |name, ty, range| {
+                    // An inferred component hides a field without naming a type.
+                    let ty = match bindings.java_type_name(ty, source) {
+                        ty if ty == "var" => String::new(),
+                        ty => ty,
+                    };
+                    bindings.add(text(name, source), ty, Kind::Inferred, range);
+                });
             }
             b"resource" => {
-                if let (Some(name), Some(ty)) = (n.field(b"name"), n.field(b"type")) {
+                if let Some((name, ty, range)) = resource_binding(n, &parents) {
+                    header_name(name);
                     let ty = bindings.java_type_name(ty, source);
                     let (ty, kind) = if ty == "var" {
                         bindings.initializer(n, source)
                     } else {
                         (ty, Kind::Variable)
                     };
-                    bindings.add(text(name, source), ty, kind, name.start()..end);
+                    bindings.add(text(name, source), ty, kind, range);
                 }
             }
             b"field_declaration" | b"local_variable_declaration" => {
@@ -1040,6 +1140,12 @@ fn from_tree(
                             } else {
                                 (ty, bindings.declared_variable_kind(type_node, source))
                             };
+                            if parents
+                                .last()
+                                .is_some_and(|parent: &Node| parent.ty() == b"for_statement")
+                            {
+                                header_name(name);
+                            }
                             bindings.add(text(name, source), ty, kind, name.start()..end);
                         }
                     }
@@ -1133,6 +1239,7 @@ fn from_tree(
                         param.field(b"name"),
                         code(param).find(|c| c.ty() == b"catch_type"),
                     ) {
+                        header_name(name);
                         let types: Vec<_> = code(types)
                             .map(|ty| bindings.java_type_name(ty, source))
                             .collect();
@@ -1170,6 +1277,9 @@ fn from_tree(
                             continue;
                         };
                         let mut ty = ty.erased;
+                        if n.ty() == b"enhanced_for_statement" {
+                            header_name(name);
+                        }
                         let mut binding = kind.clone();
                         if ty == "var" {
                             (ty, binding) = n

@@ -75,7 +75,8 @@ func TestGitSubprocessesAuthorizeOnlySelectedRepositoryWhenOwnershipDiffers(t *t
 	// Reusing the selected directory's subprocess environment must not turn
 	// ownership checks off globally. An argv that redirects Git to an unrelated
 	// checkout remains untrusted.
-	cmd := newCmd(t.Context(), nested, "git", "-C", unrelated, "rev-parse", "--show-toplevel")
+	cmd, cmdStop := newCmd(t.Context(), nested, "git", "-C", unrelated, "rev-parse", "--show-toplevel")
+	defer cmdStop()
 	if output, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("selected repository exception trusted unrelated checkout: %q", output)
 	} else if !bytes.Contains(output, []byte("dubious ownership")) {
@@ -137,7 +138,8 @@ func TestGitSubprocessesAuthorizeSelectedRepositoryThroughDirectoryAlias(t *test
 		t.Fatalf("aliased foreign-owned repository root = %q, want %q", gotRoot, wantRoot)
 	}
 
-	cmd := newCmd(t.Context(), selected, "git", "-C", unrelated, "rev-parse", "--show-toplevel")
+	cmd, cmdStop := newCmd(t.Context(), selected, "git", "-C", unrelated, "rev-parse", "--show-toplevel")
+	defer cmdStop()
 	if output, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("aliased repository exception trusted unrelated checkout: %q", output)
 	} else if !bytes.Contains(output, []byte("dubious ownership")) {

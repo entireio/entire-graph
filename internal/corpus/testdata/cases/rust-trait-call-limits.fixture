@@ -1,0 +1,228 @@
+fixture-archive v1
+file "Cargo.toml" 61
+[package]
+name = "limits"
+version = "0.1.0"
+edition = "2021"
+
+file "src/elsewhere.rs" 130
+pub trait Store {
+    fn load(&self) -> u8;
+}
+
+pub struct Far;
+
+impl Store for Far {
+    fn load(&self) -> u8 {
+        9
+    }
+}
+
+file "src/lib.rs" 1678
+pub mod elsewhere;
+pub mod wide;
+
+pub trait Store {
+    fn load(&self) -> u8;
+
+    fn clone(&self) -> u8 {
+        0
+    }
+}
+
+pub struct Mem;
+
+impl Store for Mem {
+    fn load(&self) -> u8 {
+        1
+    }
+}
+
+pub fn own_trait(s: &dyn Store) -> u8 {
+    s.load()
+}
+
+pub fn imported_trait(s: &dyn elsewhere::Store) -> u8 {
+    s.load()
+}
+
+pub struct Both;
+
+impl Both {
+    pub fn load(&self) -> u8 {
+        3
+    }
+}
+
+impl Store for Both {
+    fn load(&self) -> u8 {
+        4
+    }
+}
+
+pub fn inherent_first(b: &Both) -> u8 {
+    b.load()
+}
+
+pub fn external_trait(s: &dyn outside::Store) -> u8 {
+    s.load()
+}
+
+pub fn external_only<T: std::fmt::Display>(s: T) -> String {
+    s.load()
+}
+
+pub fn standard_name<T: Store + Clone>(s: T) -> T {
+    s.clone()
+}
+
+pub fn beside_external<T: Store + Clone>(s: T) -> u8 {
+    s.load()
+}
+
+pub trait Other {
+    fn load(&self) -> u8;
+}
+
+pub fn two_traits<T: Store + Other>(s: T) -> u8 {
+    s.load()
+}
+
+pub trait Extra {
+    fn extra(&self) -> u8;
+}
+
+impl<T: Store> Extra for T {
+    fn extra(&self) -> u8 {
+        self.load()
+    }
+}
+
+pub struct Plain;
+
+impl Plain {
+    pub fn extra(&self) -> u8 {
+        5
+    }
+}
+
+pub fn blanket_beside_own(p: &Plain) -> u8 {
+    p.extra()
+}
+
+pub struct T;
+
+impl T {
+    pub fn load(&self) -> u8 {
+        6
+    }
+}
+
+pub fn parameter_named_as_type<T: Store>(t: T) -> u8 {
+    t.load()
+}
+
+pub fn type_itself(t: T) -> u8 {
+    t.load()
+}
+
+pub fn outer<T: Store>(t: T) -> u8 {
+    fn inner<T: Other>(t: T) -> u8 {
+        t.load()
+    }
+    t.load()
+}
+
+pub trait First: Second {
+    fn first(&self);
+}
+
+pub trait Second: First {
+    fn second(&self);
+}
+
+pub fn cyclic(x: &dyn First) {
+    x.second();
+}
+
+file "src/wide.rs" 804
+pub trait Wide {
+    fn go(&self) -> u8;
+}
+
+pub struct W0;
+
+impl Wide for W0 {
+    fn go(&self) -> u8 {
+        0
+    }
+}
+
+pub struct W1;
+
+impl Wide for W1 {
+    fn go(&self) -> u8 {
+        1
+    }
+}
+
+pub struct W2;
+
+impl Wide for W2 {
+    fn go(&self) -> u8 {
+        2
+    }
+}
+
+pub struct W3;
+
+impl Wide for W3 {
+    fn go(&self) -> u8 {
+        3
+    }
+}
+
+pub struct W4;
+
+impl Wide for W4 {
+    fn go(&self) -> u8 {
+        4
+    }
+}
+
+pub struct W5;
+
+impl Wide for W5 {
+    fn go(&self) -> u8 {
+        5
+    }
+}
+
+pub struct W6;
+
+impl Wide for W6 {
+    fn go(&self) -> u8 {
+        6
+    }
+}
+
+pub struct W7;
+
+impl Wide for W7 {
+    fn go(&self) -> u8 {
+        7
+    }
+}
+
+pub struct W8;
+
+impl Wide for W8 {
+    fn go(&self) -> u8 {
+        8
+    }
+}
+
+pub fn capped(w: &dyn Wide) -> u8 {
+    w.go()
+}
+

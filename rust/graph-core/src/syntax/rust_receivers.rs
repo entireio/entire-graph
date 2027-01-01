@@ -20,8 +20,11 @@
 //! Nothing here recurses over the depth of the input: every walk keeps its
 //! own stack, and nodes nested deeper than `LIMIT` are not read.
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+
+#[path = "../next/lang/rust/places.rs"]
+pub(crate) mod places;
 
 /// Standard macros whose arguments are expressions that run where the macro
 /// is invoked; for `matches!`, its scrutinee and its guard. An invocation
@@ -94,7 +97,7 @@ pub(crate) enum Built {
 }
 
 /// The crate a path that leaves the file starts from.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Root {
     /// The crate of the file, `crate::`.
     Own,
@@ -104,7 +107,7 @@ pub(crate) enum Root {
 }
 
 /// A type a path names, as far as the file it is written in can tell.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum TypeRef {
     /// Declared in this file under `name`; its declaration ends at `end`.
     Here { name: String, end: usize },
@@ -117,6 +120,11 @@ pub(crate) enum TypeRef {
         name: String,
         module: (Root, Vec<String>),
         exact: bool,
+    },
+    /// Supplied by one of several glob imports from other files.
+    Among {
+        name: String,
+        modules: Vec<(Root, Vec<String>)>,
     },
 }
 
@@ -238,6 +246,22 @@ pub(crate) struct Facts {
     /// Where each type declared in a module (not in a block) ends, and the
     /// path of inline modules around it, ordered by end.
     declared: Vec<(usize, Vec<String>)>,
+    /// What each module of the file imports, by its inline path.
+    imports: HashMap<Vec<String>, Imports>,
+    /// The method calls on declared places, and the file's traits.
+    pub places: places::Places,
+}
+
+/// The types a module imports by name, and the modules it imports whole.
+#[derive(Debug, Default)]
+pub(crate) struct Imports {
+    pub names: HashMap<String, TypeRef>,
+    pub globs: Vec<(Root, Vec<String>)>,
+    /// The modules it imports, by the name it gives them.
+    pub modules: HashMap<String, (Root, Vec<String>)>,
+    /// The names and the positions of `globs` a `pub use` re-exports.
+    pub exported: HashSet<String>,
+    pub exported_globs: HashSet<usize>,
 }
 
 impl Facts {
@@ -269,6 +293,11 @@ impl Facts {
     pub(crate) fn inline_path(&self, end: usize) -> Option<&[String]> {
         let i = self.declared.binary_search_by_key(&end, |(e, _)| *e).ok()?;
         Some(&self.declared[i].1)
+    }
+
+    /// What the module at an inline path of this file imports.
+    pub(crate) fn imports(&self, inline: &[String]) -> Option<&Imports> {
+        self.imports.get(inline)
     }
 
     /// The value of the `let` initializer that starts at offset `at`, when
@@ -350,6 +379,11 @@ struct Scope {
     /// `use` names and their paths; `None` when one name is imported twice.
     uses: HashMap<String, Option<Vec<String>>>,
     globs: Vec<Vec<String>>,
+    /// The names of `uses`, and the positions of `globs`, a `pub` of any
+    /// extent re-exports. Another import is seen only in this module and
+    /// the ones inside it.
+    exported: HashSet<String>,
+    exported_globs: HashSet<usize>,
 }
 
 /// What a path resolves to.
@@ -564,6 +598,11 @@ impl Scopes<'_> {
                 Found::Module(m) if m == scope => {}
                 // A module whose own globs this one cannot follow may
                 // supply the name through them.
+                Found::Module(m)
+                    if self.scopes[m].uses.contains_key(name)
+                        && !self.scopes[m].items.contains_key(name)
+                        && !self.scopes[m].exported.contains(name)
+                        && !self.within(scope, m) => {}
                 Found::Module(m) => match self.member(m, name, depth + 1, false) {
                     None if !self.scopes[m].globs.is_empty() => unknown = true,
                     supplied => found.extend(supplied),
@@ -597,8 +636,64 @@ impl Scopes<'_> {
                     exact: true,
                 }))
             }
+            // Several globs may supply it: the one that does is known only
+            // from their files.
+            (0, modules, others, false) => Some(Found::Type(TypeRef::Among {
+                name: name.to_owned(),
+                modules: modules.iter().chain(others).cloned().collect(),
+            })),
             _ => Some(Found::Unknown),
         }
+    }
+
+    /// What module scope `m` imports, for the files that name a type
+    /// through it.
+    fn imports(&self, m: usize) -> Imports {
+        let scope = &self.scopes[m];
+        let mut out = Imports::default();
+        // The path of a module outside the file, or in it when that is known.
+        let place = |found: Found| match found {
+            Found::Outside(root, path) => Some((root, path)),
+            Found::Module(inner) if inner != m => {
+                let mut path = self.module.clone()?;
+                path.extend(self.path(inner));
+                Some((Root::Own, path))
+            }
+            _ => None,
+        };
+        for (name, path) in &scope.uses {
+            if !crate::unicode::capitalised(name) {
+                self.steps.set(0);
+                let found = path.as_ref().map(|p| self.resolve(m, p, 0, false));
+                if let Some(module) = found.and_then(place) {
+                    out.modules.insert(name.clone(), module);
+                    if scope.exported.contains(name) {
+                        out.exported.insert(name.clone());
+                    }
+                }
+                continue;
+            }
+            if let Some(ty) = path.as_ref().and_then(|p| self.type_at(m, p)) {
+                out.names.insert(name.clone(), ty);
+                if scope.exported.contains(name) {
+                    out.exported.insert(name.clone());
+                }
+            }
+        }
+        for (i, glob) in scope.globs.iter().enumerate() {
+            self.steps.set(0);
+            let before = out.globs.len();
+            out.globs.extend(place(self.resolve(m, glob, 0, false)));
+            if scope.exported_globs.contains(&i) {
+                out.exported_globs.extend(before..out.globs.len());
+            }
+        }
+        out
+    }
+
+    /// Whether `scope` is module scope `m` or lies inside it.
+    fn within(&self, scope: usize, m: usize) -> bool {
+        std::iter::successors(Some(scope), |&s| self.scopes[s].parent).any(|s| s == m)
     }
 
     /// The module containing module scope `m`.
@@ -692,6 +787,7 @@ struct Context {
     items: bool,
     /// The innermost function item around the node.
     function: Option<Range<usize>>,
+    around: places::Around,
     scope: usize,
     /// How deep the node is in the tree.
     depth: u32,
@@ -722,6 +818,7 @@ pub(crate) fn facts(
     let mut macros = Vec::new();
     let mut defined_macros = Vec::new();
     let mut unread = Vec::new();
+    let mut places = places::Places::default();
     let mut walk = vec![(
         root,
         Context {
@@ -730,6 +827,7 @@ pub(crate) fn facts(
             associated: Default::default(),
             items: false,
             function: None,
+            around: Default::default(),
             scope: 0,
             depth: 0,
         },
@@ -741,6 +839,7 @@ pub(crate) fn facts(
         }
         let mut inner_items = false;
         let mut descend = true;
+        places.enter(n, src, &mut cx);
         match n.ty() {
             b"impl_item" => {
                 cx.generics = type_parameters(n, src);
@@ -788,7 +887,17 @@ pub(crate) fn facts(
             b"use_declaration" => {
                 if let Some(argument) = n.field(b"argument") {
                     let s = &mut scopes.scopes[cx.scope];
+                    let globs = s.globs.len();
                     uses(argument, src, &mut s.uses, &mut s.globs);
+                    if n.children()
+                        .iter()
+                        .any(|c| c.ty() == b"visibility_modifier")
+                    {
+                        s.exported_globs.extend(globs..s.globs.len());
+                        let mut names = HashMap::new();
+                        uses(argument, src, &mut names, &mut Vec::new());
+                        s.exported.extend(names.into_keys());
+                    }
                 }
                 descend = false;
             }
@@ -838,6 +947,7 @@ pub(crate) fn facts(
             }
             _ => {}
         }
+        places.visit(n, src, &cx);
         if !descend {
             continue;
         }
@@ -859,16 +969,30 @@ pub(crate) fn facts(
         let class = path
             .as_deref()
             .map_or(Macro::Foreign, |p| standard.class(p));
+        // Its tokens are searched for calls by name all the same.
+        let inner = places::bound_names(
+            inside(args),
+            path.as_ref()
+                .and_then(|p| p.last())
+                .is_some_and(|n| n == "matches"),
+            src,
+        );
+        places.bound_in(args.start()..args.end(), &inner);
         if let (false, Some([name])) = (class == Macro::Foreign, path.as_deref()) {
             shadowable.push((args.start()..args.end(), name.clone()));
+        }
+        if class != Macro::Unread {
+            places.macro_calls(args, src, &cx);
         }
         match class {
             Macro::Evaluating(name) => {
                 let groups = arguments(&name, inside(args));
                 let mut out = Read {
+                    inner: &inner,
                     chains: &mut pending,
                     unread: &mut unread,
                     shadowable: &mut shadowable,
+                    places: &mut places,
                 };
                 evaluated(groups, src, &cx, &standard, &mut out);
             }
@@ -948,9 +1072,14 @@ pub(crate) fn facts(
         .into_iter()
         .map(|(range, declared)| (range, resolve(declared)))
         .collect();
+    places.finish(&scopes);
+    out.places = places;
     for (i, s) in scopes.scopes.iter().enumerate() {
         if s.module != i {
             continue;
+        }
+        if !(s.uses.is_empty() && s.globs.is_empty()) {
+            out.imports.insert(scopes.path(i), scopes.imports(i));
         }
         let mut path = None;
         for item in s.items.values() {
@@ -1172,9 +1301,12 @@ fn arguments(name: &str, tokens: Vec<Node>) -> Vec<Vec<Node>> {
 
 /// Where `evaluated` records what it reads.
 struct Read<'o> {
+    /// The names the macro's own tokens bind.
+    inner: &'o HashSet<String>,
     chains: &'o mut Vec<Pending>,
     unread: &'o mut Vec<Range<usize>>,
     shadowable: &'o mut Vec<(Range<usize>, String)>,
+    places: &'o mut places::Places,
 }
 
 /// The chains among the groups of an evaluating macro's argument tokens,
@@ -1191,6 +1323,7 @@ fn evaluated(
     let mut stack: Vec<_> = groups.into_iter().map(|g| (g, cx.depth)).collect();
     while let Some((tokens, depth)) = stack.pop() {
         token_chains(&tokens, src, cx, out.chains);
+        out.places.tokens(&tokens, src, cx, out.inner);
         for (i, tree) in tokens.iter().enumerate() {
             if tree.ty() != b"token_tree" {
                 continue;
@@ -1406,13 +1539,24 @@ fn type_parameters(n: Node, src: &[u8]) -> Vec<String> {
         .children()
         .into_iter()
         .filter_map(|p| match p.ty() {
-            b"type_identifier" => Some(p),
-            b"constrained_type_parameter" => p.field(b"left"),
-            b"type_parameter" | b"optional_type_parameter" | b"const_parameter" => p.field(b"name"),
-            _ => None,
+            b"const_parameter" => p.field(b"name"),
+            _ => parameter_name(p),
         })
         .filter_map(|name| text(name, src))
         .collect()
+}
+
+/// The name of a type parameter, also with bounds and a default type.
+fn parameter_name(mut p: Node) -> Option<Node> {
+    if p.ty() == b"optional_type_parameter" {
+        p = p.field(b"name")?;
+    }
+    match p.ty() {
+        b"type_identifier" => Some(p),
+        b"constrained_type_parameter" => p.field(b"left"),
+        b"type_parameter" => p.field(b"name"),
+        _ => None,
+    }
 }
 
 /// A method call whose receiver is a struct literal or an associated call.

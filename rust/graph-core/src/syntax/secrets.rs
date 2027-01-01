@@ -451,24 +451,63 @@ fn credential_token(node: Node, src: &[u8]) -> bool {
     secret_name(&text)
 }
 
-// Identifiers allow Unicode escapes. Quoted keys also allow hex escapes.
-// An unsupported escape cannot establish a particular property.
-fn unescape_js_name(mut text: &str) -> Option<String> {
-    let mut out = String::with_capacity(text.len());
-    while let Some((part, rest)) = text.split_once('\\') {
-        out.push_str(part);
-        let (hex, tail) = if let Some(rest) = rest.strip_prefix("u{") {
-            rest.split_once('}')?
-        } else if let Some(rest) = rest.strip_prefix('u') {
-            rest.split_at_checked(4)?
-        } else {
-            rest.strip_prefix('x')?.split_at_checked(2)?
-        };
-        out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
-        text = tail;
+pub(crate) fn unescape_js_name(text: &str) -> Option<String> {
+    decode_js_key(text, false)
+}
+
+// Only quoted and template keys accept identity escapes and continuations.
+// Keep the conservative escape set for identifiers and binding checks.
+pub(crate) fn unescape_js_literal(text: &str) -> Option<String> {
+    decode_js_key(text, true)
+}
+
+fn decode_js_key(mut text: &str, literal: bool) -> Option<String> {
+    if !text.contains('\\') {
+        return Some(text.to_owned());
     }
-    out.push_str(text);
-    Some(out)
+    // A literal can spell one character with two UTF-16 escapes, even
+    // across a line continuation. Decode the complete sequence so a lone
+    // surrogate never matches an identifier through a replacement character.
+    let mut units = Vec::with_capacity(text.len());
+    while let Some((part, rest)) = text.split_once('\\') {
+        units.extend(part.encode_utf16());
+        let escape = rest.chars().next()?;
+        text = &rest[escape.len_utf8()..];
+        let value = match escape {
+            'u' | 'x' => {
+                let (hex, tail) = match escape {
+                    'x' => text.split_at_checked(2)?,
+                    _ if text.starts_with('{') => text[1..].split_once('}')?,
+                    _ => text.split_at_checked(4)?,
+                };
+                text = tail;
+                let point = u32::from_str_radix(hex, 16).ok()?;
+                if literal && (0xd800..=0xdfff).contains(&point) {
+                    units.push(point as u16);
+                    continue;
+                }
+                char::from_u32(point)?
+            }
+            _ if !literal => return None,
+            '\r' => {
+                text = text.strip_prefix('\n').unwrap_or(text);
+                continue;
+            }
+            '\n' | '\u{2028}' | '\u{2029}' => continue,
+            'b' => '\u{8}',
+            'f' => '\u{c}',
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'v' => '\u{b}',
+            '0' if !text.starts_with(|c: char| c.is_ascii_digit()) => '\0',
+            '0'..='9' => return None,
+            other => other,
+        };
+        units.extend_from_slice(value.encode_utf16(&mut [0; 2]));
+    }
+    units.extend(text.encode_utf16());
+    String::from_utf16(&units).ok()
 }
 
 // Numeric property names undergo ToPropertyKey. A string such as "01"
@@ -1713,6 +1752,22 @@ mod tests {
             ]
             .map(|(n, s)| (n.to_owned(), s.to_owned()))
         );
+    }
+
+    #[test]
+    fn only_literal_keys_join_adjacent_surrogate_escapes() {
+        for key in [
+            r"a\uD801\uDC00z",
+            r"a\u{D801}\u{DC00}z",
+            r"a\u{10400}z",
+            "a\\uD801\\\n\\uDC00z",
+        ] {
+            assert_eq!(super::unescape_js_literal(key).as_deref(), Some("a𐐀z"));
+        }
+        for key in [r"\uD801", r"\uDC00", r"\uD801\u0041", r"\uD801\u{1DC00}"] {
+            assert_eq!(super::unescape_js_literal(key), None);
+        }
+        assert_eq!(super::unescape_js_name(r"\uD801\uDC00"), None);
     }
 
     #[test]

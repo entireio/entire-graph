@@ -3244,16 +3244,15 @@ A bound module supplies a free function with explicit type arguments.
 
 ### rust-generic-shadow
 
-**New core right** · 20 events
+**Resolved** · Both engines now resolve the trait bound.
 
 A type parameter hides a local named type with a same-named impl method.
 
 **Fixture** `cases/rust-same-expression-receiver, param`
 
-- **Old** CALLS concrete T.create exact 0.92 or name_only 0.62.
-- **New** No call to the concrete namesake.
-- **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. MIR invokes &lt;T as Factory>::create.
-- **Decision** A trait bound controls the dispatch, not the same-named item.
+- **Both** Link `T::create` to the method of the bound, excluding the concrete namesake.
+- **Reference** The compiler resolves the associated call through the type parameter's trait.
+- **Decision** Retire the four public events for the incorrect concrete target.
 - **Test** `lang/rust/member_lookup.rs::rust_generic_associated_calls_require_one_trait_bound`
 
 ### rust-generic-type
@@ -3372,15 +3371,15 @@ A nested function owns the only associated call.
 
 **Resolved** · originally **Both wrong** · 16 events
 
-A uniquely named associated function is called only inside a nested function but both routes assign a second call to the outer item.
+Both routes now attribute a uniquely named associated call only to the nested function that evaluates it.
 
 **Fixture** `rustc_nested_unique_preserves_old_path_evidence_and_alias_is_local, Item::make_unique inside nested`
 
 - **Old** Outer CALLS Item.make_unique import_resolved 0.86.
 - **New** Outer CALLS Item.make_unique name_only 0.68.
 - **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. Only nested calls Item::make_unique, and run has no call to that method.
-- **Decision** Only the nested body evaluates the expression. Retain old provenance for this shared false positive.
-- **Phase 2** [Candidate](phase2-candidates.md#phase-1-comparison)
+- **Decision** Both engines exclude nested items from the enclosing function's scan and keep the nested call's module evidence.
+- **Test** `lang/rust/path_calls.rs::rustc_nested_unique_preserves_old_path_evidence_and_alias_is_local`
 
 ### rust-noncalls
 
