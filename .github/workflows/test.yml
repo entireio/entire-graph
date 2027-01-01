@@ -267,6 +267,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - run: go build ./...
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.0.0
+        with: { python-version: "3.12" }
+      - name: Verify Graph and Entire can update settings concurrently
+        run: python -B scripts/test-settings-interop.py
 
   # Linux uses the same compile-once plan and coverage verifier as macOS.
   # Seed the first plan with macOS timings until Linux measurements are available.
