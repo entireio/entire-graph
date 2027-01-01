@@ -142,6 +142,11 @@ var commandArgSpecs = map[string]commandArgSpec{
 		repeatable: append([]string{"--kind"}, policyFlags...),
 		json:       jsonViaFormat,
 	},
+	"unused": {
+		values:     append([]string{"--status", "--in"}, graphLookupValueFlags...),
+		repeatable: append([]string{"--status"}, policyFlags...),
+		json:       jsonViaFormat,
+	},
 	"cycles": {
 		values:     importValueFlags,
 		repeatable: policyFlags,

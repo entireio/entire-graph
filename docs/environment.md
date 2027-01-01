@@ -15,7 +15,7 @@ reader, even on a cache hit. See the [command reference](commands.md) for flags.
 | --- | --- |
 | Indexing | `index`, `health` |
 | Record exports | `snapshot`, `symbols`, `edges` |
-| Lookups | `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`, `cycles`, `check-imports` |
+| Lookups | `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`, `unused`, `cycles`, `check-imports` |
 | Search | `query` and its alias `search` |
 | Change analysis | `diff`, its alias `analyze`, `commit`, `checkpoint`, `risk` |
 

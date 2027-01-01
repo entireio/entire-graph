@@ -24,7 +24,7 @@ var graphReadingCommands = [][]string{
 	{"explain", "--input-file", "-"},
 	{"file", "keep.go"},
 	{"path", "--from", "KeepThing", "--to", "Helper"},
-	{"entry-points"}, {"cycles"},
+	{"entry-points"}, {"unused"}, {"cycles"},
 	{"check-imports", "--from", "keep.go", "--forbid-import", "fmt"},
 	{"symbols"}, {"edges"}, {"snapshot"}, {"index", "--head"},
 	{"context", "--task", "KeepThing"}, {"store"}, {"health"},
