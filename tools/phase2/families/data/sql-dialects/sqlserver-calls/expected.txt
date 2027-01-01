@@ -1,0 +1,14 @@
+# Derived from MicrosoftDocs/sql-docs 57927aae8, docs/t-sql: execute, create-function.
+# No SQL Server was available to check it. File-level DEFINES edges are left out.
+function dbo.helper
+function dbo.twice
+function dbo.series
+function dbo.plain
+function dbo.named
+function dbo.queries
+function dbo.dynamic
+CALLS dbo.plain -> dbo.helper
+CALLS dbo.named -> dbo.helper
+CALLS dbo.queries -> dbo.twice
+CALLS dbo.queries -> dbo.series
+CALLS dbo.queries -> dbo.plain

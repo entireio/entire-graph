@@ -305,6 +305,8 @@ and for the linker. Where the two notes differ, that one is newer.
 
 The names are those on the branches of this trail on 1 January 2027.
 
+- **SQL Server.** `pipeline` gives `&sqlserver::PIPELINE`. In `sqlserver::RULES`,
+  `tables: Some(|src| TableSites { sites: references(src), ..TableSites::default() })`.
 - **PostgreSQL and SQLite.** Done, and an example to follow. `pipeline` gives
   their `PIPELINE`, and each `RULES` has `tables: Some(sites)`.
 

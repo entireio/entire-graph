@@ -1,0 +1,5 @@
+# Derived from MicrosoftDocs/sql-docs 57927aae8, docs/t-sql: create-table, create-procedure, update.
+# No SQL Server was available to check it. File-level DEFINES edges are left out.
+table dbo.Orders
+function dbo.helper
+USES_TYPE dbo.helper -> dbo.Orders
