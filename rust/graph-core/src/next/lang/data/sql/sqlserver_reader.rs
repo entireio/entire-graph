@@ -876,17 +876,18 @@ impl<'a> Script<'a> {
     /// Whether the SELECT or WITH at `i` writes a table. No view does, so this
     /// is no second query of one.
     fn writes(&self, i: usize, end: usize) -> bool {
-        if self.is(i, "with") {
-            let verb = self.verb(i, end);
-            return self.any(verb, &["insert", "update", "delete", "merge"]);
-        }
+        let changes: &[&str] = match self.is(i, "with") {
+            true => &["insert", "update", "delete", "merge"],
+            false => &["into"],
+        };
         let mut at = self.step(i);
-        while at < end && !self.any(at, &["from", "into"]) && !self.starts(at) {
+        // Another statement would read on from there, so stop.
+        while at < end && !self.any(at, &["from", "into", "with"]) && !self.starts(at) {
             #[cfg(test)]
             WORK.with(|work| work.set(work.get() + 1));
             at = self.step(at);
         }
-        at < end && self.is(at, "into")
+        at < end && self.any(at, changes)
     }
 
     /// Whether a query goes on at `i`, after a word that it uses as a name.

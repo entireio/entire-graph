@@ -1214,6 +1214,11 @@ fn the_ends_of_functions_are_found_in_linear_work() {
         ),
         ("CREATE VIEW v AS SELECT a", ", close, drop"),
         ("CREATE VIEW v AS SELECT a", " IF(a = 1, 2, 3)"),
+        (
+            "CREATE VIEW v AS SELECT a FROM t ",
+            "WITH c AS (SELECT 1 a), ",
+        ),
+        ("CREATE VIEW v AS SELECT a FROM t ", "SELECT a,, "),
     ] {
         let of = |n: usize| {
             let sql = format!("{head}{}", unit.repeat(n));
