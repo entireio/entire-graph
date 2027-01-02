@@ -518,14 +518,45 @@ fn go_template(src: &str, tags: &[Tag]) -> bool {
             .any(|t| t.kind == TagKind::Statement && !broken(t))
 }
 
-/// Whether a tag without its braces looks like `.Schema`, `$id` or `if .Extra`.
+/// Whether a tag without its braces looks like one of Go: an argument such as
+/// `.Schema`, `$id` or the `.A` of `if eq .A "b"`, a comment, or the name of a
+/// template. Only for a tag that is no Jinja.
 fn go_action(text: &str) -> bool {
     let text = text.trim();
-    let name = word(text.as_bytes()).len();
-    let argument = text[name..].trim_start();
-    // `a.b` is an attribute in Jinja, and `.b` an argument in Go.
-    let apart = name == 0 || argument.len() < text.len() - name;
-    apart && argument.starts_with(['.', '$'])
+    let bytes = text.as_bytes();
+    let name = word(bytes);
+    let named = matches!(name, b"define" | b"template" | b"block")
+        && text[name.len()..].trim_start().starts_with(['"', '`']);
+    if named || text.starts_with("/*") {
+        return true;
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' => match string_end(bytes, i) {
+                Some(end) => {
+                    i = end;
+                    continue;
+                }
+                None => return false,
+            },
+            c @ (b'.' | b'$') => {
+                let starts = i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'(';
+                let fits = bytes.get(i + 1).is_none_or(|n| {
+                    n.is_ascii_whitespace()
+                        || *n == b')'
+                        || word_byte(*n) && !n.is_ascii_digit()
+                        || c == b'$' && *n == b'.'
+                });
+                if starts && fits {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// The model or function that a file defines, named by the file: a query
@@ -3417,7 +3448,22 @@ insert into {{ .Schema }}.orders (id) select {{ .ID }} from customers;
         assert!(!found.iter().any(|r| r.ends_with("orders")), "{found:?}");
     }
     let query = "select id from {{ .Schema }}.orders where id = {{ $id }}";
-    assert!(projected("models/q.sql", query).entities.is_empty());
+    for query in [
+        query,
+        "select {{ if eq .A \"b\" }}a{{ else }}b{{ end }} from orders",
+        "select {{ printf \"%s\" .X }} from orders",
+        "{{ define \"q\" }}select 1{{ end }}",
+        "select {{ index .X 1 }}, {{ range $i, $e := .L }}1{{ end }} from orders",
+        "{{/* a comment */}} select 1 from orders",
+    ] {
+        let p = projected("models/q.sql", query);
+        assert!(p.entities.is_empty(), "{query}");
+        assert!(!p.problems.is_empty(), "{query}");
+    }
+    // This is an attribute of a variable in Jinja, and a file must not lose its
+    // model without a diagnostic.
+    let both = projected("models/q.sql", "select {{ (len .X) }} from orders");
+    assert!(both.entities.len() == 1 && both.problems.is_empty());
     for src in [
         // The folder of a project decides before the tags do.
         ("dbt_project.yml", "models/q.sql", query),
