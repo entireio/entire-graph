@@ -1050,3 +1050,64 @@ fn an_alias_in_a_subquery_never_names_the_written_table() {
         assert_eq!(sites(sql), expected, "{sql}");
     }
 }
+
+/// What a module holds ends before a statement that cannot be a part of it.
+#[test]
+fn a_view_or_function_ends_before_a_statement_it_cannot_hold() {
+    // corpus/case-1261
+    let sql = "CREATE VIEW dbo.CtlView AS\nSELECT Id FROM dbo.Orders;\n\n\
+         CREATE TABLE dbo.CtlTable (Id INT PRIMARY KEY);\n";
+    let p = super::prepare(sql.as_bytes(), SqlDialect::SqlServer);
+    let found: Vec<_> = p
+        .ddl
+        .iter()
+        .map(|e| (e.kind.as_ref(), e.name.as_str(), e.start_line, e.end_line))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("view", "dbo.CtlView", 1, 2),
+            ("table", "dbo.CtlTable", 4, 4)
+        ]
+    );
+    assert!(!known(sql).1);
+    assert!(known(&sql.replace("\n\nC", "\nGO\nC")).1);
+
+    let function = "CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1 END";
+    let inline = "CREATE FUNCTION f() RETURNS TABLE AS RETURN (SELECT 1 a)";
+    let external = "CREATE FUNCTION f(@x int) RETURNS int AS EXTERNAL NAME a.b.c";
+    let procedure = "CREATE PROC f AS EXTERNAL NAME a.b.c";
+    let open = "CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1";
+    for module in [function, inline, external, procedure, open] {
+        let sql = format!("{module} CREATE TABLE t (a int) CREATE INDEX i ON t (a)");
+        assert_eq!(
+            known(&sql),
+            (
+                ["function f", "table t", "index i"]
+                    .map(String::from)
+                    .to_vec(),
+                false
+            ),
+            "{sql}"
+        );
+    }
+    for next in [
+        "INSERT INTO t VALUES (1)",
+        "GRANT SELECT ON v TO r",
+        "EXEC q",
+        "IF 1 = 1 DROP TABLE u",
+    ] {
+        let sql = format!("CREATE VIEW v AS SELECT 1 a {next} CREATE TABLE t (a int)");
+        let expected = ["view v", "table t"].map(String::from).to_vec();
+        assert_eq!(known(&sql), (expected, false), "{sql}");
+    }
+    // A table in a procedure exists only when that runs.
+    assert_eq!(
+        known("CREATE PROC p AS SELECT 1 CREATE TABLE t (a int)"),
+        (vec!["function p".into()], true)
+    );
+    // A second query can be a damaged part of the view.
+    let sql = "CREATE VIEW v AS SELECT a FROM t UNOIN SELECT b FROM u";
+    let p = super::prepare(sql.as_bytes(), SqlDialect::SqlServer);
+    assert_eq!(p.ddl[0].source_end_byte, sql.len());
+}
