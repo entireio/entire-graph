@@ -1,0 +1,274 @@
+stats files=5 parsed=5 symbols=48 relations=155 partial_failures=1 completeness=degraded
+languages Ruby=semantic SQL=semantic
+failure E_PARSE_ERROR "partial.rb"  "tree-sitter syntax error nodes present: error ERROR at line 7 column 8 near \"= )\""
+file "api.rb" Ruby
+file "api_test.rb" Ruby
+file "partial.rb" Ruby
+file "schema.sql" SQL
+file "tasks.rake" Ruby
+external external:route:/account route "/account"
+external external:route:/accounts route "/accounts"
+external external:route:/active route "/active"
+external external:route:/add route "/add"
+external external:route:/agreed route "/agreed"
+external external:route:/api/list route "/api/list"
+external external:route:/api/users route "/api/users"
+external external:route:/class-read route "/class-read"
+external external:route:/clean route "/clean"
+external external:route:/cleanup route "/cleanup"
+external external:route:/configured route "/configured"
+external external:route:/confirmed route "/confirmed"
+external external:route:/create route "/create"
+external external:route:/details route "/details"
+external external:route:/directory route "/directory"
+external external:route:/directory/items route "/directory/items"
+external external:route:/download route "/download"
+external external:route:/drop route "/drop"
+external external:route:/edit route "/edit"
+external external:route:/entry route "/entry"
+external external:route:/exists route "/exists"
+external external:route:/feed route "/feed"
+external external:route:/frozen route "/frozen"
+external external:route:/global-read route "/global-read"
+external external:route:/grouped route "/grouped"
+external external:route:/groups/ route "/groups/"
+external external:route:/guarded route "/guarded"
+external external:route:/health route "/health"
+external external:route:/history route "/history"
+external external:route:/inspect route "/inspect"
+external external:route:/items route "/items"
+external external:route:/jobs route "/jobs"
+external external:route:/jobs/active route "/jobs/active"
+external external:route:/keyword-fetch route "/keyword-fetch"
+external external:route:/keyword-read route "/keyword-read"
+external external:route:/live route "/live"
+external external:route:/memo route "/memo"
+external external:route:/one route "/one"
+external external:route:/orders/#{id} route "/orders/#{id}"
+external external:route:/pages/index route "/pages/index"
+external external:route:/parsed route "/parsed"
+external external:route:/ping route "/ping"
+external external:route:/read route "/read"
+external external:route:/ready route "/ready"
+external external:route:/registered route "/registered"
+external external:route:/rename route "/rename"
+external external:route:/reports route "/reports"
+external external:route:/save route "/save"
+external external:route:/search?key= route "/search?key="
+external external:route:/selected route "/selected"
+external external:route:/send route "/send"
+external external:route:/stable route "/stable"
+external external:route:/start route "/start"
+external external:route:/state route "/state"
+external external:route:/summary route "/summary"
+external external:route:/two route "/two"
+external external:route:/updates route "/updates"
+external external:route:/users route "/users"
+external external:route:/welcome route "/welcome"
+external external:route:catalog route "catalog"
+external external:route:inbox route "inbox"
+external external:route:users/all route "users/all"
+symbol Ruby:api.rb:class:Api 1-78 "class Api"
+symbol Ruby:api.rb:method:Api.request 3-10 "def request" qualified "Api.request" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.varying 11-15 "def varying(id, host)" qualified "Api.varying" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.configured 16-23 "def configured" qualified "Api.configured" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.routes 24-26 "def routes" qualified "Api.routes" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.connect 27-34 "def connect" qualified "Api.connect" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.change 35-43 "def change(client, cache)" qualified "Api.change" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.joined 44-51 "def joined(key)" qualified "Api.joined" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.hosts 52-61 "def hosts(host, path)" qualified "Api.hosts" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.verbs 62-73 "def verbs(client, path)" qualified "Api.verbs" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:method:Api.required 74-77 "def required(http:, client:)" qualified "Api.required" in Ruby:api.rb:class:Api
+symbol Ruby:api.rb:module:Boot 79-81 "module Boot"
+symbol Ruby:api.rb:class:LateRequests 83-91 "class LateRequests"
+symbol Ruby:api.rb:method:LateRequests.load 84-88 "def load" qualified "LateRequests.load" in Ruby:api.rb:class:LateRequests
+symbol Ruby:api.rb:class:PartialRequests 93-101 "class PartialRequests"
+symbol Ruby:api.rb:method:PartialRequests.load 94-100 "def load" qualified "PartialRequests.load" in Ruby:api.rb:class:PartialRequests
+symbol Ruby:api.rb:class:SharedRequests 103-110 "class SharedRequests"
+symbol Ruby:api.rb:method:SharedRequests.load 104-109 "def load" qualified "SharedRequests.load" in Ruby:api.rb:class:SharedRequests
+symbol Ruby:api.rb:class:ConditionalRequests 112-133 "class ConditionalRequests"
+symbol Ruby:api.rb:method:ConditionalRequests.load 113-122 "def load(secure)" qualified "ConditionalRequests.load" in Ruby:api.rb:class:ConditionalRequests
+symbol Ruby:api.rb:method:ConditionalRequests.select 123-132 "def select(mode)" qualified "ConditionalRequests.select" in Ruby:api.rb:class:ConditionalRequests
+symbol Ruby:api.rb:class:RequestPaths 135-168 "class RequestPaths"
+symbol Ruby:api.rb:method:RequestPaths.load 136-140 "def load" qualified "RequestPaths.load" in Ruby:api.rb:class:RequestPaths
+symbol Ruby:api.rb:method:RequestPaths.capture 141-147 "def capture(active, items)" qualified "RequestPaths.capture" in Ruby:api.rb:class:RequestPaths
+symbol Ruby:api.rb:method:RequestPaths.repeat 148-158 "def repeat(active, more)" qualified "RequestPaths.repeat" in Ruby:api.rb:class:RequestPaths
+symbol Ruby:api.rb:method:RequestPaths.check 159-167 "def check(active, valid)" qualified "RequestPaths.check" in Ruby:api.rb:class:RequestPaths
+symbol Ruby:api.rb:class:Iterations 169-186 "class Iterations"
+symbol Ruby:api.rb:method:Iterations.request 170-185 "def request(more, result)" qualified "Iterations.request" in Ruby:api.rb:class:Iterations
+symbol Ruby:api.rb:class:Destinations 187-198 "class Destinations"
+symbol Ruby:api.rb:method:Destinations.load 188-197 "def load(cache)" qualified "Destinations.load" in Ruby:api.rb:class:Destinations
+symbol Ruby:api.rb:class:ReceiverEvidence 199-212 "class ReceiverEvidence"
+symbol Ruby:api.rb:method:ReceiverEvidence.load 200-211 "def load(client)" qualified "ReceiverEvidence.load" in Ruby:api.rb:class:ReceiverEvidence
+symbol Ruby:api.rb:class:FrozenLiterals 213-224 "class FrozenLiterals"
+symbol Ruby:api.rb:method:FrozenLiterals.load 214-223 "def load(db, arg)" qualified "FrozenLiterals.load" in Ruby:api.rb:class:FrozenLiterals
+symbol Ruby:api.rb:class:QueryCleanup 225-238 "class QueryCleanup"
+symbol Ruby:api.rb:method:QueryCleanup.read 226-231 "def read(db)" qualified "QueryCleanup.read" in Ruby:api.rb:class:QueryCleanup
+symbol Ruby:api.rb:method:QueryCleanup.list 232-237 "def list(db)" qualified "QueryCleanup.list" in Ruby:api.rb:class:QueryCleanup
+symbol Ruby:api.rb:class:QueryWhitespace 240-253 "class QueryWhitespace"
+symbol Ruby:api.rb:method:QueryWhitespace.collapse 241-243 "def collapse(db)" qualified "QueryWhitespace.collapse" in Ruby:api.rb:class:QueryWhitespace
+symbol Ruby:api.rb:method:QueryWhitespace.expand 244-246 "def expand(db)" qualified "QueryWhitespace.expand" in Ruby:api.rb:class:QueryWhitespace
+symbol Ruby:api.rb:method:QueryWhitespace.heredoc 247-252 "def heredoc(db)" qualified "QueryWhitespace.heredoc" in Ruby:api.rb:class:QueryWhitespace
+symbol Ruby:api_test.rb:class:RequestTest 1-7 "class RequestTest"
+symbol Ruby:api_test.rb:test:reads 2-6 "test \"reads\"" in Ruby:api_test.rb:class:RequestTest
+symbol Ruby:partial.rb:class:Valid 1-6 "class Valid"
+symbol Ruby:partial.rb:method:Valid.clean 2-5 "def clean" qualified "Valid.clean" in Ruby:partial.rb:class:Valid
+symbol SQL:schema.sql:table:books 1-1 "CREATE TABLE books(id int)"
+symbol SQL:schema.sql:table:notes 2-2 "CREATE TABLE notes(id int)"
+symbol Ruby:tasks.rake:task:download 1-4 "task :download"
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.change exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.configured exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.connect exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.hosts exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.joined exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.request exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.required exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.routes exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.varying exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.verbs exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:ConditionalRequests -> Ruby:api.rb:method:ConditionalRequests.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:ConditionalRequests -> Ruby:api.rb:method:ConditionalRequests.select exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Destinations -> Ruby:api.rb:method:Destinations.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:FrozenLiterals -> Ruby:api.rb:method:FrozenLiterals.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Iterations -> Ruby:api.rb:method:Iterations.request exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:LateRequests -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:PartialRequests -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:QueryCleanup -> Ruby:api.rb:method:QueryCleanup.list exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:QueryCleanup -> Ruby:api.rb:method:QueryCleanup.read exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:QueryWhitespace -> Ruby:api.rb:method:QueryWhitespace.collapse exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:QueryWhitespace -> Ruby:api.rb:method:QueryWhitespace.expand exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:QueryWhitespace -> Ruby:api.rb:method:QueryWhitespace.heredoc exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:ReceiverEvidence -> Ruby:api.rb:method:ReceiverEvidence.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.capture exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.check exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.repeat exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:SharedRequests -> Ruby:api.rb:method:SharedRequests.load exact 1 file/symbol
+CONTAINS Ruby:api_test.rb:class:RequestTest -> Ruby:api_test.rb:test:reads exact 1 file/symbol
+CONTAINS Ruby:partial.rb:class:Valid -> Ruby:partial.rb:method:Valid.clean exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:Api exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:ConditionalRequests exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:Destinations exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:FrozenLiterals exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:Iterations exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:LateRequests exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:PartialRequests exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:QueryCleanup exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:QueryWhitespace exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:ReceiverEvidence exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:RequestPaths exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:SharedRequests exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.change exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.configured exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.connect exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.hosts exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.joined exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.request exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.required exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.routes exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.varying exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Api.verbs exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:ConditionalRequests.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:ConditionalRequests.select exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Destinations.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:FrozenLiterals.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Iterations.request exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:QueryCleanup.list exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:QueryCleanup.read exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:QueryWhitespace.collapse exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:QueryWhitespace.expand exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:QueryWhitespace.heredoc exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:ReceiverEvidence.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.capture exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.check exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.repeat exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:SharedRequests.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:module:Boot exact 1 file/symbol
+DEFINES file:api_test.rb -> Ruby:api_test.rb:class:RequestTest exact 1 file/symbol
+DEFINES file:api_test.rb -> Ruby:api_test.rb:test:reads exact 1 file/symbol
+DEFINES file:partial.rb -> Ruby:partial.rb:class:Valid exact 1 file/symbol
+DEFINES file:partial.rb -> Ruby:partial.rb:method:Valid.clean exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:books exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:notes exact 1 file/symbol
+DEFINES file:tasks.rake -> Ruby:tasks.rake:task:download exact 1 file/symbol
+HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/registered pattern 0.7 external/route
+HANDLES_ROUTE Ruby:api.rb:method:Api.routes -> external:route:/registered pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/active pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/jobs pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.configured -> external:route:/configured pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.configured -> external:route:/memo pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.configured -> external:route:/users pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.connect -> external:route:/health pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.connect -> external:route:/ping pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.connect -> external:route:/updates pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/details pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/entry pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/jobs/active pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/reports pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/users pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/api/users pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/pages/index pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/api/list pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/grouped pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/history pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/parsed pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.request -> external:route:/stable pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.required -> external:route:/keyword-fetch pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.required -> external:route:/keyword-read pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/live pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/orders/#{id} pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.varying -> external:route:/ready pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/add pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/drop pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/edit pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/exists pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/feed pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/items pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/rename pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/state pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.load -> external:route:/agreed pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.load -> external:route:/guarded pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.select -> external:route:/selected pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/create pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/inspect pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/one pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/two pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/users pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:catalog pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:users/all pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/frozen pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Iterations.request -> external:route:/cleanup pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Iterations.request -> external:route:/confirmed pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/directory pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/directory/items pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/accounts pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/groups/ pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/search?key= pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/users pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/account pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/save pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/send pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:inbox pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:RequestPaths.load -> external:route:/summary pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:RequestPaths.load -> external:route:/welcome pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:SharedRequests.load -> external:route:/class-read pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:SharedRequests.load -> external:route:/global-read pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:module:Boot -> external:route:/start pattern 0.7 external/route
+HTTP_CALLS Ruby:api_test.rb:test:reads -> external:route:/read pattern 0.7 external/route
+HTTP_CALLS Ruby:partial.rb:method:Valid.clean -> external:route:/clean pattern 0.7 external/route
+HTTP_CALLS Ruby:tasks.rake:task:download -> external:route:/download pattern 0.7 external/route
+USES_TYPE Ruby:api.rb:method:FrozenLiterals.load -> SQL:schema.sql:table:books name_only 0.8 module/symbol
+USES_TYPE Ruby:api.rb:method:Iterations.request -> SQL:schema.sql:table:books name_only 0.8 module/symbol
+USES_TYPE Ruby:api.rb:method:QueryCleanup.list -> SQL:schema.sql:table:notes name_only 0.8 module/symbol
+USES_TYPE Ruby:api.rb:method:QueryCleanup.read -> SQL:schema.sql:table:books name_only 0.8 module/symbol
+USES_TYPE Ruby:api.rb:method:QueryWhitespace.collapse -> SQL:schema.sql:table:books name_only 0.8 module/symbol
+USES_TYPE Ruby:api.rb:method:QueryWhitespace.expand -> SQL:schema.sql:table:books name_only 0.8 module/symbol
+USES_TYPE Ruby:api.rb:method:QueryWhitespace.expand -> SQL:schema.sql:table:notes name_only 0.8 module/symbol
+USES_TYPE Ruby:api.rb:method:QueryWhitespace.heredoc -> SQL:schema.sql:table:notes name_only 0.8 module/symbol
+USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books name_only 0.8 module/symbol
+USES_TYPE Ruby:partial.rb:method:Valid.clean -> SQL:schema.sql:table:books name_only 0.8 module/symbol
+USES_TYPE Ruby:tasks.rake:task:download -> SQL:schema.sql:table:books name_only 0.8 module/symbol
+records sha256 df268b82cc8b36930f3cf1109951a176ae6eb3fdac0a503d85ef6b67c6d2b606

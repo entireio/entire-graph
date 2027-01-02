@@ -526,6 +526,9 @@ Relation vocabulary:
   determines where to look up both tables. Tests and fixtures use only
   test and fixture tables. Production constraints use only production
   tables. A view cannot be a foreign key target.
+  Ruby query literals use the same read and write evidence. A literal
+  `self.table_name` assignment adds `orm_table` evidence from the class.
+  See [Ruby SQL and HTTP dependencies](language-support.md#ruby-sql-and-http-dependencies).
   In full-profile TypeScript snapshots, the Rust engine uses `signature`
   evidence for callable annotations and `body` evidence for references
   inside the callable, including local annotations, casts, type arguments
@@ -599,6 +602,8 @@ Relation vocabulary:
   that static route has a local handler/boundary in the snapshot, the provider
   also emits a direct pattern-resolved `CALLS` edge from the client symbol to
   that handler/boundary symbol.
+  In Ruby, `fetch` requires a client receiver. Environment, hash and cache
+  lookups yield no request even when the key is a URL.
   A desktop bridge call is the same kind of crossing without a path: in the
   full profile, a JavaScript or TypeScript `invoke("name", ...)` gets an
   `exact` `CALLS` edge (confidence 0.9, evidence `desktop_command_match`

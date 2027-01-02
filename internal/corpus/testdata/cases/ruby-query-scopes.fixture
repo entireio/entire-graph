@@ -1,0 +1,110 @@
+fixture-archive v1
+file "schema.sql" 136
+CREATE TABLE app.books(id int);
+CREATE TABLE authors(id int);
+CREATE TABLE recent(id int);
+CREATE VIEW listed AS SELECT * FROM authors;
+
+file "reader.rb" 2075
+class Reader
+  def temporary
+    db.execute("CREATE TEMP TABLE books(id int); SELECT * FROM app.books")
+    db.execute("SELECT * FROM books")
+  end
+  def query
+    db.execute("SELECT * FROM books")
+    db.execute("CREATE TABLE archive.books(id int)")
+  end
+  def ctes
+    db.execute("WITH recent(id) AS (VALUES (1)) SELECT * FROM recent JOIN authors ON true")
+    db.execute("WITH recent AS (TABLE listed) SELECT * FROM recent")
+    db.execute("WITH recent AS ((SELECT * FROM app.books) UNION (SELECT * FROM authors)) SELECT * FROM recent")
+  end
+  def messages
+    logger.debug { "SELECT * FROM authors" }
+    logger.info do
+      "SELECT * FROM listed"
+    end
+  end
+  def escaped
+    logger.info(db.execute("SELECT * FROM\s\x61uthors"))
+  end
+  def quoted
+    db.execute('SELECT * FROM authors WHERE name = \'active\'')
+    db.execute(%q{SELECT * FROM listed WHERE name = 'a\}b'})
+  end
+  def spans
+    Tracing.trace("db") do
+      rows = conn.select_all("SELECT * FROM authors")
+    end
+    error do
+      rows = conn.select_rows("SELECT * FROM listed")
+    end
+    App.logger.trace { "SELECT * FROM recent" }
+    @logger.error { "SELECT * FROM app.books" }
+  end
+  def distinct
+    db.execute('WITH "Authors" AS (SELECT 1) SELECT * FROM authors')
+    db.execute('WITH RECURSIVE q AS (SELECT * FROM listed), "Listed" AS (SELECT 1) SELECT * FROM q')
+  end
+  def hidden
+    db.execute('WITH AUTHORS AS (SELECT 1) SELECT * FROM "authors"')
+    db.execute('WITH "listed" AS (SELECT 1) SELECT * FROM LISTED')
+  end
+  def tagged
+    App.logger.tagged("req").debug { "SELECT * FROM authors" }
+    log_for(self).info do
+      "SELECT * FROM listed"
+    end
+    Tracing.tagged("req").trace { conn.select_all("SELECT * FROM recent") }
+    App.logger.tagged("req") { conn.select_rows("SELECT * FROM app.books") }
+  end
+end
+
+class Writes
+  def update
+    db.execute("UPDATE authors AS authors SET id = 1")
+  end
+  def clear
+    db.execute("DELETE FROM authors AS authors WHERE id = 1")
+  end
+  def indirect
+    db.execute("UPDATE authors SET id = 1 FROM recent AS authors")
+  end
+end
+file "arguments.rb" 940
+class Arguments
+  def write
+    conn.exec_params("INSERT INTO authors(id) VALUES ($1)", ["SELECT * FROM recent"])
+  end
+  def template
+    find_by_sql(["SELECT * FROM app.books WHERE id = ?", "SELECT * FROM authors"])
+  end
+  def nested
+    db.exec_query("SELECT * FROM listed", "SELECT * FROM authors",
+                  [{sql: "SELECT * FROM recent", id: db.select_value("SELECT id FROM app.books")}])
+  end
+  def options(stmt)
+    db.execute(stmt, params: {query: ["SELECT * FROM authors"]})
+    db.execute("SELECT * FROM trials")
+  end
+  def wrappers(conn)
+    run_query(conn, "SELECT * FROM authors", ["SELECT * FROM recent"])
+    exec_sql(conn, "SELECT * FROM app.books")
+    run_statement("read", conn, sql: "SELECT * FROM listed", options: {query: "SELECT * FROM recent"})
+  end
+  def dynamic(stmt)
+    db.exec_query(stmt, "SELECT * FROM authors", ["SELECT * FROM recent"])
+    find_by_sql([stmt, "SELECT * FROM listed"])
+  end
+end
+
+file "schema_test.sql" 29
+CREATE TABLE trials(id int);
+
+file "test/reader_test.rb" 113
+class ReadTest
+  test "lookup" do
+    db.exec_params("SELECT * FROM trials", ["SELECT * FROM authors"])
+  end
+end

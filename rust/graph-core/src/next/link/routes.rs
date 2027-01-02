@@ -234,6 +234,12 @@ fn annotation_lines(
     }
 }
 
+pub(crate) fn route_call() -> &'static crate::next::pattern::Regex {
+    re!(
+        r"(?i)\b(?:get|post|put|patch|delete|head|options|route|handle|handlefunc|group|mapping|getmapping|postmapping|putmapping|deletemapping|patchmapping|requestmapping)\s*\("
+    )
+}
+
 pub fn scan(
     source: &str,
     block: &str,
@@ -255,9 +261,7 @@ pub fn scan(
         annotations
     } else {
         let mut seen = BTreeSet::new();
-        let call = re!(
-            r"(?i)\b(?:get|post|put|patch|delete|head|options|route|handle|handlefunc|group|mapping|getmapping|postmapping|putmapping|deletemapping|patchmapping|requestmapping)\s*\("
-        );
+        let call = route_call();
         let client = re!(
             r"(?i)(\bfetch\s*\(|\baxios\b|\brequests\s*\.|\bhttpx\b|\bhttp::\s*(get|post|put|patch|delete|head)\s*\(|\bhttp\.(get|post|put|patch|delete|head)\b|\.(get|post|put|patch|delete|head)(?:fromjson|asjson)?async(?:<[^>]+>)?\s*\(|\bhttpclient\b|\bresttemplate\b|\bwebclient\b|\bgot\s*\(|\bky\s*\()"
         );

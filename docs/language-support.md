@@ -609,6 +609,72 @@ callback. The resolver omits the `CALLS` edge to the module's `descend`.
 In the full profile, passing a parameter `x` this way can still produce
 an incorrect `DATA_FLOWS` edge to that method.
 
+## Ruby SQL and HTTP dependencies
+
+In the full profile, a Ruby method that reads a SQL table or view in a
+literal query gets a `USES_TYPE` edge to that declaration. Writes use the
+same relation. The enclosing class owns a literal `self.table_name` mapping.
+For example, `self.table_name = "orders"` links the class to `orders`, and
+a method containing `db.execute("SELECT * FROM items WHERE id = #{id}")`
+links that method to `items`. The evidence distinguishes `orm_table`,
+`sql_read` and `sql_write`.
+
+The reader follows quoted strings, heredocs and concatenations. It decodes
+escaped delimiters and backslashes in single-quoted strings. A value
+can vary while the table stays known. A dynamic table name, a name hidden
+by a common table expression or an ambiguous declaration gets no link.
+Common table expressions follow the case rules for table references.
+For example, `"Users"` and `users` are distinct, while `USERS` and
+`users` refer to the same unquoted name.
+A local table creation hides later reads of the same qualified name in
+that declaration. Lazy messages from a logger or a tagged logger add
+no links. Queries inside tracing blocks, error handlers and test bodies
+still count. The reader distinguishes a statement from its name, bind
+values and options. A wrapper such as `run_query(conn, "SELECT * FROM users")`
+can take a connection or label before the statement. For calls with a
+known statement position, later arguments stay data even when the statement
+is dynamic. In a query template array, only the first element is
+the statement. An executed query nested in a bind value still counts.
+Production queries and mappings cannot use test-only declarations.
+
+Ruby `fetch` needs a client receiver and a path or URL for `HTTP_CALLS`.
+The resolver recognizes client names, constructors, local aliases and
+the client a session yields to its block. A persistent client or one
+initialized with `||=` can also issue requests. In fast and full profiles,
+calling a client does not register a route on the enclosing class or
+method. The resolver follows literal paths through local bindings,
+constants, parentheses, concatenation, URI parsing and literal array joins.
+For example, `HTTP.get(["/api", "users"].join("/"))` requests `/api/users`.
+A dynamic array item or separator makes the joined path unknown.
+For literal request paths, SQL statements and table names, `.freeze`
+and `.freeze()` preserve the value. Arguments or a block prevent
+the resolver from treating the call as a literal.
+SQL queries also retain their table links through indentation cleanup,
+trimming and copying. For substitutions, both the matched text and its
+replacement must be known, nonempty whitespace. The reader applies
+supported operations in order before interpreting SQL comments and
+quoted names. For example, replacing a newline with a space extends a
+`--` comment through the following line. Dynamic substitutions and
+excessive expansion leave the dependency unresolved.
+Relative paths require a known HTTP API, a client constructed from one
+or an alias of that client. A receiver identified only by name needs a
+path starting with `/` or an HTTP or HTTPS URL. Requests keep the verb
+from the method or the explicit verb in `request(verb, url)`, including
+OPTIONS and TRACE.
+A client that accepts multiple URLs can link each positional target
+in one call, including writes. Named body and header options stay data.
+
+The class methods `Net::HTTP.get` and `Net::HTTP.get_response` accept a URI
+or a host followed by a path. Headers, request bodies and lookup defaults
+do not supply the request path.
+A key passed to an environment, hash or cache lookup can itself look like
+a URL. That lookup creates no request. In a request such as
+`HTTP.get(ENV.fetch("HOST") + "/items")`, the path is `/items`.
+
+A task, test or module can own its own requests and SQL dependencies.
+When a file contains a syntax error, valid statements elsewhere in the
+file can still provide links alongside the parse diagnostic.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including

@@ -38,7 +38,7 @@ fn catalog(inv: &Inventory) -> Catalog<'_> {
 }
 
 /// A dependency on the row type a table or view defines.
-fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation {
+pub(crate) fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation {
     Relation {
         record_type: "relation",
         from_id: from.into(),
@@ -64,6 +64,10 @@ fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation
 pub(super) struct Tables<'a>(Catalog<'a>);
 
 impl<'a> Tables<'a> {
+    pub(super) fn catalog(&self) -> &Catalog<'a> {
+        &self.0
+    }
+
     pub(super) fn new(inv: &'a Inventory) -> Self {
         Self(catalog(inv))
     }
@@ -140,6 +144,10 @@ mod tests {
     use super::*;
 
     fn dependencies(full: bool, sources: &[(&str, &str)]) -> Vec<Relation> {
+        links(full, sources, "USES_TYPE")
+    }
+
+    fn links(full: bool, sources: &[(&str, &str)], kind: &str) -> Vec<Relation> {
         let mut inv = Inventory {
             full,
             key: "local/sql".into(),
@@ -149,7 +157,7 @@ mod tests {
             let mut f = File {
                 id: format!("file:{path}"),
                 path: path.into(),
-                language: "SQL".into(),
+                language: if path.ends_with(".rb") { "Ruby" } else { "SQL" }.into(),
                 content: src.as_bytes().to_vec(),
                 ..Default::default()
             };
@@ -162,7 +170,7 @@ mod tests {
         let failures = resolve_masked(
             &inv,
             &mut |r| {
-                if r.kind == "USES_TYPE" {
+                if r.kind == kind {
                     edges.push(r)
                 }
             },
@@ -171,6 +179,1391 @@ mod tests {
         );
         assert!(failures.is_empty(), "{failures:?}");
         edges
+    }
+
+    #[test]
+    fn ruby_query_owners_and_literal_mappings() {
+        let sources = [
+            ("schema.sql", "CREATE TABLE users(id int); CREATE TABLE orders(id int); CREATE VIEW active AS SELECT * FROM users;"),
+            ("a.rb", "class Usr < ApplicationRecord\n  self.table_name = \"users\"\n  def all\n    connection.execute(<<~SQL)\n      SELECT * FROM orders\n      WHERE id = #{id}\n    SQL\n  end\n  def one; find_by_sql(\"SELECT * FROM active\"); end\n  def bad; find_by_sql(\"SELECT * FROM #{t}\"); end\n  def said; puts \"SELECT * FROM users\"; end\nend\n"),
+        ];
+        let mut rows: Vec<_> = dependencies(true, &sources)
+            .into_iter()
+            .filter(|r| r.from_id.contains(":Ruby:"))
+            .map(|r| {
+                format!(
+                    "{} -> {}",
+                    r.from_id.split(":a.rb:").last().unwrap(),
+                    r.to_id.split(":schema.sql:").last().unwrap()
+                )
+            })
+            .collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                "class:Usr -> table:users",
+                "method:Usr.all -> table:orders",
+                "method:Usr.one -> view:active"
+            ]
+        );
+        assert!(dependencies(false, &sources).is_empty());
+    }
+
+    #[test]
+    fn ruby_queries_keep_evidence_and_exclude_shadowed_or_test_tables() {
+        let rows = dependencies(
+            true,
+            &[
+                ("schema.sql", "CREATE TABLE entries(id int);"),
+                ("schema_test.sql", "CREATE TABLE sample(id int);"),
+                (
+                    "read.rb",
+                    r#"class Reader
+  def run
+    db.execute(%q{SELECT * FROM entries})
+    db.execute("UPDATE entries SET id = 4")
+    db.execute("SELECT * FROM sample")
+    db.execute("WITH entries AS (SELECT 1) SELECT * FROM entries")
+    db.execute("SELECT * FROM entries#{suffix}")
+    logger.info("SELECT * FROM entries")
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].evidence.len(), 2);
+    }
+
+    #[test]
+    fn ruby_requests_follow_bindings_and_the_order_of_evaluation() {
+        let mut paths: Vec<_> = links(
+            true,
+            &[(
+                "read.rb",
+                r#"class Reader
+  BASE = "/api".freeze
+  def run(client, cache, requests)
+    path = "/list"
+    HTTP.get(BASE + path)
+    HTTP.get(("/nested"))
+    HTTP.get("/ready?token=#{token}")
+    HTTP.get("/orders/#{id}")
+    HTTP.get("https://internal" + "/status")
+    HTTP.get(ENV.fetch("/unknown"))
+    client = client.get("/jobs")
+    client.fetch("/wrong")
+    client, cache = {}, ApiClient.new
+    client.fetch("/hash")
+    cache.fetch("/active")
+    [1].each { |cache| cache = {} }
+    cache.fetch("/still-active")
+    [1].each { cache = {} }
+    cache.fetch("/stale")
+    requests.fetch("/pending")
+    self.client.fetch("/explicit")
+    Net::HTTP.start("internal") { |session| session.get("/open") }
+    http = Net::HTTP.start("internal")
+    http.post("/post", "body")
+    Net::HTTP.get(URI.parse("https://internal/parsed"))
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        )
+        .into_iter()
+        .map(|r| r.to_id)
+        .collect();
+        paths.sort();
+        let expected = [
+            "/active",
+            "/api/list",
+            "/explicit",
+            "/jobs",
+            "/nested",
+            "/open",
+            "/orders/#{id}",
+            "/parsed",
+            "/post",
+            "/ready",
+            "/status",
+            "/still-active",
+        ]
+        .map(|p| format!("external:route:{p}"));
+        assert_eq!(paths, expected);
+    }
+
+    #[test]
+    fn ruby_sql_creation_order_escapes_and_lazy_logs() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE app.books(id int); CREATE TABLE authors(id int);",
+                ),
+                (
+                    "read.rb",
+                    r#"class Reader
+  def local
+    db.execute("CREATE TEMP TABLE books(id int); SELECT * FROM books")
+    db.execute("SELECT * FROM app.books")
+    db.execute("SELECT * FROM books")
+  end
+  def elsewhere
+    db.execute("SELECT * FROM books")
+    db.execute("CREATE TABLE archive.books(id int)")
+  end
+  def messages
+    logger.debug { "SELECT * FROM authors" }
+    logger.info do
+      "SELECT * FROM authors"
+    end
+  end
+  def escaped
+    logger.info(db.execute("SELECT * FROM\sauthors"))
+    db.execute("SELECT * FROM \x61uthors")
+    db.execute("SELECT * FROM \u0061uthors")
+  end
+end"#,
+                ),
+            ],
+        );
+        let mut facts: Vec<_> = rows
+            .iter()
+            .map(|r| (r.from_id.rsplit(':').next().unwrap(), r.evidence.len()))
+            .collect();
+        facts.sort();
+        assert_eq!(
+            facts,
+            [
+                ("Reader.elsewhere", 1),
+                ("Reader.escaped", 3),
+                ("Reader.local", 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_sql_cleanup_precedes_comment_and_identifier_parsing() {
+        let schema = r#"CREATE TABLE users(id int); CREATE TABLE audit(id int);
+CREATE TABLE "active users"(id int); CREATE TABLE "active  users"(id int);"#;
+        let src = r#"class Reader
+  def collapse(db)
+    db.execute("SELECT * FROM users -- note\n JOIN audit ON true".gsub(/\s+/, " "))
+  end
+  def expand(db)
+    db.execute("SELECT * FROM users -- note\t JOIN audit ON true".tr("\t", "\n"))
+  end
+  def first(db)
+    db.execute("SELECT * FROM users -- note\n JOIN audit ON true".sub(/\s+/, " "))
+  end
+  def chain(db)
+    db.execute(("SELECT * FROM users --" + " note\n JOIN audit ON true").tr("\n", "\t").gsub("\t", " "))
+  end
+  def quoted(db)
+    db.execute("SELECT '-- JOIN audit' FROM \"active  users\"".squish)
+  end
+  def unchanged(db)
+    db.execute("SELECT * FROM users /* JOIN audit */".gsub("\t", " "))
+  end
+  def clean(db)
+    db.execute(<<~SQL.squish)
+      SELECT * FROM users -- remaining text
+      JOIN audit ON true
+    SQL
+  end
+end"#;
+        let mut rows: Vec<_> = dependencies(true, &[("schema.sql", schema), ("reader.rb", src)])
+            .into_iter()
+            .filter(|r| r.from_id.contains(":Ruby:"))
+            .map(|r| {
+                format!(
+                    "{} {}",
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap()
+                )
+            })
+            .collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                "Reader.chain users",
+                "Reader.clean users",
+                "Reader.collapse users",
+                "Reader.expand audit",
+                "Reader.expand users",
+                "Reader.first audit",
+                "Reader.first users",
+                "Reader.quoted active users",
+                "Reader.unchanged users"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_sql_cleanup_keeps_statements_without_promoting_replacements() {
+        let schema = "CREATE TABLE books(id int); CREATE TABLE notes(id int);";
+        for expression in [
+            r#"db.execute(<<-SQL.strip_heredoc)
+      SELECT * FROM books
+    SQL"#,
+            r#"find_by_sql(<<~SQL.gsub(/\s+/, " "))
+      SELECT * FROM books
+    SQL"#,
+            r#"db.execute("SELECT * FROM books".lstrip().rstrip.chomp)"#,
+            r#"db.execute("SELECT * FROM books".tr("\n", " "))"#,
+            r#"run_query(db, "SELECT * FROM books".dup, "SELECT * FROM notes")"#,
+        ] {
+            let src = format!("class Reader\n  def read(db)\n    {expression}\n  end\nend");
+            let rows = dependencies(true, &[("schema.sql", schema), ("reader.rb", &src)]);
+            assert_eq!(rows.len(), 1, "{expression}");
+            assert!(rows[0].to_id.ends_with(":table:books"), "{expression}");
+        }
+        let src = r#"class Reader
+  def read(db, key)
+    db.execute("SELECT * FROM books".gsub("books", "notes"))
+    db.execute("SELECT * FROM books".tr("b", "c"))
+    db.execute("SELECT * FROM books".gsub(/\S+/, " "))
+    db.execute("SELECT * FROM books".gsub(/\s+/, ""))
+    db.execute("SELECT * FROM books".strip_heredoc(key))
+    db.execute("SELECT * FROM books".chomp { key })
+    db.execute(key, "SELECT * FROM notes".dup)
+  end
+end"#;
+        assert!(dependencies(true, &[("schema.sql", schema), ("reader.rb", src)]).is_empty());
+    }
+
+    #[test]
+    fn ruby_freeze_preserves_only_an_unmodified_receiver() {
+        let sources = [
+            ("schema.sql", "CREATE TABLE users(id int); CREATE TABLE books(id int); CREATE TABLE payload(id int);"),
+            ("client.rb", r#"class Reader
+  self.table_name = "users".freeze()
+  def load(db, arg)
+    HTTP.get("/users".freeze())
+    HTTP.get("/plain".freeze)
+    HTTP.get(("/nested".freeze()).freeze( # no arguments
+    ))
+    HTTP.get("/ignored".freeze(arg))
+    HTTP.get("/proc".freeze(&arg))
+    HTTP.get("/block".freeze { arg })
+    HTTP.get("/other".reverse())
+    db.execute("SELECT * ".freeze() + "FROM books".freeze)
+    run_query(db, "SELECT * FROM users".freeze())
+    db.execute("SELECT * FROM payload".freeze(arg))
+    db.execute("SELECT * FROM payload".freeze { arg })
+    db.execute("SELECT * FROM payload".reverse())
+    run_query(db, "SELECT * FROM payload".strip(arg))
+    db.execute(arg, "SELECT * FROM payload".freeze())
+  end
+end"#),
+        ];
+        let mut paths: Vec<_> = links(true, &sources, "HTTP_CALLS")
+            .into_iter()
+            .map(|r| r.to_id)
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "external:route:/nested",
+                "external:route:/plain",
+                "external:route:/users"
+            ]
+        );
+        let mut reads: Vec<_> = dependencies(true, &sources)
+            .into_iter()
+            .map(|r| {
+                format!(
+                    "{} {}",
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap()
+                )
+            })
+            .collect();
+        reads.sort();
+        assert_eq!(
+            reads,
+            ["Reader users", "Reader.load books", "Reader.load users"]
+        );
+    }
+
+    #[test]
+    fn ruby_request_contract_selects_verbs_and_targets() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"class Reader
+  def load(cache, client, verb, path, flag)
+    HTTPX.options("HTTPS://internal/users")
+    httpx.trace("/inspect")
+    api = HTTPX.with(headers: {})
+    api.get("one", "two", headers: {location: "/header"})
+    api.request(:post, "https://internal/create", "https://internal/save", body: "/body")
+    HTTPX.put("/first-write", "/second-write", headers: {location: "/header"})
+    api.request("head", ["/three", "/four"])
+    api.request([:get, "/five"], [:put, "/six", {body: "/payload"}])
+    http = Faraday.new(url: "https://internal/")
+    http.get("catalog")
+    http.get(["users", "all"].join("/"))
+    http.get(URI.join("https://internal/api/", "details"))
+    http.get(URI.join("https://internal/base/", path))
+    http.post("../submit", "/body")
+    mixed = flag ? HTTPX : http
+    mixed.get("/first", "/header")
+    http.fetch("relative", "/default")
+    client.fetch("token", "/default")
+    @client.get("user:42")
+    client.delete("session")
+    copy = client
+    copy.get("key")
+    copy.get("HtTPs://internal/absolute")
+    choice = flag ? http : client
+    choice.get("ambiguous")
+    choice.get("/shared")
+    client.request(verb, "/unknown")
+    client.get(path, "/header")
+    cache.fetch("/key", "/default")
+    api = {}
+    api.fetch("/shadow")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut details = rows
+            .iter()
+            .map(|r| r.evidence[0].detail.as_str())
+            .collect::<Vec<_>>();
+        details.sort_unstable();
+        assert_eq!(
+            details,
+            [
+                "GET /absolute",
+                "GET /api/details",
+                "GET /first",
+                "GET /five",
+                "GET /shared",
+                "GET catalog",
+                "GET one",
+                "GET relative",
+                "GET two",
+                "GET users/all",
+                "HEAD /four",
+                "HEAD /three",
+                "OPTIONS /users",
+                "POST ../submit",
+                "POST /create",
+                "POST /save",
+                "PUT /first-write",
+                "PUT /second-write",
+                "PUT /six",
+                "TRACE /inspect"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_only_class_gets_accept_a_host_before_the_path() {
+        let rows = links(
+            true,
+            &[(
+                "client.rb",
+                r#"class Download
+  def read(host, path, client)
+    Net::HTTP.get("internal", "/users")
+    ::Net::HTTP.get_response(host, "/news", 8080)
+    klass = Net::HTTP
+    target = "/jobs"
+    klass.get host, target
+    Net::HTTP.get_response(URI.parse("https://internal/status"), {"X" => "/header"})
+    Net::HTTP.get(URI(path), "/header")
+    Net::HTTP.get(host, path)
+    Net::HTTP.new("internal").get(path, "/header")
+    Net::HTTP.post(path, "/payload")
+    Net::HTTP.put(path, "/payload")
+    client.fetch(path, "/default")
+    client.get_response(path, "/header")
+    client.patch(path, "/payload")
+    client.delete(path, "/header")
+    client.head(path, "/header")
+    klass = {}
+    klass.fetch(host, "/key")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut paths: Vec<_> = rows.into_iter().map(|r| r.to_id).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "external:route:/jobs",
+                "external:route:/news",
+                "external:route:/status",
+                "external:route:/users"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_lazy_messages_follow_receivers_without_hiding_queries() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE users(id int); CREATE TABLE notes(id int);",
+                ),
+                (
+                    "read.rb",
+                    r#"class Read
+  def messages
+    App.logger.tagged("read").tagged("db").debug { "SELECT * FROM notes" }
+    (log_for(self)).info { "SELECT * FROM notes" }
+    logger_for(self).warn do
+      "SELECT * FROM notes"
+    end
+  end
+  def trace
+    Tracing.with(logger).trace { db.select_rows("SELECT * FROM users") }
+  end
+  def inspect
+    App.logger.tagged("db").debug { db.select_all("SELECT * FROM users") }
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows.iter().all(|r| r.to_id.ends_with(":users")));
+    }
+
+    #[test]
+    fn ruby_quoted_queries_and_executable_blocks_keep_reads() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE users(id int); CREATE TABLE notes(id int);",
+                ),
+                (
+                    "reader.rb",
+                    r#"class Reader
+  def quoted
+    db.execute('SELECT * FROM users WHERE name = \'active\'')
+    db.execute('SELECT * FROM \x6eotes')
+  end
+  def span
+    Tracing.trace("db") { conn.select_all("SELECT * FROM users") }
+    App.logger.trace { "SELECT * FROM notes" }
+  end
+  def handler
+    error do
+      conn.select_rows("SELECT * FROM users")
+    end
+    @logger.error { "SELECT * FROM notes" }
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows.iter().all(|r| r.to_id.ends_with(":users")));
+    }
+
+    #[test]
+    fn ruby_literal_joins_require_every_item_and_separator() {
+        let mut paths: Vec<_> = links(
+            true,
+            &[(
+                "client.rb",
+                r#"class Client
+  def read(id)
+    HTTP.get(["/api", "users"].join("/"))
+    HTTP.get(['/it\'s/', 'here'].join)
+    HTTP.get(["/other", id].join("/"))
+    HTTP.get(["/prefix", "suffix"].join(id))
+    cache.fetch(["/not", "http"].join("/"))
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        )
+        .into_iter()
+        .map(|r| r.to_id)
+        .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            ["external:route:/api/users", "external:route:/it's/here"]
+        );
+    }
+
+    #[test]
+    fn ruby_outbound_literal_does_not_call_its_own_container() {
+        let sources = [(
+            "requests.rb",
+            r#"class Source
+  def load(client)
+    client.get("/jobs")
+    client.post("/uploads", "body")
+  end
+end
+class Endpoint
+  def routes
+    get("/jobs") { serve }
+    post("/uploads") { store }
+  end
+end"#,
+        )];
+        for full in [false, true] {
+            let routes = links(full, &sources, "HANDLES_ROUTE");
+            assert!(
+                routes
+                    .iter()
+                    .any(|r| r.from_id.ends_with(":Endpoint.routes") && r.to_id.ends_with("/jobs")),
+                "{routes:?}"
+            );
+            assert!(
+                routes.iter().all(|r| !r.from_id.contains(":Source")),
+                "{routes:?}"
+            );
+        }
+        assert_eq!(links(true, &sources, "HTTP_CALLS").len(), 2);
+    }
+
+    #[test]
+    fn ruby_test_bodies_can_query_even_when_their_label_is_prose() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE books(id int); CREATE TABLE labels(id int);",
+                ),
+                (
+                    "reader_test.rb",
+                    r#"class ReaderTest
+  test "SELECT * FROM labels" do
+    rows = conn.select_all("SELECT * FROM books")
+    logger.debug { "SELECT * FROM labels" }
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].to_id.ends_with(":books"));
+    }
+
+    #[test]
+    fn ruby_client_factories_and_conditional_initialization() {
+        let mut paths: Vec<_> = links(
+            true,
+            &[(
+                "configured.rb",
+                r#"class Delivery
+  def perform
+    http = HTTP.persistent("https://internal")
+    http.get("/users")
+    @http ||= Net::HTTP.new("internal", 80)
+    @http.get("/memo")
+    svc = HTTP.headers("Accept" => "text/plain").timeout(3)
+    svc.get("/configured")
+    client = {}
+    client ||= ApiClient.new
+    client.fetch("/cache")
+    bag = Store.persistent("internal")
+    bag.fetch("/unknown")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        )
+        .into_iter()
+        .map(|r| r.to_id)
+        .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "external:route:/configured",
+                "external:route:/memo",
+                "external:route:/users"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_http_clients_follow_bound_receivers_through_configuration() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"class Reader
+  def read
+    HTTPX.get("https://internal/users")
+    api = ::HTTPX
+    api.with(headers: {}).get("/alias")
+    HTTPX.plugin(:retries).post("/send", body: "/body")
+    api = {}
+    api.fetch("/key")
+    cache.with(headers: {}).get("/cache")
+    HTTPX.get("/inner").get("/result")
+    Other::HTTPX.fetch("/other")
+  end
+end
+class Local
+  HTTPX = {}
+  def read
+    HTTPX.fetch("/local")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/alias",
+                "external:route:/inner",
+                "external:route:/send",
+                "external:route:/users"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_loop_and_cleanup_writes_reach_following_requests() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"class Reader
+  def read(ok, rows)
+    begin
+      api = HTTP.new
+      while ok
+        break
+      end
+    end while ok
+    begin
+      path = "/ready"
+    end until ok
+    api.get(path)
+    until ok
+      maybe = HTTP.new
+    end
+    maybe.fetch("/skipped")
+    other = HTTP.new while ok
+    other.fetch("/modifier")
+    for item in rows
+      late = HTTP.new
+    end
+    late.fetch("/for")
+    begin
+      next if ok
+      choice = HTTP.new
+    end until ok
+    choice.fetch("/early")
+    http = HTTP.new
+    for http in rows
+      http.fetch("/item")
+    end
+    http.fetch("/after")
+    begin
+      http = {}
+    rescue
+      http = {}
+    ensure
+      http = Net::HTTP.new("internal", 80)
+    end
+    http.get("/users")
+    begin
+      http = HTTP.new
+    rescue
+      http = HTTP.new
+    ensure
+      http = {}
+    end
+    http.fetch("/key")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(routes, ["external:route:/ready", "external:route:/users"]);
+    }
+
+    #[test]
+    fn ruby_statement_arguments_exclude_bound_values_and_options() {
+        let schema =
+            "CREATE TABLE audit(id int); CREATE TABLE users(id int); CREATE TABLE books(id int);";
+        for (call, expected) in [
+            (
+                r#"conn.exec_params("INSERT INTO audit(body) VALUES ($1)", ["SELECT * FROM users"])"#,
+                "audit",
+            ),
+            (
+                r#"db.exec_query("SELECT * FROM books", "SELECT * FROM users", [{sql: "SELECT * FROM users"}])"#,
+                "books",
+            ),
+            (
+                r#"db.execute("SELECT * FROM books", {params: [{query: "SELECT * FROM users"}]})"#,
+                "books",
+            ),
+            (
+                r#"db.execute(sql: "SELECT * FROM books", params: {sql: "SELECT * FROM users"})"#,
+                "books",
+            ),
+            (
+                r#"find_by_sql(["SELECT * FROM books WHERE id = ?", "SELECT * FROM users"])"#,
+                "books",
+            ),
+            (
+                r#"conn.prepare("SELECT * FROM users", "SELECT * FROM books")"#,
+                "books",
+            ),
+            (r#"conn.prepare("SELECT * FROM books")"#, "books"),
+            (
+                r#"conn.exec_prepared("SELECT * FROM users", [db.select_value("SELECT id FROM books")])"#,
+                "books",
+            ),
+            (
+                r#"db.update("UPDATE books SET id = ?", "SELECT * FROM users")"#,
+                "books",
+            ),
+            (
+                r#"db.select_all(stmt, "SELECT * FROM users", [db.execute("SELECT * FROM books")])"#,
+                "books",
+            ),
+            (
+                r#"conn.exec_params(<<~SQL, [<<~VALUE])
+SELECT * FROM books
+SQL
+SELECT * FROM users
+VALUE"#,
+                "books",
+            ),
+        ] {
+            let src = format!("class Reader\n  def run(stmt)\n    {call}\n  end\nend");
+            let rows = dependencies(true, &[("schema.sql", schema), ("reader.rb", &src)]);
+            assert_eq!(rows.len(), 1, "{call}");
+            assert!(
+                rows[0].to_id.ends_with(&format!(":table:{expected}")),
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn ruby_wrappers_accept_later_statements_without_promoting_binds() {
+        let schema = "CREATE TABLE users(id int); CREATE TABLE payload(id int);";
+        for call in [
+            r#"run_query(conn, "SELECT * FROM users")"#,
+            r#"exec_sql(conn, "SELECT * FROM users", ["SELECT * FROM payload"])"#,
+            r#"reader.query_rows("label", conn, ("SELECT * FROM users").freeze, "SELECT * FROM payload")"#,
+            r#"send_statement(conn, sql: "SELECT * FROM users", params: {sql: "SELECT * FROM payload"})"#,
+            r#"run_query(conn, "SELECT * FROM " + "users", [{query: "SELECT * FROM payload"}])"#,
+            r#"run_query(conn, <<~SQL, ["SELECT * FROM payload"])
+SELECT * FROM users
+SQL"#,
+            r#"run_query(conn, stmt, [db.select_rows("SELECT * FROM users"), "SELECT * FROM payload"])"#,
+        ] {
+            let src = format!("class Reader\n  def run(conn, stmt)\n    {call}\n  end\nend");
+            let rows = dependencies(true, &[("schema.sql", schema), ("reader.rb", &src)]);
+            assert_eq!(rows.len(), 1, "{call}");
+            assert!(rows[0].to_id.ends_with(":table:users"), "{call}");
+        }
+        let src = r#"class Reader
+  def read(conn, stmt)
+    conn.exec_params(stmt, ["SELECT * FROM payload"])
+    conn.execute(stmt, "SELECT * FROM payload")
+    conn.exec_query(stmt, "SELECT * FROM payload", [{query: "SELECT * FROM payload"}])
+    conn.select_all(stmt, "SELECT * FROM payload")
+    find_by_sql([stmt, "SELECT * FROM payload"])
+    run_query(conn, stmt, ["SELECT * FROM payload"])
+  end
+end"#;
+        assert!(dependencies(true, &[("schema.sql", schema), ("reader.rb", src)]).is_empty());
+    }
+
+    #[test]
+    fn ruby_matcher_text_is_distinct_from_evaluated_queries() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE users(id int); CREATE TABLE events(id int);",
+                ),
+                (
+                    "reader_spec.rb",
+                    r#"class Reader
+  def read(result)
+    expect(result).to eq("SELECT * FROM users")
+    expect(result).not_to include("SELECT * FROM users")
+    expect(result).to_not match("SELECT * FROM users")
+    is_expected.to eq("SELECT * FROM users")
+    expect(result).to eq(db.execute("SELECT * FROM events"))
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].to_id.ends_with(":table:events"));
+    }
+
+    #[test]
+    fn ruby_arm_exits_and_captures_respect_nested_control_flow() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"class Reader
+  def read(items, a, ok)
+    conn = HTTP.new
+    if a
+      items.each { conn = {} }
+    else
+      conn.fetch("/sibling")
+    end
+    conn.fetch("/captured")
+    conn = HTTP.new
+    case a
+    when 1 then items.each { |conn| conn = {} }
+    when 2 then items.each { conn = HTTP.new }
+    end
+    conn.fetch("/preserved")
+    if a
+      conn = {}
+      while ok
+        break
+      end
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/break")
+    if a
+      conn = HTTP.new
+      until ok
+        break
+      end
+    else
+      conn = {}
+    end
+    conn.fetch("/reverse")
+    if a
+      conn = {}
+      for item in items
+        next
+      end
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/next")
+    if a
+      conn = {}
+      ok or return
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/conditional")
+    if a
+      conn = {}
+      return if ok
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/modifier")
+    if a
+      conn = {}
+      return
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/direct")
+    while ok
+      if a
+        conn = {}
+        break
+      end
+    end
+    conn.fetch("/loop-write")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/direct",
+                "external:route:/preserved",
+                "external:route:/sibling"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_requests_merge_only_reachable_agreeing_bindings() {
+        let rows = links(
+            true,
+            &[(
+                "clients.rb",
+                r#"class ClientPaths
+  def load(a, b)
+    if a
+      conn = Net::HTTP.new("internal", 443)
+    else
+      conn = Net::HTTP.new("internal", 80)
+    end
+    conn.get("/agree")
+    case b
+    when 1 then conn = {}
+    when 2 then conn.get("/sibling")
+    else conn = Net::HTTP.new("internal")
+    end
+    conn.get("/ambiguous")
+    if a
+      conn = {}
+    else
+      conn = HTTP.persistent("internal")
+    end
+    conn.fetch("/mixed")
+    if a
+      conn = HTTP.persistent("internal")
+    else
+      conn = {}
+    end
+    conn.get("/reverse")
+    conn = HTTP.new
+    conn.get("/rebound")
+    conn = {} unless a
+    conn.get("/missing-else")
+    @http = Net::HTTP.new("internal") unless @http
+    @http.get("/memo")
+    @client = {}
+    @client = HTTP.new unless @client
+    @client.fetch("/shadow")
+    if a
+      if b
+        remote = HTTP.new
+      else
+        return
+      end
+    elsif b
+      remote = HTTP.new
+    else
+      return
+    end
+    remote.get("/nested")
+    list.each { |remote| remote.fetch("/local") }
+    remote.get("/outer")
+    path = a ? "/choice" : "/choice"
+    agent = if b then HTTP.new else HTTP.new end
+    agent.get(path)
+    maybe = b ? HTTP.new : {}
+    maybe.get("/unknown")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut targets = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        targets.sort();
+        assert_eq!(
+            targets,
+            [
+                "external:route:/agree",
+                "external:route:/choice",
+                "external:route:/memo",
+                "external:route:/nested",
+                "external:route:/outer",
+                "external:route:/rebound",
+                "external:route:/sibling",
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_client_bindings_keep_variable_kinds_and_scopes_distinct() {
+        let rows = links(
+            true,
+            &[(
+                "calls.rb",
+                r#"$shared = Net::HTTP
+class Reader
+  @@transport = HTTP.persistent("https://internal")
+  @@client = {}
+  def load(host, choice)
+    http = {}
+    @http = {}
+    @@http = Net::HTTP.new("internal", 80)
+    $http = (Net::HTTP.new("internal", 80))
+    http.fetch("/local-key")
+    @http.fetch("/instance-key")
+    @@client.fetch("/class-key")
+    @@http.get("/class")
+    $http.get("/global")
+    @@transport.get("/declared")
+    $shared.get_response(host, "/host")
+    $connection = $shared.new("internal", 80)
+    $connection.get("/connection")
+    @@factory = $shared
+    @@factory.new("internal", 80).get("/factory")
+    @@transport.new.fetch("/not-a-class")
+    @@http, $http = {}, @@http
+    @@http.fetch("/replaced")
+    $http.fetch("/copied")
+    $http = choose
+    $http.get("/dynamic")
+    $http = choice ? HTTP.new : {}
+    $http.get("/ambiguous")
+    $http = "/literal"
+    $http.fetch("/string")
+    @@http ||= HTTP.new
+    @@http.fetch("/retained")
+    @@http = HTTP.new
+    items.each { |http| http.fetch("/shadow"); @@http = {} }
+    @@http.get("/capture")
+    $agent = HTTP.new
+    $agent = {} if choice
+    $agent.fetch("/maybe")
+    @@route = "/path"
+    $request = HTTP.new
+    $request.get(@@route)
+  end
+  def other
+    $request.fetch("/method-leak")
+    @@transport.fetch("/still-bound")
+  end
+end
+class Sibling
+  def load
+    @@transport.fetch("/class-leak")
+    $shared.start("internal") { |conn| conn.fetch("/session") }
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/class",
+                "external:route:/connection",
+                "external:route:/copied",
+                "external:route:/declared",
+                "external:route:/factory",
+                "external:route:/global",
+                "external:route:/host",
+                "external:route:/path",
+                "external:route:/session",
+                "external:route:/still-bound",
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_requests_unwrap_single_expressions_and_distinguish_missing_constants() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"module App
+  HIDDEN = "/outer"
+  class Reader
+    def load
+      http = (Net::HTTP.new("api.example", 80))
+      http.get("/users")
+      ((HTTP)).get(API_BASE + "/accounts")
+      HTTP.get("/groups/" + DEFAULT_ID)
+      HTTP.get("/search?key=" + Config::KEY)
+      ((Net::HTTP)).get(host, (Config::BASE) + "/clients")
+      ((Net::HTTP)).start("internal") { |s| (s).fetch("/session") }
+      (CLIENT).get((LOCAL) + "/full")
+      HTTP.get((URI).parse(("/stack/" + (Missing::CODE))))
+      HTTP.get(([(LOCAL), ("list")]).join(("/")))
+      HTTP.get(HIDDEN + "/invalid")
+      HTTP.get("/conflict/" + MIXED)
+      HTTP.get(PATH + "/module")
+      HTTP.get(MISSING)
+      HTTP.get([MISSING, "/fragment"].join)
+      partial = MISSING + "/not-a-binding"
+      HTTP.get(partial)
+      invalid = (HTTP.new; {})
+      invalid.get("/sequence")
+      (http.get("/inner")).get("/result")
+    end
+    CLIENT = ((HTTP.persistent("https://internal")))
+    LOCAL = "/base"
+    HIDDEN = choose
+    MIXED = "/a"
+    MIXED = "/b"
+    module PATH
+    end
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/accounts",
+                "external:route:/base/full",
+                "external:route:/base/list",
+                "external:route:/clients",
+                "external:route:/groups/",
+                "external:route:/inner",
+                "external:route:/search?key=",
+                "external:route:/session",
+                "external:route:/stack/",
+                "external:route:/users",
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_constant_defaults_and_sessions_share_method_scope() {
+        let rows = links(
+            true,
+            &[(
+                "feed.rb",
+                r#"module Library
+  PATH = "/outer"
+  class Defaults
+    def read(client: CLIENT, path: PATH)
+      client.get(path)
+      TRANSPORT.start("internal") { |conn| conn.fetch(PATH + "/session") }
+    end
+    PATH = "/defaults"
+    CLIENT = HTTP.persistent("https://internal")
+    TRANSPORT = Net::HTTP
+  end
+  class Nested
+    def show
+      HTTP.get(PATH)
+    end
+    module PATH
+    end
+  end
+  class Changed
+    def load
+      HTTP.get(PATH)
+    end
+    PATH = "/original"
+  end
+  Changed::PATH = choose
+end
+class Other
+  def load
+    HTTP.get(PATH)
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/defaults",
+                "external:route:/defaults/session"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_method_constants_respect_lexical_owners_and_execution_order() {
+        let rows = links(
+            true,
+            &[(
+                "feed.rb",
+                r#"ROOT = "/root"
+module Service
+  PATH = "/outer"
+  class Feed
+    def load
+      HTTP.get(PATH)
+      HTTP.post(URI.parse(PATH + "/send"), "")
+      HTTP.get([PATH, "item"].join(SEP))
+      TRANSPORT.get(host, PATH + "/host")
+      agent = CLIENT
+      agent.fetch(PATH + "/alias")
+      HTTP.get(::ROOT)
+      HTTP.get(Service::PATH)
+    end
+    PATH = "/inner".freeze
+    SEP = "/"
+    TRANSPORT = Net::HTTP
+    CLIENT = HTTP.persistent("https://internal")
+  end
+  class Other
+    def self.list
+      HTTP.get(PATH)
+    end
+  end
+  class Hidden
+    def load
+      HTTP.get(PATH)
+      HTTP.get(PATH + "/invalid")
+    end
+    PATH = lookup
+  end
+  class Conditional
+    def load
+      HTTP.get(PATH)
+    end
+    PATH = "/conditional" if enabled
+  end
+end
+class Reopened
+  def load
+    HTTP.get(LINK)
+  end
+end
+class Reopened
+  LINK = "/reopened"
+end
+class Reassigned
+  LINK = "/first"
+  def load
+    HTTP.get(LINK)
+  end
+  LINK = "/last"
+end
+class HiddenClient
+  def load
+    HTTP.get("/not-a-client")
+  end
+  HTTP = {}
+end
+module Immediate
+  HTTP.get(LATER)
+  LATER = "/later"
+  HTTP.get(LATER)
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/inner",
+                "external:route:/inner/alias",
+                "external:route:/inner/host",
+                "external:route:/inner/item",
+                "external:route:/inner/send",
+                "external:route:/later",
+                "external:route:/outer",
+                "external:route:/outer",
+                "external:route:/reopened",
+                "external:route:/root",
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_required_keywords_follow_method_receiver_rules() {
+        let rows = links(
+            true,
+            &[(
+                "feed.rb",
+                r#"class Feed
+  def load(http:, client:, cache:)
+    http.get("/users")
+    client.fetch("/list")
+    cache.fetch("/key")
+    http = {}
+    http.fetch("/shadowed")
+  end
+  def self.show(api_client:)
+    api_client.get("/details")
+  end
+  def defaults(http: {}, client: nil, svc: HTTP.persistent("https://internal"))
+    http.get("/hash")
+    client.fetch("/nil")
+    svc.get("/known")
+  end
+  def extras(*client, **http, &http_client)
+    client.fetch("/array")
+    http.fetch("/options")
+    http_client.get("/block")
+    each { |api_client:| api_client.fetch("/yielded") }
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/details",
+                "external:route:/known",
+                "external:route:/list",
+                "external:route:/users",
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_fetch_uses_the_receiver_at_the_call() {
+        let rows = links(
+            true,
+            &[(
+                "consumer.rb",
+                r#"class Consumer
+  def show(client, cache)
+    alias_client = client
+    alias_client.fetch("/jobs")
+    cache.fetch("https://cache.invalid/key")
+    ENV.fetch("/env")
+    {}.fetch("/hash")
+    list.each { |client| client.fetch("/shadow") }
+    client.fetch("/real")
+    client = Hash.new
+    client.fetch("/changed")
+    HTTP.post("/save", ENV.fetch("TOKEN"))
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/jobs",
+                "external:route:/real",
+                "external:route:/save"
+            ]
+        );
     }
 
     #[test]
@@ -566,6 +1959,67 @@ mod catalog_tests {
         crate::populate(&mut inv);
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
         inv
+    }
+
+    #[test]
+    fn literal_sites_resolve_in_query_order() {
+        let mut inv = schema();
+        for _ in 0..2 {
+            let catalog = catalog(&inv);
+            for (text, expected) in [
+                (
+                    "SELECT * FROM app.audit AS app -- report",
+                    "table:app.audit",
+                ),
+                ("SELECT * FROM [App].[Audit] AS [App]", "table:app.audit"),
+                ("SELECT * FROM app.live", "view:app.live"),
+                ("SELECT * FROM live", "view:app.live"),
+                ("SELECT * FROM audit", ""),
+                ("SELECT * FROM jobs", ""),
+                ("SELECT * FROM wrong.live", ""),
+                ("SELECT * FROM app.{}", ""),
+                ("SELECT * FROM app.live app, app.audit", "view:app.live"),
+                ("WITH live AS (SELECT 1) SELECT * FROM live", ""),
+                (
+                    "WITH RECURSIVE q AS (SELECT * FROM live), live AS (SELECT 1) SELECT * FROM q",
+                    "",
+                ),
+            ] {
+                let sql = crate::sql_statement::read(text).unwrap_or_else(|| panic!("{text}"));
+                let mut found = Vec::new();
+                for site in sql.sites {
+                    if let Some(target) = catalog.reads().get(&site.table, "src/read.sql") {
+                        let edge = uses(
+                            "file:src/read.sql",
+                            "src/read.sql",
+                            target,
+                            site.table.len() > 1,
+                        );
+                        assert_eq!(edge.kind, "USES_TYPE");
+                        assert!(edge.to_id.contains(":db/tables.sql:"), "{edge:?}");
+                        assert_eq!(edge.relation_scope, "workspace");
+                        assert_eq!(
+                            edge.resolution,
+                            if site.table.len() > 1 {
+                                "exact"
+                            } else {
+                                "name_only"
+                            }
+                        );
+                        found.push(
+                            target
+                                .id
+                                .rsplit_once("tables.sql:")
+                                .expect("target ID")
+                                .1
+                                .to_owned(),
+                        );
+                    }
+                }
+                assert_eq!(found.join(" "), expected, "{text}");
+            }
+            inv.files.reverse();
+        }
     }
 
     #[test]

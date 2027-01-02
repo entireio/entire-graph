@@ -1,0 +1,74 @@
+cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:Api.hosts -> Ruby:api.rb:class:Api # header value matched a false handler
+cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:Api.hosts -> Ruby:api.rb:method:Api.verbs # header value matched a false handler
+cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:Api.joined -> Ruby:api.rb:class:Api # path borrowed from another method matched a false handler
+cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:Api.joined -> Ruby:api.rb:method:Api.verbs # path borrowed from another method matched a false handler
+cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:LateRequests.load -> Ruby:api.rb:class:Api # the suffix of /directory/items matched a false handler
+cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:LateRequests.load -> Ruby:api.rb:method:Api.verbs # the suffix of /directory/items matched a false handler
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/add # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/body # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/configured # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/drop # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/edit # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/exists # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/header # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/health # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/items # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/jobs # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/list # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/rename # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/updates # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.change -> external:route:/jobs # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.configured -> external:route:/configured # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.connect -> external:route:/health # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.connect -> external:route:/updates # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.verbs -> external:route:/add # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.verbs -> external:route:/body # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.verbs -> external:route:/drop # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.verbs -> external:route:/edit # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.verbs -> external:route:/exists # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.verbs -> external:route:/header # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.verbs -> external:route:/items # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.verbs -> external:route:/list # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Api.verbs -> external:route:/rename # outbound client call mistaken for a local route registration
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/key # client was reassigned to a hash
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.change -> external:route:/stale # captured client became a hash inside a block
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/header # header value supplied separately from the request target
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:/payload # request payload supplied separately from the request URI
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.hosts -> external:route:internal # hostname passed before an actual request path
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/ # standalone separator from an array join
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/api # literal array prefix only, preserving /api/users
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/cache # array prefix in a cache key lookup
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/cache/item # joined cache key lookup
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/hidden # incomplete joined path with a dynamic separator
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/list # path value borrowed from a different method, preserving /pages/index here
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/unknown # incomplete joined path with a dynamic array item
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:#{host}/ready" # dynamic host excluded from the path, preserving /ready
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:/live?key=#{id}" # interpolated query excluded from the path, preserving /live
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.select -> external:route:/uncertain # one path replaces the receiver with a hash before fetch
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/items # /items is only the suffix of the request to /directory/items
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:RequestPaths -> external:route:/summary # outbound call through a client alias mistaken for a local route
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:RequestPaths.load -> external:route:/summary # outbound call through a client alias mistaken for a local route
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:RequestPaths.capture -> external:route:/captured-key # a nested block can replace the captured receiver with a hash
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:RequestPaths.check -> external:route:/conditional-key # the hash assignment can reach fetch when the return is skipped
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:RequestPaths.repeat -> external:route:/loop-key # a loop break leaves the hash assignment visible after the loop
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Iterations -> external:route:/confirmed # outbound request through the assigned client mistaken for a local route
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Iterations.request -> external:route:/confirmed # outbound request through the assigned client mistaken for a local route
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/ # separator in the joined path users/all
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/body-data # request body
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/fallback-data # cache lookup default
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/metadata # request header
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:lookup # cache key
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/write-body # named body of a multi-target request
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:token # key lookup on an untyped parameter with no HTTP binding
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/transformed # the literal is reversed before the request
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/with-argument # freeze has a positional argument
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/with-block # the call has a block and is not a transparent wrapper
+cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request
+cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.both -> "external:route:/api/fetch/items/\" + ENV.fetch(\"X" # the route ends before the concatenated lookup and remains as /api/fetch/items/
+cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached # cache lookup
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/default # environment variable lookup
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/key # client was reassigned to a hash
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:/token # cache lookup with a URL key
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/consumer.rb:method:Consumer.load -> external:route:payload # cache lookup nested in the request body
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/env.rb:method:Env.cached -> external:route:/users # cache lookup
+cases/ruby-key-lookups full relation HTTP_CALLS Ruby:rb/env.rb:method:Env.url -> external:route:DATABASE_URL # environment variable lookup

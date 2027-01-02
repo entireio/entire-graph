@@ -1,0 +1,112 @@
+stats files=5 parsed=5 symbols=29 relations=75 partial_failures=0 completeness=ok
+languages Ruby=semantic SQL=semantic
+file "arguments.rb" Ruby
+file "reader.rb" Ruby
+file "schema.sql" SQL
+file "schema_test.sql" SQL
+file "test/reader_test.rb" Ruby
+symbol Ruby:arguments.rb:class:Arguments 1-25 "class Arguments"
+symbol Ruby:arguments.rb:method:Arguments.write 2-4 "def write" qualified "Arguments.write" in Ruby:arguments.rb:class:Arguments
+symbol Ruby:arguments.rb:method:Arguments.template 5-7 "def template" qualified "Arguments.template" in Ruby:arguments.rb:class:Arguments
+symbol Ruby:arguments.rb:method:Arguments.nested 8-11 "def nested" qualified "Arguments.nested" in Ruby:arguments.rb:class:Arguments
+symbol Ruby:arguments.rb:method:Arguments.options 12-15 "def options(stmt)" qualified "Arguments.options" in Ruby:arguments.rb:class:Arguments
+symbol Ruby:arguments.rb:method:Arguments.wrappers 16-20 "def wrappers(conn)" qualified "Arguments.wrappers" in Ruby:arguments.rb:class:Arguments
+symbol Ruby:arguments.rb:method:Arguments.dynamic 21-24 "def dynamic(stmt)" qualified "Arguments.dynamic" in Ruby:arguments.rb:class:Arguments
+symbol Ruby:reader.rb:class:Reader 1-54 "class Reader"
+symbol Ruby:reader.rb:method:Reader.temporary 2-5 "def temporary" qualified "Reader.temporary" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.query 6-9 "def query" qualified "Reader.query" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.ctes 10-14 "def ctes" qualified "Reader.ctes" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.messages 15-20 "def messages" qualified "Reader.messages" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.escaped 21-23 "def escaped" qualified "Reader.escaped" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.quoted 24-27 "def quoted" qualified "Reader.quoted" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.spans 28-37 "def spans" qualified "Reader.spans" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.distinct 38-41 "def distinct" qualified "Reader.distinct" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.hidden 42-45 "def hidden" qualified "Reader.hidden" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:method:Reader.tagged 46-53 "def tagged" qualified "Reader.tagged" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:class:Writes 56-66 "class Writes"
+symbol Ruby:reader.rb:method:Writes.update 57-59 "def update" qualified "Writes.update" in Ruby:reader.rb:class:Writes
+symbol Ruby:reader.rb:method:Writes.clear 60-62 "def clear" qualified "Writes.clear" in Ruby:reader.rb:class:Writes
+symbol Ruby:reader.rb:method:Writes.indirect 63-65 "def indirect" qualified "Writes.indirect" in Ruby:reader.rb:class:Writes
+symbol SQL:schema.sql:table:app.books 1-1 "CREATE TABLE app.books(id int)" qualified "app.books"
+symbol SQL:schema.sql:table:authors 2-2 "CREATE TABLE authors(id int)"
+symbol SQL:schema.sql:table:recent 3-3 "CREATE TABLE recent(id int)"
+symbol SQL:schema.sql:view:listed 4-4 "CREATE VIEW listed AS SELECT * FROM authors"
+symbol SQL:schema_test.sql:table:trials 1-1 "CREATE TABLE trials(id int)"
+symbol Ruby:test/reader_test.rb:class:ReadTest 1-5 "class ReadTest"
+symbol Ruby:test/reader_test.rb:test:lookup 2-4 "test \"lookup\"" in Ruby:test/reader_test.rb:class:ReadTest
+CONTAINS Ruby:arguments.rb:class:Arguments -> Ruby:arguments.rb:method:Arguments.dynamic exact 1 file/symbol
+CONTAINS Ruby:arguments.rb:class:Arguments -> Ruby:arguments.rb:method:Arguments.nested exact 1 file/symbol
+CONTAINS Ruby:arguments.rb:class:Arguments -> Ruby:arguments.rb:method:Arguments.options exact 1 file/symbol
+CONTAINS Ruby:arguments.rb:class:Arguments -> Ruby:arguments.rb:method:Arguments.template exact 1 file/symbol
+CONTAINS Ruby:arguments.rb:class:Arguments -> Ruby:arguments.rb:method:Arguments.wrappers exact 1 file/symbol
+CONTAINS Ruby:arguments.rb:class:Arguments -> Ruby:arguments.rb:method:Arguments.write exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.ctes exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.distinct exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.escaped exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.hidden exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.messages exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.query exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.quoted exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.spans exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.tagged exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.temporary exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Writes -> Ruby:reader.rb:method:Writes.clear exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Writes -> Ruby:reader.rb:method:Writes.indirect exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Writes -> Ruby:reader.rb:method:Writes.update exact 1 file/symbol
+CONTAINS Ruby:test/reader_test.rb:class:ReadTest -> Ruby:test/reader_test.rb:test:lookup exact 1 file/symbol
+DEFINES file:arguments.rb -> Ruby:arguments.rb:class:Arguments exact 1 file/symbol
+DEFINES file:arguments.rb -> Ruby:arguments.rb:method:Arguments.dynamic exact 1 file/symbol
+DEFINES file:arguments.rb -> Ruby:arguments.rb:method:Arguments.nested exact 1 file/symbol
+DEFINES file:arguments.rb -> Ruby:arguments.rb:method:Arguments.options exact 1 file/symbol
+DEFINES file:arguments.rb -> Ruby:arguments.rb:method:Arguments.template exact 1 file/symbol
+DEFINES file:arguments.rb -> Ruby:arguments.rb:method:Arguments.wrappers exact 1 file/symbol
+DEFINES file:arguments.rb -> Ruby:arguments.rb:method:Arguments.write exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:class:Reader exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:class:Writes exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.ctes exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.distinct exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.escaped exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.hidden exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.messages exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.query exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.quoted exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.spans exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.tagged exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.temporary exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Writes.clear exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Writes.indirect exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Writes.update exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:app.books exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:authors exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:recent exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:view:listed exact 1 file/symbol
+DEFINES file:schema_test.sql -> SQL:schema_test.sql:table:trials exact 1 file/symbol
+DEFINES file:test/reader_test.rb -> Ruby:test/reader_test.rb:class:ReadTest exact 1 file/symbol
+DEFINES file:test/reader_test.rb -> Ruby:test/reader_test.rb:test:lookup exact 1 file/symbol
+USES_TYPE Ruby:arguments.rb:method:Arguments.nested -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
+USES_TYPE Ruby:arguments.rb:method:Arguments.nested -> SQL:schema.sql:view:listed name_only 0.8 module/symbol
+USES_TYPE Ruby:arguments.rb:method:Arguments.template -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
+USES_TYPE Ruby:arguments.rb:method:Arguments.wrappers -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
+USES_TYPE Ruby:arguments.rb:method:Arguments.wrappers -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:arguments.rb:method:Arguments.wrappers -> SQL:schema.sql:view:listed name_only 0.8 module/symbol
+USES_TYPE Ruby:arguments.rb:method:Arguments.write -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.ctes -> SQL:schema.sql:view:listed name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.distinct -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.distinct -> SQL:schema.sql:view:listed name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.escaped -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.query -> SQL:schema.sql:table:app.books name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.quoted -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.quoted -> SQL:schema.sql:view:listed name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.spans -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.spans -> SQL:schema.sql:view:listed name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.tagged -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.tagged -> SQL:schema.sql:table:recent name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Reader.temporary -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
+USES_TYPE Ruby:reader.rb:method:Writes.clear -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Writes.indirect -> SQL:schema.sql:table:recent name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Writes.update -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:test/reader_test.rb:test:lookup -> SQL:schema_test.sql:table:trials name_only 0.8 workspace/symbol
+USES_TYPE SQL:schema.sql:view:listed -> SQL:schema.sql:table:authors name_only 0.8 file/symbol
+records sha256 9e57daf3c1d5d31563b56cb71fa5d33b3edbfdcf1f25c605e25b10ae830fab8c

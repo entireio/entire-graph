@@ -38,7 +38,7 @@ fn catalog(inv: &Inventory) -> Catalog<'_> {
 }
 
 /// A dependency on the row type a table or view defines.
-fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation {
+pub(crate) fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation {
     Relation {
         record_type: "relation",
         from_id: from.into(),
@@ -73,6 +73,10 @@ pub(super) struct Tables<'a> {
 }
 
 impl<'a> Tables<'a> {
+    pub(super) fn catalog(&self) -> &Catalog<'a> {
+        &self.standard
+    }
+
     pub(super) fn new(inv: &'a Inventory) -> Self {
         let standard = catalog(inv);
         let mut index = Self {

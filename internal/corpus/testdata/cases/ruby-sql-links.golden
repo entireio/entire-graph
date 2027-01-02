@@ -1,0 +1,47 @@
+stats files=4 parsed=4 symbols=15 relations=25 partial_failures=0 completeness=ok
+languages Ruby=semantic SQL=semantic
+file "db/mock_test.sql" SQL
+file "db/schema.sql" SQL
+file "rb/queries.rb" Ruby
+file "rb/usr.rb" Ruby
+symbol SQL:db/mock_test.sql:table:mock_only 1-1 "CREATE TABLE mock_only(id int)"
+symbol SQL:db/mock_test.sql:view:mock_view 2-2 "CREATE VIEW mock_view AS SELECT * FROM mock_only"
+symbol SQL:db/schema.sql:table:users 1-1 "CREATE TABLE users (id int, email text)"
+symbol SQL:db/schema.sql:table:orders 2-2 "CREATE TABLE orders (id int)"
+symbol SQL:db/schema.sql:table:app.audit 3-3 "CREATE TABLE app.audit (id int)" qualified "app.audit"
+symbol SQL:db/schema.sql:table:a.dup 4-4 "CREATE TABLE a.dup (id int)" qualified "a.dup"
+symbol SQL:db/schema.sql:table:b.dup 5-5 "CREATE TABLE b.dup (id int)" qualified "b.dup"
+symbol SQL:db/schema.sql:view:active 6-6 "CREATE VIEW active AS SELECT * FROM users"
+symbol Ruby:rb/queries.rb:class:Reads 1-16 "class Reads"
+symbol Ruby:rb/queries.rb:method:Reads.list 2-6 "def list" qualified "Reads.list" in Ruby:rb/queries.rb:class:Reads
+symbol Ruby:rb/queries.rb:method:Reads.hidden 7-15 "def hidden" qualified "Reads.hidden" in Ruby:rb/queries.rb:class:Reads
+symbol Ruby:rb/queries.rb:class:Dynamic 17-19 "class Dynamic"
+symbol Ruby:rb/queries.rb:class:Sample 20-22 "class Sample"
+symbol Ruby:rb/usr.rb:class:Usr 1-9 "class Usr < ApplicationRecord"
+symbol Ruby:rb/usr.rb:method:Usr.all 3-8 "def all" qualified "Usr.all" in Ruby:rb/usr.rb:class:Usr
+CONTAINS Ruby:rb/queries.rb:class:Reads -> Ruby:rb/queries.rb:method:Reads.hidden exact 1 file/symbol
+CONTAINS Ruby:rb/queries.rb:class:Reads -> Ruby:rb/queries.rb:method:Reads.list exact 1 file/symbol
+CONTAINS Ruby:rb/usr.rb:class:Usr -> Ruby:rb/usr.rb:method:Usr.all exact 1 file/symbol
+DEFINES file:db/mock_test.sql -> SQL:db/mock_test.sql:table:mock_only exact 1 file/symbol
+DEFINES file:db/mock_test.sql -> SQL:db/mock_test.sql:view:mock_view exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:a.dup exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:app.audit exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:b.dup exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:orders exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:table:users exact 1 file/symbol
+DEFINES file:db/schema.sql -> SQL:db/schema.sql:view:active exact 1 file/symbol
+DEFINES file:rb/queries.rb -> Ruby:rb/queries.rb:class:Dynamic exact 1 file/symbol
+DEFINES file:rb/queries.rb -> Ruby:rb/queries.rb:class:Reads exact 1 file/symbol
+DEFINES file:rb/queries.rb -> Ruby:rb/queries.rb:class:Sample exact 1 file/symbol
+DEFINES file:rb/queries.rb -> Ruby:rb/queries.rb:method:Reads.hidden exact 1 file/symbol
+DEFINES file:rb/queries.rb -> Ruby:rb/queries.rb:method:Reads.list exact 1 file/symbol
+DEFINES file:rb/usr.rb -> Ruby:rb/usr.rb:class:Usr exact 1 file/symbol
+DEFINES file:rb/usr.rb -> Ruby:rb/usr.rb:method:Usr.all exact 1 file/symbol
+USES_TYPE Ruby:rb/queries.rb:method:Reads.list -> SQL:db/schema.sql:table:app.audit exact 0.95 workspace/symbol
+USES_TYPE Ruby:rb/queries.rb:method:Reads.list -> SQL:db/schema.sql:table:orders name_only 0.8 workspace/symbol
+USES_TYPE Ruby:rb/queries.rb:method:Reads.list -> SQL:db/schema.sql:view:active name_only 0.8 workspace/symbol
+USES_TYPE Ruby:rb/usr.rb:class:Usr -> SQL:db/schema.sql:table:users name_only 0.8 workspace/symbol
+USES_TYPE Ruby:rb/usr.rb:method:Usr.all -> SQL:db/schema.sql:table:orders name_only 0.8 workspace/symbol
+USES_TYPE SQL:db/mock_test.sql:view:mock_view -> SQL:db/mock_test.sql:table:mock_only name_only 0.8 file/symbol
+USES_TYPE SQL:db/schema.sql:view:active -> SQL:db/schema.sql:table:users name_only 0.8 file/symbol
+records sha256 6782851b428cb1053282be1b811ccf2ddc7ed9ea2e5e94e827cdd6198525ecae

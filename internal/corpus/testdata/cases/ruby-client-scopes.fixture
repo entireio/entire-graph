@@ -1,0 +1,283 @@
+fixture-archive v1
+file "api.rb" 6270
+class Api
+  BASE = "/api"
+  def request
+    path = "/list"
+    HTTP.get(BASE + path)
+    HTTP.get(("/grouped"))
+    Net::HTTP.get_response(URI.parse("https://internal/parsed"))
+    HTTP.get("/stable".freeze)
+    self.client.fetch("/history")
+  end
+  def varying(id, host)
+    HTTP.get("/orders/#{id}")
+    HTTP.get("/live?key=#{id}")
+    HTTP.get("#{host}/ready")
+  end
+  def configured
+    http = HTTP.persistent("https://internal")
+    http.get("/users")
+    @http ||= Net::HTTP.new("internal", 80)
+    @http.get("/memo")
+    session = HTTP.headers("Accept" => "text/plain").timeout(3)
+    session.get("/configured")
+  end
+  def routes
+    get("/registered") { serve }
+  end
+  def connect
+    Net::HTTP.start("internal") do |session|
+      session.get("/health")
+      session.post("/updates", "body")
+    end
+    http = Net::HTTP.start("internal")
+    http.get("/ping")
+  end
+  def change(client, cache)
+    client = client.get("/jobs")
+    client, cache = {}, ApiClient.new
+    client.fetch("/key")
+    [1].each { |cache| cache = {} }
+    cache.fetch("/active")
+    [1].each { cache = {} }
+    cache.fetch("/stale")
+  end
+  def joined(key)
+    HTTP.get(["/api", "users"].join("/"))
+    path = ["/pages/", "index"].join
+    HTTP.get(path)
+    HTTP.get(["/unknown", key].join("/"))
+    HTTP.get(["/hidden", "part"].join(key))
+    cache.fetch(["/cache", "item"].join("/"))
+  end
+  def hosts(host, path)
+    Net::HTTP.get("internal", "/users")
+    ::Net::HTTP.get_response(host, "/reports", 8080)
+    route = "/jobs/active"
+    api = Net::HTTP
+    api.get host, route
+    Net::HTTP.get(URI("https://internal/details"), {"Accept" => "/header"})
+    Net::HTTP.get("internal", path, 80)
+    Net::HTTP.post(URI("https://internal/entry"), "/payload")
+  end
+  def verbs(client, path)
+    client.fetch("/feed")
+    client.get("/items")
+    client.get_response("/state")
+    client.post("/add", "/body")
+    client.put("/edit", "/body")
+    client.patch("/rename", "/body")
+    client.delete("/drop")
+    client.head("/exists")
+    client.post(path, "/body")
+    client.get(path, "/header")
+  end
+  def required(http:, client:)
+    http.get("/keyword-read")
+    client.fetch("/keyword-fetch")
+  end
+end
+module Boot
+  HTTP.get("/start")
+end
+
+class LateRequests
+  def load
+    HTTP.get(ENDPOINT)
+    HTTP.get(DYNAMIC)
+    HTTP.get(ENDPOINT + "/items")
+  end
+  ENDPOINT = "/directory"
+  DYNAMIC = choose_path
+end
+
+class PartialRequests
+  def load
+    http = (Net::HTTP.new("internal", 80))
+    http.get("/users")
+    HTTP.get(API_BASE + "/accounts")
+    HTTP.get("/groups/" + DEFAULT_ID)
+    HTTP.get("/search?key=" + Config::KEY)
+  end
+end
+
+class SharedRequests
+  def load
+    @@http = Net::HTTP.new("internal", 80)
+    @@http.get("/class-read")
+    $http = Net::HTTP.new("internal", 80)
+    $http.get("/global-read")
+  end
+end
+
+class ConditionalRequests
+  def load(secure)
+    if secure
+      http = Net::HTTP.new("internal", 443)
+    else
+      http = Net::HTTP.new("internal", 80)
+    end
+    http.get("/agreed")
+    @http = Net::HTTP.new("internal") unless @http
+    @http.get("/guarded")
+  end
+  def select(mode)
+    case mode
+    when 1 then http = Net::HTTP.new("internal")
+    when 2 then http = HTTP.persistent("https://internal")
+    else return
+    end
+    http.get("/selected")
+    http = {} if mode == 1
+    http.fetch("/uncertain")
+  end
+end
+
+class RequestPaths
+  def load
+    HTTPX.get("https://internal/welcome")
+    service = HTTPX
+    service.get("/summary")
+  end
+  def capture(active, items)
+    conn = HTTP.new
+    if active
+      items.each { conn = {} }
+    end
+    conn.fetch("/captured-key")
+  end
+  def repeat(active, more)
+    if active
+      conn = {}
+      while more
+        break
+      end
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/loop-key")
+  end
+  def check(active, valid)
+    if active
+      conn = {}
+      valid or return
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/conditional-key")
+  end
+end
+class Iterations
+  def request(more, result)
+    begin
+      agent = HTTP.new
+    end until more
+    agent.get("/confirmed")
+    begin
+      http = {}
+    rescue
+      http = {}
+    ensure
+      http = HTTP.new
+    end
+    http.get("/cleanup")
+    expect(result).to eq("SELECT * FROM notes")
+    expect(db.execute("SELECT * FROM books")).not_to eq(result)
+  end
+end
+class Destinations
+  def load(cache)
+    HTTPX.options("https://internal/users")
+    httpx.trace("HTTPS://internal/inspect")
+    HTTPX.request(:post, "https://internal/create", body: "/body-data")
+    HTTPX.get("https://internal/one", "https://internal/two", headers: {location: "/metadata"})
+    http = Faraday.new(url: "https://internal/")
+    http.get("catalog")
+    http.get(["users", "all"].join("/"))
+    cache.fetch("lookup", "/fallback-data")
+  end
+end
+class ReceiverEvidence
+  def load(client)
+    client.fetch("token")
+    @client.get("user:42")
+    client.delete("session")
+    other = client
+    other.get("key")
+    other.get("HtTpS://internal/account")
+    agent = Faraday.new(url: "https://internal/")
+    copy = agent
+    copy.get("inbox")
+    HTTPX.post("https://internal/send", "https://internal/save", body: "/write-body")
+  end
+end
+class FrozenLiterals
+  def load(db, arg)
+    HTTP.get("/frozen".freeze())
+    HTTP.get("/with-argument".freeze(arg))
+    HTTP.get("/with-block".freeze { arg })
+    HTTP.get("/transformed".reverse())
+    db.execute("SELECT * ".freeze + "FROM books".freeze())
+    db.execute("SELECT * FROM notes".freeze(arg))
+    db.execute("SELECT * FROM notes".freeze { arg })
+    db.execute("SELECT * FROM notes".reverse())
+  end
+end
+class QueryCleanup
+  def read(db)
+    db.execute(<<-SQL.strip_heredoc)
+      SELECT * FROM books
+    SQL
+    db.execute("SELECT * FROM notes".gsub("notes", "books"))
+  end
+  def list(db)
+    find_by_sql(<<~SQL.gsub(/\s+/, " "))
+      SELECT * FROM notes
+    SQL
+    db.execute("SELECT * FROM books".chomp { nil })
+  end
+end
+
+class QueryWhitespace
+  def collapse(db)
+    db.execute("SELECT * FROM books -- note\n JOIN notes ON true".gsub(/\s+/, " "))
+  end
+  def expand(db)
+    db.execute("SELECT * FROM books -- note\t JOIN notes ON true".tr("\t", "\n"))
+  end
+  def heredoc(db)
+    db.execute(<<~SQL.squish)
+      SELECT * FROM notes -- note
+      JOIN books ON true
+    SQL
+  end
+end
+
+file "tasks.rake" 82
+task :download do
+  HTTP.get("/download")
+  db.execute("SELECT * FROM books")
+end
+
+file "api_test.rb" 161
+class RequestTest
+  test "reads" do
+    HTTP.get("/read")
+    rows = conn.select_all("SELECT * FROM books")
+    logger.debug { "SELECT * FROM notes" }
+  end
+end
+
+file "partial.rb" 106
+class Valid
+  def clean
+    HTTP.get("/clean")
+    db.execute("SELECT * FROM books")
+  end
+end
+broken = )
+
+file "schema.sql" 55
+CREATE TABLE books(id int);
+CREATE TABLE notes(id int);

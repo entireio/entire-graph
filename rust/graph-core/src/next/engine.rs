@@ -8,6 +8,7 @@ mod c;
 mod dotnet;
 #[path = "link/workspace.rs"]
 mod edges;
+use graph_core::{sql_catalog, sql_statement};
 #[path = "../encoding.rs"]
 mod encoding;
 #[path = "extract/documents.rs"]

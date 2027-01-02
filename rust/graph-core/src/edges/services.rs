@@ -186,6 +186,29 @@ mod tests {
         assert!(rows[0].to_id.ends_with("query viewer"));
     }
 }
+pub(crate) fn http(s: &Symbol, method: &str, value: &str, emit: &mut dyn FnMut(Relation)) {
+    if value.is_empty() {
+        return;
+    }
+    let (path, score) = if let Some((_, rest)) = value.split_once("://") {
+        (rest.find('/').map_or("/", |i| &rest[i..]), 0.6)
+    } else {
+        (value, 0.7)
+    };
+    let path = routes::normalize(path);
+    let mut r = endpoint(
+        s,
+        "HTTP_CALLS",
+        "route",
+        &path,
+        score,
+        &format!("outbound HTTP client call to {method} {path}"),
+        "http_call_site",
+    );
+    r.evidence[0].detail = format!("{method} {path}");
+    emit(r)
+}
+
 pub(super) fn scan(
     s: &Symbol,
     block: &str,
@@ -198,7 +221,7 @@ pub(super) fn scan(
     if !enabled(s) {
         return;
     }
-    if !is_type(s) {
+    if !is_type(s) && s.language != "Ruby" {
         for line in block
             .split('\n')
             .filter(|l| l.contains(['(', '\'', '"']) && http_client_re().is_match(l))
@@ -206,28 +229,7 @@ pub(super) fn scan(
             let method = http_verb_re()
                 .captures(line)
                 .map_or_else(|| "GET".into(), |c| c[1].to_ascii_uppercase());
-            let mut add = |value: &str| {
-                if value.is_empty() {
-                    return;
-                }
-                let (path, score) = if let Some((_, rest)) = value.split_once("://") {
-                    (rest.find('/').map_or("/", |i| &rest[i..]), 0.6)
-                } else {
-                    (value, 0.7)
-                };
-                let path = routes::normalize(path);
-                let mut r = endpoint(
-                    s,
-                    "HTTP_CALLS",
-                    "route",
-                    &path,
-                    score,
-                    &format!("outbound HTTP client call to {method} {path}"),
-                    "http_call_site",
-                );
-                r.evidence[0].detail = format!("{method} {path}");
-                emit(r)
-            };
+            let mut add = |value: &str| http(s, &method, value, emit);
             for pattern in [
                 http_call_array_join_arg_re(),
                 http_call_path_join_arg_re(),

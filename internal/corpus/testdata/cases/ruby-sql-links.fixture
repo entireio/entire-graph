@@ -1,0 +1,47 @@
+fixture-archive v1
+file "db/schema.sql" 205
+CREATE TABLE users (id int, email text);
+CREATE TABLE orders (id int);
+CREATE TABLE app.audit (id int);
+CREATE TABLE a.dup (id int);
+CREATE TABLE b.dup (id int);
+CREATE VIEW active AS SELECT * FROM users;
+
+file "rb/usr.rb" 167
+class Usr < ApplicationRecord
+  self.table_name = "users"
+  def all
+    connection.execute(<<~SQL)
+      SELECT * FROM orders
+      WHERE id = #{id}
+    SQL
+  end
+end
+
+file "db/mock_test.sql" 82
+CREATE TABLE mock_only(id int);
+CREATE VIEW mock_view AS SELECT * FROM mock_only;
+
+file "rb/queries.rb" 585
+class Reads
+  def list
+    find_by_sql("SELECT * FROM active")
+    db.execute(%q{SELECT * FROM app.audit})
+    db.execute("UPDATE orders SET id = 1")
+  end
+  def hidden
+    db.execute("WITH active AS (SELECT 1) SELECT * FROM active")
+    db.execute("SELECT * FROM mock_only")
+    db.execute("SELECT * FROM mock_view")
+    db.execute("SELECT * FROM dup")
+    db.execute("SELECT * FROM orders#{suffix}")
+    logger.info("SELECT * FROM users")
+    puts "SELECT * FROM users"
+  end
+end
+class Dynamic
+  self.table_name = "users#{suffix}"
+end
+class Sample
+  self.table_name = "mock_only"
+end
