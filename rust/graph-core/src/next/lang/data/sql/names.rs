@@ -1008,9 +1008,64 @@ fn last_word(src: &[u8]) -> (&[u8], &[u8]) {
     src.split_at(src.len() - len)
 }
 
+/// A text with many places from which a scan can start. Whoever takes it as a
+/// plain slice can read all of it each time, so a test counts all of it then. The
+/// methods count what they really read.
+struct Text<'a>(&'a [u8]);
+
+impl std::ops::Deref for Text<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        visited(self.0.len());
+        self.0
+    }
+}
+
+impl<'a> Text<'a> {
+    /// The bytes before `at`, the nearest one first.
+    fn back(&self, at: usize) -> impl Iterator<Item = &'a u8> {
+        let src: &'a [u8] = self.0;
+        src[..at].iter().rev().inspect(|_| visited(1))
+    }
+
+    fn ahead(&self, at: usize) -> impl Iterator<Item = &'a u8> {
+        let src: &'a [u8] = self.0;
+        src[at..].iter().inspect(|_| visited(1))
+    }
+
+    fn part(&self, range: Range<usize>) -> &'a [u8] {
+        visited(range.len());
+        &self.0[range]
+    }
+
+    /// Where the text before `at` ends without the white space.
+    fn trimmed(&self, at: usize) -> usize {
+        at - self
+            .back(at)
+            .take_while(|c| c.is_ascii_whitespace())
+            .count()
+    }
+
+    /// The first match from `at`. `^` matches there too.
+    fn find(&self, pattern: &Regex, at: usize) -> Option<(usize, usize)> {
+        let found = pattern.find(&self.0[at..]);
+        visited(found.as_ref().map_or(self.0.len() - at, |m| m.end()));
+        found.map(|m| (at + m.start(), at + m.end()))
+    }
+
+    /// Where the match at `at` ends. The pattern has to start with `^`.
+    fn after(&self, pattern: &Regex, at: usize) -> Option<usize> {
+        let end = pattern.find(self.0.get(at..)?)?.end();
+        visited(end);
+        Some(at + end)
+    }
+}
+
 /// Whether `path` is called without an argument list: `CALL p`, `EXEC p @x`,
 /// `EXEC @rc = p`, or PL/SQL's `p;`.
-fn invoked(src: &[u8], path: &Path, rules: &Rules) -> bool {
+fn invoked(text: &Text, path: &Path, rules: &Rules) -> bool {
+    let src = text.0;
     let is =
         |word: &[u8], any: &[&str]| any.iter().any(|w| word.eq_ignore_ascii_case(w.as_bytes()));
     let bare = path.parts.len() == 1 && path.parts[0].quote == 0;
@@ -1019,7 +1074,7 @@ fn invoked(src: &[u8], path: &Path, rules: &Rules) -> bool {
         return false;
     }
     let before = src[..path.start].trim_ascii_end();
-    if (rules.servers || rules.fold == Fold::Mixed) && batch(src, path, rules) {
+    if (rules.servers || rules.fold == Fold::Mixed) && batch(text, path, rules) {
         return true;
     }
     let (mut rest, mut verb) = last_word(before);
@@ -1048,20 +1103,16 @@ fn invoked(src: &[u8], path: &Path, rules: &Rules) -> bool {
 
 /// Whether `path` opens a batch of SQL Server: `hr.p @x = 1` runs `hr.p`
 /// without EXEC there, and only there.
-fn batch(src: &[u8], path: &Path, rules: &Rules) -> bool {
+fn batch(src: &Text, path: &Path, rules: &Rules) -> bool {
     static GO: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?im)^[ \t]*go(?:[ \t]+\d+)?[ \t\r]*$"));
-    let before = src[..path.start].trim_ascii_end();
-    let first = if before.is_empty() {
+    let end = src.trimmed(path.start);
+    let first = if end == 0 {
         // Only GO shows the dialect of an undetermined file. Nothing but the
         // first name of a text gets here.
-        visited(src.len());
         rules.servers || GO.is_match(src)
     } else {
-        last_go(before).is_some_and(|line| {
-            visited(line.len());
-            GO.is_match(line)
-        })
+        last_go(src, end).is_some_and(|line| GO.is_match(src.part(line..end)))
     };
     if !first || path.broken {
         return false;
@@ -1085,45 +1136,44 @@ fn batch(src: &[u8], path: &Path, rules: &Rules) -> bool {
     {
         return false;
     }
-    let next = skip(src, path.end);
+    let next = skip(src.0, path.end);
     let value = ["null", "default"];
-    match src.get(next) {
+    let gap = src.part(path.end..next);
+    match src.ahead(next).next() {
         None | Some(b';' | b'@' | b',' | b'\'' | b'-' | b'$' | b'0'..=b'9') => true,
         Some(_) => {
-            src[path.end..next].contains(&b'\n')
+            gap.contains(&b'\n')
                 || value.iter().any(|w| {
-                    src[next..].len() >= w.len()
-                        && src[next..next + w.len()].eq_ignore_ascii_case(w.as_bytes())
+                    let end = next + w.len();
+                    end <= src.0.len() && src.part(next..end).eq_ignore_ascii_case(w.as_bytes())
                 })
         }
     }
 }
 
-/// The last line of `before` if it can be GO with its count. This looks at two
-/// words at most, because a file can be one line with any number of names.
-fn last_go(before: &[u8]) -> Option<&[u8]> {
+/// Where the line that ends at `end` starts, if it can be GO with its count. This
+/// looks at two words at most, because a file can be one line with any number of
+/// names.
+fn last_go(src: &Text, end: usize) -> Option<usize> {
     let blank = |c: &&u8| matches!(c, b' ' | b'\t');
-    let back = |end: usize, ok: &dyn Fn(&&u8) -> bool| {
-        let size = before[..end].iter().rev().take_while(ok).count();
-        visited(size + 1);
-        end - size
-    };
-    let mut end = back(before.len(), &|c| c.is_ascii_digit() || !c.is_ascii());
-    if end < before.len() {
-        end = back(end, &blank);
+    let back = |end: usize, ok: &dyn Fn(&&u8) -> bool| end - src.back(end).take_while(ok).count();
+    let mut go = back(end, &|c| c.is_ascii_digit() || !c.is_ascii());
+    if go < end {
+        go = back(go, &blank);
     }
-    let go = end.checked_sub(2)?;
-    if !before[go..end].eq_ignore_ascii_case(b"go") {
+    let start = go.checked_sub(2)?;
+    if !src.part(start..go).eq_ignore_ascii_case(b"go") {
         return None;
     }
-    let line = back(go, &blank);
-    (line == 0 || before[line - 1] == b'\n').then(|| &before[line..])
+    let line = back(start, &blank);
+    matches!(src.back(line).next(), None | Some(b'\n')).then_some(line)
 }
 
 /// The names that are called. `text` has its comments and literals blanked, as
 /// `calls` returns it.
 pub(crate) fn sites(text: &str, rules: &Rules) -> Vec<Path> {
     let src = text.as_bytes();
+    let text = Text(src);
     // x.a b(...) names columns or repeats a name by mistake. Nothing is called.
     let mut alias = None;
     paths(src, 0, rules)
@@ -1135,7 +1185,7 @@ pub(crate) fn sites(text: &str, rules: &Rules) -> Vec<Path> {
             *whole
                 && !path.broken
                 && !rules.remote(src, path)
-                && (src.get(skip(src, path.end)) == Some(&b'(') || invoked(src, path, rules))
+                && (src.get(skip(src, path.end)) == Some(&b'(') || invoked(&text, path, rules))
         })
         .filter_map(|(mut path, _)| {
             // @x.value(...) is a method of a variable, but @fn(...) is an
@@ -1473,6 +1523,7 @@ impl<'a> Facts<'a> {
         }
         let dialect = f.sql().dialect;
         let code = dialect.scan(src, Mask::Literals);
+        let code = Text(&code);
         let routines = Spans::of(f.symbols.iter().filter(|s| s.kind == "function"));
         let mut lines = Lines::default();
         // The next semicolon and the next SET clause.
@@ -1492,11 +1543,8 @@ impl<'a> Facts<'a> {
             }
             // SQL Server needs no semicolon between statements.
             let line = || {
-                code[..all.start()]
-                    .iter()
-                    .rev()
-                    .inspect(|_| visited(1))
-                    .find(|b| !matches!(b, b' ' | b'\t'))
+                let mut before = code.back(all.start());
+                before.find(|b| !matches!(b, b' ' | b'\t'))
             };
             let start = lines.statement_start(&code, all.start())
                 || rules.servers && c.name("use").is_some() && matches!(line(), None | Some(b'\n'));
@@ -1527,7 +1575,7 @@ impl<'a> Facts<'a> {
                 }
                 continue;
             };
-            let end = path.end.min(code.len());
+            let end = path.end.min(code.0.len());
             if c.name("project").is_some() {
                 // Only Snowflake goes on in the database that it creates.
                 let word = all.as_bytes().trim_ascii_end();
@@ -1541,15 +1589,10 @@ impl<'a> Facts<'a> {
             }
             if c.name("alter").is_some() {
                 let stop = stop.from(end, |from| {
-                    let size = code[from..].iter().position(|&b| b == b';')?;
-                    visited(size + 1);
+                    let size = code.ahead(from).position(|&b| b == b';')?;
                     Some((from + size, ()))
                 });
-                let set = set.from(end, |from| {
-                    let found = CLAUSE.find(&code[from..]);
-                    visited(found.as_ref().map_or(code.len() - from, |m| m.end()));
-                    found.map(|m| (from + m.start(), from + m.end()))
-                });
+                let set = set.from(end, |from| code.find(&CLAUSE, from));
                 let set = set.filter(|(at, _)| stop.is_none_or(|(stop, ())| *at < stop));
                 let list = set.and_then(|(_, at)| schemas(src, at, &facts.rules));
                 if let Some(list) = list {
@@ -1571,7 +1614,7 @@ impl<'a> Facts<'a> {
             }
             // Only the next byte counts, because a line can hold many of these.
             let blank = |b: &&u8| **b != b'\n' && b.is_ascii_whitespace();
-            let mut next = code[end..].iter().inspect(|_| visited(1)).skip_while(blank);
+            let mut next = code.ahead(end).skip_while(blank);
             if !matches!(next.next(), None | Some(b'\n' | b';')) {
                 continue;
             }
@@ -1619,7 +1662,7 @@ impl<'a> Facts<'a> {
             let Some(own) = path_at(src, m.end(), &rules) else {
                 continue;
             };
-            let parent = PARENT.find(&code[own.end..]).map(|u| own.end + u.end());
+            let parent = code.after(&PARENT, own.end);
             if let Some(parent) = parent.and_then(|at| path_at(src, at, &rules)) {
                 facts.under.push((own.parts, parent.parts));
             }
@@ -1860,22 +1903,16 @@ fn moves(src: &[u8], code: &[u8], rules: &Rules) -> Vec<Move> {
 
 /// Where the tables and views that CREATE SCHEMA holds end, if it has any.
 /// `at` is the end of the schema's name.
-fn schema_elements(code: &[u8], at: usize, ahead: &mut Ahead<()>) -> Option<usize> {
+fn schema_elements(code: &Text, at: usize, ahead: &mut Ahead<()>) -> Option<usize> {
     static ELEMENT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?i)^(?:\s+authorization\s+\S+)?\s+create\s+(?:table|view|index|unique|trigger|sequence)\b",
         )
     });
     static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im);|^\s*go\s*$"));
-    let rest = code.get(at..)?;
-    ELEMENT.is_match(rest).then(|| {
-        let end = ahead.from(at, |from| {
-            let found = END.find(&code[from..]).map(|m| from + m.start());
-            visited(found.unwrap_or(code.len()) - from + 1);
-            Some((found?, ()))
-        });
-        end.map_or(code.len(), |(end, ())| end)
-    })
+    code.after(&ELEMENT, at)?;
+    let end = ahead.from(at, |from| Some((code.find(&END, from)?.0, ())));
+    Some(end.map_or(code.0.len(), |(end, ())| end))
 }
 
 /// The value of `set_config('search_path', value, ...)`, from after its
@@ -2013,23 +2050,21 @@ struct Lines {
 
 impl Lines {
     /// Whether a statement can start at `at`.
-    fn statement_start(&mut self, code: &[u8], at: usize) -> bool {
-        let end = code[..at].trim_ascii_end().len();
-        visited(at - end + 1);
-        for i in self.read..end {
-            visited(1);
-            match code[i] {
+    fn statement_start(&mut self, code: &Text, at: usize) -> bool {
+        let end = code.trimmed(at);
+        for (i, c) in (self.read..end).zip(code.part(self.read.min(end)..end)) {
+            match c {
                 b'\n' => self.first = None,
                 c if !c.is_ascii_whitespace() => self.first = self.first.or(Some(i)),
                 _ => {}
             }
         }
         self.read = self.read.max(end);
-        let line = self.first.map_or(&[][..], |first| &code[first..end]);
-        matches!(code[..end].last(), None | Some(b';' | b'/'))
+        let first = self.first.unwrap_or(end);
+        matches!(code.back(end).next(), None | Some(b';' | b'/'))
             // A psql command ends with its line.
-            || line.starts_with(b"\\")
-            || line.eq_ignore_ascii_case(b"go")
+            || code.ahead(first).next().filter(|_| first < end) == Some(&b'\\')
+            || end - first == 2 && code.part(first..end).eq_ignore_ascii_case(b"go")
     }
 }
 

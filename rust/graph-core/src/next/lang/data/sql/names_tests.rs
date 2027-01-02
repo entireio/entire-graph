@@ -681,7 +681,10 @@ fn many_definitions_of_one_name_stay_cheap() {
     }
 }
 
-/// A file can be one line, and then every name has all others before it.
+/// A file can be one line, and then every name has all others before it. `Text`
+/// counts itself when `batch` takes it as a plain slice, so a scan of the whole
+/// line fails here without a counter of its own. This does not guard `unclosed`:
+/// a plain scan for the end of a bracket there would go unseen.
 #[test]
 fn names_on_one_line_take_work_that_grows_with_it() {
     for dialect in [Generic, SqlServer] {
@@ -720,7 +723,8 @@ fn only_a_line_with_go_alone_ends_a_batch() {
     for text in texts(&["go", "G", "o", "5", "٥", "é", " ", "\t", "\n"], 5) {
         let before = text.as_bytes().trim_ascii_end();
         let line = before.rsplit(|c| *c == b'\n').next().unwrap_or_default();
-        let short = last_go(before).is_some_and(|line| go.is_match(line));
+        let start = last_go(&Text(before), before.len());
+        let short = start.is_some_and(|line| go.is_match(&before[line..]));
         assert_eq!(short, go.is_match(line), "{text:?}");
         found += usize::from(short);
     }
@@ -769,7 +773,9 @@ fn brackets_say_the_same_together_as_alone() {
 }
 
 /// Without a semicolon every statement of a line can have all others before it,
-/// and all others behind it.
+/// and all others behind it. As above, `Text` counts a plain scan. The file has no
+/// routine, so this does not guard the searches in `Spans`, in `clause` and among
+/// the doubtful paths.
 #[test]
 fn statements_on_one_line_take_work_that_grows_with_it() {
     for dialect in [Generic, SqlServer, MySql, PostgreSql, Snowflake] {
@@ -784,6 +790,7 @@ fn statements_on_one_line_take_work_that_grows_with_it() {
             "ALTER FUNCTION a / ",
             "\\ ALTER FUNCTION a ",
             "CREATE SCHEMA a CREATE TABLE b / ",
+            "CREATE TYPE a UNDER b ",
         ] {
             assert_linear(piece, 12, |text| {
                 // A file without any of these words is not searched.
@@ -813,7 +820,7 @@ fn a_statement_starts_where_a_plain_search_says() {
     for text in texts(&["go", "a", "\\", ";", "/", " ", "\n"], 5) {
         let (code, mut lines) = (text.as_bytes(), Lines::default());
         for at in 0..=code.len() {
-            let start = lines.statement_start(code, at);
+            let start = lines.statement_start(&Text(code), at);
             assert_eq!(start, plain(code, at), "{text:?} at {at}");
         }
     }
