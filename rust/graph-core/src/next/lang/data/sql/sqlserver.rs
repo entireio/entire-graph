@@ -1334,3 +1334,30 @@ fn a_keyword_in_the_select_list_writes_nothing() {
     assert_eq!(sites(sql), ["write dbo.o"]);
     assert_eq!(outline(sql).1, ["USES a.sql dbo.O"]);
 }
+
+#[test]
+fn a_later_block_does_not_keep_an_open_function_going() {
+    for end in ["", " EDN"] {
+        for block in [
+            "IF 1=1 BEGIN INSERT INTO dbo.O VALUES (1) END",
+            "BEGIN TRY INSERT INTO dbo.O VALUES (1) END TRY BEGIN CATCH PRINT 'x' END CATCH",
+            "BEGIN INSERT INTO dbo.O VALUES (1) END",
+        ] {
+            let sql = format!(
+                "CREATE FUNCTION dbo.f() RETURNS int AS BEGIN RETURN 1{end}\n\
+                 CREATE TABLE dbo.T (id int)\nCREATE TABLE dbo.U (id int)\n{block}\nGO\n\
+                 CREATE VIEW dbo.w AS SELECT id FROM dbo.T"
+            );
+            let (symbols, found, _) = outline(&sql);
+            let expected = ["dbo.f 1-1", "dbo.T 2-2", "dbo.U 3-3", "dbo.w 6-6"];
+            assert_eq!(symbols, expected, "{sql}");
+            assert_eq!(found, ["USES a.sql dbo.O", "USES dbo.w dbo.T"], "{sql}");
+        }
+    }
+    // The END of an inner block is missing. The one of the function follows.
+    let sql = "CREATE FUNCTION dbo.f() RETURNS int AS BEGIN IF 1=1 BEGIN\n\
+         CREATE TABLE #t (id int)\nINSERT #t SELECT id FROM dbo.O\nRETURN 1 END";
+    let (symbols, found, _) = outline(sql);
+    assert_eq!(symbols, ["dbo.f 1-4"]);
+    assert_eq!(found, ["USES dbo.f dbo.O"]);
+}
