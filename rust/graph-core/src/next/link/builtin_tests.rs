@@ -410,6 +410,31 @@ fn builtin_unrelated_declarations_do_not_shadow_runtime_calls() {
 }
 
 #[test]
+fn builtin_kotlin_constructors_require_visible_declarations() {
+    let defs = ("a/Defs.kt", "package a\nclass Error\nclass String\nclass Array\nclass Map\nclass Set\nclass Number\nclass Boolean\nclass Object\n");
+    let source = "package b\nfun run() { Error(); String(); Array(); Map(); Set(); Number(); Boolean(); Object() }\n";
+    for full in [false, true] {
+        assert_eq!(
+            calls("Kotlin", full, &[defs, ("b/Use.kt", source)]),
+            BTreeSet::new(),
+            "full={full}"
+        );
+    }
+    for prefix in [
+        "package a",
+        "package b\nimport a.Error",
+        "package b\nimport a.*",
+    ] {
+        let usage = format!("{prefix}\nfun run() {{ Error() }}\n");
+        assert_eq!(
+            calls("Kotlin", true, &[defs, ("b/Use.kt", &usage)]),
+            ["run CONSTRUCTS Error".into()].into(),
+            "{prefix}"
+        );
+    }
+}
+
+#[test]
 fn builtin_kotlin_print_requires_a_receiver() {
     let source = r#"package logs
 open class Log {

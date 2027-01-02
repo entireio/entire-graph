@@ -49,13 +49,16 @@ and TypeScript global names `Array Boolean Date Error Map Math Number
 Object Promise RegExp Request Response Set String URL URLSearchParams`,
 including globals supplied by the execution environment. These lists
 describe the previous exclusions.
-In `next/link/type_imports.rs`, Java checks visible types before resolving
-constructors named like the implicit `java.lang` types `Boolean Error Math
-Number Object String`. A unique class in another package needs an import.
+The Java constructor check in `next/link/type_imports.rs` covers the
+intersection of the former exclusions and implicit `java.lang` types,
+`Boolean Error Math Number Object String`. A workspace namesake needs
+a visible declaration or import. This compatibility set deliberately
+leaves lookup for other names such as `Integer` and `Thread` unchanged.
 Dart checks `print Error Map Object RegExp Set String` from `dart:core`
 in `next/lang/dart/bindings.rs` before considering unimported files.
 In `next/link/full_calls/direct.rs`, Kotlin checks package and import
-visibility for `print` and `println`. A bare call can use a method on the
+visibility for newly admitted functions and constructors, including
+`print`, `println` and `Error`. A bare call can use a method on the
 caller’s own type or a resolved supertype. Lua's `print` also requires a visible
 declaration. For C, `next/lang/c_family/views.rs` records internal linkage
 from static declarations. Cross-file calls can reach external definitions

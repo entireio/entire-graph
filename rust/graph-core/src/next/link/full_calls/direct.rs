@@ -491,9 +491,12 @@ impl Calls<'_> {
             "JavaScript" | "TypeScript" => self.script_global(from, s),
             // A workspace match alone cannot displace an implicit import
             // or a runtime function. Explicit bindings have already won.
+            // Keep this compatibility change to newly admitted calls.
+            // The package and import rules apply equally to functions
+            // and constructors, including implicit runtime types.
             "Kotlin"
                 if crate::next::use_family("Kotlin")
-                    && matches!(s.name.as_str(), "print" | "println") =>
+                    && crate::edges::resolver::formerly_filtered(&s.name) =>
             {
                 let package = self.type_imports.namespace(&s.file_path, 0);
                 self.type_imports

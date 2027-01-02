@@ -8,5 +8,6 @@ Functions in included headers can use declarations before the include.
 The Java revision refreshes constructor calls that incorrectly selected
 a class outside the caller’s package instead of an implicit runtime type.
 The Kotlin revision refreshes implicit print and println calls using the
-same bounded supertype lookup as other inherited methods.
+same bounded supertype lookup as other inherited methods. It also invalidates
+constructor calls to unrelated packages that hid implicit runtime types.
 Rust and Rattle revisions refresh generic calls on typed constants.
