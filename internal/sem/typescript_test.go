@@ -1308,24 +1308,15 @@ func TestTypeScriptRelationScanParseTimeoutRecordsPartialFailure(t *testing.T) {
 }
 
 func TestStreamSnapshotDedupesSameCodeFailuresAcrossPhases(t *testing.T) {
-	// The entity-phase parse budget (treeSitterParseTimeout) is a constant, so
-	// a real both-phase timeout cannot be forced end-to-end in a unit test.
-	// Pin the cross-phase dedup at the exact merge seam StreamSnapshot uses:
-	// the records the two phases produce for one file (entity-phase timeout,
-	// then jsScanPartialFailure for the same file) must collapse to one record
-	// with the entity phase's identity — while that record still carries BOTH
-	// phases' effect text, because a blown budget loses symbol parsing in one
-	// phase and call classification in the other. Distinct codes both survive.
+	// Exercise the stream merger with distinct diagnostic payloads for the
+	// same timeout. The companion timeout itself is checked above.
 	entity := PartialFailure{
 		Code:                 "E_PARSE_TIMEOUT",
 		Severity:             "warning",
 		FilePath:             "src/big.ts",
 		EffectOnCompleteness: "file record emitted but symbol parsing skipped because parser time budget was exceeded",
 	}
-	relation := jsScanPartialFailure("src/big.ts", fmt.Errorf("%w: tree-sitter scope parse exceeded budget", context.DeadlineExceeded))
-	if relation.Code != entity.Code {
-		t.Fatalf("phases no longer produce the same code for a blown parse budget: %q vs %q", entity.Code, relation.Code)
-	}
+	relation := PartialFailure{Code: "E_PARSE_TIMEOUT", FilePath: "src/big.ts", Severity: "warning", EffectOnCompleteness: "relation-phase scope parse exceeded its budget"}
 	merged := mergePartialFailures([]PartialFailure{entity}, []PartialFailure{relation})
 	if len(merged) != 1 {
 		t.Fatalf("same code+file failure reported by both phases must dedupe to one record: %#v", merged)

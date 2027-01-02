@@ -190,7 +190,7 @@ protocol DiagnosticProtocol {
     var value: Int { get }
 }
 `,
-			want: []string{"Diagnostics", "Diagnostics.run", "Child", "DiagnosticEnum", "DiagnosticProtocol"},
+			want: []string{"Diagnostics", "Diagnostics.run", "Diagnostics.Child", "DiagnosticEnum", "DiagnosticProtocol"},
 		},
 		{
 			name: "consume switch with later declarations",
@@ -212,7 +212,7 @@ extension Machine {
     static var closed: Self { .init(state: .closed) }
 }
 `,
-			want: []string{"Machine", "Machine.state", "Machine.advance", "Machine.after", "Result", "Machine.active", "Machine.closed"},
+			want: []string{"Machine", "Machine.state", "Machine.advance", "Machine.after", "Machine.Result", "Machine.active", "Machine.closed"},
 		},
 		{
 			name: "copy and contextual identifiers",

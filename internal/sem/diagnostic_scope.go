@@ -88,6 +88,7 @@ var snapshotDiagnosticPreservesInventory = map[string]bool{
 	"W_NEWER_SCHEMA_MINOR":                true,
 	PathFilterNoMatchCode:                 true,
 	repoIgnoreDisclosureCode:              true,
+	"W_REGISTRATION_BRIDGE_INCOMPLETE":    true,
 	SearchStoreUnavailableCode:            true,
 	"W_SKIP_REPORT_UNAVAILABLE":           true,
 	"W_SWIFT_CALLERS_MAY_BE_MISSING":      true,

@@ -61,9 +61,22 @@ class ReplayParts(TestCase):
                 with mock.patch.object(sys, "argv", ["compare", "--reference", ".", "--worker", "worker", "--core", "worker",
                                                     "--output", "out", "--input", "corpus"]), \
                      mock.patch.object(compare, "corpus", return_value=[{"id": "one"}]), \
+                     mock.patch.object(compare.subprocess, "Popen") as start, \
                      mock.patch.object(compare.subprocess, "run") as run:
+                    child = start.return_value.__enter__.return_value
+                    child.wait.return_value = 0
                     compare.main()
-                self.assertEqual([call.args[0] for call in run.call_args_list], [[worker, caller / "replay", caller / "standalone-graph"]])
+                start.assert_called_once()
+                self.assertEqual(start.call_args.args[0], [caller / "replay", "--reference"])
+                self.assertEqual(start.call_args.kwargs["env"]["ENTIRE_GRAPH_RUST_BINARY"],
+                                 str(caller / "standalone-graph"))
+                self.assertIs(start.call_args.kwargs["stdin"], start.call_args.kwargs["stdout"])
+                run.assert_called_once()
+                fd, = run.call_args.kwargs["pass_fds"]
+                self.assertGreaterEqual(fd, 0)
+                self.assertEqual(run.call_args.args[0], [worker, "--reference-fd", str(fd)])
+                self.assertEqual(run.call_args.kwargs["env"]["ENTIRE_GRAPH_RUST_BINARY"], str(worker))
+                child.wait.assert_called_once_with()
                 self.assertTrue((caller / "out/complete").exists())
             finally:
                 os.chdir(previous)

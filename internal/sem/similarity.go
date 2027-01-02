@@ -220,6 +220,42 @@ const (
 	minMinifiedOverlongByteFraction = 0.7
 )
 
+// A view can contain a bundled stylesheet without itself being minified.
+// Keep this host check aligned with the Blade backend. The normal source
+// byte limit has already been applied before calling this function.
+func bladeStyleOnly(language, source string) bool {
+	if language != "Blade" {
+		return false
+	}
+	inStyle, found := false, false
+	for raw := range strings.SplitSeq(source, "\n") {
+		line := strings.Trim(raw, " \t\r")
+		if len(raw) > maxMinifiedLineLen {
+			if !inStyle || strings.Contains(line, "<") {
+				return false
+			}
+			found = true
+		}
+		switch line {
+		case "<style>":
+			if inStyle {
+				return false
+			}
+			inStyle = true
+		case "</style>":
+			if !inStyle {
+				return false
+			}
+			inStyle = false
+		default:
+			if inStyle && strings.Contains(line, "<") {
+				return false
+			}
+		}
+	}
+	return found && !inStyle
+}
+
 // looksMinified reports whether content appears to be a minified/bundled asset
 // rather than hand-written source, scanning once and comparing the bytes held
 // by overlong lines against the total size.

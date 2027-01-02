@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/entireio/entire-graph/internal/commandlimit"
@@ -44,40 +43,4 @@ func verifyCoreIdentity(ctx context.Context, path string) error {
 		return fmt.Errorf("core identity in %q differs from the host", path)
 	}
 	return nil
-}
-
-// A view can contain a bundled stylesheet without itself being minified.
-// Keep this host check aligned with the Blade backend. The normal source
-// byte limit has already been applied before calling this function.
-func bladeStyleOnly(language, source string) bool {
-	if language != "Blade" {
-		return false
-	}
-	inStyle, found := false, false
-	for raw := range strings.SplitSeq(source, "\n") {
-		line := strings.Trim(raw, " \t\r")
-		if len(raw) > maxMinifiedLineLen {
-			if !inStyle || strings.Contains(line, "<") {
-				return false
-			}
-			found = true
-		}
-		switch line {
-		case "<style>":
-			if inStyle {
-				return false
-			}
-			inStyle = true
-		case "</style>":
-			if !inStyle {
-				return false
-			}
-			inStyle = false
-		default:
-			if inStyle && strings.Contains(line, "<") {
-				return false
-			}
-		}
-	}
-	return found && !inStyle
 }

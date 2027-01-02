@@ -131,7 +131,7 @@ func TestTF142R6JSScanObservesBudget(t *testing.T) {
 	if state == nil || state.parsed || len(state.namespaces) != 0 {
 		t.Errorf("an expired budget must yield an unparsed state, got %+v", state)
 	}
-	if failure := jsScanPartialFailure("a.ts", err); failure.Code != "E_PARSE_TIMEOUT" {
+	if _, _, failure := (fixtureParser{}).ParseWithStatusCtx(expired, "a.ts", source); failure.Code != "E_PARSE_TIMEOUT" {
 		t.Errorf("an abandoned scan must surface as E_PARSE_TIMEOUT, got %s", failure.Code)
 	}
 

@@ -392,21 +392,19 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 
 func TestObjectiveCppLanguageTier(t *testing.T) {
 	const language = "Objective-C++"
-	t.Run("rust", func(t *testing.T) {
-		const semantic = true
-		report := Capabilities()
-		if slices.Contains(report.SemanticLanguages, language) != semantic ||
-			slices.Contains(report.InventoryOnlyLanguages, language) == semantic ||
-			slices.Contains(report.RelationSupportByLanguage[language], "CALLS") != semantic ||
-			InventoryOnlyLanguage(language) == semantic {
-			t.Fatalf("%s reports inconsistent %s coverage", "rust", language)
-		}
-		tiers := languageTiers(map[string]struct{}{language: {}})
-		want := "semantic"
-		if tiers[language] != want {
-			t.Fatalf("tier = %q, want %q", tiers[language], want)
-		}
-	})
+	const semantic = true
+	report := Capabilities()
+	if slices.Contains(report.SemanticLanguages, language) != semantic ||
+		slices.Contains(report.InventoryOnlyLanguages, language) == semantic ||
+		slices.Contains(report.RelationSupportByLanguage[language], "CALLS") != semantic ||
+		InventoryOnlyLanguage(language) == semantic {
+		t.Fatalf("%s reports inconsistent %s coverage", "rust", language)
+	}
+	tiers := languageTiers(map[string]struct{}{language: {}})
+	want := "semantic"
+	if tiers[language] != want {
+		t.Fatalf("tier = %q, want %q", tiers[language], want)
+	}
 }
 
 // The public profile filter runs after native resolution. Checking only the

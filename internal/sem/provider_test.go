@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22091,59 +22090,4 @@ func TestLanguageTiersUseSnapshotEngine(t *testing.T) {
 			t.Errorf("lost Rust tier for %s: %q", language, tier)
 		}
 	}
-}
-
-// jsScanPartialFailure maps a relation-phase JS/TS scope-parse error to the
-// partial-failure record the summary reports, mirroring the entity-phase
-// codes (E_PARSE_TIMEOUT for a blown parse budget, E_PARSE_ERROR otherwise).
-func jsScanPartialFailure(path string, err error) PartialFailure {
-	code := "E_PARSE_ERROR"
-	if errors.Is(err, context.DeadlineExceeded) {
-		code = "E_PARSE_TIMEOUT"
-	}
-	return PartialFailure{
-		Code:                 code,
-		Severity:             "warning",
-		FilePath:             path,
-		EffectOnCompleteness: "relation-phase scope parse failed; namespace-qualified call classification skipped for this file",
-		Detail:               err.Error(),
-	}
-}
-
-// jsScanDepthPartialFailure reports a relation-phase scope walk truncated at
-// maxParseWalkDepth. It shares the entity phase's code so duplicate failures
-// merge into one complete diagnostic.
-func jsScanDepthPartialFailure(path string) PartialFailure {
-	return PartialFailure{
-		Code:                 "E_PARSE_DEPTH_EXCEEDED",
-		Severity:             "warning",
-		FilePath:             path,
-		EffectOnCompleteness: "relation-phase scope walk truncated at the parser depth limit; calls nested deeper than that were not classified",
-		Detail:               fmt.Sprintf("AST nesting exceeded the %d-level walk limit during relation construction", maxParseWalkDepth),
-	}
-}
-
-func buildGraphQLOperationRootAliases(files []FileRecord, recordsByFile map[string][]SymbolRecord, shouldStop func() bool) map[string]string {
-	graphqlOperationRootAliases := map[string]string{}
-	for _, file := range files {
-		if shouldStop != nil && shouldStop() {
-			return graphqlOperationRootAliases
-		}
-		for _, symbol := range recordsByFile[file.Path] {
-			if shouldStop != nil && shouldStop() {
-				return graphqlOperationRootAliases
-			}
-			if symbol.Kind != "graphql_schema_field" {
-				continue
-			}
-			rootName := graphqlRootNameFromSignature(symbol)
-			if rootName == "" || !graphqlOperationRoot(rootName) {
-				continue
-			}
-			if typeName, _, ok := strings.Cut(symbol.QualifiedName, "."); ok {
-				graphqlOperationRootAliases[strings.ToLower(typeName)] = rootName
-			}
-		}
-	}
-	return graphqlOperationRootAliases
 }

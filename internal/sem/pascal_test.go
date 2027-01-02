@@ -12,59 +12,57 @@ import (
 // each engine against its own expected output instead of relaxing parity.
 func TestPascalEngineSnapshots(t *testing.T) {
 	dir := filepath.Join("testdata", "langmatrix", "pascal")
-	t.Run("rust", func(t *testing.T) {
-		snap, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(snap.Header.PartialFailures) != 0 {
-			t.Fatalf("unexpected failures %v", snap.Header.PartialFailures)
-		}
+	snap, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Header.PartialFailures) != 0 {
+		t.Fatalf("unexpected failures %v", snap.Header.PartialFailures)
+	}
 
-		health := snap.Header.Completeness.Health
-		if snap.Header.LanguageTiers["Pascal"] != "semantic" || health.Status != "ok" || health.Languages["Pascal"].SourceFiles != 9 {
-			t.Fatalf("Rust tiers %v, health %+v", snap.Header.LanguageTiers, health)
+	health := snap.Header.Completeness.Health
+	if snap.Header.LanguageTiers["Pascal"] != "semantic" || health.Status != "ok" || health.Languages["Pascal"].SourceFiles != 9 {
+		t.Fatalf("Rust tiers %v, health %+v", snap.Header.LanguageTiers, health)
+	}
+	// Check every advertised relation against real fixture evidence.
+	advertised := Capabilities().RelationSupportByLanguage["Pascal"]
+	for _, kind := range advertised {
+		if snap.Header.Completeness.Relations[kind] == 0 {
+			t.Errorf("advertised Pascal relation %q absent from fixture", kind)
 		}
-		// Check every advertised relation against real fixture evidence.
-		advertised := Capabilities().RelationSupportByLanguage["Pascal"]
-		for _, kind := range advertised {
-			if snap.Header.Completeness.Relations[kind] == 0 {
-				t.Errorf("advertised Pascal relation %q absent from fixture", kind)
-			}
+	}
+	for kind := range snap.Header.Completeness.Relations {
+		if !slices.Contains(advertised, kind) {
+			t.Errorf("missing Pascal capability %q", kind)
 		}
-		for kind := range snap.Header.Completeness.Relations {
-			if !slices.Contains(advertised, kind) {
-				t.Errorf("missing Pascal capability %q", kind)
-			}
+	}
+	names := map[string]string{}
+	for _, f := range snap.Files {
+		names[f.ID] = f.Path
+	}
+	for _, s := range snap.Symbols {
+		names[s.ID] = s.QualifiedName
+	}
+	edges := map[string]bool{}
+	for _, r := range snap.Relations {
+		to, ok := names[r.ToID]
+		if !ok {
+			to = r.ToID
 		}
-		names := map[string]string{}
-		for _, f := range snap.Files {
-			names[f.ID] = f.Path
+		edges[names[r.FromID]+" "+r.Type+" "+to] = true
+	}
+	for _, want := range []string{
+		"Main.pas IMPORTS Services.pp", "Main.pas IMPORTS Metrics.pas", "Main.pas IMPORTS external:import:Vcl.Forms",
+		"Desk.dpr IMPORTS Main.pas", "TMain EXTENDS TBase", "TMain IMPLEMENTS IView",
+		"TMain.Click CALLS TService.Run", "TMain.Click CALLS TMain.Show", "TMain.Click CALLS Refresh", "TMain.Show CALLS Refresh",
+		"Mobile CALLS TService.Run", "Desk CALLS Refresh", "Refresh CALLS Value",
+		"MainForm USES_TYPE TMain", "MainForm CALLS TMain.Click", "OtherForm USES_TYPE TMain", "OtherForm CALLS TMain.Show",
+		"Extra.inc DEFINES Extra",
+	} {
+		if !edges[want] {
+			t.Errorf("missing %q from %v", want, edges)
 		}
-		for _, s := range snap.Symbols {
-			names[s.ID] = s.QualifiedName
-		}
-		edges := map[string]bool{}
-		for _, r := range snap.Relations {
-			to, ok := names[r.ToID]
-			if !ok {
-				to = r.ToID
-			}
-			edges[names[r.FromID]+" "+r.Type+" "+to] = true
-		}
-		for _, want := range []string{
-			"Main.pas IMPORTS Services.pp", "Main.pas IMPORTS Metrics.pas", "Main.pas IMPORTS external:import:Vcl.Forms",
-			"Desk.dpr IMPORTS Main.pas", "TMain EXTENDS TBase", "TMain IMPLEMENTS IView",
-			"TMain.Click CALLS TService.Run", "TMain.Click CALLS TMain.Show", "TMain.Click CALLS Refresh", "TMain.Show CALLS Refresh",
-			"Mobile CALLS TService.Run", "Desk CALLS Refresh", "Refresh CALLS Value",
-			"MainForm USES_TYPE TMain", "MainForm CALLS TMain.Click", "OtherForm USES_TYPE TMain", "OtherForm CALLS TMain.Show",
-			"Extra.inc DEFINES Extra",
-		} {
-			if !edges[want] {
-				t.Errorf("missing %q from %v", want, edges)
-			}
-		}
-	})
+	}
 }
 
 func TestPascalChangeParserRouting(t *testing.T) {

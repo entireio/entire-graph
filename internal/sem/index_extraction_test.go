@@ -340,46 +340,44 @@ func TestRoutedIndexResolutionNegativeLookup(t *testing.T) {
 func TestIndexRustImplFollowsSiblingReexport(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
 	{
-		t.Run("rust", func(t *testing.T) {
-			repo, dir := cacheTestRepo(t), t.TempDir()
-			git(t, repo, "rm", "app.go")
-			write(t, repo, "src/lib.rs", "pub mod a; pub mod b; pub mod export; pub mod actions;\n")
-			for _, module := range []string{"a", "b"} {
-				write(t, repo, "src/"+module+".rs", `pub struct Calls;
+		repo, dir := cacheTestRepo(t), t.TempDir()
+		git(t, repo, "rm", "app.go")
+		write(t, repo, "src/lib.rs", "pub mod a; pub mod b; pub mod export; pub mod actions;\n")
+		for _, module := range []string{"a", "b"} {
+			write(t, repo, "src/"+module+".rs", `pub struct Calls;
 impl Calls { pub fn other(&self) {} }
 `)
-			}
-			write(t, repo, "src/actions.rs", `use crate::export::Calls;
+		}
+		write(t, repo, "src/actions.rs", `use crate::export::Calls;
 impl Calls { pub fn drive(&self) { self.other(); } }
 `)
-			const version = "rust-impl-reexport"
-			var reused int
-			opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
-			for i, module := range []string{"a", "b"} {
-				write(t, repo, "src/export.rs", "pub use crate::"+module+"::Calls;\n")
-				ancestorTestCommit(t, repo, "export "+module)
-				snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
-				if err != nil || hit || (i > 0 && reused != 4) {
-					t.Fatalf("export=%s hit=%v reused=%d err=%v", module, hit, reused, err)
-				}
-				const drive = ":src/actions.rs:method:Calls.drive"
-				var owners, calls []string
-				for _, edge := range snap.Relations {
-					if edge.Type == "CONTAINS" && strings.HasSuffix(edge.ToID, drive) {
-						owners = append(owners, edge.FromID)
-					}
-					if edge.Type == "CALLS" && strings.HasSuffix(edge.FromID, drive) {
-						calls = append(calls, edge.ToID)
-					}
-				}
-				target := ":src/" + module + ".rs:"
-				if len(owners) != 1 || !strings.HasSuffix(owners[0], target+"struct:Calls") ||
-					len(calls) != 1 || !strings.HasSuffix(calls[0], target+"method:Calls.other") {
-					t.Fatalf("export=%s drive owners=%v calls=%v", module, owners, calls)
-				}
-				checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+		const version = "rust-impl-reexport"
+		var reused int
+		opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
+		for i, module := range []string{"a", "b"} {
+			write(t, repo, "src/export.rs", "pub use crate::"+module+"::Calls;\n")
+			ancestorTestCommit(t, repo, "export "+module)
+			snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
+			if err != nil || hit || (i > 0 && reused != 4) {
+				t.Fatalf("export=%s hit=%v reused=%d err=%v", module, hit, reused, err)
 			}
-		})
+			const drive = ":src/actions.rs:method:Calls.drive"
+			var owners, calls []string
+			for _, edge := range snap.Relations {
+				if edge.Type == "CONTAINS" && strings.HasSuffix(edge.ToID, drive) {
+					owners = append(owners, edge.FromID)
+				}
+				if edge.Type == "CALLS" && strings.HasSuffix(edge.FromID, drive) {
+					calls = append(calls, edge.ToID)
+				}
+			}
+			target := ":src/" + module + ".rs:"
+			if len(owners) != 1 || !strings.HasSuffix(owners[0], target+"struct:Calls") ||
+				len(calls) != 1 || !strings.HasSuffix(calls[0], target+"method:Calls.other") {
+				t.Fatalf("export=%s drive owners=%v calls=%v", module, owners, calls)
+			}
+			checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+		}
 	}
 }
 

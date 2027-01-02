@@ -897,14 +897,9 @@ func TestSnapshotReportsBothPhasesOfDepthTruncation(t *testing.T) {
 	if !strings.Contains(got.EffectOnCompleteness, "counts against completeness") {
 		t.Fatalf("entity-phase effect missing from the merged record: %+v", got)
 	}
-	// The relation-phase clause, taken from its own constructor so this pins the
-	// merge rather than restating the prose.
-	relation := jsScanDepthPartialFailure("deep.ts")
-	if !strings.Contains(got.EffectOnCompleteness, relation.EffectOnCompleteness) {
-		t.Fatalf("relation-phase effect discarded by the merge; want %q inside %q", relation.EffectOnCompleteness, got.EffectOnCompleteness)
-	}
-	if !strings.Contains(got.Detail, relation.Detail) {
-		t.Fatalf("relation-phase detail discarded by the merge; want %q inside %q", relation.Detail, got.Detail)
+	// Verify both clauses on the actual companion response.
+	if !strings.Contains(got.EffectOnCompleteness, "relation-phase scope walk truncated at the parser depth limit") || !strings.Contains(got.Detail, fmt.Sprintf("AST nesting exceeded the %d-level walk limit during relation construction", maxParseWalkDepth)) {
+		t.Fatalf("missing relation truncation diagnostic: %+v", got)
 	}
 	if got.Severity != "warning" {
 		t.Fatalf("severity = %q, want warning: both phases produced a partial result", got.Severity)
@@ -927,7 +922,7 @@ func TestMergePartialFailuresFoldsRatherThanDrops(t *testing.T) {
 		EffectOnCompleteness: "declarations below the limit were not walked",
 		Detail:               "entity walk truncated",
 	}
-	relation := jsScanDepthPartialFailure("src/deep.ts")
+	relation := PartialFailure{Code: "E_PARSE_DEPTH_EXCEEDED", FilePath: "src/deep.ts", Severity: "warning", EffectOnCompleteness: "nested calls were not classified", Detail: "relation walk truncated"}
 
 	merged := mergePartialFailures([]PartialFailure{entity}, []PartialFailure{relation})
 	if len(merged) != 1 {

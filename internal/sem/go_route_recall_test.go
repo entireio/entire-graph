@@ -289,19 +289,12 @@ func runGoRouteSnapshotCases(t *testing.T, cases []goRouteAccuracyCase, stubs ma
 
 func checkGoRouteSnapshot(t *testing.T, name string, want []string, snapshot func(*testing.T) []string) {
 	t.Helper()
-	check := func(t *testing.T, engine string, got, expected []string) {
-		t.Helper()
-		sorted := append([]string(nil), expected...)
-		sort.Strings(sorted)
-		if strings.Join(got, "\n") != strings.Join(sorted, "\n") {
-			t.Errorf("%s snapshot routes:\n  got  %q\n  want %q", engine, got, sorted)
-		}
-	}
-
 	got := snapshot(t)
-	t.Run("rust", func(t *testing.T) {
-		check(t, "rust", got, want)
-	})
+	sorted := append([]string(nil), want...)
+	sort.Strings(sorted)
+	if strings.Join(got, "\n") != strings.Join(sorted, "\n") {
+		t.Errorf("%s snapshot routes:\n  got  %q\n  want %q", name, got, sorted)
+	}
 }
 
 var goRouteRecallUnplacedCases = []goRouteAccuracyCase{
@@ -5551,30 +5544,27 @@ app.get("/onlyjs", h);
 		sort.Strings(out)
 		return out
 	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	got := routes(t)
 	// A warm run (caches written by the first) gives the same routes.
 	if warm := routes(t); strings.Join(warm, "\n") != strings.Join(got, "\n") {
 		t.Fatalf("warm run differs:\n  cold %q\n  warm %q", got, warm)
 	}
 	// Keep script routes when another language contributes routes.
-	t.Run("rust", func(t *testing.T) {
-		// The values main gives for these files.
-		want := []string{
-			"go /field 0.86 exact []",
-			"go /newfound 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
-			"go /remote 0.86 exact []",
-			"go /returned 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
-			"go /unplaced 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
-			"go /wrapped 0.86 exact []",
-			"js /newfound 0.82 exact []",
-			"js /onlyjs 0.82 exact []",
-			"js /suppressed 0.82 exact []",
-			"js /unplaced 0.82 exact []",
-			"js /wrapped 0.82 exact []",
-		}
-		if strings.Join(got, "\n") != strings.Join(want, "\n") {
-			t.Fatalf("routes:\n  got  %q\n  want %q", got, want)
-		}
-	})
+	// The values main gives for these files.
+	want := []string{
+		"go /field 0.86 exact []",
+		"go /newfound 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
+		"go /remote 0.86 exact []",
+		"go /returned 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
+		"go /unplaced 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
+		"go /wrapped 0.86 exact []",
+		"js /newfound 0.82 exact []",
+		"js /onlyjs 0.82 exact []",
+		"js /suppressed 0.82 exact []",
+		"js /unplaced 0.82 exact []",
+		"js /wrapped 0.82 exact []",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("routes:\n  got  %q\n  want %q", got, want)
+	}
 }

@@ -79,6 +79,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_NEWER_SCHEMA_MINOR` | `snapshot` | The artifact was written with a newer schema minor; fields this build does not know were ignored. |
 | `W_PATH_FILTER_NO_MATCH` | `snapshot` | A `diff` path filter matched no changed file the graph indexes. |
 | `W_QUOTED_SOURCE_REWRITTEN` | `file` | Quoted source from the file was rewritten for display (credentials masked, control characters neutralised); read the file before using it as an edit anchor. |
+| `W_REGISTRATION_BRIDGE_INCOMPLETE` | `snapshot` | Search could not verify some registered handlers. Results can omit their definitions. Check the companion and any reported source file. |
 | `W_REPO_IGNORED_SOURCE` | `snapshot` | The repository's own ignore rules excluded files Git lists; `repo_ignored` gives the count, rules and example paths. |
 | `W_SEARCH_STORE_UNAVAILABLE` | `snapshot` | The search store could not be written. The command succeeded; lookups load the full snapshot instead. |
 | `W_SKIP_REPORT_UNAVAILABLE` | `snapshot` | `index` or `health` could not list the skipped-paths report, so `skipped_paths` may be incomplete. |

@@ -23,57 +23,52 @@ func TestModuleCallsByEngine(t *testing.T) {
 	} {
 		writeFile(t, repo, path, source)
 	}
-	t.Run("rust", func(t *testing.T) {
-		snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFast})
-		if err != nil {
-			t.Fatal(err)
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFast})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]SymbolRecord{}
+	files := map[string]string{}
+	for _, f := range snapshot.Files {
+		files[f.ID] = f.Path
+	}
+	foundPerl, foundGuarded := false, false
+	for _, s := range snapshot.Symbols {
+		names[s.ID] = s
+		if s.Language == "Elixir" && s.Name == "guarded" {
+			foundGuarded = true
 		}
-		names := map[string]SymbolRecord{}
-		files := map[string]string{}
-		for _, f := range snapshot.Files {
-			files[f.ID] = f.Path
-		}
-		foundPerl, foundGuarded := false, false
-		for _, s := range snapshot.Symbols {
-			names[s.ID] = s
-			if s.Language == "Elixir" && s.Name == "guarded" {
-				foundGuarded = true
-			}
-			if s.Language == "Perl" && s.Name == "ping" {
-				foundPerl = true
-				want := "ping"
-				{
-					want = "Org::Tools.ping"
-				}
-				if s.QualifiedName != want || !strings.HasSuffix(s.ID, ":function:"+want) {
-					t.Fatalf("Perl sub = %s (%s), want %s", s.QualifiedName, s.ID, want)
-				}
+		if s.Language == "Perl" && s.Name == "ping" {
+			foundPerl = true
+			want := "Org::Tools.ping"
+			if s.QualifiedName != want || !strings.HasSuffix(s.ID, ":function:"+want) {
+				t.Fatalf("Perl sub = %s (%s), want %s", s.QualifiedName, s.ID, want)
 			}
 		}
-		// Only the Rust extractor unwraps a when head before
-		// matching the declaration and computing its arity.
-		if foundGuarded != (true) {
-			t.Fatalf("guarded Elixir definition present = %t in %s", foundGuarded, "rust")
+	}
+	// Only the Rust extractor unwraps a when head before
+	// matching the declaration and computing its arity.
+	if foundGuarded != (true) {
+		t.Fatalf("guarded Elixir definition present = %t in %s", foundGuarded, "rust")
+	}
+	if !foundPerl {
+		t.Fatal("missing Perl sub ping")
+	}
+	calls := map[string]string{}
+	imports := map[string]string{}
+	for _, r := range snapshot.Relations {
+		if r.Type == "IMPORTS" && r.Resolution == "import_resolved" {
+			imports[files[r.FromID]] = files[r.ToID]
 		}
-		if !foundPerl {
-			t.Fatal("missing Perl sub ping")
+		if r.Type == "CALLS" && r.Resolution == "import_resolved" && names[r.FromID].Name == "run" && names[r.ToID].Name == "ping" {
+			calls[names[r.FromID].FilePath] = names[r.ToID].FilePath
 		}
-		calls := map[string]string{}
-		imports := map[string]string{}
-		for _, r := range snapshot.Relations {
-			if r.Type == "IMPORTS" && r.Resolution == "import_resolved" {
-				imports[files[r.FromID]] = files[r.ToID]
-			}
-			if r.Type == "CALLS" && r.Resolution == "import_resolved" && names[r.FromID].Name == "run" && names[r.ToID].Name == "ping" {
-				calls[names[r.FromID].FilePath] = names[r.ToID].FilePath
-			}
+	}
+	for from, to := range map[string]string{"main.dart": "lib/tools.dart", "main.ex": "lib/tools.ex", "main.lua": "lib/tools.lua", "main.pl": "lib/Org/Tools.pm", "main.sh": "lib/tools.sh"} {
+		if calls[from] != to || imports[from] != to {
+			t.Errorf("%s: call %q, import %q, want %q", from, calls[from], imports[from], to)
 		}
-		for from, to := range map[string]string{"main.dart": "lib/tools.dart", "main.ex": "lib/tools.ex", "main.lua": "lib/tools.lua", "main.pl": "lib/Org/Tools.pm", "main.sh": "lib/tools.sh"} {
-			if calls[from] != to || imports[from] != to {
-				t.Errorf("%s: call %q, import %q, want %q", from, calls[from], imports[from], to)
-			}
-		}
-	})
+	}
 }
 
 func TestDartPackageManifestOutsideSelection(t *testing.T) {

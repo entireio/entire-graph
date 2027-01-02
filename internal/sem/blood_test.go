@@ -21,69 +21,64 @@ func TestBloodCapabilitiesAndProfiles(t *testing.T) {
 		t.Fatalf("missing Blood identity revision file %s: %v", revPath, err)
 	}
 
-	t.Run("engine=rust", func(t *testing.T) {
+	caps := Capabilities()
+	wantTier := "semantic"
+	wantRels := []string{
+		"CALLS", "CONFIGURES", "CONSTRUCTS", "CONTAINS", "DEFINES",
+		"IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE",
+		"RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE",
+	}
+	if got := caps.RelationSupportByLanguage["Blood"]; !slices.Equal(got, wantRels) {
+		t.Fatalf("Blood capability relations mismatch:\n got: %v\nwant: %v", got, wantRels)
+	}
+	if !slices.Contains(caps.SemanticLanguages, "Blood") {
+		t.Fatalf("expected Blood in semantic_languages, got %v", caps.SemanticLanguages)
+	}
 
-		caps := Capabilities()
-		wantTier := "semantic"
-		wantRels := []string{
-			"CALLS", "CONFIGURES", "CONSTRUCTS", "CONTAINS", "DEFINES",
-			"IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE",
-			"RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE",
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatalf("%s: %v", profile, err)
 		}
-		if got := caps.RelationSupportByLanguage["Blood"]; !slices.Equal(got, wantRels) {
-			t.Fatalf("Blood capability relations mismatch:\n got: %v\nwant: %v", got, wantRels)
-		}
-		{
-			if !slices.Contains(caps.SemanticLanguages, "Blood") {
-				t.Fatalf("expected Blood in semantic_languages, got %v", caps.SemanticLanguages)
-			}
+		if got := snap.Header.LanguageTiers["Blood"]; got != wantTier {
+			t.Fatalf("%s: tier = %q, want %q", profile, got, wantTier)
 		}
 
-		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-			snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
-			if err != nil {
-				t.Fatalf("%s: %v", profile, err)
-			}
-			if got := snap.Header.LanguageTiers["Blood"]; got != wantTier {
-				t.Fatalf("%s: tier = %q, want %q", profile, got, wantTier)
-			}
-
-			var hasFastTests, hasCoveringTests, hasFullType bool
-			for _, r := range snap.Relations {
-				if r.Type == "TESTS" {
-					if r.TargetKind == "file" {
-						hasFastTests = true
-					}
-					if r.TargetKind == "symbol" {
-						hasCoveringTests = true
-					}
+		var hasFastTests, hasCoveringTests, hasFullType bool
+		for _, r := range snap.Relations {
+			if r.Type == "TESTS" {
+				if r.TargetKind == "file" {
+					hasFastTests = true
 				}
-				if r.Type == "PARAM_TYPE" || r.Type == "RETURNS_TYPE" || r.Type == "IMPLEMENTS" || r.Type == "CONSTRUCTS" {
-					hasFullType = true
+				if r.TargetKind == "symbol" {
+					hasCoveringTests = true
 				}
 			}
-			switch profile {
-			case ProfileSyntaxOnly:
-				if hasFastTests || hasCoveringTests || hasFullType {
-					t.Fatalf("syntax-only emitted unexpected semantic edges")
-				}
-			case ProfileFast:
-				if !hasFastTests {
-					t.Fatalf("fast profile missing self-file TESTS test_scope marker")
-				}
-				if hasCoveringTests {
-					t.Fatalf("fast profile must NOT emit symbol-to-symbol covering TESTS edges")
-				}
-				if hasFullType {
-					t.Fatalf("fast profile must NOT emit full-only type/impl/construct edges")
-				}
-			case ProfileFull:
-				if !hasFastTests || !hasCoveringTests || !hasFullType {
-					t.Fatalf("full profile missing expected edges: marker=%v covering=%v fullType=%v", hasFastTests, hasCoveringTests, hasFullType)
-				}
+			if r.Type == "PARAM_TYPE" || r.Type == "RETURNS_TYPE" || r.Type == "IMPLEMENTS" || r.Type == "CONSTRUCTS" {
+				hasFullType = true
 			}
 		}
-	})
+		switch profile {
+		case ProfileSyntaxOnly:
+			if hasFastTests || hasCoveringTests || hasFullType {
+				t.Fatalf("syntax-only emitted unexpected semantic edges")
+			}
+		case ProfileFast:
+			if !hasFastTests {
+				t.Fatalf("fast profile missing self-file TESTS test_scope marker")
+			}
+			if hasCoveringTests {
+				t.Fatalf("fast profile must NOT emit symbol-to-symbol covering TESTS edges")
+			}
+			if hasFullType {
+				t.Fatalf("fast profile must NOT emit full-only type/impl/construct edges")
+			}
+		case ProfileFull:
+			if !hasFastTests || !hasCoveringTests || !hasFullType {
+				t.Fatalf("full profile missing expected edges: marker=%v covering=%v fullType=%v", hasFastTests, hasCoveringTests, hasFullType)
+			}
+		}
+	}
 }
 
 func TestBloodResolveRulesPositiveAndNegative(t *testing.T) {

@@ -93,13 +93,25 @@ fn applications_respect_parameter_bindings_and_qualified_names() {
 }
 
 #[test]
-fn erlang_ambiguous_arity_siblings_do_not_share_sites() {
+fn erlang_arity_siblings_do_not_share_sites() {
     let src = "-module(demo).\ntarget(X) -> X.\ntarget(X, Y) -> X + Y.\nrun(X) -> target(X), target(X, X).\n";
-    let rows = measured(&[("demo.erl", "Erlang", src)]);
-    // Two application heads, not four (two candidate targets per head).
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0]["sites"].as_array().unwrap().is_empty());
-    assert_eq!(rows[0]["sites_omitted"], 2);
+    let files = [("demo.erl", "Erlang", src)];
+    let native = super::provider(&files, false);
+    let rows = measured(&files);
+    assert_eq!(rows.len(), 2);
+    // Each application must target the declaration with the matching arity.
+    for (signature, start) in [("target(X)", 10), ("target(X, Y)", 21)] {
+        let target = native
+            .iter()
+            .find(|row| row["symbol"]["signature"] == signature)
+            .unwrap();
+        let id = target["symbol"]["id"].as_str().unwrap();
+        check(&rows, id, &[[3, start, 3, start + 6]]);
+    }
+    for row in rows {
+        assert_eq!(row["sites_omitted"], 0);
+        assert_eq!(row["sites_dropped"], 0);
+    }
 }
 
 #[test]

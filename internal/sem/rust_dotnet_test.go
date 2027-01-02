@@ -69,102 +69,100 @@ func TestDotNetEngineContracts(t *testing.T) {
 			writeFile(t, repo, entry.Name(), string(content))
 		}
 	}
-	t.Run("rust", func(t *testing.T) {
-		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-			snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if h := snapshot.Header.Completeness.Health; h.Status != "ok" || len(snapshot.Header.PartialFailures) != 0 {
-				t.Fatalf("%s health %+v, failures %+v", profile, h, snapshot.Header.PartialFailures)
-			}
-			names := map[string]string{}
-			for _, f := range snapshot.Files {
-				names[f.ID] = f.Path
-			}
-			for _, s := range snapshot.Symbols {
-				names[s.ID] = s.Kind + ":" + s.QualifiedName
-			}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h := snapshot.Header.Completeness.Health; h.Status != "ok" || len(snapshot.Header.PartialFailures) != 0 {
+			t.Fatalf("%s health %+v, failures %+v", profile, h, snapshot.Header.PartialFailures)
+		}
+		names := map[string]string{}
+		for _, f := range snapshot.Files {
+			names[f.ID] = f.Path
+		}
+		for _, s := range snapshot.Symbols {
+			names[s.ID] = s.Kind + ":" + s.QualifiedName
+		}
 
-			if len(snapshot.Files) != 10 {
-				t.Fatalf("%s got %d files", profile, len(snapshot.Files))
-			}
-			for _, language := range []string{"Visual Basic .NET", "XAML", "MSBuild Project"} {
-				if snapshot.Header.LanguageTiers[language] != "semantic" {
-					t.Fatalf("%s tiers %v", profile, snapshot.Header.LanguageTiers)
-				}
-			}
-			for _, name := range []string{"struct:Tasks.Item", "enum:Tasks.State", "property:Tasks.Worker.Count", "method:Tasks.IWorker.Process", "method:Runner.Run", "module:Runner"} {
-				found := false
-				for _, got := range names {
-					if got == name {
-						found = true
-						break
-					}
-				}
-				if !found {
-					t.Errorf("%s missing %s", profile, name)
-				}
-			}
-			if profile == ProfileSyntaxOnly {
-				for _, edge := range snapshot.Relations {
-					if edge.Type != "DEFINES" && edge.Type != "CONTAINS" {
-						t.Errorf("unexpected syntax-only edge %+v", edge)
-					}
-				}
-				continue
-			}
-			want := map[string]bool{
-				"Runner.vb IMPORTS Worker.vb":                           true,
-				"Runner.vb IMPORTS Logger.cs":                           true,
-				"method:Runner.Run CALLS method:Logger.Write":           true,
-				"method:Runner.Run CALLS method:Tasks.Worker.Process":   true,
-				"method:Runner.Run CONSTRUCTS class:Tasks.Worker":       true,
-				"class:Tasks.Worker EXTENDS class:Tasks.Base":           true,
-				"class:Tasks.Worker IMPLEMENTS interface:Tasks.IWorker": true,
-				"document:View USES_TYPE class:View":                    true,
-				"document:View USES_TYPE class:ActionButton":            true,
-				"document:View CALLS method:View.OnClick":               true,
-				"project:App IMPORTS project:Library":                   true,
-				"project:Library IMPORTS project:Helpers":               true,
-				"solution:App IMPORTS project:App":                      true,
-				"solution:Modern IMPORTS project:Library":               true,
-				"solution:Modern IMPORTS project:Helpers":               true,
-			}
-			// VB signatures are resolved in declaration scope only in full mode.
-			if profile == ProfileFull {
-				for _, relation := range []string{"USES_TYPE", "PARAM_TYPE"} {
-					if !slices.Contains(Capabilities().RelationSupportByLanguage["Visual Basic .NET"], relation) {
-						t.Errorf("VB.NET does not advertise %s", relation)
-					}
-					want["method:Tasks.Worker.Update "+relation+" struct:Tasks.Item"] = true
-				}
-			}
-			// Fast intentionally omits type families and evidence.
-			if profile == ProfileFast {
-				delete(want, "class:Tasks.Worker EXTENDS class:Tasks.Base")
-				delete(want, "class:Tasks.Worker IMPLEMENTS interface:Tasks.IWorker")
-				delete(want, "document:View USES_TYPE class:View")
-				delete(want, "document:View USES_TYPE class:ActionButton")
-			}
-			for _, edge := range snapshot.Relations {
-				if edge.Type == "CONTAINS" && strings.HasPrefix(names[edge.FromID], "solution:") {
-					t.Errorf("solution membership cannot be a lexical parent: %+v", edge)
-				}
-				if profile == ProfileFast && (len(edge.Evidence) != 0 || slices.Contains([]string{"EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"}, edge.Type)) {
-					t.Errorf("unexpected fast edge %+v", edge)
-				}
-				key := names[edge.FromID] + " " + edge.Type + " " + names[edge.ToID]
-				if profile == ProfileFull && want[key] && (len(edge.Evidence) == 0 || edge.Evidence[0].StartLine == 0) {
-					t.Errorf("%s missing source location for %s", profile, key)
-				}
-				delete(want, key)
-			}
-			if len(want) > 0 {
-				t.Errorf("%s missing edges %v", profile, want)
+		if len(snapshot.Files) != 10 {
+			t.Fatalf("%s got %d files", profile, len(snapshot.Files))
+		}
+		for _, language := range []string{"Visual Basic .NET", "XAML", "MSBuild Project"} {
+			if snapshot.Header.LanguageTiers[language] != "semantic" {
+				t.Fatalf("%s tiers %v", profile, snapshot.Header.LanguageTiers)
 			}
 		}
-	})
+		for _, name := range []string{"struct:Tasks.Item", "enum:Tasks.State", "property:Tasks.Worker.Count", "method:Tasks.IWorker.Process", "method:Runner.Run", "module:Runner"} {
+			found := false
+			for _, got := range names {
+				if got == name {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("%s missing %s", profile, name)
+			}
+		}
+		if profile == ProfileSyntaxOnly {
+			for _, edge := range snapshot.Relations {
+				if edge.Type != "DEFINES" && edge.Type != "CONTAINS" {
+					t.Errorf("unexpected syntax-only edge %+v", edge)
+				}
+			}
+			continue
+		}
+		want := map[string]bool{
+			"Runner.vb IMPORTS Worker.vb":                           true,
+			"Runner.vb IMPORTS Logger.cs":                           true,
+			"method:Runner.Run CALLS method:Logger.Write":           true,
+			"method:Runner.Run CALLS method:Tasks.Worker.Process":   true,
+			"method:Runner.Run CONSTRUCTS class:Tasks.Worker":       true,
+			"class:Tasks.Worker EXTENDS class:Tasks.Base":           true,
+			"class:Tasks.Worker IMPLEMENTS interface:Tasks.IWorker": true,
+			"document:View USES_TYPE class:View":                    true,
+			"document:View USES_TYPE class:ActionButton":            true,
+			"document:View CALLS method:View.OnClick":               true,
+			"project:App IMPORTS project:Library":                   true,
+			"project:Library IMPORTS project:Helpers":               true,
+			"solution:App IMPORTS project:App":                      true,
+			"solution:Modern IMPORTS project:Library":               true,
+			"solution:Modern IMPORTS project:Helpers":               true,
+		}
+		// VB signatures are resolved in declaration scope only in full mode.
+		if profile == ProfileFull {
+			for _, relation := range []string{"USES_TYPE", "PARAM_TYPE"} {
+				if !slices.Contains(Capabilities().RelationSupportByLanguage["Visual Basic .NET"], relation) {
+					t.Errorf("VB.NET does not advertise %s", relation)
+				}
+				want["method:Tasks.Worker.Update "+relation+" struct:Tasks.Item"] = true
+			}
+		}
+		// Fast intentionally omits type families and evidence.
+		if profile == ProfileFast {
+			delete(want, "class:Tasks.Worker EXTENDS class:Tasks.Base")
+			delete(want, "class:Tasks.Worker IMPLEMENTS interface:Tasks.IWorker")
+			delete(want, "document:View USES_TYPE class:View")
+			delete(want, "document:View USES_TYPE class:ActionButton")
+		}
+		for _, edge := range snapshot.Relations {
+			if edge.Type == "CONTAINS" && strings.HasPrefix(names[edge.FromID], "solution:") {
+				t.Errorf("solution membership cannot be a lexical parent: %+v", edge)
+			}
+			if profile == ProfileFast && (len(edge.Evidence) != 0 || slices.Contains([]string{"EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"}, edge.Type)) {
+				t.Errorf("unexpected fast edge %+v", edge)
+			}
+			key := names[edge.FromID] + " " + edge.Type + " " + names[edge.ToID]
+			if profile == ProfileFull && want[key] && (len(edge.Evidence) == 0 || edge.Evidence[0].StartLine == 0) {
+				t.Errorf("%s missing source location for %s", profile, key)
+			}
+			delete(want, key)
+		}
+		if len(want) > 0 {
+			t.Errorf("%s missing edges %v", profile, want)
+		}
+	}
 }
 
 func TestDotNetAndApexSharedClassExtension(t *testing.T) {

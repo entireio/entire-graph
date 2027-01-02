@@ -134,14 +134,13 @@ func TestCFamilyInlineTypeDefinitionSurvivesMemberExtraction(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			got := memberIndex(t, testCase.path, testCase.source)
-			for _, want := range []string{"field:Outer.inner", "field:Outer.other", "field:Inner.value"} {
+			inner, kind := "Inner", "struct"
+			if testCase.name == "C++" {
+				inner, kind = "Outer.Inner", "class"
+			}
+			for _, want := range []string{"field:Outer.inner", "field:Outer.other", kind + ":" + inner, "field:" + inner + ".value"} {
 				if _, ok := got[want]; !ok {
 					t.Errorf("missing %q: %#v", want, got)
-				}
-			}
-			if _, structOK := got["struct:Inner"]; !structOK {
-				if _, classOK := got["class:Inner"]; !classOK {
-					t.Errorf("inline type Inner lost its symbol: %#v", got)
 				}
 			}
 		})

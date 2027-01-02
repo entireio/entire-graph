@@ -443,8 +443,8 @@ func TestNestedCallableIDSurvivesAnUnrelatedType(t *testing.T) {
 			"        return helper(1);\n" +
 			"    }\n" +
 			"}\n",
-		wantA: "local/r:PHP:widget.php:function:A.m.helper",
-		wantB: "local/r:PHP:widget.php:function:B.m.helper",
+		wantA: "local/r:PHP:widget.php:function:First.A.m.helper",
+		wantB: "local/r:PHP:widget.php:function:Second.B.m.helper",
 	}} {
 		t.Run(testCase.language, func(t *testing.T) {
 			only := nestedCallableSymbols(t, testCase.path, testCase.language, testCase.typeA)
