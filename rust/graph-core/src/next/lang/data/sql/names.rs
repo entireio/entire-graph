@@ -734,8 +734,10 @@ fn paths<'a>(
     mut at: usize,
     rules: &'a Rules,
 ) -> impl Iterator<Item = (Path, bool)> + 'a {
+    let mut brackets = Brackets::default();
     std::iter::from_fn(move || {
         while at < src.len() {
+            visited(1);
             let c = src[at];
             if let Some(end) = comment(&src[at..]) {
                 at += end;
@@ -784,10 +786,20 @@ fn paths<'a>(
             } else {
                 rules
             };
-            let found = (!index).then(|| path_at(src, at, rules)).flatten();
+            let known = c == b'[' && at < brackets.barren;
+            let found = (!index && !known)
+                .then(|| path_at(src, at, rules))
+                .flatten();
             let Some(path) = found else {
+                if c == b'[' && !index && !known && rules.hooks.name.is_none() {
+                    brackets.failed(src, at, rules);
+                }
                 // What follows a quote without its end is not code for sure.
-                at += if !index && unclosed(&src[at..]) {
+                let mut open = || match c {
+                    b'[' => brackets.unclosed(src, at),
+                    _ => unclosed(&src[at..]),
+                };
+                at += if !index && open() {
                     src[at..].iter().take_while(|&&c| c != b'\n').count().max(1)
                 } else {
                     1
@@ -802,11 +814,48 @@ fn paths<'a>(
     })
 }
 
+/// What one bracket shows about those behind it. Without this, every bracket of
+/// a text that closes none of them would read the rest again.
+#[derive(Default)]
+struct Brackets {
+    /// No bracket before this offset starts a name.
+    barren: usize,
+    /// The first `]` or `;` behind the last bracket that was looked at.
+    stop: usize,
+}
+
+impl Brackets {
+    /// The bracket at `at` starts no name. `segment` has the same rules.
+    fn failed(&mut self, src: &[u8], at: usize, rules: &Rules) {
+        let (mut i, mut list) = (at + 1, None);
+        self.barren = loop {
+            match src.get(i) {
+                None | Some(b'\n') => break i,
+                Some(b']') if src.get(i + 1) == Some(&b']') => i += 1,
+                // Those behind the last parenthesis can hold a name.
+                Some(b']') => break list.unwrap_or(at + 1),
+                Some(b'(') if !rules.brackets => list = Some(i),
+                _ => {}
+            }
+            i += 1;
+        };
+        visited(i - at);
+    }
+
+    /// Whether nothing closes the one at `at`. A list can span lines.
+    fn unclosed(&mut self, src: &[u8], at: usize) -> bool {
+        if self.stop <= at {
+            let rest = src[at + 1..].iter();
+            self.stop = at + 1 + rest.take_while(|b| !matches!(b, b']' | b';')).count();
+            visited(self.stop - at);
+        }
+        src.get(self.stop) != Some(&b']')
+    }
+}
+
 /// Whether the quoted name that starts `src` has no end.
 fn unclosed(src: &[u8]) -> bool {
     match src[0] {
-        // A list can span lines.
-        b'[' => !src.iter().take_while(|&&c| c != b';').any(|&c| c == b']'),
         quote @ (b'"' | b'`') => !src[1..]
             .iter()
             .take_while(|&&c| c != b'\n')
@@ -988,12 +1037,13 @@ fn batch(src: &[u8], path: &Path, rules: &Rules) -> bool {
     static GO: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?im)^[ \t]*go(?:[ \t]+\d+)?[ \t\r]*$"));
     let before = src[..path.start].trim_ascii_end();
-    let line = before.len() - before.iter().rev().take_while(|&&c| c != b'\n').count();
     let first = if before.is_empty() {
-        // Only GO shows the dialect of an undetermined file.
+        // Only GO shows the dialect of an undetermined file. Nothing but the
+        // first name of a text gets here.
+        visited(src.len());
         rules.servers || GO.is_match(src)
     } else {
-        GO.is_match(&before[line..])
+        last_go(before).is_some_and(|line| GO.is_match(line))
     };
     if !first || path.broken {
         return false;
@@ -1029,6 +1079,27 @@ fn batch(src: &[u8], path: &Path, rules: &Rules) -> bool {
                 })
         }
     }
+}
+
+/// The last line of `before` if it can be GO with its count. This looks at two
+/// words at most, because a file can be one line with any number of names.
+fn last_go(before: &[u8]) -> Option<&[u8]> {
+    let blank = |c: &&u8| matches!(c, b' ' | b'\t');
+    let back = |end: usize, ok: &dyn Fn(&&u8) -> bool| {
+        let size = before[..end].iter().rev().take_while(ok).count();
+        visited(size + 1);
+        end - size
+    };
+    let mut end = back(before.len(), &|c| c.is_ascii_digit() || !c.is_ascii());
+    if end < before.len() {
+        end = back(end, &blank);
+    }
+    let go = end.checked_sub(2)?;
+    if !before[go..end].eq_ignore_ascii_case(b"go") {
+        return None;
+    }
+    let line = back(go, &blank);
+    (line == 0 || before[line - 1] == b'\n').then(|| &before[line..])
 }
 
 /// The names that are called. `text` has its comments and literals blanked, as

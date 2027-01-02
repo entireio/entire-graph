@@ -641,7 +641,6 @@ fn many_definitions_of_one_name_stay_cheap() {
     let rules = Rules::of(Generic);
     let index = Index::with(&inv, |_| rules);
     assert!(index.defs.len() > 10_000);
-    let started = std::time::Instant::now();
     for (i, f) in inv.files.iter().enumerate() {
         for name in ["hr.t", "t", &format!("s{i}.t"), "missing.t", "public.t"] {
             let path = path_at(name.as_bytes(), 0, &rules).expect("name");
@@ -671,6 +670,82 @@ fn many_definitions_of_one_name_stay_cheap() {
             .map(|s| index.twins(s, &rules, false).len());
         assert!(twins.max() < Some(20));
     }
-    // It takes some milliseconds. Reading all would take minutes.
-    assert!(started.elapsed().as_secs() < 30);
+}
+
+/// A file can be one line, and then every name has all others before it.
+#[test]
+fn names_on_one_line_take_work_that_grows_with_it() {
+    for dialect in [Generic, SqlServer] {
+        let rules = Rules::of(dialect);
+        for piece in ["a @ ", "a, ", "go ", "go 5 ", "a go\n", "go\na ", "1 a ", "é "] {
+            assert_linear(piece, 4, |text| {
+                sites(&format!("SELECT {text}"), &rules);
+            });
+        }
+    }
+}
+
+#[test]
+fn open_brackets_take_work_that_grows_with_the_text() {
+    for dialect in [Generic, SqlServer, PostgreSql] {
+        let rules = Rules::of(dialect);
+        for piece in ["[\n", "[ ", "[(", "[ (\n", "([", "[]] "] {
+            for end in ["", "]", "\n]", "(1)]", ";]"] {
+                assert_linear(piece, 6, |text| {
+                    sites(&format!("SELECT {text}{end}"), &rules);
+                });
+            }
+        }
+    }
+}
+
+/// `last_go` only looks at the end of a line, and has to agree with a search of
+/// all of it.
+#[test]
+fn only_a_line_with_go_alone_ends_a_batch() {
+    let go = Regex::new(r"(?im)^[ \t]*go(?:[ \t]+\d+)?[ \t\r]*$");
+    let mut found = 0;
+    for text in texts(&["go", "G", "o", "5", "٥", "é", " ", "\t", "\n"], 5) {
+        let before = text.as_bytes().trim_ascii_end();
+        let line = before.rsplit(|c| *c == b'\n').next().unwrap_or_default();
+        let short = last_go(before).is_some_and(|line| go.is_match(line));
+        assert_eq!(short, go.is_match(line), "{text:?}");
+        found += usize::from(short);
+    }
+    assert!(found > 100);
+    let called = |sql: &str| {
+        let calls = sites(sql, &Rules::of(SqlServer)).into_iter();
+        calls
+            .map(|p| p.parts.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("."))
+            .collect::<Vec<_>>()
+    };
+    for sql in ["SELECT 1\nGO\nhr.p @x", "SELECT 1\n go 5 \n\n hr.p @x"] {
+        assert!(called(sql).contains(&"hr.p".to_owned()), "{sql}");
+    }
+    for sql in ["SELECT 1\na go\nhr.p @x", "SELECT 1\ngo5\nhr.p @x"] {
+        assert!(!called(sql).contains(&"hr.p".to_owned()), "{sql}");
+    }
+}
+
+/// What one bracket shows about the next ones is what each would find.
+#[test]
+fn brackets_say_the_same_together_as_alone() {
+    for dialect in [Generic, SqlServer] {
+        let rules = Rules::of(dialect);
+        for text in texts(&["[", "]", "(", "a", ";", "\n"], 6) {
+            let src = text.as_bytes();
+            let mut brackets = Brackets::default();
+            for at in (0..src.len()).filter(|i| src[*i] == b'[') {
+                let name = path_at(src, at, &rules).is_some();
+                if at < brackets.barren {
+                    assert!(!name, "{text:?} at {at}");
+                } else if !name {
+                    brackets.failed(src, at, &rules);
+                }
+                let mut rest = src[at..].iter().take_while(|c| **c != b';');
+                let open = !rest.any(|c| *c == b']');
+                assert_eq!(brackets.unclosed(src, at), open, "{text:?} at {at}");
+            }
+        }
+    }
 }
