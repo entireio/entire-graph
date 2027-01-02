@@ -207,8 +207,9 @@ each byte of the text. A new scan has to call `visited` to be counted.
 The search for marks of an edit in `damage.rs` and the one for the end of each
 `CHECK (` and identity clause in `shared.rs` are held to the same.
 
-So is PostgreSQL's script reader (`statements.rs`). A psql command ends where its own text does, not after a look at the
-whole line. Operators without a gap and the missing end of the
+So are PostgreSQL's script reader (`statements.rs`) and the lists of columns
+(`lists.rs`). A psql command ends where its own text does, not after a look at the
+whole line. Operators without a gap, an unclosed `[` and the missing end of the
 rows of a `COPY` are each searched for once. A `CREATE SCHEMA` can go on with more
 `CREATE` lines, and each check at such a line reads it from its start, so after 200
 of them it is only checked at its end. A mistake behind the 200th no longer starts a
