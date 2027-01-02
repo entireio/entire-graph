@@ -1,0 +1,49 @@
+# Names and qualifiers compared with MicrosoftDocs/sql-docs transact-sql-syntax-conventions-transact-sql.md (multipart names) and
+# antlr/grammars-v4 sql/tsql/TSqlParser.g4 (full_table_name, execute_body).
+# No engine has run these files.
+function dbo.near
+function dbo.run_std
+function hr.dot
+function hr.eu.dot
+function hr.far
+function hr.fn
+function hr.lone
+function hr.run_dot
+function hr.run_hr
+function hr.run_linked
+function hr.run_lone
+function hr.run_near
+function hr.run_other
+function hr.run_step
+function hr.step
+function hr.sync
+function other.far
+function other.fn
+function other.run_far
+function other.run_solo
+function other.solo
+function other.step
+function other.sync
+function std
+table hr.eu.t
+table hr.t
+table other.t
+view hr.v
+view other.v
+CALLS dbo.run_std -> std
+CALLS hr.run_dot -> hr.eu.dot
+CALLS hr.run_hr -> hr.fn
+CALLS hr.run_near -> dbo.near
+CALLS hr.run_other -> other.fn
+CALLS hr.run_step -> other.step
+CALLS hr.sync -> other.sync
+CALLS other.run_far -> hr.far
+DATA_FLOWS dbo.near -> hr.run_near
+DATA_FLOWS hr.eu.dot -> hr.run_dot
+DATA_FLOWS hr.far -> other.run_far
+DATA_FLOWS hr.fn -> hr.run_hr
+DATA_FLOWS other.fn -> hr.run_other
+DATA_FLOWS other.sync -> hr.sync
+DATA_FLOWS std -> dbo.run_std
+USES_TYPE hr.v -> hr.eu.t
+USES_TYPE other.v -> hr.t

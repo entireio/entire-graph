@@ -1,0 +1,6 @@
+# Derived from MicrosoftDocs/sql-docs 57927aae8, docs/t-sql: create-schema, create-sequence, create-table, alter-table, create-index, create-synonym.
+# No SQL Server was available to check it. File-level DEFINES edges are left out.
+table Sales.Customers
+table Sales.Orders
+index IX_Total
+USES_TYPE Sales.Orders -> Sales.Customers

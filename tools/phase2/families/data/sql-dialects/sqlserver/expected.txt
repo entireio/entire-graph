@@ -1,0 +1,8 @@
+# Derived from MicrosoftDocs/sql-docs 57927aae8, docs/t-sql: create-table, create-procedure, execute.
+# No SQL Server was available to check it. File-level DEFINES edges are left out.
+table dbo.Orders
+function dbo.helper
+function dbo.run
+USES_TYPE dbo.helper -> dbo.Orders
+USES_TYPE dbo.run -> dbo.Orders
+CALLS dbo.run -> dbo.helper

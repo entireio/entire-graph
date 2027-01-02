@@ -1,0 +1,21 @@
+# Derived from MicrosoftDocs/sql-docs 57927aae8, docs/t-sql: update, delete, merge, from, with-common-table-expression, select-into, truncate-table.
+# No SQL Server was available to check it. File-level DEFINES edges are left out.
+table Sales.Orders
+table Sales.Customers
+table Sales.Archive
+function Sales.by_alias
+function Sales.purge
+function Sales.sync
+function Sales.report
+function Sales.walk
+USES_TYPE Sales.by_alias -> Sales.Orders
+USES_TYPE Sales.by_alias -> Sales.Customers
+USES_TYPE Sales.purge -> Sales.Orders
+USES_TYPE Sales.purge -> Sales.Archive
+USES_TYPE Sales.sync -> Sales.Archive
+USES_TYPE Sales.sync -> Sales.Orders
+USES_TYPE Sales.report -> Sales.Customers
+USES_TYPE Sales.report -> Sales.Archive
+USES_TYPE Sales.walk -> Sales.Archive
+USES_TYPE Sales.walk -> Sales.Customers
+USES_TYPE Sales.walk -> Sales.Orders

@@ -1,0 +1,15 @@
+# Derived from MicrosoftDocs/sql-docs 57927aae8, docs/t-sql: create-procedure, create-function, create-view, create-type.
+# No SQL Server was available to check it. File-level DEFINES edges are left out.
+table dbo.Orders
+function dbo.bare
+function dbo.block
+function dbo.total
+function dbo.recent
+function dbo.listed
+view dbo.big
+USES_TYPE dbo.bare -> dbo.Orders
+USES_TYPE dbo.block -> dbo.Orders
+USES_TYPE dbo.total -> dbo.Orders
+USES_TYPE dbo.recent -> dbo.Orders
+USES_TYPE dbo.listed -> dbo.Orders
+USES_TYPE dbo.big -> dbo.Orders

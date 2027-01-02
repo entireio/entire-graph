@@ -1,0 +1,8 @@
+# Derived from MicrosoftDocs/sql-docs 57927aae8, docs/t-sql: sql-server-utilities-statements-go, slash-star-comment, database-identifiers.
+# No SQL Server was available to check it. File-level DEFINES edges are left out.
+table dbo.it's
+table dbo.a--b
+view dbo.both
+USES_TYPE shop.sql -> dbo.it's
+USES_TYPE dbo.both -> dbo.it's
+USES_TYPE dbo.both -> dbo.a--b

@@ -293,6 +293,11 @@ fn a_signature_keeps_the_body_on_its_line() {
 fn a_strict_grammar_reads_a_command_to_its_end() {
     for (dialect, broken, whole) in [
         (
+            SqlDialect::SqlServer,
+            "BACKUP MASTER KEY TO FILE = 'a';",
+            "BACKUP MASTER KEY TO FILE = 'a' ENCRYPTION BY PASSWORD = 'b';",
+        ),
+        (
             SqlDialect::PostgreSql,
             "\\ \\set a b\nSELECT 1;",
             "\\set a b\nSELECT 1 \\; SELECT 2;",

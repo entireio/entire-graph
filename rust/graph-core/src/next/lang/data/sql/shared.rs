@@ -321,6 +321,24 @@ pub(super) fn entity_at(
     e
 }
 
+/// Where the header of a routine ends and its body starts.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Header {
+    pub end: usize,
+    pub body: usize,
+}
+
+/// Sign a routine with its whole header, as where the grammar reads it: another
+/// return type changes the signature, whichever line it is on. A body that
+/// starts on the first line stays in the signature.
+pub(super) fn sign_header(e: &mut Entity, src: &[u8], header: Header) {
+    let start = e.source_start_byte;
+    let line = src.get(start..header.body).unwrap_or_default();
+    if let Some(text) = src.get(start..header.end).filter(|_| line.contains(&b'\n')) {
+        e.signature = normalize(&String::from_utf8_lossy(text)).trim().to_owned();
+    }
+}
+
 pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8], dialect: SqlDialect) {
     project_constraints(masked, search, dialect, crate::next::use_family("SQL"))
 }
