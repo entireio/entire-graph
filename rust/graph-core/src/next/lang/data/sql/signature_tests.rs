@@ -1,0 +1,165 @@
+//! The signature of a table, a view and an index in every reader. The expected
+//! text is what the production route emits for the same statement.
+use crate::model::{File, Inventory};
+
+const TABLE: &str = "CREATE TABLE dbo.t (\n  a INT,\n\tb INT\n);\n";
+const VIEW: &str = "CREATE VIEW v\nAS\nSELECT a,\n  b\nFROM t;\n";
+
+/// The signatures of a file of `directory`'s dialect, which must be read whole.
+fn signatures(directory: &str, sql: &str) -> Vec<String> {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:a.sql".into(),
+            path: format!("{directory}/a.sql"),
+            language: "SQL".into(),
+            content: sql.into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{sql}: {:?}", inv.failures);
+    let symbols = inv.files[0].symbols.iter();
+    symbols.map(|s| s.signature.to_string()).collect()
+}
+
+/// A new column changes the signature, whichever line it is on.
+fn whole(directory: &str) {
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    for (sql, expected, column, longer) in [
+        (
+            TABLE,
+            "CREATE TABLE dbo.t ( a INT, b INT )",
+            ("b INT", "b INT,\n  c INT"),
+            "CREATE TABLE dbo.t ( a INT, b INT, c INT )",
+        ),
+        (
+            VIEW,
+            "CREATE VIEW v AS SELECT a, b FROM t",
+            ("  b", "  b,\n  c"),
+            "CREATE VIEW v AS SELECT a, b, c FROM t",
+        ),
+    ] {
+        assert_eq!(signatures(directory, sql), [expected], "{directory}");
+        let sql = sql.replace(column.0, column.1);
+        assert_eq!(signatures(directory, &sql), [longer], "{directory}");
+    }
+}
+
+#[test]
+fn sqlserver_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("sqlserver");
+}
+
+#[test]
+fn bigquery_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("bigquery");
+}
+
+#[test]
+fn snowflake_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("snowflake");
+}
+
+#[test]
+fn redshift_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("redshift");
+}
+
+#[test]
+fn databricks_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("databricks");
+}
+
+#[test]
+fn hive_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("hive");
+}
+
+#[test]
+fn trino_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("trino");
+}
+
+#[test]
+fn clickhouse_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("clickhouse");
+}
+
+#[test]
+fn duckdb_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("duckdb");
+}
+
+#[test]
+fn db2_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("db2");
+}
+
+#[test]
+fn teradata_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("teradata");
+}
+
+#[test]
+fn mysql_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("mysql");
+}
+
+#[test]
+fn mariadb_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("mariadb");
+}
+
+#[test]
+fn oracle_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("oracle");
+}
+
+#[test]
+fn postgresql_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("postgresql");
+}
+
+#[test]
+fn sqlite_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("sqlite");
+}
+
+#[test]
+fn cockroachdb_signs_a_table_and_a_view_with_all_their_lines() {
+    whole("cockroachdb");
+}
+
+#[test]
+fn oracle_signs_a_view_with_modifiers_with_all_its_lines() {
+    if crate::next::use_family("SQL") {
+        let sql =
+            "CREATE OR REPLACE FORCE EDITIONABLE VIEW v (a,\n b) AS\nSELECT a,\n  b\nFROM t;\n";
+        let expected = "CREATE OR REPLACE FORCE EDITIONABLE VIEW v (a, b) AS SELECT a, b FROM t";
+        assert_eq!(signatures("oracle", sql), [expected]);
+    }
+}
+
+#[test]
+fn an_index_is_signed_with_all_its_lines() {
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    for directory in [
+        "sqlserver",
+        "bigquery",
+        "snowflake",
+        "databricks",
+        "hive",
+        "trino",
+        "duckdb",
+        "db2",
+    ] {
+        let found = signatures(directory, "CREATE INDEX i\nON t\n(a,\n b);\n");
+        assert_eq!(found, ["CREATE INDEX i ON t (a, b)"], "{directory}");
+    }
+}
