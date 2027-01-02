@@ -1848,7 +1848,7 @@ A return edge competes with a callback argument in the opposite direction.
 
 ### jvm-user-make
 
-**New core right** · 48 events
+**New core right** · 56 events
 
 The initializer or function body calls a declared factory.
 
@@ -1857,8 +1857,12 @@ The initializer or function body calls a declared factory.
 - **Old** The call to make is absent.
 - **New** The enclosing class or inherited member takes precedence over the file-level function. Outside a class the top-level function supplies the target.
 - **Reference** Kotlin overload resolution for calls without an explicit receiver considers implicit receivers before package scope. In the typed receiver case the sole top-level declaration returns Product. The constructor default expression names the file-level function.
+  In the members fixture the initializer of `R.Fallback` has an implicit
+  receiver of type `R`, so it selects `R.make`. The top-level `factory`
+  has no such receiver. Only the free `make` is in scope. Both targets
+  are exact in fast and full.
 - **Decision** The initializer or function body calls a declared factory.
-- **Test** `link/builtin_tests.rs::builtin_module_scope_matches_ordinary_names`
+- **Test** `link/builtin_tests.rs::builtin_module_scope_matches_ordinary_names`, `link/builtin_tests.rs::builtin_kotlin_local_superclass_keeps_its_factory`
 
 ### jvm-annotation-bare
 

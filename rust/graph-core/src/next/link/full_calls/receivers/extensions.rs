@@ -14,6 +14,49 @@ pub(super) fn field_type(s: &Symbol) -> Option<&str> {
     (!ty.is_empty()).then_some(ty)
 }
 impl<'a> Calls<'a> {
+    fn kotlin_receiver_bound(&self, idx: &Index<'_>, from: &Symbol, ty: &str) -> Option<String> {
+        self.kotlin_scope_type_parameters(idx, from)?.remove(ty)
+    }
+
+    pub(in crate::edges::full_calls) fn kotlin_local_superclass(
+        &self,
+        owner: &Symbol,
+        spelling: &str,
+    ) -> Option<&'a Symbol> {
+        if owner.language != "Kotlin"
+            || owner.kind != "class"
+            || owner.file_path != self.source.path
+        {
+            return None;
+        }
+        self.type_imports
+            .kotlin_type(
+                self.source,
+                owner,
+                spelling,
+                self.named(hierarchy::last_segment(spelling))
+                    .filter(|s| is_type(s)),
+            )?
+            .filter(|s| s.kind == "class" && s.file_path == owner.file_path)
+    }
+
+    // A top-level extension has no container. Resolve its receiver with
+    // the same type-parameter and import scope as explicit receivers.
+    pub(in crate::edges::full_calls) fn kotlin_implicit_owner(
+        &self,
+        from: &Symbol,
+    ) -> Option<Option<&'a Symbol>> {
+        let ty = receiver(from)?;
+        let bound = self
+            .hierarchy
+            .and_then(|idx| self.kotlin_receiver_bound(idx, from, ty));
+        let spelling = bound.as_deref().unwrap_or(ty);
+        Some(
+            self.kotlin_scoped_type(self.source, from, spelling)
+                .flatten(),
+        )
+    }
+
     /// The type a receiver's recorded type names: a resolved declaration id
     /// from `kotlin_call_type`, or a name resolved from `origin`.
     pub(super) fn receiver_owner(
@@ -59,10 +102,7 @@ impl<'a> Calls<'a> {
             if let Some(ty) = receiver(from) {
                 // `fun <T : Bound> T.f()`: the receiver is the type parameter,
                 // known exactly only when its bound is an indexed class.
-                let class = match self
-                    .kotlin_scope_type_parameters(idx, from)
-                    .and_then(|scope| scope.get(ty).cloned())
-                {
+                let class = match self.kotlin_receiver_bound(idx, from, ty) {
                     Some(bound) if bound.is_empty() => None,
                     Some(bound) => self.named(&bound).find(|s| is_type(s)),
                     None => self.named(ty).find(|s| is_type(s)),
@@ -74,7 +114,13 @@ impl<'a> Calls<'a> {
                     if name == from.name || !self.targets(Some(from), name, false).is_empty() {
                         continue;
                     }
-                    let (to, why) = if let Some((m, _)) = idx.lookup(owner, name) {
+                    // For selected bare names the direct pass already checked
+                    // receiver visibility, overloads and unresolved bases.
+                    let scoped =
+                        crate::next::use_family("Kotlin") && resolver::formerly_filtered(name);
+                    let (to, why) = if let Some((m, _)) =
+                        (!scoped).then(|| idx.lookup(owner, name)).flatten()
+                    {
                         (m,"receiver-less call in extension function resolved to a method of the extension receiver type")
                     } else if let Some(s) = self.kotlin_extension(from, name, Some(ty)) {
                         (s,"receiver-less call in extension function resolved to a Kotlin extension function on the receiver type")

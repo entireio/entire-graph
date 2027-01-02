@@ -6,12 +6,7 @@ fn calls(language: &str, full: bool, sources: &[(&str, &str)]) -> BTreeSet<Strin
     calls_with_targets(language, full, sources, false)
 }
 
-fn calls_with_targets(
-    language: &str,
-    full: bool,
-    sources: &[(&str, &str)],
-    include_paths: bool,
-) -> BTreeSet<String> {
+fn inventory(language: &str, full: bool, sources: &[(&str, &str)]) -> Inventory {
     let mut inv = Inventory {
         full,
         files: sources
@@ -27,13 +22,25 @@ fn calls_with_targets(
         ..Default::default()
     };
     crate::populate(&mut inv);
+    inv
+}
+
+fn calls_with_targets(
+    language: &str,
+    full: bool,
+    sources: &[(&str, &str)],
+    include_paths: bool,
+) -> BTreeSet<String> {
+    let mut inv = inventory(language, full, sources);
     // Overload IDs end in a disambiguator. Assert the declaration that
     // actually won lookup instead of depending on the hash spelling.
     let targets: std::collections::HashMap<_, _> = inv
         .files
         .iter()
         .flat_map(|file| &file.symbols)
-        .filter(|s| include_paths || s.language == "C#" && s.kind == "method")
+        .filter(|s| {
+            include_paths || s.kind == "method" && (s.language == "C#" || s.id.contains("#sig:"))
+        })
         .map(|s| {
             (
                 s.id.clone(),
@@ -619,6 +626,142 @@ fn builtin_implicit_members_precede_free_functions_across_files() {
 }
 
 #[test]
+fn builtin_kotlin_local_superclass_keeps_its_factory() {
+    let files = [(
+        "Use.kt",
+        r#"open class Source { fun make() = 1 }
+class Child : Source() { fun read() = make() }
+class Missing : External() { fun read() = make() }
+fun make() = 2
+fun outside() = make()
+"#,
+    )];
+    for full in [false, true] {
+        assert_eq!(
+            calls("Kotlin", full, &files),
+            [
+                "Child.read CALLS Source.make".to_owned(),
+                "outside CALLS make".to_owned(),
+            ]
+            .into(),
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn builtin_kotlin_extension_and_generated_members_shadow_free_functions() {
+    let files = [(
+        "Log.kt",
+        r#"class Log { fun print(s: String) {} }
+fun print(s: String) {}
+fun Log.run() { print("member") }
+fun outside() { print("free") }
+data class Point(val x: Int) {
+    fun moved() = copy(x = 1)
+}
+fun copy(x: Int) = x
+fun Point.step() = copy(x = 2)
+fun plain() = copy(x = 3)
+"#,
+    )];
+    for full in [false, true] {
+        assert_eq!(
+            calls("Kotlin", full, &files),
+            [
+                "run CALLS Log.print",
+                "outside CALLS print",
+                "plain CALLS copy"
+            ]
+            .map(str::to_owned)
+            .into(),
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn builtin_kotlin_flows_use_the_same_receiver_as_calls() {
+    let mut inv = inventory("Kotlin", true, &[
+        ("Other.kt", "package other\nclass Elsewhere { fun close(s: String): String { return s } }"),
+        ("Log.kt", "package logs\nclass Log { fun print(s: String): String { return s } }"),
+        ("Use.kt", "package app\nimport logs.Log\nfun run(s: String): String { return close(s) }\nfun Log.read(s: String): String { return print(s) }"),
+    ]);
+    let mut edges = BTreeSet::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "DATA_FLOWS") && r.target_kind == "symbol" {
+                let short = |id: &str| id.rsplit(':').next().unwrap_or_default().to_owned();
+                edges.insert((short(&r.from_id), r.kind.to_string(), short(&r.to_id)));
+            }
+        },
+        None,
+    );
+    assert_eq!(
+        edges,
+        [
+            ("read".into(), "CALLS".into(), "Log.print".into()),
+            ("Log.print".into(), "DATA_FLOWS".into(), "read".into())
+        ]
+        .into()
+    );
+}
+
+#[test]
+fn builtin_same_owner_overloads_keep_the_selected_declaration() {
+    for (lang, path, src, expected) in [
+        (
+            "Swift",
+            "Log.swift",
+            r#"class Log {
+    func print(_ n: Int) {}
+    func print(_ s: String) {}
+    func number() { print(1) }
+    func text() { print("s") }
+}"#,
+            vec!["Log.number CALLS Log.print@2", "Log.text CALLS Log.print@3"],
+        ),
+        (
+            "Kotlin",
+            "Log.kt",
+            r#"class Log {
+    fun close() {}
+    fun close(force: Boolean) {}
+    fun run() { close() }
+}"#,
+            vec!["Log.run CALLS Log.close@2"],
+        ),
+    ] {
+        let files = [(path, src)];
+        assert!(calls(lang, false, &files).is_empty());
+        // The adapter used in direct linker tests has no literal policies.
+        // Exercise full overload selection with the actual family backend.
+        if !crate::next::selected(lang) {
+            continue;
+        }
+        assert_eq!(
+            calls(lang, true, &files),
+            expected.into_iter().map(str::to_owned).collect(),
+            "{lang}"
+        );
+    }
+}
+
+#[test]
+fn builtin_diamond_keeps_free_function_but_cycle_does_not() {
+    for (lang, path, source) in [
+        ("Kotlin","Use.kt","interface Root {}\ninterface Left: Root {}\ninterface Right: Root {}\nclass Leaf: Left, Right { fun run() { close() } }\nfun close() {}"),
+        ("Swift","Use.swift","protocol Root {}\nprotocol Left: Root {}\nprotocol Right: Root {}\nclass Leaf: Left, Right { func run() { close() } }\nfunc close() {}"),
+    ] {
+        assert_eq!(calls(lang,true,&[(path,source)]),["Leaf.run CALLS close".into()].into());
+        assert!(calls(lang,false,&[(path,source)]).is_empty());
+    }
+    let cycle = "interface Left: Right {}\ninterface Right: Left {}\nclass Leaf: Left { fun run() { close() } }\nfun close() {}";
+    assert!(calls("Kotlin", true, &[("Cycle.kt", cycle)]).is_empty());
+}
+
+#[test]
 fn builtin_swift_nearest_visible_member_or_no_target() {
     let files = [
         ("Base.swift", "class Parent { func print(_ s: String) {} }\nclass Base: Parent { override func print(_ s: String) {}\nprivate func make() {} }"),
@@ -731,8 +874,8 @@ fun explicit(l: Log) { l.println("explicit"); l.print("explicit") }
         let mut expected = BTreeSet::new();
         for name in ["print", "println"] {
             expected.insert(format!("Log.write CALLS Log.{name}"));
+            expected.insert(format!("Child.inherited CALLS Log.{name}"));
             if full {
-                expected.insert(format!("Child.inherited CALLS Log.{name}"));
                 expected.insert(format!("explicit CALLS Log.{name}"));
             }
         }

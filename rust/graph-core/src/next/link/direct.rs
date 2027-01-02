@@ -331,7 +331,7 @@ impl Calls<'_> {
                 }
                 continue;
             }
-            let visible = self.implicit_candidates(from, name, false);
+            let (_, visible) = self.implicit_candidates(from, name);
             let eligible = |s: &&Symbol| eligible(s) && visible(s);
             let mut add = |to: &Symbol, confidence: f64, reason: &str, resolution: &str| {
                 if callback_only && is_type(to) {

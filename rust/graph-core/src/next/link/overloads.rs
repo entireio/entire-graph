@@ -141,6 +141,11 @@ pub(super) fn select<'a>(
     if from.local || from.name == name || super::flows::params(from).contains(name) {
         return None;
     }
+    // Keep the existing policies for ordinary calls. Newly admitted
+    // members can also select a zero-argument overload, or Swift String.
+    let scoped = matches!(file.language.as_str(), "Swift" | "Kotlin")
+        && resolver::formerly_filtered(name)
+        && crate::next::use_family(&file.language);
     let mut overloads = Vec::new();
     for target in candidates {
         if target.local
@@ -157,6 +162,7 @@ pub(super) fn select<'a>(
         let (params, _) = tail.split_once(')')?;
         let types = params
             .split(',')
+            .filter(|_| !scoped || !params.trim().is_empty())
             .map(|s| (policy.parameter)(s.trim()))
             .collect::<Option<Vec<_>>>()?;
         overloads.push((target, types));
@@ -181,6 +187,7 @@ pub(super) fn select<'a>(
     let mut selected: Option<&Symbol> = None;
     let mut has_string = false;
     let mut has_parameter = false;
+    let mut empty = false;
     for &offset in tokens.offsets(name) {
         let args = source
             .get(offset + name.len()..)?
@@ -188,13 +195,17 @@ pub(super) fn select<'a>(
             .strip_prefix('(')?
             .split_once(')')?
             .0;
+        empty = args.trim().is_empty();
         let literals = args
             .split(',')
+            .filter(|_| !scoped || !args.trim().is_empty())
             .map(|s| {
                 let arg = s.trim();
                 if plain_string(arg) {
                     has_string = true;
-                    policy.string
+                    policy
+                        .string
+                        .or((scoped && file.language == "Swift").then_some("String"))
                 } else {
                     (policy.number)(arg).or_else(|| {
                         has_parameter = true;
@@ -212,7 +223,9 @@ pub(super) fn select<'a>(
     }
     Some(Selection {
         target: selected?,
-        reason: if has_parameter {
+        reason: if empty {
+            "same-file overload resolved from empty argument list"
+        } else if has_parameter {
             "same-file overload resolved from forwarded parameter types"
         } else if has_string {
             "same-file overload resolved from literals and declared parameter types"

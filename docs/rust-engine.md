@@ -62,8 +62,14 @@ Kotlin built-in. Swift and Kotlin rank bare calls to these names in
 `next/link/full_calls/implicit.rs`. A visible member on the implicit
 receiver takes precedence over a free function, even in another file.
 Full mode checks nearer declarations before more distant supertypes.
-Fast mode withholds the fallback when a base could supply the member.
-Ambiguous or unresolved receivers do not establish a target.
+Fast mode can use a direct Kotlin superclass declared in the same file.
+It withholds the fallback when a base could supply the member.
+An extension body can use its receiver in Kotlin. Calls and flows use
+the same visibility check. A generated data-class `copy` has no symbol
+and blocks fallback to a free function. Overloads on one owner remain
+available for argument matching. Repeated paths to one ancestor are
+valid, while cycles, ambiguous owners and unresolved receivers withhold
+the target.
 Lua's `print` also requires a visible declaration.
 
 For C, `next/lang/c_family/views.rs` records internal linkage

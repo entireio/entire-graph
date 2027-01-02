@@ -94,7 +94,7 @@ impl Calls<'_> {
         let id = from.map_or(&self.source.id, |s| &s.id);
         let rules = bind::rules(lang);
         let methods = allow_methods || rules.methods;
-        let visible = self.implicit_candidates(from, name, allow_methods);
+        let (member, visible) = self.implicit_candidates(from, name);
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
                 && self.direct_candidate(s)
@@ -421,7 +421,8 @@ impl Calls<'_> {
         // candidates have already been considered in the active script's
         // lexical scope. Do not reintroduce hidden names via the workspace.
         let mut it = candidates.filter(|s| {
-            (lang != "Svelte" || s.file_path != self.source.path) && self.unbound_visible(from, s)
+            (lang != "Svelte" || s.file_path != self.source.path)
+                && (member && s.kind == "method" || self.unbound_visible(from, s))
         });
         let Some(first) = it.next() else {
             return vec![];
@@ -491,13 +492,6 @@ impl Calls<'_> {
             // Keep this compatibility change to newly admitted calls.
             // The package and import rules apply equally to functions
             // and constructors, including implicit runtime types.
-            "Kotlin"
-                if s.kind == "method"
-                    && crate::next::use_family("Kotlin")
-                    && crate::edges::resolver::formerly_filtered(&s.name) =>
-            {
-                true
-            }
             "Kotlin"
                 if crate::next::use_family("Kotlin")
                     && crate::edges::resolver::formerly_filtered(&s.name) =>

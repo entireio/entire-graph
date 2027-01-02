@@ -13,7 +13,10 @@ constructor calls to unrelated packages that hid implicit runtime types.
 The Swift revision removes bare calls to methods without a reachable
 receiver, including unrelated methods named `print`. Swift and Kotlin
 revisions also refresh calls where a same-file function hid an inherited
-method or a method declared in a separate extension.
+method or a method declared in a separate extension. They refresh
+overload targets and free calls through shared ancestors. Kotlin also
+refreshes calls inside extensions and data classes, and drops flows
+to methods outside the receiver’s scope.
 Rust and Rattle revisions refresh generic calls on typed constants and
 calls written with raw identifiers. Qualified generic calls keep their
 module target even when the caller defines a function with the same name.
