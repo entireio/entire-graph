@@ -23,5 +23,6 @@ bodies or lookup defaults. A client name alone no longer turns a key
 into a relative request. Multi-target writes keep each destination.
 Frozen request paths and SQL literals keep their links with or without
 empty parentheses. Queries also retain links after
-heredoc indentation cleanup and whitespace normalization. Ruby revision
-21 refreshes cached dependencies.
+heredoc indentation cleanup and whitespace normalization. The SQL reader
+applies whitespace changes before resolving comments and quoted table
+names. Ruby revision 22 refreshes cached dependencies.

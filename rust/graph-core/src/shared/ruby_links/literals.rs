@@ -247,24 +247,6 @@ fn operator(node: Node, src: &[u8], op: &[u8]) -> bool {
     matches!(node.ty(), b"binary") && node.field(b"operator").is_some_and(|o| o.text(src) == op)
 }
 
-/// The operands of a `+` chain, or the pieces of adjacent literals, in order.
-fn operands(node: Node, src: &[u8]) -> Vec<Node> {
-    let mut out = Vec::new();
-    let mut stack = vec![node];
-    while let Some(n) = stack.pop() {
-        let n = unwrapped(n, src).unwrap_or(n);
-        if operator(n, src, b"+") {
-            stack.extend(n.field(b"right"));
-            stack.extend(n.field(b"left"));
-        } else if matches!(n.ty(), b"chained_string" | b"parenthesized_statements") {
-            stack.extend(n.children().into_iter().rev().filter(|c| !comment(*c)));
-        } else {
-            out.push(n);
-        }
-    }
-    out
-}
-
 fn comment(node: Node) -> bool {
     matches!(node.ty(), b"comment" | b"line_comment" | b"block_comment")
 }
@@ -467,38 +449,225 @@ fn statement_wrapper(method: &[u8]) -> bool {
     )
 }
 
-// A substitution can change the table itself. Only follow it when
-// both sides denote nonempty whitespace, preserving SQL token boundaries.
-fn preserves_statement(call: Node, method: &[u8], src: &[u8]) -> bool {
+// Work on decoded bytes before SQL tokenization. Even a space replacing
+// a newline can extend a line comment or change a quoted identifier.
+enum Cleanup<'a> {
+    Identity,
+    Trim(bool, bool),
+    Chomp,
+    Dedent,
+    Squish,
+    Translate(std::borrow::Cow<'a, str>, std::borrow::Cow<'a, str>),
+    Replace(Pattern<'a>, std::borrow::Cow<'a, str>, bool),
+}
+
+enum Pattern<'a> {
+    Literal(std::borrow::Cow<'a, str>),
+    // None represents the Ruby whitespace class. The flag means one or more.
+    Space(Option<u8>, bool),
+}
+
+fn space(b: u8) -> bool {
+    b == b' ' || (b'\t'..=b'\r').contains(&b)
+}
+
+fn cleanup<'a>(call: Node, method: &[u8], src: &'a [u8]) -> Option<Cleanup<'a>> {
     if !matches!(method, b"gsub" | b"sub" | b"tr") {
-        return empty_call(call);
+        if !empty_call(call) {
+            return None;
+        }
+        return Some(match method {
+            b"strip" | b"lstrip" | b"rstrip" => {
+                Cleanup::Trim(method != b"rstrip", method != b"lstrip")
+            }
+            b"chomp" => Cleanup::Chomp,
+            b"strip_heredoc" => Cleanup::Dedent,
+            b"squish" => Cleanup::Squish,
+            b"to_s" | b"freeze" | b"dup" | b"clone" => Cleanup::Identity,
+            _ => return None,
+        });
     }
-    let Some(args) = call.field(b"arguments") else {
-        return false;
-    };
     if call.has_error() || call.field(b"block").is_some() {
-        return false;
+        return None;
     }
-    let mut args = args.children().into_iter().filter(|n| !comment(*n));
-    let (Some(pattern), Some(replacement), None) = (args.next(), args.next(), args.next()) else {
-        return false;
+    let mut args = call
+        .field(b"arguments")?
+        .children()
+        .into_iter()
+        .filter(|n| !comment(*n));
+    let (pattern, replacement) = (args.next()?, args.next()?);
+    if args.next().is_some() {
+        return None;
+    }
+    let whitespace = |n| plain(n, src).filter(|s| !s.is_empty() && s.bytes().all(space));
+    let replacement = whitespace(replacement)?;
+    if method == b"tr" {
+        return Some(Cleanup::Translate(whitespace(pattern)?, replacement));
+    }
+    let pattern = if pattern.ty() == b"regex" {
+        let mut parts = pattern.children().into_iter();
+        let escape = parts.next().filter(|n| n.ty() == b"escape_sequence")?;
+        let byte = match escape.text(src) {
+            br"\s" => None,
+            br"\t" => Some(b'\t'),
+            br"\r" => Some(b'\r'),
+            br"\n" => Some(b'\n'),
+            _ => return None,
+        };
+        let repeat = match parts.next() {
+            None => false,
+            Some(p)
+                if p.ty() == b"string_content" && p.text(src) == b"+" && parts.next().is_none() =>
+            {
+                true
+            }
+            _ => return None,
+        };
+        Pattern::Space(byte, repeat)
+    } else {
+        Pattern::Literal(whitespace(pattern)?)
     };
-    let whitespace = |n| {
-        plain(n, src).is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_whitespace()))
-    };
-    if !whitespace(replacement) {
-        return false;
+    Some(Cleanup::Replace(pattern, replacement, method == b"sub"))
+}
+
+impl Text {
+    fn truncate(&mut self, len: usize) {
+        self.bytes.truncate(len);
+        self.offsets.truncate(len);
     }
-    if pattern.ty() != b"regex" || method == b"tr" {
-        return whitespace(pattern);
+
+    // Operate only on the current receiver, never on earlier operands of +.
+    fn apply(&mut self, start: usize, op: Cleanup, budget: &mut usize) -> Option<()> {
+        if matches!(op, Cleanup::Identity) {
+            return Some(());
+        }
+        *budget = budget.checked_sub(self.bytes.len() - start)?;
+        let bytes = &self.bytes[start..];
+        match op {
+            Cleanup::Identity => {}
+            Cleanup::Chomp => {
+                let count = if bytes.ends_with(b"\r\n") {
+                    2
+                } else {
+                    usize::from(matches!(bytes.last(), Some(b'\n' | b'\r')))
+                };
+                self.truncate(self.bytes.len() - count);
+            }
+            Cleanup::Trim(left, right) => {
+                let trim = |b: &u8| space(*b) || *b == 0;
+                let from = if left {
+                    bytes.iter().take_while(|b| trim(b)).count()
+                } else {
+                    0
+                };
+                let to = if right {
+                    bytes.iter().rposition(|b| !trim(b)).map_or(0, |i| i + 1)
+                } else {
+                    bytes.len()
+                };
+                self.truncate(start + to.max(from));
+                self.bytes.drain(start..start + from);
+                self.offsets.drain(start..start + from);
+            }
+            Cleanup::Translate(from, to) => {
+                let mut map = std::array::from_fn::<_, 128, _>(|i| i as u8);
+                for (i, b) in from.bytes().enumerate() {
+                    map[b as usize] = to.as_bytes()[i.min(to.len() - 1)];
+                }
+                for b in &mut self.bytes[start..] {
+                    if b.is_ascii() {
+                        *b = map[*b as usize];
+                    }
+                }
+            }
+            Cleanup::Dedent => {
+                let indent = bytes
+                    .split(|b| *b == b'\n')
+                    .filter_map(|line| {
+                        line.iter()
+                            .position(|b| !matches!(b, b' ' | b'\t'))
+                            .map(|end| &line[..end])
+                    })
+                    .min_by_key(|s| s.len())
+                    .unwrap_or_default();
+                if !indent.is_empty() {
+                    let mut out = Text::default();
+                    let mut pos = start;
+                    for line in bytes.split_inclusive(|b| *b == b'\n') {
+                        let keep = line.strip_prefix(indent).unwrap_or(line);
+                        out.bytes.extend_from_slice(keep);
+                        pos += line.len();
+                        out.offsets
+                            .extend_from_slice(&self.offsets[pos - keep.len()..pos]);
+                    }
+                    self.truncate(start);
+                    self.bytes.extend(out.bytes);
+                    self.offsets.extend(out.offsets);
+                }
+            }
+            Cleanup::Squish => {
+                self.apply(
+                    start,
+                    Cleanup::Replace(Pattern::Space(None, true), " ".into(), false),
+                    budget,
+                )?;
+                self.apply(start, Cleanup::Trim(true, true), budget)?;
+            }
+            Cleanup::Replace(pattern, replacement, first) => {
+                let mut out = Text::default();
+                let mut cursor = 0;
+                let mut replace = |at: usize, end: usize| {
+                    *budget = budget.checked_sub(replacement.len())?;
+                    out.bytes.extend_from_slice(&bytes[cursor..at]);
+                    out.offsets
+                        .extend_from_slice(&self.offsets[start + cursor..start + at]);
+                    for b in replacement.bytes() {
+                        out.push(b, self.offsets[start + at] as usize);
+                    }
+                    cursor = end;
+                    Some(())
+                };
+                match pattern {
+                    Pattern::Literal(value) => {
+                        let text = std::str::from_utf8(bytes).ok()?;
+                        for (at, hit) in text.match_indices(value.as_ref()) {
+                            replace(at, at + hit.len())?;
+                            if first {
+                                break;
+                            }
+                        }
+                    }
+                    Pattern::Space(byte, repeat) => {
+                        let matches = |b: u8| byte.map_or_else(|| space(b), |c| c == b);
+                        let mut i = 0;
+                        while i < bytes.len() {
+                            let at = i;
+                            i += 1;
+                            if !matches(bytes[at]) {
+                                continue;
+                            }
+                            while repeat && i < bytes.len() && matches(bytes[i]) {
+                                i += 1;
+                            }
+                            replace(at, i)?;
+                            if first {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if cursor != 0 {
+                    out.bytes.extend_from_slice(&bytes[cursor..]);
+                    out.offsets
+                        .extend_from_slice(&self.offsets[start + cursor..]);
+                    self.truncate(start);
+                    self.bytes.extend(out.bytes);
+                    self.offsets.extend(out.offsets);
+                }
+            }
+        }
+        Some(())
     }
-    let mut parts = pattern.children().into_iter();
-    parts.next().is_some_and(|p| {
-        p.ty() == b"escape_sequence" && matches!(p.text(src), br"\s" | br"\t" | br"\n" | br"\r")
-    }) && parts
-        .next()
-        .is_none_or(|p| p.ty() == b"string_content" && p.text(src) == b"+")
-        && parts.next().is_none()
 }
 
 // Only known string wrappers preserve the statement in a query position.
@@ -509,11 +678,9 @@ pub(super) fn receiver_context(call: Node, src: &[u8], outer: Use) -> Use {
     };
     let name = method.text(src);
     if statement_wrapper(name) {
-        if preserves_statement(call, name, src) {
-            outer
-        } else {
-            Use::Data
-        }
+        // Valid wrappers are consumed by expression. Never fall back
+        // to the unmodified receiver of an unsupported transformation.
+        Use::Data
     } else if matches!(outer, Use::Query | Use::Verb)
         && !matches!(name, b"join" | b"concat" | b"format" | b"sprintf")
     {
@@ -545,12 +712,8 @@ fn wrapper_statement(mut n: Node, src: &[u8]) -> bool {
                 };
                 n = left;
             }
-            b"call"
-                if n.field(b"method").is_some_and(|m| {
-                    statement_wrapper(m.text(src)) && preserves_statement(n, m.text(src), src)
-                }) =>
-            {
-                let Some(receiver) = n.field(b"receiver") else {
+            b"call" => {
+                let Some((receiver, _)) = wrapper(n, src) else {
                     return false;
                 };
                 n = receiver;
@@ -742,30 +905,99 @@ fn record(out: Text, used: Use, created: &mut Vec<(usize, Vec<String>)>, links: 
     }
 }
 
-// Consume each concatenation once. Preserve holes and the original byte of
-// each table name, even when a dynamic value precedes it.
-pub(super) fn expression(
+// Record the order of concatenations and wrappers without recursing into
+// arbitrary Ruby code. Heredoc bodies arrive after the enclosing call.
+enum Piece<'a> {
+    Value(Node),
+    Begin,
+    Apply(Cleanup<'a>),
+}
+
+pub(super) struct Expression<'a> {
+    pieces: Vec<Piece<'a>>,
+    bodies: Vec<Node>,
+    missing: usize,
+    used: Use,
+}
+
+fn wrapper(node: Node, src: &[u8]) -> Option<(Node, Cleanup<'_>)> {
+    let name = node.field(b"method")?.text(src);
+    if !statement_wrapper(name) {
+        return None;
+    }
+    Some((node.field(b"receiver")?, cleanup(node, name, src)?))
+}
+
+pub(super) fn expression<'a>(
     node: Node,
-    src: &[u8],
+    src: &'a [u8],
     used: Use,
     stack: &mut Vec<(Node, Use)>,
+    pending: &mut std::collections::VecDeque<Expression<'a>>,
     created: &mut Vec<(usize, Vec<String>)>,
     links: &mut Vec<Site>,
 ) -> bool {
-    if !matches!(node.ty(), b"string" | b"chained_string") && !operator(node, src, b"+") {
+    if node.ty() == b"heredoc_body" {
+        if let Some(expr) = pending.front_mut() {
+            expr.bodies.push(node);
+            expr.missing -= 1;
+            if expr.missing == 0 {
+                if let Some(expr) = pending.pop_front() {
+                    expr.finish(src, created, links);
+                }
+            }
+        }
         return false;
     }
-    let mut out = Text::default();
+    if !matches!(
+        node.ty(),
+        b"string" | b"chained_string" | b"heredoc_beginning"
+    ) && !operator(node, src, b"+")
+        && !(node.ty() == b"call" && wrapper(node, src).is_some())
+    {
+        return false;
+    }
+    let mut expr = Expression {
+        pieces: Vec::new(),
+        bodies: Vec::new(),
+        missing: 0,
+        used,
+    };
     let mut nested = Vec::new();
-    for part in operands(node, src) {
-        if let Some(span) = bounds(part, src) {
-            if !matches!(used, Use::Prose | Use::Data) {
-                append(part, src, span, false, &mut out);
-            }
-            nested.extend(
+    let mut todo = vec![Piece::Value(node)];
+    while let Some(step) = todo.pop() {
+        let Piece::Value(part) = step else {
+            expr.pieces.push(step);
+            continue;
+        };
+        if operator(part, src, b"+") {
+            todo.extend(part.field(b"right").map(Piece::Value));
+            todo.extend(part.field(b"left").map(Piece::Value));
+            continue;
+        }
+        if matches!(part.ty(), b"chained_string" | b"parenthesized_statements") {
+            todo.extend(
                 part.children()
                     .into_iter()
-                    .filter(|c| c.ty() == b"interpolation")
+                    .rev()
+                    .filter(|c| !comment(*c))
+                    .map(Piece::Value),
+            );
+            continue;
+        }
+        if part.ty() == b"call" {
+            if let Some((receiver, op)) = wrapper(part, src) {
+                expr.pieces.push(Piece::Begin);
+                todo.push(Piece::Apply(op));
+                todo.push(Piece::Value(receiver));
+                continue;
+            }
+        }
+        match part.ty() {
+            b"string" => nested.extend(
+                part.children()
+                    .into_iter()
+                    .filter(|n| n.ty() == b"interpolation")
                     .map(|n| {
                         (
                             n,
@@ -776,50 +1008,88 @@ pub(super) fn expression(
                             },
                         )
                     }),
-            );
-        } else {
-            out.hole(part.start());
-            nested.push((part, used));
+            ),
+            b"heredoc_beginning" => expr.missing += 1,
+            _ => nested.push((part, used)),
         }
+        expr.pieces.push(Piece::Value(part));
     }
     stack.extend(nested.into_iter().rev());
-    if !matches!(used, Use::Prose | Use::Data) {
-        record(out, used, created, links);
+    if expr.missing == 0 {
+        expr.finish(src, created, links);
+    } else {
+        pending.push_back(expr);
     }
     true
 }
 
-pub(super) fn heredoc(
-    open: Node,
-    body: Node,
-    src: &[u8],
-    used: Use,
-    created: &mut Vec<(usize, Vec<String>)>,
-    links: &mut Vec<Site>,
-) {
-    if matches!(used, Use::Prose | Use::Data) {
-        return;
+impl Expression<'_> {
+    fn finish(self, src: &[u8], created: &mut Vec<(usize, Vec<String>)>, links: &mut Vec<Site>) {
+        let mut used = self.used;
+        if matches!(used, Use::Data | Use::Prose) {
+            return;
+        }
+        let mut out = Text::default();
+        let mut starts = Vec::new();
+        let mut bodies = self.bodies.into_iter();
+        // Charge every rewritten byte to the literal. Cap both repeated
+        // passes and expansion from a chain of doubling substitutions.
+        let mut budget = 8192usize;
+        for piece in self.pieces {
+            match piece {
+                Piece::Begin => starts.push(out.bytes.len()),
+                Piece::Apply(op) => {
+                    let Some(start) = starts.pop() else {
+                        return;
+                    };
+                    if out.apply(start, op, &mut budget).is_none() {
+                        return;
+                    }
+                }
+                Piece::Value(part) if part.ty() == b"heredoc_beginning" => {
+                    let Some(body) = bodies.next() else {
+                        return;
+                    };
+                    let label = part.text(src);
+                    if used == Use::Unknown
+                        && label.windows(3).any(|w| w.eq_ignore_ascii_case(b"sql"))
+                    {
+                        used = Use::Query;
+                    }
+                    let Some(end) = body
+                        .children()
+                        .into_iter()
+                        .find(|c| c.ty() == b"heredoc_end")
+                    else {
+                        return;
+                    };
+                    let raw = &body.text(src)[..end.start() - body.start()];
+                    // Neither the opening newline nor the indentation of the
+                    // closing label is part of the Ruby string.
+                    let from = raw.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
+                    let to = raw
+                        .iter()
+                        .rposition(|b| *b == b'\n')
+                        .map_or(raw.len(), |i| i + 1);
+                    let start = out.bytes.len();
+                    append(body, src, from..to, label.contains(&b'\''), &mut out);
+                    budget = budget.saturating_add(raw.len().saturating_mul(16));
+                    if label.starts_with(b"<<~")
+                        && out.apply(start, Cleanup::Dedent, &mut budget).is_none()
+                    {
+                        return;
+                    }
+                }
+                Piece::Value(part) => {
+                    if let Some(span) = bounds(part, src) {
+                        budget = budget.saturating_add(span.len().saturating_mul(16));
+                        append(part, src, span, false, &mut out);
+                    } else {
+                        out.hole(part.start());
+                    }
+                }
+            }
+        }
+        record(out, used, created, links);
     }
-    let label = open.text(src);
-    let used = if used == Use::Unknown && label.windows(3).any(|w| w.eq_ignore_ascii_case(b"sql")) {
-        Use::Query
-    } else {
-        used
-    };
-    let Some(end) = body
-        .children()
-        .into_iter()
-        .find(|c| c.ty() == b"heredoc_end")
-    else {
-        return;
-    };
-    let mut out = Text::default();
-    append(
-        body,
-        src,
-        0..end.start() - body.start(),
-        label.contains(&b'\''),
-        &mut out,
-    );
-    record(out, used, created, links);
 }

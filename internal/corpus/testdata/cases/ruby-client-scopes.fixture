@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 5908
+file "api.rb" 6270
 class Api
   BASE = "/api"
   def request
@@ -236,6 +236,21 @@ class QueryCleanup
       SELECT * FROM notes
     SQL
     db.execute("SELECT * FROM books".chomp { nil })
+  end
+end
+
+class QueryWhitespace
+  def collapse(db)
+    db.execute("SELECT * FROM books -- note\n JOIN notes ON true".gsub(/\s+/, " "))
+  end
+  def expand(db)
+    db.execute("SELECT * FROM books -- note\t JOIN notes ON true".tr("\t", "\n"))
+  end
+  def heredoc(db)
+    db.execute(<<~SQL.squish)
+      SELECT * FROM notes -- note
+      JOIN books ON true
+    SQL
   end
 end
 

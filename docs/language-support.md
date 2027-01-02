@@ -651,7 +651,11 @@ and `.freeze()` preserve the value. Arguments or a block prevent
 the resolver from treating the call as a literal.
 SQL queries also retain their table links through indentation cleanup,
 trimming and copying. For substitutions, both the matched text and its
-replacement must be known, nonempty whitespace.
+replacement must be known, nonempty whitespace. The reader applies
+supported operations in order before interpreting SQL comments and
+quoted names. For example, replacing a newline with a space extends a
+`--` comment through the following line. Dynamic substitutions and
+excessive expansion leave the dependency unresolved.
 Relative paths require a known HTTP API, a client constructed from one
 or an alias of that client. A receiver identified only by name needs a
 path starting with `/` or an HTTP or HTTPS URL. Requests keep the verb

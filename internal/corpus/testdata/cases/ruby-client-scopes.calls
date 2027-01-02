@@ -122,3 +122,9 @@ Requests follow the active binding and belong to the method, module, task or tes
 - USES_TYPE Ruby:api.rb:method:QueryCleanup.read -> SQL:schema.sql:table:notes
 - USES_TYPE Ruby:api.rb:method:QueryCleanup.list -> SQL:schema.sql:table:books
 + USES_TYPE Ruby:api.rb:method:QueryCleanup.list -> SQL:schema.sql:table:notes
++ USES_TYPE Ruby:api.rb:method:QueryWhitespace.collapse -> SQL:schema.sql:table:books
+- USES_TYPE Ruby:api.rb:method:QueryWhitespace.collapse -> SQL:schema.sql:table:notes
++ USES_TYPE Ruby:api.rb:method:QueryWhitespace.expand -> SQL:schema.sql:table:books
++ USES_TYPE Ruby:api.rb:method:QueryWhitespace.expand -> SQL:schema.sql:table:notes
+- USES_TYPE Ruby:api.rb:method:QueryWhitespace.heredoc -> SQL:schema.sql:table:books
++ USES_TYPE Ruby:api.rb:method:QueryWhitespace.heredoc -> SQL:schema.sql:table:notes

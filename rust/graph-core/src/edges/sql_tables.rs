@@ -346,6 +346,64 @@ end"#,
     }
 
     #[test]
+    fn ruby_sql_cleanup_precedes_comment_and_identifier_parsing() {
+        let schema = r#"CREATE TABLE users(id int); CREATE TABLE audit(id int);
+CREATE TABLE "active users"(id int); CREATE TABLE "active  users"(id int);"#;
+        let src = r#"class Reader
+  def collapse(db)
+    db.execute("SELECT * FROM users -- note\n JOIN audit ON true".gsub(/\s+/, " "))
+  end
+  def expand(db)
+    db.execute("SELECT * FROM users -- note\t JOIN audit ON true".tr("\t", "\n"))
+  end
+  def first(db)
+    db.execute("SELECT * FROM users -- note\n JOIN audit ON true".sub(/\s+/, " "))
+  end
+  def chain(db)
+    db.execute(("SELECT * FROM users --" + " note\n JOIN audit ON true").tr("\n", "\t").gsub("\t", " "))
+  end
+  def quoted(db)
+    db.execute("SELECT '-- JOIN audit' FROM \"active  users\"".squish)
+  end
+  def unchanged(db)
+    db.execute("SELECT * FROM users /* JOIN audit */".gsub("\t", " "))
+  end
+  def clean(db)
+    db.execute(<<~SQL.squish)
+      SELECT * FROM users -- remaining text
+      JOIN audit ON true
+    SQL
+  end
+end"#;
+        let mut rows: Vec<_> = dependencies(true, &[("schema.sql", schema), ("reader.rb", src)])
+            .into_iter()
+            .filter(|r| r.from_id.contains(":Ruby:"))
+            .map(|r| {
+                format!(
+                    "{} {}",
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap()
+                )
+            })
+            .collect();
+        rows.sort();
+        assert_eq!(
+            rows,
+            [
+                "Reader.chain users",
+                "Reader.clean users",
+                "Reader.collapse users",
+                "Reader.expand audit",
+                "Reader.expand users",
+                "Reader.first audit",
+                "Reader.first users",
+                "Reader.quoted active users",
+                "Reader.unchanged users"
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_sql_cleanup_keeps_statements_without_promoting_replacements() {
         let schema = "CREATE TABLE books(id int); CREATE TABLE notes(id int);";
         for expression in [

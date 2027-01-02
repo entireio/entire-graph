@@ -128,7 +128,7 @@ pub(crate) fn resolve(
     let mut requests = Vec::new();
     let mut clients = http::Bindings::for_file(root, src);
     let mut stack = vec![(root, literals::Use::Unknown)];
-    let mut openings = std::collections::VecDeque::new();
+    let mut pending = std::collections::VecDeque::new();
     while let Some((node, used)) = stack.pop() {
         if node.ty() == b"ERROR"
             || (node.has_error()
@@ -163,15 +163,19 @@ pub(crate) fn resolve(
                     links.push(site);
                 }
             }
-            b"heredoc_beginning" if sql => openings.push_back((node, used)),
-            b"heredoc_body" if sql => {
-                if let Some((opening, context)) = openings.pop_front() {
-                    literals::heredoc(opening, node, src, context, &mut created, &mut links);
-                }
-            }
             _ => {}
         }
-        if sql && literals::expression(node, src, used, &mut stack, &mut created, &mut links) {
+        if sql
+            && literals::expression(
+                node,
+                src,
+                used,
+                &mut stack,
+                &mut pending,
+                &mut created,
+                &mut links,
+            )
+        {
             continue;
         }
         let inner = if sql {
