@@ -286,6 +286,11 @@ around it. So each result also has the depth from which on it holds, and the tex
 is read again where there are fewer levels, such as behind a procedure without
 `END`.
 
+After a mistake the reader goes on behind the first semicolon of the statement.
+The blocks in it are read again from there, so their limits are not those of the
+statement. What stands before that semicolon, such as the first statement of a
+block, is not read again, so its limit stays (`Slack::heads`).
+
 What is found out in a literal is kept by its place in the file (`Out::literals`):
 its tokens, its tables and all that is remembered there. The text around it only
 notes that the literal stands there. So a literal and a statement of a block are

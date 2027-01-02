@@ -460,6 +460,15 @@ fn holders(dialect: SqlDialect) -> Vec<(&'static str, Box<dyn Fn(&str) -> String
             let form = move |t: &str| format!("EXECUTE IMMEDIATE $${}$$;\n", query(levels, t));
             all.push(("literal", Box::new(form)));
         }
+        // The reader does not come back to the first statement of a block.
+        let inner = format!("CREATE PROCEDURE q{} BEGIN ", head(dialect));
+        for head in ["", "IF a THEN "] {
+            for tail in ["", " END x y z;"] {
+                let open = format!("EXECUTE IMMEDIATE $${inner}{head}");
+                let form = move |t: &str| format!("{open}{};{tail}$$;\n", query(40, t));
+                all.push(("block in a literal", Box::new(form)));
+            }
+        }
         all.push((
             "literal in a literal",
             Box::new(move |t| {

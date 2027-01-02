@@ -21,7 +21,7 @@ mod work;
 
 use expressions::List;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use work::{visit, Slack, Way, Work};
+use work::{visit, Ended, Slack, Way, Work};
 
 /// How names compare once their quotes are gone.
 #[derive(Clone, Copy, PartialEq)]
@@ -3719,13 +3719,13 @@ impl<'t, 'o> Reader<'t, 'o> {
         self.deeper()?;
         let (outer, scope) = (self.blocks, self.local.len());
         let mut levels = Vec::new();
-        let (end, from) = loop {
+        let end = loop {
             let level = self.level(outer);
             if let Some(known) = self.known_end(&level) {
                 break known;
             }
             if self.tok(0).is_none() {
-                break (None, 0);
+                break Ended::default();
             }
             // HPL/SQL: the body of a routine can be one statement.
             const MORE: &[&str] = &["DECLARE", "BEGIN"];
@@ -3738,13 +3738,13 @@ impl<'t, 'o> Reader<'t, 'o> {
             }
             levels.push((level, self.step_of_block()));
             if self.blocks == outer && !self.declaring {
-                break (Some(self.i), 0);
+                break Ended::here(self.i);
             }
         };
-        self.keep_end(levels, end, from);
+        self.keep_end(levels, end);
         self.blocks = outer;
         self.declaring = false;
-        self.i = end?;
+        self.i = end.at?;
         // A temporary table of the block is not one of the script.
         self.leave(scope);
         self.depth -= 1;

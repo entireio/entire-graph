@@ -50,6 +50,9 @@ pub(super) struct Slack {
     statement: usize,
     /// In the blocks that the statement holds. If it fails, they are read again.
     blocks: usize,
+    /// In those blocks up to the first semicolon. If the statement fails, the
+    /// reader goes on behind it, and nothing before it is read again.
+    heads: usize,
 }
 
 impl Default for Slack {
@@ -57,6 +60,7 @@ impl Default for Slack {
         Self {
             statement: usize::MAX,
             blocks: usize::MAX,
+            heads: usize::MAX,
         }
     }
 }
@@ -65,10 +69,11 @@ impl Slack {
     pub(super) fn add(&mut self, other: Self) {
         self.statement = self.statement.min(other.statement);
         self.blocks = self.blocks.min(other.blocks);
+        self.heads = self.heads.min(other.heads);
     }
 
     pub(super) fn all(self) -> usize {
-        self.statement.min(self.blocks)
+        self.statement.min(self.blocks).min(self.heads)
     }
 }
 
@@ -98,6 +103,26 @@ struct End {
     from: usize,
 }
 
+/// Where a block ends.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Ended {
+    /// `None` if it never does.
+    pub(super) at: Option<usize>,
+    /// The depth from which on nothing more is found on the way there.
+    from: usize,
+    /// The same for the way to the next semicolon.
+    head: usize,
+}
+
+impl Ended {
+    pub(super) fn here(at: usize) -> Self {
+        Self {
+            at: Some(at),
+            ..Self::default()
+        }
+    }
+}
+
 /// A token inside a block, and how many blocks are open there besides those
 /// around the block.
 pub(super) type Level = (Start, i64);
@@ -107,9 +132,8 @@ pub(super) struct Work {
     /// With the depth from which on it fails.
     failed: HashMap<Attempt, usize>,
     steps: HashMap<Start, End>,
-    /// Where a block ends, from any statement in it. `None` if it never does.
-    /// Then the depth from which on nothing more is found on the way there.
-    ends: HashMap<Level, (Option<usize>, usize)>,
+    /// Where a block ends, from any statement in it.
+    ends: HashMap<Level, Ended>,
     /// The keys of `steps` and `ends` in the order they were read.
     steps_read: Vec<Start>,
     ends_read: Vec<Level>,
@@ -197,7 +221,7 @@ impl Reader<'_, '_> {
     }
 
     /// The statement failed, and the blocks in it are read again in the block
-    /// around it. So their limits are not its own.
+    /// around it, from the first semicolon on. So their limits are not its own.
     pub(super) fn reads_blocks_again(&mut self) {
         self.work.slack.blocks = usize::MAX;
     }
@@ -320,30 +344,33 @@ impl Reader<'_, '_> {
         (self.start(), self.blocks as i64 - outer as i64)
     }
 
-    /// The end of the block, if it was read from here before, and the depth from
-    /// which on that holds.
-    pub(super) fn known_end(&self, level: &Level) -> Option<(Option<usize>, usize)> {
+    /// The end of the block, if it was read from here before.
+    pub(super) fn known_end(&self, level: &Level) -> Option<Ended> {
         let end = self.work.ends.get(level).copied();
-        end.filter(|(_, from)| *from <= self.depth && !forgets())
+        end.filter(|end| end.from <= self.depth && !forgets())
     }
 
     /// Remember where a block ended that was read through `levels`, each with
-    /// the depth from which on its statement holds. The last ones hold from
-    /// `from` on.
-    pub(super) fn keep_end(
-        &mut self,
-        levels: Vec<(Level, usize)>,
-        end: Option<usize>,
-        mut from: usize,
-    ) {
+    /// the depth from which on its statement holds. From the last one on, `end`
+    /// is known.
+    pub(super) fn keep_end(&mut self, levels: Vec<(Level, usize)>, mut end: Ended) {
+        let mut next = self.i;
         for (level, holds) in levels.into_iter().rev() {
-            from = from.max(holds);
+            // The head of an IF or a loop has no semicolon of its own.
+            let last = self.toks[..next].last();
+            let closed = last.is_some_and(|t| self.bytes(*t) == b";");
+            next = level.0.at;
+            end.head = if closed { holds } else { holds.max(end.head) };
+            end.from = end.from.max(holds);
             self.work.ends_read.push(level.clone());
-            self.work.ends.insert(level, (end, from));
+            self.work.ends.insert(level, end);
         }
-        if end.is_some() && from > 0 {
-            let slack = &mut self.work.slack.blocks;
-            *slack = (self.depth - from).min(*slack);
+        let slack = &mut self.work.slack;
+        if end.at.is_some() && end.from > 0 {
+            slack.blocks = (self.depth - end.from).min(slack.blocks);
+        }
+        if end.head > 0 {
+            slack.heads = (self.depth - end.head).min(slack.heads);
         }
     }
 
