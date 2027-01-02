@@ -336,6 +336,19 @@ impl Val {
         (self, borrow)
     }
 
+    // Both a range subscript and get(range) project a slice, even
+    // when the input was an array or vector. get adds its own borrow.
+    fn range_slice(self) -> Option<Self> {
+        let mut ty = self;
+        while let Self::Held(Holder::Pointer { .. }, inner) = ty {
+            ty = inner.unborrow();
+        }
+        let Self::Held(Holder::Many("[]" | "Vec"), item) = ty.projection() else {
+            return None;
+        };
+        Some(Self::Composite(Shape::Slice, vec![*item].into()))
+    }
+
     fn iteration_item(self, borrow: Option<bool>) -> Option<Self> {
         match self.projection() {
             Self::Iterator(item) => Some(*item),
@@ -1058,87 +1071,18 @@ enum Access {
     Dot(Option<Key>),
 }
 
-// Cargo defaults an omitted package edition to 2015. Only explicit
-// inheritance consults the nearest workspace. Conflicting package names
-// and unrecognized edition values cannot prove an array receiver.
-fn array_editions(inv: &Inventory) -> HashMap<String, Option<bool>> {
-    use toml::de::{DeTable, DeValue};
-    fn child<'a, 'b>(t: &'a DeTable<'b>, key: &str) -> Option<&'a DeTable<'b>> {
-        match t.get(key)?.get_ref() {
-            DeValue::Table(t) => Some(t),
-            _ => None,
-        }
-    }
-    fn legacy(t: &DeTable<'_>) -> Option<bool> {
-        let DeValue::String(ed) = t.get("edition")?.get_ref() else {
-            return None;
-        };
-        match ed.as_ref() {
-            "2015" | "2018" => Some(true),
-            "2021" | "2024" => Some(false),
-            _ => None,
-        }
-    }
-    let mut workspaces = HashMap::new();
-    let mut packages = Vec::new();
-    for (path, bytes) in modules::manifest_sources(inv) {
-        if !(path == "Cargo.toml" || path.ends_with("/Cargo.toml")) {
-            continue;
-        }
-        let Ok(content) = std::str::from_utf8(bytes) else {
-            continue;
-        };
-        let Ok(parsed) = DeTable::parse(content) else {
-            continue;
-        };
-        let t = parsed.get_ref();
-        let dir = directory(path);
-        if let Some(ws) = child(t, "workspace") {
-            workspaces.insert(dir, child(ws, "package").and_then(legacy));
-        }
-        let Some(p) = child(t, "package") else {
-            continue;
-        };
-        let Some(DeValue::String(name)) = p.get("name").map(toml::Spanned::get_ref) else {
-            continue;
-        };
-        let inherit = child(p, "edition")
-            .and_then(|ed| ed.get("workspace"))
-            .is_some_and(|v| matches!(v.get_ref(), DeValue::Boolean(true)));
-        let default = if p.contains_key("edition") {
-            legacy(p)
-        } else {
-            Some(true)
-        };
-        packages.push((dir, name.to_lowercase().replace('-', "_"), inherit, default));
-    }
-    let mut by_crate = HashMap::new();
-    for (mut dir, name, inherit, mut edition) in packages {
-        if inherit {
-            loop {
-                if let Some(found) = workspaces.get(dir) {
-                    edition = *found;
-                    break;
-                }
-                if dir.is_empty() {
-                    break;
-                }
-                dir = directory(dir);
-            }
-        }
-        by_crate
-            .entry(name)
-            .and_modify(|v| *v = None)
-            .or_insert(edition);
-    }
-    by_crate
+// A missing edition leaves two possible array dot-call desugarings.
+// Keep a single choice throughout an expression, including its indices.
+struct Evaluation {
+    remaining: usize,
+    legacy: bool,
+    unknown_edition: bool,
 }
 
 /// One run's answers.
 #[derive(Default)]
 pub(super) struct World {
     files: OnceCell<Files>,
-    array_borrows: OnceCell<HashMap<String, Option<bool>>>,
     included: OnceCell<Included>,
     types: RefCell<HashMap<(u32, TypeRef), Option<At>>>,
     values: RefCell<HashMap<(u32, usize), Rc<Val>>>,
@@ -1163,15 +1107,6 @@ type Found = Result<Option<At>, ()>;
 impl<'r> Resolver<'r> {
     pub(super) fn symbol(&self, at: At) -> &'r Symbol {
         &self.inv.files[at.0 as usize].symbols[at.1 as usize]
-    }
-
-    fn array_borrows(&self, file: u32) -> Option<bool> {
-        let editions = self
-            .world
-            .array_borrows
-            .get_or_init(|| array_editions(self.inv));
-        let (krate, _) = self.registry.place(self.path(file))?;
-        editions.get(krate.split('#').next()?).copied().flatten()
     }
 
     fn path(&self, file: u32) -> &'r str {
@@ -2965,8 +2900,20 @@ impl<'r> Resolver<'r> {
     ) -> Option<(Val, Through)> {
         // Nested index operands share a work budget across both sides
         // of arithmetic expressions and all aliases.
-        let mut budget = MAX_PARTS;
-        let (ty, through) = self.receiver_value(file, facts, value, depth, &mut budget, false)?;
+        let mut budget = Evaluation {
+            remaining: MAX_PARTS,
+            legacy: false,
+            unknown_edition: false,
+        };
+        let (ty, through) = self
+            .receiver_value(file, facts, value, depth, &mut budget, false)
+            .or_else(|| {
+                if !budget.unknown_edition {
+                    return None;
+                }
+                budget.legacy = true;
+                self.receiver_value(file, facts, value, depth, &mut budget, false)
+            })?;
         Some((ty.unborrow(), through))
     }
 
@@ -2977,10 +2924,10 @@ impl<'r> Resolver<'r> {
         facts: &Facts,
         value: &Value,
         depth: u32,
-        budget: &mut usize,
+        budget: &mut Evaluation,
         as_index: bool,
     ) -> Option<(Val, Through)> {
-        *budget = budget.checked_sub(1)?;
+        budget.remaining = budget.remaining.checked_sub(1)?;
         if depth > MAX_BINDINGS {
             return None;
         }
@@ -3061,7 +3008,10 @@ impl<'r> Resolver<'r> {
                         | Val::Composite(Shape::Wrapper(Holder::Many("VecDeque")), _)
                 );
                 match facts.places.index(*i) {
-                    Index::Range => continue,
+                    Index::Range => {
+                        ty = ty.range_slice()?;
+                        continue;
+                    }
                     idx if deque || self.position(file, facts, idx, depth, budget) => (),
                     _ => return None,
                 }
@@ -3099,7 +3049,7 @@ impl<'r> Resolver<'r> {
         facts: &Facts,
         index: &Index,
         depth: u32,
-        budget: &mut usize,
+        budget: &mut Evaluation,
     ) -> bool {
         matches!(
             self.integer(file, facts, index, depth, budget, false),
@@ -3113,7 +3063,7 @@ impl<'r> Resolver<'r> {
         facts: &Facts,
         index: &Index,
         depth: u32,
-        budget: &mut usize,
+        budget: &mut Evaluation,
         operand: bool,
     ) -> Option<Integer> {
         match index {
@@ -3169,18 +3119,31 @@ impl<'r> Resolver<'r> {
         mut ty: Val,
         step: &Step,
         depth: u32,
-        budget: &mut usize,
+        budget: &mut Evaluation,
         as_index: bool,
     ) -> Option<(Val, bool)> {
         if let Step::Call(name, scope) = step {
             let visible = facts.places.iterator_scopes.get(scope);
+            // Only dot syntax on an owned array skips the by-value impl before 2021.
+            let legacy_array = name == "into_iter"
+                && matches!(ty, Val::Composite(Shape::Array, _))
+                && self
+                    .registry
+                    .array_borrows(self.path(file))
+                    .unwrap_or_else(|| {
+                        budget.unknown_edition = true;
+                        budget.legacy
+                    });
             return Some((
-                self.returned(file, ty, name, false, visible, as_index)?,
+                self.returned(file, ty, name, false, visible, as_index, legacy_array)?,
                 true,
             ));
         }
         if let Step::Path(name) = step {
-            return Some((self.returned(file, ty, name, true, None, as_index)?, true));
+            return Some((
+                self.returned(file, ty, name, true, None, as_index, false)?,
+                true,
+            ));
         }
         if let (Step::Constant(name), Val::Type(at, _)) = (step, &ty) {
             let constant = self.traits().constants.get(at)?.get(name)?.as_ref()?;
@@ -3188,7 +3151,7 @@ impl<'r> Resolver<'r> {
         }
         if let Step::Get(name, i, scope) = step {
             let visible = facts.places.iterator_scopes.get(scope);
-            let result = self.returned(file, ty.clone(), name, false, visible, as_index)?;
+            let result = self.returned(file, ty.clone(), name, false, visible, as_index, false)?;
             // Of the methods of a sequence, these two take a range or an index.
             let mut held = ty.unborrow();
             while let Val::Held(Holder::Pointer { .. }, inner) = held {
@@ -3205,7 +3168,10 @@ impl<'r> Resolver<'r> {
                 match facts.places.index(*i) {
                     Index::Range => {
                         return Some((
-                            Val::Held(Holder::Maybe("Option"), Box::new(held.clone())),
+                            Val::Held(
+                                Holder::Maybe("Option"),
+                                Box::new(held.range_slice()?.borrowed(name == "get_mut")),
+                            ),
                             true,
                         ))
                     }
@@ -3275,6 +3241,7 @@ impl<'r> Resolver<'r> {
         path: bool,
         visible: Option<&IteratorScope>,
         as_index: bool,
+        legacy_array: bool,
     ) -> Option<Val> {
         const SAME: &[&str] = &[
             "as_deref",
@@ -3319,11 +3286,6 @@ impl<'r> Resolver<'r> {
         // A trait method can win before the standard iterator (including
         // before autoderef to a slice). Compare the whole collection type,
         // with its arguments, before projecting it to its element.
-        // Only dot syntax on an owned array skips the by-value impl before 2021.
-        let legacy_array = name == "into_iter"
-            && borrow.is_none()
-            && matches!(ty, Val::Composite(Shape::Array, _))
-            && self.array_borrows(file)?;
         if let (Some(kind), Some((_, owners))) = (ty.collection(), collection_method(name)) {
             if !owners.is_empty()
                 && !owners.contains(&kind)
@@ -3371,7 +3333,11 @@ impl<'r> Resolver<'r> {
             let mode = match name {
                 "iter" => Some(false),
                 "iter_mut" => Some(true),
-                "into_iter" if legacy_array => Some(false),
+                // Unsized slice places only implement iteration through a
+                // reference, even when range indexing produced a bare [T].
+                "into_iter" if legacy_array || !ty.into_iter_receiver(&ty) => {
+                    Some(borrow.unwrap_or(false))
+                }
                 "into_iter" => borrow,
                 _ => None,
             };

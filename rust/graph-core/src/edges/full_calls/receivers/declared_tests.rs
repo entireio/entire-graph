@@ -7965,3 +7965,62 @@ fn shadow(xs: &[Box<dyn Tick>], ids: [usize; 2]) {
         );
     }
 }
+
+#[test]
+fn rust_loop_array_dot_iteration_uses_the_source_roots_edition() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+fn direct(ids: [Box<dyn Tick>; 2]) { ids.into_iter().next().unwrap().tick(); }
+fn looped(ids: [Box<dyn Tick>; 2]) { for x in ids.into_iter() { x.tick(); } }
+fn modern(xs: &[Box<dyn Tick>], ids: [usize; 2]) { xs[ids.into_iter().next().unwrap()].tick(); }
+fn legacy(xs: &[Box<dyn Tick>], ids: [usize; 2]) { for i in ids.into_iter() { xs[*i].tick(); } }
+fn neither(xs: &[Box<dyn Tick>], ids: [usize; 2]) { for i in ids.into_iter() { xs[**i].tick(); } }
+fn ranged(xs: &[Box<dyn Tick>], ids: [std::ops::RangeFull; 2]) { for i in ids.into_iter() { xs[i].tick(); } }
+";
+    let either = ["direct", "legacy", "looped", "modern"];
+    for path in ["lib.rs", "src/lib.rs", "standalone.rs"] {
+        assert_eq!(rust_loop_index_targets(&[(path, lib)]), either, "{path}");
+    }
+    for edition in ["edition='future'", "edition.workspace=true"] {
+        let package = format!("[package]\nname='app'\n{edition}\n");
+        assert_eq!(
+            rust_loop_index_targets(&[("Cargo.toml", package.as_bytes()), ("src/lib.rs", lib)]),
+            either,
+            "{edition}"
+        );
+    }
+    let manifests: &[(&str, &[u8])] = &[
+        ("Cargo.toml", b"[workspace]\n[workspace.package]\nedition='2021'\n"),
+        ("one/Cargo.toml", b"[workspace]\n[workspace.package]\nedition='2018'\n"),
+        ("one/app/Cargo.toml", b"[package]\nname='app'\nedition.workspace=true\n[lib]\nname='other'\npath='code/lib.rs'\n"),
+        ("two/Cargo.toml", b"[package]\nname='app'\nedition.workspace=true\n[[bin]]\nname='tool'\npath='tool/root.rs'\n"),
+    ];
+    for (path, expected) in [
+        ("one/app/code/lib.rs", ["direct", "legacy", "looped"]),
+        ("two/src/lib.rs", ["direct", "looped", "modern"]),
+        ("two/tests/suite.rs", ["direct", "looped", "modern"]),
+        ("two/tool/root.rs", ["direct", "looped", "modern"]),
+    ] {
+        let mut files = manifests.to_vec();
+        files.push((path, lib));
+        assert_eq!(rust_loop_index_targets(&files), expected, "{path}");
+    }
+}
+
+#[test]
+fn rust_loop_unsized_range_iteration_selects_a_borrowed_receiver() {
+    let lib=b"
+trait Tick { fn tick(&self); }
+fn slice(xs: &[Box<dyn Tick>], ids: &[usize]) { xs[*ids[..].into_iter().next().unwrap()].tick(); }
+fn vector(xs: &[Box<dyn Tick>], ids: Vec<usize>) { for i in ids[1..].into_iter() { xs[*i].tick(); } }
+fn array(xs: &[Box<dyn Tick>], ids: [usize; 2]) { xs[ids[..].into_iter().copied().next().unwrap()].tick(); }
+fn saved(xs: &[Box<dyn Tick>], ids: Vec<usize>) { let s = ids.get(..).unwrap(); for i in s { xs[*i].tick(); } }
+fn raw(xs: &[Box<dyn Tick>], ids: &[usize]) { xs[ids[..].into_iter().next().unwrap()].tick(); }
+fn deep(xs: &[Box<dyn Tick>], ids: &[usize]) { xs[**ids[..].into_iter().next().unwrap()].tick(); }
+fn range(xs: &[Box<dyn Tick>], ids: &[std::ops::RangeFull]) { xs[*ids[..].into_iter().next().unwrap()].tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        ["array", "saved", "slice", "vector"]
+    );
+}

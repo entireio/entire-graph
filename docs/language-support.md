@@ -938,6 +938,12 @@ imported with `as _`. An inherent iterator wins at the same receiver type,
 but a trait method that takes the collection by value can win before the
 collection is borrowed.
 
+On an owned array, `array.into_iter()` borrows the items in editions 2015
+and 2018 and takes them by value in editions 2021 and 2024. If the source
+root has no known edition, either interpretation can establish a call,
+provided one interpretation works for the whole expression. A slice such
+as `array[..]` always needs a borrow for iteration.
+
 ## Rust calls through traits
 
 In the full profile, a Rust method call on a value known only by a trait of
