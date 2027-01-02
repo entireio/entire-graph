@@ -2,7 +2,7 @@
 //! only the words that may occur in them: a name needs a word that announces
 //! one, and nothing else may be unknown, doubled or left open at the end.
 use super::expressions::{List, TYPES};
-use super::{Kind, Reader};
+use super::{Kind, Reader, Way};
 
 /// Words that need something after them, often a name.
 const OPEN: &str = "\
@@ -511,7 +511,7 @@ impl Reader<'_, '_> {
     // The value after an equals sign.
     fn setting(&mut self) -> Option<()> {
         if self.mark(0, b'(') {
-            return if self.attempt(Self::expr) {
+            return if self.attempt(Way::Expression, Self::expr) {
                 Some(())
             } else {
                 self.raw()
@@ -522,7 +522,7 @@ impl Reader<'_, '_> {
             return Some(());
         }
         // A value, or else a word that cannot be one, such as ON.
-        if self.attempt(Self::expr) {
+        if self.attempt(Way::Expression, Self::expr) {
             return Some(());
         }
         if self.kind(0) == Some(Kind::Word)
@@ -552,9 +552,10 @@ impl Reader<'_, '_> {
                 self.query()?;
             } else if self.any(0, &["INSERT", "MERGE"]) && self.any(1, &["INTO", "OVERWRITE"]) {
                 // Snowflake: REFRESH USING (MERGE INTO SELF ...)
+                let scope = self.local.len();
                 self.local.push("SELF".to_owned());
                 let write = self.write();
-                self.local.pop();
+                self.local.truncate(scope);
                 write?;
             } else {
                 self.item_of_list()?;
@@ -579,7 +580,7 @@ impl Reader<'_, '_> {
         } else if self.mark(0, b'(')
             && self.kind(1) == Some(Kind::Word)
             && self.mark(2, b'=')
-            && self.attempt(Self::raw)
+            && self.attempt(Way::List, Self::raw)
         {
             // ((NAME = 'a' URL = 'b'))
         }
@@ -622,7 +623,7 @@ impl Reader<'_, '_> {
                 self.expr()?;
             } else if self.i == fresh && !self.boundary() && !self.any(0, &["COMMENT", "NOT"]) {
                 // The type of a column or a short alias.
-                if !self.attempt(Self::kind_of_value) {
+                if !self.attempt(Way::Type, Self::kind_of_value) {
                     self.option()?;
                 }
             } else {

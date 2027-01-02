@@ -254,10 +254,26 @@ Damaged copies caused no panic and kept every offset.
 A reader that can reach itself counts its depth and gives up at 128 levels, with
 a diagnostic for the statement. This covers queries, expressions, types and
 blocks, and every statement that holds another: `EXPLAIN`, `PREPARE`,
-`CREATE TASK ... AS`, Hive's scheduled queries, `IF a IF b` and handlers,
-Snowflake's `WITH p AS PROCEDURE`, nested writes, `FLOW AUTO CDC`, chained
-`AT TIME ZONE`, `COLLATE @a` and `INTERVAL -`. SQL in a literal goes on from the
-depth around it. Lists such as `DECLARE a INT, b INT` have no limit.
+`CREATE TASK ... AS`, Hive's scheduled queries, `IF a IF b` and handlers, nested
+writes, `FLOW AUTO CDC`, chained `AT TIME ZONE`, `COLLATE @a` and `INTERVAL -`.
+SQL in a literal goes on from the depth around it. Lists such as
+`DECLARE a INT, b INT` have no limit. A statement past the limit is hidden from
+the shared grammar, which would spend the time of the whole file on it.
+
+A statement that fails resumes after its first semicolon, so its content is read
+again. To keep that in proportion to the text, the reader remembers within one
+text:
+
+- where a block ends from each of its statements, or that it never does,
+- where a statement of a block ended,
+- which literals it has read, with their tables,
+- which way of reading a token failed, where there is another one: a type or a
+  name, an expression or a list, a sum with or without the unit of an interval.
+
+None of this changes what a statement means. A failure that only the limit of
+depth caused is not remembered for blocks and their statements. Tests count work
+as visits to tokens: from 24 to 4,000 procedures without `END` cost between 460
+and 730 visits each.
 
 ## Wiring
 

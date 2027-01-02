@@ -1,7 +1,7 @@
 //! Expressions, types and the lists they occur in. Each function reads what
 //! may stand at the current token and stops where nothing can continue it, so
 //! a missing, doubled or misspelled token ends the statement too early.
-use super::{Fold, Kind, Reader, RESERVED};
+use super::{Fold, Kind, Reader, Way, RESERVED};
 
 /// What may follow an expression in a list.
 #[derive(Clone, Copy, PartialEq)]
@@ -133,19 +133,6 @@ impl Reader<'_, '_> {
     /// One expression.
     pub(super) fn expr(&mut self) -> Option<()> {
         self.chain(true)
-    }
-
-    /// Whether `read` works here. Otherwise nothing is read.
-    pub(super) fn attempt(&mut self, read: impl FnOnce(&mut Self) -> Option<()>) -> bool {
-        let (at, sites) = (self.i, self.out.sites.len());
-        let (depth, stops, slicing) = (self.depth, self.stops, self.slicing);
-        if read(self).is_some() {
-            return true;
-        }
-        self.i = at;
-        self.out.sites.truncate(sites);
-        (self.depth, self.stops, self.slicing) = (depth, stops, slicing);
-        false
     }
 
     // `and` is off between BETWEEN and its AND.
@@ -643,12 +630,22 @@ impl Reader<'_, '_> {
         self.postfix()
     }
 
-    // INTERVAL a + 1 DAY
+    // INTERVAL a + 1 DAY. In INTERVAL '1 day' + INTERVAL '2 hours' no unit
+    // follows, and the sum is not part of the interval.
     fn amount(&mut self) {
-        let start = self.i;
-        while self.operator(false) == Some(true) && self.nested(Self::operand).is_some() {}
+        if self.failed(Way::Amount) {
+            return;
+        }
+        let place = self.place();
+        while self.operator(false) == Some(true) {
+            let read = self.nested(Self::operand).is_some();
+            // The rest of this sum may be known to have no unit.
+            if !read || self.failed(Way::Amount) {
+                return self.back(Way::Amount, place);
+            }
+        }
         if !self.any(0, UNITS) {
-            self.i = start;
+            self.back(Way::Amount, place);
         }
     }
 
@@ -745,7 +742,7 @@ impl Reader<'_, '_> {
             } else if self.pair(0, b"::") {
                 // Trino: ROW::fields(...) is a static method.
                 self.skip(2);
-                if !self.attempt(Self::kind_of_value) {
+                if !self.attempt(Way::Type, Self::kind_of_value) {
                     self.label()?;
                 }
             } else if self.mark(0, b':') && self.spec.identifier_clause && !self.pair(0, b":=") {
@@ -1162,7 +1159,10 @@ impl Reader<'_, '_> {
             let start = self.i;
             self.table_argument()?;
             let literal = self.spec.quoted_paths && self.kind(0) == Some(Kind::Literal);
-            if self.i == start + 1 && !self.mark(0, b'(') && (literal || self.attempt(Self::expr)) {
+            if self.i == start + 1
+                && !self.mark(0, b'(')
+                && (literal || self.attempt(Way::Expression, Self::expr))
+            {
                 // TABLE a.f(TABLE b) and TABLE 'a.csv'
                 self.skip(usize::from(literal));
                 return Some(());
