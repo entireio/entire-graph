@@ -616,6 +616,25 @@ struct Found {
     alter: Option<Vec<String>>,
     /// A name of one part, which can be that of a table in `Out::scopes`.
     bare: Option<String>,
+    /// Not a table. All tables of the literal at `offset` stand here.
+    literal: bool,
+}
+
+/// What is known about the SQL in a literal. It depends on nothing around the
+/// literal but the depth. So it is kept for the whole file, and however often
+/// the text around it is read again, the work in the literal is done once.
+struct Literal {
+    /// Where its contents start in the file.
+    base: usize,
+    text: Vec<u8>,
+    toks: Vec<Tok>,
+    closes: Vec<usize>,
+    /// Whether it holds statements, or else an expression.
+    script: bool,
+    sites: Vec<Found>,
+    work: Work,
+    /// The depth from which on all was read that can be.
+    from: usize,
 }
 
 struct Out {
@@ -626,6 +645,8 @@ struct Out {
     /// Table expressions and temporary tables: where the scope of each starts,
     /// its name, and where the scope ends.
     scopes: BTreeMap<(usize, String), usize>,
+    /// By where they start in the file.
+    literals: HashMap<usize, Literal>,
     /// Statements left to the grammar.
     kept: Vec<Range<usize>>,
     /// Where a statement could not be read.
@@ -646,12 +667,27 @@ impl Out {
             parameters: Vec::new(),
             sites: Vec::new(),
             scopes: BTreeMap::new(),
+            literals: HashMap::new(),
             kept: Vec::new(),
             unread: Vec::new(),
             code: vec![b' '; len],
             skipped: Vec::new(),
             vague: false,
         }
+    }
+
+    /// Put the tables of each literal that was accepted where it stands.
+    fn with_literals(&mut self) {
+        let mut next = 0;
+        while let Some(site) = self.sites.get(next) {
+            next += 1;
+            if site.literal {
+                // It can stand here more than once.
+                let inner = self.literals.remove(&site.offset);
+                self.sites.extend(inner.into_iter().flat_map(|l| l.sites));
+            }
+        }
+        self.sites.retain(|site| !site.literal);
     }
 
     /// Remove the uses of names that stand for no table of the database. Only
@@ -714,6 +750,7 @@ fn read(spec: &Spec, text: &[u8]) -> Out {
     let mut reader = Reader::new(spec, text, 0, &mut out);
     reader.script();
     reader.leave(0);
+    out.with_literals();
     out.declarations.sort_by_key(|d| d.span.start);
     out.sites.sort_by_key(|s| s.offset);
     out.only_tables();
@@ -869,6 +906,24 @@ struct Reader<'t, 'o> {
     work: Work,
 }
 
+// For each opening parenthesis the index of the one that closes it.
+fn closes(text: &[u8], toks: &[Tok]) -> Vec<usize> {
+    let (mut open, mut closes) = (Vec::new(), vec![0; toks.len()]);
+    for (n, t) in toks.iter().enumerate() {
+        match (t.kind, text[t.start]) {
+            (Kind::Mark, b'(') => open.push(n),
+            (Kind::Mark, b')') => {
+                if let Some(at) = open.pop() {
+                    closes[at] = n;
+                }
+            }
+            (Kind::Mark, b';') => open.clear(),
+            _ => {}
+        }
+    }
+    closes
+}
+
 impl<'t, 'o> Reader<'t, 'o> {
     fn new(spec: &'t Spec, text: &'t [u8], base: usize, out: &'o mut Out) -> Self {
         let mut toks = Vec::new();
@@ -890,19 +945,19 @@ impl<'t, 'o> Reader<'t, 'o> {
             }
         }
         visit(toks.len());
-        let (mut open, mut closes) = (Vec::new(), vec![0; toks.len()]);
-        for (n, t) in toks.iter().enumerate() {
-            match (t.kind, text[t.start]) {
-                (Kind::Mark, b'(') => open.push(n),
-                (Kind::Mark, b')') => {
-                    if let Some(at) = open.pop() {
-                        closes[at] = n;
-                    }
-                }
-                (Kind::Mark, b';') => open.clear(),
-                _ => {}
-            }
-        }
+        let closes = closes(text, &toks);
+        Self::over(spec, text, base, out, toks, closes)
+    }
+
+    /// Read tokens that are known already.
+    fn over(
+        spec: &'t Spec,
+        text: &'t [u8],
+        base: usize,
+        out: &'o mut Out,
+        toks: Vec<Tok>,
+        closes: Vec<usize>,
+    ) -> Self {
         Self {
             spec,
             text,
@@ -1359,6 +1414,7 @@ impl<'t, 'o> Reader<'t, 'o> {
             kind,
             alter,
             bare: (key.len() == 1).then(|| key[0].clone()),
+            literal: false,
         });
     }
 
@@ -3542,43 +3598,41 @@ impl<'t, 'o> Reader<'t, 'o> {
 
     // SQL in a literal is read on its own. A mistake in it stays inside.
     fn body(&mut self, t: Tok) {
-        if self.knows_body(t) {
+        if self.knows_literal(t) {
             return;
         }
-        let sites = self.out.sites.len();
-        let Some(slack) = self.nested(|r| r.literal(t)) else {
+        let Some(from) = self.nested(|r| r.literal(t)) else {
             self.depth -= 1;
             self.out.unread.push(self.base + t.end - 1);
             return;
         };
-        self.keep_body(t, sites, slack);
+        self.found_literal(t, from);
     }
 
-    // Returns how many levels less around it would change nothing.
+    // Everything found in the literal goes into its own list, in `literals`.
+    // Returns the depth around the literal from which on that holds.
     fn literal(&mut self, t: Tok) -> Option<usize> {
-        let raw = self.bytes(t);
-        let (width, after) = contents(self.spec, raw, t.kind);
-        let mut text = raw[width..raw.len() - after].to_vec();
-        if t.kind == Kind::Literal {
-            unescape(self.spec, raw, width, after, &mut text);
-        }
-        let base = self.base + t.start + width;
+        let at = self.base + t.start;
+        let known = self.out.literals.remove(&at);
+        let mut literal = known.unwrap_or_else(|| self.new_literal(t));
+        let sites = std::mem::replace(&mut self.out.sites, std::mem::take(&mut literal.sites));
         let scope = self.local.len();
         let local = std::mem::take(&mut self.local);
-        let mut inner = Reader::new(self.spec, &text, base, self.out);
+        let (toks, closes) = (literal.toks, literal.closes);
+        let mut inner = Reader::over(
+            self.spec,
+            &literal.text,
+            literal.base,
+            self.out,
+            toks,
+            closes,
+        );
+        inner.work = literal.work;
         inner.local = local;
         inner.depth = self.depth;
         inner.routine = true;
         inner.in_literal = true;
-        let statement = inner.toks.iter().any(|t| inner.bytes(*t) == b";")
-            || inner.nested_query(0)
-            || inner.any(
-                0,
-                &[
-                    "BEGIN", "DECLARE", "INSERT", "UPDATE", "DELETE", "MERGE", "CALL",
-                ],
-            );
-        if statement {
+        if literal.script {
             inner.script();
         } else {
             let sites = inner.out.sites.len();
@@ -3590,9 +3644,45 @@ impl<'t, 'o> Reader<'t, 'o> {
             }
         }
         inner.leave(scope);
-        let slack = inner.work.slack.all();
+        let slack = std::mem::take(&mut inner.work.slack).all();
         self.local = inner.local;
-        Some(slack)
+        (literal.toks, literal.closes, literal.work) = (inner.toks, inner.closes, inner.work);
+        literal.sites = std::mem::replace(&mut self.out.sites, sites);
+        // One level of the depth is that of the literal itself.
+        let from = (self.depth - 1).saturating_sub(slack);
+        literal.from = from;
+        self.out.literals.insert(at, literal);
+        Some(from)
+    }
+
+    fn new_literal(&mut self, t: Tok) -> Literal {
+        let raw = self.bytes(t);
+        let (width, after) = contents(self.spec, raw, t.kind);
+        let mut text = raw[width..raw.len() - after].to_vec();
+        if t.kind == Kind::Literal {
+            unescape(self.spec, raw, width, after, &mut text);
+        }
+        let base = self.base + t.start + width;
+        let inner = Reader::new(self.spec, &text, base, self.out);
+        let script = inner.toks.iter().any(|t| inner.bytes(*t) == b";")
+            || inner.nested_query(0)
+            || inner.any(
+                0,
+                &[
+                    "BEGIN", "DECLARE", "INSERT", "UPDATE", "DELETE", "MERGE", "CALL",
+                ],
+            );
+        let (toks, closes) = (inner.toks, inner.closes);
+        Literal {
+            base,
+            text,
+            toks,
+            closes,
+            script,
+            sites: Vec::new(),
+            work: Work::default(),
+            from: usize::MAX,
+        }
     }
 
     // Scripts

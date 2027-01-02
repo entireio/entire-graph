@@ -265,12 +265,12 @@ Snowflake's `WITH p AS PROCEDURE () ... CALL p()` needs no limit. What follows
 link and goes to the shared grammar.
 
 A statement that fails resumes after its first semicolon, so its content is read
-again. To keep that in proportion to the text, the reader remembers within one
-text:
+again. To keep that in proportion to the text, the reader remembers for the file
+and for the SQL in each literal:
 
 - where a block ends from each of its statements, or that it never does,
 - where a statement of a block ended,
-- which literals it has read, with their tables,
+- which literals it has read,
 - which way of reading a token failed, where there is another one: a type or a
   name, an expression or a list, a sum with or without the unit of an interval.
 
@@ -284,16 +284,25 @@ it. A test reads every script of up to five pieces with and without the memory.
 What the limit of depth cut short holds only where at least as many levels are
 around it. So each result also has the depth from which on it holds, and the text
 is read again where there are fewer levels, such as behind a procedure without
-`END`. That is at most once for each of the 128 depths. This goes for blocks,
-statements, literals and failed ways alike.
+`END`.
+
+What is found out in a literal is kept by its place in the file (`Out::literals`):
+its tokens, its tables and all that is remembered there. The text around it only
+notes that the literal stands there. So a literal and a statement of a block are
+each read at most once for each of the 128 depths, also in a literal within
+literals. Without that, each level of literals would multiply the readings. The
+parts of an attempt that failed are the exception. They are read again when the
+same tokens are read in another way.
 
 A table found twice at one place counts once. A statement that was too deep in
 one block is hidden from the shared grammar when another block reads it again.
 Only the reading outside all blocks can leave it there.
 
 Tests count work as visits to tokens: from 24 to 4,000 procedures without `END`
-cost between 460 and 730 visits each. With a deep statement in each of them it is
-several times as much, and still in proportion to the text.
+cost between 460 and 730 visits each. Where deep statements have to be read again
+it is several times as much. The tests allow 250 visits for each byte, for
+procedures with a deep statement or literal in each of them and for two, four and
+six levels of literals with such procedures in every level.
 
 ## Wiring
 

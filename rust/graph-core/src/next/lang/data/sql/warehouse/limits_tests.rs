@@ -315,7 +315,10 @@ fn a_sum_of_intervals_is_read_once() {
         for (sum, flagged) in [
             ("b + 1 DAY", false),
             ("b + INTERVAL 1 DAY", false),
-            ("b + interval DAY", false), ("b + 1", false), ("b + 1 c d", true)] {
+            ("b + interval DAY", false),
+            ("b + 1", false),
+            ("b + 1 c d", true),
+        ] {
             let sql = format!("SELECT INTERVAL {sum} FROM t;");
             assert_eq!(read(dialect, &sql).1, flagged, "{dialect:?} {sql}");
         }
@@ -410,9 +413,7 @@ CREATE PROCEDURE p3{head} BEGIN CREATE TEMPORARY TABLE x (a INT); SELECT a FROM 
 CREATE VIEW v AS SELECT a FROM x;"
         );
         let mut found = uses(dialect, &sql);
-        found
-            .iter_mut()
-            .for_each(|f| *f = f.to_ascii_lowercase());
+        found.iter_mut().for_each(|f| *f = f.to_ascii_lowercase());
         assert_eq!(found, ["5 read x", "6 read x", "8 read x"], "{dialect:?}");
     }
 }
@@ -428,7 +429,13 @@ fn what_is_remembered_changes_nothing() {
         "SELECT 1;\n",
         "END;\n",
     ];
-    for sql in super::super::shared::texts(&pieces, 5) {
+    // A literal with procedures of its own, one of them without an end.
+    let literal = "EXECUTE IMMEDIATE $a$CREATE PROCEDURE q() AS BEGIN
+CREATE TEMP TABLE x (a INT); EXECUTE IMMEDIATE $$SELECT 1 FROM x$$;
+CREATE PROCEDURE r() AS BEGIN SELECT 1 FROM x, y; END;$a$;\n";
+    let with_literal = [pieces[0], pieces[1], literal, pieces[2], pieces[5]];
+    let texts = super::super::shared::texts;
+    for sql in texts(&pieces, 5).into_iter().chain(texts(&with_literal, 4)) {
         let read = || uses(SqlDialect::Snowflake, &sql);
         assert_eq!(read(), work::without_memory(read), "{sql}");
     }
@@ -507,6 +514,47 @@ fn procedures_without_an_end_lose_no_table_to_the_limit() {
             assert_bounded(dialect, "deep", &|n| {
                 (0..n).map(|n| procedure(dialect, n)).collect::<String>() + &deep
             });
+        }
+    }
+}
+
+// Each level of literals is read again at less depth, and so is the next one in
+// it. What is found out in a literal is kept for the whole file, so the work
+// does not multiply with the levels.
+#[test]
+fn literals_in_literals_are_read_once_at_each_depth() {
+    for dialect in [SqlDialect::Snowflake, SqlDialect::Databricks] {
+        let core = |t: &str| {
+            let (open, close) = ("(".repeat(60), ")".repeat(60));
+            format!("SELECT a FROM {open}SELECT a FROM {t}{close};\n")
+        };
+        let nested = |levels: usize, each: usize| {
+            (0..levels).fold(core("core"), |inner, level| {
+                let procedures: String = (0..each).map(|n| procedure(dialect, n)).collect();
+                let before = core(&format!("u{level}"));
+                format!("{procedures}{before}EXECUTE IMMEDIATE $a{level}$\n{inner}$a{level}$;\n")
+            })
+        };
+        for each in [20, 130] {
+            for levels in [2, 4, 6] {
+                let text = nested(levels, each);
+                let found = uses(dialect, &text).join(" ").to_lowercase() + " ";
+                for table in (0..levels)
+                    .map(|n| format!("u{n}"))
+                    .chain(["core".to_owned()])
+                {
+                    let read = format!(" read {table} ");
+                    assert!(
+                        found.contains(&read),
+                        "{dialect:?} {levels} {table}: {found}"
+                    );
+                }
+                let (bytes, cost) = (text.len(), visits(dialect, &text));
+                assert!(
+                    cost < 250 * bytes,
+                    "{dialect:?} {each} {levels}: {cost} for {bytes}"
+                );
+            }
         }
     }
 }

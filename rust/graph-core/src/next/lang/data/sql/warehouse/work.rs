@@ -102,29 +102,18 @@ struct End {
 /// around the block.
 pub(super) type Level = (Start, i64);
 
-/// The tables in a literal, and whether they are in `Out`.
-struct Body {
-    sites: Vec<Found>,
-    there: bool,
-    from: usize,
-}
-
 #[derive(Default)]
 pub(super) struct Work {
     /// With the depth from which on it fails.
     failed: HashMap<Attempt, usize>,
     steps: HashMap<Start, End>,
-    bodies: HashMap<usize, Body>,
     /// Where a block ends, from any statement in it. `None` if it never does.
     /// Then the depth from which on nothing more is found on the way there.
     ends: HashMap<Level, (Option<usize>, usize)>,
-    /// The keys of `steps`, `ends` and `bodies` in the order they were read.
+    /// The keys of `steps` and `ends` in the order they were read.
     steps_read: Vec<Start>,
     ends_read: Vec<Level>,
-    bodies_read: Vec<usize>,
     scopes_read: Vec<(usize, String)>,
-    /// How many attempts are under way. One that fails takes back its tables.
-    attempts: usize,
     pub(super) slack: Slack,
     /// The statements that were too deep somewhere.
     deep: HashSet<usize>,
@@ -263,12 +252,9 @@ impl Reader<'_, '_> {
         }
         let (place, sites) = (self.place(), self.out.sites.len());
         let (steps, ends) = (self.work.steps_read.len(), self.work.ends_read.len());
-        let bodies = self.work.bodies_read.len();
         let scopes = self.work.scopes_read.len();
         let around = std::mem::take(&mut self.work.slack);
-        self.work.attempts += 1;
         let read = read(self).is_some();
-        self.work.attempts -= 1;
         if !read {
             self.back(way, place);
         }
@@ -277,7 +263,8 @@ impl Reader<'_, '_> {
             return true;
         }
         self.out.sites.truncate(sites);
-        // Their tables are gone, so these have to be read again.
+        // Their tables are gone, so these have to be read again. A literal keeps
+        // its own, and only what stands for it here is gone.
         for start in self.work.steps_read.drain(steps..) {
             self.work.steps.remove(&start);
         }
@@ -287,48 +274,32 @@ impl Reader<'_, '_> {
         for scope in self.work.scopes_read.drain(scopes..) {
             self.out.scopes.remove(&scope);
         }
-        for at in self.work.bodies_read.drain(bodies..) {
-            if let Some(body) = self.work.bodies.get_mut(&at) {
-                body.there = false;
-            }
-        }
         false
     }
 
     /// Whether the tables in the literal `t` are known, which then are found.
-    pub(super) fn knows_body(&mut self, t: Tok) -> bool {
-        let depth = self.depth;
-        let known = self.work.bodies.get_mut(&t.start);
-        let Some(body) = known.filter(|body| body.from <= depth && !forgets()) else {
+    pub(super) fn knows_literal(&mut self, t: Tok) -> bool {
+        let at = self.base + t.start;
+        let from = self.out.literals.get(&at).map(|known| known.from);
+        let Some(from) = from.filter(|from| *from <= self.depth && !forgets()) else {
             return false;
         };
-        let from = body.from;
-        if !body.there {
-            body.there = true;
-            self.out.sites.extend(body.sites.iter().cloned());
-            self.work.bodies_read.push(t.start);
-        }
-        self.reuse(from);
+        self.found_literal(t, from);
         true
     }
 
-    /// Remember that the literal `t` gave the tables from `sites` on, read with
-    /// this slack.
-    pub(super) fn keep_body(&mut self, t: Tok, sites: usize, slack: usize) {
-        let from = self.depth.saturating_sub(slack);
+    /// The tables of the literal `t` belong here. They hold from the depth
+    /// `from` on.
+    pub(super) fn found_literal(&mut self, t: Tok, from: usize) {
+        self.out.sites.push(Found {
+            offset: self.base + t.start,
+            table: Vec::new(),
+            kind: "sql_read",
+            alter: None,
+            bare: None,
+            literal: true,
+        });
         self.reuse(from);
-        let kept = if self.work.attempts > 0 {
-            self.out.sites[sites..].to_vec()
-        } else {
-            Vec::new()
-        };
-        let body = Body {
-            sites: kept,
-            there: true,
-            from,
-        };
-        self.work.bodies.insert(t.start, body);
-        self.work.bodies_read.push(t.start);
     }
 
     fn start(&self) -> Start {
