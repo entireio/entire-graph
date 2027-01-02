@@ -342,6 +342,9 @@ The names are those on the branches of this trail on 1 January 2027.
 - **MySQL and MariaDB.** `pipeline` gives `&mysql::MYSQL` and `&mysql::MARIADB`,
   `rules` gives `MYSQL_RULES` and `MARIADB_RULES`. No `tables` hook: the grammar
   reads the projected text through `inline_data`.
+- **Oracle.** `pipeline` gives `&oracle::PIPELINE`. In `oracle::RULES`,
+  `tables: Some(|src| TableSites { sites: table_sites(src), ..TableSites::default() })`.
+  `BaseView::src` has the comments that its signatures miss.
 
 `prepared(src, dialect, in_do_block)` is now `prepare(src, dialect)`. The two
 `cfg_attr(..., expect(dead_code))` kinds on the workers' functions and the one on

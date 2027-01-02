@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions. The SQL dialects added 13, which makes 258.
+leaving 245 active decisions. The SQL dialects added 14, which makes 259.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -16,7 +16,7 @@ Agreement alone does not establish correctness.
 | [beam](#family-beam) | 7 | 0 | 0 | 0 |
 | [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
-| [data](#family-data) | 15 | 0 | 0 | 0 |
+| [data](#family-data) | 17 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 16 | 0 | 2 | 0 |
@@ -32,15 +32,15 @@ Agreement alone does not establish correctness.
 | [rust](#family-rust) | 25 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 23 | 6 | 3 | 0 |
+| [shared](#family-shared) | 22 | 6 | 3 | 0 |
 | [swift](#family-swift) | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 252 | 6 | 26 | 10 |
+| **Total** | 253 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 252 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 253 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -641,6 +641,34 @@ A table follows the end of the trigger.
 - **Decision** The parser must resume at the next statement.
 - **Test** `lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement`
 
+### data-sql-oracle-package
+
+**New core right** · 256 events
+
+A package body holds its routines.
+
+**Fixture** `corpus/case-0431 and corpus/case-1130, billing.log_it, billing.total, hr_pkg.load_emp and hr_pkg.cnt`
+
+- **Old** One unqualified function for the whole file, without a module. In case-0431 the file calls it.
+- **New** A module, each routine as package.name with CONTAINS exact 1.0, and CALLS billing.total to billing.log_it exact 0.92.
+- **Reference** Oracle PL/SQL Language Reference, CREATE PACKAGE BODY, and create_package_body in PlSqlParser.g4. No Oracle database was available.
+- **Decision** A routine in a body belongs to its package and ends at its own END.
+- **Test** `lang/data/sql/oracle.rs::packages_own_their_routines`
+
+### data-sql-oracle-routine
+
+**New core right** · 96 events
+
+A standalone routine follows another that ends in a slash.
+
+**Fixture** `corpus/case-1127 and corpus/case-1128, hr_p and hr_f`
+
+- **Old** hr_p with a part of its body in the signature. No hr_f.
+- **New** hr_p and hr_f, each with its header as the signature, and DEFINES for both.
+- **Reference** Oracle PL/SQL Language Reference, CREATE PROCEDURE and CREATE FUNCTION with EDITIONABLE and NONEDITIONABLE, and SQL*Plus User's Guide 4.4.1.2 for the slash. No Oracle database was available.
+- **Decision** IS starts a PL/SQL body, and the slash ends the unit.
+- **Test** `lang/data/sql/oracle.rs::bodies_may_declare_branch_and_nest`
+
 ### data-sql-oracle-suffix
 
 **New core right** · 204 events
@@ -652,7 +680,7 @@ Oracle's script suffixes are read as SQL.
 - **Old** .pks and .pkb are PLSQL inventory. .pls has no file record.
 - **New** Three SQL files of the dialect oracle with their tables, functions, DEFINES and the SIMILAR_TO edges between equal functions.
 - **Reference** Linguist gives these suffixes to PL/SQL. sql-dialect-detection.md lists the suffixes and the check of the first 1,024 bytes.
-- **Decision** The statements are in the files. The fixture holds PostgreSQL text under Oracle names.
+- **Decision** The statements are in the files. The fixture holds PostgreSQL text under Oracle names, which also causes the errors in [shared-sql-diagnostic-found](#shared-sql-diagnostic-found).
 - **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
 
 ### data-sql-postgresql-dynamic
@@ -4177,35 +4205,35 @@ Summary totals follow new relations and symbols.
 
 ### shared-sql-diagnostic-cleared
 
-**New core right** · 72 events
+**New core right** · 288 events
 
 Valid SQL of a dialect no longer reports a syntax error.
 
-**Fixture** `corpus/case-0432 and 1120`
+**Fixture** `corpus/case-0431, 0432, 0438, 0440, 1120, 1127, 1128 and 1130`
 
 - **Old** E_PARSE_ERROR and an unsafe-source warning.
 - **New** Neither, and totals that follow the records.
-- **Reference** The constructs are in sql-sqlserver.md (EXEC, GO without semicolons).
+- **Reference** The constructs are in sql-sqlserver.md (EXEC, GO without semicolons) and sql-oracle.md (packages, EDITIONABLE, FORCE VIEW).
 - **Decision** The statements are valid in the dialect of the file.
 - **Test** `lang/data/sql/sqlserver.rs::statements_need_no_terminator`
 
 ### shared-sql-diagnostic-found
 
-**New core right** · 168 events
+**New core right** · 204 events
 
 A dialect reader reports SQL that its system rejects.
 
-**Fixture** `corpus/case-0437, 0944, 1121, 1260, 1261 and 1302`
+**Fixture** `corpus/case-0074, 0437, 0944, 1121, 1260, 1261 and 1302`
 
-- **Old** No error in case-0437 and 1260. In the others an error at another place.
+- **Old** No error in case-0074, 0437 and 1260. In the others an error at another place.
 - **New** E_PARSE_ERROR at the statement that the system rejects, with the health that follows from it.
-- **Reference** PostgreSQL 13.2 reports a syntax error for CREATE FUNCTION none() in case-0437 and for the unclosed parenthesis in case-0944. SQL Server documentation, create-view and create-procedure: these must be first in their batch, and case-1121, 1260, 1261 and 1302 have no GO there.
+- **Reference** PostgreSQL 13.2 reports a syntax error for CREATE FUNCTION none() in case-0437 and for the unclosed parenthesis in case-0944. SQL Server documentation, create-view and create-procedure: these must be first in their batch, and case-1121, 1260, 1261 and 1302 have no GO there. Dollar quotes in case-0074 are not Oracle's.
 - **Decision** The diagnostic is right. In small repositories it makes the graph unsafe.
 - **Test** `lang/data/sql/postgresql.rs::postgresql_keeps_the_diagnostics_of_broken_statements`
 
 ### shared-sql-inventory
 
-**New core right** · 96 events
+**New core right** · 72 events
 
 PLSQL inventory records give way to SQL records.
 
@@ -4216,20 +4244,6 @@ PLSQL inventory records give way to SQL records.
 - **Reference** As for data-sql-oracle-suffix.
 - **Decision** A file has one language. The document held no facts of the file.
 - **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
-
-### shared-sql-unsupported
-
-**New core right** · 216 events
-
-A file is in a dialect that has a name here and no reader yet.
-
-**Fixture** `corpus/case-0431, 0438, 0440, 1127, 1128 and 1130`
-
-- **Old** E_PARSE_ERROR, which counts the file as flagged.
-- **New** E_UNSUPPORTED_DIALECT, an intentional skip that names the dialect. The symbols and relations are those of the shared rules.
-- **Reference** docs/diagnostics.md, E_UNSUPPORTED_DIALECT, and the grammars listed in sql-dialect-detection.md.
-- **Decision** The shared grammar does not know the dialect, so its errors cannot tell a wrong file from a valid one. The reader of the dialect replaces this entry.
-- **Test** `internal/cli/sql_dialect_test.go::TestHealthNamesADialectWithoutAReader`
 
 ### shared-stderr-degraded
 

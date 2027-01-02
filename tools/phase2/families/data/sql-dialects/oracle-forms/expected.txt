@@ -1,0 +1,23 @@
+# Syntax: create_schema, create_function_body, pipelined_using_clause, create_java, with_clause,
+# subquery, autoextend_clause and truncate_cluster in PlSqlParser.g4; CREATE MLE MODULE in the
+# SQL Language Reference; Inline MLE Call Specification in the JavaScript Developer's Guide;
+# 4.4.1.2 (a blank line ends a command) and 13 (abbreviations) in the SQL*Plus guide.
+# notes/sql-oracle.md lists the sources. The symbols and edges were read off by hand. No Oracle
+# database was available to confirm them.
+table items
+view cheap_items
+table prices
+function first_price
+function second_max
+function js_round
+view rounded
+function clear_prices
+table old_items
+USES_TYPE cheap_items -> items
+USES_TYPE first_price -> prices
+USES_TYPE rounded -> prices
+USES_TYPE file:forms.sql -> items
+USES_TYPE file:forms.sql -> prices
+USES_TYPE clear_prices -> prices
+USES_TYPE old_items -> items
+CALLS clear_prices -> first_price

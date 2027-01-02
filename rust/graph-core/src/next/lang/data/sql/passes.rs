@@ -35,7 +35,6 @@ pub(crate) trait Pass {
 }
 
 impl Passes {
-    #[cfg_attr(not(test), expect(dead_code, reason = "no dialect has a pass yet"))]
     pub const NONE: Self = Self {
         declare: None,
         start: None,
@@ -44,7 +43,13 @@ impl Passes {
 }
 
 /// The one place to register a pass.
-const PASSES: &[Passes] = &[];
+const PASSES: &[Passes] = &[
+    Passes {
+        start: Some(super::oracle::start_ties),
+        stamp: Some(super::oracle::tie_stamp),
+        ..Passes::NONE
+    },
+];
 
 #[cfg(test)]
 thread_local!(static HOOKS: std::cell::Cell<Option<Passes>> = const { std::cell::Cell::new(None) });

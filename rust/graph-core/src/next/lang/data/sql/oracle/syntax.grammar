@@ -1,0 +1,390 @@
+# Oracle SQL and PL/SQL for syntax.rs, which explains the notation. This is no
+# copy of a published grammar. notes/sql-oracle.md cites the sources.
+
+# Words that no unquoted name can be in SQL or PL/SQL. It comes first.
+reserved = ALL ALTER AND ANY AS ASC BEGIN BETWEEN BY CASE CHECK CONNECT CREATE DECLARE DEFAULT
+  DESC DISTINCT DROP ELSE END FOR FROM FUNCTION GOTO GRANT GROUP HAVING IN INDEX
+  INSERT INTERSECT INTO IS LIKE MINUS NOT NOWAIT NULL OF ON OR ORDER PROCEDURE REVOKE SELECT
+  TABLE THEN TO UNION UNIQUE UPDATE VALUES VIEW WHEN WHERE WITH
+
+# ---- expressions ----
+number = n ['.' !'.' [n]] | '.' n
+bind = ':' (any | n) ['.' any] | '?'
+name = id ('.' any)*
+remote = name ['@' any ('.' any)*]
+balanced = group | !'(' !')' !';' loosely
+group = '(' balanced* ')'
+part = '.' (any | '*' | n) | '@' ('!' | any ('.' any)*) | args | '[' expr ']'
+  | '%' any ['(' expr ')']
+lvalue = '(' expr AS type ')' part part* | TREAT group part part* | (bind | id) part*
+ref = id part* tail*
+tail = WITHIN GROUP '(' orderby ')' | KEEP '(' DENSE_RANK (FIRST | LAST) (orderby | PARTITION BY list) ')' | (RESPECT | IGNORE) NULLS | FROM (FIRST | LAST)
+  | FILTER '(' where ')' | OVER (id | '(' window ')')
+window = [id !BY !'('] [PARTITION BY list] [orderby] [(ROWS | RANGE | GROUPS) (BETWEEN edge AND edge | edge)
+  [EXCLUDE balanced*]]
+edge = (UNBOUNDED | CURRENT ROW | arith) [PRECEDING | FOLLOWING]
+list = {expr}
+args = '(' [[DISTINCT | ALL | UNIQUE] {arg}] [orderby] [conversion] [USING balanced*] ')'
+arg = (query | '*' | FOR id IN {control} ['=>' expr] | expr ('|' expr)* ['=>' expr]) [(RESPECT | IGNORE) NULLS] [FROM (FIRST | LAST)]
+conversion = DEFAULT expr ON CONVERSION ERROR [',' list]
+loose = JSON | JSON_ARRAY | JSON_ARRAYAGG | JSON_EXISTS | JSON_MERGEPATCH | JSON_OBJECT | JSON_OBJECTAGG
+  | JSON_QUERY | JSON_SCALAR | JSON_SERIALIZE | JSON_TABLE | JSON_TEXTCONTAINS | JSON_TRANSFORM | JSON_VALUE
+  | XMLATTRIBUTES | XMLCAST | XMLCOLATTVAL | XMLELEMENT | XMLEXISTS | XMLFOREST | XMLPARSE | XMLPI
+  | XMLQUERY | XMLROOT | XMLSERIALIZE | XMLTABLE | VALIDATE_CONVERSION
+function = (CAST | XMLCAST) '(' (MULTISET '(' query ')' | expr) AS type [conversion] [',' list] ')'
+  | TREAT '(' expr AS [REF] type ')' | EXTRACT '(' id FROM expr ')'
+  | TRIM '(' [LEADING | TRAILING | BOTH] [expr] FROM expr ')'
+  | APPROX_RANK '(' [!PARTITION expr] [PARTITION BY list] [orderby] ')' | (TABLE | THE | CURSOR | MULTISET) '(' (query | expr) ')' | loose group
+unit = YEAR | MONTH | DAY | HOUR | MINUTE | SECOND
+constant = (DATE | TIMESTAMP | TIME) lit | INTERVAL (lit | bind | id) unit ['(' list ')'] [TO unit ['(' expr ')']]
+case = CASE [!WHEN expr] (WHEN {when} THEN expr) (WHEN {when} THEN expr)* [ELSE expr] END [CASE]
+when = [compare] expr | IS [NOT] is | [NOT] in | [NOT] between
+primary = !id number | constant | !id lit | case | (ANY | ALL | SOME | EXISTS) '(' (query | list) ')'
+  | '(' query ')' part* | '(' expr AS type ')' part part* | '(' list ')' part* | NULL | DEFAULT | bind part* | function part* tail* | ref
+prefix = NOT | '-' | '+' | (PRIOR | CONNECT_BY_ROOT | NEW) !'.' !')' !',' !'%' !':=' !'=' !'(' | DISTINCT
+post = '(' '+' ')' | IS [NOT] is | [NOT] in | [NOT] between | [NOT] MEMBER [OF] arith
+  | [NOT] SUBMULTISET [OF] arith | AT (LOCAL | TIME ZONE arith) | COLLATE any
+  | MULTISET (EXCEPT | INTERSECT | UNION) [ALL | DISTINCT] term
+  | DAY ['(' expr ')'] TO SECOND ['(' expr ')'] | YEAR ['(' expr ')'] TO MONTH
+  | ON OVERFLOW (ERROR | TRUNCATE [lit] [(WITH | WITHOUT) COUNT])
+in = IN ('(' (query | list) ')' | primary)
+between = BETWEEN arith AND arith
+is = NULL | NAN | INFINITE | PRESENT | EMPTY | DANGLING | TRUE | FALSE | UNKNOWN | A SET
+  | OF [TYPE] '(' {[ONLY] name} ')'
+  | (JSON [FORMAT JSON] [STRICT | LAX | '(' (STRICT | LAX) ')' | VALIDATE balanced*] [(WITH | WITHOUT) UNIQUE KEYS])
+compare = '<' ['=' | '>'] | '>' ['='] | '=' | ('!' | '^' | '~') '='
+math = '||' | '|' '|' | '*' ['*'] | '/' | '-' | '+' | MOD | MULTISET (EXCEPT | INTERSECT | UNION) [ALL | DISTINCT]
+operator = compare | math | [NOT] (LIKE | LIKEC | LIKE2 | LIKE4) | ESCAPE
+term = prefix* primary post*
+arith = prefix* primary (math prefix* primary)*
+logic = AND | OR
+expr = term ((operator | logic) term)*
+value = arith post* (operator term)*
+
+# ---- queries ----
+query = [WITH ctes] single (setop single)* (orderby | offset | fetch | forupdate)*
+ctes = inline inline* [{cte}] | {cte}
+inline = (PROCEDURE | FUNCTION) routine
+cte = id ANALYTIC VIEW AS group | id ['(' {any} ')'] AS [[NOT] MATERIALIZED] '(' query ')' [SEARCH (DEPTH | BREADTH) FIRST BY {order} SET id]
+  [CYCLE {id} SET id TO expr DEFAULT expr]
+setop = (UNION | INTERSECT | MINUS | EXCEPT) [ALL | DISTINCT]
+single = '(' query ')' | VALUES {'(' list ')'} | block
+block = SELECT [ALL | DISTINCT | UNIQUE] !('*' [into] !FROM) {item} [into] [FROM {source}] [where] (hierarchy | groupby | having)*
+  [WINDOW {id AS '(' window ')'}] [QUALIFY expr] [model]
+item = '*' | expr [AS !from any | AS !!(FROM | ',') | !aliased id | lit]
+from = FROM any
+aliased = BULK COLLECT
+into = [BULK COLLECT] INTO {lvalue}
+where = WHERE (CURRENT OF lvalue | expr)
+hierarchy = START WITH expr | CONNECT BY [NOCYCLE] expr
+groupby = GROUP BY (ALL !any | {grouping})
+grouping = (ROLLUP | CUBE | GROUPING SETS) group | '(' ')' | expr
+having = HAVING expr
+orderby = ORDER [SIBLINGS] BY {order}
+order = expr [ASC | DESC] [NULLS (FIRST | LAST)]
+offset = OFFSET arith (ROW | ROWS)
+fetch = FETCH (FIRST | NEXT) [!ROW !ROWS arith [PERCENT]] (ROW | ROWS) (ONLY | WITH TIES)
+forupdate = FOR UPDATE [OF {lvalue}] [NOWAIT | WAIT arith | SKIP LOCKED] | WITH (READ ONLY | CHECK OPTION [CONSTRAINT any])
+model = MODEL (balanced !SELECT)*
+source = origin join*
+origin = place clause* [!stop id] (after [!stop id])*
+stop = LEFT | RIGHT | FULL | INNER | CROSS | NATURAL | JOIN | OUTER | USING | PARTITION | SUBPARTITION | SAMPLE
+  | PIVOT | UNPIVOT | START | MODEL | FETCH | OFFSET | EXCEPT | LOG | RETURNING | RETURN | LOOP | QUALIFY
+  | WINDOW | VERSIONS | SKIP | SET | LOCK | MATCH_RECOGNIZE
+place = '(' query ')' | RELATIONAL group | '(' source ')' | (LATERAL | TABLE | THE) '(' (query | expr) ')' ['(' '+' ')']
+  | ONLY '(' (query | name) ')' | (CONTAINERS | SHARDS) '(' name ')' | (XMLTABLE | JSON_TABLE) group
+  | lvalue
+clause = HIERARCHIES group | (PARTITION | SUBPARTITION) [FOR] '(' list ')' | SAMPLE [BLOCK] '(' list ')' [SEED '(' expr ')']
+  | AS OF (SCN | TIMESTAMP | SNAPSHOT | PERIOD FOR id) arith
+  | VERSIONS (PERIOD FOR id BETWEEN | BETWEEN (SCN | TIMESTAMP)) arith AND arith
+after = PIVOT [XML] '(' {expr [[AS] id]} FOR (id | '(' {id} ')') IN '(' (query | {(ANY | expr) [[AS] id]}) ')' ')'
+  | UNPIVOT [(INCLUDE | EXCLUDE) NULLS] '(' (name | '(' {name} ')') FOR (id | '(' {id} ')') IN
+    '(' {(name | '(' {name} ')') [AS expr]} ')' ')'
+  | MATCH_RECOGNIZE group | '(' '+' ')'
+kind = INNER | (LEFT | RIGHT | FULL) [OUTER]
+join = [PARTITION BY list] (CROSS JOIN origin | NATURAL [kind] JOIN origin | (CROSS | OUTER) APPLY origin
+  | [kind] JOIN TO ONE (group | origin ON expr)
+  | [kind] JOIN origin join* (ON expr | USING '(' {id} ')') after*)
+
+# ---- data manipulation ----
+target = ('(' query ')' | (TABLE | THE) '(' (query | expr) ')' | ONLY '(' name ')' | remote)
+  [(PARTITION | SUBPARTITION) [FOR] '(' list ')'] [!stop id]
+insertinto = INTO target ['(' {name} ')']
+rows = VALUES ({'(' list ')'} | lvalue)
+insert = INSERT (insertinto (rows | query | SET {assign}) | [ALL | FIRST] many) ending*
+many = (branch branch* [ELSE place2 place2*] | place2 place2*) query
+branch = WHEN expr THEN place2 place2*
+place2 = insertinto [rows] [logerrors]
+assign = '(' {name} ')' '=' value | VALUE '(' id ')' '=' value | lvalue '=' value
+ending = (RETURNING | RETURN) {[(OLD | NEW) !'.' !INTO !','] expr} into | logerrors
+logerrors = LOG ERRORS [INTO name] ['(' expr ')'] [REJECT LIMIT (UNLIMITED | arith)]
+update = UPDATE target SET {assign} [FROM {source}] [where] ending*
+delete = DELETE [FROM] target [where] ending*
+merge = MERGE INTO target USING origin ON expr (matched matched* | logerrors) ending*
+matched = WHEN MATCHED THEN UPDATE SET {assign} [where] [DELETE where]
+  | WHEN NOT MATCHED THEN INSERT ['(' {name} ')'] rows [where]
+lock = LOCK TABLE {remote [(PARTITION | SUBPARTITION) [FOR] '(' list ')']} IN
+  (ROW SHARE | ROW EXCLUSIVE | SHARE UPDATE | SHARE ROW EXCLUSIVE | SHARE | EXCLUSIVE) MODE [NOWAIT | WAIT arith]
+dml = insert | update | delete | merge
+explain = EXPLAIN PLAN [SET STATEMENT_ID '=' lit] [INTO remote] FOR (query | dml | create)
+transaction = COMMIT [WORK] [COMMENT lit] [WRITE (WAIT | NOWAIT | IMMEDIATE | BATCH)*] [FORCE {lit | n}]
+  | ROLLBACK [WORK] [TO [SAVEPOINT] id | FORCE lit] | SAVEPOINT id
+  | SET TRANSACTION [READ (ONLY | WRITE) | ISOLATION LEVEL (SERIALIZABLE | READ COMMITTED) | USE ROLLBACK SEGMENT any]
+    [NAME (lit | id)]
+  | SET (CONSTRAINT | CONSTRAINTS) (ALL | {name}) (IMMEDIATE | DEFERRED)
+  | SET ROLE (ALL [EXCEPT {id}] | NONE | {id [IDENTIFIED BY (any | n)]})
+
+# ---- data types ----
+size = '(' {('*' | expr) [CHAR | BYTE]} ')'
+type = [REF] (INTERVAL (YEAR | DAY) [size] TO (MONTH | SECOND) [size]
+  | TIMESTAMP [size] WITH [LOCAL] TIME ZONE | LONG RAW | DOUBLE PRECISION | LONG VARCHAR
+  | (CHARACTER | CHAR | NCHAR | NATIONAL (CHARACTER | CHAR)) VARYING [size] | NATIONAL (CHARACTER | CHAR) [size]
+  | TABLE | COLUMNS | name ['@' any ('.' any)*] [size] ['%' (TYPE | ROWTYPE)])
+  [CHARACTER SET any ['%' CHARSET]]
+
+# ---- PL/SQL ----
+unique = [IF NOT EXISTS]
+default = (':=' | DEFAULT) expr
+params = '(' {id [OUT IN | [IN] [OUT | INOUT]] [NOCOPY] type [default]} ')'
+trait = AUTHID (CURRENT_USER | DEFINER) | DETERMINISTIC | PARALLEL_ENABLE ['(' balanced* ')']
+  | PIPELINED [(ROW | TABLE) POLYMORPHIC] [USING name] | RESULT_CACHE [RELIES_ON group] | ACCESSIBLE BY group
+  | DEFAULT COLLATION any | SHARING '=' any | SQL_MACRO [group] | AGGREGATE USING name | SHARD_ENABLE
+  | (ORDER | CLUSTER) lvalue BY group | INVISIBLE
+returns = RETURN (SELF AS RESULT | type)
+foreign = (LANGUAGE | EXTERNAL | MLE) balanced*
+routine = name [params] [returns] trait* [(IS | AS) (foreign | [DECLARE] declaration* body)] ';'
+body = BEGIN statements END [name]
+statements = statement statement* [EXCEPTION handler handler*]
+handler = WHEN name (OR name)* THEN statement statement*
+pragma = PRAGMA id [group]
+declaration = pragma ';' | TYPE id IS definition ';'
+  | SUBTYPE id IS type [RANGE arith '..' arith] [[NOT] NULL] ';'
+  | CURSOR id [params] [RETURN type] [IS query] ';' | (PROCEDURE | FUNCTION) routine
+  | id EXCEPTION ';' | id [CONSTANT] type [[NOT] NULL] [default] ';'
+definition = TABLE OF type [[NOT] NULL] [INDEX BY type] | (VARRAY | [VARYING] ARRAY) '(' expr ')' OF type [[NOT] NULL]
+  | RECORD '(' {any type [[NOT] NULL] [default]} ')' | REF CURSOR [RETURN type] | '(' {id} ')'
+statement = ('<<' any '>>')* (NULL ';' | [DECLARE declaration*] body ';' | if | switch | loop | forall
+  | RETURN [expr] ';' | RAISE [name] ';' | (EXIT | CONTINUE) [!WHEN any] [WHEN expr] ';' | GOTO any ';'
+  | OPEN lvalue [FOR (query | expr) [using]] ';' | FETCH lvalue into [LIMIT arith] ';' | CLOSE lvalue ';'
+  | PIPE ROW '(' expr ')' ';' | immediate ';' | pragma ';' | (query | dml | lock | transaction) ';'
+  | lvalue ':=' expr ';' | CALL lvalue ';' | lvalue ';')
+if = IF expr THEN statement statement* (ELSIF expr THEN statement statement*)* [ELSE statement statement*] END IF ';'
+switch = CASE [!WHEN expr] (WHEN {when} THEN statement statement*) (WHEN {when} THEN statement statement*)*
+  [ELSE statement statement*] END CASE [any] ';'
+loop = [WHILE expr | FOR id [(MUTABLE | IMMUTABLE)] [!IN type] [',' id] IN {control}]
+  LOOP statement statement* END LOOP [any] ';'
+control = [REVERSE] ((VALUES | INDICES | PAIRS) OF expr | arith ['..' arith] | '(' query ')') [BY arith]
+  [WHILE expr] [WHEN expr]
+forall = FORALL id IN ((INDICES | VALUES) OF lvalue [BETWEEN arith AND arith] | arith '..' arith)
+  [SAVE EXCEPTIONS] (dml | immediate) ';'
+immediate = EXECUTE IMMEDIATE expr (into | using | (RETURNING | RETURN) into)*
+using = USING {[IN OUT | OUT | IN] expr}
+unitstart = CREATE [OR REPLACE] [EDITIONABLE | NONEDITIONABLE]
+program = [unitstart] (PACKAGE BODY unique name trait* (IS | AS) declaration* [BEGIN statements] END [name] ';'
+  | PACKAGE unique name trait* (IS | AS) declaration* END [name] ';'
+  | (PROCEDURE | FUNCTION) unique routine | TRIGGER unique trigger
+  | TYPE BODY unique name trait* (IS | AS) methodbody methodbody* END [name] ';' | TYPE unique object [';']
+  | ('<<' any '>>')* [DECLARE declaration*] body ';')
+trigger = name trait* (BEFORE | AFTER | INSTEAD OF | FOR) event (OR event)* ON [NESTED TABLE any OF]
+  ([PLUGGABLE] DATABASE | name) option* (COMPOUND TRIGGER declaration* timing timing* END [name] ';'
+  | CALL lvalue [';'] | [DECLARE declaration*] body ';')
+event = (INSERT | DELETE | UPDATE) [OF {name}] | (ALTER | CREATE | DROP | GRANT | REVOKE)
+  | !INSERT (SET CONTAINER | (ASSOCIATE | DISASSOCIATE) STATISTICS | systemevent)
+systemevent = ANALYZE | AUDIT | COMMENT | NOAUDIT | RENAME | TRUNCATE | DDL | STARTUP | SHUTDOWN | DB_ROLE_CHANGE
+  | SERVERERROR | LOGON | LOGOFF | SUSPEND | CLONE | UNPLUG
+renamed = (OLD | NEW | PARENT) [AS] any
+option = (REFERENCING renamed | REFERENCES) renamed* | FOR EACH ROW
+  | [FORWARD | REVERSE] CROSSEDITION | (FOLLOWS | PRECEDES) {name} | ENABLE | DISABLE | WHEN '(' expr ')'
+point = (BEFORE | AFTER) (STATEMENT | EACH ROW) | INSTEAD OF EACH ROW
+timing = point IS declaration* BEGIN statements END point ';'
+modifier = [NOT] (INSTANTIABLE | FINAL | OVERRIDING) | MEMBER | STATIC | CONSTRUCTOR | MAP | ORDER
+methodbody = modifier* (PROCEDURE | FUNCTION) routine
+member = modifier* (PROCEDURE | FUNCTION) name [params] [returns] trait* [(IS | AS) foreign2] [',' pragma]
+  | pragma | any type [EXTERNAL NAME lit]
+foreign2 = (LANGUAGE | EXTERNAL | MLE) (group | !',' !'(' !')' !';' token)*
+object = name trait* [FORCE] [OID lit] trait* [(IS | AS) (OBJECT | TABLE OF type [NOT NULL]
+  | (VARRAY | [VARYING] ARRAY) '(' expr ')' OF type [NOT NULL]) | UNDER name]
+  [EXTERNAL NAME lit LANGUAGE JAVA USING any] ['(' {member member2*} ')'] ([NOT] (FINAL | INSTANTIABLE | PERSISTABLE))*
+member2 = modifier modifier* (PROCEDURE | FUNCTION) name [params] [returns] trait*
+
+# ---- definitions ----
+columns = '(' {name} ')'
+bytes = (n | arith) [K | M | G | T | P | E]
+state = [NOT] DEFERRABLE | INITIALLY (IMMEDIATE | DEFERRED) | RELY | NORELY | ENABLE | DISABLE | VALIDATE | NOVALIDATE
+  | USING INDEX [usingindex] | EXCEPTIONS INTO name | (KEEP | DROP) INDEX | PRECHECK | NOPRECHECK
+usingindex = '(' createindex ')' | indexprop indexprop* [invalidation] | !state !property name
+references = (REFERENCES | REFERENCING) name [columns] [ON DELETE (CASCADE | SET NULL)]
+check = CHECK '(' expr ')'
+inlineconstraint = [CONSTRAINT any] ([NOT] NULL | UNIQUE | PRIMARY KEY | references | check | SCOPE IS name | WITH ROWID) state*
+tableconstraint = [(CONSTRAINT | CONSTRAINTS) name] (UNIQUE columns | PRIMARY KEY columns | FOREIGN KEY columns references | check
+  | SCOPE FOR columns IS name | REF columns WITH ROWID) state*
+identity = GENERATED (ALWAYS | BY DEFAULT [onnull]) AS IDENTITY ['(' seq* ')' | seq seq*]
+onnull = ON NULL [FOR INSERT (ONLY | AND UPDATE)]
+encrypt = [USING lit] [IDENTIFIED BY any] [lit] [[NO] SALT]
+annotations = ANNOTATIONS group
+column = !CONSTRAINT !PRIMARY !FOREIGN any [!VISIBLE !INVISIBLE !GENERATED !AS !DEFAULT !CONSTRAINT !ENCRYPT !REFERENCES !PRIMARY !VIRTUAL !SORT type] columnrest*
+columnrest = VISIBLE | INVISIBLE | SORT | identity | DEFAULT [onnull] arith post*
+  | [GENERATED ALWAYS] AS '(' expr ')' [VIRTUAL [BY USER FOR STATISTICS] | MATERIALIZED | STORED] | VIRTUAL | ENCRYPT encrypt | inlineconstraint | COLLATE any
+  | DOMAIN name | annotations | RESERVABLE | EVALUATE USING balanced balanced*
+supplemental = SUPPLEMENTAL LOG (GROUP any | DATA) group [ALWAYS] [COLUMNS]
+relational = tableconstraint | supplemental | PERIOD FOR id [columns] | column
+amount = n | UNLIMITED | id
+storage = STORAGE '(' ((INITIAL | NEXT | OPTIMAL | MAXSIZE) (NULL | UNLIMITED | bytes) | (MINEXTENTS | MAXEXTENTS) amount
+  | (PCTINCREASE | FREELISTS) n | FREELIST GROUPS n | (BUFFER_POOL | FLASH_CACHE | CELL_FLASH_CACHE) (any | DEFAULT) | ENCRYPT)* ')'
+compress = COMPRESS [n | BASIC | ADVANCED [LOW | HIGH] | FOR (OLTP | (QUERY | ARCHIVE) [LOW | HIGH] | ALL OPERATIONS | DIRECT_LOAD OPERATIONS)]
+  | (ROW | COLUMN) STORE COMPRESS [BASIC | ADVANCED] [FOR (QUERY | ARCHIVE) [LOW | HIGH]] [[NO] ROW LEVEL LOCKING] | NOCOMPRESS
+invalidation = (DEFERRED | IMMEDIATE) INVALIDATION
+physical = (PCTFREE | PCTUSED | INITRANS | MAXTRANS) n | storage | TABLESPACE [SET] any | LOGGING | NOLOGGING | FILESYSTEM_LIKE_LOGGING
+  | compress | SEGMENT CREATION (IMMEDIATE | DEFERRED)
+parallel = NOPARALLEL | PARALLEL [n | '(' (DEGREE | INSTANCES) (n | DEFAULT) [INSTANCES (n | DEFAULT)] ')' | (DEGREE | INSTANCES) (n | DEFAULT)] [INSTANCES (n | DEFAULT)]
+lobparam = (ENABLE | DISABLE) STORAGE IN ROW [n] | (CHUNK | PCTVERSION | FREEPOOLS) n | RETENTION [MAX | MIN n | AUTO | NONE]
+  | DEDUPLICATE | KEEP_DUPLICATES | COMPRESS [HIGH | MEDIUM | LOW] | NOCOMPRESS | ENCRYPT encrypt | DECRYPT | CACHE [READS] | NOCACHE
+  | physical | INDEX [any] group
+lobstore = STORE AS [SECUREFILE | BASICFILE] [!stop2 id] ['(' lobparam* ')']
+stop2 = TABLESPACE | PARTITION | LOB | PCTFREE | LOGGING | NOLOGGING | CACHE | NOCACHE | STORAGE | NESTED | COLUMN | SEGMENT | VARRAY | XMLTYPE
+colprop = LOB '(' {name} ')' lobstore lobstore*
+  | NESTED TABLE (TREAT group '.' any | name) [substitutable] [LOCAL | GLOBAL] STORE AS name [group] [RETURN [AS] (LOCATOR | VALUE)]
+  | VARRAY name (STORE AS [SECUREFILE | BASICFILE] LOB [!stop2 id] ['(' lobparam* ')'] | substitutable) | COLUMN name substitutable
+  | XMLTYPE [COLUMN name] xml xml* | xml | OPAQUE TYPE any STORE balanced2 balanced2*
+balanced2 = group | !property !AS !'(' !')' !';' loosely
+xml = STORE (AS | ALL VARRAYS AS (LOBS | TABLES)) [SECUREFILE | BASICFILE] [CLOB | BINARY XML | OBJECT RELATIONAL] [!stop2 !ALLOW !DISALLOW !XMLSCHEMA !ELEMENT !AS !VIRTUAL id] ['(' lobparam* ')']
+  | (ALLOW | DISALLOW) (ANYSCHEMA | NONSCHEMA) | XMLSCHEMA (any | lit) | ELEMENT (any | lit) ['#' any] | VIRTUAL COLUMNS group
+substitutable = [NOT] SUBSTITUTABLE AT ALL LEVELS | [ELEMENT] IS OF [TYPE] '(' ONLY name ')'
+bound = VALUES (LESS THAN '(' {MAXVALUE | expr} ')' | '(' {DEFAULT | expr} ')')
+partdesc = physical | lobproperty | READ (ONLY | WRITE) | INDEXING (ON | OFF) | OVERFLOW | colprop | INMEMORY balanced3* | UNUSABLE
+  | EXTERNAL [DEFAULT DIRECTORY any] [LOCATION group]
+lobproperty = NO INMEMORY
+balanced3 = group | !PARTITION !SUBPARTITION !',' !'(' !')' !';' loosely
+subparts = '(' {SUBPARTITION [!VALUES any] [bound] partdesc*} ')' | SUBPARTITIONS n [STORE IN '(' {any} ')']
+partition = PARTITION [!VALUES !stop2 !SUBPARTITIONS any] [bound | AS OF expr] partdesc* [subparts] partdesc*
+by = (SYSTEM | (RANGE | LIST | HASH | REFERENCE | CONSISTENT HASH) '(' {any} ')') [INTERVAL '(' expr ')'] [AUTOMATIC]
+  [STORE IN '(' {any} ')'] [PARTITIONS (n | AUTO)] [STORE IN '(' {any} ')']
+partitions = PARTITION BY by [SUBPARTITION BY by [SUBPARTITION TEMPLATE group] [SUBPARTITIONS n] [STORE IN '(' {any} ')']] ['(' {partition} ')']
+external = '(' ([TYPE any] [DEFAULT DIRECTORY any] [ACCESS PARAMETERS (group | lit | USING CLOB query)] [LOCATION group]) ')' [REJECT LIMIT (n | UNLIMITED)]
+property = physical | REJECT LIMIT (n | UNLIMITED) | inmemory | [NO] MEMOPTIMIZE FOR (READ | WRITE) | parallel | CACHE | NOCACHE | RESULT_CACHE group | MONITORING | NOMONITORING | ROWDEPENDENCIES | NOROWDEPENDENCIES
+  | (ENABLE | DISABLE) ROW MOVEMENT | ROW ARCHIVAL | READ (ONLY | WRITE) | INDEXING (ON | OFF) | FLASHBACK ARCHIVE [id] | NO FLASHBACK ARCHIVE
+  | ORGANIZATION (HEAP | INDEX | CUBE | EXTERNAL external) | INCLUDING any | OVERFLOW | PCTTHRESHOLD n | MAPPING TABLE | NOMAPPING
+  | CLUSTER name columns | colprop | partitions
+  | (ENABLE | DISABLE) [VALIDATE | NOVALIDATE] (UNIQUE columns | PRIMARY KEY | CONSTRAINT any)
+  | ON COMMIT (DELETE | PRESERVE) (ROWS | DEFINITION) | ON COMMIT DROP DEFINITION | NO DROP [UNTIL n DAYS IDLE]
+  | NO DELETE [LOCKED | UNTIL n DAYS AFTER INSERT [LOCKED]] | HASHING USING any VERSION any | MEMOPTIMIZE FOR (READ | WRITE)
+  | CLUSTERING balanced balanced* | annotations | ILM balanced balanced* | DEFAULT COLLATION any | OBJECT IDENTIFIER IS balanced balanced*
+  | OIDINDEX balanced balanced* | XMLSCHEMA balanced balanced* | [NOT] SUBSTITUTABLE AT ALL LEVELS | FOR EXCHANGE WITH TABLE name
+  | FOR STAGING | PARENT name | USAGE QUEUE | READ ONLY
+inmemory = [NO] INMEMORY [columns] | NO MEMCOMPRESS [columns] | MEMCOMPRESS [FOR (DML | (QUERY | CAPACITY) [LOW | HIGH]) | AUTO] [columns] | PRIORITY (NONE | LOW | MEDIUM | HIGH | CRITICAL)
+  | DISTRIBUTE [AUTO | BY (ROWID RANGE | PARTITION | SUBPARTITION)] [FOR SERVICE any] | DUPLICATE [ALL] | NO DUPLICATE | (SPATIAL | TEXT) columns
+table = CREATE [[GLOBAL | PRIVATE] TEMPORARY | SHARDED | DUPLICATED | IMMUTABLE BLOCKCHAIN | BLOCKCHAIN | IMMUTABLE | EXTERNAL | JSON COLLECTION]
+  TABLE unique name unique !end [SHARING '=' any] (OF name ['(' {relational} ')'] property* [AS query] | '(' {newcolumn} ')' property* [AS query]
+  | ['(' {relational} ')'] property* AS query | property property*)
+viewcolumn = tableconstraint | SCOPE FOR columns IS name | any [ENCRYPT encrypt] [VISIBLE | INVISIBLE] inlineconstraint* [annotations]
+createview = CREATE [OR REPLACE] ([NO] FORCE | NOFORCE | EDITIONING | EDITIONABLE | NONEDITIONABLE)* VIEW unique name unique
+  [SHARING '=' any] ['(' {viewcolumn} ')'] [OF name xml* [WITH OBJECT (IDENTIFIER | ID | OID) (DEFAULT | group) | UNDER name]] trait*
+  [BEQUEATH (CURRENT_USER | DEFINER)] [annotations] AS query [CONTAINER_MAP | CONTAINERS_DEFAULT]
+duality = CREATE [OR REPLACE] ([NO] FORCE | EDITIONABLE | NONEDITIONABLE)* JSON [RELATIONAL] DUALITY VIEW unique name balanced* AS balanced balanced*
+refresh = NEVER REFRESH | REFRESH (FAST | COMPLETE | FORCE | ON (DEMAND | COMMIT | STATEMENT) | (START WITH | NEXT) arith
+  | WITH (PRIMARY KEY | ROWID) | USING (ENFORCED | TRUSTED) CONSTRAINTS | USING [DEFAULT] [MASTER | LOCAL] ROLLBACK SEGMENT [id])*
+  | ON (DEMAND | COMMIT | STATEMENT)
+mview = CREATE MATERIALIZED VIEW unique name [OF name] ['(' {viewcolumn} ')'] [ON PREBUILT TABLE [(WITH | WITHOUT) REDUCED PRECISION]]
+  (refresh | BUILD (IMMEDIATE | DEFERRED) | USING INDEX physical* | USING NO INDEX
+  | (ENABLE | DISABLE) (QUERY REWRITE | ON QUERY COMPUTATION | CONCURRENT REFRESH) | EVALUATE USING balanced balanced* | property)* AS query
+mlog = CREATE MATERIALIZED VIEW LOG unique ON name (physical | parallel | CACHE | NOCACHE | partitions)*
+  [WITH {(OBJECT ID | PRIMARY KEY | ROWID | SEQUENCE | COMMIT SCN)*} [columns] {(OBJECT ID | PRIMARY KEY | ROWID | SEQUENCE | COMMIT SCN)*}]
+  [(INCLUDING | EXCLUDING) NEW VALUES] [(FOR (FAST | SYNCHRONOUS) REFRESH) balanced*] [PURGE balanced balanced*]
+indexprop = physical | parallel | ONLINE | SORT | NOSORT | REVERSE | VISIBLE | INVISIBLE | COMPUTE STATISTICS | UNUSABLE | USABLE
+  | (DEFERRED | IMMEDIATE) INVALIDATION | INDEXING (PARTIAL | FULL) | GLOBAL [PARTITION BY (RANGE | HASH) columns [subparts2] ['(' {partition} ')']]
+  | LOCAL [STORE IN '(' {any} ')'] ['(' {partition} ')'] | TABLESPACE DEFAULT | annotations
+  | INDEXTYPE IS name [parameters] [LOCAL ['(' {PARTITION any [parameters]} ')']] [parallel] [parameters]
+  | ORGANIZATION balanced balanced* | DISTANCE id | WITH TARGET ACCURACY n [parameters] | parameters | FILTER BY list | ORDER BY {order}
+subparts2 = PARTITIONS n [STORE IN '(' {any} ')']
+parameters = PARAMETERS group
+createindex = CREATE (UNIQUE | BITMAP | MULTIVALUE | SEARCH | HYBRID | VECTOR)* INDEX unique name unique ON (CLUSTER name | name [!indexword id] '(' {order} ')'
+  [FROM {name [id]} WHERE expr] [FOR JSON]) [INCLUDE columns] indexprop*
+indexword = LOCAL | GLOBAL
+seq = START WITH LIMIT VALUE | (INCREMENT BY | START WITH) ['-'] arith | (MAXVALUE | MINVALUE) ['-'] arith | NOMAXVALUE | NOMINVALUE | CYCLE | NOCYCLE | CACHE arith | NOCACHE
+  | ORDER | NOORDER | KEEP | NOKEEP | (SCALE | SHARD) [EXTEND | NOEXTEND] | NOSCALE | NOSHARD | SESSION | GLOBAL | RESTART
+  | SHARING '=' any
+sequence = CREATE [OR REPLACE] SEQUENCE unique name seq*
+synonym = CREATE [OR REPLACE] [EDITIONABLE | NONEDITIONABLE] [PUBLIC] SYNONYM unique name [SHARING '=' any] FOR remote
+schema = CREATE SCHEMA AUTHORIZATION any (table | createview | grant)*
+create = mlog | mview | table | duality | createview | createindex | sequence | synonym | schema
+
+# ---- other statements ----
+cascade = CASCADE (CONSTRAINT | CONSTRAINTS) | INVALIDATE | ONLINE | CHECKPOINT [n]
+drop = DROP (TABLE exists name exists [FORCE] [CASCADE (CONSTRAINT | CONSTRAINTS)] [PURGE] [AS (lit | any)]
+  | [PUBLIC] SYNONYM exists name [FORCE] | (MATERIALIZED VIEW LOG exists ON name) | MATERIALIZED VIEW exists name [PRESERVE TABLE]
+  | VIEW exists name exists [CASCADE (CONSTRAINT | CONSTRAINTS)] | TYPE [BODY] exists name [FORCE | VALIDATE] | PACKAGE [BODY] exists name
+  | INDEX exists name [ONLINE] [FORCE] [(DEFERRED | IMMEDIATE) INVALIDATION] | (PROCEDURE | FUNCTION | TRIGGER | SEQUENCE) exists name
+  | USER exists name exists [CASCADE] | TABLESPACE [SET] exists name exists [INCLUDING CONTENTS [(AND | KEEP) DATAFILES]] [CASCADE CONSTRAINTS] [(DROP | KEEP) QUOTA]
+  | dropkind exists name [exists] (FORCE | CASCADE [CONSTRAINTS] | PRESERVE | INCLUDING (CONTENTS | DATAFILES | TABLES) | EXCLUDING CONTENTS | FOR PLUGGABLE DATABASE any)*
+  | DATABASE balanced*)
+exists = IF EXISTS | !IF
+dropkind = ANALYTIC VIEW | ASSERTION | ATTRIBUTE DIMENSION | AUDIT POLICY | CLUSTER | CONTEXT | [PUBLIC] DATABASE LINK | DIMENSION | DIRECTORY
+  | DISKGROUP | DOMAIN | EDITION | FLASHBACK ARCHIVE | HIERARCHY | INDEXTYPE | INMEMORY JOIN GROUP | JAVA (SOURCE | CLASS | RESOURCE) | LIBRARY
+  | LOCKDOWN PROFILE | MATERIALIZED ZONEMAP | MLE (ENV | MODULE) | OPERATOR | OUTLINE | PLUGGABLE DATABASE | PMEM FILESTORE | PROFILE
+  | PROPERTY GRAPH | RESTORE POINT | ROLE | ROLLBACK SEGMENT | END USER | DATA (GRANT | ROLE) | MACRO | DIRECTIVE
+objectright = (ALL [PRIVILEGES] | ALTER | DEBUG | DELETE | EXECUTE [DYNAMIC MLE] | FLASHBACK [ARCHIVE] | INDEX | INHERIT [REMOTE | ANY] PRIVILEGES | INSERT
+  | KEEP SEQUENCE | MERGE VIEW | ON COMMIT REFRESH | QUERY REWRITE | READ | REFERENCES | SELECT | TRANSLATE SQL | UNDER | UPDATE | USE | WRITE) [columns]
+systemright = (ADMINISTER | ADVISOR | ALL | ALTER | ANALYZE | AUDIT | BACKUP | BECOME | CHANGE | COMMENT | CREATE | DEBUG | DROP | ENABLE | EXECUTE (ANY | DYNAMIC)
+  | EXEMPT | FLASHBACK | FORCE | GLOBAL | GRANT | IMPORT | EXPORT | INHERIT | KEEP | LOCK | MANAGE | MERGE | ON COMMIT | PURGE | QUERY | REDEFINE | RESTRICTED | TABLE | TEXT
+  | TRANSLATE | UNLIMITED | (DELETE | INSERT | READ | SELECT | UNDER | UPDATE | USE | WRITE) ANY) word word* | any ['.' any]
+word = !'(' !',' !ON !TO !FROM !';' token
+rights = {objectright} onobject | {systemright} [ON SCHEMA any]
+onobject = ON SCHEMA any | ON ([DIRECTORY | EDITION | MINING MODEL | JAVA (SOURCE | RESOURCE) | SQL TRANSLATION PROFILE | USER] {name})
+grantee = any | n
+grant = GRANT rights TO {(PROGRAM UNIT | [(FUNCTION | PROCEDURE | PACKAGE)]) grantee ['.' any]} [IDENTIFIED BY {any | n}]
+  (WITH (ADMIN | DELEGATE | GRANT | HIERARCHY) OPTION)* [CONTAINER '=' any]
+revoke = REVOKE rights FROM {[(FUNCTION | PROCEDURE | PACKAGE)] grantee ['.' any]} [CASCADE CONSTRAINTS | FORCE] [CONTAINER '=' any]
+comment = COMMENT ON (TABLE | COLUMN | MATERIALIZED VIEW | VIEW | OPERATOR | INDEXTYPE | EDITION | MINING MODEL | AUDIT POLICY) name IS lit
+truncate = TRUNCATE (TABLE | CLUSTER) name ((PRESERVE | PURGE) [(MATERIALIZED VIEW | SNAPSHOT) LOG] | (DROP [ALL] | REUSE) STORAGE | CASCADE)* [invalidation]
+compile = COMPILE [DEBUG] [PACKAGE | SPECIFICATION | BODY] (id '=' (any | n | lit))* [REUSE SETTINGS]
+newcolumn = XMLTYPE | tableconstraint | supplemental | PERIOD FOR id [columns] | !(any (',' | ')' | !token)) column
+addcolumn = '(' {newcolumn} ')' | newcolumn
+modifycolumn = !(any (',' | ')' | !token)) any [!DEFAULT !CONSTRAINT !ENCRYPT !DECRYPT !GENERATED !ANNOTATIONS !VISIBLE !INVISIBLE !NOT !NULL type] (columnrest | DROP IDENTITY | DECRYPT)*
+parts = PARTITION | PARTITIONS | SUBPARTITION | SUBPARTITIONS
+needy = TABLESPACE | DEFAULT | DIRECTORY | LOB | STORE | UPDATE | INVALIDATE | SPLIT | EXCHANGE | INCLUDING | PCTTHRESHOLD
+step = !(needy !token) balanced
+maintain = SPLIT parts step step step step* | EXCHANGE parts (!WITH step)* WITH TABLE step step* | (MERGE | RENAME | DROP | TRUNCATE) parts step step*
+  | (MODIFY | MOVE) parts step step* | (ADD | COALESCE) parts step*
+  | MOVE step* | SET (SUBPARTITION TEMPLATE | INTERVAL | PARTITIONING | STORE) balanced* | SHRINK SPACE [COMPACT] [CASCADE] [invalidation] | COALESCE [PARTITION] | UPGRADE balanced*
+  | (ALLOCATE EXTENT | DEALLOCATE UNUSED | INITIALIZED) balanced* | ILM balanced* | MODIFY (DEFAULT ATTRIBUTES | LOB | NESTED TABLE | VARRAY | OPAQUE | NONPARTITIONED) step step*
+  | (ADD | DROP | MODIFY) CLUSTERING balanced* | (ENABLE | DISABLE) LOGICAL REPLICATION balanced* | MINIMIZE balanced* | NO ROW ARCHIVAL
+switched = (ENABLE | DISABLE) [VALIDATE | NOVALIDATE] (UNIQUE columns | PRIMARY KEY | CONSTRAINT any)
+end = !token !lit
+change = ADD addcolumn colprop* | MODIFY (columns (DROP DOMAIN [PRESERVE CONSTRAINTS] | ADD DOMAIN name) | '(' {modifycolumn} ')' | (CONSTRAINT any | PRIMARY KEY | UNIQUE columns) state state* [CASCADE] [(KEEP | DROP) INDEX] | !(DEFAULT ATTRIBUTES) modifycolumn !PARTITION)
+  | RENAME TO any | RENAME (COLUMN | CONSTRAINT) any TO any | DROP (COLUMN !IF any | '(' {any} ')' | PRIMARY KEY | UNIQUE columns
+  | (CONSTRAINT | CONSTRAINTS) any | UNUSED (COLUMN | COLUMNS) | COLUMNS CONTINUE) (cascade | CASCADE | (KEEP | DROP) INDEX)*
+  | SET UNUSED (COLUMN any | '(' {any} ')') cascade* | (ENABLE | DISABLE) (TABLE LOCK | ALL TRIGGERS)
+  | switched (!switched state)* [CASCADE] [(KEEP | DROP) INDEX] | property
+alter = ALTER (TABLE exists name (change change* [invalidation] end | maintain) | INDEX exists name (REBUILD (PARTITION | SUBPARTITION) any (indexprop | invalidation)* | (MODIFY | RENAME | SPLIT | DROP | COALESCE | ADD) parts balanced* | MODIFY DEFAULT ATTRIBUTES balanced* | REBUILD [ONLINE | REVERSE | NOREVERSE] | RENAME TO any | COALESCE | SHRINK SPACE | ALLOCATE EXTENT | DEALLOCATE UNUSED | UNUSABLE | indexprop | (ENABLE | DISABLE)
+    | MONITORING USAGE | NOMONITORING USAGE | compile)*
+  | SEQUENCE exists name seq* | TRIGGER exists name (ENABLE | DISABLE | RENAME TO any | compile | EDITIONABLE | NONEDITIONABLE)
+  | (PACKAGE | PROCEDURE | FUNCTION | VIEW) exists name (compile | EDITIONABLE | NONEDITIONABLE | (ADD | MODIFY | DROP) balanced balanced* | READ balanced)
+  | TYPE exists name (compile | [NOT] (FINAL | INSTANTIABLE) | (ADD | DROP | MODIFY | REPLACE | RESET) balanced balanced*)* | MATERIALIZED VIEW [LOG] exists [ON] name balanced balanced*
+  | SESSION (SET EVENTS ['='] lit | SET setting setting* | (ENABLE | DISABLE | FORCE | CLOSE | ADVISE | SYNC) balanced balanced*)
+  | SYSTEM (SET setting setting* | !SET any balanced*)
+  | [SHARED] [PUBLIC] DATABASE LINK balanced balanced* | USER exists {name} userclause userclause* | [PUBLIC] SYNONYM exists name (compile | EDITIONABLE | NONEDITIONABLE) | (DATABASE | PLUGGABLE DATABASE | RESOURCE COST) balanced balanced* | altered balanced balanced balanced*)
+setting = ROW ARCHIVAL VISIBILITY '=' (ACTIVE | ALL) | [CONTAINER | EDITION] name '=' {['-'] (any | n [id] | lit | TRUE | DEFAULT) ('.' (any | n))* | '(' balanced* ')'} ['(' lit ')']
+  | COMMENT '=' lit | SCOPE '=' any | SID '=' (lit | any) | DEFERRED | SERVICE '=' any | CONTAINER '=' any
+altered = ANALYTIC VIEW | ASSERTION | ATTRIBUTE DIMENSION | AUDIT POLICY | CLUSTER | [PUBLIC] DATABASE LINK | DIMENSION | DISKGROUP | DOMAIN
+  | FLASHBACK ARCHIVE | HIERARCHY | INDEXTYPE | INMEMORY JOIN GROUP | JAVA | LIBRARY | LOCKDOWN PROFILE | MATERIALIZED ZONEMAP | MLE | OPERATOR
+  | OUTLINE | PMEM FILESTORE | PROFILE | PROPERTY GRAPH | ROLE | ROLLBACK SEGMENT | TABLESPACE | END USER | MACRO
+  | DIRECTIVE | JSON
+userclause = IDENTIFIED (BY any [REPLACE any] | BY VALUES lit | EXTERNALLY [AS lit] | GLOBALLY [AS lit]) | NO AUTHENTICATION
+  | (DEFAULT !ROLE [COLLATION] | [LOCAL] TEMPORARY) [TABLESPACE] any | QUOTA (UNLIMITED | bytes) ON any | PROFILE (any | DEFAULT) | PASSWORD EXPIRE | ACCOUNT (LOCK | UNLOCK)
+  | ENABLE EDITIONS | CONTAINER '=' (any | ALL) | DEFAULT ROLE (ALL [EXCEPT {id}] | NONE | {any}) | (GRANT | REVOKE) CONNECT THROUGH balanced balanced* | HTTP balanced balanced* | READ (ONLY | WRITE)
+createuser = CREATE USER unique name userclause userclause*
+createrole = CREATE ROLE unique any [NOT IDENTIFIED | IDENTIFIED (BY any | USING name | EXTERNALLY | GLOBALLY [AS lit])] [CONTAINER '=' any]
+directory = CREATE [OR REPLACE] DIRECTORY unique any [SHARING '=' any] AS lit
+link = CREATE [SHARED] [PUBLIC] DATABASE LINK unique name ['@' any] (CONNECT (TO (CURRENT_USER | any IDENTIFIED BY (VALUES lit | any)) | WITH any)
+  | AUTHENTICATED BY any IDENTIFIED BY any)* [USING lit]
+context = CREATE [OR REPLACE] CONTEXT unique any USING name [INITIALIZED (EXTERNALLY | GLOBALLY) | ACCESSED GLOBALLY]
+created = [OR REPLACE] [AND (RESOLVE | COMPILE)] [NOFORCE | FORCE | EDITIONABLE | NONEDITIONABLE] (ANALYTIC VIEW | ASSERTION | ATTRIBUTE DIMENSION | AUDIT POLICY | CLUSTER | CONTROLFILE | DATABASE
+  | DIMENSION | DISKGROUP | DOMAIN | USECASE DOMAIN | FLEXIBLE DOMAIN | EDITION | FLASHBACK ARCHIVE | HIERARCHY | INDEXTYPE | INMEMORY JOIN GROUP
+  | JAVA | LIBRARY | LOCKDOWN PROFILE | MATERIALIZED ZONEMAP | MLE (ENV | MODULE) | OPERATOR | [PUBLIC | PRIVATE] OUTLINE | PFILE | PLUGGABLE DATABASE
+  | PMEM FILESTORE | [MANDATORY] PROFILE | PROPERTY GRAPH | [CLEAN] RESTORE POINT | [PUBLIC] ROLLBACK SEGMENT | SPFILE
+  | [BIGFILE | SMALLFILE] [UNDO | TEMPORARY | LOCAL TEMPORARY] TABLESPACE [SET] | END USER | DATA (GRANT | ROLE) | APPLICATION IDENTITY | MACRO | DIRECTIVE
+  | LOGICAL PARTITION TRACKING | TRUE CACHE | ICEBERG TABLE)
+other = CREATE created balanced balanced* | (ANALYZE | ADMINISTER | ASSOCIATE | DISASSOCIATE | AUDIT | NOAUDIT | FLASHBACK | PURGE) balanced balanced* | RENAME any TO any
+sql = (query | dml | create | createuser | createrole | directory | link | context | drop | grant | revoke | comment | truncate
+  | alter | lock | explain | transaction | CALL lvalue [INTO bind] | other)
+executed = statement statement* | (lvalue ':=' expr | immediate | query | dml | transaction | NULL | lvalue) [';']

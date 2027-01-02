@@ -59,6 +59,16 @@ fn an_undetermined_file_belongs_to_the_folder_around_it() {
         calls("app/run.sql", &[other]),
         ["CALLS run hr.fn name_only"]
     );
+    // Of two, the one of the same system is meant.
+    let both = (
+        "oracle/f.sql",
+        "CREATE FUNCTION hr.fn RETURN NUMBER IS BEGIN RETURN 1; END;\n/\n",
+    );
+    assert_eq!(
+        calls("postgresql/run.sql", &[both]),
+        ["CALLS run hr.fn exact"]
+    );
+    assert!(calls("app/run.sql", &[both]).is_empty());
 }
 
 /// The neighbours' dialect is a guess. What it leads to is certain only by the
@@ -175,6 +185,31 @@ fn catalogs_are_databases_too() {
 }
 
 #[test]
+fn a_package_finds_its_own_members_first() {
+    let own = "CREATE PROCEDURE p1 IS BEGIN NULL; END;\n/\n";
+    let body = |name: &str, call: &str| {
+        format!("CREATE PACKAGE BODY pkg AS PROCEDURE {name} IS BEGIN {call}; END; END;\n/\n")
+    };
+    let (caller, other) = (body("p2", "p1"), body("p1", "NULL"));
+    // Another script's package of this name does not hide the procedure.
+    let files = [
+        ("oracle/a.sql", format!("{own}{caller}")),
+        ("oracle/b.sql", other.clone()),
+    ];
+    let files: Vec<_> = files.iter().map(|(p, s)| (*p, s.as_str())).collect();
+    assert_eq!(rows(&files), ["CALLS pkg.p2 p1 name_only"]);
+    // Without the procedure it is the only one that can be meant.
+    let files = [
+        ("oracle/a.sql", caller.as_str()),
+        ("oracle/b.sql", other.as_str()),
+    ];
+    assert_eq!(rows(&files), ["CALLS pkg.p2 pkg.p1 name_only"]);
+    let both = "CREATE PACKAGE BODY pkg AS PROCEDURE p1 IS BEGIN NULL; END; PROCEDURE p2 IS BEGIN p1; END; END;\n/\n";
+    let found = rows(&[("oracle/a.sql", both), ("oracle/b.sql", &other)]);
+    assert_eq!(found, ["CALLS pkg.p2 pkg.p1 exact"]);
+}
+
+#[test]
 fn a_schema_without_definitions_is_a_guess() {
     let run = |call: &str| function("run", call);
     let (fun, call) = (function("fn", "1"), run("me.fn()"));
@@ -225,6 +260,9 @@ fn a_dollar_quote_inside_of_something_else_has_no_end() {
         let found = rows(&[("postgresql/a.sql", &sql)]);
         assert_eq!(found.len(), usize::from(binds), "{text} {found:?}");
     }
+    // `$$` is no quote here, and an odd number of them says nothing.
+    let sql = "ALTER SESSION SET CURRENT_SCHEMA = hr;\nCREATE PACKAGE BODY p AS\n PROCEDURE a IS BEGIN NULL; END;\n PROCEDURE b IS x INT := $$line; BEGIN a; END;\nEND;\n/\n";
+    assert_eq!(rows(&[("oracle/a.sql", sql)]), ["CALLS p.b p.a exact"]);
 }
 
 #[test]
@@ -281,6 +319,81 @@ fn every_dialect_reads_its_own_spellings() {
         rows(&[("sqlserver/a.sql", sql)]),
         ["CALLS run my proc exact"]
     );
+}
+
+#[test]
+fn a_signature_names_types_of_its_own_system_and_schema() {
+    use crate::{File, Inventory, Relation};
+    let types = |files: &[(&str, &str)]| {
+        let files = files.iter().map(|(path, sql)| File {
+            id: format!("file:{path}"),
+            path: path.to_string(),
+            language: "SQL".into(),
+            content: sql.as_bytes().to_vec(),
+            ..Default::default()
+        });
+        let mut inv = Inventory {
+            full: true,
+            files: files.collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut found = Vec::new();
+        let mut emit = |r: Relation| {
+            if r.kind == "PARAM_TYPE" {
+                found.push(r.to_id.to_string());
+            }
+        };
+        crate::next::link::resolve_with_sites(&mut inv, &mut emit, None);
+        found
+    };
+    let make = "CREATE TYPE hr.money_t AS OBJECT (a NUMBER);\n/\n";
+    let uses =
+        |t: &str| format!("CREATE FUNCTION f(x {t}) RETURN NUMBER IS BEGIN RETURN 1; END;\n/\n");
+    let bound = |path: &str, t: &str| types(&[("oracle/a.sql", make), (path, &uses(t))]).len();
+    assert_eq!(bound("oracle/b.sql", "money_t"), 1);
+    assert_eq!(bound("oracle/b.sql", "hr.money_t"), 1);
+    assert_eq!(bound("oracle/b.sql", "other.money_t"), 0);
+    assert_eq!(bound("mysql/b.sql", "money_t"), 0);
+}
+
+#[test]
+fn self_has_the_methods_of_its_type_and_of_those_above_it() {
+    let body = |name: &str, method: &str, calls: &str| {
+        format!("CREATE OR REPLACE TYPE BODY {name} AS\n  MEMBER PROCEDURE {method} IS BEGIN {calls} END;\nEND;\n/\n")
+    };
+    let base = "CREATE TYPE base_t AS OBJECT (a NUMBER, MEMBER PROCEDURE put) NOT FINAL;\n/\n";
+    let leaf =
+        |above: &str| format!("CREATE TYPE leaf_t {above} (b NUMBER, MEMBER PROCEDURE run);\n/\n");
+    let found = |above: &str, others: usize| {
+        let (put, run) = (
+            body("base_t", "put", "NULL;"),
+            body("leaf_t", "run", "SELF.put();"),
+        );
+        let files = [
+            ("oracle/base.sql", base.to_owned() + &put),
+            ("oracle/leaf.sql", leaf(above) + &run),
+            // Another type has a method of this name as well.
+            ("oracle/other.sql", body("other_t", "put", "NULL;")),
+        ];
+        let files: Vec<_> = files[..2 + others]
+            .iter()
+            .map(|(p, t)| (*p, t.as_str()))
+            .collect();
+        rows(&files)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS"))
+            .collect::<Vec<_>>()
+    };
+    let inherited = found("UNDER base_t", 1);
+    assert!(
+        matches!(&inherited[..], [one] if one.ends_with(" exact")),
+        "{inherited:?}"
+    );
+    // That is the method above it, since the other type changes nothing.
+    assert_eq!(inherited, found("UNDER base_t", 0));
+    assert!(found("AS OBJECT", 1).is_empty());
+    assert!(found("AS OBJECT", 0).is_empty());
 }
 
 #[test]
