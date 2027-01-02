@@ -77,3 +77,5 @@ Requests follow the active binding and belong to the method, module, task or tes
 + HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/accounts
 + HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/groups/
 + HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/search?key=
++ HTTP_CALLS Ruby:api.rb:method:SharedRequests.load -> external:route:/class-read
++ HTTP_CALLS Ruby:api.rb:method:SharedRequests.load -> external:route:/global-read

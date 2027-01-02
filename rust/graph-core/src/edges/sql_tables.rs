@@ -580,6 +580,87 @@ end"#,
     }
 
     #[test]
+    fn ruby_client_bindings_keep_variable_kinds_and_scopes_distinct() {
+        let rows = links(
+            true,
+            &[(
+                "calls.rb",
+                r#"$shared = Net::HTTP
+class Reader
+  @@transport = HTTP.persistent("https://internal")
+  @@client = {}
+  def load(host, choice)
+    http = {}
+    @http = {}
+    @@http = Net::HTTP.new("internal", 80)
+    $http = (Net::HTTP.new("internal", 80))
+    http.fetch("/local-key")
+    @http.fetch("/instance-key")
+    @@client.fetch("/class-key")
+    @@http.get("/class")
+    $http.get("/global")
+    @@transport.get("/declared")
+    $shared.get_response(host, "/host")
+    $connection = $shared.new("internal", 80)
+    $connection.get("/connection")
+    @@factory = $shared
+    @@factory.new("internal", 80).get("/factory")
+    @@transport.new.fetch("/not-a-class")
+    @@http, $http = {}, @@http
+    @@http.fetch("/replaced")
+    $http.fetch("/copied")
+    $http = choose
+    $http.get("/dynamic")
+    $http = choice ? HTTP.new : {}
+    $http.get("/ambiguous")
+    $http = "/literal"
+    $http.fetch("/string")
+    @@http ||= HTTP.new
+    @@http.fetch("/retained")
+    @@http = HTTP.new
+    items.each { |http| http.fetch("/shadow"); @@http = {} }
+    @@http.get("/capture")
+    $agent = HTTP.new
+    $agent = {} if choice
+    $agent.fetch("/maybe")
+    @@route = "/path"
+    $request = HTTP.new
+    $request.get(@@route)
+  end
+  def other
+    $request.fetch("/method-leak")
+    @@transport.fetch("/still-bound")
+  end
+end
+class Sibling
+  def load
+    @@transport.fetch("/class-leak")
+    $shared.start("internal") { |conn| conn.fetch("/session") }
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/class",
+                "external:route:/connection",
+                "external:route:/copied",
+                "external:route:/declared",
+                "external:route:/factory",
+                "external:route:/global",
+                "external:route:/host",
+                "external:route:/path",
+                "external:route:/session",
+                "external:route:/still-bound",
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_requests_unwrap_single_expressions_and_distinguish_missing_constants() {
         let rows = links(
             true,

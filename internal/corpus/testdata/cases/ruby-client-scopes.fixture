@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 2630
+file "api.rb" 2818
 class Api
   BASE = "/api"
   def request
@@ -99,6 +99,15 @@ class PartialRequests
     HTTP.get(API_BASE + "/accounts")
     HTTP.get("/groups/" + DEFAULT_ID)
     HTTP.get("/search?key=" + Config::KEY)
+  end
+end
+
+class SharedRequests
+  def load
+    @@http = Net::HTTP.new("internal", 80)
+    @@http.get("/class-read")
+    $http = Net::HTTP.new("internal", 80)
+    $http.get("/global-read")
   end
 end
 

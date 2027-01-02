@@ -21,7 +21,7 @@ struct Assignment {
 #[derive(Default)]
 struct Namespace {
     children: HashMap<String, usize>,
-    constants: HashMap<String, Value>,
+    declarations: HashMap<String, Value>,
 }
 
 struct Scope {
@@ -40,8 +40,16 @@ enum Value {
     Unknown,
 }
 
+fn variable(node: Node) -> bool {
+    matches!(
+        node.ty(),
+        b"identifier" | b"instance_variable" | b"class_variable" | b"global_variable"
+    )
+}
+
 fn client_name(name: &str) -> bool {
-    let name = name.trim_start_matches('@');
+    // Only the name heuristic ignores sigils. Binding keys retain them.
+    let name = name.trim_start_matches(['@', '$']);
     matches!(
         name,
         "client"
@@ -138,6 +146,17 @@ impl Bindings {
             .unwrap_or(0)
     }
 
+    // Class variables belong to the declaring class, not enclosing
+    // modules. Globals share the file root. Method writes stay local to
+    // that execution path since the order of calls is unknown.
+    fn shared_owner(&self, node: Node) -> Option<usize> {
+        match node.ty() {
+            b"class_variable" => Some(self.owner()),
+            b"global_variable" => Some(0),
+            _ => None,
+        }
+    }
+
     fn child(&mut self, parent: usize, key: String) -> usize {
         let id = self.namespaces.len();
         let scope = *self.namespaces[parent].children.entry(key).or_insert(id);
@@ -167,7 +186,7 @@ impl Bindings {
 
     fn declare(&mut self, owner: usize, name: &str, value: Value) {
         self.namespaces[owner]
-            .constants
+            .declarations
             .entry(name.to_owned())
             .and_modify(|old| {
                 if *old != value {
@@ -196,6 +215,11 @@ impl Bindings {
                 break;
             }
             if !scope.block {
+                // A block can also replace a receiver that was known only
+                // from its name or a declaration outside the method.
+                if captured && (name.starts_with(['@', '$']) || client_name(&name)) {
+                    scope.values.insert(name.clone(), Value::Unknown);
+                }
                 break;
             }
             captured = true;
@@ -276,6 +300,17 @@ impl Bindings {
                     scope.values = values;
                 }
             }
+            // A conditional write has the same uncertainty as a capture
+            // in a block that might never run.
+            b"then" | b"else" | b"if_modifier" | b"unless_modifier" => {
+                self.scopes.push(Scope {
+                    namespace: None,
+                    method: false,
+                    block: true,
+                    end: n.end(),
+                    values: HashMap::new(),
+                });
+            }
             b"assignment" | b"operator_assignment" => {
                 let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) else {
                     return;
@@ -310,7 +345,7 @@ impl Bindings {
                             self.declare(owner, name.text_str(src), Value::Unknown);
                         }
                     }
-                    if matches!(l.ty(), b"identifier" | b"constant" | b"instance_variable") {
+                    if variable(l) || l.ty() == b"constant" {
                         let mut value = if initialize {
                             // A known prior non-client cannot become a client
                             // just because a fallback constructor is present.
@@ -328,12 +363,21 @@ impl Bindings {
                             Value::Unknown
                         };
                         let name = l.text_str(src);
-                        if l.ty() == b"constant" {
-                            if let Some(direct) = declaration {
-                                if !direct || n.has_error() || n.ty() != b"assignment" {
+                        if let Some(direct) = declaration {
+                            let owner = if l.ty() == b"constant" {
+                                Some(self.owner())
+                            } else {
+                                self.shared_owner(l)
+                            };
+                            if let Some(id) = owner {
+                                if !direct
+                                    || n.has_error()
+                                    || (n.ty() != b"assignment"
+                                        && (!initialize || l.ty() == b"constant"))
+                                {
                                     value = Value::Unknown;
                                 }
-                                self.declare(self.owner(), name, value.clone());
+                                self.declare(id, name, value.clone());
                             }
                         }
                         targets.push((name.to_owned(), value));
@@ -359,7 +403,7 @@ impl Bindings {
             if n.ty() == b"constant" {
                 for id in owners {
                     let ns = &self.namespaces[id];
-                    if let Some(value) = ns.constants.get(name) {
+                    if let Some(value) = ns.declarations.get(name) {
                         return Some(value);
                     }
                     // A nested class or module also binds its name. Never
@@ -378,9 +422,9 @@ impl Bindings {
                 let first = path.pop()?.text_str(src);
                 let parent = owners.find(|&id| {
                     let ns = &self.namespaces[id];
-                    ns.constants.contains_key(first) || ns.children.contains_key(first)
+                    ns.declarations.contains_key(first) || ns.children.contains_key(first)
                 })?;
-                if self.namespaces[parent].constants.contains_key(first) {
+                if self.namespaces[parent].declarations.contains_key(first) {
                     return Some(&Value::Unknown);
                 }
                 *self.namespaces[parent].children.get(first)?
@@ -393,7 +437,7 @@ impl Bindings {
             let ns = &self.namespaces[owner];
             let name = leaf.text_str(src);
             return ns
-                .constants
+                .declarations
                 .get(name)
                 .or_else(|| ns.children.contains_key(name).then_some(&Value::Unknown));
         }
@@ -402,7 +446,14 @@ impl Bindings {
                 return Some(value);
             }
             if !scope.block && n.ty() != b"constant" {
-                break;
+                if scope.method {
+                    let owner = self.shared_owner(n)?;
+                    return self.namespaces[owner].declarations.get(name);
+                }
+                // Immediate class bodies can also see prior file globals.
+                if n.ty() != b"global_variable" {
+                    break;
+                }
             }
         }
         None
@@ -421,7 +472,7 @@ impl Bindings {
                 || matches!(n.text(src), b"Net::HTTP" | b"::Net::HTTP"),
                 |v| matches!(v, Value::NetHttpClass),
             ),
-            b"identifier" | b"constant" | b"instance_variable" => {
+            kind if variable(n) || kind == b"constant" => {
                 matches!(self.lookup(n, src), Some(Value::NetHttpClass))
             }
             _ => false,
@@ -459,6 +510,7 @@ impl Bindings {
             // Only follow client-preserving operations to a recognized
             // receiver. A result of get or fetch is not another client.
             match method.text(src) {
+                b"new" if variable(receiver) => return self.net_http_class(receiver, src),
                 b"new" if matches!(receiver.ty(), b"constant" | b"scope_resolution") => {}
                 b"persistent" | b"headers" | b"timeout" | b"follow" | b"auth" | b"basic_auth"
                 | b"cookies" | b"via" | b"accept" | b"use"
@@ -467,10 +519,7 @@ impl Bindings {
             }
             n = receiver;
         }
-        if !matches!(
-            n.ty(),
-            b"identifier" | b"constant" | b"scope_resolution" | b"instance_variable"
-        ) {
+        if !variable(n) && !matches!(n.ty(), b"constant" | b"scope_resolution") {
             return false;
         }
         self.lookup(n, src).map_or_else(
@@ -574,7 +623,7 @@ impl Bindings {
                         continue;
                     }
                 }
-                b"identifier" | b"instance_variable" | b"constant" | b"scope_resolution" => {
+                kind if variable(part) || matches!(kind, b"constant" | b"scope_resolution") => {
                     // Missing names can leave a usable literal prefix or suffix.
                     // A bound nonliteral constant must not expose a partial route.
                     match self.lookup(part, src) {
@@ -604,11 +653,7 @@ impl Bindings {
                                 path.truncate(path.find('?')?);
                                 break;
                             }
-                            b"interpolation"
-                                if child.children().iter().all(|v| {
-                                    matches!(v.ty(), b"identifier" | b"instance_variable")
-                                }) =>
-                            {
+                            b"interpolation" if child.children().into_iter().all(variable) => {
                                 path.push_str(child.text_str(src))
                             }
                             _ => break,
