@@ -143,6 +143,32 @@ func TestCompactSnapshotFileDialect(t *testing.T) {
 	}
 }
 
+// The data route takes a function that COMMENT or DROP names for no call. A
+// request for another family reads SQL as the production engine does.
+func TestSQLNamesOnOtherRoutes(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := cacheTestRepo(t)
+	write(t, repo, "f.sql", "CREATE FUNCTION f(n int) RETURNS int LANGUAGE sql AS 'SELECT 1';\n"+
+		"COMMENT ON FUNCTION f(int) IS 'x';\nDROP FUNCTION f(int);\n")
+	ancestorTestCommit(t, repo, "base")
+	for route, want := range map[string]int{"off": 1, "go": 1, "data": 0} {
+		t.Setenv(nextEnv, route)
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "v", ProviderSnapshotOptions{Profile: ProfileFull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		for _, r := range snap.Relations {
+			if r.Type == "CALLS" && strings.HasSuffix(r.FromID, "file:f.sql") {
+				calls++
+			}
+		}
+		if calls != want {
+			t.Errorf("%s: %d calls, want %d", route, calls, want)
+		}
+	}
+}
+
 // The data family reads Oracle's script suffixes as SQL. Every other route
 // keeps the two it lists in inventory and ignores the rest.
 func TestOracleSuffixRouting(t *testing.T) {

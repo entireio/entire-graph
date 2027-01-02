@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions. The SQL dialects added 4, which makes 249.
+leaving 245 active decisions. The SQL dialects added 8, which makes 253.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -16,7 +16,7 @@ Agreement alone does not establish correctness.
 | [beam](#family-beam) | 7 | 0 | 0 | 0 |
 | [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
-| [data](#family-data) | 9 | 0 | 0 | 0 |
+| [data](#family-data) | 12 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 16 | 0 | 2 | 0 |
@@ -32,15 +32,15 @@ Agreement alone does not establish correctness.
 | [rust](#family-rust) | 25 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 20 | 6 | 3 | 0 |
+| [shared](#family-shared) | 21 | 6 | 3 | 0 |
 | [swift](#family-swift) | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 243 | 6 | 26 | 10 |
+| **Total** | 247 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 243 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 247 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -585,6 +585,20 @@ A literal struct scopes its nested declarations.
 - **Decision** Keep the enclosing field path on the symbol and all its references. A signature suffix cannot substitute for a field path.
 - **Test** `lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths`
 
+### data-sql-default-schema
+
+**New core right** · 8 events
+
+A foreign key writes the default schema in front of a table that the script declares without one.
+
+**Fixture** `corpus/case-0112 and corpus/case-0412, REFERENCES "public"."users" ("id")`
+
+- **Old** No USES_TYPE from orders or posts to users.
+- **New** USES_TYPE name_only 0.80 from the altered table to users. The archive.users of case-0412 is no candidate.
+- **Reference** PostgreSQL documentation, ddl.sgml, "The Schema Search Path": a table created without a schema goes to public unless the path says otherwise.
+- **Decision** The file leaves its dialect open, so the schema of the declaration is unknown and the edge stays name_only.
+- **Test** `lang/data/sql/bindings_tests.rs::both_profiles_find_the_default_schema`
+
 ### data-sql-dialect
 
 **New core right** · 840 events
@@ -640,6 +654,34 @@ Oracle's script suffixes are read as SQL.
 - **Reference** Linguist gives these suffixes to PL/SQL. sql-dialect-detection.md lists the suffixes and the check of the first 1,024 bytes.
 - **Decision** The statements are in the files. The fixture holds PostgreSQL text under Oracle names.
 - **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
+
+### data-sql-sqlserver-brackets
+
+**New core right** · 12 events
+
+References name their table in brackets.
+
+**Fixture** `corpus/case-0407 and corpus/case-1260, REFERENCES [dbo].[Customer] ([Id]) and FROM [dbo].[Alpha]`
+
+- **Old** No USES_TYPE.
+- **New** USES_TYPE exact 0.95 to dbo.Customer and dbo.Alpha.
+- **Reference** SQL Server documentation, database-identifiers: brackets delimit a name.
+- **Decision** Both spellings are the same name.
+- **Test** `lang/data/sql/bindings_tests.rs::spelling_follows_the_dialect_for_routines_and_tables`
+
+### data-sql-sqlserver-exec
+
+**New core right** · 8 events
+
+A procedure executes another.
+
+**Fixture** `corpus/case-0432, EXEC dbo.usp_Load @BatchId = @x`
+
+- **Old** No CALLS and a syntax error at EXEC.
+- **New** CALLS dbo.usp_Run to dbo.usp_Load exact 0.92. The file still does not parse, see [shared-sql-unsupported](#shared-sql-unsupported).
+- **Reference** executeStatement in Microsoft's TSql170.g.
+- **Decision** EXEC with a fixed name is a call.
+- **Test** `lang/data/sql/bindings_tests.rs::calls_without_an_argument_list_bind`
 
 ### data-sql-trigger
 
@@ -4076,6 +4118,20 @@ External call target when a file-root module supplies a function under an alias.
 - **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. run invokes dep::leaf().
 - **Decision** The linked [rust-local-alias](#rust-local-alias) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
 - **Test** `lang/rust/path_calls.rs::rustc_module_alias_and_parameter_choose_different_leaves`
+
+### shared-sql-counts
+
+**New core right** · 32 events
+
+Summary totals follow new relations and symbols.
+
+**Fixture** `corpus/case-0112, 0407, 0412 and 1260`
+
+- **Old** Totals of the old records.
+- **New** Totals of the new records, without a diagnostic on either route.
+- **Reference** docs/snapshot-format.md, Streaming NDJSON.
+- **Decision** Each total inherits the judgment of the data-sql entry for its fixture.
+- **Test** `lang/data/sql/bindings_tests.rs::table_references_bind_by_their_whole_name`
 
 ### shared-sql-inventory
 

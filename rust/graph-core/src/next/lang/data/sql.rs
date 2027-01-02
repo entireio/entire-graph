@@ -13,8 +13,14 @@ mod detect;
 mod dialects;
 #[path = "sql/fallback.rs"]
 pub(crate) mod fallback;
+#[path = "sql/lists.rs"]
+mod lists;
+#[path = "sql/names.rs"]
+pub(crate) mod names;
 #[path = "sql/oracle.rs"]
 mod oracle;
+#[path = "sql/passes.rs"]
+pub(crate) mod passes;
 #[path = "sql/postgresql.rs"]
 mod postgresql;
 #[path = "sql/shared.rs"]
@@ -26,7 +32,7 @@ mod sqlserver;
 #[path = "tables.rs"]
 pub(crate) mod tables;
 pub(crate) use detect::Detected;
-use dialects::SqlDialect;
+pub(crate) use dialects::SqlDialect;
 use dialects::{BaseRules, BaseView, SqlRules, SqlView, TableSites, Template, TemplateRules};
 use shared::*;
 
@@ -108,6 +114,10 @@ pub(super) fn calls(f: &File, src: &str) -> String {
         None => (base.calls)(std::str::from_utf8(&text).unwrap_or(&plain)).into_bytes(),
     };
     (rules.call_forms)(&plain, &mut code);
+    // Every other route reads these names as the library does.
+    if crate::next::use_family("SQL") {
+        lists::drop_lists(&mut code, plain.as_bytes(), file.dialect);
+    }
     // The binder reads positions in this text as positions in the file.
     debug_assert_eq!(code.len(), src.len());
     String::from_utf8(code)
@@ -180,7 +190,19 @@ pub(super) fn prepare_file(path: &str, src: &[u8], file: Detected) -> Prepared {
 }
 
 fn prepare(src: &[u8], dialect: SqlDialect) -> Prepared {
-    prepared(src, opened(src, dialect), dialect, false)
+    let mut raw = opened(src, dialect);
+    let filled = names::fill(&mut raw, dialect);
+    let mut prepared = prepared(src, raw, dialect, false);
+    for entity in &mut prepared.ddl {
+        for (word, written) in &filled {
+            let parts = entity
+                .name
+                .split('.')
+                .map(|p| if p == word { written } else { p });
+            entity.name = parts.collect::<Vec<_>>().join(".");
+        }
+    }
+    prepared
 }
 
 /// `raw` is `src` as `opened` left it.

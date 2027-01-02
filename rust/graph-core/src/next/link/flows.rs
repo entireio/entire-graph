@@ -23,6 +23,11 @@ fn ignored(n: &str) -> bool {
         "" | "if" | "for" | "while" | "switch" | "return" | "new" | "function"
     )
 }
+/// SQL calls bind by their whole name, so a call to the caller's own last
+/// name can reach another schema, and equal names can differ per site.
+pub(super) fn sql(from: &Symbol) -> bool {
+    from.language == "SQL" && crate::next::use_family("SQL")
+}
 pub(super) fn params(s: &Symbol) -> HashSet<&str> {
     if let Some(names) = &s.parameter_names {
         return names
@@ -378,7 +383,7 @@ fn forwarding(text: &str, s: &Symbol, assignments: &Assignments, out: &mut Facts
     let dot = text.contains('.');
     let callback = dot && (text.contains("=>") || text.contains("function"));
     let mut sites = calls(text)
-        .filter(|(n, args, _)| !args.is_empty() && !ignored(n) && *n != s.name)
+        .filter(|(n, args, _)| !args.is_empty() && !ignored(n) && (*n != s.name || sql(s)))
         .peekable();
     if sites.peek().is_none() && !callback {
         return;
@@ -603,6 +608,12 @@ impl Body {
             .unwrap_or(block);
         let mut facts = Facts::new();
         collect(text, from, &mut facts);
+        if sql(from) {
+            for r in crate::syntax::sql_names::returned(block) {
+                let offsets = facts.entry((r.name, r.kind, r.detail)).or_default();
+                offsets.push(r.at);
+            }
+        }
         Self { calls, facts, php }
     }
 }
@@ -625,7 +636,7 @@ pub(super) fn scan(
     let mut previous = String::new();
     let mut current = vec![];
     for ((name, kind, detail), offsets) in facts {
-        if name == from.name {
+        if name == from.name && !sql(from) {
             continue;
         }
         // PHP constructors and functions can share a name. In C++, two
@@ -633,6 +644,7 @@ pub(super) fn scan(
         if name != previous
             || matches!(from.language.as_str(), "PHP" | "C++")
             || (js(&from.language) && scoped(&name))
+            || sql(from)
         {
             current = targets(&name, &offsets, text);
             previous = name

@@ -120,7 +120,8 @@ pub(crate) mod solidity;
 mod sql;
 mod test_markers;
 pub(crate) use sql::{
-    fallback as sql_fallback, tables as sql_tables, Detected as SqlDetected,
+    fallback as sql_fallback, names as sql_names, passes as sql_passes, tables as sql_tables,
+    Detected as SqlDetected, SqlDialect,
 };
 #[path = "../lang/zig/paths.rs"]
 pub(crate) mod zig_paths;
