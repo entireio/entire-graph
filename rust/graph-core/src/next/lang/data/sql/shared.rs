@@ -4,6 +4,37 @@
 use super::*;
 use crate::next::pattern::bytes::Regex;
 
+#[cfg(test)]
+thread_local! {
+    static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Called with the bytes or tokens that a scan looks at, so that a test can
+/// count the work instead of the time.
+#[inline(always)]
+pub(super) fn visited(_count: usize) {
+    #[cfg(test)]
+    VISITED.with(|v| v.set(v.get() + _count));
+}
+
+/// Hold `run` to work that grows with the text: at most `limit` visits for each
+/// byte, at one size and at four times that size.
+#[cfg(test)]
+pub(super) fn assert_linear(piece: &str, limit: usize, run: impl Fn(&str)) {
+    for bytes in [20_000, 80_000] {
+        let text = piece.repeat(bytes / piece.len());
+        let before = VISITED.get();
+        run(&text);
+        let work = VISITED.get() - before;
+        assert!(work > 0, "{piece:?}: nothing counted");
+        assert!(
+            work <= limit * text.len(),
+            "{piece:?}: {work} visits in {} bytes",
+            text.len()
+        );
+    }
+}
+
 pub(super) fn blank(bytes: &mut [u8]) {
     for c in bytes {
         if *c != b'\n' && *c != b'\r' {

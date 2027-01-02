@@ -1,4 +1,5 @@
 //! Each construct comes from the sources that `detect.rs` names.
+use super::super::assert_linear;
 use super::SqlDialect::*;
 use super::*;
 use crate::model::{File, Inventory};
@@ -480,10 +481,20 @@ fn every_phrase_matches_its_own_text() {
     }
 }
 
-// Nothing here may take time that grows with the square of the text.
+// Nothing here may take work that grows with the square of the text.
 #[test]
 fn unclosed_text_stays_linear() {
     for piece in [
+        "a @ ",
+        "a \\ ",
+        "@",
+        "\\",
+        "@       ",
+        "a . / : ",
+        "a \\gset",
+        "\\gse ",
+        "a # b",
+        "$a ",
         "$a$ ",
         "{{ ",
         "{% ",
@@ -492,11 +503,42 @@ fn unclosed_text_stays_linear() {
         "\n/\n",
         "`",
     ] {
-        let text = piece.repeat(200_000);
-        let start = std::time::Instant::now();
-        detect("a.sql", text.as_bytes());
-        assert!(start.elapsed().as_secs() < 20, "{piece}");
+        // Up to eight searches for an end may fail and read all of it.
+        assert_linear(piece, 16, |text| {
+            detect("a.sql", text.as_bytes());
+        });
     }
+    // A delimiter is compared at every token.
+    assert_linear(";", 2 * DELIMITER, |text| {
+        let half = &text[text.len() / 2..];
+        detect("a.sql", format!("DELIMITER {half}\n{half}").as_bytes());
+    });
+}
+
+/// What the scans above stop at.
+#[test]
+fn a_terminator_ends_its_line_and_a_psql_command_its_word() {
+    let found = |sql: &str| detect("a.sql", sql.as_bytes()).dialect;
+    let routine = "CREATE PROCEDURE p() BEGIN SELECT 1; END";
+    for end in ["@", "@\n", "@  \t\r\n", " @ \nSELECT 1"] {
+        assert_eq!(
+            found(&format!("{routine}{end}")),
+            SqlDialect::Db2,
+            "{end:?}"
+        );
+    }
+    for end in ["@ x", "@  \t;\n"] {
+        assert_eq!(
+            found(&format!("{routine}{end}")),
+            SqlDialect::Generic,
+            "{end:?}"
+        );
+    }
+    for end in ["\\gset", "\\gset\n", "\\gset p_ \nSELECT 2;"] {
+        let sql = format!("SELECT 1 {end}");
+        assert_eq!(found(&sql), SqlDialect::PostgreSql, "{end:?}");
+    }
+    assert_eq!(found("SELECT 1 \\gsets"), SqlDialect::Generic);
 }
 
 fn codes(path: &str, sql: &str) -> (Vec<String>, usize) {
