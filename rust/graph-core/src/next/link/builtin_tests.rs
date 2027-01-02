@@ -570,6 +570,59 @@ fn builtin_kotlin_constructors_require_visible_declarations() {
 }
 
 #[test]
+fn builtin_swift_print_requires_a_receiver() {
+    let log = r#"class Logger {
+    func print(_ message: String) {}
+    func own() { print("member") }
+    static func typeCall() { print("static") }
+}
+extension Logger { func more() { print("extension") } }
+class Child: Logger { func inherited() { print("base") } }
+class Other { func output() { print("other") } }
+func run() { print("outside") }
+func explicit(_ log: Logger) { log.print("explicit") }
+"#;
+    for full in [false, true] {
+        let mut expected = BTreeSet::from([
+            "Logger.own CALLS Logger.print".into(),
+            "Logger.more CALLS Logger.print".into(),
+        ]);
+        if full {
+            expected.insert("Child.inherited CALLS Logger.print".into());
+            expected.insert("explicit CALLS Logger.print".into());
+        }
+        assert_eq!(
+            calls("Swift", full, &[("Log.swift", log)]),
+            expected,
+            "full={full}"
+        );
+        let method = "class Logger { func print(_ message: String) {} }";
+        let caller = r#"func run() { print("outside") }"#;
+        assert!(calls(
+            "Swift",
+            full,
+            &[("Log.swift", method), ("Run.swift", caller)]
+        )
+        .is_empty());
+        let both = r#"func print(_ message: String) {}
+class Logger {
+    func print(_ message: String) {}
+    func own() { print("member") }
+}
+func run() { print("outside") }
+"#;
+        assert_eq!(
+            calls("Swift", full, &[("Both.swift", both)]),
+            [
+                "Logger.own CALLS Logger.print".into(),
+                "run CALLS print".into()
+            ]
+            .into()
+        );
+    }
+}
+
+#[test]
 fn builtin_kotlin_print_requires_a_receiver() {
     let source = r#"package logs
 open class Log {

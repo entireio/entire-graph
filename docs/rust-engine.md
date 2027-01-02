@@ -63,6 +63,9 @@ does not imply a Kotlin built-in. Kotlin checks package and import
 visibility for these names, including `close`, `print`, `println` and
 `Error`. Other names such as `shut` keep their previous lookup. A bare
 call can use a method on the caller’s own type or a resolved supertype.
+Swift checks the implicit receiver for methods on the two former lists.
+A bare `print` outside the declaring type cannot select an unrelated
+method. A visible free function remains callable.
 Lua's `print` also requires a visible declaration.
 
 For C, `next/lang/c_family/views.rs` records internal linkage

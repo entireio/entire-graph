@@ -97,6 +97,7 @@ impl Calls<'_> {
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
                 && self.direct_candidate(s)
+                && (allow_methods || self.swift_bare_candidate(from, s))
                 && (methods || s.kind != "method")
                 && (rules.names != Names::Namespaced || !is_type(s))
                 && &s.id != id

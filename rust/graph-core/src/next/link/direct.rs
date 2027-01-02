@@ -261,6 +261,7 @@ impl Calls<'_> {
         let methods = rules.methods;
         let eligible = |s: &&Symbol| {
             self.direct_candidate(s)
+                && self.swift_bare_candidate(from, s)
                 && (methods || s.kind != "method")
                 && (rules.names != Names::Namespaced || !is_type(s))
                 && &s.id != id

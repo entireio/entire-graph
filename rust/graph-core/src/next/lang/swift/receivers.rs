@@ -555,6 +555,50 @@ impl Calls<'_> {
         }
     }
 
+    // A bare name can reach a method through the enclosing self. A
+    // same-file free function is the fallback when no member shadows it.
+    pub(in crate::edges) fn swift_bare_candidate(
+        &self,
+        from: Option<&Symbol>,
+        to: &Symbol,
+    ) -> bool {
+        if self.source.language != "Swift"
+            || !crate::edges::resolver::formerly_filtered(&to.name)
+            || !crate::next::use_family("Swift")
+        {
+            return true;
+        }
+        let scope = from.map(|caller| self.swift_enclosing_method(caller));
+        let reachable = |method: &Symbol| {
+            let Some(caller) = scope else { return false };
+            if method.container_id.is_empty()
+                || is_static_method(caller) != is_static_method(method)
+            {
+                return false;
+            }
+            let owner = if is_type(caller) {
+                caller.id.as_str()
+            } else {
+                caller.container_id.as_str()
+            };
+            !owner.is_empty()
+                && (owner == method.container_id.as_str()
+                    || self
+                        .hierarchy
+                        .is_some_and(|idx| idx.extends(owner, &method.container_id)))
+        };
+        match to.kind.as_str() {
+            "method" => reachable(to),
+            "function" if !to.local && scope.is_some_and(|s| !s.container_id.is_empty()) => !self
+                .file
+                .get(to.name.as_str())
+                .into_iter()
+                .flatten()
+                .any(|s| s.kind == "method" && reachable(s)),
+            _ => true,
+        }
+    }
+
     // A local function captures the enclosing method's self.
     pub(super) fn swift_enclosing_method<'s>(&'s self, mut from: &'s Symbol) -> &'s Symbol {
         while from.kind == "function" && !from.container_id.is_empty() {
