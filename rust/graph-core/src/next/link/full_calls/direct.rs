@@ -394,6 +394,9 @@ impl Calls<'_> {
                 )];
             }
         }
+        if lang == "Dart" && dart::predeclared(name) {
+            return vec![];
+        }
         if rules.sibling != bind::Sibling::None {
             let mut siblings = candidates.clone().filter(|s| {
                 s.kind != "method" && directory(&s.file_path) == directory(&self.source.path)
@@ -478,20 +481,9 @@ impl Calls<'_> {
             return true;
         }
         match self.source.language.as_str() {
-            "Rust" if self.source.use_rust_resolver() && resolver::formerly_filtered(&s.name) => {
-                false
-            }
             "Rust" => self.rust_unbound_visible(from, s),
             "Python" => self.star_visible(s),
             "JavaScript" | "TypeScript" => self.script_global(from, s),
-            // A unique spelling in another file does not prove a binding.
-            // Imports, package siblings and included files were tried above.
-            lang if crate::next::use_family(lang)
-                && resolver::formerly_filtered(&s.name)
-                && lang != "Dart" =>
-            {
-                false
-            }
             _ => true,
         }
     }

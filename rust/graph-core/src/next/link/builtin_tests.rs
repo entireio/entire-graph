@@ -119,3 +119,97 @@ fn builtin_associated_functions_bind_to_their_type() {
         );
     }
 }
+
+#[test]
+fn builtin_generic_calls_use_the_parsed_function() {
+    let source = "fn close<T>() {}\nstruct Store;\nimpl Store { fn make<T>() {} }\nfn run() { close::<u8>(); Store::make::<u8>(); }\nfn other() { Unknown::close::<u8>(); }\n";
+    for full in [false, true] {
+        assert_eq!(
+            calls("Rust", full, &[("lib.rs", source)]),
+            ["run CALLS close".into(), "run CALLS Store.make".into()].into(),
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn builtin_recursion_uses_the_input_family() {
+    let source = "fn copy(n: u8) { if n > 0 { copy(n - 1); } }\n";
+    for full in [false, true] {
+        assert_eq!(
+            calls("Rattle", full, &[("lib.rt", source)]),
+            ["copy CALLS copy".into()].into(),
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn builtin_module_scope_matches_ordinary_names() {
+    for (lang, defs, run) in [
+        (
+            "Kotlin",
+            ("Defs.kt", "package demo\nfun make() {}\nfun build() {}\n"),
+            ("Use.kt", "package demo\nfun run() { make(); build() }\n"),
+        ),
+        (
+            "Swift",
+            ("Defs.swift", "func make() {}\nfunc build() {}\n"),
+            ("Use.swift", "func run() { make(); build() }\n"),
+        ),
+    ] {
+        assert_eq!(
+            calls(lang, true, &[defs, run]),
+            ["run CALLS make".into(), "run CALLS build".into()].into(),
+            "{lang}"
+        );
+    }
+    for full in [false, true] {
+        let dart = [
+            ("other.dart", "void print(String s) {}\n"),
+            ("use.dart", "void run() { print('x'); }\n"),
+        ];
+        assert!(calls("Dart", full, &dart).is_empty());
+        let imported = [
+            dart[0],
+            (
+                "use.dart",
+                "import 'other.dart';\nvoid run() { print('x'); }\n",
+            ),
+        ];
+        assert_eq!(
+            calls("Dart", full, &imported),
+            ["run CALLS print".into()].into(),
+            "Dart full={full}"
+        );
+        let script = "class RecordType {}\nfunction run() { new RecordType(); }\nfunction shadow(RecordType: new () => object) { new RecordType(); }\n";
+        assert_eq!(
+            calls("TypeScript", full, &[("use.ts", script)]),
+            ["run CONSTRUCTS RecordType".into()].into()
+        );
+    }
+}
+
+#[test]
+fn builtin_cpp_local_scope() {
+    let source = "void real() {}\nvoid run() { real(); }\nvoid shadow(int (*real)(int)) { real(1); }\nint make();\nstruct Box { int field; Box() : field(make()) {} };\nint make() { return 1; }\n";
+    assert_eq!(
+        calls("C++", true, &[("use.cpp", source)]),
+        ["run CALLS real".into(), "Box.Box CALLS make".into()].into()
+    );
+}
+
+#[test]
+fn builtin_generic_path_keeps_the_module_target() {
+    let files = [
+        (
+            "src/lib.rs",
+            "mod tasks;\nfn run() { tasks::load::<u8>(); }\n",
+        ),
+        ("src/tasks.rs", "pub fn load<T>() {}\n"),
+    ];
+    assert_eq!(
+        calls("Rust", true, &files),
+        ["run CALLS load".into()].into()
+    );
+}

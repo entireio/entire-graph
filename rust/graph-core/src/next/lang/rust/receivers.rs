@@ -234,8 +234,9 @@ pub(crate) struct Facts {
     pub associated: Vec<Associated>,
     /// Call names bound to parameters, generic type paths or explicit standard library paths.
     pub nonlocal_calls: Vec<usize>,
-    /// Parsed, unqualified calls of names previously skipped by the scanner.
-    pub bare_calls: Vec<usize>,
+    /// Parsed bare function names, including calls with explicit type arguments.
+    pub bare_calls: Vec<Range<usize>>,
+    pub generic_paths: Vec<(Range<usize>, Range<usize>)>,
     /// Named field types keyed by the end of their declaration. Paths
     /// are resolved in the declaring module, including local use aliases.
     pub fields: Vec<(usize, TypeRef)>,
@@ -871,7 +872,8 @@ struct Syntax {
     places: places::Places,
     associated: Vec<PendingAssociated>,
     nonlocal_calls: Vec<usize>,
-    bare_calls: Vec<usize>,
+    bare_calls: Vec<Range<usize>>,
+    generic_paths: Vec<(Range<usize>, Range<usize>)>,
     standard_paths: Vec<(usize, Vec<String>, usize)>,
     fields: Vec<(usize, PendingReturn)>,
     tuple_fields: Vec<((usize, usize), PendingReturn)>,
@@ -917,6 +919,7 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
     let mut associated = Vec::new();
     let mut nonlocal_calls = Vec::new();
     let mut bare_calls = Vec::new();
+    let mut generic_paths = Vec::new();
     let mut standard_paths = Vec::new();
     let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
     let mut returns = Vec::new();
@@ -1119,18 +1122,23 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
                 returns.push((n.start()..n.end(), declared));
             }
             b"call_expression" => {
-                if let Some(callee) = n.field(b"function") {
+                if let Some(mut callee) = n.field(b"function") {
+                    if selected && callee.ty() == b"generic_function" {
+                        callee = callee.field(b"function").unwrap_or(callee);
+                        if let (Some(path), Some(name)) =
+                            (callee.field(b"path"), callee.field(b"name"))
+                        {
+                            generic_paths
+                                .push((path.start()..path.end(), name.start()..name.end()));
+                        }
+                    }
                     if callee.ty() == b"identifier"
                         && !cx.parameters.is_empty()
                         && text(callee, src).is_some_and(|name| cx.parameters.contains(&name))
                     {
                         nonlocal_calls.push(callee.start());
-                    } else if selected
-                        && callee.ty() == b"identifier"
-                        && std::str::from_utf8(callee.text(src))
-                            .is_ok_and(crate::edges::resolver::formerly_filtered)
-                    {
-                        bare_calls.push(callee.start());
+                    } else if selected && callee.ty() == b"identifier" {
+                        bare_calls.push(callee.start()..callee.end());
                     } else if callee.ty() == b"scoped_identifier" {
                         if let (Some(path), Some(name)) =
                             (callee.field(b"path"), callee.field(b"name"))
@@ -1264,6 +1272,7 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
         associated,
         nonlocal_calls,
         bare_calls,
+        generic_paths,
         standard_paths,
         fields,
         tuple_fields,
@@ -1317,6 +1326,7 @@ pub(crate) fn facts(
         associated,
         mut nonlocal_calls,
         mut bare_calls,
+        mut generic_paths,
         standard_paths,
         fields,
         tuple_fields,
@@ -1372,8 +1382,10 @@ pub(crate) fn facts(
     }
     nonlocal_calls.sort_unstable();
     out.nonlocal_calls = nonlocal_calls;
-    bare_calls.sort_unstable();
+    bare_calls.sort_unstable_by_key(|s| s.start);
     out.bare_calls = bare_calls;
+    generic_paths.sort_unstable_by_key(|(_, name)| name.start);
+    out.generic_paths = generic_paths;
     out.macros = macros;
     let mut variant_sites: Vec<_> = variant_sites
         .into_iter()

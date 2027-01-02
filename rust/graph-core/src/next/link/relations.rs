@@ -528,8 +528,20 @@ impl CallFilter {
             Self::Scoped
         } else {
             Self::Legacy {
-                allow_globals: matches!(language, "Dart" | "C#" | "Go"),
+                allow_globals: language == "Dart",
             }
+        }
+    }
+
+    fn direct(language: &str) -> Self {
+        // Rust and C++ supply names from parsed calls. Preserve the previous
+        // scanner as a fallback for opaque syntax such as macro token trees.
+        if matches!(language, "Rust" | "Rattle" | "C++") {
+            Self::Legacy {
+                allow_globals: false,
+            }
+        } else {
+            Self::for_language(language)
         }
     }
 
@@ -830,6 +842,58 @@ pub(crate) fn scan_names_with_sites<'a>(
     language: &str,
     masked: bool,
     sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
+    tokens: Option<&mut super::scip::Tokens>,
+) -> std::collections::BTreeMap<&'a str, bool> {
+    scan_filtered(
+        content,
+        javascript,
+        CallFilter::direct(language),
+        masked,
+        sites,
+        tokens,
+    )
+}
+
+/// Go and C# historically retained script globals in their scoped
+/// declaration pass only. Keep that opt-in local to those two readers.
+pub(crate) fn scan_declarations<'a>(
+    block: &'a str,
+    language: &str,
+    masked: bool,
+    tokens: Option<&mut super::scip::Tokens>,
+) -> std::collections::BTreeMap<&'a str, bool> {
+    let filter = if crate::next::use_family(language) {
+        CallFilter::Scoped
+    } else {
+        CallFilter::Legacy {
+            allow_globals: true,
+        }
+    };
+    scan_filtered(block, false, filter, masked, None, tokens)
+}
+
+pub(crate) fn scan_recursion(
+    block: &str,
+    script: bool,
+    language: &str,
+    tokens: &mut super::scip::Tokens,
+) {
+    scan_filtered(
+        block,
+        script,
+        CallFilter::for_language(language),
+        false,
+        None,
+        Some(tokens),
+    );
+}
+
+fn scan_filtered<'a>(
+    content: &'a str,
+    javascript: bool,
+    filter: CallFilter,
+    masked: bool,
+    sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
     mut tokens: Option<&mut super::scip::Tokens>,
 ) -> std::collections::BTreeMap<&'a str, bool> {
     let mut scratch;
@@ -841,7 +905,7 @@ pub(crate) fn scan_names_with_sites<'a>(
         &scratch[..]
     };
     let mut spans = Vec::new();
-    bare_calls(bytes, CallFilter::for_language(language), &mut spans);
+    bare_calls(bytes, filter, &mut spans);
     let mut names = collect_names(content, &spans, sites, tokens.as_deref_mut());
     spans.clear();
     if javascript {
@@ -909,11 +973,7 @@ impl Prepared {
             language,
             "Go" | "Python" | "C#" | "Scala" | "Clojure" | "ClojureScript"
         ) {
-            bare_calls(
-                masked.as_bytes(),
-                CallFilter::for_language(language),
-                &mut spans,
-            );
+            bare_calls(masked.as_bytes(), CallFilter::direct(language), &mut spans);
         }
         Self { masked, spans }
     }

@@ -1,6 +1,16 @@
 //! A sibling import in Dart need not bind a local name. When multiple
 //! packages define the same class, select only a unique directory match.
 use super::*;
+/// Only a local declaration or an actual import can shadow dart:core.
+/// Directory proximity cannot establish a binding for these names.
+pub(super) fn predeclared(name: &str) -> bool {
+    crate::next::use_family("Dart")
+        && matches!(
+            name,
+            "print" | "Error" | "Map" | "Object" | "RegExp" | "Set" | "String"
+        )
+}
+
 pub(super) fn sibling<'a>(
     path: &str,
     candidates: impl Iterator<Item = &'a Symbol>,

@@ -1211,7 +1211,8 @@ impl Calls<'_> {
     fn shadowed_file_function(&self, caller: &Symbol, name: &str) -> bool {
         if !self.file.get(name).is_some_and(|items| {
             items.iter().any(|s| {
-                (s.kind == "function" || (s.kind == "class" && resolver::formerly_filtered(name)))
+                (s.kind == "function"
+                    || (s.kind == "class" && crate::next::use_family(&caller.language)))
                     && !s.local
                     && (s.container_id.is_empty()
                         || (caller.language == "Svelte"

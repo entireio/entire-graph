@@ -185,6 +185,101 @@ def verify(lines, expected):
     print(f"{len(expected)} dialects, {sum(map(len,expected.values()))} direct targets")
 
 
+def verify_projected_recursion(binary):
+    # A projected file and a native file in one request must each follow
+    # their own selector. The generic call is valid on either route.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "call.rs").write_text(
+            "fn close<T>() {}\nfn run() { close::<u8>(); }\n"
+            "fn print(n: u8) { if n > 0 { print(n - 1); } }\n"
+        )
+        (root / "probe.rt").write_text("fn copy(n: u8) { if n > 0 { copy(n - 1); } }\n")
+        subprocess.run(["git", "init", "-q", tmp], check=True)
+        subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+        for profile in ("fast", "full"):
+            for family in ("rust", "rattle", "all"):
+                output = subprocess.check_output(
+                    [
+                        binary,
+                        "snapshot",
+                        "--repo",
+                        tmp,
+                        "--no-cache",
+                        "--worktree",
+                        "--profile",
+                        profile,
+                    ],
+                    env=dict(os.environ, ENTIRE_GRAPH_NEXT=family),
+                )
+                expected = {("run", "close")}
+                if family in ("rust", "all"):
+                    expected.add(("print", "print"))
+                if family in ("rattle", "all"):
+                    expected.add(("copy", "copy"))
+                rows = [json.loads(line) for line in output.splitlines()]
+                actual = {
+                    (r["from_id"].rsplit(":", 1)[-1], r["to_id"].rsplit(":", 1)[-1])
+                    for r in rows
+                    if r.get("type") == "CALLS"
+                }
+                if actual != expected or rows[-1].get("partial_failures"):
+                    raise ValueError(
+                        f"{profile} {family}: {actual} expected {expected}"
+                    )
+    print("Rust and projected recursion passed in both profiles")
+
+
+def verify_unselected(binary):
+    # The scoped declaration passes in Go and C# historically allowed
+    # globals. Recursive scanning did not. Exercise this outside cfg(test).
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "calls.go").write_text(
+            "package demo\nfunc Map() { Map() }\nfunc close() {}\nfunc run() { Map(); close() }\n"
+        )
+        (root / "Use.cs").write_text(
+            "class Use { static void Map() {} static void close() {} static void Run() { Map(); close(); } }\n"
+        )
+        (root / "other.py").write_text("def run(): pass\n")
+        subprocess.run(["git", "init", "-q", tmp], check=True)
+        subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+        for profile in ("fast", "full"):
+
+            def links(route):
+                out = subprocess.check_output(
+                    [
+                        binary,
+                        "snapshot",
+                        "--repo",
+                        tmp,
+                        "--worktree",
+                        "--no-cache",
+                        "--profile",
+                        profile,
+                    ],
+                    env=dict(os.environ, ENTIRE_GRAPH_NEXT=route),
+                )
+                return {
+                    (r["from_id"].rsplit(":", 1)[-1], r["to_id"].rsplit(":", 1)[-1])
+                    for r in map(json.loads, out.splitlines())
+                    if r.get("type") == "CALLS"
+                }
+
+            # The existing mixed linker recognises same-file Map declarations
+            # in these two readers. The default engine does not. Neither
+            # should add a recursive Map edge in an unselected family.
+            default = {("run", "close")} if profile == "full" else set()
+            mixed = default | {("run", "Map"), ("Use.Run", "Use.Map")}
+            for route, expected in (("off", default), ("python", mixed)):
+                actual = links(route)
+                if actual != expected:
+                    raise ValueError(
+                        f"{profile} {route} changed calls: {actual ^ expected}"
+                    )
+    print("Unselected declaration and recursion paths preserved")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         expected = write(Path(tmp))
@@ -204,3 +299,5 @@ if __name__ == "__main__":
             env=dict(os.environ, ENTIRE_GRAPH_NEXT="all"),
         )
         verify(output.splitlines(), expected)
+    verify_projected_recursion(sys.argv[1])
+    verify_unselected(sys.argv[1])

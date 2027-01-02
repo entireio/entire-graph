@@ -8,7 +8,7 @@ pub(in crate::edges) fn bare_names<'s>(
     masked: bool,
     tokens: Option<&mut scip::Tokens>,
 ) -> std::collections::BTreeMap<&'s str, bool> {
-    let mut names = resolver::scan_names_with_sites(block, false, "Go", masked, None, tokens);
+    let mut names = resolver::scan_declarations(block, "Go", masked, tokens);
     if crate::next::use_family("Go") {
         return names;
     }

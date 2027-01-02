@@ -30,6 +30,9 @@ same-file targets for the Go and script name lists plus a control. Each
 fixture uses ordinary function identifiers, omitting reserved or syntactically
 unavailable spellings listed in `RESERVED` and `LOWERCASE`. Separate probes
 exercise imports, package shadowing, associated functions and construction.
+The same command also checks call selection in mixed requests, including
+recursive calls in projected files and unselected Go and C# inputs. The
+family parity build runs it before sharding the fixture replays.
 
 ## Checking the whole ledger
 

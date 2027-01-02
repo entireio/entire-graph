@@ -288,6 +288,7 @@ json.loads(x)
         "broken": "fn leaf() {}\nfn run( { leaf();",
     },
     "rattle": {
+        "builtin-recursion": "fn copy(n: u8) { if n > 0 { copy(n - 1); } }",
         "three-level": "fn outer() { fn middle() { fn inner() {} } }",
         "shadow": "fn leaf() -> u8 { 1 }\nfn run(leaf: u8) -> u8\n    requires { leaf ≡ 1 }\n{ leaf }",
         "alias": {

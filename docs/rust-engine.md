@@ -49,7 +49,11 @@ and TypeScript global names `Array Boolean Date Error Map Math Number
 Object Promise RegExp Request Response Set String URL URLSearchParams`,
 including globals supplied by the execution environment. These lists
 describe the previous exclusions, not a complete standard library.
-Other languages inherit neither exclusion list. Each family uses its
+Dart checks `print Error Map Object RegExp Set String` from `dart:core`
+in `next/lang/dart/bindings.rs` before considering unimported files.
+For Rust and projected Rattle files, parsed names and associated paths
+supplement the compatibility scan. C++ uses parsed invocations to distinguish
+calls from prototypes and hidden names. Each family uses its
 own declaration and import rules under `next/lang/`. The scanner handles
 control syntax such as `if`, `for` and `return` separately in `keyword`.
 Unselected families retain the previous scan in mixed requests.

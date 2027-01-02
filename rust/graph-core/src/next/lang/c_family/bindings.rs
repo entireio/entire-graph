@@ -699,8 +699,22 @@ impl<'a> Resolver<'a> {
                 )
             };
             for (&name, invocations) in &parsed {
-                // Supplement the ordinary scanner only for namespace
-                // lookup. Other bare calls keep their existing exclusions.
+                // The parsed expression distinguishes calls from prototypes
+                // and tracks local bindings such as function pointers.
+                let mut direct = invocations
+                    .iter()
+                    .filter(|c| !c.shadowed && !c.construction);
+                if crate::next::use_family("C++")
+                    && !names.contains_key(name)
+                    && direct.clone().next().is_some()
+                {
+                    if let Some(t) = &mut tokens {
+                        for call in direct.by_ref() {
+                            t.push(name, call.at - offset);
+                        }
+                    }
+                    names.insert(name, false);
+                }
                 if invocations.iter().any(|call| call.path.contains('.'))
                     || self.index.by_name.get(name).is_some_and(|bucket| {
                         bucket
@@ -731,15 +745,9 @@ impl<'a> Resolver<'a> {
                             .collect();
                         let scanned = stripped.as_deref().or(cpp.as_deref()).unwrap_or(block);
                         let shadowed = children.contains(&(from.id.as_str(), name));
-                        if let Some(r) = super::recursion(
-                            from,
-                            &same_file,
-                            shadowed,
-                            &file.content,
-                            &file.symbols,
-                            scanned,
-                            offset,
-                        ) {
+                        if let Some(r) =
+                            super::recursion(from, &same_file, shadowed, file, scanned, offset)
+                        {
                             emit(r);
                         }
                     }

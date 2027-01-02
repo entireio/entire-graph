@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions. Five call and constructor probes bring the total to 250.
+leaving 245 active decisions. Call and constructor coverage brings the total to 260.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -14,33 +14,33 @@ Agreement alone does not establish correctness.
 |---|---:|---:|---:|---:|
 | [automation](#family-automation) | 1 | 0 | 0 | 0 |
 | [beam](#family-beam) | 7 | 0 | 0 | 0 |
-| [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
+| [c_family](#family-c_family) | 21 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
 | [data](#family-data) | 7 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 17 | 0 | 2 | 0 |
 | [hcl](#family-hcl) | 1 | 0 | 0 | 0 |
-| [javascript](#family-javascript) | 27 | 0 | 7 | 3 |
-| [jvm](#family-jvm) | 34 | 0 | 3 | 3 |
+| [javascript](#family-javascript) | 28 | 0 | 7 | 3 |
+| [jvm](#family-jvm) | 35 | 0 | 3 | 3 |
 | [markup](#family-markup) | 10 | 0 | 1 | 1 |
 | [php](#family-php) | 12 | 0 | 0 | 0 |
-| [python](#family-python) | 20 | 0 | 1 | 1 |
+| [python](#family-python) | 21 | 0 | 1 | 1 |
 | [qml](#family-qml) | 1 | 0 | 0 | 0 |
-| [rattle](#family-rattle) | 1 | 0 | 0 | 0 |
+| [rattle](#family-rattle) | 2 | 0 | 0 | 0 |
 | [ruby](#family-ruby) | 10 | 0 | 0 | 0 |
-| [rust](#family-rust) | 26 | 0 | 7 | 1 |
+| [rust](#family-rust) | 28 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 18 | 6 | 3 | 0 |
-| [swift](#family-swift) | 11 | 0 | 0 | 0 |
+| [shared](#family-shared) | 19 | 6 | 3 | 0 |
+| [swift](#family-swift) | 12 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 244 | 6 | 26 | 10 |
+| **Total** | 254 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 244 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 254 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -170,6 +170,34 @@ A recursive clause calls itself with the same arity.
 - **Test** `lang/beam/phase1_beam.rs::erlang_remote_capture_and_recursion_observe_arity`
 
 ## Family c_family
+
+### c_family-user-real
+
+**New core right** · 8 events
+
+A declaration is callable unless a parameter supplies the name.
+
+**Fixtures** `corpus/case-0497`, `corpus/case-0498`
+
+- **Old** The direct call to real is absent.
+- **New** caller calls the same-file function. The function pointer parameter in caller2 prevents that binding.
+- **Reference** A C++ syntax dump identifies the first real as a Function and the second as a ParmVar. Only the function denotes the same-file declaration.
+- **Decision** A declaration is callable unless a parameter supplies the name.
+- **Test** `link/builtin_tests.rs::builtin_cpp_local_scope`
+
+### c_family-user-make
+
+**New core right** · 4 events
+
+The constructor initializes a member with the return from make.
+
+**Fixtures** `corpus/case-0575`
+
+- **Old** The direct call to make is absent.
+- **New** The two-argument constructor calls make in its initializer.
+- **Reference** The C++ syntax dump places the function reference to make within the constructor initializer. The separate forward declaration contains no invocation.
+- **Decision** The constructor initializes a member with the return from make.
+- **Test** `link/builtin_tests.rs::builtin_cpp_local_scope`
 
 ### c_family-alias-flow
 
@@ -1031,6 +1059,20 @@ A second traversal on the right of a Terraform comparison in a nested condition.
 
 ## Family javascript
 
+### javascript-imported-real
+
+**New core right** · 16 events
+
+A named import supplies the binding used by the caller.
+
+**Fixtures** `corpus/case-0665`, `corpus/case-0817`
+
+- **Old** No call to real.
+- **New** The reference in the try body or return expression selects the exported real. The callback parameter does not call the import.
+- **Reference** Executing two modules with a named import of real returns the exported result from both a try block and a return expression. A parameter establishes its own local binding.
+- **Decision** A named import supplies the binding used by the caller.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
+
 ### javascript-builtin-import
 
 **New core right** · 8 events
@@ -1785,6 +1827,20 @@ A return edge competes with a callback argument in the opposite direction.
 - **Test** `lang/javascript/phase1_calls.rs::child_argument_is_not_a_reverse_return`
 
 ## Family jvm
+
+### jvm-user-make
+
+**New core right** · 48 events
+
+The initializer or function body calls a declared factory.
+
+**Fixtures** `cases/kotlin-object-shadow-factories`, `cases/kotlin-object-shadow-members`, `cases/kotlin-object-shadow-type-parameters`, `cases/kotlin-typed-receiver`, `corpus/case-1683`
+
+- **Old** The call to make is absent.
+- **New** The enclosing class or inherited member takes precedence over the file-level function. Outside a class the top-level function supplies the target.
+- **Reference** Kotlin overload resolution for calls without an explicit receiver considers implicit receivers before package scope. In the typed receiver case the sole top-level declaration returns Product. The constructor default expression names the file-level function.
+- **Decision** The initializer or function body calls a declared factory.
+- **Test** `link/builtin_tests.rs::builtin_module_scope_matches_ordinary_names`
 
 ### jvm-annotation-bare
 
@@ -2698,6 +2754,20 @@ Mixed-case invocation on a typed property.
 
 ## Family python
 
+### python-imported-response
+
+**New core right** · 4 events
+
+The imported Response is a callable external binding.
+
+**Fixtures** `corpus/case-0975`
+
+- **Old** No call to the external name.
+- **New** mk calls the imported symbol with import_external resolution.
+- **Reference** Python bytecode for a named import of Response followed by a call in mk contains LOAD_GLOBAL Response before CALL. No local class is declared.
+- **Decision** The imported Response is a callable external binding.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
+
 ### python-builtin-import
 
 **New core right** · 8 events
@@ -3028,6 +3098,20 @@ A bare call resolves to a method of the same QML Item, even if declared later or
 
 ## Family rattle
 
+### rattle-builtin-recursion
+
+**New core right** · 8 events
+
+The body calls its own function with a smaller argument.
+
+**Fixtures** `probe/rattle/builtin-recursion`
+
+- **Old** Neither route of the legacy resolver finds copy.
+- **New** copy calls itself when the input family is enabled.
+- **Reference** The body contains a single unqualified call and no local binding. Compiling the same function as Rust with rustc --emit=mir shows a direct call to copy.
+- **Decision** The body calls its own function with a smaller argument.
+- **Test** `link/builtin_tests.rs::builtin_recursion_uses_the_input_family`
+
 ### rattle-local-alias
 
 **New core right** · 28 events
@@ -3185,6 +3269,34 @@ Explicit self receiver inside interpolation.
 - **Test** `lang/ruby/phase1.rs phase1_ruby_interpolate`
 
 ## Family rust
+
+### rust-bare-make
+
+**New core right** · 12 events
+
+An unqualified call has its own binding even beside an associated function.
+
+**Fixtures** `corpus/case-1065`, `corpus/case-1547`
+
+- **Old** No direct edge to the free function.
+- **New** The ordinary call selects the local or imported make.
+- **Reference** The compiler MIR for make() and B::make() contains two separate targets. A scoped use of model::make selects that item.
+- **Decision** An unqualified call has its own binding even beside an associated function.
+- **Test** `link/builtin_tests.rs::builtin_generic_calls_use_the_parsed_function`
+
+### rust-associated-fast
+
+**New core right** · 160 events
+
+A type or alias selects an associated function in the same file.
+
+**Fixtures** `cases/rust-same-expression-receiver`, `cases/rust-trait-call-forms`, `cases/rust-trait-shared-bindings`, `corpus/case-0271`, `corpus/case-0281`, `corpus/case-1065`, `corpus/case-1350`, `corpus/case-1351`, `corpus/case-1357`, `corpus/case-1515`, `corpus/case-1619`
+
+- **Old** Fast omits the selected item.
+- **New** Fast records the declaration selected by the owner and, for the test function, the corresponding TESTS relation.
+- **Reference** The compiler MIR for A::new, B::new, Self::make, a generic type alias and Shape::len selects the respective implementation or trait item. The qualified-associated and self references below cover the full-profile form.
+- **Decision** A type or alias selects an associated function in the same file.
+- **Test** `link/builtin_tests.rs::builtin_associated_functions_bind_to_their_type`
 
 ### rust-builtin-associated
 
@@ -3783,6 +3895,20 @@ A dotted S3 method names the class it dispatches on.
 
 ## Family shared
 
+### shared-response-endpoint
+
+**New core right** · 4 events
+
+The imported callable needs a matching external endpoint.
+
+**Fixtures** `corpus/case-0975`
+
+- **Old** No endpoint for the missing call.
+- **New** The added endpoint identifies the imported Response.
+- **Reference** The snapshot contract requires a matching external ID for each external target. The endpoint and the imported call have the same target ID.
+- **Decision** The imported callable needs a matching external endpoint.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
+
 ### shared-c_family-external-type
 
 **New core right** · 8 events
@@ -4178,6 +4304,20 @@ One family change symbol and relation totals.
 - **Test** `lang/functional/ocaml.rs::ocamlc_recursive_group_calls_cross_distinct_binding_spans`
 
 ## Family swift
+
+### swift-user-make
+
+**New core right** · 8 events
+
+A call returning the receiver runs before its method.
+
+**Fixtures** `cases/swift-typed-receiver`
+
+- **Old** The direct call to make is absent.
+- **New** factory calls make in both profiles.
+- **Reference** The intermediate representation from swiftc -emit-silgen contains a function reference to make in factory before the method invocation.
+- **Decision** A call returning the receiver runs before its method.
+- **Test** `link/builtin_tests.rs::builtin_module_scope_matches_ordinary_names`
 
 ### swift-global-constructor
 

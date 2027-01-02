@@ -94,6 +94,7 @@ pub(crate) struct Call {
     pub at: usize,
     pub path: String,
     pub construction: bool,
+    pub shadowed: bool,
     pub arity: Option<u16>,
     // Identifier spans only. A partial argument list cannot establish
     // all the namespaces that participate in argument-dependent lookup.
@@ -493,6 +494,11 @@ impl Sites {
             let arguments = self.arguments(n, &name, src, hidden).unwrap_or_default();
             self.calls.push(Call {
                 at: token.start(),
+                shadowed: !name.contains('.')
+                    && (self.variable(&name, token.start()).is_some()
+                        || hidden.get(&name).is_some_and(|ranges| {
+                            ranges.iter().any(|span| span.contains(&token.start()))
+                        })),
                 path: name,
                 construction: n.ty() == b"new_expression",
                 arity: c_family_namespace_sites::call_arity(n, src),

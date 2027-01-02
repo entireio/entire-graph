@@ -32,7 +32,7 @@ impl Calls<'_> {
         block: &'s str,
         tokens: Option<&mut scip::Tokens>,
     ) -> std::collections::BTreeMap<&'s str, bool> {
-        let mut names = resolver::scan_names_with_sites(block, false, "C#", false, None, tokens);
+        let mut names = resolver::scan_declarations(block, "C#", false, tokens);
         names.retain(|name, _| {
             if !resolver::formerly_filtered(name) {
                 return true;

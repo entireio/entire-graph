@@ -673,16 +673,27 @@ impl Calls<'_> {
         }
         let rust;
         let mut rust_modules = BTreeMap::new();
+        if lang == "Rust" && self.source.use_rust_resolver() {
+            self.rust_bare_sites(block, offset, &mut names, tokens.as_mut());
+        }
         if lang == "Rust" && block.contains("::") {
             rust = resolver::masked(block);
-            for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
-                let Some(name) = c.get(1) else {
-                    continue;
-                };
-                if let Some(tokens) = &mut tokens {
-                    tokens.push(name.as_str(), name.start());
+            // On the selected route the syntax tree already distinguishes
+            // parsed bare generics from names qualified by a type or module.
+            if self.source.use_rust_resolver() {
+                if let (Some(from), Some(tokens)) = (from, tokens.as_mut()) {
+                    self.rust_generic_modules(from, block, offset, &mut names, tokens);
                 }
-                names.insert(name.as_str(), false);
+            } else {
+                for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
+                    let Some(name) = c.get(1) else {
+                        continue;
+                    };
+                    if let Some(tokens) = &mut tokens {
+                        tokens.push(name.as_str(), name.start());
+                    }
+                    names.insert(name.as_str(), false);
+                }
             }
             // Emit path calls before bare names: the first edge to a target
             // is the one kept, and a path names its module.
@@ -705,18 +716,6 @@ impl Calls<'_> {
             .map(|from| self.rust_nested_calls(from, block, offset, emit))
             .unwrap_or_default();
         for (name, callback_only) in names {
-            // Only parsed bare calls participate in name lookup. A path
-            // belongs to the module or receiver pass, and macro tokens
-            // alone cannot establish which declaration a call would use.
-            if lang == "Rust"
-                && self.source.use_rust_resolver()
-                && resolver::formerly_filtered(name)
-                && !tokens
-                    .as_mut()
-                    .is_some_and(|t| t.retain_offsets(name, |&pos| self.rust_bare_at(offset + pos)))
-            {
-                continue;
-            }
             if nested.contains(name) {
                 continue;
             }
