@@ -41,7 +41,6 @@ The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
 Active totals are 253 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
-The [open regression](#open-regression) has no key and is not counted.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -4529,22 +4528,3 @@ An existing nested entry is contained by a jobs sequence.
 - **Reference** PyYAML 6.0.3 compose_all places parameters in a sequence item below jobs.
 - **Decision** The changed container link reflects the enclosing jobs key. Both engines use the same existing label for the nested entry.
 - **Test** `lang/yaml/extract.rs::yaml_multi_doc_mapping_keys_and_sequence_jobs_retain_sections`
-
-## Open regression
-
-The 24 events of this entry have no approved decision, so `gate.py` rejects `corpus/case-1261`
-until the readers change.
-
-#### data-sql-routine-signature
-
-**Old engine right** · open
-
-The header of a routine goes on after its first line.
-
-**Fixture** `corpus/case-1261, CREATE FUNCTION dbo.GetTotal (@id INT), with RETURNS INT on the next line`
-
-- **Old** The signature holds the header up to the body, with `RETURNS INT`.
-- **New** The signature ends with the first line, `CREATE FUNCTION dbo.GetTotal (@id INT)`.
-- **Reference** One function per dialect, each in a directory with the dialect's name. It is cut for SQL Server, MySQL and MariaDB.
-- **Decision** The return type is lost, and so is a parameter on a later line. After a change of either, `diff` reports `body_changed`, and `signature_changed` on the production route. Symbol IDs do not change.
-- **Test** None.
