@@ -2,11 +2,62 @@
 //! before it lets any reader that accepts a text call it clean: some dialect
 //! takes nearly each of these, so that one of them does is no reason to.
 
+use super::visited;
+use ahead::Ahead;
+
+/// Text that counts each look at it. `tokens` has no other way to its bytes, so
+/// a scan that it repeats for every token cannot hide from the tests.
+mod ahead {
+    use super::super::visited;
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Ahead<'a>(&'a [u8]);
+
+    impl<'a> Ahead<'a> {
+        pub fn new(src: &'a [u8]) -> Self {
+            Self(src)
+        }
+
+        pub fn from(self, at: usize) -> Self {
+            Self(&self.0[at..])
+        }
+
+        pub fn first(self) -> Option<u8> {
+            self.bytes().next().copied()
+        }
+
+        pub fn bytes(self) -> impl Iterator<Item = &'a u8> {
+            self.0.iter().inspect(|_| visited(1))
+        }
+
+        pub fn text(self, len: usize) -> &'a [u8] {
+            visited(len);
+            &self.0[..len]
+        }
+
+        pub fn starts_with(self, text: &[u8]) -> bool {
+            visited(text.len());
+            self.0.starts_with(text)
+        }
+
+        /// The end of the first `close` from `from` on, or of everything.
+        pub fn until(self, from: usize, close: &[u8]) -> usize {
+            let rest = &self.0[from..];
+            let end = match rest.windows(close.len()).position(|w| w == close) {
+                Some(i) => i + close.len(),
+                None => rest.len(),
+            };
+            visited(end);
+            from + end
+        }
+    }
+}
+
 struct Token<'a> {
     text: &'a [u8],
     /// Whether nothing stands between it and the token before.
     touches: bool,
-    /// Whether more follows on the line than white space.
+    /// For `@`, whether more follows on the line than white space.
     inside: bool,
 }
 
@@ -126,34 +177,57 @@ fn slip(text: &[u8]) -> bool {
 }
 
 fn tokens(src: &[u8]) -> Vec<Token<'_>> {
+    let src = Ahead::new(src);
     let (mut tokens, mut at, mut end) = (Vec::new(), 0, 0);
-    while at < src.len() {
-        let rest = &src[at..];
-        let until = |from: usize, close: &[u8]| {
-            let found = rest[from..].windows(close.len()).position(|w| w == close);
-            found.map_or(rest.len(), |i| from + i + close.len())
-        };
-        let (len, skip) = match rest[0] {
+    while let Some(first) = src.from(at).first() {
+        let rest = src.from(at);
+        let (len, skip) = match first {
             c if c.is_ascii_whitespace() => (1, true),
-            b'-' if rest.starts_with(b"--") => (until(2, b"\n"), true),
-            b'/' if rest.starts_with(b"/*") => (until(2, b"*/"), true),
-            b'{' if rest.starts_with(b"{#") => (until(2, b"#}"), true),
-            q @ (b'\'' | b'"' | b'`') => (until(1, &[q]), false),
-            c if in_word(&c) => (rest.iter().take_while(|c| in_word(c)).count(), false),
+            b'-' if rest.starts_with(b"--") => (rest.until(2, b"\n"), true),
+            b'/' if rest.starts_with(b"/*") => (rest.until(2, b"*/"), true),
+            b'{' if rest.starts_with(b"{#") => (rest.until(2, b"#}"), true),
+            q @ (b'\'' | b'"' | b'`') => (rest.until(1, &[q]), false),
+            c if in_word(&c) => (rest.bytes().take_while(|c| in_word(c)).count(), false),
             _ => (1, false),
         };
         if !skip {
-            let line = rest[len..].split(|c| *c == b'\n').next();
+            // Only up to the first byte that is not a blank. Reading each line
+            // to its end for every token takes the square of its length.
+            let inside = || {
+                let after = rest.from(1);
+                after.first() == Some(b' ')
+                    && after
+                        .bytes()
+                        .take_while(|c| **c != b'\n')
+                        .any(|c| !c.is_ascii_whitespace())
+            };
             tokens.push(Token {
-                text: &rest[..len],
+                text: rest.text(len),
                 touches: at == end && at > 0,
-                inside: line.is_some_and(|l| l.starts_with(b" ") && !l.trim_ascii().is_empty()),
+                inside: first == b'@' && inside(),
             });
             end = at + len;
         }
         at += len;
     }
     tokens
+}
+
+/// For each token, whether FROM follows before the next closing parenthesis.
+/// From the end, so that nested `(BOTH` do not each read the rest of the text.
+fn before_from(tokens: &[Token]) -> Vec<bool> {
+    let mut found = false;
+    let mut all: Vec<_> = tokens
+        .iter()
+        .rev()
+        .inspect(|_| visited(1))
+        .map(|t| {
+            found = t.text != b")" && (found || is(t.text, &["from"]));
+            found
+        })
+        .collect();
+    all.reverse();
+    all
 }
 
 /// What one level of parentheses holds so far of a query.
@@ -170,6 +244,7 @@ struct Level<'a> {
 pub(super) fn damaged(src: &[u8]) -> bool {
     let halfway = |t: &[u8]| matches!(t, b"," | b"=" | b"." | b"+" | b"(" | b"<") || is(t, &OPEN);
     let tokens = tokens(src);
+    let before_from = before_from(&tokens);
     let at = |i: Option<usize>| i.and_then(|i| tokens.get(i)).map_or(&b";"[..], |t| t.text);
     let mut levels = vec![Level::default()];
     for (i, token) in tokens.iter().enumerate() {
@@ -268,12 +343,7 @@ pub(super) fn damaged(src: &[u8]) -> bool {
             // (DISTINCT a), and TRIM(BOTH a)
             is(text, &["distinct"]) && last == b"(" && !word(before) && !quoted(before)
                 || is(text, &["distinct"]) && last == b"(" && is(before, &["select"]),
-            is(text, &["both", "leading", "trailing"])
-                && last == b"("
-                && !tokens[i..]
-                    .iter()
-                    .take_while(|t| t.text != b")")
-                    .any(|t| is(t.text, &["from"])),
+            is(text, &["both", "leading", "trailing"]) && last == b"(" && !before_from[i],
             // FROM (VALUES (1)) AS (a)
             text == b"("
                 && is(last, &["as"])
@@ -293,6 +363,7 @@ pub(super) fn damaged(src: &[u8]) -> bool {
                 && last == b";"
                 && !tokens[i..]
                     .iter()
+                    .inspect(|_| visited(1))
                     .take_while(|t| t.text != b";")
                     .any(|t| is(t.text, &QUERIES)),
             // VARCHAR(), DEFAULT, and FROM .a
@@ -420,6 +491,44 @@ mod tests {
         }
     }
 
+    /// The text of a whole file can be one line.
+    #[test]
+    fn a_long_line_takes_work_that_grows_with_its_length() {
+        for piece in [
+            ", a",
+            "a @ ",
+            "@",
+            "@       ",
+            "(BOTH ",
+            "a LEADING (TRAILING ",
+            "FROM a;",
+        ] {
+            assert_linear(piece, 12, |text| {
+                // FROM at the end, so that no mark stops the pass.
+                damaged(format!("SELECT a{text} FROM t").as_bytes());
+            });
+        }
+    }
+
+    #[test]
+    fn what_follows_on_the_line_decides() {
+        for (sql, expected) in [
+            ("SELECT a FROM t@\nSELECT 1", false),
+            ("SELECT a FROM t@  \t\nSELECT 1", false),
+            ("SELECT a FROM t@", false),
+            ("SELECT a FROM t@i", false),
+            ("SELECT a FROM t@ WHERE b", true),
+            ("SELECT TRIM(BOTH a FROM b), TRIM(LEADING c) FROM t", true),
+            (
+                "SELECT TRIM(BOTH a FROM b), TRIM(LEADING c FROM d) FROM t",
+                false,
+            ),
+        ] {
+            assert_eq!(damaged(sql.as_bytes()), expected, "{sql}");
+        }
+    }
+
+    use super::super::assert_linear;
     use super::super::postgresql::assert_rejects;
     use super::super::SqlDialect::{self, *};
     use super::super::{clean_tree, prepare};

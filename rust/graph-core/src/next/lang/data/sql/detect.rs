@@ -10,7 +10,7 @@
 //! Text is evidence only where a vendor's documentation or grammar has the
 //! construct. `detect_cues.rs` lists the constructs with their dialects.
 use super::fallback::Basis;
-use super::{keyword_char, SqlDialect};
+use super::{keyword_char, visited, SqlDialect};
 use cues::{BRACKETS, FOREIGN, LED, PHRASES, PLSQL, TERADATA, WEAK};
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -460,8 +460,13 @@ impl Token<'_> {
 /// The longest phrase. A test holds the table to it.
 const WINDOW: usize = 12;
 
-/// One pass over the text, which never looks at a byte more than twice. It
-/// reads the union of the dialects' literals, comments and client commands.
+/// The longest delimiter that a script can set. Each token is compared with it.
+const DELIMITER: usize = 64;
+
+/// One pass over the text. What looks ahead stops at the first byte that
+/// decides, or reads what the pass then skips, so the work grows with the text
+/// and not with its square. It reads the union of the dialects' literals,
+/// comments and client commands.
 struct Reader<'a> {
     src: &'a [u8],
     at: usize,
@@ -594,6 +599,7 @@ impl<'a> Reader<'a> {
         self.src[..self.at]
             .iter()
             .rev()
+            .inspect(|_| visited(1))
             .take_while(|b| **b != b'\n')
             .all(|b| b.is_ascii_whitespace())
     }
@@ -808,6 +814,7 @@ impl<'a> Reader<'a> {
         }
         while let Some(&c) = self.src.get(self.at) {
             let rest = self.rest();
+            visited(1 + self.delimiter.map_or(0, <[u8]>::len));
             if let Some(delimiter) = self.delimiter.filter(|d| rest.starts_with(d)) {
                 self.at += delimiter.len();
                 self.end_statement();
@@ -896,7 +903,11 @@ impl<'a> Reader<'a> {
     fn terminates(&self) -> bool {
         self.delimiter.is_none()
             && (self.nth > 1 || self.previous(0).is_some_and(|t| t.is("end")))
-            && self.line()[1..].iter().all(u8::is_ascii_whitespace)
+            && self.rest()[1..]
+                .iter()
+                .inspect(|_| visited(1))
+                .take_while(|b| **b != b'\n')
+                .all(u8::is_ascii_whitespace)
             && !self.previous(0).is_some_and(|t| t.kind == Kind::Literal)
     }
 
@@ -1028,7 +1039,7 @@ impl<'a> Reader<'a> {
 
     /// A psql command that ends the query before it on the same line.
     fn sends(&self) -> bool {
-        let line = self.line();
+        let rest = self.rest();
         [
             b"\\gset".as_slice(),
             b"\\gexec",
@@ -1038,7 +1049,7 @@ impl<'a> Reader<'a> {
             b"\\bind",
         ]
         .iter()
-        .any(|c| line.starts_with(c) && line.get(c.len()).is_none_or(u8::is_ascii_whitespace))
+        .any(|c| rest.starts_with(c) && rest.get(c.len()).is_none_or(u8::is_ascii_whitespace))
     }
 
     /// A line that a vendor's client reads and never sends to the server.
@@ -1113,7 +1124,9 @@ impl<'a> Reader<'a> {
             }
             _ if !starts => return false,
             b"delimiter" => {
-                let Some(second) = second else { return false };
+                let Some(second) = second.filter(|s| s.len() <= DELIMITER) else {
+                    return false;
+                };
                 // From here on `$$` is a delimiter too, never a quote.
                 let text = line[first.len()..].trim_ascii_start();
                 self.delimiter = Some(&text[..second.len()]);
@@ -1218,7 +1231,9 @@ impl<'a> Reader<'a> {
 fn find(text: &[u8], needle: &[u8]) -> Option<usize> {
     let mut from = 0;
     loop {
-        from += text[from..].iter().position(|b| *b == needle[0])?;
+        let next = text[from..].iter().position(|b| *b == needle[0]);
+        visited(next.unwrap_or(text.len() - from));
+        from += next?;
         if text[from..].starts_with(needle) {
             return Some(from);
         }
