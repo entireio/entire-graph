@@ -379,6 +379,8 @@ struct Scope {
     /// `use` names and their paths; `None` when one name is imported twice.
     uses: HashMap<String, Option<Vec<String>>>,
     globs: Vec<Vec<String>>,
+    /// Underscore imports bring traits into scope without binding a name.
+    anonymous: Vec<Vec<String>>,
     /// The names of `uses`, and the positions of `globs`, a `pub` of any
     /// extent re-exports. Another import is seen only in this module and
     /// the ones inside it.
@@ -888,7 +890,7 @@ pub(crate) fn facts(
                 if let Some(argument) = n.field(b"argument") {
                     let s = &mut scopes.scopes[cx.scope];
                     let globs = s.globs.len();
-                    uses(argument, src, &mut s.uses, &mut s.globs);
+                    collect_uses(argument, src, &mut s.uses, &mut s.globs, &mut s.anonymous);
                     if n.children()
                         .iter()
                         .any(|c| c.ty() == b"visibility_modifier")
@@ -1117,10 +1119,24 @@ pub(super) fn uses(
     names: &mut HashMap<String, Option<Vec<String>>>,
     globs: &mut Vec<Vec<String>>,
 ) {
+    collect_uses(argument, src, names, globs, &mut Vec::new());
+}
+
+fn collect_uses(
+    argument: Node,
+    src: &[u8],
+    names: &mut HashMap<String, Option<Vec<String>>>,
+    globs: &mut Vec<Vec<String>>,
+    anonymous: &mut Vec<Vec<String>>,
+) {
     let mut import = |name: String, mut path: Vec<String>| {
         // `a::{self as b}` imports `a`.
         if path.len() > 1 && path.last().is_some_and(|s| s == "self") {
             path.pop();
+        }
+        if name == "_" {
+            anonymous.push(path);
+            return;
         }
         names
             .entry(name)
@@ -1145,9 +1161,7 @@ pub(super) fn uses(
                 ) else {
                     continue;
                 };
-                if alias != "_" {
-                    import(alias, [prefix, path].concat());
-                }
+                import(alias, [prefix, path].concat());
             }
             b"scoped_use_list" => {
                 let mut prefix = prefix;

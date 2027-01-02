@@ -929,7 +929,10 @@ index expression cannot be resolved.
 
 The nearest binding wins. An unknown shadowing value gives no target.
 An explicit `iter`, `iter_mut` or `into_iter` call gives no standard element
-when an applicable trait in scope could change what it yields.
+when a trait in scope can change what it yields. This includes traits
+imported with `as _`. An inherent iterator wins at the same receiver type,
+but a trait method that takes the collection by value can win before the
+collection is borrowed.
 
 ## Rust calls through traits
 

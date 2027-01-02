@@ -6695,6 +6695,7 @@ mod private {
     impl<T> Iter for Vec<T> { fn iter(self) {} }
 }
 mod adapters {
+    pub trait Spare {}
     pub trait Custom { fn iter(self) -> std::option::IntoIter<()>; }
     impl<T> Custom for Vec<T> { fn iter(self) -> std::option::IntoIter<()> { None.into_iter() } }
 }
@@ -6703,17 +6704,117 @@ fn imported(xs: Vec<Box<dyn Tick>>) { use adapters::Custom; for x in xs.iter() {
 fn alias(xs: Vec<Box<dyn Tick>>) { use adapters::Custom as Other; for x in xs.iter() { x.tick(); } }
 fn glob(xs: Vec<Box<dyn Tick>>) { use adapters::*; for x in xs.iter() { x.tick(); } }
 fn after(xs: Vec<Box<dyn Tick>>) { { use adapters::Custom; } for x in xs.iter() { x.tick(); } }
+fn anonymous(xs: Vec<Box<dyn Tick>>) { use adapters::Custom as _; for x in xs.iter() { x.tick(); } }
+fn grouped(xs: Vec<Box<dyn Tick>>) { use adapters::{Custom as _, Spare as _}; struct Custom; for x in xs.iter() { x.tick(); } }
+fn inner(xs: Vec<Box<dyn Tick>>) { use adapters::Custom as _; { mod adapters {} for x in xs.iter() { x.tick(); } } }
+fn unrelated(xs: Vec<Box<dyn Tick>>) { use adapters::Spare as _; for x in xs.iter() { x.tick(); } }
+fn expired(xs: Vec<Box<dyn Tick>>) { { use adapters::Custom as _; } for x in xs.iter() { x.tick(); } }
 ";
     let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
-    for caller in ["outside", "after"] {
+    for caller in ["outside", "after", "unrelated", "expired"] {
         assert_eq!(
             rust_targets(sources, caller, "tick"),
             ["Tick.tick"],
             "{caller}"
         );
     }
-    for caller in ["imported", "alias", "glob"] {
+    for caller in ["imported", "alias", "glob", "anonymous", "grouped", "inner"] {
         assert!(rust_targets(sources, caller, "tick").is_empty(), "{caller}");
+    }
+}
+
+#[test]
+fn rust_loop_imported_traits_keep_their_declaring_scope() {
+    let sources: &[(&str, &[u8])] = &[
+        (
+            "src/lib.rs",
+            b"
+mod adapters;
+struct Item;
+impl Item { fn ping(&self) {} }
+fn named(xs: Vec<Item>) {
+    use adapters::Iter;
+    { struct Iter; for x in xs.iter() { x.ping(); } }
+}
+fn grouped(xs: Vec<Item>) {
+    use adapters::Iter::{self as _};
+    for x in xs.iter() { x.ping(); }
+}
+fn outside(xs: Vec<Item>) { for x in xs.iter() { x.ping(); } }
+",
+        ),
+        (
+            "src/adapters.rs",
+            b"
+pub trait Iter { fn iter(self) -> std::option::IntoIter<()>; }
+impl<T> Iter for Vec<T> { fn iter(self) -> std::option::IntoIter<()> { None.into_iter() } }
+",
+        ),
+    ];
+    for caller in ["named", "grouped"] {
+        assert!(rust_targets(sources, caller, "ping").is_empty(), "{caller}");
+    }
+    assert_eq!(rust_targets(sources, "outside", "ping"), ["Item.ping"]);
+}
+
+#[test]
+fn rust_loop_standard_iterator_follows_receiver_order() {
+    for (collection, target, method, receiver, standard) in [
+        ("VecDeque", "", "iter", "&self", true),
+        ("VecDeque", "", "iter", "self: &Self", true),
+        ("VecDeque", "", "iter", "self", false),
+        ("VecDeque", "&", "iter", "self", true),
+        ("VecDeque", "", "iter_mut", "&self", false),
+        ("VecDeque", "", "iter_mut", "&mut self", true),
+        ("Vec", "", "iter", "&self", false),
+        ("Vec", "&", "iter", "self", false),
+        ("Vec", "&", "iter", "&self", true),
+    ] {
+        let lib = format!(
+            "
+use std::collections::VecDeque;
+pub struct Item;
+impl Item {{ pub fn ping(&self) {{}} }}
+pub trait Iter {{ fn {method}({receiver}) -> std::option::IntoIter<()>; }}
+impl<T> Iter for {target}{collection}<T> {{
+    fn {method}({receiver}) -> std::option::IntoIter<()> {{ None.into_iter() }}
+}}
+fn run(mut xs: {collection}<Item>) {{ for x in xs.{method}() {{ x.ping(); }} }}
+"
+        );
+        let calls = rust_targets(&[("src/lib.rs", lib.as_bytes())], "run", "ping");
+        assert_eq!(
+            calls,
+            if standard { vec!["Item.ping"] } else { vec![] },
+            "{lib}"
+        );
+    }
+}
+
+#[test]
+fn rust_loop_borrowed_receiver_can_reach_the_inherent_method_first() {
+    let lib = b"
+use std::collections::VecDeque;
+struct Item;
+impl Item { fn ping(&self) {} }
+mod adapters {
+    use std::collections::VecDeque;
+    pub trait Iter { fn iter(self) -> std::option::IntoIter<()>; }
+    impl<T> Iter for VecDeque<T> { fn iter(self) -> std::option::IntoIter<()> { None.into_iter() } }
+}
+use adapters::Iter as _;
+fn by_value(xs: VecDeque<Item>) { for x in xs.iter() { x.ping(); } }
+fn borrowed(xs: &VecDeque<Item>) { for x in xs.iter() { x.ping(); } }
+fn alias(xs: VecDeque<Item>) { let r = &xs; for x in r.iter() { x.ping(); } }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    assert!(rust_targets(sources, "by_value", "ping").is_empty());
+    for caller in ["borrowed", "alias"] {
+        assert_eq!(
+            rust_targets(sources, caller, "ping"),
+            ["Item.ping"],
+            "{caller}"
+        );
     }
 }
 

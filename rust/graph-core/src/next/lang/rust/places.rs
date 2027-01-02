@@ -103,6 +103,17 @@ pub(crate) enum Ty {
     Unknown,
 }
 
+impl Ty {
+    fn unborrowed(&self) -> &Self {
+        let mut ty = self;
+        while let Self::Composite(Shape::Reference { .. }, items) = ty {
+            let Some(inner) = items.first() else { break };
+            ty = inner;
+        }
+        ty
+    }
+}
+
 /// A position selects an element. A range selects a slice. Resolve
 /// names after the nearest binding at each use is known.
 #[derive(Clone, Debug, PartialEq)]
@@ -245,7 +256,7 @@ impl Index {
                         return Self::Unknown;
                     };
                     let root = match &v.root {
-                        Root::Type(t) => match places.ty(*t) {
+                        Root::Type(t) => match places.ty(*t).unborrowed() {
                             Ty::Primitive(p) if p == "usize" => Self::Position,
                             Ty::Held(Holder::Many(_), _, _)
                             | Ty::Composite(Shape::Array | Shape::Slice, _) => Self::Sequence,
@@ -314,8 +325,9 @@ pub(crate) enum Step {
     Get(String, usize),
     /// The result of the function a path names in a type: `Type::name(..)`.
     Path(String),
-    /// `*`. References are not kept in types, so it may be one of those
-    /// that is dereferenced or a smart pointer.
+    Borrow {
+        mutable: bool,
+    },
     Deref,
 }
 
@@ -428,6 +440,8 @@ pub(crate) struct Impl {
     pub of: Option<Name>,
     /// The implementing type, an index into the types.
     pub ty: usize,
+    /// Outer references omitted from the nominal impl index, in source order.
+    pub references: Vec<bool>,
     pub methods: Vec<Member>,
 }
 
@@ -465,9 +479,17 @@ impl IteratorScope {
         let declared =
             |(_, item): &(&String, &Item)| matches!(item, Item::Type(end) if traits.contains(end));
         let mut at = start;
-        let mut names = HashSet::new();
         loop {
+            // Method lookup sees traits from each enclosing block even
+            // when a nearer item shadows the name used to import one.
             let block = &scopes.scopes[at];
+            let mut names = HashSet::new();
+            self.names.extend(
+                block
+                    .anonymous
+                    .iter()
+                    .filter_map(|path| scopes.type_at(at, path)),
+            );
             names.extend(
                 block
                     .items
@@ -494,16 +516,17 @@ impl IteratorScope {
                     _ => {}
                 }
             }
+            self.names.extend(
+                names
+                    .into_iter()
+                    .filter_map(|n| scopes.type_at(at, std::slice::from_ref(n))),
+            );
             if block.module == at {
                 break;
             }
             let Some(parent) = block.parent else { break };
             at = parent;
         }
-        self.names = names
-            .into_iter()
-            .filter_map(|n| scopes.type_at(start, std::slice::from_ref(n)))
-            .collect();
     }
 }
 
@@ -797,9 +820,14 @@ impl Places {
                 if let Some(owner) = n.field(b"type").and_then(|t| trait_argument(t, src, cx, 0)) {
                     self.owners.insert(n.end(), owner);
                 }
-                let ty = n
+                let mut ty = n
                     .field(b"type")
-                    .map_or(Ty::Unknown, |t| self.read(t, src, cx, 0));
+                    .map_or(Ty::Unknown, |t| self.read_type(t, src, cx, 0));
+                let mut references = Vec::new();
+                while let Ty::Composite(Shape::Reference { mutable }, mut items) = ty {
+                    references.push(mutable);
+                    ty = items.pop().unwrap_or(Ty::Unknown);
+                }
                 let ty = self.add(ty);
                 cx.around.own = Some(ty);
                 // `impl !Tr for X` implements nothing.
@@ -812,6 +840,7 @@ impl Places {
                 self.impls.push(Impl {
                     of,
                     ty,
+                    references,
                     methods: members(n, src),
                 });
             }
@@ -944,7 +973,7 @@ impl Places {
                         }
                     };
                     if let Some((name, ty)) = name.zip(ty) {
-                        let ty = self.read(ty, src, &inner, 0);
+                        let ty = self.read_type(ty, src, &inner, 0);
                         if ty != Ty::Unknown {
                             let ty = self.add(ty);
                             fields.push((name, ty));
@@ -1017,7 +1046,7 @@ impl Places {
         let rest = n.end()..cx.around.block.end;
         match n.ty() {
             b"let_declaration" => {
-                let written = n.field(b"type").map(|t| self.read(t, src, cx, 0));
+                let written = n.field(b"type").map(|t| self.read_type(t, src, cx, 0));
                 let value = match written {
                     // `let x: Vec<_> = ..` still names nothing it holds.
                     Some(ty) => Some(self.declared(ty)),
@@ -1033,7 +1062,7 @@ impl Places {
                 if n.ty() == b"parameter" {
                     let ty = n
                         .field(b"type")
-                        .map_or(Ty::Unknown, |t| self.read(t, src, cx, 0));
+                        .map_or(Ty::Unknown, |t| self.read_type(t, src, cx, 0));
                     let value = self.declared(ty);
                     if let Some(pattern) = n.field(b"pattern") {
                         self.bind(pattern, src, cx, &span, Some(value), true);
@@ -1423,14 +1452,18 @@ impl Places {
     // at a cast or at an associated function.
     fn value(&mut self, mut n: Node, src: &[u8], cx: &Context) -> Option<Value> {
         let mut steps = Vec::new();
-        // Parentheses and references around one value are not steps.
         for _ in 0..4 * MAX_STEPS {
             if steps.len() > MAX_STEPS {
                 return None;
             }
             n = match n.ty() {
                 b"parenthesized_expression" => n.children().into_iter().next()?,
-                b"reference_expression" => n.field(b"value")?,
+                b"reference_expression" => {
+                    steps.push(Step::Borrow {
+                        mutable: n.children().iter().any(|c| c.ty() == b"mutable_specifier"),
+                    });
+                    n.field(b"value")?
+                }
                 b"unary_expression" if src.get(n.start()) == Some(&b'*') => {
                     // One tells as much as several.
                     if steps.last() != Some(&Step::Deref) {
@@ -1985,7 +2018,11 @@ fn members(n: Node, src: &[u8]) -> Vec<Member> {
                     b"attribute_item" | b"line_comment" | b"block_comment"
                 )
             });
-            Some((raw_text(c.field(b"name")?, src)?, c.end(), takes(first)))
+            Some((
+                raw_text(c.field(b"name")?, src)?,
+                c.end(),
+                takes(first, src),
+            ))
         })
         .collect()
 }
@@ -2052,13 +2089,26 @@ fn macro_receiver(params: Node) -> Option<Takes> {
     None
 }
 
-fn takes(first: Option<Node>) -> Takes {
+fn takes(first: Option<Node>, src: &[u8]) -> Takes {
     let Some(first) = first.filter(|p| p.ty() == b"self_parameter") else {
-        // `self: Box<Self>`.
-        let typed = first.and_then(|p| p.field(b"pattern"));
-        return match typed {
-            Some(p) if p.ty() == b"self" => Takes::Pointer,
-            _ => Takes::None,
+        let Some(ty) = first
+            .filter(|p| p.field(b"pattern").is_some_and(|pat| pat.ty() == b"self"))
+            .and_then(|p| p.field(b"type"))
+        else {
+            return Takes::None;
+        };
+        let is_self =
+            |t: Node| t.ty() == b"type_identifier" && text(t, src).as_deref() == Some("Self");
+        return if is_self(ty) {
+            Takes::Value
+        } else if ty.ty() == b"reference_type" && ty.field(b"type").is_some_and(is_self) {
+            if ty.children().iter().any(|c| c.ty() == b"mutable_specifier") {
+                Takes::Mut
+            } else {
+                Takes::Shared
+            }
+        } else {
+            Takes::Pointer
         };
     };
     let parts = first.all_children();

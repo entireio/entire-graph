@@ -326,6 +326,56 @@ impl Val {
         self
     }
 
+    fn borrowed(self, mutable: bool) -> Self {
+        Self::Composite(Shape::Reference { mutable }, vec![self].into())
+    }
+
+    // Rust tries each dereference, then shared and mutable borrows of it.
+    // Stop before an inherent method's receiver: it wins a tie. IntoIterator
+    // is itself a trait, so another method at that receiver can conflict.
+    fn iterator_candidates(&self, collection: &Self, name: &str) -> Vec<Self> {
+        if name == "into_iter" {
+            return vec![self.clone()];
+        }
+        let standard = match collection {
+            Self::Held(Holder::Many("Vec"), item) => {
+                Self::Composite(Shape::Slice, vec![(**item).clone()].into())
+            }
+            Self::Composite(Shape::Array | Shape::Wrapper(Holder::Many("Vec")), items) => {
+                let Some(item) = items.first() else {
+                    return Vec::new();
+                };
+                Self::Composite(Shape::Slice, vec![item.clone()].into())
+            }
+            _ => collection.clone(),
+        };
+        let target = standard.clone().borrowed(name == "iter_mut");
+        let mut candidates = Vec::new();
+        let mut current = self;
+        loop {
+            for candidate in [
+                current.clone(),
+                current.clone().borrowed(false),
+                current.clone().borrowed(true),
+            ] {
+                if candidate == target {
+                    return candidates;
+                }
+                candidates.push(candidate);
+            }
+            match current {
+                Self::Composite(Shape::Reference { .. }, inner) => {
+                    let Some(next) = inner.first() else { break };
+                    current = next;
+                }
+                Self::Held(Holder::Pointer(_), inner) => current = inner,
+                _ if current != &standard => current = &standard,
+                _ => break,
+            }
+        }
+        candidates
+    }
+
     // Element and unwrap operations see the first argument. Matching an
     // implementation must still see the whole type, including length or error.
     fn projection(self) -> Self {
@@ -1521,10 +1571,23 @@ impl<'r> Resolver<'r> {
                             if matches!(name.as_str(), "iter" | "iter_mut" | "into_iter")
                                 && out.receiver(method) != Some(false)
                             {
+                                // Match the method's receiver, including references
+                                // both in the impl target and on the self parameter.
+                                let mut receiver = (*ty).clone();
+                                for &mutable in im.references.iter().rev() {
+                                    receiver = receiver.borrowed(mutable);
+                                }
+                                receiver = match out.takes.get(&method) {
+                                    Some(Takes::Shared) => receiver.borrowed(false),
+                                    Some(Takes::Mut) => receiver.borrowed(true),
+                                    Some(Takes::Value) => receiver,
+                                    Some(Takes::Pointer | Takes::None) => continue,
+                                    None => Val::Unknown,
+                                };
                                 out.iterators
                                     .entry(name.clone())
                                     .or_default()
-                                    .push((*trait_id, ty.clone()));
+                                    .push((*trait_id, Rc::new(receiver)));
                             }
                         }
                     }
@@ -2694,6 +2757,18 @@ impl<'r> Resolver<'r> {
         value: &Value,
         depth: u32,
     ) -> Option<(Val, Through)> {
+        let (ty, through) = self.receiver_value(file, facts, value, depth)?;
+        Some((ty.unborrow(), through))
+    }
+
+    // Keep borrows through aliases until the method lookup that needs them.
+    fn receiver_value(
+        &self,
+        file: u32,
+        facts: &Facts,
+        value: &Value,
+        depth: u32,
+    ) -> Option<(Val, Through)> {
         if depth > MAX_BINDINGS {
             return None;
         }
@@ -2708,14 +2783,23 @@ impl<'r> Resolver<'r> {
                 ((*result).clone(), Through::Result)
             }
             Origin::Type(index) => ((*self.value(file, facts, index)).clone(), Through::Local),
-            Origin::Value(value) => self.evaluate(file, facts, value, depth + 1)?,
+            Origin::Value(value) => self.receiver_value(file, facts, value, depth + 1)?,
         };
         for (pos, step) in value.steps.iter().enumerate() {
+            if let Step::Borrow { mutable } = step {
+                ty = ty.borrowed(*mutable);
+                continue;
+            }
             if *step == Step::Deref {
-                if matches!(ty, Val::Held(Holder::Pointer(_), _)) {
+                if let Val::Composite(Shape::Reference { .. }, inner) = &ty {
+                    ty = inner.first()?.clone();
+                } else if matches!(ty, Val::Held(Holder::Pointer(_), _)) {
                     ty = Val::Held(Holder::Pointer(DEREF), Box::new(ty));
                 }
                 continue;
+            }
+            if !matches!(step, Step::Call(..)) {
+                ty = ty.unborrow();
             }
             // Deques implement Index only for usize. A slice or vector
             // also accepts a range, so require positive position evidence.
@@ -2753,7 +2837,6 @@ impl<'r> Resolver<'r> {
                     continue;
                 }
             }
-            ty = ty.unborrow();
             // Indexing and for bindings give the element itself. Unlike
             // arbitrary method results they need no separate chain lookup.
             let element = matches!(step, Step::Element | Step::Index(_))
@@ -2769,7 +2852,7 @@ impl<'r> Resolver<'r> {
                 Through::Field
             };
         }
-        Some((ty.unborrow(), through))
+        Some((ty, through))
     }
 
     // Resolve projected index operands with the same field types,
@@ -2872,6 +2955,13 @@ impl<'r> Resolver<'r> {
             "cloned",
             "take",
         ];
+        let traits = self.traits();
+        let competitors = traits
+            .iterators
+            .get(name)
+            .zip(visible)
+            .map(|(patterns, scope)| (patterns, scope, ty.clone()));
+        ty = ty.unborrow();
         let mut dereferenced = false;
         while let Val::Held(Holder::Pointer(pointer), held) = ty {
             if SAME.contains(&name) {
@@ -2891,7 +2981,6 @@ impl<'r> Resolver<'r> {
             }
             ty = held.unborrow();
         }
-        let traits = self.traits();
         // A trait method can win before the standard iterator (including
         // before autoderef to a slice). Compare the whole collection type,
         // with its arguments, before projecting it to its element.
@@ -2903,7 +2992,8 @@ impl<'r> Resolver<'r> {
                     _
                 )
         ) {
-            if let (Some(patterns), Some(visible)) = (traits.iterators.get(name), visible) {
+            if let Some((patterns, visible, receiver)) = competitors {
+                let candidates = receiver.iterator_candidates(&ty, name);
                 let mut budget = MAX_TRAITS;
                 for (id, pattern) in patterns {
                     let available = |ty: &TypeRef| {
@@ -2923,13 +3013,10 @@ impl<'r> Resolver<'r> {
                     {
                         continue;
                     }
-                    let mut target = &**pattern;
-                    while let Val::Composite(Shape::Reference { .. }, inner) = target {
-                        target = inner.first()?;
-                    }
-                    if self.match_value(target, &ty, &mut Bindings::default(), &mut budget)
-                        != Fit::No
-                    {
+                    if candidates.iter().any(|candidate| {
+                        self.match_value(pattern, candidate, &mut Bindings::default(), &mut budget)
+                            != Fit::No
+                    }) {
                         return None;
                     }
                 }
