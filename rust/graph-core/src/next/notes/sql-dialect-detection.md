@@ -340,8 +340,12 @@ SQLite's trigger headers) do not run, so `rest` must be text the grammar can rea
 and for the linker. Where the two notes differ, that one is newer.
 
 `shared::entity_at` builds a declaration. A table, a view and an index get their
-whole text as signature, as where the grammar reads them, so that a new column is a
-changed signature. Everything else gets its first line, because the text goes on
+whole text as signature, so that a new column is a changed signature. Where the
+grammar reads them the signature also has the comments. Here it has those only if
+the reader passes them in, and most readers pass text without comments. So
+BigQuery, ClickHouse, Databricks, Db2, DuckDB, Hive, PostgreSQL, Redshift,
+Snowflake, SQLite, Teradata and Trino have no comments in these signatures.
+Everything else gets its first line, because the text goes on
 with a body. A reader that knows where a routine's header ends has to set the
 signature itself.
 Only a function or procedure has parameters. `params` in `link/flows.rs` says so for
