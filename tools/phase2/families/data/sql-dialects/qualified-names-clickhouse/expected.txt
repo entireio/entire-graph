@@ -1,0 +1,16 @@
+# Names and qualifiers compared with ClickHouse/ClickHouse docs/reference/syntax.mdx (quoting, case) and
+# src/Parsers/ParserCreateFunctionQuery.cpp (a function name has one part).
+# No engine has run these files.
+table hr.eu.t
+table hr.far
+table hr.t
+table other.far
+table other.solo
+table other.t
+view hr.v
+view other.run_far
+view other.run_solo
+view other.v
+USES_TYPE hr.v -> hr.eu.t
+USES_TYPE other.run_far -> hr.far
+USES_TYPE other.v -> hr.t

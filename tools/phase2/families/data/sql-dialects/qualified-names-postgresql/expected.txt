@@ -1,0 +1,34 @@
+# Checked on PostgreSQL 18.4: pg_depend with each body written as RETURN, and run_path by its
+# value at run time. run_lone and run_solo are rejected there, because nothing defines their callee.
+function hr.dot
+function hr.eu.dot
+function hr.far
+function hr.fn
+function hr.lone
+function hr.path_fn
+function hr.run_dot
+function hr.run_hr
+function hr.run_lone
+function hr.run_other
+function hr.run_path
+function hr.sync
+function other.far
+function other.fn
+function other.path_fn
+function other.run_far
+function other.run_solo
+function other.solo
+function other.sync
+table hr.eu.t
+table hr.t
+table other.t
+view hr.v
+view other.v
+CALLS hr.run_dot -> hr.eu.dot
+CALLS hr.run_hr -> hr.fn
+CALLS hr.run_other -> other.fn
+CALLS hr.run_path -> other.path_fn
+CALLS hr.sync -> other.sync
+CALLS other.run_far -> hr.far
+USES_TYPE hr.v -> hr.eu.t
+USES_TYPE other.v -> hr.t
