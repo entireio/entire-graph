@@ -547,3 +547,7 @@ fn a_routine_and_a_template_block_keep_their_first_line() {
         assert_eq!(e.signature, expected);
     }
 }
+
+#[cfg(test)]
+#[path = "signature_tests.rs"]
+mod signature_tests;
