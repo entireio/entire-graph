@@ -12,6 +12,43 @@ mod http;
 #[path = "ruby_links/literals.rs"]
 mod literals;
 
+// Parentheses may contain comments without supplying an argument.
+// A block (including &block in the argument list) is never transparent.
+fn empty_call(call: Node) -> bool {
+    !call.has_error()
+        && call.field(b"block").is_none()
+        && call
+            .field(b"arguments")
+            .is_none_or(|args| args.children().into_iter().all(|n| n.ty() == b"comment"))
+}
+
+// Single-expression grouping and a zero-argument freeze preserve the
+// receiver. A sequence may change bindings, so never pick its last item.
+fn unwrapped(mut node: Node, src: &[u8]) -> Option<Node> {
+    loop {
+        match node.ty() {
+            b"parenthesized_statements" => {
+                let mut expressions = node.children().into_iter().filter(|n| n.ty() != b"comment");
+                node = expressions.next()?;
+                if expressions.next().is_some() {
+                    return None;
+                }
+            }
+            b"call"
+                if node
+                    .field(b"method")
+                    .is_some_and(|m| m.text(src) == b"freeze") =>
+            {
+                if !empty_call(node) {
+                    return None;
+                }
+                node = node.field(b"receiver")?;
+            }
+            _ => return Some(node),
+        }
+    }
+}
+
 // Fast only needs masks where the route scanner could produce a
 // handler. Reuse its candidate matcher, then let the tree decide
 // which calls are outbound. Full also needs SQL and argument-less syntax.
@@ -153,6 +190,8 @@ pub(crate) fn resolve(
                 inner
             } else if matches!(child.ty(), b"block" | b"do_block") {
                 literals::block_context(node, src)
+            } else if sql {
+                literals::receiver_context(node, src, used)
             } else {
                 used
             };
@@ -264,7 +303,7 @@ fn mapping(class: Node, src: &[u8]) -> Option<Site> {
     if values.next().is_some() {
         return None;
     }
-    let name = literals::plain(value, src)?;
+    let name = literals::plain(unwrapped(value, src)?, src)?;
     if name.split('.').any(str::is_empty) {
         return None;
     }

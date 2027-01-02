@@ -112,3 +112,9 @@ Requests follow the active binding and belong to the method, module, task or tes
 - HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:session
 - HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:key
 - HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/write-body
++ HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/frozen
+- HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/with-argument
+- HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/with-block
+- HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/transformed
++ USES_TYPE Ruby:api.rb:method:FrozenLiterals.load -> SQL:schema.sql:table:books
+- USES_TYPE Ruby:api.rb:method:FrozenLiterals.load -> SQL:schema.sql:table:notes

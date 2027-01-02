@@ -252,6 +252,7 @@ fn operands(node: Node, src: &[u8]) -> Vec<Node> {
     let mut out = Vec::new();
     let mut stack = vec![node];
     while let Some(n) = stack.pop() {
+        let n = unwrapped(n, src).unwrap_or(n);
         if operator(n, src, b"+") {
             stack.extend(n.field(b"right"));
             stack.extend(n.field(b"left"));
@@ -330,6 +331,12 @@ fn logger(mut node: Node, src: &[u8]) -> bool {
 pub(super) fn block_context(call: Node, src: &[u8]) -> Use {
     if call
         .field(b"method")
+        .is_some_and(|m| statement_wrapper(m.text(src)))
+    {
+        return Use::Data;
+    }
+    if call
+        .field(b"method")
         .is_some_and(|m| log_method(m.text_str(src)))
         && call
             .field(b"receiver")
@@ -353,8 +360,9 @@ fn called(name: &str, outer: Use) -> Use {
         | "sync_exec_prepared"
         | "send_query_prepared" => return Use::Data,
         // These hand the text on to whatever takes their result.
-        "format" | "sprintf" | "strip" | "squish" | "join" | "concat" | "to_s" | "replace"
-        | "freeze" => return outer,
+        "format" | "sprintf" | "join" | "concat" | "replace" => return outer,
+        // A no-argument string wrapper can pass on its receiver, never its arguments.
+        "freeze" | "strip" | "squish" | "to_s" => return Use::Data,
         "_" | "t" | "tr" | "gettext" | "translate" | "describe" | "it" | "test" | "context"
         | "puts" | "p" | "pp" | "fail" | "equal" | "require" | "skip" | "abort" | "raise"
         | "deprecated" => return Use::Prose,
@@ -439,6 +447,32 @@ fn statement_keyword(n: Node, src: &[u8]) -> bool {
         })
 }
 
+fn statement_wrapper(method: &[u8]) -> bool {
+    matches!(method, b"freeze" | b"strip" | b"squish" | b"to_s")
+}
+
+// Only known string wrappers preserve the statement in a query position.
+// Continue visiting other receivers as data so nested queries still run.
+pub(super) fn receiver_context(call: Node, src: &[u8], outer: Use) -> Use {
+    let Some(method) = call.field(b"method") else {
+        return outer;
+    };
+    let name = method.text(src);
+    if statement_wrapper(name) {
+        if empty_call(call) {
+            outer
+        } else {
+            Use::Data
+        }
+    } else if matches!(outer, Use::Query | Use::Verb)
+        && !matches!(name, b"join" | b"concat" | b"format" | b"sprintf")
+    {
+        Use::Data
+    } else {
+        outer
+    }
+}
+
 // Inspect only direct arguments. A later array or hash can carry binds,
 // including SQL-looking text. Nested calls get their own context on visit.
 fn wrapper_statement(mut n: Node, src: &[u8]) -> bool {
@@ -462,9 +496,9 @@ fn wrapper_statement(mut n: Node, src: &[u8]) -> bool {
                 n = left;
             }
             b"call"
-                if n.field(b"method").is_some_and(|m| {
-                    matches!(m.text(src), b"freeze" | b"strip" | b"squish" | b"to_s")
-                }) =>
+                if n.field(b"method")
+                    .is_some_and(|m| statement_wrapper(m.text(src)))
+                    && empty_call(n) =>
             {
                 let Some(receiver) = n.field(b"receiver") else {
                     return false;

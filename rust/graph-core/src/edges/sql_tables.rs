@@ -346,6 +346,61 @@ end"#,
     }
 
     #[test]
+    fn ruby_freeze_preserves_only_an_unmodified_receiver() {
+        let sources = [
+            ("schema.sql", "CREATE TABLE users(id int); CREATE TABLE books(id int); CREATE TABLE payload(id int);"),
+            ("client.rb", r#"class Reader
+  self.table_name = "users".freeze()
+  def load(db, arg)
+    HTTP.get("/users".freeze())
+    HTTP.get("/plain".freeze)
+    HTTP.get(("/nested".freeze()).freeze( # no arguments
+    ))
+    HTTP.get("/ignored".freeze(arg))
+    HTTP.get("/proc".freeze(&arg))
+    HTTP.get("/block".freeze { arg })
+    HTTP.get("/other".reverse())
+    db.execute("SELECT * ".freeze() + "FROM books".freeze)
+    run_query(db, "SELECT * FROM users".freeze())
+    db.execute("SELECT * FROM payload".freeze(arg))
+    db.execute("SELECT * FROM payload".freeze { arg })
+    db.execute("SELECT * FROM payload".reverse())
+    run_query(db, "SELECT * FROM payload".strip(arg))
+    db.execute(arg, "SELECT * FROM payload".freeze())
+  end
+end"#),
+        ];
+        let mut paths: Vec<_> = links(true, &sources, "HTTP_CALLS")
+            .into_iter()
+            .map(|r| r.to_id)
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "external:route:/nested",
+                "external:route:/plain",
+                "external:route:/users"
+            ]
+        );
+        let mut reads: Vec<_> = dependencies(true, &sources)
+            .into_iter()
+            .map(|r| {
+                format!(
+                    "{} {}",
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap()
+                )
+            })
+            .collect();
+        reads.sort();
+        assert_eq!(
+            reads,
+            ["Reader users", "Reader.load books", "Reader.load users"]
+        );
+    }
+
+    #[test]
     fn ruby_request_contract_selects_verbs_and_targets() {
         let rows = links(
             true,

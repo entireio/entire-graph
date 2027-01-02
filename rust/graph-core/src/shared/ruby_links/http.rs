@@ -1,6 +1,6 @@
 //! Ruby fetch also reads environment variables, hashes and caches.
 //! Choose the request target from the receiver and method together.
-use super::{literals::plain, HashMap, Node};
+use super::{empty_call, literals::plain, unwrapped, HashMap, Node};
 
 #[derive(Default)]
 pub(super) struct Bindings {
@@ -74,7 +74,7 @@ impl Flow {
                 } else {
                     // With no else, the path that skips the body keeps its input.
                     flow.paths = 1;
-                    if let Some(test) = n.field(b"condition").and_then(unwrapped) {
+                    if let Some(test) = n.field(b"condition").and_then(|n| unwrapped(n, src)) {
                         let guard = match n.ty() {
                             b"unless" | b"unless_modifier" => Some(test),
                             _ if test.ty() == b"call"
@@ -201,19 +201,6 @@ fn api(name: &str) -> Option<Value> {
     .iter()
     .any(|v| name.eq_ignore_ascii_case(v))
     .then_some(Value::Client)
-}
-
-// Parentheses around one expression preserve its value. A sequence
-// can change bindings, so do not select an expression from it.
-fn unwrapped(mut node: Node) -> Option<Node> {
-    while node.ty() == b"parenthesized_statements" {
-        let mut expressions = node.children().into_iter().filter(|n| n.ty() != b"comment");
-        node = expressions.next()?;
-        if expressions.next().is_some() {
-            return None;
-        }
-    }
-    Some(node)
 }
 
 pub(super) struct Request {
@@ -705,7 +692,9 @@ impl Bindings {
     }
 
     fn net_http_class(&self, n: Node, src: &[u8]) -> bool {
-        let Some(n) = unwrapped(n) else { return false };
+        let Some(n) = unwrapped(n, src) else {
+            return false;
+        };
         match n.ty() {
             b"scope_resolution" => self.lookup(n, src).map_or_else(
                 || {
@@ -790,17 +779,18 @@ impl Bindings {
     }
 
     fn client(&self, n: Node, src: &[u8]) -> Option<Value> {
-        let mut n = unwrapped(n)?;
+        let mut n = unwrapped(n, src)?;
         while n.ty() == b"call" {
             if self.session(n, src) {
                 return n.field(b"block").is_none().then_some(Value::Client);
             }
-            let (Some(method), Some(receiver)) =
-                (n.field(b"method"), n.field(b"receiver").and_then(unwrapped))
-            else {
+            let (Some(method), Some(receiver)) = (
+                n.field(b"method"),
+                n.field(b"receiver").and_then(|n| unwrapped(n, src)),
+            ) else {
                 return None;
             };
-            if receiver.ty() == b"self" && n.field(b"arguments").is_none() {
+            if receiver.ty() == b"self" && empty_call(n) {
                 return named_client(method.text_str(src));
             }
             // Only follow client-preserving operations to a recognized
@@ -864,7 +854,7 @@ impl Bindings {
     }
 
     fn explicit_verb(&self, node: Node, src: &[u8]) -> Option<&'static str> {
-        let node = unwrapped(node)?;
+        let node = unwrapped(node, src)?;
         if node.ty() == b"simple_symbol" {
             return verb(node.text_str(src).strip_prefix(':')?);
         }
@@ -873,7 +863,7 @@ impl Bindings {
 
     pub(super) fn targets(&self, request: Request, src: &[u8], mut emit: impl FnMut(&str, &str)) {
         let mut args = arguments(request.arguments).peekable();
-        let Some(first) = args.peek().copied().and_then(unwrapped) else {
+        let Some(first) = args.peek().copied().and_then(|n| unwrapped(n, src)) else {
             return;
         };
         let mut send = |method: &str, node| {
@@ -953,7 +943,7 @@ impl Bindings {
     }
 
     fn literal<'a>(&'a self, node: Node, src: &'a [u8]) -> Option<std::borrow::Cow<'a, str>> {
-        let node = unwrapped(node)?;
+        let node = unwrapped(node, src)?;
         if variable(node) || matches!(node.ty(), b"constant" | b"scope_resolution") {
             match self.lookup(node, src) {
                 Some(Value::Text(value)) => Some(std::borrow::Cow::Borrowed(value.as_str())),
@@ -1013,7 +1003,7 @@ impl Bindings {
             if path.len() > 8192 {
                 return None;
             }
-            let part = unwrapped(part)?;
+            let part = unwrapped(part, src)?;
             match part.ty() {
                 b"binary" if part.field(b"operator")?.text(src) == b"+" => {
                     parts.push(part.field(b"right")?);
@@ -1031,7 +1021,7 @@ impl Bindings {
                 }
                 b"call" => {
                     let method = part.field(b"method")?.text(src);
-                    let receiver = part.field(b"receiver").and_then(unwrapped);
+                    let receiver = part.field(b"receiver").and_then(|n| unwrapped(n, src));
                     if method == b"join" {
                         if let Some(array) = receiver.filter(|r| r.ty() == b"array") {
                             join_array(self, part, array, src, &mut path)?;
@@ -1041,10 +1031,6 @@ impl Bindings {
                             path.push_str(&self.join_uri(part, src)?);
                             continue;
                         }
-                    }
-                    if method == b"freeze" && part.field(b"arguments").is_none() {
-                        parts.push(receiver?);
-                        continue;
                     }
                     if uri_call(part, src) {
                         parts.push(
@@ -1118,7 +1104,7 @@ fn uri_call(call: Node, src: &[u8]) -> bool {
     match method.text(src) {
         b"URI" => receiver.is_none(),
         b"parse" | b"join" => receiver
-            .and_then(unwrapped)
+            .and_then(|n| unwrapped(n, src))
             .is_some_and(|r| matches!(r.text(src), b"URI" | b"::URI")),
         _ => false,
     }

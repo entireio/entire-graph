@@ -646,6 +646,9 @@ method. The resolver follows literal paths through local bindings,
 constants, parentheses, concatenation, URI parsing and literal array joins.
 For example, `HTTP.get(["/api", "users"].join("/"))` requests `/api/users`.
 A dynamic array item or separator makes the joined path unknown.
+For literal request paths, SQL statements and table names, `.freeze`
+and `.freeze()` preserve the value. Arguments or a block prevent
+the resolver from treating the call as a literal.
 Relative paths require a known HTTP API, a client constructed from one
 or an alias of that client. A receiver identified only by name needs a
 path starting with `/` or an HTTP or HTTPS URL. Requests keep the verb

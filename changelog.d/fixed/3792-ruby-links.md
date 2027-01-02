@@ -21,4 +21,5 @@ or label before a literal statement. HTTP requests keep relative
 paths, explicit verbs and multiple targets without including headers,
 bodies or lookup defaults. A client name alone no longer turns a key
 into a relative request. Multi-target writes keep each destination.
-Ruby revision 19 refreshes cached dependencies.
+Frozen request paths and SQL literals keep their links with or without
+empty parentheses. Ruby revision 20 refreshes cached dependencies.

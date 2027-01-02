@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 5165
+file "api.rb" 5584
 class Api
   BASE = "/api"
   def request
@@ -210,6 +210,18 @@ class ReceiverEvidence
     copy = agent
     copy.get("inbox")
     HTTPX.post("https://internal/send", "https://internal/save", body: "/write-body")
+  end
+end
+class FrozenLiterals
+  def load(db, arg)
+    HTTP.get("/frozen".freeze())
+    HTTP.get("/with-argument".freeze(arg))
+    HTTP.get("/with-block".freeze { arg })
+    HTTP.get("/transformed".reverse())
+    db.execute("SELECT * ".freeze + "FROM books".freeze())
+    db.execute("SELECT * FROM notes".freeze(arg))
+    db.execute("SELECT * FROM notes".freeze { arg })
+    db.execute("SELECT * FROM notes".reverse())
   end
 end
 

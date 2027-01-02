@@ -60,6 +60,9 @@ cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destination
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:lookup # cache key
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/write-body # named body of a multi-target request
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:token # key lookup on an untyped parameter with no HTTP binding
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/transformed # the literal is reversed before the request
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/with-argument # freeze has a positional argument
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/with-block # the call has a block and is not a transparent wrapper
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.both -> "external:route:/api/fetch/items/\" + ENV.fetch(\"X" # the route ends before the concatenated lookup and remains as /api/fetch/items/
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached # cache lookup
