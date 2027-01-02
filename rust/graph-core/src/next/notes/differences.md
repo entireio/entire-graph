@@ -4531,6 +4531,6 @@ The header of a routine goes on after its first line.
 
 - **Old** The signature holds the header up to the body, with `RETURNS INT`.
 - **New** The signature ends with the first line, `CREATE FUNCTION dbo.GetTotal (@id INT)`.
-- **Reference** One function in a directory with the dialect's name. It is cut for SQL Server.
+- **Reference** One function per dialect, each in a directory with the dialect's name. It is cut for SQL Server, MySQL and MariaDB.
 - **Decision** The return type is lost, and so is a parameter on a later line. After a change of either, `diff` reports `body_changed`, and `signature_changed` on the production route. Symbol IDs do not change.
 - **Test** None.
