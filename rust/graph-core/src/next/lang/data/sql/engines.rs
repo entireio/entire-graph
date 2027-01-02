@@ -6,6 +6,7 @@
 //! of its own dialect (see `engines_grammar.rs`). One that fails keeps its symbols and
 //! tables and leaves a mark that the shared grammar reports.
 use super::*;
+use std::collections::HashMap;
 use std::ops::Range;
 #[path = "engines_grammar.rs"]
 mod engines_grammar;
@@ -84,9 +85,11 @@ fn tokens(src: &[u8], lex: &Lexical, mut hidden: impl FnMut(Range<usize>)) -> Ve
     let word =
         |b: u8| b == b'_' || !b.is_ascii() || b.is_ascii_alphanumeric() || lex.names.contains(&b);
     let mut out: Vec<Token> = Vec::new();
+    let mut dollars = DollarTags { src, places: None };
     let mut fresh = true;
     let mut i = 0;
     while i < src.len() {
+        visited(1);
         let rest = &src[i..];
         let c = rest[0];
         if c == b'\n' {
@@ -185,7 +188,7 @@ fn tokens(src: &[u8], lex: &Lexical, mut hidden: impl FnMut(Range<usize>)) -> Ve
             } else {
                 Kind::Quoted
             }
-        } else if let Some(end) = lex.dollar_quotes.then(|| dollar_quote(src, i)).flatten() {
+        } else if let Some(end) = lex.dollar_quotes.then(|| dollars.end(i)).flatten() {
             i = end;
             Kind::Literal
         } else if c.is_ascii_digit()
@@ -295,19 +298,43 @@ fn name_parameter(rest: &[u8]) -> Option<usize> {
     (plain && kind[1..].trim_ascii().eq_ignore_ascii_case(b"identifier")).then_some(end + 1)
 }
 
-fn dollar_quote(src: &[u8], at: usize) -> Option<usize> {
-    let tag = src[at..].strip_prefix(b"$")?;
-    let size = tag
-        .iter()
-        .take_while(|b| !b.is_ascii() || b.is_ascii_alphanumeric() || **b == b'_')
-        .count();
-    if tag.get(size) != Some(&b'$') {
-        return None;
+/// Where each mark such as `$tag$` stands. A file can open any number of
+/// quotes that never end, so the search for the end does not read the text.
+struct DollarTags<'a> {
+    src: &'a [u8],
+    places: Option<HashMap<&'a [u8], Vec<usize>>>,
+}
+
+impl<'a> DollarTags<'a> {
+    /// The mark at `at`. Its last dollar can start another one.
+    fn mark(src: &'a [u8], at: usize) -> Option<&'a [u8]> {
+        let tag = src[at..].strip_prefix(b"$")?;
+        let size = tag
+            .iter()
+            .take_while(|b| !b.is_ascii() || b.is_ascii_alphanumeric() || **b == b'_')
+            .count();
+        visited(size + 1);
+        (tag.get(size) == Some(&b'$')).then(|| &src[at..at + size + 2])
     }
-    let tag = &src[at..at + size + 2];
-    let body = at + tag.len();
-    let end = src[body..].windows(tag.len()).position(|w| w == tag)?;
-    Some(body + end + tag.len())
+
+    /// The end of the quote that opens at `at`.
+    fn end(&mut self, at: usize) -> Option<usize> {
+        let src = self.src;
+        let mark = Self::mark(src, at)?;
+        let places = self.places.get_or_insert_with(|| {
+            let mut places = HashMap::<_, Vec<_>>::new();
+            visited(src.len());
+            for at in (0..src.len()).filter(|i| src[*i] == b'$') {
+                if let Some(mark) = Self::mark(src, at) {
+                    places.entry(mark).or_default().push(at);
+                }
+            }
+            places
+        });
+        let places = places.get(mark)?;
+        let next = places.partition_point(|place| *place < at + mark.len());
+        places.get(next).map(|close| close + mark.len())
+    }
 }
 
 /// Blank comments and client commands, and spell escapes the way the scan for
@@ -1945,5 +1972,42 @@ fn calls_keep_every_name_in_its_place() {
             })
             .collect();
         assert_eq!(found, expected, "{text}");
+    }
+}
+
+/// A file can open any number of dollar quotes that never end.
+#[test]
+fn open_dollar_quotes_take_work_that_grows_with_the_text() {
+    for dialect in [
+        SqlDialect::ClickHouse,
+        SqlDialect::DuckDb,
+        SqlDialect::CockroachDb,
+    ] {
+        let lexical = &of(dialect).expect("an engine").lexical;
+        // Each mark is another one.
+        for (open, close) in [("$", "$ x;\n"), ("$", "$"), ("$$", "$ "), ("$a", " ")] {
+            assert_linear("12345678", 8, |text| {
+                let marks = 0..text.len() / 8;
+                let text: String = marks.map(|i| format!("{open}t{i}{close}")).collect();
+                tokens(text.as_bytes(), lexical, |_| {});
+            });
+        }
+    }
+}
+
+/// The index of marks finds what a search of the text would.
+#[test]
+fn a_dollar_quote_ends_at_the_next_mark_of_its_own() {
+    for text in texts(&["$", "a", "b", " "], 8) {
+        let src = text.as_bytes();
+        let mut dollars = DollarTags { src, places: None };
+        for at in 0..src.len() {
+            let end = DollarTags::mark(src, at).and_then(|mark| {
+                let body = at + mark.len();
+                let close = src[body..].windows(mark.len()).position(|w| w == mark)?;
+                Some(body + close + mark.len())
+            });
+            assert_eq!(dollars.end(at), end, "{text:?} at {at}");
+        }
     }
 }
