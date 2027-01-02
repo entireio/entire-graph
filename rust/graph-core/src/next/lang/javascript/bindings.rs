@@ -615,8 +615,7 @@ pub(super) fn collisions<'a>(file: &'a File, bindings: &'a imports::Bindings) ->
         .iter()
         .filter(|s| {
             s.kind == "function"
-                && ((!s.local && resolver::ignored_call(s.name.as_bytes(), false))
-                    || (s.local && local_script))
+                && ((!s.local && resolver::formerly_filtered(&s.name)) || (s.local && local_script))
         })
         .map(|s| s.name.as_str())
         .chain(bindings.keys().map(String::as_str))
@@ -1089,7 +1088,7 @@ impl Calls<'_> {
             return;
         };
         for (name, sites) in uses {
-            if resolver::ignored_call(name.as_bytes(), false)
+            if resolver::formerly_filtered(name)
                 && sites
                     .locals
                     .iter()
@@ -1212,7 +1211,7 @@ impl Calls<'_> {
     fn shadowed_file_function(&self, caller: &Symbol, name: &str) -> bool {
         if !self.file.get(name).is_some_and(|items| {
             items.iter().any(|s| {
-                s.kind == "function"
+                (s.kind == "function" || (s.kind == "class" && resolver::formerly_filtered(name)))
                     && !s.local
                     && (s.container_id.is_empty()
                         || (caller.language == "Svelte"
@@ -1393,7 +1392,7 @@ impl Calls<'_> {
                 .chain(block.find("=>"))
                 .min()
                 .is_some_and(|offset| {
-                    resolver::scan_names(&block[offset + 1..], false, false, false)
+                    resolver::scan_names(&block[offset + 1..], false, &s.language, false)
                         .contains_key(name)
                 }))
     }

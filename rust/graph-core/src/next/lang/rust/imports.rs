@@ -6,11 +6,22 @@ impl File {
     // The Rattle adapter projects a .rt file to a Rust lookup path for the
     // shared link pass. Its immutable ID still identifies the input family.
     pub(crate) fn use_rust_resolver(&self) -> bool {
+        crate::next::use_family(self.call_language())
+    }
+
+    pub(crate) fn call_language(&self) -> &str {
+        if self.language != "Rust" {
+            return &self.language;
+        }
         let projected = self
             .id
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("rt"));
-        crate::next::use_family(if projected { "Rattle" } else { "Rust" })
+        if projected {
+            "Rattle"
+        } else {
+            "Rust"
+        }
     }
 }
 

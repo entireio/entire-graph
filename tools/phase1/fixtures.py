@@ -230,6 +230,10 @@ def fixtures():
 
 SCENARIOS = {
     "javascript": {
+        "builtin-import": {
+            "defs.ts": "export function make() {}",
+            "use.ts": 'import { make } from "./defs";\nfunction run() { make(); }',
+        },
         "three-level": "function outer() { function middle() { function inner() {} } }",
         "shadow": "function leaf() {}\nfunction run(leaf) { leaf(); }",
         "alias": {
@@ -244,6 +248,10 @@ SCENARIOS = {
         "broken": "export function leaf() {}\nfunction run( { leaf();",
     },
     "python": {
+        "builtin-import": {
+            "defs.py": "def close(): pass",
+            "use.py": "from defs import close\ndef run(): close()\ndef shadow(close): close()",
+        },
         "relation-order": '''import json
 def run(x):
     """
@@ -265,6 +273,7 @@ json.loads(x)
         "broken": "def leaf(): pass\ndef run(:\n    leaf()",
     },
     "rust": {
+        "builtin-associated": "struct Store;\nimpl Store { fn new() {} }\nfn run() { Store::new(); }",
         "three-level": "fn outer() { fn middle() { fn inner() {} } }",
         "shadow": "fn leaf() {}\nfn run(leaf: fn()) { leaf(); }",
         "alias": {
@@ -293,6 +302,7 @@ json.loads(x)
         "broken": "fn leaf() {}\nfn run(n: u8)\n    requires { n ≡ \n{ leaf(); }",
     },
     "go": {
+        "builtin-shadow": "package probe\nfunc close() {}\nfunc run() { close(); _ = len(\"x\") }",
         "relation-order": """package demo
 type Reader struct{}
 func (Reader) Read() {}
@@ -404,6 +414,7 @@ public class AssetTest {
         "broken": "class Probe { void Leaf() {} void Run( { Leaf();",
     },
     "swift": {
+        "global-constructor": "class Request {}\nfunc run() { _ = Request() }",
         "three-level": "func outer() { func middle() { func inner() {} } }",
         "shadow": "func leaf() {}\nfunc run(_ leaf: () -> Void) { leaf() }",
         "alias": {

@@ -170,7 +170,14 @@ pub(super) fn select<'a>(
     )
     .ok()?;
     let mut tokens = scip::Tokens::default();
-    resolver::scan_names_with_sites(source, false, false, false, None, Some(&mut tokens));
+    resolver::scan_names_with_sites(
+        source,
+        false,
+        &file.language,
+        false,
+        None,
+        Some(&mut tokens),
+    );
     let mut selected: Option<&Symbol> = None;
     let mut has_string = false;
     let mut has_parameter = false;

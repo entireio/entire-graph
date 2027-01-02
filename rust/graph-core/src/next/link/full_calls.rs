@@ -547,17 +547,13 @@ impl Calls<'_> {
                 "SQL" | "Bash" | "Zsh" => None,
                 _ => tokens.as_mut(),
             };
-            if let Some(calls) = prepared.filter(|_| std::ptr::eq(original, block)) {
+            let language = self.source.call_language();
+            if let Some(calls) =
+                prepared.filter(|_| language == lang && std::ptr::eq(original, block))
+            {
                 calls.names(block, sites.as_mut(), bare)
             } else {
-                resolver::scan_names_with_sites(
-                    block,
-                    false,
-                    lang == "Dart",
-                    false,
-                    sites.as_mut(),
-                    bare,
-                )
+                resolver::scan_names_with_sites(block, false, language, false, sites.as_mut(), bare)
             }
         };
         // A Zig call through a namespace path binds only to what the path
@@ -709,6 +705,18 @@ impl Calls<'_> {
             .map(|from| self.rust_nested_calls(from, block, offset, emit))
             .unwrap_or_default();
         for (name, callback_only) in names {
+            // Only parsed bare calls participate in name lookup. A path
+            // belongs to the module or receiver pass, and macro tokens
+            // alone cannot establish which declaration a call would use.
+            if lang == "Rust"
+                && self.source.use_rust_resolver()
+                && resolver::formerly_filtered(name)
+                && !tokens
+                    .as_mut()
+                    .is_some_and(|t| t.retain_offsets(name, |&pos| self.rust_bare_at(offset + pos)))
+            {
+                continue;
+            }
             if nested.contains(name) {
                 continue;
             }

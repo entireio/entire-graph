@@ -23,8 +23,8 @@ pub(super) fn csharp_fixed_overload<'s>(
 }
 
 impl Calls<'_> {
-    // The shared scan normally discards JavaScript globals such as Map
-    // and Set. Keep one only for an unqualified call to a unique, fixed
+    // Keep the existing safety check for collision-prone names.
+    // Accept only an unqualified call to a unique, fixed
     // signature in this C# type, with no local shadow or partial sibling.
     pub(in crate::edges) fn csharp_bare_names<'s>(
         &self,
@@ -32,9 +32,9 @@ impl Calls<'_> {
         block: &'s str,
         tokens: Option<&mut scip::Tokens>,
     ) -> std::collections::BTreeMap<&'s str, bool> {
-        let mut names = resolver::scan_names_with_sites(block, false, true, false, None, tokens);
+        let mut names = resolver::scan_names_with_sites(block, false, "C#", false, None, tokens);
         names.retain(|name, _| {
-            if !resolver::ignored_call(name.as_bytes(), false) {
+            if !resolver::formerly_filtered(name) {
                 return true;
             }
             let (Some(caller), Some(group)) = (from, self.file.get(*name)) else {

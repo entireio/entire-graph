@@ -343,7 +343,7 @@ impl<'a> Project<'a> {
             let mut names = resolver::scan_names_with_sites(
                 direct_code,
                 false,
-                false,
+                "F#",
                 false,
                 None,
                 tokens.as_mut(),

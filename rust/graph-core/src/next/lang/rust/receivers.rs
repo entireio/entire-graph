@@ -234,6 +234,8 @@ pub(crate) struct Facts {
     pub associated: Vec<Associated>,
     /// Call names bound to parameters, generic type paths or explicit standard library paths.
     pub nonlocal_calls: Vec<usize>,
+    /// Parsed, unqualified calls of names previously skipped by the scanner.
+    pub bare_calls: Vec<usize>,
     /// Named field types keyed by the end of their declaration. Paths
     /// are resolved in the declaring module, including local use aliases.
     pub fields: Vec<(usize, TypeRef)>,
@@ -869,6 +871,7 @@ struct Syntax {
     places: places::Places,
     associated: Vec<PendingAssociated>,
     nonlocal_calls: Vec<usize>,
+    bare_calls: Vec<usize>,
     standard_paths: Vec<(usize, Vec<String>, usize)>,
     fields: Vec<(usize, PendingReturn)>,
     tuple_fields: Vec<((usize, usize), PendingReturn)>,
@@ -913,6 +916,7 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
     let mut pending = Vec::new();
     let mut associated = Vec::new();
     let mut nonlocal_calls = Vec::new();
+    let mut bare_calls = Vec::new();
     let mut standard_paths = Vec::new();
     let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
     let mut returns = Vec::new();
@@ -1121,6 +1125,12 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
                         && text(callee, src).is_some_and(|name| cx.parameters.contains(&name))
                     {
                         nonlocal_calls.push(callee.start());
+                    } else if selected
+                        && callee.ty() == b"identifier"
+                        && std::str::from_utf8(callee.text(src))
+                            .is_ok_and(crate::edges::resolver::formerly_filtered)
+                    {
+                        bare_calls.push(callee.start());
                     } else if callee.ty() == b"scoped_identifier" {
                         if let (Some(path), Some(name)) =
                             (callee.field(b"path"), callee.field(b"name"))
@@ -1253,6 +1263,7 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
         places,
         associated,
         nonlocal_calls,
+        bare_calls,
         standard_paths,
         fields,
         tuple_fields,
@@ -1305,6 +1316,7 @@ pub(crate) fn facts(
         mut places,
         associated,
         mut nonlocal_calls,
+        mut bare_calls,
         standard_paths,
         fields,
         tuple_fields,
@@ -1360,6 +1372,8 @@ pub(crate) fn facts(
     }
     nonlocal_calls.sort_unstable();
     out.nonlocal_calls = nonlocal_calls;
+    bare_calls.sort_unstable();
+    out.bare_calls = bare_calls;
     out.macros = macros;
     let mut variant_sites: Vec<_> = variant_sites
         .into_iter()

@@ -79,7 +79,7 @@ pub(crate) fn recursion(
     resolver::scan_names_with_sites(
         text,
         rules.script != Script::None,
-        rules.names == Names::Dart,
+        lang,
         false,
         None,
         Some(&mut tokens),
@@ -253,6 +253,8 @@ impl Calls<'_> {
         let masked = rules.mask.and_then(|mask| mask(self, block, offset));
         let block = masked.as_deref().unwrap_or(block);
         let julia_mask = (rules.names == Names::Julia).then(|| julia::mask(block));
+        let mut rust_sites =
+            (lang == "Rust" && self.source.use_rust_resolver()).then(scip::Tokens::default);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if rules.names == Names::Namespaced {
@@ -264,11 +266,13 @@ impl Calls<'_> {
         } else if rules.pass == FilePass::Go {
             full_go::bare_names(self.source, &self.file, block, false, None)
         } else {
-            resolver::scan_names(
+            resolver::scan_names_with_sites(
                 block,
                 false,
-                rules.names == Names::Dart,
+                self.source.call_language(),
                 rules.names == Names::Python,
+                None,
+                rust_sites.as_mut(),
             )
         };
         // A Zig call through a namespace path binds only to what the path
@@ -316,6 +320,14 @@ impl Calls<'_> {
         }
         let fixed_calls = rules.fixed_calls;
         for (name, callback_only) in names {
+            if let Some(sites) = rust_sites
+                .as_ref()
+                .filter(|_| resolver::formerly_filtered(name))
+            {
+                if !self.rust_fast_calls(from, name, offset, sites.offsets(name), emit) {
+                    continue;
+                }
+            }
             if rules.script != Script::None && name.contains('.') {
                 self.namespace_call(from, name, emit);
                 continue;

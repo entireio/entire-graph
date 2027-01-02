@@ -451,16 +451,96 @@ fn skip_back(s: &[u8], mut i: usize) -> usize {
     i
 }
 
-pub(crate) fn ignored_call(name: &[u8], dart: bool) -> bool {
-    match name {
-        b"if" | b"for" | b"while" | b"switch" | b"catch" | b"function" | b"return" | b"typeof"
-        | b"sizeof" | b"append" | b"cap" | b"close" | b"complex" | b"copy" | b"delete"
-        | b"imag" | b"len" | b"make" | b"new" | b"panic" | b"print" | b"println" | b"real"
-        | b"recover" => true,
-        b"Array" | b"Boolean" | b"Date" | b"Error" | b"Map" | b"Math" | b"Number" | b"Object"
-        | b"Promise" | b"RegExp" | b"Request" | b"Response" | b"Set" | b"String" | b"URL"
-        | b"URLSearchParams" => !dart,
-        _ => false,
+// Syntax is filtered before lookup. Built-ins are ordinary identifiers:
+// a declaration or an import can shadow one. The two name sets below
+// describe the old scanner for unselected families in a mixed request.
+fn keyword(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"if"
+            | b"for"
+            | b"while"
+            | b"switch"
+            | b"catch"
+            | b"function"
+            | b"return"
+            | b"typeof"
+            | b"sizeof"
+    )
+}
+
+fn go_builtin(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"append"
+            | b"cap"
+            | b"close"
+            | b"complex"
+            | b"copy"
+            | b"delete"
+            | b"imag"
+            | b"len"
+            | b"make"
+            | b"new"
+            | b"panic"
+            | b"print"
+            | b"println"
+            | b"real"
+            | b"recover"
+    )
+}
+
+fn script_global(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"Array"
+            | b"Boolean"
+            | b"Date"
+            | b"Error"
+            | b"Map"
+            | b"Math"
+            | b"Number"
+            | b"Object"
+            | b"Promise"
+            | b"RegExp"
+            | b"Request"
+            | b"Response"
+            | b"Set"
+            | b"String"
+            | b"URL"
+            | b"URLSearchParams"
+    )
+}
+
+pub(crate) fn formerly_filtered(name: &str) -> bool {
+    go_builtin(name.as_bytes()) || script_global(name.as_bytes())
+}
+
+#[derive(Clone, Copy)]
+enum CallFilter {
+    Scoped,
+    Legacy { allow_globals: bool },
+}
+
+impl CallFilter {
+    fn for_language(language: &str) -> Self {
+        if crate::next::use_family(language) {
+            Self::Scoped
+        } else {
+            Self::Legacy {
+                allow_globals: matches!(language, "Dart" | "C#" | "Go"),
+            }
+        }
+    }
+
+    fn excludes(self, name: &[u8]) -> bool {
+        keyword(name)
+            || match self {
+                Self::Scoped => false,
+                Self::Legacy { allow_globals } => {
+                    go_builtin(name) || (!allow_globals && script_global(name))
+                }
+            }
     }
 }
 
@@ -469,7 +549,7 @@ pub(crate) fn ignored_call(name: &[u8], dart: bool) -> bool {
 // with the letter and digit classes widened by name_start and name_char to
 // identifiers outside ASCII. Note the word boundary before '$' and the lack
 // of a space after '>'.
-fn bare_calls(s: &[u8], dart: bool, out: &mut Vec<Text>) {
+fn bare_calls(s: &[u8], filter: CallFilter, out: &mut Vec<Text>) {
     let mut i = 0;
     let mut generic_end = 0;
     while i < s.len() {
@@ -509,7 +589,7 @@ fn bare_calls(s: &[u8], dart: bool, out: &mut Vec<Text>) {
         }
         i = pos + 1;
         let before = skip_back(s, start);
-        if (before > 0 && s[before - 1] == b'.') || ignored_call(&s[start..end], dart) {
+        if (before > 0 && s[before - 1] == b'.') || filter.excludes(&s[start..end]) {
             continue;
         }
         out.push(Text {
@@ -658,7 +738,13 @@ pub unsafe extern "C" fn rust_call_names(
     };
     let mut out = Vec::new();
     if args == 0 {
-        bare_calls(s, dart != 0, &mut out)
+        bare_calls(
+            s,
+            CallFilter::Legacy {
+                allow_globals: dart != 0,
+            },
+            &mut out,
+        )
     } else {
         js_args(s, &mut out)
     }
@@ -708,7 +794,7 @@ pub(crate) fn scan_php_names<'a>(
 ) {
     let bytes = masked.as_bytes();
     let mut spans = Vec::new();
-    bare_calls(bytes, false, &mut spans);
+    bare_calls(bytes, CallFilter::for_language("PHP"), &mut spans);
     let mut names = Vec::new();
     let mut constructors = std::collections::BTreeSet::new();
     for token in spans {
@@ -726,13 +812,13 @@ pub(crate) fn scan_php_names<'a>(
 // Safe, allocation-bounded scanner entry point for the standalone provider.
 // Spans refer to the unmasked source. Masking preserves byte positions.
 #[cfg(feature = "standalone")]
-pub(crate) fn scan_names(
-    content: &str,
+pub(crate) fn scan_names<'a>(
+    content: &'a str,
     javascript: bool,
-    dart: bool,
+    language: &str,
     masked: bool,
-) -> std::collections::BTreeMap<&str, bool> {
-    scan_names_with_sites(content, javascript, dart, masked, None, None)
+) -> std::collections::BTreeMap<&'a str, bool> {
+    scan_names_with_sites(content, javascript, language, masked, None, None)
 }
 
 // A component's top-level block spans the whole file. Retain the first
@@ -741,7 +827,7 @@ pub(crate) fn scan_names(
 pub(crate) fn scan_names_with_sites<'a>(
     content: &'a str,
     javascript: bool,
-    dart: bool,
+    language: &str,
     masked: bool,
     sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
     mut tokens: Option<&mut super::scip::Tokens>,
@@ -755,7 +841,7 @@ pub(crate) fn scan_names_with_sites<'a>(
         &scratch[..]
     };
     let mut spans = Vec::new();
-    bare_calls(bytes, dart, &mut spans);
+    bare_calls(bytes, CallFilter::for_language(language), &mut spans);
     let mut names = collect_names(content, &spans, sites, tokens.as_deref_mut());
     spans.clear();
     if javascript {
@@ -823,7 +909,11 @@ impl Prepared {
             language,
             "Go" | "Python" | "C#" | "Scala" | "Clojure" | "ClojureScript"
         ) {
-            bare_calls(masked.as_bytes(), language == "Dart", &mut spans);
+            bare_calls(
+                masked.as_bytes(),
+                CallFilter::for_language(language),
+                &mut spans,
+            );
         }
         Self { masked, spans }
     }

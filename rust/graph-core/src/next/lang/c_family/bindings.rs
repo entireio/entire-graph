@@ -689,7 +689,14 @@ impl<'a> Resolver<'a> {
             let mut names = if let Some(calls) = prepared.filter(|_| cpp.is_none()) {
                 calls.names(input, None, tokens.as_mut())
             } else {
-                resolver::scan_names_with_sites(input, false, false, fields, None, tokens.as_mut())
+                resolver::scan_names_with_sites(
+                    input,
+                    false,
+                    &file.language,
+                    fields,
+                    None,
+                    tokens.as_mut(),
+                )
             };
             for (&name, invocations) in &parsed {
                 // Supplement the ordinary scanner only for namespace
@@ -763,7 +770,7 @@ impl<'a> Resolver<'a> {
                             resolver::scan_names_with_sites(
                                 masked,
                                 false,
-                                false,
+                                &file.language,
                                 true,
                                 None,
                                 Some(&mut found),

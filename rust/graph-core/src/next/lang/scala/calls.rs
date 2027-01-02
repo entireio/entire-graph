@@ -40,7 +40,7 @@ impl crate::edges::Calls<'_> {
                 continue;
             };
             if self.source.content.get(site.clone()) != Some(name.as_bytes())
-                || resolver::ignored_call(name.as_bytes(), false)
+                || (!crate::next::use_family("Scala") && resolver::formerly_filtered(name))
             {
                 continue;
             }

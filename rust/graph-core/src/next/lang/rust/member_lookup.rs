@@ -440,6 +440,53 @@ impl<'a> Calls<'a> {
         selected
     }
 
+    // Fast has no separate receiver pass. A parsed path selecting one
+    // same-file declaration is an exact call. Unknown owners cannot bind
+    // by the last segment. Leave any bare calls for ordinary name lookup.
+    pub(in crate::edges) fn rust_fast_calls(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        offset: usize,
+        sites: &[usize],
+        emit: &mut dyn FnMut(Relation),
+    ) -> bool {
+        let mut bare = false;
+        for &pos in sites {
+            let at = offset + pos;
+            if self.rust_bare_at(at) {
+                bare = true;
+                continue;
+            }
+            let Some(from) = from else { continue };
+            let Some(to) = self.rust_selected_factory_at(at) else {
+                continue;
+            };
+            if to.file_path == self.source.path
+                && to.id != from.id
+                && to.name == name
+                && self.rust_factory_owned_by(from, at)
+            {
+                let mut edge = resolved_call(
+                    from,
+                    to,
+                    0.92,
+                    "Rust associated call resolved to same-file declaration",
+                    "file",
+                    "exact",
+                );
+                self.call_site(&mut edge, Some(from), name);
+                emit(edge);
+            }
+        }
+        bare
+    }
+
+    pub(in crate::edges) fn rust_bare_at(&self, at: usize) -> bool {
+        self.rust_facts(&self.source.path)
+            .is_some_and(|facts| facts.bare_calls.binary_search(&at).is_ok())
+    }
+
     pub(in crate::edges::full_calls) fn rust_nonlocal_at(&self, at: usize) -> bool {
         self.rust_facts(&self.source.path)
             .is_some_and(|facts| facts.nonlocal_calls.binary_search(&at).is_ok())

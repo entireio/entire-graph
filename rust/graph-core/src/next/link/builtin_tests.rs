@@ -1,0 +1,121 @@
+//! Direct calls whose names also occur in a language's predeclared scope.
+use crate::model::{File, Inventory};
+use std::collections::BTreeSet;
+
+fn calls(language: &str, full: bool, sources: &[(&str, &str)]) -> BTreeSet<String> {
+    let mut inv = Inventory {
+        full,
+        files: sources
+            .iter()
+            .map(|&(path, source)| File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: language.into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut result = BTreeSet::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                if !full {
+                    assert!(
+                        matches!(
+                            r.resolution.as_str(),
+                            "exact" | "package" | "import_resolved"
+                        ),
+                        "fast would withhold {}",
+                        r.to_id
+                    );
+                }
+                let short = |id: &str| id.rsplit(':').next().unwrap_or_default().to_owned();
+                result.insert(format!(
+                    "{} {} {}",
+                    short(&r.from_id),
+                    r.kind,
+                    short(&r.to_id)
+                ));
+            }
+        },
+        None,
+    );
+    result
+}
+
+#[test]
+fn builtin_imports_respect_lexical_scope() {
+    for full in [false, true] {
+        for (lang, sources) in [
+            ("Python", [
+                ("defs.py", "def close(): pass\ndef make(): pass\ndef copy(): pass\ndef append(): pass\n"),
+                ("run.py", "from defs import close, make, copy, append\ndef run(): close(); make(); copy(); append()\ndef shadow(close): close()\n"),
+            ]),
+            ("TypeScript", [
+                ("defs.ts", "export function close() {}\nexport function make() {}\nexport function copy() {}\nexport function append() {}\n"),
+                ("run.ts", "import {close, make, copy, append} from './defs';\nfunction run() { close(); make(); copy(); append(); }\nfunction shadow(make: () => void) { make(); }\n"),
+            ]),
+        ] {
+            assert_eq!(
+                calls(lang, full, &sources),
+                ["close", "make", "copy", "append"].map(|name| format!("run CALLS {name}")).into(),
+                "{lang} full={full}"
+            );
+        }
+    }
+}
+
+#[test]
+fn builtin_go_package_shadows_only_in_scope() {
+    for full in [false, true] {
+        let sources = [
+            ("a/defs.go", "package a\nfunc close() {}\nfunc Map() {}\n"),
+            ("a/run.go", "package a\nfunc run() { close(); Map(); _ = len(\"x\") }\nfunc shadow(close func()) { close() }\n"),
+            ("b/other.go", "package b\nfunc len(s string) int { return 0 }\nfunc drain(c chan int) { close(c) }\n"),
+        ];
+        assert_eq!(
+            calls("Go", full, &sources),
+            ["run CALLS close".into(), "run CALLS Map".into()].into(),
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn builtin_globals_construct_user_types() {
+    for (lang, path, text) in [
+        ("Python", "use.py", "class Map: pass\nclass Request: pass\nclass Error: pass\ndef run(): Map(); Request(); Error()\n"),
+        ("Java", "Use.java", "class Map {}\nclass Request {}\nclass Error {}\nclass Use { void run() { new Map(); new Request(); new Error(); } }\n"),
+        ("Kotlin", "Use.kt", "class Map\nclass Request\nclass Error\nfun run() { Map(); Request(); Error() }\n"),
+        ("Swift", "Use.swift", "class Map {}\nclass Request {}\nclass Error {}\nfunc run() { _ = Map(); _ = Request(); _ = Error() }\n"),
+        ("TypeScript", "use.ts", "export class Map {}\nclass Request {}\nclass Error {}\nfunction run() { new Map(); new Request(); new Error(); }\nfunction shadow(Map: new () => object) { new Map(); }\n"),
+    ] {
+        for full in [false, true] {
+            let caller = if lang == "Java" { "Use.run" } else { "run" };
+            assert_eq!(
+                calls(lang, full, &[(path, text)]),
+                ["Map", "Request", "Error"].map(|name| format!("{caller} CONSTRUCTS {name}")).into(),
+                "{lang} full={full}"
+            );
+        }
+    }
+}
+
+#[test]
+fn builtin_associated_functions_bind_to_their_type() {
+    let source = "struct Store;\nimpl Store { fn new() {} fn open() {} fn close() {} fn copy() {} fn make() {} }\nfn run() { Store::new(); Store::open(); Store::close(); Store::copy(); Store::make(); }\nfn nested() { let _ = vec![String::new()]; }\n";
+    for full in [false, true] {
+        let other = "fn unrelated() { let _ = String::new(); }\n";
+        assert_eq!(
+            calls("Rust", full, &[("lib.rs", source), ("other.rs", other)]),
+            ["new", "open", "close", "copy", "make"]
+                .map(|n| format!("run CALLS Store.{n}"))
+                .into(),
+            "full={full}"
+        );
+    }
+}

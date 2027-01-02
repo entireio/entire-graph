@@ -70,7 +70,7 @@ impl<'a> Calls<'a> {
                 if let Some(t) = class {
                     owner = &t.id
                 }
-                for name in resolver::scan_names(block, false, false, false).into_keys() {
+                for name in resolver::scan_names(block, false, "Kotlin", false).into_keys() {
                     if name == from.name || !self.targets(Some(from), name, false).is_empty() {
                         continue;
                     }

@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions.
+leaving 245 active decisions. Five call and constructor probes bring the total to 250.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -19,28 +19,28 @@ Agreement alone does not establish correctness.
 | [data](#family-data) | 7 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
-| [go](#family-go) | 16 | 0 | 2 | 0 |
+| [go](#family-go) | 17 | 0 | 2 | 0 |
 | [hcl](#family-hcl) | 1 | 0 | 0 | 0 |
-| [javascript](#family-javascript) | 26 | 0 | 7 | 3 |
+| [javascript](#family-javascript) | 27 | 0 | 7 | 3 |
 | [jvm](#family-jvm) | 34 | 0 | 3 | 3 |
 | [markup](#family-markup) | 10 | 0 | 1 | 1 |
 | [php](#family-php) | 12 | 0 | 0 | 0 |
-| [python](#family-python) | 19 | 0 | 1 | 1 |
+| [python](#family-python) | 20 | 0 | 1 | 1 |
 | [qml](#family-qml) | 1 | 0 | 0 | 0 |
 | [rattle](#family-rattle) | 1 | 0 | 0 | 0 |
 | [ruby](#family-ruby) | 10 | 0 | 0 | 0 |
-| [rust](#family-rust) | 25 | 0 | 7 | 1 |
+| [rust](#family-rust) | 26 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
 | [shared](#family-shared) | 18 | 6 | 3 | 0 |
-| [swift](#family-swift) | 10 | 0 | 0 | 0 |
+| [swift](#family-swift) | 11 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 239 | 6 | 26 | 10 |
+| **Total** | 244 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 239 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 244 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -731,6 +731,20 @@ Each binder in a recursive OCaml group has its own body and can call its peer.
 
 ## Family go
 
+### go-builtin-shadow
+
+**New core right** · 4 events
+
+Package declarations shadow the predeclared scope in the fast profile.
+
+**Fixture** `probe/go/builtin-shadow`
+
+- **Old** No fast call to close.
+- **New** run calls the declared close. Neither profile targets the built-in len.
+- **Reference** The unoptimized assembly from go tool compile -N -l -S contains a direct call to the package close and no call to len.
+- **Decision** The two profiles agree on the package target.
+- **Test** `link/builtin_tests.rs::builtin_go_package_shadows_only_in_scope`
+
 ### go-first-site
 
 **New core right** · 224 events
@@ -1016,6 +1030,20 @@ A second traversal on the right of a Terraform comparison in a nested condition.
 - **Test** `lang/hcl/resources.rs::hcl_phase1_condition_operand_is_read_by_each_enclosing_block`
 
 ## Family javascript
+
+### javascript-builtin-import
+
+**New core right** · 8 events
+
+An imported function named make remains visible in a typed script.
+
+**Fixture** `probe/javascript/builtin-import`
+
+- **Old** No call to make.
+- **New** run calls the exported make through the named import.
+- **Reference** Executing the typed module with type stripping resolves the named export and invokes make.
+- **Decision** The import identifies the target independently of Go predeclared names.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
 
 ### javascript-ambiguous-assignment
 
@@ -2670,6 +2698,20 @@ Mixed-case invocation on a typed property.
 
 ## Family python
 
+### python-builtin-import
+
+**New core right** · 8 events
+
+A lexical import supplies a function even when its spelling is a Go built-in.
+
+**Fixture** `probe/python/builtin-import`
+
+- **Old** No call to the imported close.
+- **New** Only run calls defs.close. The parameter in shadow hides the import.
+- **Reference** Python bytecode loads close from module globals in run and from a local slot in shadow.
+- **Decision** The lexical binding selects the declaration.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
+
 ### python-child-init
 
 **New core right** · 4 events
@@ -3143,6 +3185,20 @@ Explicit self receiver inside interpolation.
 - **Test** `lang/ruby/phase1.rs phase1_ruby_interpolate`
 
 ## Family rust
+
+### rust-builtin-associated
+
+**New core right** · 8 events
+
+The explicit type selects its own new function.
+
+**Fixture** `probe/rust/builtin-associated`
+
+- **Old** No call to Store.new.
+- **New** run calls Store.new. A different type with no local declaration cannot select this function.
+- **Reference** The compiler’s intermediate representation from rustc --edition=2021 --crate-type=lib --emit=mir calls Store::new.
+- **Decision** The parsed path selects the implementation. A unique final segment alone is insufficient.
+- **Test** `link/builtin_tests.rs::builtin_associated_functions_bind_to_their_type`
 
 ### rust-associated-filter
 
@@ -4122,6 +4178,20 @@ One family change symbol and relation totals.
 - **Test** `lang/functional/ocaml.rs::ocamlc_recursive_group_calls_cross_distinct_binding_spans`
 
 ## Family swift
+
+### swift-global-constructor
+
+**New core right** · 8 events
+
+Request is a declared class in the source file.
+
+**Fixture** `probe/swift/global-constructor`
+
+- **Old** No construction edge.
+- **New** run constructs Request.
+- **Reference** The generated intermediate representation from swiftc -emit-silgen references the allocating initializer of Request.
+- **Decision** A global name in a script environment cannot hide a Swift class.
+- **Test** `link/builtin_tests.rs::builtin_globals_construct_user_types`
 
 ### swift-async
 

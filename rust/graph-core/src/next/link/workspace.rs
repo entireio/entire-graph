@@ -1542,3 +1542,7 @@ struct Calls<'a> {
 #[path = "direct.rs"]
 mod direct;
 pub(crate) use direct::recursion;
+
+#[cfg(test)]
+#[path = "builtin_tests.rs"]
+mod builtin_tests;

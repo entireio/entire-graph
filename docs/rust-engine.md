@@ -34,6 +34,26 @@ follows import aliases and package exports. These files and some
 `IMPORTS` and `CALLS` targets can differ under the Go fallback.
 The Rust snapshot fixtures pin these targets and their evidence.
 
+For families selected with `ENTIRE_GRAPH_NEXT`, the direct call scanner
+keeps built-in spellings until name resolution. A user declaration, import
+or visible package member can supply a target. A built-in alone supplies
+no workspace symbol. For example, Go resolves a package's own `close`,
+while ordinary `len(s)` produces no call edge. Python can import `copy`
+and Java, Kotlin and Swift can construct their own `Map` classes.
+
+The compatibility lists live in
+[`next/link/relations.rs`](../rust/graph-core/src/next/link/relations.rs).
+`go_builtin` covers `append cap close complex copy delete imag len make new
+panic print println real recover`. `script_global` covers the JavaScript
+and TypeScript global names `Array Boolean Date Error Map Math Number
+Object Promise RegExp Request Response Set String URL URLSearchParams`,
+including globals supplied by the execution environment. These lists
+describe the previous exclusions, not a complete standard library.
+Other languages inherit neither exclusion list. Each family uses its
+own declaration and import rules under `next/lang/`. The scanner handles
+control syntax such as `if`, `for` and `return` separately in `keyword`.
+Unselected families retain the previous scan in mixed requests.
+
 Rust takes TypeScript and JavaScript path aliases from the nearest
 `tsconfig.json` or `jsconfig.json`, reads them as JSON with comments,
 follows solution-config `references` and reports an unparseable config as
