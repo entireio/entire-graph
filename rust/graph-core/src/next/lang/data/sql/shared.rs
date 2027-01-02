@@ -274,20 +274,26 @@ pub(super) fn entity_at(
     name: String,
 ) -> Entity {
     let block = String::from_utf8_lossy(&src[start..end]);
+    let text = normalize(&block);
+    // The whole statement declares a table, a view or an index, as where the
+    // grammar reads it: a new column changes the signature. A routine's body is
+    // not part of it, and neither is the text of a template block.
+    let whole = matches!(kind, "table" | "view" | "index") && !text.starts_with("{%");
+    let signature = if whole {
+        text.trim_end_matches([';', ' '])
+    } else {
+        let first = block.lines().next().unwrap_or_default();
+        first.trim_end_matches(';')
+    };
     let mut e = Entity {
         kind: kind.into(),
         name,
-        signature: block
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(';')
-            .into(),
+        signature: signature.into(),
         start_line: line,
         end_line: line + block.bytes().filter(|b| *b == b'\n').count(),
         source_start_byte: start,
         source_end_byte: end,
-        body_hash: hash(&normalize(&block)),
+        body_hash: hash(&text),
         ..Default::default()
     };
     e.fingerprint = fingerprint(&e, &block);
@@ -488,5 +494,35 @@ fn every_parenthesis_ends_where_a_search_from_it_ends() {
                 "{text} {open}"
             );
         }
+    }
+}
+
+/// Only what declares columns has its whole text. A body is not a signature.
+#[test]
+fn a_routine_and_a_template_block_keep_their_first_line() {
+    for (kind, sql, expected) in [
+        (
+            "function",
+            "CREATE PROCEDURE p\nAS\nSELECT 1;",
+            "CREATE PROCEDURE p",
+        ),
+        (
+            "trigger",
+            "CREATE TRIGGER g ON t\nAS\nSELECT 1;",
+            "CREATE TRIGGER g ON t",
+        ),
+        (
+            "table",
+            "{% snapshot s %}\nSELECT 1\n{% endsnapshot %}",
+            "{% snapshot s %}",
+        ),
+        (
+            "table",
+            "CREATE TABLE t\n(a INT) ; ",
+            "CREATE TABLE t (a INT)",
+        ),
+    ] {
+        let e = entity(sql.as_bytes(), 0, sql.len(), kind, "x".into());
+        assert_eq!(e.signature, expected);
     }
 }

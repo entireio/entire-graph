@@ -333,6 +333,12 @@ SQLite's trigger headers) do not run, so `rest` must be text the grammar can rea
 `sql-qualified-names.md` has the signatures and defaults of the hooks for names
 and for the linker. Where the two notes differ, that one is newer.
 
+`shared::entity_at` builds a declaration. A table, a view and an index get their
+whole text as signature, as where the grammar reads them, so that a new column is a
+changed signature. Everything else gets its first line, because the text goes on
+with a body. A reader that knows where a routine's header ends has to set the
+signature itself.
+
 ### What each reader sets
 
 The names are those on the branches of this trail on 1 January 2027.
