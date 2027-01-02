@@ -76,7 +76,17 @@ const MARKS: &[&[u8]] = &[
 ];
 
 // Comments and client commands have no token. Their ranges go to `hidden`.
-fn tokens(src: &[u8], lex: &Lexical, mut hidden: impl FnMut(Range<usize>)) -> Vec<Token> {
+fn tokens(src: &[u8], lex: &Lexical, hidden: impl FnMut(Range<usize>)) -> Vec<Token> {
+    let mut dollars = DollarTags { src, places: None };
+    tokens_with(&mut dollars, lex, hidden)
+}
+
+fn tokens_with(
+    dollars: &mut DollarTags,
+    lex: &Lexical,
+    mut hidden: impl FnMut(Range<usize>),
+) -> Vec<Token> {
+    let src = dollars.src;
     let line_end = |at: usize| {
         at + src[at..]
             .iter()
@@ -86,7 +96,6 @@ fn tokens(src: &[u8], lex: &Lexical, mut hidden: impl FnMut(Range<usize>)) -> Ve
     let word =
         |b: u8| b == b'_' || !b.is_ascii() || b.is_ascii_alphanumeric() || lex.names.contains(&b);
     let mut out: Vec<Token> = Vec::new();
-    let mut dollars = DollarTags { src, places: None };
     let mut fresh = true;
     let mut i = 0;
     while i < src.len() {
@@ -2093,7 +2102,12 @@ fn open_dollar_quotes_take_work_that_grows_with_the_text() {
             assert_linear("12345678", 8, |text| {
                 let marks = 0..text.len() / 8;
                 let text: String = marks.map(|i| format!("{open}t{i}{close}")).collect();
-                tokens(text.as_bytes(), lexical, |_| {});
+                let src = text.as_bytes();
+                let mut dollars = DollarTags { src, places: None };
+                tokens_with(&mut dollars, lexical, |_| {});
+                // A search that does not count its work must not pass either.
+                let whole = DollarTags::mark(src, text.find('$').unwrap_or(0));
+                assert_eq!(dollars.places.is_some(), whole.is_some(), "{open}t{close}");
             });
         }
     }

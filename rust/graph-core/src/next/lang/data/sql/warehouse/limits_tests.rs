@@ -179,9 +179,8 @@ fn long_lists_have_no_limit() {
 #[test]
 fn a_hostile_file_costs_no_other_file_its_symbols() {
     use crate::model::{File, Inventory};
-    if !crate::next::use_family("SQL") {
-        return;
-    }
+    // By default, and with a route that has the SQL family.
+    assert!(crate::next::use_family("SQL"), "the route leaves out SQL");
     on_a_small_stack(|| {
         for (dialect, form, chain) in statement_chains() {
             let name = format!("{dialect:?}").to_lowercase();
