@@ -43,6 +43,10 @@ enum Frame<'a> {
         vue_metadata: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         skipped: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dialect: Option<std::borrow::Cow<'static, str>>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        reread: bool,
     },
     Unclassified {
         id: &'a str,
@@ -92,6 +96,8 @@ pub(crate) fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<
                 count: f.symbols.len(),
                 vue_metadata: true,
                 skipped: f.skip,
+                dialect: f.recorded_dialect(),
+                reread: f.reread,
             },
         )?;
         declaration_rows(out, f)?;

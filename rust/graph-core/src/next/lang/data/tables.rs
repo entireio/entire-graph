@@ -3,14 +3,27 @@
 use super::*;
 
 // Mask comments without losing quotes around individual schema or table names.
-pub(crate) fn declaration_text(signature: &str) -> std::borrow::Cow<'_, str> {
-    if !signature.contains("/*") && !signature.contains("--") {
+pub(crate) fn declaration_text<'a>(f: &File, signature: &'a str) -> std::borrow::Cow<'a, str> {
+    let rules = f.sql().dialect.rules();
+    if rules.scan.is_none() && !signature.contains("/*") && !signature.contains("--") {
         return signature.into();
     }
-    String::from_utf8(scan(signature.as_bytes(), Mask::Comments)).map_or(
+    String::from_utf8(f.sql().dialect.scan(signature.as_bytes(), Mask::Comments)).map_or(
         std::borrow::Cow::Borrowed(signature),
         std::borrow::Cow::Owned,
     )
+}
+
+/// The parts of a name, where the file's dialect reads names itself.
+pub(crate) fn read_name(f: &File, text: &str) -> Option<Vec<String>> {
+    f.sql().dialect.rules().name?(text).map(|(parts, _)| parts)
+}
+
+/// The name of a whole declaration, where a template or the file's dialect
+/// reads it. `source` is the declaration as written.
+pub(crate) fn declared_name(f: &File, table: &Symbol, source: &str) -> Option<Vec<String>> {
+    (templates().declared_name)(&table.signature, &table.name)
+        .or_else(|| f.sql().dialect.rules().declared_name?(source))
 }
 
 pub(crate) struct Site {
@@ -23,7 +36,7 @@ pub(crate) struct Site {
 
 // Expose only static SQL in a quoted SQL/PLpgSQL routine, keeping file offsets
 // intact. In particular, EXECUTE strings stay literals in the inner parse.
-fn project_routine(block: &mut [u8]) {
+fn project_routine(block: &mut [u8], dialect: SqlDialect) {
     static BODY: LazyLock<crate::next::pattern::bytes::Regex> = LazyLock::new(|| {
         crate::next::pattern::bytes::Regex::new(
             r"(?i)\bas\s+(?:(\$[a-z0-9_]*\$|')|(?:begin|select)\b)",
@@ -31,14 +44,14 @@ fn project_routine(block: &mut [u8]) {
     });
     static LANGUAGE: LazyLock<crate::next::pattern::bytes::Regex> =
         LazyLock::new(|| crate::next::pattern::bytes::Regex::new(r#"(?i)\blanguage\s+["']?(\w+)"#));
-    let visible = scan(block, Mask::Literals);
+    let visible = dialect.scan(block, Mask::Literals);
     let Some(body) = BODY.captures(&visible) else {
         return;
     };
     let Some(tag) = body.get(1) else {
         // AS BEGIN / AS SELECT starts an unquoted body. Reuse the dialect
         // projection so a later AS 'alias' cannot hide the surrounding SQL.
-        guess(SqlDialect::Generic, &block.to_vec(), block, &mut Vec::new());
+        guess(dialect, &block.to_vec(), block, &mut Vec::new());
         return;
     };
     let start = tag.end();
@@ -77,8 +90,14 @@ fn project_routine(block: &mut [u8]) {
     block[end] = b';';
 }
 
-fn identifier(n: Node, src: &[u8]) -> Option<String> {
+fn identifier(n: Node, src: &[u8], dialect: SqlDialect) -> Option<String> {
     let text = std::str::from_utf8(n.text(src)).ok()?;
+    if let Some(name) = dialect.rules().name {
+        return name(text)?.0.pop();
+    }
+    if let Some(fold) = dialect.rules().fold {
+        return Some(fold(text));
+    }
     Some(if text.starts_with(['"', '`']) {
         text.get(1..text.len() - 1)?.to_owned()
     } else {
@@ -86,12 +105,15 @@ fn identifier(n: Node, src: &[u8]) -> Option<String> {
     })
 }
 
-fn object(n: Node, src: &[u8]) -> Option<Vec<String>> {
+fn object(n: Node, src: &[u8], dialect: SqlDialect) -> Option<Vec<String>> {
+    if let Some(name) = dialect.rules().name {
+        return Some(name(std::str::from_utf8(n.text(src)).ok()?)?.0);
+    }
     let parts: Vec<_> = n
         .children()
         .into_iter()
         .filter(|c| matches!(c.ty(), b"identifier" | b"literal"))
-        .filter_map(|c| identifier(c, src))
+        .filter_map(|c| identifier(c, src, dialect))
         .collect();
     (!parts.is_empty()).then_some(parts)
 }
@@ -109,18 +131,46 @@ fn reference_timeout(path: &str) -> Diagnostic {
 }
 
 pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Diagnostic> {
-    let mut src = f.content.clone();
-    postgresql::inline_data(&f.content, &mut src);
-    for s in f.symbols.iter().filter(|s| s.kind == "function") {
+    let dialect = f.sql().dialect;
+    let template = template(&f.path, &f.content, dialect);
+    let content = template.as_ref().map_or(&f.content, |t| &t.masked);
+    let generated = |name: std::ops::Range<usize>| {
+        template.as_ref().is_some_and(|t| {
+            let i = t.generated.partition_point(|g| g.end <= name.start);
+            t.generated.get(i).is_some_and(|g| g.start < name.end)
+        })
+    };
+    let mut src = opened(content, dialect);
+    let own = dialect.rules().tables.map(|read| read(&src));
+    let (read_by_dialect, routines) = own.as_ref().map_or((false, true), |t| (true, t.routines));
+    if let Some(TableSites { sites, rest, .. }) = own {
+        sites.into_iter().for_each(&mut visit);
+        let Some(rest) = rest.filter(|rest| rest.len() == src.len()) else {
+            return Ok(());
+        };
+        src = rest;
+    } else {
+        (dialect.pipeline().base.inline_data)(content, &mut src);
+        // The grammar skips the comments it knows, but not a dialect's own.
+        if dialect.rules().scan.is_some() {
+            src = dialect.scan(&src, Mask::Comments);
+        }
+    }
+    let block = templates().block;
+    for s in f
+        .symbols
+        .iter()
+        .filter(|s| routines && s.kind == "function" && !block(&s.signature))
+    {
         if let Some(block) = src.get_mut(s.source_start_byte..s.source_end_byte) {
-            project_routine(block);
+            project_routine(block, dialect);
         }
     }
     let mut parser = Parser::new(unsafe { tree_sitter_sql() });
     // Parse the identifier-masked copy; names are read from src.
     let mut masked = src.clone();
-    if crate::next::use_family("SQL") {
-        let code = scan(&src, Mask::Literals);
+    if crate::next::use_family("SQL") && !read_by_dialect {
+        let code = dialect.scan(&src, Mask::Literals);
         // The ON table is a dependency even for a trigger whose body
         // mentions only another table. Its header is absent from the DML tree.
         let (mut cursor, mut line) = (0, 1);
@@ -147,6 +197,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
             });
         });
     }
+    (dialect.rules().references)(&src, &mut masked);
     if !masked.is_ascii() {
         crate::syntax::mask::identifiers(&mut masked, crate::syntax::mask::Names::Sql);
     }
@@ -192,7 +243,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
                 .children()
                 .into_iter()
                 .find(|c| c.ty() == b"identifier")
-                .and_then(|n| identifier(n, &src))
+                .and_then(|n| identifier(n, &src, dialect))
             {
                 aliases.push((
                     if recursive { node.start() } else { cte.end() },
@@ -206,7 +257,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
             node.ty() == b"statement" && children.iter().any(|c| c.ty() == b"keyword_truncate");
         let mut previous = b"".as_slice();
         for child in &children {
-            if child.ty() == b"object_reference" {
+            if child.ty() == b"object_reference" && !generated(child.start()..child.end()) {
                 let kind = match node.ty() {
                     b"column_definition" | b"constraint" if previous == b"keyword_references" => {
                         "sql_foreign_key"
@@ -217,7 +268,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
                     b"relation" => "sql_read",
                     _ => continue,
                 };
-                let Some(table) = object(*child, &src) else {
+                let Some(table) = object(*child, &src, dialect) else {
                     continue;
                 };
                 if kind == "sql_read"
@@ -232,7 +283,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
                     line: unsafe { ts_node_start_point(*child).row } as usize + 1,
                     table,
                     kind,
-                    alter: alter.and_then(|n| object(n, &src)),
+                    alter: alter.and_then(|n| object(n, &src, dialect)),
                 });
             }
             if child.ty() != b"comment" {

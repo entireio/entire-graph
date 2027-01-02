@@ -120,6 +120,9 @@ fn apply_declarations(
     f.solidity = parsed.solidity;
     f.blood = parsed.blood;
     f.failures.extend(parsed.failures);
+    if let Some(sql) = parsed.sql {
+        f.sql = sql.into();
+    }
     if !syntax_only {
         if let Some(facts) = parsed.proto {
             f.project(crate::next::Projection::Proto(std::sync::Mutex::new(Some(
@@ -303,6 +306,7 @@ pub fn run() -> io::Result<()> {
         }
         [flag] if flag == "--provider-v2" => return provider::run(),
         [flag] if flag == "--parse-v2" => return raw::run(),
+        [flag] if flag == "--sql-context-v1" => return raw::sql_context(),
         [flag] if flag == "--m-verdict-v1" => return inventory::m_verdict::run(),
         [flag, dest, mode, path] if flag == "--resident" && (mode == "fast" || mode == "full") => {
             let profile = if mode == "full" {

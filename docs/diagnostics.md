@@ -46,6 +46,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `E_RUBY_SELF_CLASS_UNBOUND` | `snapshot` | A Ruby file, the one its detail names, was not read in full (skipped, not UTF-8, a syntax error or a parse over its time budget) while another has a `self.class` call, so no Ruby `self.class` call in the repository gets an edge. Reported once per run. |
 | `E_TSCONFIG_PARSE` | `snapshot` | A `tsconfig.json` or `jsconfig.json` could not be parsed, so its path aliases are not used for resolution. |
 | `E_TSCONFIG_PATTERN_LIMIT` | `snapshot` | A tsconfig has more include or exclude patterns, or longer ones, than the limit; the rest were skipped, so file membership may be wrong. |
+| `E_UNSUPPORTED_DIALECT` | `file` | A SQL file whose dialect is known but not supported yet does not parse cleanly. The detail names the dialect and where parsing failed. The file keeps its record and whatever could be read, so some of its symbols and relations may be missing. An intentional skip, counted as `dialect` in `skipped_paths`. Only an engine route that detects dialects reports it; elsewhere such a file is an `E_PARSE_ERROR`. |
 | `E_UNSUPPORTED_ENCODING` | `file` | The file's bytes contradict its byte-order mark, so it has a file record and no symbols. |
 | `E_UNSUPPORTED_LANGUAGE` | `file` | No parser exists for the file's language, or for an inline Vue script language, so its symbols are not extracted. |
 
@@ -83,6 +84,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_SEARCH_STORE_UNAVAILABLE` | `snapshot` | The search store could not be written. The command succeeded; lookups load the full snapshot instead. |
 | `W_SKIP_REPORT_UNAVAILABLE` | `snapshot` | `index` or `health` could not list the skipped-paths report, so `skipped_paths` may be incomplete. |
 | `W_SNAPSHOT_NOT_CACHED` | `snapshot` | `index` built a snapshot with a transient failure such as `E_PARSE_WORKER` and did not cache it. |
+| `W_SQL_CONTEXT_UNAVAILABLE` | `snapshot` | The companion could not decide what the neighbours of the SQL files in a diff or a focused query say about them, so each is read on its own. A file that does not show its dialect can differ from a full snapshot. |
 | `W_SWIFT_CALLERS_MAY_BE_MISSING` | `snapshot` | The Swift caller list is empty. Check the source for calls that Graph could not resolve. |
 | `W_UNDECODED_SOURCE` | `file` | The file is neither UTF-8 nor a decodable encoding and was parsed as is; ASCII identifiers survive, other text may not. |
 | `W_UNSUPPORTED_FILE` | `file` | A changed file has no parser or no content (such as a submodule), so `diff` does not analyse its changes. |

@@ -6,6 +6,27 @@ use super::*;
 use graph_core::sql_catalog::{Catalog, Declaration, Index, Target};
 
 fn declaration<'a>(table: &'a Symbol, file: &'a File) -> Declaration<'a> {
+    use crate::syntax::sql_tables::{declaration_text, declared_name, read_name};
+    let written = file
+        .content
+        .get(table.source_start_byte..table.source_end_byte)
+        .filter(|text| !text.is_empty())
+        .and_then(|text| std::str::from_utf8(text).ok())
+        .unwrap_or(&table.signature);
+    let text = declaration_text(file, written);
+    let own = declared_name(file, table, written).or_else(|| {
+        let header = re!(r"(?i)\b(?:table|view)\s+(?:if\s+not\s+exists\s+)?").find(&text)?;
+        read_name(file, text[header.end()..].trim_start())
+    });
+    // The catalog reads standard names, so spell one of a dialect like that.
+    let source = own.map_or(text, |parts| {
+        let quote = |p: &String| match p.contains('"') {
+            true => format!("`{p}`"),
+            false => format!("\"{p}\""),
+        };
+        let name = parts.iter().map(quote).collect::<Vec<_>>().join(".");
+        format!("{} {name}", table.kind).into()
+    });
     Declaration {
         target: Target {
             id: &table.id,
@@ -13,13 +34,7 @@ fn declaration<'a>(table: &'a Symbol, file: &'a File) -> Declaration<'a> {
         },
         view: table.kind == "view",
         qualified_name: &table.qualified_name,
-        source: crate::syntax::sql_tables::declaration_text(
-            file.content
-                .get(table.source_start_byte..table.source_end_byte)
-                .filter(|text| !text.is_empty())
-                .and_then(|text| std::str::from_utf8(text).ok())
-                .unwrap_or(&table.signature),
-        ),
+        source,
     }
 }
 
@@ -62,7 +77,7 @@ fn uses(from: &str, path: &str, target: Target<'_>, qualified: bool) -> Relation
 }
 
 fn sqlite_source(file: &File) -> bool {
-    file.path.ends_with(".sqlite.sql") || file.path.split('/').any(|p| p == "sqlite")
+    file.sqlite()
 }
 
 #[derive(Default)]
@@ -103,12 +118,18 @@ impl<'a> Tables<'a> {
         index
     }
 
+    // SQLite treats quoted and bare identifiers alike. Generic SQL must
+    // still distinguish a quoted "Sales" from bare sales. Only use this
+    // index for files detected as SQLite. Names that only differ in case are
+    // two tables to the other files of the repository, so keep the exact one.
     fn lookup(&self, file: &File, parts: &[String], kind: &str) -> Option<Target<'a>> {
+        let exact = || self.standard.lookup(parts, &file.path, kind);
         if sqlite_source(file) {
             let folded: Vec<_> = parts.iter().map(|p| p.to_ascii_lowercase()).collect();
-            self.sqlite.lookup(&folded, &file.path, kind)
+            let table = self.sqlite.lookup(&folded, &file.path, kind);
+            table.or_else(|| exact().filter(|_| crate::next::use_family("SQL")))
         } else {
-            self.standard.lookup(parts, &file.path, kind)
+            exact()
         }
     }
 
@@ -129,11 +150,23 @@ impl<'a> Tables<'a> {
             })
             .collect();
         owners.sort_by_key(|s| s.source_start_byte);
+        // The nearest earlier owner that ends after each one starts. Following
+        // these leads from a site to the symbols around it, innermost first.
+        let mut around: Vec<Option<usize>> = Vec::with_capacity(owners.len());
+        if crate::next::use_family("SQL") {
+            for (i, s) in owners.iter().enumerate() {
+                let mut outer = i.checked_sub(1);
+                while let Some(j) = outer.filter(|&j| owners[j].source_end_byte <= s.source_start_byte) {
+                    outer = around[j];
+                }
+                around.push(outer);
+            }
+        }
         let mut edges = Vec::<Relation>::new();
         let mut seen = HashMap::new();
         crate::syntax::sql_tables::references(f, |site| {
             let target = if site.kind == "sql_trigger_table" {
-                site.table.first().and_then(|name| {
+                site.table.last().and_then(|name| {
                     self.trigger_subjects
                         .get(&[name.to_ascii_lowercase()], &f.path)
                 })
@@ -150,9 +183,11 @@ impl<'a> Tables<'a> {
                 (owner.id, owner.file_path)
             } else {
                 let i = owners.partition_point(|s| s.source_start_byte <= site.offset);
-                let owner = owners[..i]
-                    .last()
-                    .filter(|s| s.source_end_byte > site.offset);
+                let mut nearest = i.checked_sub(1);
+                while let Some(j) = nearest.filter(|&j| owners[j].source_end_byte <= site.offset) {
+                    nearest = around.get(j).copied().flatten();
+                }
+                let owner = nearest.map(|j| owners[j]);
                 // A migration may repeat a canonical table's self-reference.
                 if site.kind == "sql_foreign_key"
                     && owner.is_none_or(|s| {
@@ -220,6 +255,38 @@ CREATE VIEW summary AS SELECT id FROM "OrDerS";"#
         if let Some(edge) = edges.first() {
             assert!(edge.from_id.ends_with(":summary") && edge.to_id.ends_with(":Orders"));
         }
+    }
+}
+
+// Content detects SQLite in files that the path rule never covered. They gain
+// its folding, and keep a name that only its exact spelling can resolve.
+#[test]
+fn sqlite_by_content_folds_and_keeps_exact_names() {
+    for (sql, target) in [
+        ("CREATE TABLE Orders (id int); CREATE VIEW v AS SELECT 1 FROM \"OrDerS\";", "Orders"),
+        (
+            "CREATE TABLE a (id int); CREATE TABLE \"A\" (id int); CREATE VIEW v AS SELECT 1 FROM a;",
+            "a",
+        ),
+    ] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "file:schema.sql".into(),
+                path: "schema.sql".into(),
+                language: "SQL".into(),
+                content: format!("PRAGMA foreign_keys = ON;\n{sql}").into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut edges = Vec::new();
+        assert!(Tables::new(&inv)
+            .resolve(&inv.files[0], &mut |r| edges.push(r))
+            .is_ok());
+        assert_eq!(edges.len(), 1, "{sql}: {edges:?}");
+        assert!(edges[0].to_id.ends_with(&format!(":{target}")), "{edges:?}");
     }
 }
 

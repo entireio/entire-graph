@@ -86,6 +86,9 @@ pub(super) struct Facts {
     objcpp: Option<Box<syntax::c_family::objcpp::Facts>>,
     solidity: Option<Box<syntax::solidity::Facts>>,
     blood: Option<Box<syntax::blood::Facts>>,
+    /// The dialect of a SQL file whose neighbours had a say in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sql: Option<syntax::sql_fallback::Decision>,
 }
 
 impl Facts {
@@ -106,6 +109,7 @@ impl Facts {
             objcpp: f.objcpp.take(),
             solidity: f.solidity.take(),
             blood: f.blood.take(),
+            sql: syntax::sql_fallback::Decision::of(f),
         };
         let mut data = serde_json::to_vec(&facts);
         // Keep declarations eligible if only the optional projection is too
@@ -135,6 +139,7 @@ impl Facts {
         f.objcpp = self.objcpp;
         f.solidity = self.solidity;
         f.blood = self.blood;
+        f.decision = self.sql;
     }
 }
 

@@ -229,6 +229,40 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			policyWarnings = append(policyWarnings, mLanguageFallbackWarning(err))
 		}
 	}
+	// What surrounds the SQL files on each side.
+	var baseSQL, headSQL *sqlContext
+	if parser.binary != "" && nextSelected("data") {
+		var before, after []string
+		for _, f := range changed {
+			if old := cmp.Or(f.OldPath, f.Path); f.Status != "A" && sqlContextPath(old) {
+				before = append(before, old)
+			}
+			if f.Status != "D" && sqlContextPath(f.Path) {
+				after = append(after, f.Path)
+			}
+		}
+		surroundings := func(p diffIndexPolicy, tree string, wanted []string) (*sqlContext, error) {
+			if len(wanted) == 0 {
+				return nil, nil
+			}
+			resolved, err := p.resolvedForTree(ctx, objectRepo, tree)
+			if err != nil {
+				return nil, err
+			}
+			return treeSQLContext(ctx, parser.binary, objectRepo, tree, wanted, resolved.admitFunc())
+		}
+		var errBase, errHead error
+		baseSQL, errBase = surroundings(basePolicy, pinnedBase, before)
+		headSQL, errHead = surroundings(headPolicy, pinnedHead, after)
+		if err := errors.Join(errBase, errHead); err != nil {
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
+			// Both sides alike, or the difference would look like a change.
+			baseSQL, headSQL = nil, nil
+			policyWarnings = append(policyWarnings, sqlContextWarning(err))
+		}
+	}
 	route := languageRouter(func() bool { return parser.binary != "" })
 	baseReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedBase, maxDiffFileBytes)
 	headReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedHead, maxDiffFileBytes)
@@ -465,11 +499,11 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 
 		// Only send existing blobs to the selected parser. A missing side
 		// must not produce a diagnostic for an empty source file.
-		parseSide := func(path, content string, exists bool, verdicts map[string]mVerdict) ([]Entity, string, ParseStatus, error) {
+		parseSide := func(path, content string, exists bool, verdicts map[string]mVerdict, sql *sqlContext) ([]Entity, string, ParseStatus, error) {
 			if !exists {
 				return nil, "", ParseStatus{}, nil
 			}
-			return parser.parseIn(workerCtx, path, content, verdicts)
+			return parser.parseIn(workerCtx, path, content, verdicts, sql)
 		}
 		// Both blob reads are done and the two tree-sitter parses below are the
 		// expensive half of this file, so re-ask before each one. Without this
@@ -478,7 +512,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if out, stop := abandon(); stop {
 			return out
 		}
-		beforeEntities, beforeLanguage, beforeStatus, parseErr := parseSide(oldPath, before, beforeOK, baseM)
+		beforeEntities, beforeLanguage, beforeStatus, parseErr := parseSide(oldPath, before, beforeOK, baseM, baseSQL)
 		if parseErr != nil {
 			if out, stop := abandon(); stop {
 				return out
@@ -489,7 +523,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if out, stop := abandon(); stop {
 			return out
 		}
-		afterEntities, afterLanguage, afterStatus, parseErr := parseSide(path, after, afterOK, headM)
+		afterEntities, afterLanguage, afterStatus, parseErr := parseSide(path, after, afterOK, headM, headSQL)
 		if parseErr != nil {
 			if out, stop := abandon(); stop {
 				return out
@@ -1241,6 +1275,8 @@ func parseFailureWarning(path string, status ParseStatus, outcome diffParseOutco
 		effect = "entity comparison skipped; one side's parser walk was truncated before it reached any declaration, so only this file's module-scope change is reported and individual symbol changes are omitted"
 	case code == "E_UNSUPPORTED_LANGUAGE":
 		effect = "component diff kept, but an unsupported script language limits comparison to facts visible on both sides"
+	case code == UnsupportedDialectCode:
+		effect = "diff kept, but the file's SQL dialect is not supported yet; it may be incomplete or contain phantom changes"
 	case code == "E_PARSE_DEPTH_EXCEEDED":
 		// Never suppressed (ParseStatus.Partial), so the "syntax errors" wording
 		// below would be wrong on both counts: the file parsed, and what is

@@ -194,7 +194,13 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	// diagnostic. Keep it in the listing and skip only the probe.
 	// For oversized Git blobs, use the prefix captured while streaming
 	// the digest if the bounded prefix reader cannot supply one.
-	pathSpec, pathKnown := languageForPathWithEngine(path, func() bool { return forRust })
+	rust := func() bool { return forRust }
+	pathSpec, pathKnown := languageForPathWithEngine(path, rust)
+	if nextOracleSource(path, rust) && !sc.emptyFiles[path] {
+		if prefix, ok := sc.sourcePrefix(path); ok {
+			pathSpec, pathKnown = languageForSource(path, prefix, rust)
+		}
+	}
 	file.Language = pathSpec.language
 	if !pathKnown && !sc.emptyFiles[path] {
 		if sc.readPrefix != nil {

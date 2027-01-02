@@ -242,6 +242,7 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
         syntax_only,
         sites,
     };
+    crate::syntax::sql_fallback::settle(&mut inv.files, inv.workers);
     let mut outcomes: Vec<_> = (0..inv.files.len()).map(|_| Outcome::default()).collect();
     let jobs = inv
         .files

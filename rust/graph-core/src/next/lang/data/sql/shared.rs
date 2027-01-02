@@ -4,6 +4,37 @@
 use super::*;
 use crate::next::pattern::bytes::Regex;
 
+#[cfg(test)]
+thread_local! {
+    static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Called with the bytes or tokens that a scan looks at, so that a test can
+/// count the work instead of the time.
+#[inline(always)]
+pub(super) fn visited(_count: usize) {
+    #[cfg(test)]
+    VISITED.with(|v| v.set(v.get() + _count));
+}
+
+/// Hold `run` to work that grows with the text: at most `limit` visits for each
+/// byte, at one size and at four times that size.
+#[cfg(test)]
+pub(super) fn assert_linear(piece: &str, limit: usize, run: impl Fn(&str)) {
+    for bytes in [20_000, 80_000] {
+        let text = piece.repeat(bytes / piece.len());
+        let before = VISITED.get();
+        run(&text);
+        let work = VISITED.get() - before;
+        assert!(work > 0, "{piece:?}: nothing counted");
+        assert!(
+            work <= limit * text.len(),
+            "{piece:?}: {work} visits in {} bytes",
+            text.len()
+        );
+    }
+}
+
 pub(super) fn blank(bytes: &mut [u8]) {
     for c in bytes {
         if *c != b'\n' && *c != b'\r' {
@@ -187,6 +218,7 @@ pub(super) fn keyword_char(c: u8) -> bool {
 pub(super) fn paren_end(search: &[u8], open: usize) -> Option<usize> {
     let mut depth = 0;
     for (i, c) in search.iter().enumerate().skip(open) {
+        visited(1);
         match *c {
             b'(' => depth += 1,
             b')' => {
@@ -200,6 +232,32 @@ pub(super) fn paren_end(search: &[u8], open: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// The same for every parenthesis at once. Asking `paren_end` for each of many
+/// takes the square of the text where they are nested or never closed.
+struct ParenEnds(Vec<(usize, usize)>);
+
+impl ParenEnds {
+    fn new(search: &[u8]) -> Self {
+        let (mut open, mut ends) = (Vec::new(), Vec::new());
+        for (i, c) in search.iter().enumerate() {
+            visited(1);
+            match *c {
+                b'(' => open.push(i),
+                b')' => ends.extend(open.pop().map(|start| (start, i + 1))),
+                b';' => open.clear(),
+                _ => {}
+            }
+        }
+        ends.sort_unstable();
+        Self(ends)
+    }
+
+    fn get(&self, open: usize) -> Option<usize> {
+        let found = self.0.binary_search_by_key(&open, |(start, _)| *start);
+        found.ok().map(|i| self.0[i].1)
+    }
 }
 
 pub(super) fn entity(src: &[u8], start: usize, end: usize, kind: &str, name: String) -> Entity {
@@ -216,27 +274,42 @@ pub(super) fn entity_at(
     name: String,
 ) -> Entity {
     let block = String::from_utf8_lossy(&src[start..end]);
+    let text = normalize(&block);
+    // The whole statement declares a table, a view or an index, as where the
+    // grammar reads it: a new column changes the signature. A routine's body is
+    // not part of it, and neither is the text of a template block.
+    let whole = matches!(kind, "table" | "view" | "index") && !text.starts_with("{%");
+    let signature = if whole {
+        text.trim_end_matches([';', ' '])
+    } else {
+        let first = block.lines().next().unwrap_or_default();
+        first.trim_end_matches(';')
+    };
     let mut e = Entity {
         kind: kind.into(),
         name,
-        signature: block
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(';')
-            .into(),
+        signature: signature.into(),
         start_line: line,
         end_line: line + block.bytes().filter(|b| *b == b'\n').count(),
         source_start_byte: start,
         source_end_byte: end,
-        body_hash: hash(&normalize(&block)),
+        body_hash: hash(&text),
+        // Without this the linker takes the first parenthesis of the signature
+        // for a list of parameters, as in `CREATE VIEW v AS SELECT f(a)`.
+        parameter_names: whole.then(Vec::new),
         ..Default::default()
     };
     e.fingerprint = fingerprint(&e, &block);
     e
 }
 
-pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8]) {
+pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8], dialect: SqlDialect) {
+    project_constraints(masked, search, dialect, crate::next::use_family("SQL"))
+}
+
+// Production cuts the dummy column off where the constraint is shorter, which
+// can take its type. `whole` avoids that.
+fn project_constraints(masked: &mut [u8], search: &[u8], dialect: SqlDialect, whole: bool) {
     static IDENTITY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\bgenerated\s+(?:always|by\s+default)\s+as\s+identity\b")
     });
@@ -245,6 +318,8 @@ pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8]) {
             r#"(?i)\b(?:constraint\s+(?:"(?:[^"]|"")*"|[a-z_\x{80}-\x{10ffff}][a-z0-9_$\x{80}-\x{10ffff}]*)\s+)?check\s*\("#,
         )
     });
+    let ends = std::cell::LazyCell::new(|| ParenEnds::new(search));
+    let mut last = 0;
     let valid_start = |start: usize| start == 0 || !keyword_char(search[start - 1]);
     for m in IDENTITY.find_iter(search) {
         if !valid_start(m.start()) || search.get(m.end()).is_some_and(|c| keyword_char(*c)) {
@@ -252,21 +327,26 @@ pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8]) {
         }
         let tail = search[m.end()..].trim_ascii_start();
         let end = if tail.starts_with(b"(") {
-            let Some(end) = paren_end(search, search.len() - tail.len()) else {
+            let Some(end) = ends.get(search.len() - tail.len()) else {
                 continue;
             };
             end
         } else {
             m.end()
         };
-        blank(&mut masked[m.start()..end]);
+        // One inside another is blank already.
+        if end > last {
+            visited(end - m.start());
+            blank(&mut masked[m.start()..end]);
+            last = end;
+        }
     }
     let mut last = 0;
     for m in CHECK.find_iter(search) {
         if m.start() < last || !valid_start(m.start()) {
             continue;
         }
-        let Some(end) = paren_end(search, m.end() - 1) else {
+        let Some(end) = ends.get(m.end() - 1) else {
             continue;
         };
         last = end;
@@ -282,7 +362,7 @@ pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8]) {
     // accepts a dummy column at the same position as their original text.
     static TABLE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\b(?:primary key|foreign key|unique|constraint)\b"));
-    let search = scan(masked, Mask::Literals);
+    let search = dialect.scan(masked, Mask::Literals);
     let mut last = 0;
     for m in TABLE.find_iter(&search) {
         let start = m.start();
@@ -314,7 +394,11 @@ pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8]) {
             }
         }
         last = end;
-        replacement(&mut masked[start..end], b"constraint_dummy text");
+        let dummy: &[u8] = b"constraint_dummy text";
+        let span = &mut masked[start..end];
+        let room = span.iter().filter(|c| !matches!(c, b'\n' | b'\r')).count();
+        let short = whole && room < dummy.len();
+        replacement(span, if short { b"_ text" } else { dummy });
     }
 }
 
@@ -327,13 +411,45 @@ fn calls_see_routine_bodies_but_not_their_literals() {
         "DO $$ BEGIN /* fake() */ PERFORM real(); END $$;",
         "SELECT real(), 'fake()é",
     ] {
-        let code = super::calls(sql);
+        let code = calls(sql);
         assert_eq!(code.len(), sql.len());
         assert!(
             code.contains("real()") && !code.contains("fake()"),
             "{code}"
         );
     }
+}
+
+#[test]
+fn a_short_constraint_keeps_its_table_valid() {
+    for constraint in [
+        "UNIQUE(a)",
+        "PRIMARY KEY (a)",
+        "FOREIGN KEY (a) REFERENCES b (a)",
+    ] {
+        assert_symbols(
+            &format!("CREATE TABLE t (a int, {constraint});"),
+            &["table t"],
+        );
+    }
+    assert_invalid("CREATE TABLE t (a int UNIQUE(a));");
+}
+
+#[test]
+fn short_constraints_keep_the_type_of_their_dummy() {
+    for (whole, dummy) in [(false, "constraint_dummy"), (true, "_ text          ")] {
+        let mut sql = b"CREATE TABLE t (id int, FOREIGN KEY (id) REFERENCES o (id));".to_vec();
+        let search = sql.clone();
+        project_constraints(&mut sql, &search, SqlDialect::Generic, whole);
+        assert_eq!(
+            String::from_utf8_lossy(&sql),
+            format!("CREATE TABLE t (id int, {dummy} REFERENCES o (id));")
+        );
+    }
+    assert_symbols(
+        "CREATE TABLE t (id int, UNIQUE (id), FOREIGN KEY (id) REFERENCES o (id));",
+        &["table t"],
+    );
 }
 
 #[test]
@@ -348,5 +464,68 @@ fn constraint_projection_requires_complete_clauses() {
     ] {
         assert_invalid(sql);
         assert_eq!(symbols(&inventory(sql)), ["table t"]);
+    }
+}
+
+#[test]
+fn unclosed_constraints_take_work_that_grows_with_the_text() {
+    for piece in [
+        "check (",
+        "a int check (b), check (",
+        "generated always as identity (",
+        "constraint a check (",
+        "unique (",
+    ] {
+        for close in ["", ")"] {
+            assert_linear(piece, 8, |text| {
+                let text = text.to_owned() + &close.repeat(text.len() / piece.len());
+                let mut masked = text.clone().into_bytes();
+                project_constraints(&mut masked, text.as_bytes(), SqlDialect::Generic, true);
+            });
+        }
+    }
+}
+
+#[test]
+fn every_parenthesis_ends_where_a_search_from_it_ends() {
+    for text in ["(a (b) c) (d", ")) (a) ((b;c) (d)) (", "((a) (b)", ""] {
+        let ends = ParenEnds::new(text.as_bytes());
+        for open in text.match_indices('(').map(|(i, _)| i) {
+            assert_eq!(
+                ends.get(open),
+                paren_end(text.as_bytes(), open),
+                "{text} {open}"
+            );
+        }
+    }
+}
+
+/// Only what declares columns has its whole text. A body is not a signature.
+#[test]
+fn a_routine_and_a_template_block_keep_their_first_line() {
+    for (kind, sql, expected) in [
+        (
+            "function",
+            "CREATE PROCEDURE p\nAS\nSELECT 1;",
+            "CREATE PROCEDURE p",
+        ),
+        (
+            "trigger",
+            "CREATE TRIGGER g ON t\nAS\nSELECT 1;",
+            "CREATE TRIGGER g ON t",
+        ),
+        (
+            "table",
+            "{% snapshot s %}\nSELECT 1\n{% endsnapshot %}",
+            "{% snapshot s %}",
+        ),
+        (
+            "table",
+            "CREATE TABLE t\n(a INT) ; ",
+            "CREATE TABLE t (a INT)",
+        ),
+    ] {
+        let e = entity(sql.as_bytes(), 0, sql.len(), kind, "x".into());
+        assert_eq!(e.signature, expected);
     }
 }

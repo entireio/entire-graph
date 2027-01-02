@@ -399,6 +399,18 @@ func (c *indexExtraction) inputKey(r providerFileResult, revision string) string
 	return cacheDigest(h.Sum(nil)).String()
 }
 
+// reread discards the frames of a file that the companion read again although
+// its content is the same. What it sends now replaces them.
+func (c *indexExtraction) reread(path string) {
+	key := rustWirePath(path)
+	if d, ok := c.next[key]; ok {
+		c.size -= d.localSize() + d.resolutionSize()
+		delete(c.next, key)
+		c.reused--
+		c.misses[path] = "neighbouring files changed its SQL dialect"
+	}
+}
+
 func (c *indexExtraction) exclude(path, reason string) {
 	if key, ok := c.keys[path]; ok {
 		c.next[rustWirePath(path)] = declarationFrames{Input: key, Excluded: reason}

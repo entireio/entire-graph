@@ -99,7 +99,7 @@ func dependentsEvidenceState(warnings []ProviderWarning) EvidenceState {
 	for _, warning := range warnings {
 		switch warning.Code {
 		case "W_ANALYSIS_BUDGET_EXCEEDED", "E_FILE_TOO_LARGE", "E_FILE_READ",
-			"E_PARSE_ERROR", "E_PARSE_TIMEOUT", "E_PARSE_DEPTH_EXCEEDED",
+			"E_PARSE_ERROR", UnsupportedDialectCode, "E_PARSE_TIMEOUT", "E_PARSE_DEPTH_EXCEEDED",
 			"E_PARSE_CRASH", "E_PARSE_MEMORY", "E_PARSE_BUDGET", "E_PARSE_WORKER", "E_BINARY":
 			return EvidenceRequiresVerification
 		}
@@ -393,6 +393,17 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 			mVerdicts = mFallbackVerdicts(files)
 		}
 	}
+	// So is a SQL file: with what surrounds it there.
+	var sqlAround *sqlContext
+	if parser.binary != "" && nextSelected("data") && slices.ContainsFunc(files, sqlContextPath) {
+		if around, err := treeSQLContext(ctx, parser.binary, repo, head, files, options.admit); err == nil {
+			sqlAround = around
+		} else if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		} else {
+			warnings = append(warnings, sqlContextWarning(err))
+		}
+	}
 	scanCandidate := func(workerCtx context.Context, i int, path string) candidateScan {
 		var scan candidateScan
 		// Avoid starting more scan work after the pipeline canceled this worker
@@ -489,7 +500,7 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 		if out, stop := abandon(); stop {
 			return out
 		}
-		entities, _, status, err := parser.parseIn(workerCtx, path, content, mVerdicts)
+		entities, _, status, err := parser.parseIn(workerCtx, path, content, mVerdicts, sqlAround)
 		if err != nil {
 			if out, stop := abandon(); stop {
 				return out
