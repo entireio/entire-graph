@@ -79,3 +79,7 @@ Requests follow the active binding and belong to the method, module, task or tes
 + HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/search?key=
 + HTTP_CALLS Ruby:api.rb:method:SharedRequests.load -> external:route:/class-read
 + HTTP_CALLS Ruby:api.rb:method:SharedRequests.load -> external:route:/global-read
++ HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.load -> external:route:/agreed
++ HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.load -> external:route:/guarded
++ HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.select -> external:route:/selected
+- HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.select -> external:route:/uncertain

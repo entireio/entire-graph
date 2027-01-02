@@ -44,6 +44,7 @@ cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined 
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/unknown # incomplete joined path with a dynamic array item
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:#{host}/ready" # dynamic host excluded from the path, preserving /ready
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:/live?key=#{id}" # interpolated query excluded from the path, preserving /live
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.select -> external:route:/uncertain # one path replaces the receiver with a hash before fetch
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/items # /items is only the suffix of the request to /directory/items
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.both -> "external:route:/api/fetch/items/\" + ENV.fetch(\"X" # the route ends before the concatenated lookup and remains as /api/fetch/items/

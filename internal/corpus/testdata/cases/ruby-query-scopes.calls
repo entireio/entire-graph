@@ -22,3 +22,7 @@ Local declarations and lazy log messages stay separate from actual database call
 - USES_TYPE Ruby:reader.rb:method:Reader.tagged -> SQL:schema.sql:view:listed
 + USES_TYPE Ruby:reader.rb:method:Reader.tagged -> SQL:schema.sql:table:recent
 + USES_TYPE Ruby:reader.rb:method:Reader.tagged -> SQL:schema.sql:table:app.books
++ USES_TYPE Ruby:reader.rb:method:Writes.update -> SQL:schema.sql:table:authors
++ USES_TYPE Ruby:reader.rb:method:Writes.clear -> SQL:schema.sql:table:authors
++ USES_TYPE Ruby:reader.rb:method:Writes.indirect -> SQL:schema.sql:table:recent
+- USES_TYPE Ruby:reader.rb:method:Writes.indirect -> SQL:schema.sql:table:authors

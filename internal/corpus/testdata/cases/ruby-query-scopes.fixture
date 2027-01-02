@@ -5,7 +5,7 @@ CREATE TABLE authors(id int);
 CREATE TABLE recent(id int);
 CREATE VIEW listed AS SELECT * FROM authors;
 
-file "reader.rb" 1815
+file "reader.rb" 2075
 class Reader
   def temporary
     db.execute("CREATE TEMP TABLE books(id int); SELECT * FROM app.books")
@@ -58,5 +58,17 @@ class Reader
     end
     Tracing.tagged("req").trace { conn.select_all("SELECT * FROM recent") }
     App.logger.tagged("req") { conn.select_rows("SELECT * FROM app.books") }
+  end
+end
+
+class Writes
+  def update
+    db.execute("UPDATE authors AS authors SET id = 1")
+  end
+  def clear
+    db.execute("DELETE FROM authors AS authors WHERE id = 1")
+  end
+  def indirect
+    db.execute("UPDATE authors SET id = 1 FROM recent AS authors")
   end
 end

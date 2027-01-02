@@ -580,6 +580,87 @@ end"#,
     }
 
     #[test]
+    fn ruby_requests_merge_only_reachable_agreeing_bindings() {
+        let rows = links(
+            true,
+            &[(
+                "clients.rb",
+                r#"class ClientPaths
+  def load(a, b)
+    if a
+      conn = Net::HTTP.new("internal", 443)
+    else
+      conn = Net::HTTP.new("internal", 80)
+    end
+    conn.get("/agree")
+    case b
+    when 1 then conn = {}
+    when 2 then conn.get("/sibling")
+    else conn = Net::HTTP.new("internal")
+    end
+    conn.get("/ambiguous")
+    if a
+      conn = {}
+    else
+      conn = HTTP.persistent("internal")
+    end
+    conn.fetch("/mixed")
+    if a
+      conn = HTTP.persistent("internal")
+    else
+      conn = {}
+    end
+    conn.get("/reverse")
+    conn = HTTP.new
+    conn.get("/rebound")
+    conn = {} unless a
+    conn.get("/missing-else")
+    @http = Net::HTTP.new("internal") unless @http
+    @http.get("/memo")
+    @client = {}
+    @client = HTTP.new unless @client
+    @client.fetch("/shadow")
+    if a
+      if b
+        remote = HTTP.new
+      else
+        return
+      end
+    elsif b
+      remote = HTTP.new
+    else
+      return
+    end
+    remote.get("/nested")
+    list.each { |remote| remote.fetch("/local") }
+    remote.get("/outer")
+    path = a ? "/choice" : "/choice"
+    agent = if b then HTTP.new else HTTP.new end
+    agent.get(path)
+    maybe = b ? HTTP.new : {}
+    maybe.get("/unknown")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut targets = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        targets.sort();
+        assert_eq!(
+            targets,
+            [
+                "external:route:/agree",
+                "external:route:/choice",
+                "external:route:/memo",
+                "external:route:/nested",
+                "external:route:/outer",
+                "external:route:/rebound",
+                "external:route:/sibling",
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_client_bindings_keep_variable_kinds_and_scopes_distinct() {
         let rows = links(
             true,

@@ -12,6 +12,7 @@ pub(super) struct Bindings {
 }
 
 struct Assignment {
+    depth: usize,
     end: usize,
     targets: Vec<(String, Value)>,
 }
@@ -29,7 +30,97 @@ struct Scope {
     method: bool,
     end: usize,
     block: bool,
+    flow: Option<Box<Flow>>,
     values: HashMap<String, Value>,
+}
+
+// Each arm sees the same incoming bindings. Only its writes are stored.
+// Count writes per name so a wide case does not rescan all earlier arms.
+#[derive(Default)]
+struct Flow {
+    alternatives: Vec<usize>,
+    paths: usize,
+    writes: HashMap<String, (Value, usize)>,
+    exits: bool,
+    guard: Option<String>,
+}
+
+impl Flow {
+    fn finish_arm(&mut self, values: &mut HashMap<String, Value>) {
+        if std::mem::take(&mut self.exits) {
+            values.clear();
+            return;
+        }
+        self.paths += 1;
+        for (name, value) in values.drain() {
+            let (prior, count) = self
+                .writes
+                .entry(name)
+                .or_insert_with(|| (value.clone(), 0));
+            if *prior != value {
+                *prior = Value::Unknown;
+            }
+            *count += 1;
+        }
+    }
+
+    fn for_node(n: Node, src: &[u8]) -> Option<Self> {
+        let mut flow = Self::default();
+        match n.ty() {
+            b"if" | b"unless" | b"elsif" | b"if_modifier" | b"unless_modifier" | b"conditional" => {
+                if let Some(other) = n.field(b"alternative") {
+                    flow.alternatives.push(other.start());
+                } else {
+                    // With no else, the path that skips the body keeps its input.
+                    flow.paths = 1;
+                    if let Some(test) = n.field(b"condition").and_then(unwrapped) {
+                        let guard = match n.ty() {
+                            b"unless" | b"unless_modifier" => Some(test),
+                            _ if test.ty() == b"call"
+                                && test
+                                    .field(b"method")
+                                    .is_some_and(|m| m.text(src) == b"nil?") =>
+                            {
+                                test.field(b"receiver")
+                            }
+                            _ => None,
+                        };
+                        flow.guard = guard
+                            .filter(|v| variable(*v))
+                            .map(|v| v.text_str(src).to_owned());
+                    }
+                }
+            }
+            b"case" => {
+                let mut first = true;
+                flow.paths = 1;
+                for child in n.children() {
+                    match child.ty() {
+                        b"when" if first => first = false,
+                        b"when" => flow.alternatives.push(child.start()),
+                        b"else" => {
+                            flow.alternatives.push(child.start());
+                            flow.paths = 0;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            b"begin" | b"body_statement" => {
+                for child in n.children() {
+                    if child.ty() == b"rescue" {
+                        flow.alternatives.push(child.start());
+                    }
+                }
+                if flow.alternatives.is_empty() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        flow.alternatives.reverse();
+        Some(flow)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -196,9 +287,62 @@ impl Bindings {
             .or_insert(value);
     }
 
-    fn expire(&mut self, at: usize) {
-        while self.scopes.last().is_some_and(|s| s.end <= at) {
-            self.scopes.pop();
+    fn expire(&mut self, at: usize, keep: usize) {
+        while self.scopes.len() > keep && self.scopes.last().is_some_and(|s| s.end <= at) {
+            let Some(mut scope) = self.scopes.pop() else {
+                break;
+            };
+            if let Some(mut flow) = scope.flow {
+                flow.finish_arm(&mut scope.values);
+                if flow.paths == 0 {
+                    self.exit_arm();
+                }
+                for (name, (mut value, count)) in flow.writes {
+                    if count < flow.paths {
+                        let same = match self.incoming(&name) {
+                            Some(old) => *old == value,
+                            None => {
+                                value == Value::Client
+                                    && (client_name(&name) || flow.guard.as_ref() == Some(&name))
+                            }
+                        };
+                        if !same {
+                            value = Value::Unknown;
+                        }
+                    }
+                    self.assign(name, value);
+                }
+            }
+        }
+    }
+
+    fn incoming(&self, name: &str) -> Option<&Value> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(value) = scope.values.get(name) {
+                return Some(value);
+            }
+            if !scope.block {
+                if scope.method {
+                    let owner = if name.starts_with("@@") {
+                        self.owner()
+                    } else if name.starts_with('$') {
+                        0
+                    } else {
+                        return None;
+                    };
+                    return self.namespaces[owner].declarations.get(name);
+                }
+                if !name.starts_with('$') {
+                    break;
+                }
+            }
+        }
+        None
+    }
+
+    fn exit_arm(&mut self) {
+        if let Some(flow) = self.scopes.last_mut().and_then(|s| s.flow.as_mut()) {
+            flow.exits = true;
         }
     }
 
@@ -214,7 +358,7 @@ impl Bindings {
                 }
                 break;
             }
-            if !scope.block {
+            if !scope.block || scope.flow.is_some() {
                 // A block can also replace a receiver that was known only
                 // from its name or a declaration outside the method.
                 if captured && (name.starts_with(['@', '$']) || client_name(&name)) {
@@ -236,14 +380,36 @@ impl Bindings {
     fn visit(&mut self, n: Node, src: &[u8], declaration: Option<bool>) {
         while self.pending.last().is_some_and(|a| a.end <= n.start()) {
             if let Some(assignment) = self.pending.pop() {
-                self.expire(assignment.end.saturating_sub(1));
+                // A conditional RHS can end at the same byte as the
+                // assignment and its enclosing arm. Close only RHS scopes.
+                self.expire(assignment.end, assignment.depth);
                 for (name, value) in assignment.targets {
                     self.assign(name, value);
                 }
             }
         }
-        self.expire(n.start());
+        self.expire(n.start(), 0);
+        if let Some(scope) = self.scopes.last_mut() {
+            if let Some(flow) = &mut scope.flow {
+                if flow.alternatives.last() == Some(&n.start()) {
+                    flow.alternatives.pop();
+                    flow.finish_arm(&mut scope.values);
+                }
+            }
+        }
+        if let Some(flow) = Flow::for_node(n, src) {
+            self.scopes.push(Scope {
+                namespace: None,
+                method: false,
+                block: true,
+                end: n.end(),
+                values: HashMap::new(),
+                flow: Some(Box::new(flow)),
+            });
+            return;
+        }
         match n.ty() {
+            b"return" | b"break" | b"next" => self.exit_arm(),
             b"call" if self.session(n, src) => {
                 if let Some(block) = n.field(b"block") {
                     self.sessions.insert(block.start());
@@ -260,6 +426,7 @@ impl Bindings {
                     method: matches!(n.ty(), b"method" | b"singleton_method" | b"lambda"),
                     end: n.end(),
                     block,
+                    flow: None,
                     values: HashMap::new(),
                 });
                 let mut values = HashMap::new();
@@ -299,17 +466,6 @@ impl Bindings {
                 if let Some(scope) = self.scopes.last_mut() {
                     scope.values = values;
                 }
-            }
-            // A conditional write has the same uncertainty as a capture
-            // in a block that might never run.
-            b"then" | b"else" | b"if_modifier" | b"unless_modifier" => {
-                self.scopes.push(Scope {
-                    namespace: None,
-                    method: false,
-                    block: true,
-                    end: n.end(),
-                    values: HashMap::new(),
-                });
             }
             b"assignment" | b"operator_assignment" => {
                 let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) else {
@@ -385,6 +541,7 @@ impl Bindings {
                 }
                 if !targets.is_empty() {
                     self.pending.push(Assignment {
+                        depth: self.scopes.len(),
                         end: n.end(),
                         targets,
                     });
@@ -441,22 +598,14 @@ impl Bindings {
                 .get(name)
                 .or_else(|| ns.children.contains_key(name).then_some(&Value::Unknown));
         }
-        for scope in self.scopes.iter().rev() {
-            if let Some(value) = scope.values.get(name) {
-                return Some(value);
-            }
-            if !scope.block && n.ty() != b"constant" {
-                if scope.method {
-                    let owner = self.shared_owner(n)?;
-                    return self.namespaces[owner].declarations.get(name);
-                }
-                // Immediate class bodies can also see prior file globals.
-                if n.ty() != b"global_variable" {
-                    break;
-                }
-            }
+        if n.ty() == b"constant" {
+            return self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.values.get(name));
         }
-        None
+        self.incoming(name)
     }
 
     fn session(&self, n: Node, src: &[u8]) -> bool {
@@ -480,6 +629,61 @@ impl Bindings {
     }
 
     fn value(&self, n: Node, src: &[u8]) -> Value {
+        // An assignment can take the result of a conditional expression.
+        // Only inspect single-expression arms, without replaying their writes.
+        if !matches!(n.ty(), b"if" | b"unless" | b"conditional" | b"case") {
+            return self.simple_value(n, src);
+        }
+        let mut todo = vec![n];
+        let mut result = None;
+        while let Some(part) = todo.pop() {
+            match part.ty() {
+                b"if" | b"unless" | b"elsif" | b"conditional" => {
+                    let (Some(yes), Some(no)) =
+                        (part.field(b"consequence"), part.field(b"alternative"))
+                    else {
+                        return Value::Unknown;
+                    };
+                    todo.extend([yes, no]);
+                }
+                b"case" => {
+                    let mut default = false;
+                    for arm in part.children() {
+                        if arm.ty() == b"else" {
+                            default = true;
+                            todo.push(arm);
+                        } else if arm.ty() == b"when" {
+                            let Some(body) = arm.field(b"body") else {
+                                return Value::Unknown;
+                            };
+                            todo.push(body);
+                        }
+                    }
+                    if !default {
+                        return Value::Unknown;
+                    }
+                }
+                b"then" | b"else" => {
+                    let mut body = part.children().into_iter().filter(|v| v.ty() != b"comment");
+                    let (Some(expr), None) = (body.next(), body.next()) else {
+                        return Value::Unknown;
+                    };
+                    todo.push(expr);
+                }
+                b"return" | b"next" | b"break" => {}
+                _ => {
+                    let value = self.simple_value(part, src);
+                    if result.as_ref().is_some_and(|old| *old != value) {
+                        return Value::Unknown;
+                    }
+                    result = Some(value);
+                }
+            }
+        }
+        result.unwrap_or(Value::Unknown)
+    }
+
+    fn simple_value(&self, n: Node, src: &[u8]) -> Value {
         if self.net_http_class(n, src) {
             return Value::NetHttpClass;
         }

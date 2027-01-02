@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=15 relations=40 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=19 relations=50 partial_failures=0 completeness=ok
 languages Ruby=semantic SQL=semantic
 file "reader.rb" Ruby
 file "schema.sql" SQL
@@ -13,6 +13,10 @@ symbol Ruby:reader.rb:method:Reader.spans 28-37 "def spans" qualified "Reader.sp
 symbol Ruby:reader.rb:method:Reader.distinct 38-41 "def distinct" qualified "Reader.distinct" in Ruby:reader.rb:class:Reader
 symbol Ruby:reader.rb:method:Reader.hidden 42-45 "def hidden" qualified "Reader.hidden" in Ruby:reader.rb:class:Reader
 symbol Ruby:reader.rb:method:Reader.tagged 46-53 "def tagged" qualified "Reader.tagged" in Ruby:reader.rb:class:Reader
+symbol Ruby:reader.rb:class:Writes 56-66 "class Writes"
+symbol Ruby:reader.rb:method:Writes.update 57-59 "def update" qualified "Writes.update" in Ruby:reader.rb:class:Writes
+symbol Ruby:reader.rb:method:Writes.clear 60-62 "def clear" qualified "Writes.clear" in Ruby:reader.rb:class:Writes
+symbol Ruby:reader.rb:method:Writes.indirect 63-65 "def indirect" qualified "Writes.indirect" in Ruby:reader.rb:class:Writes
 symbol SQL:schema.sql:table:app.books 1-1 "CREATE TABLE app.books(id int)" qualified "app.books"
 symbol SQL:schema.sql:table:authors 2-2 "CREATE TABLE authors(id int)"
 symbol SQL:schema.sql:table:recent 3-3 "CREATE TABLE recent(id int)"
@@ -27,7 +31,11 @@ CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.quoted exac
 CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.spans exact 1 file/symbol
 CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.tagged exact 1 file/symbol
 CONTAINS Ruby:reader.rb:class:Reader -> Ruby:reader.rb:method:Reader.temporary exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Writes -> Ruby:reader.rb:method:Writes.clear exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Writes -> Ruby:reader.rb:method:Writes.indirect exact 1 file/symbol
+CONTAINS Ruby:reader.rb:class:Writes -> Ruby:reader.rb:method:Writes.update exact 1 file/symbol
 DEFINES file:reader.rb -> Ruby:reader.rb:class:Reader exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:class:Writes exact 1 file/symbol
 DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.ctes exact 1 file/symbol
 DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.distinct exact 1 file/symbol
 DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.escaped exact 1 file/symbol
@@ -38,6 +46,9 @@ DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.quoted exact 1 file/symbo
 DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.spans exact 1 file/symbol
 DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.tagged exact 1 file/symbol
 DEFINES file:reader.rb -> Ruby:reader.rb:method:Reader.temporary exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Writes.clear exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Writes.indirect exact 1 file/symbol
+DEFINES file:reader.rb -> Ruby:reader.rb:method:Writes.update exact 1 file/symbol
 DEFINES file:schema.sql -> SQL:schema.sql:table:app.books exact 1 file/symbol
 DEFINES file:schema.sql -> SQL:schema.sql:table:authors exact 1 file/symbol
 DEFINES file:schema.sql -> SQL:schema.sql:table:recent exact 1 file/symbol
@@ -56,5 +67,8 @@ USES_TYPE Ruby:reader.rb:method:Reader.spans -> SQL:schema.sql:view:listed name_
 USES_TYPE Ruby:reader.rb:method:Reader.tagged -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
 USES_TYPE Ruby:reader.rb:method:Reader.tagged -> SQL:schema.sql:table:recent name_only 0.8 module/symbol
 USES_TYPE Ruby:reader.rb:method:Reader.temporary -> SQL:schema.sql:table:app.books exact 0.95 module/symbol
+USES_TYPE Ruby:reader.rb:method:Writes.clear -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Writes.indirect -> SQL:schema.sql:table:recent name_only 0.8 module/symbol
+USES_TYPE Ruby:reader.rb:method:Writes.update -> SQL:schema.sql:table:authors name_only 0.8 module/symbol
 USES_TYPE SQL:schema.sql:view:listed -> SQL:schema.sql:table:authors name_only 0.8 file/symbol
-records sha256 81ba84ecb770c2188cb3de4ba2dc51b9b8c90281f178992713430eb2d93e0f4a
+records sha256 1ebe5e22cdf4a408cafc80729923640ec4ce69648c57b14cbe667c684dd24311

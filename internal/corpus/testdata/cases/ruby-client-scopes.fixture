@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 2818
+file "api.rb" 3346
 class Api
   BASE = "/api"
   def request
@@ -108,6 +108,29 @@ class SharedRequests
     @@http.get("/class-read")
     $http = Net::HTTP.new("internal", 80)
     $http.get("/global-read")
+  end
+end
+
+class ConditionalRequests
+  def load(secure)
+    if secure
+      http = Net::HTTP.new("internal", 443)
+    else
+      http = Net::HTTP.new("internal", 80)
+    end
+    http.get("/agreed")
+    @http = Net::HTTP.new("internal") unless @http
+    @http.get("/guarded")
+  end
+  def select(mode)
+    case mode
+    when 1 then http = Net::HTTP.new("internal")
+    when 2 then http = HTTP.persistent("https://internal")
+    else return
+    end
+    http.get("/selected")
+    http = {} if mode == 1
+    http.fetch("/uncertain")
   end
 end
 

@@ -427,6 +427,8 @@ struct Frame {
     /// The WITH query being read; visible once its body ends.
     pending: Option<String>,
     aliased: bool,
+    /// Start of the table or derived source that owns the next alias.
+    source: usize,
     /// Plain words in a row. Three are a sentence.
     run: usize,
     /// The first token inside parentheses where a table was due.
@@ -447,6 +449,7 @@ impl Frame {
             with: (0, 0),
             pending: None,
             aliased: false,
+            source: 0,
             run: 0,
             tables,
             items: 0,
@@ -497,7 +500,7 @@ pub fn read(text: &str) -> Option<Statement> {
     let punct = |i: usize, b: u8| tokens.get(i).is_some_and(|t| t.kind == Kind::Punct(b));
     let mut out = Statement::default();
     let mut found: Vec<Found> = Vec::new();
-    let mut aliases = HashMap::<usize, HashSet<String>>::new();
+    let mut aliases = HashMap::<usize, HashMap<String, usize>>::new();
     let mut sources = HashMap::<usize, HashSet<String>>::new();
     let mut ctes = Scope::default();
     let mut frames = vec![Frame::new(0, false, 0)];
@@ -560,6 +563,7 @@ pub fn read(text: &str) -> Option<Statement> {
                     return None;
                 }
                 if tables {
+                    frame.source = token.start;
                     frame.clause = Clause::After;
                     frame.aliased = false;
                 } else if start {
@@ -770,6 +774,7 @@ pub fn read(text: &str) -> Option<Statement> {
                     continue;
                 }
                 let (name, end) = object(text, &tokens, i)?;
+                frame.source = token.start;
                 let function = punct(end, b'(') && frame.verb != Verb::Insert;
                 if let Some(table) = name.filter(|_| !function) {
                     // FROM t, t.items reads a column of t. Only earlier sources
@@ -778,7 +783,9 @@ pub fn read(text: &str) -> Option<Statement> {
                     let first = &table[0];
                     let column = table.len() > 1
                         && (sources.get(&frame.block).is_some_and(|s| s.contains(first))
-                            || aliases.get(&frame.block).is_some_and(|a| a.contains(first)));
+                            || aliases
+                                .get(&frame.block)
+                                .is_some_and(|a| a.contains_key(first)));
                     if table.len() == 1 && !write {
                         sources
                             .entry(frame.block)
@@ -882,7 +889,7 @@ pub fn read(text: &str) -> Option<Statement> {
                                 aliases
                                     .entry(frame.block)
                                     .or_default()
-                                    .insert(plain(text, alias));
+                                    .insert(plain(text, alias), frame.source);
                                 frame.aliased = true;
                                 i += 1;
                             } else if alias.kind != Kind::Hole {
@@ -902,7 +909,7 @@ pub fn read(text: &str) -> Option<Statement> {
                             aliases
                                 .entry(frame.block)
                                 .or_default()
-                                .insert(plain(text, token));
+                                .insert(plain(text, token), frame.source);
                             frame.aliased = true;
                         }
                         _ if after => return None,
@@ -920,12 +927,13 @@ pub fn read(text: &str) -> Option<Statement> {
         return None;
     }
     // An UPDATE or DELETE target may name an alias introduced later
-    // by FROM, but only in the same statement and query block.
+    // by a different source in this block. A target can alias itself.
     for f in found {
         if !f
             .target
             .and_then(|block| aliases.get(&block))
-            .is_some_and(|a| a.contains(&f.site.table[0]))
+            .and_then(|a| a.get(&f.site.table[0]))
+            .is_some_and(|&source| source != f.site.offset)
         {
             out.sites.push(f.site);
         }
@@ -1203,6 +1211,13 @@ mod tests {
             ("SELECT * FROM (SELECT * FROM users app) q JOIN app.audit ON true", "users app.audit"),
             ("SELECT * FROM users app; SELECT * FROM app.audit", "users app.audit"),
             ("UPDATE app.audit AS app SET id = 3", "app.audit!"),
+            ("UPDATE users AS users SET id = 1", "users!"),
+            ("UPDATE users USERS SET id = 1", "users!"),
+            ("DELETE FROM users AS users WHERE id = 1", "users!"),
+            ("DELETE FROM users users WHERE id = 1", "users!"),
+            ("UPDATE users SET id = 1 FROM accounts AS users", "accounts"),
+            ("DELETE FROM users FROM accounts users", "accounts"),
+            ("UPDATE users AS users SET id = (SELECT id FROM accounts users)", "users! accounts"),
             ("UPDATE u SET id = (SELECT id FROM users u)", "u! users"),
             ("DELETE FROM u FROM users AS u", "users"),
         ] {
