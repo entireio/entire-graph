@@ -1,8 +1,8 @@
 # Qualified names in SQL
 
 A qualified call or table reference binds as `exact` only to a definition with
-that qualifier. It never binds to one that names another schema. If nothing has the
-qualifier, a definition that names no schema at all can still be meant, and the edge
+that qualifier. It never binds to one that names another schema, except through a
+synonym that the repository creates. If nothing has the qualifier, a definition that names no schema at all can still be meant, and the edge
 to it is `name_only` (see the rules below). The dialect also limits the certainty: a
 file whose dialect stays undetermined, or is a guess, gives `name_only` edges into
 other files unless the conditions under "Systems and databases" hold. This is the
@@ -136,8 +136,8 @@ So in PostgreSQL `fn()` in `hr.caller` means `public.fn` before `hr.fn`, as
 |---|---|---|
 | Oracle | first | "Syntax for Schema Objects and Parts in SQL Statements": the database resolves a name "within the namespaces in your own schema before considering namespaces outside". A routine with definer's rights runs in its owner's schema |
 | SQL Server | first, after `sys`, then `dbo` | ms `execute-a-stored-procedure.md`: "the schema that contains this other procedure is searched next", then `dbo` |
-| MySQL, MariaDB | first | "CREATE PROCEDURE": an implicit `USE` of the routine's database. maria `sp.cc`. The pages could not be opened again |
-| Snowflake | first, and the only one | "Object name resolution": "All unqualified objects in a view or UDF definition will be resolved in the view's or UDF's schema only". It says nothing of procedures, which are read the same way |
+| MySQL, MariaDB | first | mysql `fill_help_tables.sql`, "CREATE PROCEDURE": "an implicit USE db_name is performed (and undone when the routine terminates)". maria `sp.cc`: it changes to the routine's database before it parses the body |
+| Snowflake | first, and the only one | "Object name resolution": "All unqualified objects in a view or UDF definition will be resolved in the view's or UDF's schema only". It says nothing of procedures. That they work the same way is not confirmed |
 | PostgreSQL | a guess | pg `ddl.sgml` "The Schema Search Path": the first match in the path is taken, an object outside it is an error |
 | CockroachDB | a guess | crdb `search_path.go` `DefaultSearchPath`: `$user`, `public` |
 | Redshift | a guess | "search_path": `$user`, `public`, and `pg_catalog` is always searched |
