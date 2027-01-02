@@ -493,11 +493,11 @@ impl Val {
                 match holder {
                     Holder::Many("Vec") => Some(Self::Composite(Shape::Slice, vec![item].into())),
                     Holder::Pointer {
-                        name: "Box",
+                        name: "Box" | "RefMut" | "MutexGuard" | "RwLockWriteGuard",
                         standard: true,
                     } => Some(item),
                     Holder::Pointer {
-                        name: "Rc" | "Arc",
+                        name: "Rc" | "Arc" | "Ref" | "RwLockReadGuard",
                         standard: true,
                     } if !mutable => Some(item),
                     _ => None,
@@ -748,7 +748,10 @@ impl Val {
             let path = match name {
                 "Arc" | "Mutex" | "RwLock" => format!("std::sync::{name}"),
                 "Rc" => "std::rc::Rc".into(),
-                "RefCell" => "std::cell::RefCell".into(),
+                "RefCell" | "Ref" | "RefMut" => format!("std::cell::{name}"),
+                "MutexGuard" | "RwLockReadGuard" | "RwLockWriteGuard" => {
+                    format!("std::sync::{name}")
+                }
                 "Pin" => "std::pin::Pin".into(),
                 "VecDeque" | "HashSet" | "BTreeSet" | "BinaryHeap" | "LinkedList" => {
                     format!("std::collections::{name}")
@@ -3622,38 +3625,73 @@ impl<'r> Resolver<'r> {
             }
             Some(())
         };
+        // A method returns a real borrow of the target. Only an explicit
+        // dereference at a dispatch site needs the original pointer layer.
+        let access = |owner: &Val, mutable: bool, inherent: bool| {
+            selected(
+                owner,
+                if mutable { Takes::Mut } else { Takes::Shared },
+                !inherent,
+            )?;
+            Some(owner.deref_target(mutable)?.borrowed(mutable))
+        };
         let (base, borrow) = ty.receiver();
         ty = base;
         let mut dereferenced = false;
-        while let Val::Held(holder @ Holder::Pointer { name: pointer, .. }, held) = ty {
-            if matches!(name, "as_ref" | "as_mut" | "clone") {
-                let ty = Val::Held(holder, held);
-                selected(
-                    &ty,
-                    if name == "as_mut" {
-                        Takes::Mut
+        while let Val::Held(
+            holder @ Holder::Pointer {
+                name: pointer,
+                standard,
+            },
+            ref held,
+        ) = ty
+        {
+            match name {
+                "clone" if matches!(pointer, "Box" | "Rc" | "Arc" | "Pin") => {
+                    selected(&ty, Takes::Shared, true)?;
+                    return Some(ty);
+                }
+                "as_ref" | "as_mut" if matches!(pointer, "Box" | "Rc" | "Arc" | "Pin") => {
+                    let reference = access(&ty, name == "as_mut", pointer == "Pin")?;
+                    return Some(if pointer == "Pin" {
+                        Val::Held(holder, Box::new(reference))
                     } else {
-                        Takes::Shared
-                    },
-                    pointer != "Pin",
-                )?;
-                return Some(match name {
-                    "as_ref" | "as_mut" if pointer != "Pin" => Val::Held(
-                        Holder::Pointer {
-                            name: DEREF,
-                            standard: false,
-                        },
-                        Box::new(ty),
-                    ),
-                    _ => ty,
-                });
+                        reference
+                    });
+                }
+                "get_ref" | "get_mut" | "into_ref" if pointer == "Pin" && standard => {
+                    let Val::Composite(Shape::Reference { mutable }, _) = held.as_ref() else {
+                        return None;
+                    };
+                    if *mutable != (name != "get_ref") {
+                        return None;
+                    }
+                    selected(&ty, Takes::Value, false)?;
+                    return Some(if name == "into_ref" {
+                        Val::Held(holder, Box::new(ty.deref_target(false)?.borrowed(false)))
+                    } else {
+                        (**held).clone()
+                    });
+                }
+                "deref" | "deref_mut" if standard => {
+                    return access(&ty, name == "deref_mut", false)
+                }
+                _ => {}
             }
+            let Val::Held(_, held) = ty else { return None };
             dereferenced |= pointer == DEREF;
             let bounds = matches!(*held, Val::Bounds { .. });
             if !(bounds && dereferenced) && self.pointer_method(pointer, &held, name).is_some() {
                 return None;
             }
             ty = held.unborrow();
+        }
+        if ty.collection() == Some("Vec") {
+            match name {
+                "as_slice" | "as_mut_slice" => return access(&ty, name == "as_mut_slice", true),
+                "deref" | "deref_mut" => return access(&ty, name == "deref_mut", false),
+                _ => {}
+            }
         }
         let some = |v| Val::Held(Holder::Maybe("Option"), Box::new(v));
         if let (true, Val::Primitive(owner, _)) = (as_index, &ty) {
@@ -3743,17 +3781,27 @@ impl<'r> Resolver<'r> {
                 let Val::Held(holder, held) = ty.clone().projection() else {
                     return None;
                 };
+                // Guards dereference to the item, but are not themselves
+                // usable as indices. Keep their identity through unwrap.
+                let guard = |name| {
+                    Val::Held(
+                        Holder::Pointer {
+                            name,
+                            standard: true,
+                        },
+                        held.clone(),
+                    )
+                };
                 let (takes, trait_method, result) = match (holder, name) {
                     (_, "clone") => (Takes::Shared, true, ty.clone()),
-                    (Holder::Many(_), "as_ref" | "as_mut") => (
-                        if name == "as_ref" {
-                            Takes::Shared
-                        } else {
-                            Takes::Mut
-                        },
-                        true,
-                        ty.clone(),
-                    ),
+                    (Holder::Many("Vec" | "[]"), "as_ref" | "as_mut") => {
+                        let mutable = name == "as_mut";
+                        (
+                            if mutable { Takes::Mut } else { Takes::Shared },
+                            true,
+                            ty.clone().range_slice()?.borrowed(mutable),
+                        )
+                    }
                     (Holder::Maybe(_), "as_ref" | "as_mut" | "as_deref" | "as_deref_mut") => {
                         let mutable = matches!(name, "as_mut" | "as_deref_mut");
                         let item = if matches!(name, "as_deref" | "as_deref_mut") {
@@ -3790,12 +3838,22 @@ impl<'r> Resolver<'r> {
                             vec![*held, Val::Unknown].into(),
                         ),
                     ),
-                    (Holder::Cell, "borrow" | "borrow_mut") => (Takes::Shared, false, *held),
-                    (Holder::Cell, "get_mut") => (Takes::Mut, false, *held),
+                    (Holder::Cell, "borrow") => (Takes::Shared, false, guard("Ref")),
+                    (Holder::Cell, "borrow_mut") => (Takes::Shared, false, guard("RefMut")),
+                    (Holder::Cell, "get_mut") => (Takes::Mut, false, held.borrowed(true)),
                     (Holder::Cell, "into_inner") => (Takes::Value, false, *held),
                     (Holder::Lock("Mutex"), "lock")
                     | (Holder::Lock("RwLock"), "read" | "write") => {
-                        (Takes::Shared, false, some(*held))
+                        let guard = guard(match name {
+                            "lock" => "MutexGuard",
+                            "read" => "RwLockReadGuard",
+                            _ => "RwLockWriteGuard",
+                        });
+                        (
+                            Takes::Shared,
+                            false,
+                            Val::Held(Holder::Maybe("Result"), Box::new(guard)),
+                        )
                     }
                     _ => return None,
                 };

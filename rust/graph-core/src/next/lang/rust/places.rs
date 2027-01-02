@@ -72,7 +72,7 @@ pub(crate) enum Holder {
     Many(&'static str),
     /// `Option` and `Result`: `?` and `unwrap()` give the value.
     Maybe(&'static str),
-    /// `RefCell`: `borrow()` gives the value.
+    /// `RefCell`: `borrow()` gives a guard.
     Cell,
     /// `Mutex` and `RwLock`: a lock gives the value in a `Result`.
     Lock(&'static str),

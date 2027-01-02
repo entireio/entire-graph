@@ -8882,3 +8882,65 @@ fn flag(xs: &[Box<dyn Tick>], i: usize, n: u64) { xs[i >> n.overflowing_add(1).1
         ["cast", "checked", "saved", "shift", "signed"]
     );
 }
+
+#[test]
+fn rust_loop_pointer_projections_keep_one_reference_to_the_target() {
+    let lib = b"
+use std::{ops::{Deref, DerefMut}, pin::Pin, rc::Rc, sync::Arc};
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+fn direct(xs: &[Box<dyn Tick>], i: Box<usize>) { xs[*i.as_ref()].tick(); }
+fn saved(xs: &[Box<dyn Tick>], mut i: Box<usize>) { let p = i.as_mut(); xs[*p].tick(); }
+fn nested(xs: &[Box<dyn Tick>], i: Box<&usize>) { xs[**i.as_ref()].tick(); }
+fn shared(xs: &[Box<dyn Tick>], i: Rc<usize>) { xs[*i.deref()].tick(); }
+fn atomic(xs: &[Box<dyn Tick>], i: Arc<usize>) { xs[*i.as_ref()].tick(); }
+fn pinned(xs: &[Box<dyn Tick>], mut i: Pin<Box<usize>>) { xs[*i.as_mut().get_mut()].tick(); }
+fn optional(xs: &[Box<dyn Tick>], mut i: Option<Box<usize>>) -> Option<()> {
+    xs[*i.as_mut()?.deref_mut()].tick(); Some(())
+}
+fn iterated(xs: &[Box<dyn Tick>], v: Vec<Box<usize>>) {
+    for i in &v { xs[*i.as_ref()].tick(); }
+}
+fn sequence(xs: &[Box<dyn Tick>], v: Vec<Box<usize>>) -> Option<()> {
+    xs[*v.iter().next()?.as_ref()].tick(); Some(())
+}
+fn slice(xs: &[Box<dyn Tick>], v: Vec<usize>) { xs[v.as_slice()[0]].tick(); }
+fn range(xs: &[Box<dyn Tick>], i: Box<std::ops::RangeFull>) { xs[*i.as_ref()].tick(); }
+mod custom {
+    use super::{Tick, SliceOnly};
+    trait Change { fn as_ref(self) -> &'static std::ops::RangeFull; }
+    impl Change for Box<usize> { fn as_ref(self) -> &'static std::ops::RangeFull { &.. } }
+    fn earlier(xs: &[Box<dyn Tick>], i: Box<usize>) { xs[*i.as_ref()].tick(); }
+}
+fn still_borrowed(xs: &[Box<dyn Tick>], i: Box<&usize>) { xs[*i.as_ref()].tick(); }
+fn extra(xs: &[Box<dyn Tick>], i: Box<usize>) { xs[**i.as_ref()].tick(); }
+fn wrong(xs: &[Box<dyn Tick>], i: Rc<usize>) { xs[*i.as_mut()].tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        [
+            "atomic", "direct", "iterated", "nested", "optional", "pinned", "saved", "sequence",
+            "shared", "slice"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_guards_require_dereferencing_before_indexing() {
+    let lib = b"
+use std::{cell::RefCell, sync::{Mutex, RwLock}};
+trait Tick { fn tick(&self); }
+fn read(xs: &[Box<dyn Tick>], i: RefCell<usize>) { xs[*i.borrow()].tick(); }
+fn write(xs: &[Box<dyn Tick>], i: RefCell<usize>) { xs[*i.borrow_mut()].tick(); }
+fn unique(xs: &[Box<dyn Tick>], mut i: RefCell<usize>) { xs[*i.get_mut()].tick(); }
+fn locked(xs: &[Box<dyn Tick>], i: Mutex<usize>) { xs[*i.lock().unwrap()].tick(); }
+fn guard(xs: &[Box<dyn Tick>], i: RwLock<usize>) { xs[*i.read().unwrap()].tick(); }
+fn raw(xs: &[Box<dyn Tick>], i: RefCell<usize>) { xs[i.borrow()].tick(); }
+fn unprojected(xs: &[Box<dyn Tick>], i: RwLock<usize>) { xs[i.write().unwrap()].tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        ["guard", "locked", "read", "unique", "write"]
+    );
+}
