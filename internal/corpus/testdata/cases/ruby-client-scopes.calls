@@ -88,3 +88,7 @@ Requests follow the active binding and belong to the method, module, task or tes
 - HTTP_CALLS Ruby:api.rb:method:RequestPaths.capture -> external:route:/captured-key
 - HTTP_CALLS Ruby:api.rb:method:RequestPaths.repeat -> external:route:/loop-key
 - HTTP_CALLS Ruby:api.rb:method:RequestPaths.check -> external:route:/conditional-key
++ HTTP_CALLS Ruby:api.rb:method:Iterations.request -> external:route:/confirmed
++ HTTP_CALLS Ruby:api.rb:method:Iterations.request -> external:route:/cleanup
++ USES_TYPE Ruby:api.rb:method:Iterations.request -> SQL:schema.sql:table:books
+- USES_TYPE Ruby:api.rb:method:Iterations.request -> SQL:schema.sql:table:notes

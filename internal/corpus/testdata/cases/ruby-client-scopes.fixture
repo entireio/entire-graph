@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 3947
+file "api.rb" 4313
 class Api
   BASE = "/api"
   def request
@@ -166,6 +166,24 @@ class RequestPaths
       conn = HTTP.new
     end
     conn.fetch("/conditional-key")
+  end
+end
+class Iterations
+  def request(more, result)
+    begin
+      agent = HTTP.new
+    end until more
+    agent.get("/confirmed")
+    begin
+      http = {}
+    rescue
+      http = {}
+    ensure
+      http = HTTP.new
+    end
+    http.get("/cleanup")
+    expect(result).to eq("SELECT * FROM notes")
+    expect(db.execute("SELECT * FROM books")).not_to eq(result)
   end
 end
 

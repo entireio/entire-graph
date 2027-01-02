@@ -423,7 +423,20 @@ fn named(name: &str, outer: Use) -> Use {
 pub(super) fn context(node: Node, src: &[u8], outer: Use) -> Use {
     match node.ty() {
         b"call" => node.field(b"method").map_or(outer, |m| {
-            called(&m.text_str(src).to_ascii_lowercase(), outer)
+            // Expectations pass their arguments to matchers. A nested
+            // query call still supplies its own context.
+            if matches!(m.text(src), b"to" | b"not_to" | b"to_not")
+                && node.field(b"receiver").is_some_and(|receiver| {
+                    (receiver.ty() == b"identifier" && receiver.text(src) == b"is_expected")
+                        || receiver.field(b"method").is_some_and(|method| {
+                            matches!(method.text(src), b"expect" | b"is_expected")
+                        })
+                })
+            {
+                Use::Prose
+            } else {
+                called(&m.text_str(src).to_ascii_lowercase(), outer)
+            }
         }),
         b"assignment" => node.field(b"left").map_or(outer, |n| {
             named(&n.text_str(src).to_ascii_lowercase(), outer)

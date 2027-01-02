@@ -12,5 +12,7 @@ hide conflicting assignments, including writes inside a block.
 Requests through client aliases keep their targets. Missing constants
 still allow the known path prefix or suffix. Outbound requests no longer
 register local routes. Tasks, tests and modules keep their own requests
-even with a syntax error elsewhere in the file. Ruby revision 13
+even with a syntax error elsewhere in the file. Cleanup assignments and
+loops that run at least once keep their client bindings. Expected query
+text in matchers no longer creates table dependencies. Ruby revision 14
 refreshes cached dependencies.

@@ -42,6 +42,8 @@ struct Flow {
     paths: usize,
     writes: HashMap<String, (Value, usize)>,
     exits: bool,
+    is_loop: bool,
+    jumped: bool,
     guard: Option<String>,
 }
 
@@ -64,7 +66,8 @@ impl Flow {
         }
     }
 
-    fn for_node(n: Node, src: &[u8]) -> Option<Self> {
+    fn for_node(n: Node, src: &[u8]) -> Option<(Self, usize)> {
+        let mut end = n.end();
         let mut flow = Self::default();
         match n.ty() {
             b"if" | b"unless" | b"elsif" | b"if_modifier" | b"unless_modifier" | b"conditional" => {
@@ -91,6 +94,13 @@ impl Flow {
                     }
                 }
             }
+            b"while" | b"until" | b"for" | b"while_modifier" | b"until_modifier" => {
+                // Only a begin/end modifier executes its body before the test.
+                flow.is_loop = true;
+                let post = matches!(n.ty(), b"while_modifier" | b"until_modifier")
+                    && n.field(b"body").is_some_and(|b| b.ty() == b"begin");
+                flow.paths = usize::from(!post);
+            }
             b"case" => {
                 let mut first = true;
                 flow.paths = 1;
@@ -110,6 +120,9 @@ impl Flow {
                 for child in n.children() {
                     if child.ty() == b"return" {
                         flow.exits = true;
+                    } else if child.ty() == b"ensure" {
+                        // Cleanup runs on the joined state, outside the last rescue.
+                        end = child.start();
                     } else if child.ty() == b"rescue" {
                         flow.alternatives.push(child.start());
                     }
@@ -121,7 +134,7 @@ impl Flow {
             _ => return None,
         }
         flow.alternatives.reverse();
-        Some(flow)
+        Some((flow, end))
     }
 }
 
@@ -305,7 +318,8 @@ impl Bindings {
                         let same = match self.incoming(&name) {
                             Some(old) => *old == value,
                             None => {
-                                value == Value::Client
+                                !flow.is_loop
+                                    && value == Value::Client
                                     && (client_name(&name) || flow.guard.as_ref() == Some(&name))
                             }
                         };
@@ -349,7 +363,17 @@ impl Bindings {
         }
     }
 
-    fn assign(&mut self, name: String, value: Value) {
+    fn assign(&mut self, name: String, mut value: Value) {
+        // A jump can bypass later writes in the same iteration.
+        if self
+            .scopes
+            .last()
+            .and_then(|s| s.flow.as_ref())
+            .is_some_and(|f| f.jumped)
+            && self.incoming(&name) != Some(&value)
+        {
+            value = Value::Unknown;
+        }
         // A block or loop might never run. Record a conflicting capture
         // in the nearest arm, without changing the input of sibling arms.
         // Parameters and block locals stop the search at their own scope.
@@ -399,13 +423,30 @@ impl Bindings {
                 }
             }
         }
-        if let Some(flow) = Flow::for_node(n, src) {
+        if let Some((flow, end)) = Flow::for_node(n, src) {
+            let mut values = HashMap::new();
+            if let Some(pattern) = n.field(b"pattern").filter(|_| n.ty() == b"for") {
+                // The iteration variable is assigned from the collection.
+                let mut names = vec![pattern];
+                while let Some(v) = names.pop() {
+                    if variable(v) {
+                        values.insert(v.text_str(src).to_owned(), Value::Unknown);
+                    } else if matches!(
+                        v.ty(),
+                        b"left_assignment_list"
+                            | b"destructured_left_assignment"
+                            | b"rest_assignment"
+                    ) {
+                        names.extend(v.children());
+                    }
+                }
+            }
             self.scopes.push(Scope {
                 namespace: None,
                 method: false,
                 block: true,
-                end: n.end(),
-                values: HashMap::new(),
+                end,
+                values,
                 flow: Some(Box::new(flow)),
             });
             return;
@@ -417,23 +458,23 @@ impl Bindings {
             b"then" | b"else" if n.children().iter().any(|c| c.ty() == b"return") => {
                 self.exit_arm();
             }
+            b"break" | b"next" => {
+                for scope in self.scopes.iter_mut().rev() {
+                    let Some(flow) = &mut scope.flow else { break };
+                    if flow.is_loop {
+                        flow.jumped = true;
+                        break;
+                    }
+                }
+            }
             b"call" if self.session(n, src) => {
                 if let Some(block) = n.field(b"block") {
                     self.sessions.insert(block.start());
                 }
             }
             b"method" | b"singleton_method" | b"singleton_class" | b"class" | b"module"
-            | b"program" | b"block" | b"do_block" | b"lambda" | b"while" | b"until" | b"for"
-            | b"while_modifier" | b"until_modifier" => {
-                let block = !matches!(
-                    n.ty(),
-                    b"method"
-                        | b"singleton_method"
-                        | b"singleton_class"
-                        | b"class"
-                        | b"module"
-                        | b"program"
-                );
+            | b"program" | b"block" | b"do_block" | b"lambda" => {
+                let block = matches!(n.ty(), b"block" | b"do_block" | b"lambda");
                 let yields_client = self.sessions.remove(&n.start());
                 // Parameter defaults execute inside the method's lexical scope.
                 let namespace = self.namespace(n, src);

@@ -621,6 +621,97 @@ end"#,
     }
 
     #[test]
+    fn ruby_loop_and_cleanup_writes_reach_following_requests() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"class Reader
+  def read(ok, rows)
+    begin
+      api = HTTP.new
+      while ok
+        break
+      end
+    end while ok
+    begin
+      path = "/ready"
+    end until ok
+    api.get(path)
+    until ok
+      maybe = HTTP.new
+    end
+    maybe.fetch("/skipped")
+    other = HTTP.new while ok
+    other.fetch("/modifier")
+    for item in rows
+      late = HTTP.new
+    end
+    late.fetch("/for")
+    begin
+      next if ok
+      choice = HTTP.new
+    end until ok
+    choice.fetch("/early")
+    http = HTTP.new
+    for http in rows
+      http.fetch("/item")
+    end
+    http.fetch("/after")
+    begin
+      http = {}
+    rescue
+      http = {}
+    ensure
+      http = Net::HTTP.new("internal", 80)
+    end
+    http.get("/users")
+    begin
+      http = HTTP.new
+    rescue
+      http = HTTP.new
+    ensure
+      http = {}
+    end
+    http.fetch("/key")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(routes, ["external:route:/ready", "external:route:/users"]);
+    }
+
+    #[test]
+    fn ruby_matcher_text_is_distinct_from_evaluated_queries() {
+        let rows = dependencies(
+            true,
+            &[
+                (
+                    "schema.sql",
+                    "CREATE TABLE users(id int); CREATE TABLE events(id int);",
+                ),
+                (
+                    "reader_spec.rb",
+                    r#"class Reader
+  def read(result)
+    expect(result).to eq("SELECT * FROM users")
+    expect(result).not_to include("SELECT * FROM users")
+    expect(result).to_not match("SELECT * FROM users")
+    is_expected.to eq("SELECT * FROM users")
+    expect(result).to eq(db.execute("SELECT * FROM events"))
+  end
+end"#,
+                ),
+            ],
+        );
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].to_id.ends_with(":table:events"));
+    }
+
+    #[test]
     fn ruby_arm_exits_and_captures_respect_nested_control_flow() {
         let rows = links(
             true,
