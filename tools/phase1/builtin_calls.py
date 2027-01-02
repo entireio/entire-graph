@@ -280,6 +280,47 @@ def verify_unselected(binary):
     print("Unselected declaration and recursion paths preserved")
 
 
+def verify_parameter_calls(binary):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "Service.cs").write_text(
+            "class Service { void create() {} void Map() {}\n"
+            "void Visible() { create(); Map(); }\n"
+            "void Hidden(dynamic create, dynamic Map) { create(); Map(); } }\n"
+        )
+        subprocess.run(["git", "init", "-q", tmp], check=True)
+        subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+        for profile in ("fast", "full"):
+            output = subprocess.check_output(
+                [
+                    binary,
+                    "snapshot",
+                    "--repo",
+                    tmp,
+                    "--worktree",
+                    "--no-cache",
+                    "--profile",
+                    profile,
+                ],
+                env=dict(os.environ, ENTIRE_GRAPH_NEXT="all"),
+            )
+            rows = [json.loads(line) for line in output.splitlines()]
+            calls = {
+                (row["from_id"].rsplit(":", 1)[-1], row["to_id"].rsplit(":", 1)[-1])
+                for row in rows
+                if row.get("type") == "CALLS"
+            }
+            expected = {
+                ("Service.Visible", "Service.create"),
+                ("Service.Visible", "Service.Map"),
+            }
+            if calls != expected or rows[-1].get("partial_failures"):
+                raise ValueError(
+                    f"{profile} parameter shadowing: {calls} expected {expected}"
+                )
+    print("Parameter shadowing passed in both profiles")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         expected = write(Path(tmp))
@@ -301,3 +342,4 @@ if __name__ == "__main__":
         verify(output.splitlines(), expected)
     verify_projected_recursion(sys.argv[1])
     verify_unselected(sys.argv[1])
+    verify_parameter_calls(sys.argv[1])

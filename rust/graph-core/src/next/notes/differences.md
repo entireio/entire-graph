@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions. Call and constructor coverage brings the total to 260.
+leaving 245 active decisions. Call and constructor coverage brings the total to 261.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -17,7 +17,7 @@ Agreement alone does not establish correctness.
 | [c_family](#family-c_family) | 21 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
 | [data](#family-data) | 7 | 0 | 0 | 0 |
-| [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
+| [dotnet](#family-dotnet) | 7 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 17 | 0 | 2 | 0 |
 | [hcl](#family-hcl) | 1 | 0 | 0 | 0 |
@@ -35,12 +35,12 @@ Agreement alone does not establish correctness.
 | [shared](#family-shared) | 19 | 6 | 3 | 0 |
 | [swift](#family-swift) | 12 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 254 | 6 | 26 | 10 |
+| **Total** | 255 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 254 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 255 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -656,6 +656,24 @@ A SQL trigger body contains a statement terminator.
 - **Test** `lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement`
 
 ## Family dotnet
+
+### dotnet-parameter-invocation
+
+**New core right** · 8 events
+
+An unqualified call invokes a parameter whose name also names a method.
+
+**Fixture** `cases/csharp-local-evaluation` in fast and full
+
+- **Old** `Work.Shadow` calls `Work.create` with exact resolution.
+- **New** No method edge. The parameter's runtime value is unknown.
+- **Reference** C# simple-name lookup chooses a parameter in the enclosing
+  method before searching the containing type. In `Shadow(dynamic create)`,
+  the expression `create()` invokes that parameter. In `Factory()`, the
+  same expression still reaches the method.
+- **Decision** Withhold only the hidden method target. The relation total
+  decreases by one in each profile.
+- **Test** `tools/phase1/builtin_calls.py::verify_parameter_calls`
 
 ### dotnet-banner-int
 
