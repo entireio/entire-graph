@@ -867,6 +867,7 @@ fn a_name_alone_is_never_certain_without_the_names_of_the_system() {
         + &function("other.run2", "fn()");
     for dialect in [
         "bigquery",
+        "duckdb",
         "trino",
         "databricks",
         "db2",
@@ -874,7 +875,11 @@ fn a_name_alone_is_never_certain_without_the_names_of_the_system() {
         "redshift",
         "cockroachdb",
     ] {
-        let rows = bind(&[(&format!("{dialect}/a.sql"), &sql)], true).0;
+        // DuckDB has macros, and a view that calls them.
+        let macros = "CREATE MACRO hr.length(a) AS 1;\nCREATE MACRO hr.fn() AS 2;\n\
+            CREATE VIEW other.run AS SELECT length(1);\nCREATE VIEW other.run2 AS SELECT fn();";
+        let sql = if dialect == "duckdb" { macros } else { &sql };
+        let rows = bind(&[(&format!("{dialect}/a.sql"), sql)], true).0;
         assert!(
             rows.iter().all(|r| !r.ends_with(" exact")),
             "{dialect} {rows:?}"
