@@ -218,6 +218,7 @@ pub(super) fn keyword_char(c: u8) -> bool {
 pub(super) fn paren_end(search: &[u8], open: usize) -> Option<usize> {
     let mut depth = 0;
     for (i, c) in search.iter().enumerate().skip(open) {
+        visited(1);
         match *c {
             b'(' => depth += 1,
             b')' => {
@@ -231,6 +232,32 @@ pub(super) fn paren_end(search: &[u8], open: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// The same for every parenthesis at once. Asking `paren_end` for each of many
+/// takes the square of the text where they are nested or never closed.
+struct ParenEnds(Vec<(usize, usize)>);
+
+impl ParenEnds {
+    fn new(search: &[u8]) -> Self {
+        let (mut open, mut ends) = (Vec::new(), Vec::new());
+        for (i, c) in search.iter().enumerate() {
+            visited(1);
+            match *c {
+                b'(' => open.push(i),
+                b')' => ends.extend(open.pop().map(|start| (start, i + 1))),
+                b';' => open.clear(),
+                _ => {}
+            }
+        }
+        ends.sort_unstable();
+        Self(ends)
+    }
+
+    fn get(&self, open: usize) -> Option<usize> {
+        let found = self.0.binary_search_by_key(&open, |(start, _)| *start);
+        found.ok().map(|i| self.0[i].1)
+    }
 }
 
 pub(super) fn entity(src: &[u8], start: usize, end: usize, kind: &str, name: String) -> Entity {
@@ -282,6 +309,8 @@ fn project_constraints(masked: &mut [u8], search: &[u8], dialect: SqlDialect, wh
             r#"(?i)\b(?:constraint\s+(?:"(?:[^"]|"")*"|[a-z_\x{80}-\x{10ffff}][a-z0-9_$\x{80}-\x{10ffff}]*)\s+)?check\s*\("#,
         )
     });
+    let ends = std::cell::LazyCell::new(|| ParenEnds::new(search));
+    let mut last = 0;
     let valid_start = |start: usize| start == 0 || !keyword_char(search[start - 1]);
     for m in IDENTITY.find_iter(search) {
         if !valid_start(m.start()) || search.get(m.end()).is_some_and(|c| keyword_char(*c)) {
@@ -289,21 +318,26 @@ fn project_constraints(masked: &mut [u8], search: &[u8], dialect: SqlDialect, wh
         }
         let tail = search[m.end()..].trim_ascii_start();
         let end = if tail.starts_with(b"(") {
-            let Some(end) = paren_end(search, search.len() - tail.len()) else {
+            let Some(end) = ends.get(search.len() - tail.len()) else {
                 continue;
             };
             end
         } else {
             m.end()
         };
-        blank(&mut masked[m.start()..end]);
+        // One inside another is blank already.
+        if end > last {
+            visited(end - m.start());
+            blank(&mut masked[m.start()..end]);
+            last = end;
+        }
     }
     let mut last = 0;
     for m in CHECK.find_iter(search) {
         if m.start() < last || !valid_start(m.start()) {
             continue;
         }
-        let Some(end) = paren_end(search, m.end() - 1) else {
+        let Some(end) = ends.get(m.end() - 1) else {
             continue;
         };
         last = end;
@@ -421,5 +455,38 @@ fn constraint_projection_requires_complete_clauses() {
     ] {
         assert_invalid(sql);
         assert_eq!(symbols(&inventory(sql)), ["table t"]);
+    }
+}
+
+#[test]
+fn unclosed_constraints_take_work_that_grows_with_the_text() {
+    for piece in [
+        "check (",
+        "a int check (b), check (",
+        "generated always as identity (",
+        "constraint a check (",
+        "unique (",
+    ] {
+        for close in ["", ")"] {
+            assert_linear(piece, 8, |text| {
+                let text = text.to_owned() + &close.repeat(text.len() / piece.len());
+                let mut masked = text.clone().into_bytes();
+                project_constraints(&mut masked, text.as_bytes(), SqlDialect::Generic, true);
+            });
+        }
+    }
+}
+
+#[test]
+fn every_parenthesis_ends_where_a_search_from_it_ends() {
+    for text in ["(a (b) c) (d", ")) (a) ((b;c) (d)) (", "((a) (b)", ""] {
+        let ends = ParenEnds::new(text.as_bytes());
+        for open in text.match_indices('(').map(|(i, _)| i) {
+            assert_eq!(
+                ends.get(open),
+                paren_end(text.as_bytes(), open),
+                "{text} {open}"
+            );
+        }
     }
 }

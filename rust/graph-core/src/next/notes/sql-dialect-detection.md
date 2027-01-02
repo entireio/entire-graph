@@ -205,7 +205,8 @@ may fail to find its end is searched for eight times in a file, and a `DELIMITER
 of more than 64 bytes is no delimiter. Tests count the bytes that a scan looks at
 (`visited` and `assert_linear` in `shared.rs`) and hold them to a fixed number for
 each byte of the text. A new scan has to call `visited` to be counted.
-The search for marks of an edit in `damage.rs` is held to the same.
+The search for marks of an edit in `damage.rs` and the one for the end of each
+`CHECK (` and identity clause in `shared.rs` are held to the same.
 
 ### What is recorded
 
