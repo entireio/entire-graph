@@ -587,6 +587,8 @@ pub(super) struct Doc<'a> {
     name_ends: OnceCell<Vec<usize>>,
     clause_ends: OnceCell<Vec<usize>>,
     semicolons: OnceCell<Vec<usize>>,
+    /// What `Doc::atomic_body` returns.
+    atomic_bodies: OnceCell<Vec<usize>>,
     /// The numbers of the tokens in the grammar.
     words: OnceCell<Vec<u32>>,
     /// What `Doc::block_ends` returns, once it is needed.
@@ -823,6 +825,7 @@ fn document<'a>(clean: &'a [u8], engine: &'static Engine) -> Doc<'a> {
         name_ends: OnceCell::new(),
         clause_ends: OnceCell::new(),
         semicolons: OnceCell::new(),
+        atomic_bodies: OnceCell::new(),
         words: OnceCell::new(),
         block_ends: OnceCell::new(),
         atomic_end: Cell::new((0, None)),
@@ -1057,6 +1060,21 @@ impl Doc<'_> {
         text.trim_matches('\'').to_owned()
     }
 
+    /// The next BEGIN ATOMIC, or the number of tokens. Without semicolons every
+    /// routine would look for it up to the end of the file.
+    fn atomic_body(&self, a: usize) -> usize {
+        self.atomic_bodies.get_or_init(|| {
+            let all = self.toks.len();
+            visited(all);
+            let mut next = vec![all; all + 1];
+            for i in (0..all).rev() {
+                let body = self.eat(i, "BEGIN ATOMIC").is_some();
+                next[i] = if body { i } else { next[i + 1] };
+            }
+            next
+        })[a]
+    }
+
     /// Where the statement at `a` ends, and whether its body is closed.
     fn statement_end(&self, a: usize) -> (usize, bool) {
         let plain = |i: usize| {
@@ -1079,7 +1097,7 @@ impl Doc<'_> {
                 && header
                     .clone()
                     .any(|i| self.is(i, &["function", "procedure"]));
-            if routine && (a..end).any(|i| self.eat(i, "BEGIN ATOMIC").is_some()) {
+            if routine && self.atomic_body(a) < end {
                 let closes = |i: &usize| {
                     self.is(*i, &["end"])
                         && self.is(*i - 1, &[";"])
@@ -2127,6 +2145,18 @@ fn a_file_takes_looks_at_its_tokens_that_grow_with_it() {
             "SELECT a FROM b\n",
             "CREATE TABLE t (a INT REFERENCES b\n",
             "CREATE FUNCTION f () BEGIN ATOMIC a; ",
+            // Routines without a semicolon.
+            "CREATE FUNCTION f(a) AS a\n",
+            "CREATE FUNCTION f() RETURNS INT\n",
+            "CREATE FUNCTION f AS (a) -> a\n",
+            "CREATE PROCEDURE p () LANGUAGE SQL\n",
+            "CREATE OR REPLACE MACRO m(a) AS a\n",
+            "CREATE TRIGGER g AFTER INSERT ON t\n",
+            "CREATE VIEW v AS SELECT a FROM b\n",
+            "CREATE INDEX i ON t (a)\n",
+            "ALTER TABLE t ADD a INT\n",
+            "INSERT INTO t SELECT a FROM b\n",
+            "MERGE INTO t USING b ON a = c\n",
         ] {
             assert_linear(piece, 100, |text| {
                 project(text.as_bytes(), engine);
