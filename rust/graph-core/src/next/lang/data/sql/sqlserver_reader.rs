@@ -1009,18 +1009,27 @@ impl<'a> Script<'a> {
     ///
     /// Where a BEGIN is missing, the body seems to close too early. SQL Server
     /// wants RETURN as the last statement of a function. So another END closes
-    /// the body instead if RETURN precedes it outside of any block. The scan
-    /// stops at the next module, so that all scans together read each token once.
+    /// the body instead if RETURN precedes it outside of any block. A body that
+    /// has closed opens again only if RETURN is the last statement before that
+    /// END and a function can hold all in between: a script can have a RETURN and
+    /// a stray END as well. The scan stops at the next module, so that all scans
+    /// together read each token once.
     fn blocks(&self, start: usize, end: usize) -> (Vec<Range<usize>>, Option<usize>) {
         // The first tokens of the open blocks, or `None` for CASE.
         let mut open: Vec<Option<usize>> = Vec::new();
         let mut closed = Vec::new();
         let mut over = None;
         let mut returned = false;
+        // Whether a function can hold all that follows its END so far.
+        let mut held = true;
         let mut i = start;
         while i < end && !self.module_starts(i) {
             #[cfg(test)]
             WORK.with(|work| work.set(work.get() + 1));
+            if let Some(over) = over.filter(|_| self.starts(i)) {
+                held &= !self.outside_functions(i, end, over);
+                returned &= self.is(i, "end");
+            }
             let conversation = self.is(i + 1, "conversation");
             if self.is(i, "case") {
                 open.push(None);
@@ -1048,7 +1057,7 @@ impl<'a> Script<'a> {
                             over = Some(next);
                         }
                     }
-                    None if returned => {
+                    None if returned && held => {
                         // The BEGIN is missing, so the block is the whole body.
                         closed.push(start..next);
                         over = Some(next);
@@ -1063,6 +1072,39 @@ impl<'a> Script<'a> {
         }
         closed.sort_unstable_by_key(|block| std::cmp::Reverse(block.start));
         (closed, over)
+    }
+
+    /// Whether the statement at `i`, somewhere after token `over`, is one that no
+    /// function can hold: one of `NOT_IN_FUNCTION`, output, a call of a procedure
+    /// or a change of anything but a table variable.
+    fn outside_functions(&self, i: usize, end: usize, over: usize) -> bool {
+        let mut next = i + 1;
+        if self.any(i, &["insert", "update", "delete", "merge"]) {
+            next = self.target(i, end).unwrap_or(next + 1);
+            return self.kind(next) != Some(Kind::Var);
+        }
+        if self.is(i, "select") {
+            // Only where the query is surely a statement.
+            while self.any(next, &["all", "distinct", "top"]) {
+                next = self.step(next + usize::from(self.is(next, "top")));
+            }
+            return (i == over || self.punct(i - 1, b';')) && self.kind(next) != Some(Kind::Var);
+        }
+        self.any(i, NOT_IN_FUNCTION)
+            || self.any(
+                i,
+                &[
+                    "exec",
+                    "execute",
+                    "print",
+                    "raiserror",
+                    "throw",
+                    "commit",
+                    "rollback",
+                    "save",
+                    "waitfor",
+                ],
+            )
     }
 
     /// Whether the header of a module begins at `i`.

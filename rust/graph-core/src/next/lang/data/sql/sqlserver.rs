@@ -1361,3 +1361,30 @@ fn a_later_block_does_not_keep_an_open_function_going() {
     assert_eq!(symbols, ["dbo.f 1-4"]);
     assert_eq!(found, ["USES dbo.f dbo.O"]);
 }
+
+#[test]
+fn a_stray_end_does_not_open_a_closed_function_again() {
+    for script in [
+        "UPDATE dbo.O SET id=1\nIF 1=1 RETURN\nCREATE TABLE dbo.T(id int)\nEND",
+        "UPDATE dbo.O SET id=1\nRETURN\nCREATE TABLE dbo.T(id int)\nRETURN END",
+        "CREATE TABLE dbo.X(id int)\nDELETE dbo.O\nCREATE TABLE dbo.T(id int) RETURN END",
+    ] {
+        let sql = format!("CREATE FUNCTION dbo.f() RETURNS int AS BEGIN RETURN 1 END\n{script}");
+        let (symbols, found, _) = outline(&sql);
+        assert_eq!(symbols[0], "dbo.f 1-1", "{sql}");
+        assert_eq!(
+            symbols.last().map(String::as_str),
+            Some("dbo.T 4-4"),
+            "{sql}"
+        );
+        assert_eq!(found, ["USES a.sql dbo.O"], "{sql}");
+    }
+    for script in [
+        "UPDATE dbo.O SET id=1 RETURN END",
+        "PRINT 1 SELECT id FROM dbo.O RETURN END",
+        "SELECT id FROM dbo.O RETURN END",
+    ] {
+        let sql = format!("CREATE FUNCTION dbo.f() RETURNS int AS BEGIN RETURN 1 END\n{script}");
+        assert_eq!(outline(&sql).1, ["USES a.sql dbo.O"], "{sql}");
+    }
+}
