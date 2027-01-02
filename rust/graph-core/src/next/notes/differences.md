@@ -4,7 +4,9 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions.
+leaving 245 active decisions. The SQL dialects added 15, which makes 260. The
+[section on SQL](#sql-dialects) has what the replayed fixtures do not show, two open
+regressions and the known limits.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -16,7 +18,7 @@ Agreement alone does not establish correctness.
 | [beam](#family-beam) | 7 | 0 | 0 | 0 |
 | [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
-| [data](#family-data) | 7 | 0 | 0 | 0 |
+| [data](#family-data) | 18 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 16 | 0 | 2 | 0 |
@@ -32,15 +34,16 @@ Agreement alone does not establish correctness.
 | [rust](#family-rust) | 25 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 18 | 6 | 3 | 0 |
+| [shared](#family-shared) | 22 | 6 | 3 | 0 |
 | [swift](#family-swift) | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 239 | 6 | 26 | 10 |
+| **Total** | 254 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 239 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 254 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+The two [open regressions](#open-regressions) have no key and are not counted.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -585,6 +588,34 @@ A literal struct scopes its nested declarations.
 - **Decision** Keep the enclosing field path on the symbol and all its references. A signature suffix cannot substitute for a field path.
 - **Test** `lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths`
 
+### data-sql-default-schema
+
+**New core right** · 8 events
+
+A foreign key writes the default schema in front of a table that the script declares without one.
+
+**Fixture** `corpus/case-0112 and corpus/case-0412, REFERENCES "public"."users" ("id")`
+
+- **Old** No USES_TYPE from orders or posts to users.
+- **New** USES_TYPE name_only 0.80 from the altered table to users. The archive.users of case-0412 is no candidate.
+- **Reference** PostgreSQL documentation, ddl.sgml, "The Schema Search Path": a table created without a schema goes to public unless the path says otherwise.
+- **Decision** The file leaves its dialect open, so the schema of the declaration is unknown and the edge stays name_only.
+- **Test** `lang/data/sql/bindings_tests.rs::both_profiles_find_the_default_schema`
+
+### data-sql-dialect
+
+**New core right** · 912 events
+
+A SQL file shows its dialect.
+
+**Fixture** `langmatrix/sql, corpus/case-0432, corpus/case-0438 and 27 more`
+
+- **Old** File record without a dialect.
+- **New** The same record with the optional field dialect: postgresql, sqlserver or oracle from the text, and a list that ends in :trial in corpus/case-0984 and corpus/case-0985.
+- **Reference** The grammars listed in sql-dialect-detection.md, which were read for each phrase.
+- **Decision** The field is additive and optional. A file that leaves its dialect open has none.
+- **Test** `lang/data/sql/detect_tests.rs::every_dialect_by_content`
+
 ### data-sql-effects
 
 **New core right** · 8 events
@@ -612,6 +643,132 @@ A table follows the end of the trigger.
 - **Reference**  SQLite 3.51.0 sqlite_schema includes after_t after executing the entire script.
 - **Decision** The parser must resume at the next statement.
 - **Test** `lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement`
+
+### data-sql-oracle-package
+
+**New core right** · 256 events
+
+A package body holds its routines.
+
+**Fixture** `corpus/case-0431 and corpus/case-1130, billing.log_it, billing.total, hr_pkg.load_emp and hr_pkg.cnt`
+
+- **Old** One unqualified function for the whole file, without a module. In case-0431 the file calls it.
+- **New** A module, each routine as package.name with CONTAINS exact 1.0, and CALLS billing.total to billing.log_it exact 0.92.
+- **Reference** Oracle PL/SQL Language Reference, CREATE PACKAGE BODY, and create_package_body in PlSqlParser.g4. No Oracle database was available.
+- **Decision** A routine in a body belongs to its package and ends at its own END.
+- **Test** `lang/data/sql/oracle.rs::packages_own_their_routines`
+
+### data-sql-oracle-routine
+
+**New core right** · 96 events
+
+A standalone routine follows another that ends in a slash.
+
+**Fixture** `corpus/case-1127 and corpus/case-1128, hr_p and hr_f`
+
+- **Old** hr_p with a part of its body in the signature. No hr_f.
+- **New** hr_p and hr_f, each with its header as the signature, and DEFINES for both.
+- **Reference** Oracle PL/SQL Language Reference, CREATE PROCEDURE and CREATE FUNCTION with EDITIONABLE and NONEDITIONABLE, and SQL*Plus User's Guide 4.4.1.2 for the slash. No Oracle database was available.
+- **Decision** IS starts a PL/SQL body, and the slash ends the unit.
+- **Test** `lang/data/sql/oracle.rs::bodies_may_declare_branch_and_nest`
+
+### data-sql-oracle-suffix
+
+**New core right** · 204 events
+
+Oracle's script suffixes are read as SQL.
+
+**Fixture** `corpus/case-0074, emp_body.pkb, emp_spec.pks and util.pls`
+
+- **Old** .pks and .pkb are PLSQL inventory. .pls has no file record.
+- **New** Three SQL files of the dialect oracle with their tables, functions, DEFINES and the SIMILAR_TO edges between equal functions.
+- **Reference** Linguist gives these suffixes to PL/SQL. sql-dialect-detection.md lists the suffixes and the check of the first 1,024 bytes.
+- **Decision** The statements are in the files. The fixture holds PostgreSQL text under Oracle names, which also causes the errors in [shared-sql-diagnostic-found](#shared-sql-diagnostic-found).
+- **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
+
+### data-sql-postgresql-dynamic
+
+**New core right** · 48 events
+
+A DO block executes a dollar-quoted CREATE statement.
+
+**Fixture** `corpus/case-1138, api.t and api.f`
+
+- **Old** Only api.g.
+- **New** api.t and api.f with DEFINES, beside api.g.
+- **Reference** PostgreSQL 13.2 loads the script, and pg_proc then lists api.f() and api.g().
+- **Decision** The block runs when the script does and its text is fixed.
+- **Test** `lang/data/sql/postgresql.rs::do_blocks_project_static_plpgsql_declarations`
+
+### data-sql-postgresql-table-use
+
+**New core right** · 24 events
+
+Triggers, policies and COPY name a table.
+
+**Fixture** `corpus/case-0070, corpus/case-0132, corpus/case-0411, corpus/case-1108 and corpus/case-1118`
+
+- **Old** No USES_TYPE for the table after ON, or for the target of COPY.
+- **New** USES_TYPE name_only 0.80 from each trigger and policy to its table, and exact 0.95 from the file to public.users for COPY public.users FROM stdin.
+- **Reference** PostgreSQL gram.y, CreateTrigStmt, CreatePolicyStmt and CopyStmt. PostgreSQL 13.2 loads case-0132, case-0411 and case-1108 without an error.
+- **Decision** Each statement fails without its table.
+- **Test** `lang/data/sql/postgresql.rs::postgresql_sites_of_copies_types_policies_and_indexes`
+
+### data-sql-signature-line
+
+**New core right** · 24 events
+
+A routine has its body on the line of its header.
+
+**Fixture** `corpus/case-1302, dbo.calc`
+
+- **Old** Signature CREATE FUNCTION dbo.calc() RETURNS INT.
+- **New** The whole line, with its body.
+- **Reference** The signatures of other dialects in the same test.
+- **Decision** Every dialect reader keeps a body on the first line. The symbol ID does not change.
+- **Test** `lang/data/sql/fallback_tests.rs::a_signature_keeps_the_body_on_its_line`
+
+### data-sql-sqlserver-brackets
+
+**New core right** · 12 events
+
+References name their table in brackets.
+
+**Fixture** `corpus/case-0407 and corpus/case-1260, REFERENCES [dbo].[Customer] ([Id]) and FROM [dbo].[Alpha]`
+
+- **Old** No USES_TYPE.
+- **New** USES_TYPE exact 0.95 to dbo.Customer and dbo.Alpha.
+- **Reference** SQL Server documentation, database-identifiers: brackets delimit a name.
+- **Decision** Both spellings are the same name.
+- **Test** `lang/data/sql/sqlserver.rs::relations_bind_through_the_shared_linker`
+
+### data-sql-sqlserver-exec
+
+**New core right** · 8 events
+
+A procedure executes another.
+
+**Fixture** `corpus/case-0432, EXEC dbo.usp_Load @BatchId = @x`
+
+- **Old** No CALLS and a syntax error at EXEC.
+- **New** CALLS dbo.usp_Run to dbo.usp_Load exact 0.92.
+- **Reference** executeStatement in Microsoft's TSql170.g.
+- **Decision** EXEC with a fixed name is a call.
+- **Test** `lang/data/sql/sqlserver.rs::execute_and_schema_functions_are_calls`
+
+### data-sql-trial
+
+**New core right** · 140 events
+
+A file that shows no dialect has valid SQL that the shared rules reject.
+
+**Fixture** `corpus/case-0984 and corpus/case-0985, nested joins in parentheses`
+
+- **Old** Views big and small and table t2 are missing, or a view ends before its last parenthesis.
+- **New** All declarations, whole signatures, and USES_TYPE name_only 0.80 from each view to its table.
+- **Reference** corpus/case-0984.gap records the loss as a known gap. SelectStmt and table_ref in PostgreSQL's gram.y accept the text.
+- **Decision** Every reader that accepts the file sees the same facts, so the choice among them does not matter.
+- **Test** `lang/data/sql/fallback_tests.rs::a_trial_decides_where_every_reader_that_accepts_agrees`
 
 ### data-sql-trigger
 
@@ -4049,6 +4206,62 @@ External call target when a file-root module supplies a function under an alias.
 - **Decision** The linked [rust-local-alias](#rust-local-alias) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
 - **Test** `lang/rust/path_calls.rs::rustc_module_alias_and_parameter_choose_different_leaves`
 
+### shared-sql-counts
+
+**New core right** · 88 events
+
+Summary totals follow new relations and symbols.
+
+**Fixture** `corpus/case-0070, 0112, 0132, 0407, 0411, 0412, 1108, 1118 and 1138`
+
+- **Old** Totals of the old records.
+- **New** Totals of the new records, without a diagnostic on either route.
+- **Reference** docs/snapshot-format.md, Streaming NDJSON.
+- **Decision** Each total inherits the judgment of the data-sql entry for its fixture.
+- **Test** `lang/data/sql/bindings_tests.rs::table_references_bind_by_their_whole_name`
+
+### shared-sql-diagnostic-cleared
+
+**New core right** · 360 events
+
+Valid SQL of a dialect no longer reports a syntax error.
+
+**Fixture** `corpus/case-0431, 0432, 0438, 0440, 0984, 0985, 1120, 1127, 1128 and 1130`
+
+- **Old** E_PARSE_ERROR and an unsafe-source warning.
+- **New** Neither, and totals that follow the records.
+- **Reference** The constructs are in sql-sqlserver.md (EXEC, GO without semicolons) and sql-oracle.md (packages, EDITIONABLE, FORCE VIEW).
+- **Decision** The statements are valid in the dialect of the file.
+- **Test** `lang/data/sql/sqlserver.rs::statements_need_no_terminator`
+
+### shared-sql-diagnostic-found
+
+**New core right** · 180 events
+
+A dialect reader reports SQL that its system rejects.
+
+**Fixture** `corpus/case-0074, 0437, 0944, 1121, 1260 and 1302`
+
+- **Old** No error in case-0074, 0437 and 1260. In the others an error at another place.
+- **New** E_PARSE_ERROR at the statement that the system rejects, with the health that follows from it.
+- **Reference** PostgreSQL 13.2 reports a syntax error for CREATE FUNCTION none() in case-0437 and for the unclosed parenthesis in case-0944. SQL Server documentation, create-view and create-procedure: these must be first in their batch, and case-1121, 1260 and 1302 have no GO. Dollar quotes in case-0074 are not Oracle's.
+- **Decision** The diagnostic is right. In small repositories it makes the graph unsafe.
+- **Test** `lang/data/sql/postgresql.rs::postgresql_keeps_the_diagnostics_of_broken_statements`
+
+### shared-sql-inventory
+
+**New core right** · 72 events
+
+PLSQL inventory records give way to SQL records.
+
+**Fixture** `corpus/case-0074, emp_body.pkb and emp_spec.pks`
+
+- **Old** PLSQL file records, a document symbol for each file and its DEFINES.
+- **New** None of them. See [data-sql-oracle-suffix](#data-sql-oracle-suffix).
+- **Reference** As for data-sql-oracle-suffix.
+- **Decision** A file has one language. The document held no facts of the file.
+- **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
+
 ### shared-stderr-degraded
 
 **New core right** · 32 events
@@ -4332,3 +4545,288 @@ An existing nested entry is contained by a jobs sequence.
 - **Reference** PyYAML 6.0.3 compose_all places parameters in a sequence item below jobs.
 - **Decision** The changed container link reflects the enclosing jobs key. Both engines use the same existing label for the nested entry.
 - **Test** `lang/yaml/extract.rs::yaml_multi_doc_mapping_keys_and_sequence_jobs_retain_sections`
+
+## SQL dialects
+
+Measured at `13a29f455`, with `ENTIRE_GRAPH_NEXT=data` against the production route. The
+entries above cover the SQL in the replayed fixtures, which show PostgreSQL, SQL Server and
+Oracle. What follows has no key in [differences.jsonl](differences.jsonl), and no gate checks it.
+
+#### Open regressions
+
+In both, the old engine is right. Their 396 events have no approved decision, so `gate.py`
+rejects `corpus/case-0407`, `0408`, `0409`, `0438`, `1260` and `1261` until the readers change.
+
+#### data-sql-signature-cut
+
+**Old engine right** · open
+
+A table or view spans several lines.
+
+**Fixture** `corpus/case-0407, CREATE TABLE [dbo].[Customer] (`
+
+- **Old** The signature holds the whole declaration on one line, with its columns or query.
+- **New** The signature ends with the first line, `CREATE TABLE [dbo].[Customer] (`.
+- **Reference** One table and one view per dialect, each in a directory with the dialect's name. Tables and views are cut for SQL Server, BigQuery, Snowflake, Redshift, Databricks, Hive, Trino, ClickHouse, DuckDB, Db2 and Teradata, and views for MySQL and MariaDB. PostgreSQL, SQLite, Oracle, CockroachDB and undetermined files keep the whole text. In Oracle, `FORCE EDITIONABLE VIEW` is cut (`corpus/case-0438`).
+- **Decision** The columns are lost. After a column is added, `diff` reports `body_changed` in the eleven dialects and `signature_changed` on the production route. Symbol IDs do not change.
+- **Test** None.
+
+#### data-sql-sqlserver-batch
+
+**Old engine right** · open
+
+A view or function is followed by a table without `GO`.
+
+**Fixture** `corpus/case-1261, ctl.sql`
+
+- **Old** View dbo.CtlView and table dbo.CtlTable, no error.
+- **New** dbo.CtlView alone, and `E_PARSE_ERROR` at the table.
+- **Reference** SQL Server documentation, create-view: the view must be the only statement in its batch. So the error is right.
+- **Decision** The table is lost. The reader takes it for one that is created inside the module, which is right only after a procedure. [sql-sqlserver.md](sql-sqlserver.md) says that an error removes no symbol.
+- **Test** None.
+
+#### Differences by dialect
+
+All are **New core right** unless the entry says otherwise. A fixture is a folder in
+[sql-dialects](../../../../../tools/phase2/families/data/sql-dialects), replayed with
+[sql_dialects.py](../../../../../tools/phase2/families/data/sql_dialects.py). Of its 96 folders, 81
+have a syntax error on the production route and none has one with the new core. The report
+differs in all but `qualified-names-clickhouse`.
+
+#### data-sql-names
+
+A call or table use names a schema.
+
+**Fixture** `qualified-* (23 folders)`
+
+- **Old** The last definition of that bare name in the file, whatever the schema: `hr.fn()` calls `other.fn` at exact 0.92 or name_only 0.62.
+- **New** The definition with the same qualifier, exact 0.92 in a file and 0.86 across files, or no edge.
+- **Reference** PostgreSQL 18.4 and CockroachDB 26.2.3 ran their fixtures. The others follow the documentation in [sql-qualified-names.md](sql-qualified-names.md).
+- **Test** `lang/data/sql/bindings_tests.rs::qualified_calls_bind_alike_in_both_profiles`
+
+#### data-sql-postgresql
+
+psql commands, extension scripts and newer statements.
+
+**Fixture** `postgresql, postgresql-*`
+
+- **Old** An error in six of seven folders. `@extschema@.t` is a table named `@extschema`.
+- **New** No error. The placeholder stays a part of the name. Signatures in `DROP`, `GRANT` and `COMMENT` are no calls.
+- **Reference** `gram.y`, `pl_gram.y` and `psqlscan.l`. PostgreSQL 18.4 as in [sql-postgresql-sqlite.md](sql-postgresql-sqlite.md).
+- **Test** `lang/data/sql/postgresql.rs::postgresql_leaves_client_text_to_psql`
+
+#### data-sql-sqlite
+
+Triggers, virtual tables, table options and shell commands.
+
+**Fixture** `sqlite, sqlite-*`
+
+- **Old** Triggers and what follows them are lost. `STRICT` and `WITHOUT ROWID` are errors.
+- **New** All are read, and a trigger uses every table in its body.
+- **Reference** `parse.y` and SQLite 3.53.2 as in sql-postgresql-sqlite.md.
+- **Test** `lang/data/sql/sqlite.rs::sqlite_reads_its_own_statements`
+
+#### data-sql-sqlserver
+
+`GO`, modules without semicolons, `EXEC`, brackets, `MERGE` and `OUTPUT INTO`.
+
+**Fixture** `sqlserver, sqlserver-*`
+
+- **Old** No symbol in sqlserver-batches, `EXEC` is an error, and aliases such as `n` and `scratch` are tables.
+- **New** Modules end with their batch, `EXEC` is a call, and temporary tables are no symbols.
+- **Reference** `TSql170.g` in microsoft/SqlScriptDOM and the T-SQL documentation. No server was available.
+- **Test** `lang/data/sql/sqlserver.rs::modules_keep_their_headers_out_of_the_grammar`
+
+#### data-sql-mysql
+
+`DELIMITER`, versioned comments, dumps, triggers and events.
+
+**Fixture** `mysql, mysql-delimiters, mysql-dump, mysql-literals, mysql-queries, mysql-routines, mysql-tables, mysql-triggers-events`
+
+- **Old** Routines after `DELIMITER` are lost or run together, and their uses belong to the file.
+- **New** Every routine, trigger and event with its own calls and tables.
+- **Reference** `sql_yacc.yy`, `sql_lex.cc` and `mysql.cc` of mysql-server. No server ran.
+- **Test** `lang/data/sql/mysql_tests.rs::mysql_delimiters`
+
+#### data-sql-mariadb
+
+`CREATE OR REPLACE TABLE`, `RETURNING`, packages and the Oracle mode.
+
+**Fixture** `mariadb, mysql-mariadb, mysql-mariadb-oracle`
+
+- **Old** No symbol in mariadb.
+- **New** Tables, routines and packages, with a package as a module.
+- **Reference** `sql_yacc.yy` of MariaDB/server. No server ran.
+- **Test** `lang/data/sql/mysql_tests.rs::mariadb_additions`
+
+#### data-sql-oracle
+
+Package bodies, local routines, triggers, types and SQL*Plus.
+
+**Fixture** `oracle-*`
+
+- **Old** Bodies are lost or cut, and calls start at the file.
+- **New** Members as `package.name`, `IMPLEMENTS` from a body to its specification, and calls without parentheses.
+- **Reference** PL/SQL and SQL Language Reference, `PlSqlParser.g4`. No database was available.
+- **Test** `lang/data/sql/oracle.rs::a_specification_and_its_body_are_tied_across_files`
+
+#### data-sql-bigquery
+
+Backticks around a path, `STRUCT` types, table functions and scripts.
+
+**Fixture** `bigquery, warehouse-cloud-bigquery`
+
+- **Old** One view.
+- **New** Tables, views, functions and procedures, with their uses and calls.
+- **Reference** `googlesql.tm` and its documentation.
+- **Test** `lang/data/sql/bigquery.rs::bigquery_tables_and_views`
+
+#### data-sql-snowflake
+
+Streams, tasks, `$$` blocks and stages.
+
+**Fixture** `snowflake, warehouse-cloud-snowflake`
+
+- **Old** Table, stream and task are lost, and the call of the task belongs to the file.
+- **New** Symbols of the kinds `stream` and `task`, which own their calls and uses.
+- **Reference** `SnowflakeParser.g4`, written by volunteers, and docs.snowflake.com. Snowflake publishes no grammar.
+- **Test** `lang/data/sql/snowflake.rs::snowflake_routines_tasks_and_streams`
+
+#### data-sql-redshift
+
+`DISTKEY`, `ENCODE`, late binding views and `COPY`.
+
+**Fixture** `redshift, warehouse-cloud-redshift`
+
+- **Old** An error, and no edge from the view to its table.
+- **New** No error. The view uses its table.
+- **Reference** The developer guide, archived. Redshift publishes no grammar.
+- **Test** `lang/data/sql/redshift.rs::redshift_tables_and_views`
+
+#### data-sql-databricks
+
+`STRUCT<...>`, `USING DELTA`, `LATERAL VIEW` and streaming tables.
+
+**Fixture** `databricks, warehouse-cloud-databricks`
+
+- **Old** An error, and 6 of 13 symbols in the larger folder.
+- **New** No error and every declaration.
+- **Reference** `SqlBaseParser.g4` of Apache Spark. Databricks publishes no grammar, so its additions rest on sqlfluff's test files.
+- **Test** `lang/data/sql/databricks.rs::databricks_tables_and_views`
+
+#### data-sql-hive
+
+`INSERT OVERWRITE`, several inserts after one `FROM`, and HPL/SQL.
+
+**Fixture** `hive, warehouse-cloud-hive, warehouse-cloud-hive-hplsql`
+
+- **Old** An error, and no use of the table that is overwritten.
+- **New** No error. HPL/SQL packages are modules.
+- **Reference** `HiveParser.g` and `Hplsql.g4`.
+- **Test** `lang/data/sql/hive.rs::hive_procedural_sql`
+
+#### data-sql-trino
+
+`array(...)`, `MATCH_RECOGNIZE`, `WITH FUNCTION` and Presto.
+
+**Fixture** `trino, warehouse-cloud-trino`
+
+- **Old** An error, and 5 of 9 symbols in the larger folder.
+- **New** No error and every declaration.
+- **Reference** `SqlBase.g4` of Trino and Presto.
+- **Test** `lang/data/sql/trino.rs::trino_tables_and_views`
+
+#### data-sql-clickhouse
+
+`ENGINE`, materialized views with `TO`, dictionaries and lambda functions.
+
+**Fixture** `clickhouse, warehouse-engines-clickhouse`
+
+- **Old** The function is lost, and the view does not use its target.
+- **New** Both are read. A dictionary is a `table`.
+- **Reference** `src/Parsers` of ClickHouse.
+- **Test** `lang/data/sql/clickhouse.rs::tables_views_and_functions_are_declared`
+
+#### data-sql-duckdb
+
+Macros, `FROM` first and `CREATE OR REPLACE TABLE ... AS`.
+
+**Fixture** `duckdb, warehouse-engines-duckdb`
+
+- **Old** One view, which starts three lines too early and takes in the macros.
+- **New** Macros are `function` symbols with callers.
+- **Reference** DuckDB's own PEG grammar.
+- **Test** `lang/data/sql/duckdb.rs::macros_tables_and_views_are_declared`
+
+#### data-sql-db2
+
+Alternate terminators, SQL PL, modules and nicknames.
+
+**Fixture** `db2, warehouse-engines-db2`
+
+- **Old** Procedures after the first `@` are lost.
+- **New** Every routine, with `CALL`. A nickname is a `table`.
+- **Reference** `Db2Parser.g4`, IBM's samples and manual pages. Some pages could not be read.
+- **Test** `lang/data/sql/db2.rs::routines_read_through_an_alternate_terminator`
+
+#### data-sql-teradata
+
+`MULTISET` tables, macros, `REPLACE VIEW` and BTEQ.
+
+**Fixture** `teradata, warehouse-engines-teradata`
+
+- **Old** One table.
+- **New** Tables, views, macros, routines and a trigger. `EXEC` calls a macro.
+- **Reference** `sql/teradata` in grammars-v4 and pages of the manual. Teradata publishes no grammar.
+- **Test** `lang/data/sql/teradata.rs::tables_views_macros_and_routines_are_declared`
+
+#### data-sql-cockroachdb
+
+Inline indexes, `USING HASH`, families and `UPSERT`.
+
+**Fixture** `cockroachdb, warehouse-engines-cockroachdb`
+
+- **Old** An error, and no use by `UPSERT`.
+- **New** No error, and the use is there.
+- **Reference** `sql.y`. CockroachDB 26.2.3 loaded the larger fixture, and its catalog gave the answers.
+- **Test** `lang/data/sql/cockroachdb.rs::clauses_beyond_postgresql_are_hidden`
+
+#### data-sql-templates
+
+dbt models and other Jinja.
+
+**Fixture** `templated, templated-*`
+
+- **Old** Tags are errors, and a model or macro has no symbol.
+- **New** A model or snapshot is a `table`, a macro a `function`, `ref` and `source` are `USES_TYPE`, and a macro call is `CALLS`.
+- **Reference** Jinja's `lexer.py` and `parser.py`, and dbt-core 1.13. dbt was not run.
+- **Test** `lang/data/sql/templated.rs::a_query_file_is_a_model`
+
+#### shared-sql-unsupported
+
+A file is in a dialect that has a name here and no reader, such as Informix.
+
+**Fixture** `internal/cli/sql_dialect_test.go`
+
+- **Old** `E_PARSE_ERROR`, and the file counts as flagged.
+- **New** `E_UNSUPPORTED_DIALECT`, an intentional skip. The records are those of the shared rules.
+- **Reference** `FOREIGN` and `FOREIGN_NAMES` in `lang/data/sql/detect_cues.rs`.
+- **Test** `internal/cli/sql_dialect_test.go::TestHealthNamesADialectWithoutAReader`
+
+#### Known limits
+
+- **Damage that passes.** In five samples that were not used for tuning, 180 of 48,100 damaged edits give no
+  diagnostic. 142 of them are valid SQL, and 38 are unexplained: Hive 10, Redshift 8, trials 7,
+  Databricks 4, Oracle 3, Snowflake 3, and one each in MySQL, DuckDB and the shared rules. The last
+  change to the Hive reader came later, and the samples were not run again.
+- **Wrong detections.** Of 32,580 files under their real paths, 48 are taken for another dialect on
+  their own evidence and 4 after a trial. 1,515 stay undetermined.
+- **HPL/SQL.** Its cues may be incomplete outside a directory named `hplsql`. Some of SQL Server,
+  Db2 and Oracle do not list Hive, although its grammar may accept them.
+- **No public grammar.** Snowflake, Databricks, Redshift and Teradata publish none. Their rules rest on
+  documentation, on grammars and tests by others, and for Databricks on Spark's grammar.
+- **Answers from a catalog.** Only PostgreSQL, SQLite and CockroachDB ran their fixtures. For every
+  other dialect the expected answers come from grammars and manuals.
+- **Unit tests on the data route.** 118 tests fail when the whole suite runs with
+  `ENTIRE_GRAPH_NEXT=data`. The same 118 fail at the merge base `891f55f7d`. This was last compared
+  at `a841ca450`, before the final detection change.

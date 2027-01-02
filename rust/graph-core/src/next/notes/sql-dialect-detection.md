@@ -266,7 +266,9 @@ files each time.
 A request for a part of a tree (`OnlyFiles`), a diff and its dependents do not
 have the other files. The host then asks the companion (`--sql-context-v1`) about
 the whole tree, and sends the answer with each file. The mode first gets the
-wanted files, and asks for the others only if one of these is open. If the mode fails, both sides of a diff are read without it and
+wanted files, and asks for the others only if one of these is open. The same
+answer says whether a file is in a dbt project, because there a plain query is a
+model. If the mode fails, both sides of a diff are read without it and
 `W_SQL_CONTEXT_UNAVAILABLE` says so.
 
 ## Templates
@@ -274,13 +276,14 @@ wanted files, and asks for the others only if one of these is open. If the mode 
 A file with `{{ }}` or `{% %}` tags, as in dbt, has a second property beside its
 dialect. Tags never decide the dialect. In a literal only a spaced tag counts,
 because `'{{1,2},{3,4}}'` is a PostgreSQL array. The property is carried with the
-dialect. Nothing reads the tags yet. Oracle's
+dialect. `sql-templated.md` describes what reads the tags. Oracle's
 `MLE LANGUAGE JAVASCRIPT {{ ... }}` holds the source of a routine and no tag.
 
 ## Files that do not parse
 
 A file that a dialect's reader or the shared rules reject reports
-`E_PARSE_ERROR`.
+`E_PARSE_ERROR`. Where template tags are the reason, the detail says what is wrong
+with them and in which line.
 
 `E_UNSUPPORTED_DIALECT` replaces that code for a dialect that is known by name and
 has no reader: a directory or script suffix in `FOREIGN_NAMES`, or a construct in
@@ -373,6 +376,11 @@ The names are those on the branches of this trail on 1 January 2027.
 - **ClickHouse, DuckDB, Db2, Teradata and CockroachDB.** One `SqlRules` each.
   `tables` calls `engines::project` and returns its `sites` and
   `rest: Some(text)`, with `routines: true` for CockroachDB only.
+- **Templates.** `TEMPLATES` becomes a `TemplateRules` with `templated::project`,
+  `without_tags`, `generated_name`, `template_block` and `relation_name`. The
+  `generated` field of its `Projection` has to be visible to `sql.rs`. `project`
+  gets no answer to whether the file lies in a dbt project, as in the patch of
+  that worker, which passes `false`.
 
 `prepared(src, dialect, in_do_block)` is now `prepare(src, dialect)`. The two
 `cfg_attr(..., expect(dead_code))` kinds on the workers' functions and the one on
@@ -380,9 +388,60 @@ The names are those on the branches of this trail on 1 January 2027.
 
 ### Changes to the linker
 
-`sql-qualified-names.md` describes them: the owner of a table
+These are done, and `sql-qualified-names.md` describes them: the owner of a table
 use, nested routines, names that are the end of a longer one, and passes for
-Oracle's packages.
+Oracle's packages and for templates.
+
+## Measurements
+
+Taken on 1 January 2027 over the SQL files of 17 dialects: the vendors' own tests
+and samples, sqlfluff's and ANTLR's fixtures, statements cut from grammars and
+documentation, and the repositories of the [baseline](sql-dialects-baseline.md).
+Expected is the dialect that the source is about. Hidden paths keep the
+directories apart and take away their names, so only content and neighbours
+decide. Some constructs were found in these files, so this checks for wrong
+answers more than for reach.
+
+| | Real paths, before | Real paths, now | Hidden paths, before | Hidden paths, now |
+|---|---:|---:|---:|---:|
+| Files | 32577 | 32580 | 32805 | 32805 |
+| Own evidence: expected, or its family | 13711 | 18216 | 13604 | 17973 |
+| Own evidence: another dialect | 225 | 48 | 107 | 28 |
+| Neighbours: expected, or its family | | 11378 | | 12596 |
+| Neighbours: another dialect | | 0 | | 0 |
+| Trial: expected among those that agree | | 412 | | 148 |
+| Trial: another dialect | | 4 | | 1 |
+| Neighbours' reader rejects the file | | 727 | | 808 |
+| From a system without a reader | 230 | 280 | 21 | 97 |
+| Undetermined | 18411 | 1515 | 19073 | 1154 |
+| With a diagnostic | 12400 | 2581 | 12670 | 2292 |
+
+Each corpus is of one vendor, which favours neighbours. In a repository of many
+dialects without named directories they decide less.
+
+Of the 28 wrong on hidden paths, 24 are scripts that were written for the system
+they were taken for: MySQL and PostgreSQL migrations in Trino's repository,
+T-SQL and Db2 scripts among the tests of Hive's HPL/SQL, test_db's
+PostgreSQL version, and Db2's replication scripts for an Oracle server. On real
+paths 48 are left. 30 are Trino's migrations again.
+
+Damage is tried on samples of 2,500 of these files with four edits each: a token
+deleted or doubled, a keyword misspelled, the end cut off. What counts is an edit
+of a file that was clean, that was reported before there were readers, and that is
+not reported now.
+
+Five samples with seeds that nobody had looked at (211, 223, 227, 229, 233) have
+48,100 edits, of which 180 pass. 142 of these are valid SQL by the dialect's own
+grammar or on an installed database, or cut the file between two statements. The
+other 38 are not shown to be valid. 10 are in Hive, 8 in Redshift, 7 come from a
+trial, and the rest are in Databricks, Snowflake, Oracle, MySQL, DuckDB and a
+file that only the generic rules read. Examples that still pass are
+`bin bin binary` and `COMMENT` without its text in a column list of Hive, `DISTSTYLE`
+missing before `EVEN` in Redshift, `USING` missing before `parquet` in Databricks,
+and `INSERT IGNORE IGNORE` in MySQL.
+
+The edits that used to pass and were broken were nearly all read loosely by a
+warehouse reader. Few were in a statement that a reader passes over.
 
 ## Sources
 

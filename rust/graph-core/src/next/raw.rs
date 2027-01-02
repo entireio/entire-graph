@@ -121,12 +121,15 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             }
             Err(problem) => undecoded = Some(crate::encoding::diagnostic(&path, problem)),
         }
-        // `SQL;dialect`: what the host knows of the file's neighbours.
+        // `SQL;dialect;dbt`: what the host knows of the file's neighbours and
+        // of the project around it. Either can be missing.
         let mut sql = None;
         let language = match language.strip_prefix("SQL;") {
             Some(known) => {
+                let (dialect, dbt) = known.split_once(';').unwrap_or((known, ""));
                 sql = Some(crate::syntax::sql_fallback::Surroundings {
-                    dialect: known.to_owned(),
+                    dialect: dialect.to_owned(),
+                    dbt: dbt == "dbt",
                 });
                 "SQL".to_owned()
             }
@@ -187,6 +190,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 Some((_, backend)) => backend.raw(&mut file, &mut tree),
                 None => crate::fallback::parse_file(&file),
             };
+            if !skip && sql.as_ref().is_some_and(|around| around.dbt) {
+                crate::syntax::sql_templated::declare_model(&file, &mut parsed);
+            }
             if !unclassified {
                 parsed.warnings.extend(undecoded);
             }

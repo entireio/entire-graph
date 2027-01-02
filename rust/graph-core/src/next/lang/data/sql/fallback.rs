@@ -66,11 +66,14 @@ fn from_code(code: u8) -> Option<SqlDialect> {
 }
 
 /// What a part of a repository does not show about one of its files: the
-/// dialect of the neighbours, empty if they have none.
+/// dialect of the neighbours, empty if they have none, and whether it is in a
+/// dbt project.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Surroundings {
     #[serde(default)]
     pub dialect: String,
+    #[serde(default)]
+    pub dbt: bool,
 }
 
 impl Surroundings {

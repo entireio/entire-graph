@@ -1,0 +1,28 @@
+# Derived from dbt-core 1.13 context/providers.py, contracts/graph/manifest.py and nodes.py at 8105a72b. Nothing was run.
+table shop.raw_orders
+table stg_orders
+table stg_payments
+table order_totals
+table order_totals_v2
+table report
+function cents_to_units
+function default__cents_to_units
+USES_TYPE stg_orders -> shop.raw_orders
+CALLS stg_orders -> cents_to_units
+CALLS cents_to_units -> default__cents_to_units
+USES_TYPE stg_payments -> external:type:shop.raw_payments
+USES_TYPE order_totals -> stg_payments
+USES_TYPE order_totals -> stg_orders
+USES_TYPE order_totals_v2 -> order_totals
+USES_TYPE report -> order_totals_v2
+USES_TYPE report -> stg_orders
+table invoices
+function half
+USES_TYPE invoices -> stg_orders
+CALLS invoices -> half
+table both
+USES_TYPE both -> stg_orders
+table plain
+table choice
+USES_TYPE choice -> plain
+USES_TYPE choice -> shop.raw_orders
