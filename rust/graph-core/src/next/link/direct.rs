@@ -235,26 +235,10 @@ impl Calls<'_> {
         if owner.is_empty() || to.container_id.is_empty() {
             return false;
         }
-        if owner == to.container_id.as_str() {
-            return true;
-        }
-        let Some(supers) = self.kotlin_supers else {
-            return false;
-        };
-        let mut seen = HashSet::new();
-        let mut stack = vec![owner];
-        while let Some(id) = stack.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            for &base in supers.get(id).into_iter().flatten() {
-                if base == to.container_id.as_str() {
-                    return true;
-                }
-                stack.push(base);
-            }
-        }
-        false
+        owner == to.container_id.as_str()
+            || self
+                .hierarchy
+                .is_some_and(|index| index.extends(owner, &to.container_id))
     }
 
     // Keep fast and full direct calls on the same declaration target.

@@ -167,18 +167,13 @@ fn literal_includes(view: &View, src: &[u8]) -> Vec<(usize, String)> {
                     includes.push((line(node), text(path, src).to_owned()));
                 }
             }
-            b"preproc_if" | b"preproc_elif" => {
-                let condition = node.field(b"condition").map(|n| n.text(src));
-                if condition == Some(b"0") {
-                    stack.extend(node.field(b"alternative"));
-                } else {
-                    stack.extend(node.children().into_iter().filter(|n| {
-                        condition != Some(b"1")
-                            || !matches!(n.ty(), b"preproc_else" | b"preproc_elif")
-                    }));
-                }
+            b"preproc_if" | b"preproc_elif" | b"preproc_ifdef" | b"preproc_else" => {
+                stack.extend(
+                    node.children()
+                        .into_iter()
+                        .filter(|&child| !disabled(node, child, src)),
+                );
             }
-            b"preproc_ifdef" | b"preproc_else" => stack.extend(node.children()),
             _ => {}
         }
     }
@@ -216,4 +211,91 @@ fn internal_functions(root: Node, src: &[u8]) -> Vec<String> {
     names.sort_unstable();
     names.dedup();
     names
+}
+
+// A parameter or local object can hide a file function. Exclude only the
+// callee token, so arguments and calls outside its scope remain visible.
+pub(super) fn shadowed_calls(root: Node, src: &[u8]) -> Vec<std::ops::Range<usize>> {
+    use crate::edges::resolver::formerly_filtered;
+    let mut excluded = Vec::new();
+    let mut pending = root.children();
+    while let Some(function) = pending.pop() {
+        if function.ty().starts_with(b"preproc_") {
+            pending.extend(function.children());
+            continue;
+        }
+        if function.ty() != b"function_definition" {
+            continue;
+        }
+        let Some(body) = function.field(b"body") else {
+            continue;
+        };
+        let mut hidden = std::collections::HashMap::<String, Vec<std::ops::Range<usize>>>::new();
+        let mut head = function.field(b"declarator");
+        while let Some(decl) = head {
+            if let Some(params) = decl.field(b"parameters") {
+                for p in params
+                    .children()
+                    .into_iter()
+                    .filter(|p| p.ty() == b"parameter_declaration")
+                {
+                    for d in declarators(p) {
+                        if let Some((name, callable)) = binding(d, src, false) {
+                            if formerly_filtered(&name) {
+                                // A function parameter written without an explicit
+                                // pointer is adjusted to one. Its declarator is
+                                // not an invocation either.
+                                if callable {
+                                    excluded.push(d.start()..d.end());
+                                }
+                                hidden
+                                    .entry(name)
+                                    .or_default()
+                                    .push(body.start()..body.end());
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+            head = decl.field(b"declarator");
+        }
+        let mut stack = vec![(body, body.end())];
+        while let Some((node, end)) = stack.pop() {
+            let end = match node.ty() {
+                b"compound_statement" | b"for_statement" => node.end(),
+                b"declaration" => {
+                    for decl in declarators(node) {
+                        if let Some((name, false)) = binding(decl, src, false) {
+                            if formerly_filtered(&name) {
+                                // Earlier initializers in this declaration still
+                                // see the outer function.
+                                let start = if decl.ty() == b"init_declarator" {
+                                    decl.field(b"declarator").unwrap_or(decl).end()
+                                } else {
+                                    decl.end()
+                                };
+                                hidden.entry(name).or_default().push(start..end);
+                            }
+                        }
+                    }
+                    end
+                }
+                b"call_expression" => {
+                    if let Some(name) = node.field(b"function").filter(|n| n.ty() == b"identifier")
+                    {
+                        if hidden.get(text(name, src)).is_some_and(|ranges| {
+                            ranges.iter().any(|span| span.contains(&name.start()))
+                        }) {
+                            excluded.push(name.start()..name.end());
+                        }
+                    }
+                    end
+                }
+                _ => end,
+            };
+            stack.extend(node.children().into_iter().rev().map(|n| (n, end)));
+        }
+    }
+    excluded
 }

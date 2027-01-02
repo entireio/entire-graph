@@ -1198,10 +1198,26 @@ fn scan(file: &File, views: &Views) -> Parsed {
             }
         }
     }
-    Parsed {
+    let mut parsed = Parsed {
         entities,
         ..Default::default()
+    };
+    // Fast lookup only binds a direct C function in this file. Keep the
+    // shallow declaration scan and consult syntax for possible collisions.
+    if file.language == "C"
+        && crate::next::use_family("C")
+        && parsed
+            .entities
+            .iter()
+            .any(|e| e.kind == "function" && crate::edges::resolver::formerly_filtered(&e.name))
+    {
+        if let Some(tree) = views.tree(file, false) {
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            parsed.call_exclusions =
+                call_sites::Exclusions::Native(views::shadowed_calls(root, &file.content));
+        }
     }
+    parsed
 }
 
 // A preprocessor condition that is a plain decimal literal, inside any depth
@@ -1511,6 +1527,9 @@ fn parse_tree(file: &File, cpp: bool, tree: &Tree, owners: TypeOwners) -> Parsed
     if !cpp {
         let mut exclusions = call_sites::c_exclusions(root);
         exclusions.extend(attributes::prefixes(root, src));
+        if crate::next::use_family("C") {
+            exclusions.extend(views::shadowed_calls(root, src));
+        }
         parsed.call_exclusions = call_sites::Exclusions::Native(exclusions);
     }
     // The projection changes syntax, never the declaration text or offsets.

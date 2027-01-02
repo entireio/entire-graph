@@ -229,7 +229,7 @@ impl<'a> Index<'a> {
         default.then_some(only)
     }
     /// Whether `ancestor` is a supertype of `owner`, at any distance.
-    fn extends(&self, owner: &str, ancestor: &str) -> bool {
+    pub(in crate::edges) fn extends(&self, owner: &str, ancestor: &str) -> bool {
         let mut stack = vec![(owner, 0)];
         let mut seen = HashSet::new();
         while let Some((o, depth)) = stack.pop() {

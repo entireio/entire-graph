@@ -217,6 +217,18 @@ fn builtin_cpp_local_scope() {
 }
 
 #[test]
+fn builtin_generic_method_on_constant_keeps_its_declared_receiver() {
+    let files = [
+        ("src/lib.rs", "mod app;\npub struct Boxed;\nimpl Boxed { pub fn unpack<T>(&self) {} }\n"),
+        ("src/app.rs", "const API: crate::Boxed = crate::Boxed;\npub fn run() { API.unpack::<u8>(); }\npub fn unrelated(other: Unknown) { other.unpack::<u8>(); }\n"),
+    ];
+    assert_eq!(
+        calls("Rust", true, &files),
+        ["run CALLS Boxed.unpack".into()].into()
+    );
+}
+
+#[test]
 fn builtin_generic_path_keeps_the_module_target() {
     let files = [
         (
@@ -389,6 +401,61 @@ fun explicit(l: Log) { l.println("explicit"); l.print("explicit") }
         ];
         assert!(calls("Kotlin", full, &files).is_empty(), "full={full}");
     }
+}
+
+#[test]
+fn builtin_c_function_pointers_hide_only_their_own_calls() {
+    let file = [(
+        "input.c",
+        r#"void copy(void) {}
+void close(void) {}
+void make(void) {}
+void run(void (*copy)(void)) { copy(); close(); }
+void local(void (*p)(void)) { void (*close)(void) = p; close(); copy(); }
+void scoped(void (*p)(void)) { { void (*make)(void) = p; make(); } make(); }
+void valid(void) { copy(); close(); make(); }
+int append(void) { return 1; }
+int order(int (*p)(void)) {
+    int x = append(), (*append)(void) = p;
+    return x + append();
+}
+int param(int append(void)) { return append(); }
+"#,
+    )];
+    for full in [false, true] {
+        let found = calls("C", full, &file);
+        assert!(
+            !found.contains("run CALLS copy")
+                && !found.contains("local CALLS close")
+                && !found.contains("param CALLS append"),
+            "{found:?}"
+        );
+        if full {
+            assert_eq!(
+                found,
+                [
+                    "run CALLS close",
+                    "local CALLS copy",
+                    "scoped CALLS make",
+                    "valid CALLS copy",
+                    "valid CALLS close",
+                    "order CALLS append",
+                    "valid CALLS make"
+                ]
+                .map(String::from)
+                .into()
+            );
+        }
+    }
+}
+
+#[test]
+fn builtin_c_macro_uses_the_expanding_translation_unit() {
+    let files = [
+        ("wrapper.h", "#define WRAP(x) helper(x)\n"),
+        ("use.c", "#include \"wrapper.h\"\nstatic int helper(int n) { return n; }\nint run(int n) { return WRAP(n); }\n"),
+    ];
+    assert!(calls("C", true, &files).contains("WRAP CALLS helper"));
 }
 
 #[test]

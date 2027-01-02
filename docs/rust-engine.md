@@ -60,7 +60,9 @@ and static functions through transitive literal includes in full mode.
 Quoted paths resolve relative to the including file first. The resolver
 then checks the conventional include directory and unique paths under
 other roots. Conditional includes are possible paths unless a literal
-condition disables them. C# uses
+condition disables them. Calls through a function-pointer parameter or
+local variable do not resolve to a hidden function. A macro runs in the
+translation unit that expands it. C# uses
 the same member lookup for `Map` as for other method names.
 For Rust and projected Rattle files, parsed names and associated paths
 supplement the compatibility scan. Local value bindings hide module

@@ -504,6 +504,11 @@ impl Places {
         nested.items.push((cx.around.block.clone(), function));
     }
 
+    pub(super) fn declared_type(&mut self, ty: Node, src: &[u8], cx: &Context) -> usize {
+        let ty = self.read(ty, src, cx, 0);
+        self.add(ty)
+    }
+
     fn add(&mut self, ty: Ty) -> usize {
         self.types.push(ty);
         self.types.len() - 1
@@ -1457,7 +1462,7 @@ impl Places {
     /// Resolve every name through the file's scopes, and tie each value to
     /// the binding its name reads. Calls on anything else are dropped.
     pub(super) fn finish(&mut self, scopes: &Scopes<'_>) {
-        self.finish_with_bare(scopes, "", &mut Vec::new());
+        self.finish_with_bare(scopes, "", &mut Vec::new(), &HashMap::new());
     }
 
     pub(super) fn finish_with_bare(
@@ -1465,6 +1470,7 @@ impl Places {
         scopes: &Scopes<'_>,
         source: &str,
         bare: &mut Vec<PendingBare>,
+        constants: &HashMap<usize, usize>,
     ) {
         fn resolve(ty: &mut Ty, scopes: &Scopes<'_>) {
             match ty {
@@ -1603,7 +1609,15 @@ impl Places {
                 };
                 Some(v)
             });
-            let Some(root) = tie(&s.value, function) else {
+            let Some(root) = tie(&s.value, function).or_else(|| {
+                let Root::Name(name, at) = &s.value.root else {
+                    return None;
+                };
+                if find(name, *at, function).is_some() {
+                    return None;
+                }
+                constants.get(at).copied().map(Root::Type)
+            }) else {
                 return false;
             };
             if let Root::Local(i) = root {

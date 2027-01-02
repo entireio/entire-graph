@@ -393,8 +393,15 @@ impl<'a> Forwarders<'a> {
         // Function linkage and macro expansion have different visibility
         // rules. Follow literal includes transitively, even through guarded
         // headers. Visit each file once, including in cycles.
-        let mut seen = std::collections::HashSet::from([from.file_path.as_str()]);
-        let mut pending = vec![(from.file_path.as_str(), from.start_line)];
+        // A source file may also include a macro and define its own
+        // helper. Its replacement list runs in that translation unit.
+        self.includes(&from.file_path, &to.file_path, from.start_line)
+            || from.kind == "macro" && self.includes(&to.file_path, &from.file_path, usize::MAX)
+    }
+
+    fn includes(&self, source: &str, target: &str, before: usize) -> bool {
+        let mut seen = std::collections::HashSet::from([source]);
+        let mut pending = vec![(source, before)];
         while let Some((path, before)) = pending.pop() {
             let Some(unit) = self.units.get(path) else {
                 continue;
@@ -416,7 +423,7 @@ impl<'a> Forwarders<'a> {
                 if *line >= before {
                     break;
                 }
-                if header == to.file_path {
+                if header == target {
                     return true;
                 }
                 if seen.insert(header) {

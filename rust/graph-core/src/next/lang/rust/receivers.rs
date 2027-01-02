@@ -874,6 +874,7 @@ struct Syntax {
     associated: Vec<PendingAssociated>,
     nonlocal_calls: Vec<usize>,
     bare_calls: Vec<PendingBare>,
+    constant_receivers: HashMap<usize, usize>,
     generic_paths: Vec<(Range<usize>, Range<usize>)>,
     standard_paths: Vec<(usize, Vec<String>, usize)>,
     fields: Vec<(usize, PendingReturn)>,
@@ -921,6 +922,8 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
     let mut associated = Vec::new();
     let mut nonlocal_calls = Vec::new();
     let mut bare_calls = Vec::new();
+    let mut constants = HashMap::new();
+    let mut generic_receivers = Vec::new();
     let mut generic_paths = Vec::new();
     let mut standard_paths = Vec::new();
     let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
@@ -1044,6 +1047,18 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
                     variants.entry(owner.end()).or_default().insert(name);
                 }
             }
+            b"const_item" | b"static_item" if selected && !cx.items && cx.function.is_none() => {
+                if let (Some(name), Some(ty)) = (
+                    n.field(b"name").and_then(|t| text(t, src)),
+                    n.field(b"type"),
+                ) {
+                    let index = places.declared_type(ty, src, &cx);
+                    constants
+                        .entry((cx.scope, name))
+                        .and_modify(|v| *v = None)
+                        .or_insert(Some(index));
+                }
+            }
             // An associated type of an `impl` or trait is no item of the
             // module.
             b"type_item" if !cx.items => declare_type(&mut scopes, cx.scope, n, src, Item::Alias),
@@ -1125,8 +1140,16 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
             }
             b"call_expression" => {
                 if let Some(mut callee) = n.field(b"function") {
-                    if selected && callee.ty() == b"generic_function" {
+                    let generic = selected && callee.ty() == b"generic_function";
+                    if generic {
                         callee = callee.field(b"function").unwrap_or(callee);
+                        if let Some(value) =
+                            callee.field(b"value").filter(|v| v.ty() == b"identifier")
+                        {
+                            if let Some(name) = text(value, src) {
+                                generic_receivers.push((value.start(), cx.scope, name));
+                            }
+                        }
                         if let (Some(path), Some(name)) =
                             (callee.field(b"path"), callee.field(b"name"))
                         {
@@ -1139,7 +1162,13 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
                         && text(callee, src).is_some_and(|name| cx.parameters.contains(&name))
                     {
                         nonlocal_calls.push(callee.start());
-                    } else if selected && callee.ty() == b"identifier" {
+                    } else if selected
+                        && callee.ty() == b"identifier"
+                        && (generic
+                            || text(callee, src).is_some_and(|name| {
+                                crate::edges::resolver::formerly_filtered(&name)
+                            }))
+                    {
                         bare_calls.push(PendingBare::new(callee, &cx));
                     } else if callee.ty() == b"scoped_identifier" {
                         if let (Some(path), Some(name)) =
@@ -1272,6 +1301,23 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
         }
     }
 
+    // A generic method on a named constant is a receiver call. Bind it
+    // by its declared type, never by the method's terminal name. Locals
+    // still take priority when the final scope walk ties each use.
+    let constant_receivers = generic_receivers
+        .into_iter()
+        .filter_map(|(at, mut scope, name)| {
+            let module = scopes.scopes[scope].module;
+            while scope != module {
+                let block = &scopes.scopes[scope];
+                if block.uses.contains_key(&name) || !block.globs.is_empty() {
+                    return None;
+                }
+                scope = block.parent?;
+            }
+            Some((at, constants.get(&(module, name)).copied().flatten()?))
+        })
+        .collect();
     let macros = standard.defined;
     Syntax {
         local_macros: standard
@@ -1283,6 +1329,7 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
         associated,
         nonlocal_calls,
         bare_calls,
+        constant_receivers,
         generic_paths,
         standard_paths,
         fields,
@@ -1377,6 +1424,7 @@ pub(crate) fn facts(
         associated,
         mut nonlocal_calls,
         mut bare_calls,
+        constant_receivers,
         mut generic_paths,
         standard_paths,
         fields,
@@ -1555,10 +1603,10 @@ pub(crate) fn facts(
         .into_iter()
         .map(|(range, declared)| (range, resolve(declared)))
         .collect();
-    if bare_calls.is_empty() {
+    if bare_calls.is_empty() && constant_receivers.is_empty() {
         places.finish(&scopes);
     } else {
-        places.finish_with_bare(&scopes, source, &mut bare_calls);
+        places.finish_with_bare(&scopes, source, &mut bare_calls, &constant_receivers);
     }
     bare_calls.sort_unstable_by_key(|call| call.site.start);
     out.bare_calls = bare_calls.into_iter().map(|call| call.site).collect();
