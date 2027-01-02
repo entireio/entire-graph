@@ -51,12 +51,19 @@ it. Some mistakes still change or lose a symbol or relation:
 - A batch that starts with a misspelled keyword is an error: `SELCT 1` calls no
   procedure `SELCT`.
 - A template parameter in place of a name is no name.
-- The rest of a damaged query in a view is read as a query. If it is really
-  another statement with a mistake of its own, its writes and calls are lost.
+- The rest of a damaged query in a view is read as a query, so it calls no
+  procedure and writes nothing. Most statements with a mistake of their own end
+  the view and belong to the file. Some stay in the view, and their writes and
+  calls are lost: one in the middle of a line that does not name its table in the
+  usual form, such as `DELETE dbo.t OUTPUT , 1`, and one whose keyword a word such as
+  `AS` or `WHERE` follows.
+- A keyword in place of a column or table can be taken for a statement if it
+  begins a line: `DELETE FROM dbo.t` there is a write by the file, even if a comma
+  is missing before it.
 - A function whose last `END` is missing ends at the first statement that it
-  cannot hold, if no block is closed after that. What follows belongs to the
-  file. Without such a statement, all up to the next module belongs to the
-  function.
+  cannot hold, unless a block that is open there is closed later. What follows
+  belongs to the file. Without such a statement, all up to the next module
+  belongs to the function.
 
 Without `GO`, tables and indexes after a procedure or trigger count as a part of
 its body. That is valid T-SQL, so there is no error and they are no symbols.
@@ -206,18 +213,23 @@ are `function`. This is what PostgreSQL files yield.
   there is a symbol.
   - A view is one query (S `viewStatementBody`), and so is an inline function.
     It ends at the semicolon after the query, or where another statement
-    certainly begins. A keyword alone is no proof: in a damaged query, `IF(a, 1,
-    2)` or a column `open` stays a part of the view. So does a second query
-    without a semicolon before it.
+    begins: a complete one, or one with a mistake whose first words have no other
+    meaning, such as `CREATE TABLE` or `UPDATE t SET`. That holds even if the
+    query breaks off after a comma or `WHERE`. After the `FROM` of the query, a
+    keyword at the start of a line is enough, unless the query goes on after it.
+    In a damaged query, a column `open` stays a part of the view. So does a
+    second query without a semicolon before it, except `SELECT INTO`.
   - A function with a block ends at the `END` that closes it. `CASE` and inner
     blocks have their own. If a `BEGIN` is missing, an `END` too many closes the
     function, provided that `RETURN` precedes it outside of any block: that has
-    to be the last statement of a function.
+    to be the last statement of a function. A body that has closed after `RETURN`
+    is complete. It goes on to a later `END` only if `RETURN` is right before
+    that one too and a function can hold all in between.
   - S accepts any `statement` in a function. D `create-function` lists the valid
     ones, and those that define or administer objects are not among them
     (`NOT_IN_FUNCTION` in `sqlserver_reader.rs`), such as `CREATE`, `DROP`,
     `TRUNCATE` and `GRANT`. They are errors where they stand, but the function
-    goes on if one of its blocks is closed later. SQL Server also rejects
+    goes on if a block that is open there is closed later. SQL Server also rejects
     `PRINT`, `TRY` and changes of tables there. These get no error here.
   - A module with an `EXTERNAL NAME` has no body, so it ends at once.
 - The shared linker binds names, as `sql-qualified-names.md` describes: without
