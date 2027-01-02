@@ -137,6 +137,7 @@ pub(crate) enum Index {
     Block(usize),
     Results(Vec<Index>),
     Diverges,
+    EmptyOption,
     Range,
     Name(String, usize, usize),
     Call(String, usize, usize),
@@ -174,6 +175,9 @@ impl Index {
         if depth >= TYPE_DEPTH {
             return Self::Unknown;
         }
+        if let Some((base, step)) = places.projection(n, src, cx, depth + 1) {
+            return Self::Project(Box::new(Self::read(places, base, src, cx, depth + 1)), step);
+        }
         let scope = cx.scope;
         let mut child = |node| Self::read(places, node, src, cx, depth + 1);
         match n.ty() {
@@ -208,37 +212,16 @@ impl Index {
                 Self::Results(results)
             }
             b"return_expression" | b"continue_expression" | b"break_expression" => Self::Diverges,
-            b"reference_expression" => n.field(b"value").map_or(Self::Unknown, |base| {
-                let mutable = n.children().iter().any(|c| c.ty() == b"mutable_specifier");
-                Self::Project(Box::new(child(base)), Step::Borrow { mutable })
-            }),
-            b"index_expression" => {
-                let parts = n.children();
-                let [base, slot] = parts.as_slice() else {
-                    return Self::Unknown;
-                };
-                let base = child(*base);
-                let index = child(*slot);
-                Self::Project(Box::new(base), Step::Index(places.save_index(index, cx)))
-            }
             b"self" => cx
                 .around
                 .own
                 .map_or(Self::Unknown, |t| Self::place(Root::Type(t))),
-            b"field_expression" => match (
-                n.field(b"value"),
-                n.field(b"field").and_then(|f| text(f, src)),
-            ) {
-                (Some(v), Some(name)) => Self::Project(Box::new(child(v)), Step::Field(name)),
-                _ => Self::Unknown,
-            },
             b"unary_expression" => {
                 let Some(operand) = n.children().into_iter().next() else {
                     return Self::Unknown;
                 };
                 let operand = Box::new(child(operand));
                 match n.all_children().first().map(|op| op.ty()) {
-                    Some(b"*") => Self::Project(operand, Step::Deref),
                     Some(b"!") => Self::Unary {
                         negate: false,
                         operand,
@@ -288,42 +271,12 @@ impl Index {
                     operands: Box::new([child(l), child(r)]),
                 }
             }
-            b"call_expression" => match n.field(b"function").and_then(|f| {
-                if f.ty() == b"generic_function" {
-                    f.field(b"function")
-                } else {
-                    Some(f)
-                }
-            }) {
+            b"call_expression" => match Places::callee(n) {
                 Some(f) if f.ty() == b"scoped_identifier" => places
                     .value(n, src, cx)
                     .map_or(Self::Unknown, |v| Self::Place(Box::new(v))),
                 Some(f) if f.ty() == b"identifier" => {
                     text(f, src).map_or(Self::Unknown, |name| Self::Call(name, f.start(), scope))
-                }
-                Some(f) if f.ty() == b"field_expression" => {
-                    let (Some(base), Some(name), Some(args)) = (
-                        f.field(b"value"),
-                        f.field(b"field").and_then(|n| raw_text(n, src)),
-                        n.field(b"arguments"),
-                    ) else {
-                        return Self::Unknown;
-                    };
-                    let base = child(base);
-                    let step = match (name.as_str(), args.children().as_slice()) {
-                        ("len", []) => {
-                            places.iterator_scopes.entry(scope).or_default();
-                            Step::Call(name, scope)
-                        }
-                        ("get" | "get_mut", [slot]) => {
-                            let index = child(*slot);
-                            Step::Get(name, places.save_index(index, cx))
-                        }
-                        // Resolve ordinary calls from their declared result,
-                        // including methods on a projected receiver.
-                        _ => Step::Call(name, scope),
-                    };
-                    Self::Project(Box::new(base), step)
                 }
                 _ => Self::Unknown,
             },
@@ -364,13 +317,34 @@ impl Index {
         }))
     }
 
+    fn results(arms: impl Iterator<Item = Self>) -> Self {
+        let mut values = Vec::new();
+        for arm in arms {
+            match arm {
+                Self::Diverges => continue,
+                Self::Unknown => return Self::Unknown,
+                value => values.push(value),
+            }
+        }
+        if values.is_empty() {
+            Self::Diverges
+        } else if values.iter().all(|v| matches!(v, Self::Range)) {
+            Self::Range
+        } else {
+            Self::Results(values)
+        }
+    }
+
     // Apply a projection to every possible result before asking for an
     // integer. In particular, a reference or a field can span a branch.
     fn project(self, projection: &Step) -> Self {
         match self {
             Self::Results(values) => {
-                Self::Results(values.into_iter().map(|v| v.project(projection)).collect())
+                Self::results(values.into_iter().map(|v| v.project(projection)))
             }
+            // A failed ? exits instead of supplying an index.
+            Self::EmptyOption if *projection == Step::Unwrap => Self::Diverges,
+            Self::Range if matches!(projection, Step::Element) => Self::Integer(Integer::Inferred),
             Self::Place(v) => {
                 step(*v, projection.clone()).map_or(Self::Unknown, |v| Self::Place(Box::new(v)))
             }
@@ -402,23 +376,7 @@ impl Index {
                 .tails
                 .get(start)
                 .map_or(Self::Unknown, |v| follow(v, budget)),
-            Self::Results(arms) => {
-                let mut values = Vec::new();
-                for arm in arms {
-                    match follow(arm, budget) {
-                        Self::Diverges => continue,
-                        Self::Unknown => return Self::Unknown,
-                        value => values.push(value),
-                    }
-                }
-                if values.is_empty() {
-                    Self::Diverges
-                } else if values.iter().all(|v| matches!(v, Self::Range)) {
-                    Self::Range
-                } else {
-                    Self::Results(values)
-                }
-            }
+            Self::Results(arms) => Self::results(arms.iter().map(|arm| follow(arm, budget))),
             Self::Project(base, projection) => follow(base, budget).project(projection),
             Self::Unary { negate, operand } => Self::Unary {
                 negate: *negate,
@@ -436,14 +394,9 @@ impl Index {
                         return Self::Unknown;
                     };
                     let root = match &v.root {
-                        Root::Type(_) | Root::Qualified(_) => Self::place(Root::Local(i)),
-                        Root::Index(index) => {
-                            let result = follow(index, budget);
-                            if !matches!(result, Self::Range) {
-                                return v.steps.iter().fold(result, Self::project);
-                            }
-                            result
-                        }
+                        // A declared place already carries the binding's steps.
+                        Root::Type(_) | Root::Qualified(_) => return Self::place(Root::Local(i)),
+                        Root::Index(index) => follow(index, budget),
                         Root::Name(n, at, scope) => {
                             follow(&Self::Name(n.clone(), *at, *scope), budget)
                         }
@@ -452,14 +405,10 @@ impl Index {
                         }
                         _ => Self::Unknown,
                     };
-                    return match (root, v.steps.as_slice()) {
-                        (Self::Place(_), _) => Self::place(Root::Local(i)),
-                        (v, steps) if only_borrows(steps) => v,
-                        (Self::Range, [Step::Element]) => Self::Integer(Integer::Inferred),
-                        _ => Self::place(Root::Local(i)),
-                    };
+                    return v.steps.iter().fold(root, Self::project);
                 }
                 let ty = match (call, binding) {
+                    (false, None) if name == "None" => return Self::EmptyOption,
                     (false, Some(Binding::Declared(ty))) => Some(ty),
                     (true, Some(Binding::Function(end))) => places.returned(end),
                     _ => None,
@@ -1691,9 +1640,66 @@ impl Places {
         (ty != Ty::Unknown).then(|| (self.declared(ty), None))
     }
 
-    fn subscript(&mut self, n: Node, src: &[u8], cx: &Context) -> usize {
-        let index = Index::read(self, n, src, cx, 0);
-        self.save_index(index, cx)
+    fn callee(n: Node) -> Option<Node> {
+        let f = n.field(b"function")?;
+        if f.ty() == b"generic_function" {
+            f.field(b"function")
+        } else {
+            Some(f)
+        }
+    }
+
+    // Receivers and index operands have the same projections. Read one
+    // layer here, leaving the base expression to the caller's type rules.
+    fn projection(
+        &mut self,
+        n: Node,
+        src: &[u8],
+        cx: &Context,
+        depth: u32,
+    ) -> Option<(Node, Step)> {
+        let mut subscript = |slot| {
+            let index = Index::read(self, slot, src, cx, depth);
+            self.save_index(index, cx)
+        };
+        match n.ty() {
+            b"reference_expression" => {
+                let mutable = n.children().iter().any(|c| c.ty() == b"mutable_specifier");
+                Some((n.field(b"value")?, Step::Borrow { mutable }))
+            }
+            b"unary_expression" if n.all_children().first()?.ty() == b"*" => {
+                Some((Index::last_child(n)?, Step::Deref))
+            }
+            b"try_expression" => Some((Index::last_child(n)?, Step::Unwrap)),
+            b"field_expression" => Some((
+                n.field(b"value")?,
+                Step::Field(text(n.field(b"field")?, src)?),
+            )),
+            b"index_expression" => {
+                let parts = n.children();
+                let [base, index] = parts.as_slice() else {
+                    return None;
+                };
+                Some((*base, Step::Index(subscript(*index))))
+            }
+            b"call_expression" => {
+                let f = Self::callee(n).filter(|f| f.ty() == b"field_expression")?;
+                let base = f.field(b"value")?;
+                let name = raw_text(f.field(b"field")?, src)?;
+                let args = n.field(b"arguments")?.children();
+                let step = match (name.as_str(), args.as_slice()) {
+                    ("get" | "get_mut", [slot]) => Step::Get(name, subscript(*slot)),
+                    _ => {
+                        if matches!(name.as_str(), "iter" | "iter_mut" | "into_iter" | "len") {
+                            self.iterator_scopes.entry(cx.scope).or_default();
+                        }
+                        Step::Call(name, cx.scope)
+                    }
+                };
+                Some((base, step))
+            }
+            _ => None,
+        }
     }
 
     fn save_index(&mut self, index: Index, cx: &Context) -> usize {
@@ -1742,64 +1748,26 @@ impl Places {
             if steps.len() > MAX_STEPS {
                 return None;
             }
+            if let Some((base, projection)) = self.projection(n, src, cx, 0) {
+                steps.push(projection);
+                n = base;
+                continue;
+            }
             n = match n.ty() {
-                b"parenthesized_expression" => n.children().into_iter().next()?,
-                b"reference_expression" => {
-                    steps.push(Step::Borrow {
-                        mutable: n.children().iter().any(|c| c.ty() == b"mutable_specifier"),
-                    });
-                    n.field(b"value")?
-                }
-                b"unary_expression" if src.get(n.start()) == Some(&b'*') => {
-                    steps.push(Step::Deref);
-                    n.children().into_iter().next()?
-                }
-                b"try_expression" => {
-                    steps.push(Step::Unwrap);
-                    n.children().into_iter().next()?
-                }
-                b"field_expression" => {
-                    steps.push(Step::Field(text(n.field(b"field")?, src)?));
-                    n.field(b"value")?
-                }
-                b"index_expression" => {
-                    let parts = n.children();
-                    let [base, index] = parts.as_slice() else {
-                        return None;
-                    };
-                    steps.push(Step::Index(self.subscript(*index, src, cx)));
-                    *base
-                }
+                b"parenthesized_expression" => Index::last_child(n)?,
                 b"call_expression" => {
-                    let mut callee = n.field(b"function")?;
-                    if callee.ty() == b"generic_function" {
-                        callee = callee.field(b"function")?;
-                    }
+                    let callee = Self::callee(n)?;
                     match callee.ty() {
-                        b"field_expression" => {
-                            let name = raw_text(callee.field(b"field")?, src)?;
-                            let arguments = n.field(b"arguments").map(|a| a.children());
-                            steps.push(match arguments.as_deref() {
-                                Some([index]) if matches!(name.as_str(), "get" | "get_mut") => {
-                                    Step::Get(name, self.subscript(*index, src, cx))
-                                }
-                                _ => {
-                                    if matches!(
-                                        name.as_str(),
-                                        "iter" | "iter_mut" | "into_iter" | "len"
-                                    ) {
-                                        self.iterator_scopes.entry(cx.scope).or_default();
-                                    }
-                                    Step::Call(name, cx.scope)
-                                }
-                            });
-                            callee.field(b"value")?
-                        }
                         // Borrows wrap the result without changing which
                         // function the bare name resolves to.
-                        b"identifier" if only_borrows(&steps) => {
+                        b"identifier" => {
                             steps.reverse();
-                            let root = Root::Factory(text(callee, src)?, callee.start(), cx.scope);
+                            let name = text(callee, src)?;
+                            let root = if only_borrows(&steps) {
+                                Root::Factory(name, callee.start(), cx.scope)
+                            } else {
+                                Root::Index(Index::Call(name, callee.start(), cx.scope))
+                            };
                             return Some(Value { root, steps });
                         }
                         b"scoped_identifier" => {
@@ -1818,9 +1786,7 @@ impl Places {
                         b"self" => Root::Type(cx.around.own?),
                         b"integer_literal" | b"range_expression" | b"binary_expression"
                         | b"unary_expression" | b"if_expression" | b"match_expression"
-                        | b"block" | b"const_block" | b"unsafe_block"
-                            if only_borrows(&steps) =>
-                        {
+                        | b"block" | b"const_block" | b"unsafe_block" => {
                             Root::Index(Index::read(self, n, src, cx, 0))
                         }
                         b"type_cast_expression" => {
@@ -2270,6 +2236,10 @@ impl Places {
                     return Some(item);
                 }
                 let block = &scopes.scopes[at];
+                // An unresolved glob can hide a prelude variant.
+                if name == "None" && !block.globs.is_empty() {
+                    return Some(Binding::Other);
+                }
                 if at == block.module {
                     return None;
                 }

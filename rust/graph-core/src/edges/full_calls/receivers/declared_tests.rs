@@ -7557,3 +7557,73 @@ fn terminated(xs: &[Box<dyn Tick>]) { xs[{ 0usize; }].tick(); }
         ]
     );
 }
+
+#[test]
+fn rust_loop_index_projections_follow_the_success_value() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+struct Cursor<T> { at: Option<T> }
+impl<T> Cursor<T> { fn index(self) -> Option<T> { self.at } }
+fn slot() -> Option<usize> { Some(1) }
+fn optional(xs: &[Box<dyn Tick>], i: Option<usize>) -> Option<()> {
+    xs[i?].tick(); Some(())
+}
+fn result(xs: &[Box<dyn Tick>], i: Result<usize, ()>) -> Result<(), ()> {
+    xs[i?].tick(); Ok(())
+}
+fn saved(xs: &[Box<dyn Tick>]) -> Option<()> {
+    let i = slot()?; let j = i; xs[j + 1].tick(); Some(())
+}
+fn nested(xs: &[Box<dyn Tick>], i: Option<Cursor<usize>>) -> Option<()> {
+    xs[i?.at?].tick(); Some(())
+}
+fn method(xs: &[Box<dyn Tick>], i: Cursor<usize>) -> Option<()> {
+    xs.get(i.index()?)?.tick(); Some(())
+}
+fn branch(xs: &[Box<dyn Tick>], flag: bool, i: Option<usize>) -> Option<()> {
+    let j = (if flag { i } else { None })?; xs[j].tick(); Some(())
+}
+fn reference(xs: &mut [Box<dyn Tick>], positions: &[usize]) -> Option<()> {
+    let i = positions.first()?; xs.get_mut(*i)?.tick(); Some(())
+}
+fn copied(xs: &[Box<dyn Tick>], positions: &[usize]) -> Option<()> {
+    xs[positions.get(0).copied()?].tick(); Some(())
+}
+fn range(xs: &[Box<dyn Tick>], i: Option<std::ops::RangeFull>) -> Option<()> {
+    xs[i?].tick(); Some(())
+}
+fn span(xs: &[Box<dyn Tick>], i: Result<std::ops::RangeFull, ()>) -> Result<(), ()> {
+    xs.get(i?).unwrap().tick(); Ok(())
+}
+fn shadow(xs: &[Box<dyn Tick>], i: Option<usize>) -> Option<()> {
+    let i: Option<std::ops::RangeFull> = None; xs[i?].tick(); Some(())
+}
+fn opaque(xs: &[Box<dyn Tick>], flag: bool, i: Option<usize>, None: Unknown) -> Option<()> {
+    xs[(if flag { i } else { None })?].tick(); Some(())
+}
+fn missing(xs: &[Box<dyn Tick>], i: Unknown<usize>) -> Option<()> {
+    xs[i?].tick(); Some(())
+}
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "branch",
+            "copied",
+            "method",
+            "nested",
+            "optional",
+            "reference",
+            "result",
+            "saved"
+        ]
+    );
+}

@@ -2945,15 +2945,8 @@ impl<'r> Resolver<'r> {
             let element = matches!(step, Step::Element | Step::Index(_))
                 || matches!(ty, Val::Composite(Shape::Array | Shape::Slice, _))
                 || through == Through::Element && matches!(ty, Val::Held(Holder::Maybe(_), _));
-            let (next, result) = self.step(file, facts, ty, step, depth, budget)?;
-            // get returns an optional borrow. Preserve that layer for
-            // explicit dereferences in the index, including through aliases.
-            ty = match (as_index, step, next) {
-                (true, Step::Get(name, _), Val::Held(holder @ Holder::Maybe(_), item)) => {
-                    Val::Held(holder, Box::new(item.borrowed(name == "get_mut")))
-                }
-                (_, _, ty) => ty,
-            };
+            let (next, result) = self.step(file, facts, ty, step, depth, budget, as_index)?;
+            ty = next;
             through = if element {
                 Through::Element
             } else if result || through == Through::Result {
@@ -3037,13 +3030,17 @@ impl<'r> Resolver<'r> {
         step: &Step,
         depth: u32,
         budget: &mut usize,
+        as_index: bool,
     ) -> Option<(Val, bool)> {
         if let Step::Call(name, scope) = step {
             let visible = facts.places.iterator_scopes.get(scope);
-            return Some((self.returned(file, ty, name, false, visible)?, true));
+            return Some((
+                self.returned(file, ty, name, false, visible, as_index)?,
+                true,
+            ));
         }
         if let Step::Path(name) = step {
-            return Some((self.returned(file, ty, name, true, None)?, true));
+            return Some((self.returned(file, ty, name, true, None, as_index)?, true));
         }
         if let Step::Get(name, i) = step {
             // Of the methods of a sequence, these two take a range or an index.
@@ -3070,7 +3067,7 @@ impl<'r> Resolver<'r> {
                     _ => return None,
                 }
             }
-            return Some((self.returned(file, ty, name, false, None)?, true));
+            return Some((self.returned(file, ty, name, false, None, as_index)?, true));
         }
         while let Val::Held(Holder::Pointer { .. }, held) = ty {
             ty = held.unborrow();
@@ -3104,6 +3101,7 @@ impl<'r> Resolver<'r> {
         name: &str,
         path: bool,
         visible: Option<&IteratorScope>,
+        as_index: bool,
     ) -> Option<Val> {
         const SAME: &[&str] = &[
             "as_deref",
@@ -3192,6 +3190,22 @@ impl<'r> Resolver<'r> {
                 let held = || (**held).clone();
                 let some = |v| Some(Val::Held(Holder::Maybe("Option"), Box::new(v)));
                 return match (holder, name) {
+                    // Dot lookup sees through borrows. Explicit * and ?
+                    // inside an index need the actual reference layers.
+                    (
+                        Holder::Many(_),
+                        "get" | "get_mut" | "first" | "first_mut" | "last" | "last_mut",
+                    ) if as_index => some(held().borrowed(name.ends_with("_mut"))),
+                    (Holder::Maybe(_), "as_ref" | "as_mut") if as_index => Some(Val::Held(
+                        *holder,
+                        Box::new(held().borrowed(name == "as_mut")),
+                    )),
+                    (Holder::Maybe(_), "copied" | "cloned") if as_index => {
+                        let Val::Composite(Shape::Reference { .. }, items) = held() else {
+                            return None;
+                        };
+                        Some(Val::Held(*holder, Box::new(items.first()?.clone())))
+                    }
                     (Holder::Maybe(_) | Holder::Many(_), _) if SAME.contains(&name) => Some(ty),
                     (Holder::Maybe(_), "expect" | "unwrap" | "unwrap_or" | "unwrap_or_else") => {
                         Some(held())
