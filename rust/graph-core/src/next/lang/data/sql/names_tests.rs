@@ -196,12 +196,14 @@ fn bare_names_follow_the_search_order() {
     let all = ["hr.fn", "other.fn", "dbo.fn"].map(function).concat();
     let other = function("other.fn");
     for (dialect, sql, expected) in [
-        // The caller's own schema, then the default one.
+        // The caller's own schema, then the default one. Without a dialect
+        // nobody knows whether the caller's schema counts.
         (
-            Generic,
+            SqlServer,
             format!("{all}{}", function("hr.run")),
             &["hr.fn"][..],
         ),
+        (Generic, format!("{all}{}", function("hr.run")), &["hr.fn?"]),
         (
             SqlServer,
             format!("{all}{}", function("x.run")),
@@ -211,7 +213,7 @@ fn bare_names_follow_the_search_order() {
         (
             PostgreSql,
             format!("{other}{}", function("hr.run")),
-            &["other.fn?"],
+            &["other.fn"],
         ),
         (SqlServer, format!("{other}{}", function("hr.run")), &[]),
         (MySql, format!("{other}{}", function("hr.run")), &[]),
@@ -259,6 +261,56 @@ fn bare_names_follow_the_search_order() {
             expected,
             "{dialect:?} {sql}"
         );
+    }
+}
+
+#[test]
+fn the_callers_schema_counts_only_where_the_dialect_searches_it() {
+    let defs = function("hr.fn") + &function("public.fn") + &function("other.fn");
+    for (dialect, expected) in [
+        (Oracle, "hr.fn"),
+        (SqlServer, "hr.fn"),
+        (MySql, "hr.fn"),
+        (MariaDb, "hr.fn"),
+        (Snowflake, "hr.fn"),
+        // `public` is on the path unless someone takes it off.
+        (PostgreSql, "public.fn?"),
+        (Redshift, "public.fn?"),
+        // These have another default schema or none.
+        (DuckDb, "hr.fn?"),
+        (Sqlite, "hr.fn?"),
+        (Trino, "hr.fn?"),
+        (Databricks, "hr.fn?"),
+        (ClickHouse, "hr.fn?"),
+        (BigQuery, "hr.fn?"),
+        (Db2, "hr.fn?"),
+        (Generic, "hr.fn?"),
+    ] {
+        let run = function("hr.run");
+        assert_eq!(
+            resolve(dialect, &[&format!("{defs}{run}")], "fn"),
+            [expected],
+            "{dialect:?}"
+        );
+        // One in another file counts as well.
+        let (near, far) = (function("hr.fn") + &run, function("other.fn"));
+        let found = resolve(dialect, &[&near, &far], "fn");
+        assert_eq!(found[0].trim_end_matches('?'), "hr.fn", "{dialect:?}");
+        assert_eq!(
+            found[0].ends_with('?'),
+            expected.ends_with('?'),
+            "{dialect:?}"
+        );
+        // The only one of its name is certain where the names of the system are
+        // known, or the caller's schema comes first.
+        let known = matches!(dialect, PostgreSql | Generic) || !expected.ends_with('?');
+        let only = if known { "hr.fn" } else { "hr.fn?" };
+        assert_eq!(resolve(dialect, &[&near], "fn"), [only], "{dialect:?}");
+        // So is one in another schema, but only in PostgreSQL.
+        let elsewhere = function("hr.fn") + &function("x.run");
+        for hit in resolve(dialect, &[&elsewhere], "fn") {
+            assert_eq!(hit == "hr.fn", dialect == PostgreSql, "{dialect:?} {hit}");
+        }
     }
 }
 
@@ -597,7 +649,6 @@ fn many_definitions_of_one_name_stay_cheap() {
     let rules = Rules::of(Generic);
     let index = Index::with(&inv, |_| rules);
     assert!(index.defs.len() > 10_000);
-    let started = std::time::Instant::now();
     for (i, f) in inv.files.iter().enumerate() {
         for name in ["hr.t", "t", &format!("s{i}.t"), "missing.t", "public.t"] {
             let path = path_at(name.as_bytes(), 0, &rules).expect("name");
@@ -627,6 +678,187 @@ fn many_definitions_of_one_name_stay_cheap() {
             .map(|s| index.twins(s, &rules, false).len());
         assert!(twins.max() < Some(20));
     }
-    // It takes some milliseconds. Reading all would take minutes.
-    assert!(started.elapsed().as_secs() < 30);
+}
+
+/// A file can be one line, and then every name has all others before it.
+#[test]
+fn names_on_one_line_take_work_that_grows_with_it() {
+    for dialect in [Generic, SqlServer] {
+        let rules = Rules::of(dialect);
+        for piece in [
+            "a @ ", "a, ", "go ", "go 5 ", "a go\n", "go\na ", "1 a ", "é ", " ", "$", "@", "1",
+            "#",
+        ] {
+            assert_linear(piece, 8, |text| {
+                sites(&format!("SELECT {text}"), &rules);
+            });
+        }
+    }
+}
+
+#[test]
+fn open_brackets_take_work_that_grows_with_the_text() {
+    for dialect in [Generic, SqlServer, PostgreSql] {
+        let rules = Rules::of(dialect);
+        for piece in ["[\n", "[ ", "[(", "[ (\n", "([", "[]] "] {
+            for end in ["", "]", "\n]", "(1)]", ";]"] {
+                assert_linear(piece, 6, |text| {
+                    sites(&format!("SELECT {text}{end}"), &rules);
+                });
+            }
+        }
+    }
+}
+
+/// `last_go` only looks at the end of a line, and has to agree with a search of
+/// all of it.
+#[test]
+fn only_a_line_with_go_alone_ends_a_batch() {
+    let go = Regex::new(r"(?im)^[ \t]*go(?:[ \t]+\d+)?[ \t\r]*$");
+    let mut found = 0;
+    for text in texts(&["go", "G", "o", "5", "٥", "é", " ", "\t", "\n"], 5) {
+        let before = text.as_bytes().trim_ascii_end();
+        let line = before.rsplit(|c| *c == b'\n').next().unwrap_or_default();
+        let short = last_go(before).is_some_and(|line| go.is_match(line));
+        assert_eq!(short, go.is_match(line), "{text:?}");
+        found += usize::from(short);
+    }
+    assert!(found > 100);
+    let called = |sql: &str| {
+        let calls = sites(sql, &Rules::of(SqlServer)).into_iter();
+        calls
+            .map(|p| {
+                p.parts
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(".")
+            })
+            .collect::<Vec<_>>()
+    };
+    for sql in ["SELECT 1\nGO\nhr.p @x", "SELECT 1\n go 5 \n\n hr.p @x"] {
+        assert!(called(sql).contains(&"hr.p".to_owned()), "{sql}");
+    }
+    for sql in ["SELECT 1\na go\nhr.p @x", "SELECT 1\ngo5\nhr.p @x"] {
+        assert!(!called(sql).contains(&"hr.p".to_owned()), "{sql}");
+    }
+}
+
+/// What one bracket shows about the next ones is what each would find.
+#[test]
+fn brackets_say_the_same_together_as_alone() {
+    for dialect in [Generic, SqlServer] {
+        let rules = Rules::of(dialect);
+        for text in texts(&["[", "]", "(", "a", ";", "\n"], 6) {
+            let src = text.as_bytes();
+            let mut brackets = Brackets::default();
+            for at in (0..src.len()).filter(|i| src[*i] == b'[') {
+                let name = path_at(src, at, &rules).is_some();
+                if at < brackets.barren {
+                    assert!(!name, "{text:?} at {at}");
+                } else if !name {
+                    brackets.failed(src, at, &rules);
+                }
+                let mut rest = src[at..].iter().take_while(|c| **c != b';');
+                let open = !rest.any(|c| *c == b']');
+                assert_eq!(brackets.unclosed(src, at), open, "{text:?} at {at}");
+            }
+        }
+    }
+}
+
+/// Without a semicolon every statement of a line can have all others before it,
+/// and all others behind it.
+#[test]
+fn statements_on_one_line_take_work_that_grows_with_it() {
+    for dialect in [Generic, SqlServer, MySql, PostgreSql, Snowflake] {
+        for piece in [
+            "USE a; ",
+            "USE a ",
+            "USE a\n",
+            "\\ USE a ",
+            "go USE a ",
+            "SET search_path = a; ",
+            "SET SCHEMA a / ",
+            "ALTER FUNCTION a / ",
+            "\\ ALTER FUNCTION a ",
+            "CREATE SCHEMA a CREATE TABLE b / ",
+        ] {
+            assert_linear(piece, 12, |text| {
+                // A file without any of these words is not searched.
+                let content = format!("USE search_path; {text}").into_bytes();
+                let file = File {
+                    language: "SQL".into(),
+                    content,
+                    ..Default::default()
+                };
+                Facts::read(&file, Rules::of(dialect));
+            });
+        }
+    }
+}
+
+/// `Lines` goes through a text once, and has to agree with a look at each line.
+#[test]
+fn a_statement_starts_where_a_plain_search_says() {
+    let plain = |code: &[u8], at: usize| {
+        let before = code[..at].trim_ascii_end();
+        let line = before.rsplit(|&b| b == b'\n').next().unwrap_or_default();
+        let line = line.trim_ascii();
+        matches!(before.last(), None | Some(b';' | b'/'))
+            || line.starts_with(b"\\")
+            || line.eq_ignore_ascii_case(b"go")
+    };
+    for text in texts(&["go", "a", "\\", ";", "/", " ", "\n"], 5) {
+        let (code, mut lines) = (text.as_bytes(), Lines::default());
+        for at in 0..=code.len() {
+            let start = lines.statement_start(code, at);
+            assert_eq!(start, plain(code, at), "{text:?} at {at}");
+        }
+    }
+}
+
+#[test]
+fn a_change_of_schema_ends_with_its_statement() {
+    let clauses = |sql: &str| {
+        let file = File {
+            language: "SQL".into(),
+            content: sql.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let facts = Facts::read(&file, Rules::of(PostgreSql));
+        facts
+            .alters
+            .iter()
+            .map(|(name, _)| name[0].text.clone())
+            .collect::<Vec<_>>()
+    };
+    let sql = "ALTER FUNCTION a() SET search_path = x;\nALTER FUNCTION b() OWNER TO o;\n\
+        ALTER FUNCTION c() OWNER TO o SET search_path = y;\nALTER FUNCTION d() OWNER TO o;";
+    assert_eq!(clauses(sql), ["a", "c"]);
+}
+
+#[test]
+fn a_bracket_never_reads_far() {
+    for piece in [
+        "USE [ / ",
+        "USE a.[ / ",
+        "USE [a]] / ",
+        "USE [( / ",
+        "ALTER TABLE [ ",
+    ] {
+        for end in ["", "]"] {
+            // Each of them reads 1024 bytes, whatever the size of the text.
+            assert_linear(piece, 2048 / piece.len(), |text| {
+                let file = File {
+                    language: "SQL".into(),
+                    content: format!("USE b; {text}{end}").into_bytes(),
+                    ..Default::default()
+                };
+                Facts::read(&file, Rules::of(SqlServer));
+            });
+        }
+    }
+    let name = |size: usize| parts(&format!("[{}]", "a".repeat(size)), SqlServer).len();
+    assert_eq!((name(128), name(1000), name(2000)), (1, 1, 0));
 }

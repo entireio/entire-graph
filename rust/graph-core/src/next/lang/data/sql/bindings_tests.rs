@@ -542,7 +542,7 @@ fn damaged_names_bind_to_nothing() {
 fn a_search_path_in_the_text_replaces_the_callers_schema() {
     for (dialect, before, expected) in [
         // Nothing else is known, so the caller's schema is the best guess.
-        ("postgresql", "", Some("hr.fn")),
+        ("postgresql", "", Some("hr.fn name_only")),
         (
             "postgresql",
             "SET search_path = app, public;\n",
@@ -555,12 +555,12 @@ fn a_search_path_in_the_text_replaces_the_callers_schema() {
         (
             "postgresql",
             "SELECT pg_catalog.set_config('search_path', '', false);\n",
-            Some("hr.fn"),
+            Some("hr.fn name_only"),
         ),
         (
             "postgresql",
             "SET search_path = app;\nRESET search_path;\n",
-            Some("hr.fn"),
+            Some("hr.fn name_only"),
         ),
         // Other dialects search the schema of the routine first.
         ("mysql", "USE app;\n", Some("hr.fn")),
@@ -571,7 +571,10 @@ fn a_search_path_in_the_text_replaces_the_callers_schema() {
         let path = format!("{dialect}/a.sql");
         let rows = bind(&[(&path, &sql)], false).0;
         let expected: Vec<_> = expected
-            .map(|n| format!("CALLS hr.run {n} exact"))
+            .map(|n| match n.contains(' ') {
+                true => format!("CALLS hr.run {n}"),
+                false => format!("CALLS hr.run {n} exact"),
+            })
             .into_iter()
             .collect();
         assert_eq!(rows, expected, "{dialect} {before}");
@@ -695,4 +698,215 @@ fn a_routine_is_created_in_the_first_schema_of_the_path() {
         let rows = bind(&[("postgresql/a.sql", &sql)], true).0;
         assert_eq!(rows, [format!("CALLS x.run {expected} exact")], "{path}");
     }
+}
+
+#[test]
+fn a_bare_call_does_not_reach_the_callers_schema_for_certain() {
+    let defs = function("hr.fn", "1") + &function("public.fn", "2");
+    let sql = defs.clone() + &function("hr.caller", "fn()");
+    for (path, before, expected) in [
+        // The default path has `public` on it, and never the caller's schema.
+        ("postgresql/a.sql", "", "public.fn name_only"),
+        ("redshift/a.sql", "", "public.fn name_only"),
+        ("postgresql/a.sql", "SET search_path = hr;\n", "hr.fn exact"),
+        (
+            "postgresql/a.sql",
+            "SET search_path = public;\n",
+            "public.fn exact",
+        ),
+    ] {
+        let sql = format!("{before}{sql}");
+        let rows = bind(&[(path, &sql)], true).0;
+        let calls: Vec<_> = rows.iter().filter(|r| r.starts_with("CALLS")).collect();
+        let expected = format!("CALLS hr.caller {expected}");
+        assert_eq!(calls, [&expected], "{path} {before}");
+    }
+    // A table is found the same way, and never for certain.
+    let sql = "CREATE TABLE hr.t (id int);\nCREATE TABLE public.t (id int);\nCREATE VIEW hr.v AS SELECT id FROM t;";
+    assert_eq!(
+        edges(&[("postgresql/a.sql", sql)], true),
+        ["USES_TYPE hr.v public.t name_only"]
+    );
+}
+
+#[test]
+fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
+    for (name, schema, before, clause, expected) in [
+        ("length", "hr", "", "", None),
+        ("now", "hr", "", "", None),
+        // `public` is on the path unless someone takes it off.
+        ("now", "public", "", "", Some("name_only")),
+        // `pg_catalog` still comes first, but the path holds an overload.
+        (
+            "length",
+            "hr",
+            "SET search_path = hr;\n",
+            "",
+            Some("name_only"),
+        ),
+        (
+            "length",
+            "hr",
+            "SET search_path = public, hr;\n",
+            "",
+            Some("name_only"),
+        ),
+        (
+            "length",
+            "hr",
+            "SET search_path = pg_catalog, hr;\n",
+            "",
+            Some("name_only"),
+        ),
+        ("length", "hr", "SET search_path = app;\n", "", None),
+        // Here the path puts the system's own behind.
+        (
+            "length",
+            "hr",
+            "SET search_path = hr, pg_catalog;\n",
+            "",
+            Some("exact"),
+        ),
+        (
+            "length",
+            "hr",
+            "",
+            "SET search_path = hr ",
+            Some("name_only"),
+        ),
+        (
+            "length",
+            "hr",
+            "",
+            "SET search_path = public, hr ",
+            Some("name_only"),
+        ),
+        (
+            "length",
+            "hr",
+            "",
+            "SET search_path = hr, pg_catalog ",
+            Some("exact"),
+        ),
+        // Not every version has this one.
+        ("uuidv7", "hr", "", "", Some("name_only")),
+        // No system function has this name.
+        ("lengthy", "hr", "", "", Some("exact")),
+    ] {
+        let to = format!("{schema}.{name}");
+        let run = function("hr.run", &format!("{name}()"));
+        let run = run.replace("AS $$", &format!("{clause}AS $$"));
+        let sql = function(&to, "1") + before + &run;
+        let rows = bind(&[("postgresql/a.sql", &sql)], true).0;
+        let calls: Vec<_> = rows
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS"))
+            .collect();
+        let expected: Vec<_> = expected
+            .map(|r| format!("CALLS hr.run {to} {r}"))
+            .into_iter()
+            .collect();
+        assert_eq!(calls, expected, "{name} {before} {clause}");
+        // With its schema the name is certain.
+        let sql = function(&to, "1") + &function("hr.run", &format!("{to}()"));
+        let rows = bind(&[("postgresql/a.sql", &sql)], true).0;
+        assert!(
+            rows.contains(&format!("CALLS hr.run {to} exact")),
+            "{rows:?}"
+        );
+    }
+    // An overload without a schema is in the first one that its session searches.
+    for dialect in ["postgresql", "mysql"] {
+        let (own, run) = (
+            routine(dialect, "length", "1"),
+            routine(dialect, "hr.run", "length()"),
+        );
+        let (path, other) = (&format!("{dialect}/a.sql"), format!("{dialect}/b.sql"));
+        let rows = bind(&[(path, &(own.clone() + &run))], true).0;
+        let edge = "CALLS hr.run length name_only".to_owned();
+        assert!(rows.contains(&edge), "{path} {rows:?}");
+        // Another file can run with the same schema selected.
+        let rows = bind(&[(path, &own), (&other, &run)], true).0;
+        assert!(rows.contains(&edge), "{path} {rows:?}");
+    }
+    let sql = "CREATE TABLE hr.pg_class (id int);\nCREATE VIEW hr.v AS SELECT id FROM pg_class;";
+    assert!(edges(&[("postgresql/a.sql", sql)], true).is_empty());
+    // Only MariaDB has this one, so MySQL runs the function of the repository.
+    let (own, run) = (
+        routine("mysql", "nvl", "1"),
+        routine("mysql", "run", "nvl()"),
+    );
+    let rows = bind(&[("mysql/a.sql", &own), ("mysql/b.sql", &run)], true).0;
+    let calls = ["CALLS run nvl name_only", "DATA_FLOWS nvl run name_only"];
+    assert_eq!(rows, calls);
+    // The list for MySQL covers all its versions, and not every one has all.
+    let sql = routine("mysql", "hr.length", "1") + &routine("mysql", "hr.run", "length()");
+    let rows = bind(&[("mysql/a.sql", &sql)], true).0;
+    assert!(
+        rows.contains(&"CALLS hr.run hr.length name_only".into()),
+        "{rows:?}"
+    );
+    let sql = routine("mysql", "app.length", "1") + &routine("mysql", "hr.run", "length()");
+    assert!(bind(&[("mysql/a.sql", &sql)], true).0.is_empty());
+    // These have no list of their own, so the name alone decides nothing.
+    let sql = function("hr.length", "1") + &function("hr.run", "length()");
+    for path in ["redshift/a.sql", "generic/a.sql"] {
+        let rows = bind(&[(path, &sql)], true).0;
+        assert!(
+            rows.contains(&"CALLS hr.run hr.length name_only".into()),
+            "{path} {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn a_name_alone_is_never_certain_without_the_names_of_the_system() {
+    let sql = function("hr.length", "1")
+        + &function("hr.fn", "2")
+        + &function("other.run", "length(1)")
+        + &function("other.run2", "fn()");
+    for dialect in [
+        "bigquery",
+        "trino",
+        "databricks",
+        "db2",
+        "hive",
+        "redshift",
+        "cockroachdb",
+    ] {
+        let rows = bind(&[(&format!("{dialect}/a.sql"), &sql)], true).0;
+        assert!(
+            rows.iter().all(|r| !r.ends_with(" exact")),
+            "{dialect} {rows:?}"
+        );
+        // The calls are still there.
+        let found = |to: &str| rows.contains(&format!("CALLS {to} name_only"));
+        assert!(
+            found("other.run hr.length") && found("other.run2 hr.fn"),
+            "{dialect} {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn bigquery_wants_the_dataset_of_a_function() {
+    let (fns, set) = (function("hr.fn", "1"), "SET @@dataset_id = 'hr';\n");
+    for (before, caller, expected) in [
+        ("", "other.run", "name_only"),
+        (set, "other.run", "name_only"),
+        (set, "hr.run", "exact"),
+        // This one is created in the dataset that the statement selects.
+        (set, "run", "exact"),
+    ] {
+        let sql = format!("{fns}{before}{}", function(caller, "fn()"));
+        let rows = bind(&[("bigquery/a.sql", &sql)], true).0;
+        let edge = format!("CALLS {caller} hr.fn {expected}");
+        assert!(rows.contains(&edge), "{before} {caller} {rows:?}");
+    }
+    let sql = fns + &function("other.run", "hr.fn()");
+    let rows = bind(&[("bigquery/a.sql", &sql)], true).0;
+    assert!(
+        rows.contains(&"CALLS other.run hr.fn exact".into()),
+        "{rows:?}"
+    );
 }
