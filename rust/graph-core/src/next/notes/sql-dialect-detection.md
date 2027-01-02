@@ -338,6 +338,8 @@ whole text as signature, as where the grammar reads them, so that a new column i
 changed signature. Everything else gets its first line, because the text goes on
 with a body. A reader that knows where a routine's header ends has to set the
 signature itself.
+These three have no parameters, and the helper says so. The linker would otherwise
+take the `a` of `CREATE VIEW v AS SELECT f(a)` for one and report a flow into `f`.
 
 ### What each reader sets
 
