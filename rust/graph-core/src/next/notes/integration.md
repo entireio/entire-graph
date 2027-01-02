@@ -57,7 +57,11 @@ additional inputs depend on the reader.
 
 * Go and Rust check candidate buckets, including empty answers and inferred
   test names. Go checks package and initializer references. Rust checks the
-  current module registry and sources that can define local macros.
+  current module registry. Each macro lookup
+  also checks the files defining that macro name and whether each definition
+  can shadow a call outside its block. This includes names inside functions.
+  Changing unrelated code in a macro's file preserves these answers.
+  If projection fails, check the entire source for potential macro definitions.
 * Declaration readers check the ordered set of paths, IDs, signatures,
   owners and positions. Some also check module projections such as Lua
   exports, Dart library membership or shell imports. A body-only edit can
