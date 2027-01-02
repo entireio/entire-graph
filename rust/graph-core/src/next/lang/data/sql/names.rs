@@ -11,8 +11,11 @@ use std::ops::Range;
 #[path = "candidates.rs"]
 mod candidates;
 use self::candidates::{Candidates, Query};
+#[path = "families.rs"]
+mod families;
 #[cfg(test)]
 pub(crate) use self::candidates::{EVERY, READS};
+use self::families::{lists_all, supplied, Home, Supplied};
 
 /// Whether a script repeats what others define, as a migration does.
 pub(crate) fn derived(path: &str) -> bool {
@@ -547,6 +550,10 @@ fn placeholder(src: &[u8], at: usize, rules: &Rules) -> Option<usize> {
     (named && src.get(end) == Some(&b'.')).then_some(end)
 }
 
+/// How far a bracket looks for its end. Each one of a line could read all of the
+/// line otherwise. SQL Server has names of 128 characters at most.
+const BRACKETED: usize = 1024;
+
 /// The part at `at`, where its text is, and where it ends.
 fn segment(
     src: &[u8],
@@ -565,8 +572,14 @@ fn segment(
         _ => {
             // @extschema@ is a placeholder in PostgreSQL extensions.
             let start = at + usize::from(quote == b'@');
+            // Before any scan, because a run of these would read itself again.
+            if !matches!(src.get(start), Some(&c) if word(c) && c != b'$') {
+                return None;
+            }
             let len = |ok: &dyn Fn(u8) -> bool| {
-                start + src[start..].iter().take_while(|&&c| ok(c)).count()
+                let size = src[start..].iter().take_while(|&&c| ok(c)).count();
+                visited(size + 1);
+                start + size
             };
             let mut end = len(&|c| rules.word(c));
             if !rules.servers {
@@ -580,8 +593,8 @@ fn segment(
                 Some(b'0'..=b'9')
                     if (rules.digits || rules.bigquery && !first)
                         && digit_name(&src[start..end]) => {}
-                Some(&c) if word(c) && !c.is_ascii_digit() && c != b'$' => {}
-                _ => return None,
+                Some(b'0'..=b'9') => return None,
+                _ => {}
             }
             if (rules.bigquery || rules.dashes) && first && src.get(end) == Some(&b'-') {
                 let long = len(&|c| word(c) || c == b'-');
@@ -599,8 +612,10 @@ fn segment(
     let mut text = Vec::new();
     let mut i = at + 1;
     loop {
+        visited(1);
         match *src.get(i)? {
             b'\n' => return None,
+            _ if quote == b'[' && i - at > BRACKETED => return None,
             c if c == close => {
                 if src.get(i + 1) != Some(&close) {
                     break;
@@ -731,8 +746,10 @@ fn paths<'a>(
     mut at: usize,
     rules: &'a Rules,
 ) -> impl Iterator<Item = (Path, bool)> + 'a {
+    let mut brackets = Brackets::default();
     std::iter::from_fn(move || {
         while at < src.len() {
+            visited(1);
             let c = src[at];
             if let Some(end) = comment(&src[at..]) {
                 at += end;
@@ -764,6 +781,7 @@ fn paths<'a>(
                 continue;
             }
             let before = src[..at].trim_ascii_end();
+            visited(at - before.len());
             // a[1] and ARRAY[x] are not names in brackets.
             let index = c == b'['
                 && !rules.brackets
@@ -781,10 +799,20 @@ fn paths<'a>(
             } else {
                 rules
             };
-            let found = (!index).then(|| path_at(src, at, rules)).flatten();
+            let known = c == b'[' && at < brackets.barren;
+            let found = (!index && !known)
+                .then(|| path_at(src, at, rules))
+                .flatten();
             let Some(path) = found else {
+                if c == b'[' && !index && !known && rules.hooks.name.is_none() {
+                    brackets.failed(src, at, rules);
+                }
                 // What follows a quote without its end is not code for sure.
-                at += if !index && unclosed(&src[at..]) {
+                let mut open = || match c {
+                    b'[' => brackets.unclosed(src, at),
+                    _ => unclosed(&src[at..]),
+                };
+                at += if !index && open() {
                     src[at..].iter().take_while(|&&c| c != b'\n').count().max(1)
                 } else {
                     1
@@ -799,13 +827,52 @@ fn paths<'a>(
     })
 }
 
+/// What one bracket shows about those behind it. Without this, every bracket of
+/// a text that closes none of them would read the rest again.
+#[derive(Default)]
+struct Brackets {
+    /// No bracket before this offset starts a name.
+    barren: usize,
+    /// The first `]` or `;` behind the last bracket that was looked at.
+    stop: usize,
+}
+
+impl Brackets {
+    /// The bracket at `at` starts no name. `segment` has the same rules.
+    fn failed(&mut self, src: &[u8], at: usize, rules: &Rules) {
+        let (mut i, mut list) = (at + 1, None);
+        self.barren = loop {
+            match src.get(i) {
+                None | Some(b'\n') => break i,
+                Some(b']') if src.get(i + 1) == Some(&b']') => i += 1,
+                // Those behind the last parenthesis can hold a name.
+                // Nor can those that are too far away.
+                Some(b']') => break list.unwrap_or(at + 1).max(i.saturating_sub(BRACKETED)),
+                Some(b'(') if !rules.brackets => list = Some(i),
+                _ => {}
+            }
+            i += 1;
+        };
+        visited(i - at);
+    }
+
+    /// Whether nothing closes the one at `at`. A list can span lines.
+    fn unclosed(&mut self, src: &[u8], at: usize) -> bool {
+        if self.stop <= at {
+            let rest = src[at + 1..].iter();
+            self.stop = at + 1 + rest.take_while(|b| !matches!(b, b']' | b';')).count();
+            visited(self.stop - at);
+        }
+        src.get(self.stop) != Some(&b']')
+    }
+}
+
 /// Whether the quoted name that starts `src` has no end.
 fn unclosed(src: &[u8]) -> bool {
     match src[0] {
-        // A list can span lines.
-        b'[' => !src.iter().take_while(|&&c| c != b';').any(|&c| c == b']'),
         quote @ (b'"' | b'`') => !src[1..]
             .iter()
+            .inspect(|_| visited(1))
             .take_while(|&&c| c != b'\n')
             .any(|&c| c == quote),
         _ => false,
@@ -985,12 +1052,16 @@ fn batch(src: &[u8], path: &Path, rules: &Rules) -> bool {
     static GO: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?im)^[ \t]*go(?:[ \t]+\d+)?[ \t\r]*$"));
     let before = src[..path.start].trim_ascii_end();
-    let line = before.len() - before.iter().rev().take_while(|&&c| c != b'\n').count();
     let first = if before.is_empty() {
-        // Only GO shows the dialect of an undetermined file.
+        // Only GO shows the dialect of an undetermined file. Nothing but the
+        // first name of a text gets here.
+        visited(src.len());
         rules.servers || GO.is_match(src)
     } else {
-        GO.is_match(&before[line..])
+        last_go(before).is_some_and(|line| {
+            visited(line.len());
+            GO.is_match(line)
+        })
     };
     if !first || path.broken {
         return false;
@@ -1026,6 +1097,27 @@ fn batch(src: &[u8], path: &Path, rules: &Rules) -> bool {
                 })
         }
     }
+}
+
+/// The last line of `before` if it can be GO with its count. This looks at two
+/// words at most, because a file can be one line with any number of names.
+fn last_go(before: &[u8]) -> Option<&[u8]> {
+    let blank = |c: &&u8| matches!(c, b' ' | b'\t');
+    let back = |end: usize, ok: &dyn Fn(&&u8) -> bool| {
+        let size = before[..end].iter().rev().take_while(ok).count();
+        visited(size + 1);
+        end - size
+    };
+    let mut end = back(before.len(), &|c| c.is_ascii_digit() || !c.is_ascii());
+    if end < before.len() {
+        end = back(end, &blank);
+    }
+    let go = end.checked_sub(2)?;
+    if !before[go..end].eq_ignore_ascii_case(b"go") {
+        return None;
+    }
+    let line = back(go, &blank);
+    (line == 0 || before[line - 1] == b'\n').then(|| &before[line..])
 }
 
 /// The names that are called. `text` has its comments and literals blanked, as
@@ -1381,17 +1473,18 @@ impl<'a> Facts<'a> {
         }
         let dialect = f.sql().dialect;
         let code = dialect.scan(src, Mask::Literals);
-        let routines: Vec<_> = f.symbols.iter().filter(|s| s.kind == "function").collect();
+        let routines = Spans::of(f.symbols.iter().filter(|s| s.kind == "function"));
+        let mut lines = Lines::default();
+        // The next semicolon and the next SET clause.
+        let (mut stop, mut set) = (Ahead::default(), Ahead::default());
+        let mut elements = Ahead::default();
         for c in SELECT.captures_iter(&code) {
             let Some(all) = c.get(0) else { continue };
             if c.name("path").is_some() {
                 let list = schemas(src, all.end(), &facts.rules);
-                if routines
-                    .iter()
-                    .any(|s| (s.source_start_byte..s.source_end_byte).contains(&all.start()))
-                {
+                if routines.hold(all.start()) {
                     facts.clauses.push((all.start(), list.unwrap_or_default()));
-                } else if statement_start(&code, all.start()) {
+                } else if lines.statement_start(&code, all.start()) {
                     facts.searched.insert(all.start());
                     facts.selected.push((all.start(), list));
                 }
@@ -1402,9 +1495,10 @@ impl<'a> Facts<'a> {
                 code[..all.start()]
                     .iter()
                     .rev()
+                    .inspect(|_| visited(1))
                     .find(|b| !matches!(b, b' ' | b'\t'))
             };
-            let start = statement_start(&code, all.start())
+            let start = lines.statement_start(&code, all.start())
                 || rules.servers && c.name("use").is_some() && matches!(line(), None | Some(b'\n'));
             if !start {
                 continue;
@@ -1433,7 +1527,7 @@ impl<'a> Facts<'a> {
                 }
                 continue;
             };
-            let rest = &code[path.end.min(code.len())..];
+            let end = path.end.min(code.len());
             if c.name("project").is_some() {
                 // Only Snowflake goes on in the database that it creates.
                 let word = all.as_bytes().trim_ascii_end();
@@ -1446,9 +1540,18 @@ impl<'a> Facts<'a> {
                 continue;
             }
             if c.name("alter").is_some() {
-                let end = rest.iter().position(|&b| b == b';').unwrap_or(rest.len());
-                let set = CLAUSE.find(&rest[..end]);
-                let list = set.and_then(|m| schemas(src, path.end + m.end(), &facts.rules));
+                let stop = stop.from(end, |from| {
+                    let size = code[from..].iter().position(|&b| b == b';')?;
+                    visited(size + 1);
+                    Some((from + size, ()))
+                });
+                let set = set.from(end, |from| {
+                    let found = CLAUSE.find(&code[from..]);
+                    visited(found.as_ref().map_or(code.len() - from, |m| m.end()));
+                    found.map(|m| (from + m.start(), from + m.end()))
+                });
+                let set = set.filter(|(at, _)| stop.is_none_or(|(stop, ())| *at < stop));
+                let list = set.and_then(|(_, at)| schemas(src, at, &facts.rules));
                 if let Some(list) = list {
                     facts.alters.push((path.parts, list));
                 }
@@ -1456,7 +1559,7 @@ impl<'a> Facts<'a> {
             }
             let snowflake = facts.rules.scope == Scope::Snowflake;
             if c.name("create").is_some() {
-                let end = schema_elements(&code, path.end);
+                let end = schema_elements(&code, path.end, &mut elements);
                 if let Some(end) = end {
                     let before = facts.selected(all.start()).cloned();
                     facts.selected.push((all.start(), Some(vec![path.parts])));
@@ -1466,8 +1569,10 @@ impl<'a> Facts<'a> {
                 }
                 continue;
             }
-            let line = rest.split(|&b| b == b'\n').next().unwrap_or_default();
-            if !matches!(line.trim_ascii().first(), None | Some(b';')) {
+            // Only the next byte counts, because a line can hold many of these.
+            let blank = |b: &&u8| **b != b'\n' && b.is_ascii_whitespace();
+            let mut next = code[end..].iter().inspect(|_| visited(1)).skip_while(blank);
+            if !matches!(next.next(), None | Some(b'\n' | b';')) {
                 continue;
             }
             let word = path.parts.len() == 1 && path.parts[0].quote == 0;
@@ -1509,11 +1614,7 @@ impl<'a> Facts<'a> {
         facts.doubtful = assigned.filter_map(|c| Some(c.get(0)?.start())).collect();
         facts.selected.sort_by_key(|(at, _)| *at);
         facts.moves = moves(src, &code, &facts.rules);
-        facts.moves.retain(|m| {
-            !routines
-                .iter()
-                .any(|s| (s.source_start_byte..s.source_end_byte).contains(&m.at))
-        });
+        facts.moves.retain(|m| !routines.hold(m.at));
         for m in UNDER.find_iter(&code) {
             let Some(own) = path_at(src, m.end(), &rules) else {
                 continue;
@@ -1648,7 +1749,10 @@ impl<'a> Facts<'a> {
         let altered = self.alters.iter().rev().find(|(name, _)| {
             (name.len() > 1 || d.bare) && self.rules.ends(&name.iter().collect::<Vec<_>>(), &full)
         });
-        let written = || self.clauses.iter().find(|(at, _)| range.contains(at));
+        let written = || {
+            let i = self.clauses.partition_point(|(at, _)| *at < range.start);
+            self.clauses.get(i).filter(|(at, _)| range.contains(at))
+        };
         altered
             .map(|(_, list)| list)
             .or_else(|| written().map(|(_, list)| list))
@@ -1749,7 +1853,7 @@ fn moves(src: &[u8], code: &[u8], rules: &Rules) -> Vec<Move> {
 
 /// Where the tables and views that CREATE SCHEMA holds end, if it has any.
 /// `at` is the end of the schema's name.
-fn schema_elements(code: &[u8], at: usize) -> Option<usize> {
+fn schema_elements(code: &[u8], at: usize, ahead: &mut Ahead<()>) -> Option<usize> {
     static ELEMENT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?i)^(?:\s+authorization\s+\S+)?\s+create\s+(?:table|view|index|unique|trigger|sequence)\b",
@@ -1757,9 +1861,14 @@ fn schema_elements(code: &[u8], at: usize) -> Option<usize> {
     });
     static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im);|^\s*go\s*$"));
     let rest = code.get(at..)?;
-    ELEMENT
-        .is_match(rest)
-        .then(|| END.find(rest).map_or(code.len(), |m| at + m.start()))
+    ELEMENT.is_match(rest).then(|| {
+        let end = ahead.from(at, |from| {
+            let found = END.find(&code[from..]).map(|m| from + m.start());
+            visited(found.unwrap_or(code.len()) - from + 1);
+            Some((found?, ()))
+        });
+        end.map_or(code.len(), |(end, ())| end)
+    })
 }
 
 /// The value of `set_config('search_path', value, ...)`, from after its
@@ -1815,14 +1924,88 @@ fn search_path(
     list
 }
 
-fn statement_start(code: &[u8], at: usize) -> bool {
-    let before = code[..at].trim_ascii_end();
-    let line = before.rsplit(|&b| b == b'\n').next().unwrap_or_default();
-    let line = line.trim_ascii();
-    matches!(before.last(), None | Some(b';' | b'/'))
-        // A psql command ends with its line.
-        || line.starts_with(b"\\")
-        || line.eq_ignore_ascii_case(b"go")
+/// The next place of one kind, for questions that go forward in a text. Without
+/// this, each statement of a text that has none would read all of the rest.
+#[derive(Default)]
+struct Ahead<T> {
+    /// The answer, and the place from which it was searched.
+    known: Option<(usize, Option<(usize, T)>)>,
+}
+
+impl<T: Copy> Ahead<T> {
+    fn from(
+        &mut self,
+        at: usize,
+        find: impl FnOnce(usize) -> Option<(usize, T)>,
+    ) -> Option<(usize, T)> {
+        match self.known {
+            Some((from, found)) if from <= at && found.is_none_or(|(found, _)| at <= found) => {
+                found
+            }
+            _ => {
+                let found = find(at);
+                self.known = Some((at, found));
+                found
+            }
+        }
+    }
+}
+
+/// The parts of a text that some symbols cover.
+struct Spans {
+    /// By their start, each with the furthest end up to there.
+    ends: Vec<(usize, usize)>,
+}
+
+impl Spans {
+    fn of<'a>(symbols: impl Iterator<Item = &'a Symbol>) -> Self {
+        let mut ends: Vec<_> = symbols
+            .map(|s| (s.source_start_byte, s.source_end_byte))
+            .collect();
+        ends.sort_unstable();
+        let mut last = 0;
+        for (_, end) in &mut ends {
+            last = last.max(*end);
+            *end = last;
+        }
+        Self { ends }
+    }
+
+    fn hold(&self, at: usize) -> bool {
+        let i = self.ends.partition_point(|(start, _)| *start <= at);
+        i > 0 && at < self.ends[i - 1].1
+    }
+}
+
+/// Where the line of a place starts, for places that go forward in a text. A
+/// file can be one line with any number of statements.
+#[derive(Default)]
+struct Lines {
+    read: usize,
+    /// The first byte of the line that is not blank.
+    first: Option<usize>,
+}
+
+impl Lines {
+    /// Whether a statement can start at `at`.
+    fn statement_start(&mut self, code: &[u8], at: usize) -> bool {
+        let end = code[..at].trim_ascii_end().len();
+        visited(at - end + 1);
+        for i in self.read..end {
+            visited(1);
+            match code[i] {
+                b'\n' => self.first = None,
+                c if !c.is_ascii_whitespace() => self.first = self.first.or(Some(i)),
+                _ => {}
+            }
+        }
+        self.read = self.read.max(end);
+        let line = self.first.map_or(&[][..], |first| &code[first..end]);
+        matches!(code[..end].last(), None | Some(b';' | b'/'))
+            // A psql command ends with its line.
+            || line.starts_with(b"\\")
+            || line.eq_ignore_ascii_case(b"go")
+    }
 }
 
 fn name_or_literal(src: &[u8], at: usize, rules: &Rules) -> Option<Path> {
@@ -2153,6 +2336,17 @@ pub(crate) struct Use<'n> {
     pub owner: Option<&'n Symbol>,
 }
 
+/// How to look for a name.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    /// Only among the definitions in the file itself.
+    only_here: bool,
+    /// The name is called, so it means no table.
+    call: bool,
+    /// How many synonyms led here.
+    depth: usize,
+}
+
 /// Definitions of one object: overloads, redefinitions, or a package's
 /// specification and body.
 #[derive(Default)]
@@ -2416,7 +2610,7 @@ impl<'a> Index<'a> {
         }
     }
 
-    /// What `name` means where it is used.
+    /// What `name` means where a table, a view or a statement uses it.
     pub fn find(
         &self,
         name: &[Segment],
@@ -2424,7 +2618,22 @@ impl<'a> Index<'a> {
         rules: &Rules,
         accept: &dyn Fn(&Def<'a>) -> bool,
     ) -> Found<'_, 'a> {
-        self.find_from(name, at, rules, accept, false, 0)
+        self.find_from(name, at, rules, accept, Look::default())
+    }
+
+    /// What `name` means where it is called.
+    pub fn find_call(
+        &self,
+        name: &[Segment],
+        at: Use<'_>,
+        rules: &Rules,
+        accept: &dyn Fn(&Def<'a>) -> bool,
+    ) -> Found<'_, 'a> {
+        let look = Look {
+            call: true,
+            ..Look::default()
+        };
+        self.find_from(name, at, rules, accept, look)
     }
 
     /// The same, but only among the definitions in the file itself.
@@ -2435,7 +2644,11 @@ impl<'a> Index<'a> {
         rules: &Rules,
         accept: &dyn Fn(&Def<'a>) -> bool,
     ) -> Found<'_, 'a> {
-        self.find_from(name, at, rules, accept, true, 0)
+        let look = Look {
+            only_here: true,
+            ..Look::default()
+        };
+        self.find_from(name, at, rules, accept, look)
     }
 
     fn find_from<'n>(
@@ -2444,8 +2657,7 @@ impl<'a> Index<'a> {
         at: Use<'_>,
         rules: &Rules,
         accept: &dyn Fn(&Def<'a>) -> bool,
-        only_here: bool,
-        depth: usize,
+        look: Look,
     ) -> Found<'n, 'a> {
         let Some((last, qualifier)) = name.split_last() else {
             return Found::default();
@@ -2499,8 +2711,8 @@ impl<'a> Index<'a> {
             relative: !qualifier.is_empty(),
             file: at.file,
             here: facts.map_or(0..0, |f| f.defs.clone()),
-            count: !only_here,
-            only_here,
+            count: !look.only_here,
+            only_here: look.only_here,
         };
         let all = self.named.find(&self.defs, &query, rules, &accept);
         if all.is_empty() && self.synonyms.is_empty() {
@@ -2533,7 +2745,7 @@ impl<'a> Index<'a> {
                 guess: false,
             }
         };
-        let synonym = || self.synonym(name, at, rules, accept_all, only_here, depth);
+        let synonym = || self.synonym(name, at, rules, accept_all, look);
         if !qualifier.is_empty() {
             if let Some(types) = types {
                 let hits = types.iter().find_map(|name| {
@@ -2611,20 +2823,39 @@ impl<'a> Index<'a> {
         if !hits.is_empty() {
             return done(hits, true);
         }
+        let home = Home::of(rules.dialect);
+        let supplied = supplied(rules.dialect, &rules.fold(last), look.call);
+        // The system's own function comes before the repository's, unless the
+        // path lists pg_catalog behind the first schema and that one has the
+        // name. Any other schema of the path can hold an overload.
+        let plain = supplied == Supplied::No;
+        let listed = |list: &[Vec<Segment>]| {
+            let hits = first(list)?;
+            let behind = list.iter().skip(1).any(|s| match (&s[..], rules.system) {
+                ([s], Some(system)) => s.text.eq_ignore_ascii_case(system),
+                _ => false,
+            });
+            let ahead = behind && first(&list[..1]).is_some();
+            Some((hits, plain || ahead))
+        };
         if let Some(list) = clause {
             // The routine replaces the search path, so nothing else counts.
-            return done(first(list).unwrap_or_default(), true);
+            let (hits, sure) = listed(list).unwrap_or_default();
+            return done(hits, sure);
         }
         let inside = |s: &Symbol| {
             let range = s.source_start_byte..s.source_end_byte;
-            facts.is_some_and(|f| f.doubtful.iter().any(|at| range.contains(at)))
+            facts.is_some_and(|f| {
+                let i = f.doubtful.partition_point(|at| *at < range.start);
+                f.doubtful.get(i).is_some_and(|at| range.contains(at))
+            })
         };
         if at.owner.is_some_and(inside) {
             return Found::default();
         }
         if let Some(list) = searched {
-            return match first(list) {
-                Some(hits) => done(hits, true),
+            return match listed(list) {
+                Some((hits, sure)) => done(hits, sure),
                 None => {
                     // Another file can run with any of these schemas selected.
                     let other = |d: &&Def<'_>| d.bare && !d.member && d.symbol.file_path != at.file;
@@ -2644,6 +2875,19 @@ impl<'a> Index<'a> {
         // Several scripts can hold a package of this name. The caller's own
         // comes first, and another one only if nothing else has the name.
         let packages = owner.map_or(0, |d| d.depth + usize::from(d.symbol.kind == "module"));
+        // Where no statement says which schemas are searched, a name is certain
+        // only if everything that has it is one object.
+        let free: Vec<_> = all.iter().copied().filter(|d| !d.member).collect();
+        let only = free.windows(2).all(|d| same_object(d[0], d[1], rules));
+        let certain = plain && (home == Home::First || only);
+        // The last places to look are off the path, unless someone changed it.
+        // A name that only they have can be the system's own just as well.
+        let last_resort = certain && lists_all(rules.dialect);
+        // BigQuery: a routine or a view has to write the dataset of a function.
+        let reached = |hits: &[&Def<'_>]| {
+            let near = |d: &&Def<'_>| scopes.iter().any(|s| d.within(s, rules));
+            !rules.bigquery || scopes.is_empty() || hits.iter().all(near)
+        };
         let here = |d: &&Def<'_>| d.symbol.file_path == at.file;
         let mut other = Vec::new();
         for (i, scope) in scopes.iter().enumerate() {
@@ -2657,19 +2901,24 @@ impl<'a> Index<'a> {
                 }
                 hits.retain(here);
             }
+            // Elsewhere the caller's schema is a guess, and comes last.
+            if i >= packages && home == Home::Path {
+                break;
+            }
             if !hits.is_empty() {
-                return done(hits, other.is_empty());
+                return done(hits, other.is_empty() && (i < packages || certain));
             }
         }
         for schema in path.into_iter().flatten() {
             let mut hits = within(&schema.iter().collect::<Vec<_>>());
             hits.retain(|d| rules.path_tables || d.symbol.kind == "function");
             if !hits.is_empty() {
-                return done(hits, other.is_empty());
+                return done(hits, other.is_empty() && plain);
             }
         }
         if let Some(hits) = selected.and_then(|list| first(list)) {
-            return done(hits, other.is_empty());
+            let sure = other.is_empty() && plain && reached(&hits);
+            return done(hits, sure);
         }
         let standard = |d: &&Def<'_>| {
             d.bare && !d.member
@@ -2677,7 +2926,12 @@ impl<'a> Index<'a> {
         };
         let hits = narrow(all.iter().copied().filter(standard).collect(), last, rules);
         if !hits.is_empty() {
-            return done(hits, other.is_empty());
+            let sure = other.is_empty() && certain && reached(&hits);
+            return done(hits, sure);
+        }
+        // No place that is left is on the path, so the system's own is meant.
+        if supplied == Supplied::Yes {
+            return Found::default();
         }
         let found = synonym();
         if !found.defs.is_empty() {
@@ -2686,13 +2940,18 @@ impl<'a> Index<'a> {
         if !other.is_empty() {
             return done(other, false);
         }
+        if home == Home::Path {
+            let hits = scopes.iter().skip(packages).map(|scope| within(scope));
+            if let Some(hits) = hits.into_iter().find(|hits| !hits.is_empty()) {
+                return done(hits, last_resort);
+            }
+        }
         if rules.strict && !scopes.is_empty() || at.owner.is_none() && selected.is_some() {
             return found;
         }
         // A role or database setting can put any schema on the search path.
         // A package member needs its package in every dialect.
-        let rest = all.into_iter().filter(|d| !d.member).collect();
-        done(narrow(rest, last, rules), false)
+        done(narrow(free, last, rules), last_resort)
     }
 
     /// The type that the method `s` belongs to, after it those that it is
@@ -2876,10 +3135,9 @@ impl<'a> Index<'a> {
         at: Use<'_>,
         rules: &Rules,
         accept: &dyn Fn(&Def<'a>) -> bool,
-        only_here: bool,
-        depth: usize,
+        look: Look,
     ) -> Found<'_, 'a> {
-        if self.synonyms.is_empty() || depth == 4 {
+        if self.synonyms.is_empty() || look.depth == 4 {
             return Found::default();
         }
         let owner = at.owner.and_then(|s| self.def(s));
@@ -2930,7 +3188,11 @@ impl<'a> Index<'a> {
             }
             let mut full = target.clone();
             full.extend_from_slice(tail);
-            return self.find_from(&full, at, rules, accept, only_here, depth + 1);
+            let next = Look {
+                depth: look.depth + 1,
+                ..look
+            };
+            return self.find_from(&full, at, rules, accept, next);
         }
         Found::default()
     }

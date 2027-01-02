@@ -1,8 +1,12 @@
 # Qualified names in SQL
 
-A qualified call or table reference binds only to a definition with that
-qualifier. Otherwise it has no edge. This holds on the data route
-(`crate::next::use_family("SQL")`). Every other route binds as before.
+A qualified call or table reference binds as `exact` only to a definition with
+that qualifier. It never binds to one that names another schema, except through a
+synonym that the repository creates. If nothing has the qualifier, a definition that names no schema at all can still be meant, and the edge
+to it is `name_only` (see the rules below). The dialect also limits the certainty: a
+file whose dialect stays undetermined, or is a guess, gives `name_only` edges into
+other files unless the conditions under "Systems and databases" hold. This is the
+data route (`crate::next::use_family("SQL")`). Every other route binds as before.
 
 ## How it works
 
@@ -79,28 +83,95 @@ calls nothing, and a body that runs into the next `CREATE FUNCTION` ends there.
 
 ## Bare names
 
-A bare name is looked up in this order. The first place that has it wins.
+A bare name is looked up in this order. The first place that has it wins. Steps 5
+and 9 depend on the dialect: `Home` in `sql/families.rs` says where the schema of
+the calling routine or view stands.
 
-1. The routine's own `SET search_path` clause, in `CREATE` or a later `ALTER`. It
+1. `pg_catalog`, if the repository defines something in it and the path does not
+   list it. PostgreSQL searches it before the path.
+2. The routine's own `SET search_path` clause, in `CREATE` or a later `ALTER`. It
    is complete: nothing below counts.
-2. The search path in force, if the file sets a non-empty one with
+3. The search path in force, if the file sets a non-empty one with
    `SET search_path`, `set_config` or PostgreSQL's `SET SCHEMA`. Nothing else
    counts then, except a definition in another file that names no schema, which is
    `name_only`. An empty path is pg_dump's and says nothing about routines.
-   Otherwise the package of the caller, then its schema.
-3. `SET PATH`, for routines only, except in Databricks.
-4. The schemas selected above the caller in the file.
-5. The default schema, and definitions that name none.
-6. Synonyms: in the caller's schema, then those without a schema.
-7. The only other schema that defines it, at 0.68 `name_only`. The strict
-   dialects below skip this when the caller has a schema. A call outside every
-   routine skips it after a statement that selects a schema. A package member
-   is never found this way.
+4. What is declared in the caller, then the package of the caller.
+5. The caller's schema, where the dialect searches it first, or is undetermined.
+6. `SET PATH`, for routines only, except in Databricks. Then the schemas selected
+   above the caller in the file.
+7. The default schema, and definitions that name none.
+8. Synonyms: in the caller's schema, then those without a schema.
+9. The caller's schema, where the dialect has a search path. It is a guess.
+10. The only other schema that defines it. The strict dialects below skip this when
+   the caller has a schema. A call outside every routine skips it after a statement
+   that selects a schema. A package member is never found this way.
 
-Step 2 is the trail's rule. It is documented for SQL Server, MySQL, MariaDB and
-Oracle. PostgreSQL itself does not search the schema of the calling routine, so
-there it applies only if the file sets no path. Step 7 is a guess everywhere:
-ddl.sgml says that an object outside the path is an error.
+### When a bare name is `exact`
+
+A bare table reference is never `exact`, and neither is a bare call into another
+file: nothing says that both files run with the same path. Within one file a call is
+`exact` in these cases, otherwise `name_only` at 0.68:
+
+- a statement or a clause selects the schema (steps 1, 2, 3 and 6)
+- the caller's own package or routine holds it (step 4)
+- the dialect searches the caller's schema first (steps 5 and 7)
+- in a dialect with a search path, the default schema has it (step 7), and
+  everything of this name in all files of that system is one object. `public.fn` and
+  a plain `fn` are one object, `hr.fn` and a plain `fn` are two
+- in PostgreSQL the same holds for steps 9 and 10. Every other dialect keeps these
+  `name_only`: the repository has no full list of what the system defines there, so a
+  unique name can still be a function of the system
+- in an undetermined file it holds for steps 5 and 7, and not for step 10
+
+BigQuery has one more limit. A routine or a view has to write the dataset of a
+persistent function, so a bare call to one in another dataset is never `exact`, not
+even if the file selects that dataset.
+
+So in PostgreSQL `fn()` in `hr.caller` means `public.fn` before `hr.fn`, as
+`name_only` if both exist.
+
+### The caller's schema
+
+| Dialects | Caller's schema | Source |
+|---|---|---|
+| Oracle | first | "Syntax for Schema Objects and Parts in SQL Statements": the database resolves a name "within the namespaces in your own schema before considering namespaces outside". A routine with definer's rights runs in its owner's schema |
+| SQL Server | first, after `sys`, then `dbo` | ms `execute-a-stored-procedure.md`: "the schema that contains this other procedure is searched next", then `dbo` |
+| MySQL, MariaDB | first | mysql `fill_help_tables.sql`, "CREATE PROCEDURE": "an implicit USE db_name is performed (and undone when the routine terminates)". maria `sp.cc`: it changes to the routine's database before it parses the body |
+| Snowflake | first, and the only one | "Object name resolution": "All unqualified objects in a view or UDF definition will be resolved in the view's or UDF's schema only". It says nothing of procedures. That they work the same way is not confirmed |
+| PostgreSQL | a guess | pg `ddl.sgml` "The Schema Search Path": the first match in the path is taken, an object outside it is an error |
+| CockroachDB | a guess | crdb `search_path.go` `DefaultSearchPath`: `$user`, `public` |
+| Redshift | a guess | "search_path": `$user`, `public`, and `pg_catalog` is always searched |
+| Databricks, Spark | a guess | spark `sql-ref-name-resolution.md`: views and SQL functions "capture the SQL Path at `CREATE` time" |
+| Trino | a guess | trino `set-path.md` |
+| DuckDB | a guess | duck `catalog_search_path.cpp` |
+| ClickHouse | a guess | ch `use.mdx`: the current database |
+| BigQuery | a guess | "System variables": `@@dataset_id` is the default dataset. "User-defined functions": "When referencing a persistent UDF from another persistent UDF or a logical view, you must qualify the name with the dataset" |
+| SQLite | a guess | sqlite `build.c` `sqlite3FindTable` |
+| Hive, Db2, Teradata | a guess | not confirmed: no page says that the caller's schema comes first. Db2 has `SET PATH` |
+| Undetermined | preferred, but `exact` only if the name is unique | our choice |
+
+### Names that the system defines
+
+PostgreSQL looks in `pg_catalog` before the path, but it also sees overloads with
+other argument types in every schema of the path. So a bare name on its list binds
+like this:
+
+- to a definition in a schema of the path that the file or the routine sets:
+  `name_only`. It is `exact` if that schema is the first one and the path lists
+  `pg_catalog` behind it
+- without such a path, to one in `public` or one that names no schema, in any file:
+  `name_only`
+- to one in any other schema: not at all, because no path in the text leads there
+
+A name that only some versions define is never `exact` without such a path, but it
+keeps its edge in all lookup steps.
+
+| Dialects | List |
+|---|---|
+| PostgreSQL | `sql/postgresql_names.txt`: what new databases of 13.2 and 18.4 hold in `pg_catalog`, and the keywords that cannot name a function, such as `trim`. It keeps the names that only one of them has apart. The versions between were not read |
+| MySQL, MariaDB | `@native` and `@function` in `sql/mysql.rules`. No tables. A function of the system wins even over one in the routine's own database (mysql `sql_yacc.yy`, at `is_native_function`). But the list joins both servers and all versions, and `nvl` is only in MariaDB. So a name on it is never `exact`, and keeps its edge |
+| CockroachDB, Redshift, undetermined | none of their own. A name in the lists above is never `exact`, but keeps its edge |
+| all others | none in the repository, so a function of the system can look like one of the repository. That edge is `name_only` in the last two steps, and can be `exact` in the earlier ones. In Transact-SQL a scalar function needs its schema, and the reader leaves out the others |
 
 ## Sources
 
@@ -216,6 +287,16 @@ A search of 15 grammars finds 971 rules that hold a qualified name. Most are
 `CREATE`, `ALTER`, `DROP`, `GRANT`, `COMMENT` or `SHOW` on one object. They need
 nothing of their own here: a definition is found by its symbol, and the other
 statements are no dependencies.
+
+## Time
+
+A file can be one line with any number of names, and a list can open any number
+of brackets that nothing closes. So no name reads more than the two words before
+it to find a `GO`, and a bracket without an end answers for those behind it. A name
+in brackets ends within 1024 bytes, or it is none. Statements like `USE a;` can stand
+on one line just as often, so their search goes through a text once and remembers
+where the line, the next semicolon and the next clause are.
+The tests count steps at two sizes and do not measure time.
 
 ## Hooks for a dialect
 

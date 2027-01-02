@@ -6,6 +6,8 @@
 //! of its own dialect (see `engines_grammar.rs`). One that fails keeps its symbols and
 //! tables and leaves a mark that the shared grammar reports.
 use super::*;
+use std::cell::{Cell, OnceCell};
+use std::collections::HashMap;
 use std::ops::Range;
 #[path = "engines_grammar.rs"]
 mod engines_grammar;
@@ -74,7 +76,17 @@ const MARKS: &[&[u8]] = &[
 ];
 
 // Comments and client commands have no token. Their ranges go to `hidden`.
-fn tokens(src: &[u8], lex: &Lexical, mut hidden: impl FnMut(Range<usize>)) -> Vec<Token> {
+fn tokens(src: &[u8], lex: &Lexical, hidden: impl FnMut(Range<usize>)) -> Vec<Token> {
+    let mut dollars = DollarTags { src, places: None };
+    tokens_with(&mut dollars, lex, hidden)
+}
+
+fn tokens_with(
+    dollars: &mut DollarTags,
+    lex: &Lexical,
+    mut hidden: impl FnMut(Range<usize>),
+) -> Vec<Token> {
+    let src = dollars.src;
     let line_end = |at: usize| {
         at + src[at..]
             .iter()
@@ -87,6 +99,7 @@ fn tokens(src: &[u8], lex: &Lexical, mut hidden: impl FnMut(Range<usize>)) -> Ve
     let mut fresh = true;
     let mut i = 0;
     while i < src.len() {
+        visited(1);
         let rest = &src[i..];
         let c = rest[0];
         if c == b'\n' {
@@ -185,7 +198,7 @@ fn tokens(src: &[u8], lex: &Lexical, mut hidden: impl FnMut(Range<usize>)) -> Ve
             } else {
                 Kind::Quoted
             }
-        } else if let Some(end) = lex.dollar_quotes.then(|| dollar_quote(src, i)).flatten() {
+        } else if let Some(end) = lex.dollar_quotes.then(|| dollars.end(i)).flatten() {
             i = end;
             Kind::Literal
         } else if c.is_ascii_digit()
@@ -295,19 +308,43 @@ fn name_parameter(rest: &[u8]) -> Option<usize> {
     (plain && kind[1..].trim_ascii().eq_ignore_ascii_case(b"identifier")).then_some(end + 1)
 }
 
-fn dollar_quote(src: &[u8], at: usize) -> Option<usize> {
-    let tag = src[at..].strip_prefix(b"$")?;
-    let size = tag
-        .iter()
-        .take_while(|b| !b.is_ascii() || b.is_ascii_alphanumeric() || **b == b'_')
-        .count();
-    if tag.get(size) != Some(&b'$') {
-        return None;
+/// Where each mark such as `$tag$` stands. A file can open any number of
+/// quotes that never end, so the search for the end does not read the text.
+struct DollarTags<'a> {
+    src: &'a [u8],
+    places: Option<HashMap<&'a [u8], Vec<usize>>>,
+}
+
+impl<'a> DollarTags<'a> {
+    /// The mark at `at`. Its last dollar can start another one.
+    fn mark(src: &'a [u8], at: usize) -> Option<&'a [u8]> {
+        let tag = src[at..].strip_prefix(b"$")?;
+        let size = tag
+            .iter()
+            .take_while(|b| !b.is_ascii() || b.is_ascii_alphanumeric() || **b == b'_')
+            .count();
+        visited(size + 1);
+        (tag.get(size) == Some(&b'$')).then(|| &src[at..at + size + 2])
     }
-    let tag = &src[at..at + size + 2];
-    let body = at + tag.len();
-    let end = src[body..].windows(tag.len()).position(|w| w == tag)?;
-    Some(body + end + tag.len())
+
+    /// The end of the quote that opens at `at`.
+    fn end(&mut self, at: usize) -> Option<usize> {
+        let src = self.src;
+        let mark = Self::mark(src, at)?;
+        let places = self.places.get_or_insert_with(|| {
+            let mut places = HashMap::<_, Vec<_>>::new();
+            visited(src.len());
+            for at in (0..src.len()).filter(|i| src[*i] == b'$') {
+                if let Some(mark) = Self::mark(src, at) {
+                    places.entry(mark).or_default().push(at);
+                }
+            }
+            places
+        });
+        let places = places.get(mark)?;
+        let next = places.partition_point(|place| *place < at + mark.len());
+        places.get(next).map(|close| close + mark.len())
+    }
 }
 
 /// Blank comments and client commands, and spell escapes the way the scan for
@@ -555,6 +592,18 @@ pub(super) struct Doc<'a> {
     changed: Vec<(Range<usize>, String)>,
     /// A byte offset already counted, and its line.
     line: (usize, usize),
+    /// For each token, where its name or clause ends, and the next semicolon.
+    name_ends: OnceCell<Vec<usize>>,
+    clause_ends: OnceCell<Vec<usize>>,
+    semicolons: OnceCell<Vec<usize>>,
+    /// What `Doc::atomic_body` returns.
+    atomic_bodies: OnceCell<Vec<usize>>,
+    /// The numbers of the tokens in the grammar.
+    words: OnceCell<Vec<u32>>,
+    /// What `Doc::block_ends` returns, once it is needed.
+    block_ends: OnceCell<Vec<Option<usize>>>,
+    /// The END of the first SQL-standard body behind a token.
+    atomic_end: Cell<(usize, Option<usize>)>,
 }
 
 /// One statement once it has been read.
@@ -782,6 +831,13 @@ fn document<'a>(clean: &'a [u8], engine: &'static Engine) -> Doc<'a> {
         statements: Vec::new(),
         changed: Vec::new(),
         line: (0, 1),
+        name_ends: OnceCell::new(),
+        clause_ends: OnceCell::new(),
+        semicolons: OnceCell::new(),
+        atomic_bodies: OnceCell::new(),
+        words: OnceCell::new(),
+        block_ends: OnceCell::new(),
+        atomic_end: Cell::new((0, None)),
     }
 }
 
@@ -805,6 +861,7 @@ pub(super) struct Name {
 
 impl Doc<'_> {
     pub fn text(&self, i: usize) -> &[u8] {
+        visited(1);
         self.toks.get(i).map_or(b"", |t| &self.src[t.start..t.end])
     }
 
@@ -857,11 +914,21 @@ impl Doc<'_> {
         Some(i)
     }
 
-    fn clause_end(&self, mut i: usize) -> usize {
-        while i < self.toks.len() && !self.is(i, CLAUSE) && !self.is(i, &[")", ";", "]", "}"]) {
-            i = self.pair[i] + 1;
-        }
-        i
+    /// Where the clause around a token ends. Clauses that match nothing in the
+    /// end would each read on, so one pass from the back answers for all.
+    fn clause_end(&self, i: usize) -> usize {
+        let ends = self.clause_ends.get_or_init(|| {
+            let all = self.toks.len();
+            visited(all);
+            let mut ends: Vec<usize> = (0..=all).collect();
+            for i in (0..all).rev() {
+                if !self.is(i, CLAUSE) && !self.is(i, &[")", ";", "]", "}"]) {
+                    ends[i] = ends[self.pair[i] + 1];
+                }
+            }
+            ends
+        });
+        ends.get(i).copied().unwrap_or(i)
     }
 
     /// A name, or a literal where the engine takes one for the name of a new
@@ -881,11 +948,19 @@ impl Doc<'_> {
         if !part(at) {
             return None;
         }
-        let mut end = at + 1;
-        while self.text(end) == b"." && part(end + 1) {
-            end += 2;
-        }
-        Some(Name { at, end })
+        // A pattern can ask for the name at each of its parts.
+        let ends = self.name_ends.get_or_init(|| {
+            let all = self.toks.len();
+            visited(all);
+            let mut ends: Vec<usize> = (1..=all).collect();
+            for i in (0..all.saturating_sub(2)).rev() {
+                if self.text(i + 1) == b"." && part(i + 2) {
+                    ends[i] = ends[i + 2];
+                }
+            }
+            ends
+        });
+        Some(Name { at, end: ends[at] })
     }
 
     // A parameter that stands for a schema says nothing about the name.
@@ -994,13 +1069,34 @@ impl Doc<'_> {
         text.trim_matches('\'').to_owned()
     }
 
+    /// The next BEGIN ATOMIC, or the number of tokens. Without semicolons every
+    /// routine would look for it up to the end of the file.
+    fn atomic_body(&self, a: usize) -> usize {
+        self.atomic_bodies.get_or_init(|| {
+            let all = self.toks.len();
+            visited(all);
+            let mut next = vec![all; all + 1];
+            for i in (0..all).rev() {
+                let body = self.eat(i, "BEGIN ATOMIC").is_some();
+                next[i] = if body { i } else { next[i + 1] };
+            }
+            next
+        })[a]
+    }
+
     /// Where the statement at `a` ends, and whether its body is closed.
     fn statement_end(&self, a: usize) -> (usize, bool) {
-        let plain = |mut i: usize| {
-            while i < self.toks.len() && self.text(i) != b";" {
-                i += 1;
-            }
-            i
+        let plain = |i: usize| {
+            let ends = self.semicolons.get_or_init(|| {
+                let all = self.toks.len();
+                visited(all);
+                let mut ends = vec![all; all + 1];
+                for i in (0..all).rev() {
+                    ends[i] = if self.text(i) == b";" { i } else { ends[i + 1] };
+                }
+                ends
+            });
+            ends.get(i).copied().unwrap_or(i)
         };
         let header = a..(a + 8).min(self.toks.len());
         if !self.engine.blocks {
@@ -1010,12 +1106,23 @@ impl Doc<'_> {
                 && header
                     .clone()
                     .any(|i| self.is(i, &["function", "procedure"]));
-            if routine && (a..end).any(|i| self.eat(i, "BEGIN ATOMIC").is_some()) {
-                let close = (end..self.toks.len()).find(|i| {
+            if routine && self.atomic_body(a) < end {
+                let closes = |i: &usize| {
                     self.is(*i, &["end"])
                         && self.is(*i - 1, &[";"])
                         && (self.text(*i + 1) == b";" || *i + 1 == self.toks.len())
-                });
+                };
+                // The statements come in order, so the last answer often holds.
+                let (from, found) = self.atomic_end.get();
+                let known = from <= end && found.is_none_or(|found| found >= end);
+                let close = if known && from > 0 {
+                    found
+                } else {
+                    let close = (end..self.toks.len()).find(closes);
+                    visited(close.unwrap_or(self.toks.len()) - end);
+                    self.atomic_end.set((end, close));
+                    close
+                };
                 return (close.map_or(end, |i| i + 1), true);
             }
             return (end, true);
@@ -1051,34 +1158,48 @@ impl Doc<'_> {
         if !routine && !block {
             return (plain(a), true);
         }
-        let mut depth = 0usize;
-        let mut i = a;
-        while i < self.toks.len() {
-            if self.text(i) == b";" && depth == 0 {
-                return (i, true);
-            }
-            if self.text(i) == b"(" {
-                i = self.pair[i] + 1;
-                continue;
-            }
-            let named = i > a && self.text(i - 1) == b"." || self.text(i + 1) == b".";
-            if !named && self.is(i, &["begin", "case"]) {
-                depth += 1;
+        match self.block_ends.get_or_init(|| self.block_ends())[a] {
+            Some(end) => (end, true),
+            None => (plain(a), false),
+        }
+    }
+
+    /// For each token, where a statement with blocks ends that starts there: at
+    /// the first semicolon outside of them, or never. One pass from the back
+    /// answers for all, because many blocks without an END would each read the
+    /// rest of the file.
+    fn block_ends(&self) -> Vec<Option<usize>> {
+        let all = self.toks.len();
+        visited(all);
+        let mut ends = vec![Some(all); all + 1];
+        // Where the text goes on after the END of a block around the token.
+        let mut left: Vec<Option<usize>> = vec![None; all + 1];
+        for i in (0..all).rev() {
+            let named = i > 0 && self.text(i - 1) == b"." || self.text(i + 1) == b".";
+            let mut next = i + 1;
+            (ends[i], left[i]) = if self.text(i) == b";" {
+                (Some(i), left[next])
+            } else if self.text(i) == b"(" {
+                next = self.pair[i] + 1;
+                (ends[next], left[next])
+            } else if !named && self.is(i, &["begin", "case"]) {
+                let after = left[next];
+                (
+                    after.and_then(|at| ends[at]),
+                    after.and_then(|at| left[at]),
+                )
             } else if !named && self.is(i, &["end"]) {
-                if self.is(i + 1, &["if", "while", "loop", "repeat", "for"]) {
-                    i += 1;
+                if self.is(next, &["if", "while", "loop", "repeat", "for"]) {
+                    (ends[next + 1], left[next + 1])
                 } else {
-                    i += usize::from(self.is(i + 1, &["case"]));
-                    depth = depth.saturating_sub(1);
+                    next += usize::from(self.is(next, &["case"]));
+                    (ends[next], Some(next))
                 }
-            }
-            i += 1;
+            } else {
+                (ends[next], left[next])
+            };
         }
-        if depth == 0 {
-            (i, true)
-        } else {
-            (plain(a), false)
-        }
+        ends
     }
 
     /// Statements that read alike in every dialect.
@@ -1263,7 +1384,12 @@ impl Doc<'_> {
     // Where a statement stops following the grammar of its dialect.
     // Otherwise whether the grammar read all of it.
     fn check(&self, a: usize, b: usize) -> Result<bool, usize> {
-        let found = self.engine.grammar.check(self.src, &self.toks[a..b]);
+        let grammar = &*self.engine.grammar;
+        // Without semicolons every statement seems to go on to the end.
+        let words = self
+            .words
+            .get_or_init(|| grammar.words(self.src, &self.toks));
+        let found = grammar.check(self.src, &self.toks[a..b], &words[a..b]);
         found.map_err(|at| (a + at).min(b - 1))
     }
 
@@ -1744,6 +1870,20 @@ impl Doc<'_> {
         self.pair[i]
     }
 
+    /// What `find` returns for each token from `a` on.
+    pub fn finds(&self, a: usize, b: usize, words: &[&str]) -> Vec<Option<usize>> {
+        let mut found = vec![None; b.saturating_sub(a)];
+        visited(found.len());
+        for i in (a..b).rev() {
+            found[i - a] = if self.is(i, words) {
+                Some(i)
+            } else {
+                found.get(self.pair[i] + 1 - a).copied().flatten()
+            };
+        }
+        found
+    }
+
     /// The first word outside brackets that is one of these.
     pub fn find(&self, a: usize, b: usize, words: &[&str]) -> Option<usize> {
         let mut i = a;
@@ -1945,5 +2085,149 @@ fn calls_keep_every_name_in_its_place() {
             })
             .collect();
         assert_eq!(found, expected, "{text}");
+    }
+}
+
+/// A file can open any number of dollar quotes that never end.
+#[test]
+fn open_dollar_quotes_take_work_that_grows_with_the_text() {
+    for dialect in [
+        SqlDialect::ClickHouse,
+        SqlDialect::DuckDb,
+        SqlDialect::CockroachDb,
+    ] {
+        let lexical = &of(dialect).expect("an engine").lexical;
+        // Each mark is another one.
+        for (open, close) in [("$", "$ x;\n"), ("$", "$"), ("$$", "$ "), ("$a", " ")] {
+            assert_linear("12345678", 8, |text| {
+                let marks = 0..text.len() / 8;
+                let text: String = marks.map(|i| format!("{open}t{i}{close}")).collect();
+                let src = text.as_bytes();
+                let mut dollars = DollarTags { src, places: None };
+                tokens_with(&mut dollars, lexical, |_| {});
+                // A search that does not count its work must not pass either.
+                let whole = DollarTags::mark(src, text.find('$').unwrap_or(0));
+                assert_eq!(dollars.places.is_some(), whole.is_some(), "{open}t{close}");
+            });
+        }
+    }
+}
+
+/// A file can open any number of blocks that never end.
+#[test]
+fn open_blocks_take_work_that_grows_with_the_text() {
+    let statements = |sql: &str, engine: &'static Engine| {
+        let doc = document(sql.as_bytes(), engine);
+        let mut at = 0;
+        while at < doc.toks.len() {
+            at = doc.statement_end(at).0 + 1;
+        }
+    };
+    for (dialect, piece) in [
+        (SqlDialect::Db2, "BEGIN a; "),
+        (SqlDialect::Teradata, "CREATE PROCEDURE p () BEGIN a; "),
+        (SqlDialect::DuckDb, "CREATE FUNCTION f () BEGIN ATOMIC a; "),
+        (SqlDialect::CockroachDb, "CREATE FUNCTION f () BEGIN ATOMIC a; END; "),
+    ] {
+        let engine = of(dialect).expect("an engine");
+        assert_linear(piece, 8, |text| statements(text, engine));
+    }
+}
+
+/// Every look at a token counts here. A file of 80 KB takes no more of them for
+/// each byte than one of 20 KB.
+#[test]
+fn a_file_takes_looks_at_its_tokens_that_grow_with_it() {
+    for dialect in [
+        SqlDialect::ClickHouse,
+        SqlDialect::DuckDb,
+        SqlDialect::Db2,
+        SqlDialect::Teradata,
+        SqlDialect::CockroachDb,
+    ] {
+        let engine = of(dialect).expect("an engine");
+        for piece in [
+            "a.",
+            ".a\n",
+            "a @ ",
+            "a;",
+            "BEGIN a; ",
+            "WITH a AS ( ",
+            "FOR UPDATE a ",
+            "SAMPLE a ",
+            "( VALUES ( ",
+            "SELECT a FROM b\n",
+            "CREATE TABLE t (a INT REFERENCES b\n",
+            "CREATE FUNCTION f () BEGIN ATOMIC a; ",
+            // Routines without a semicolon.
+            "CREATE FUNCTION f(a) AS a\n",
+            "CREATE FUNCTION f() RETURNS INT\n",
+            "CREATE FUNCTION f AS (a) -> a\n",
+            "CREATE PROCEDURE p () LANGUAGE SQL\n",
+            "CREATE OR REPLACE MACRO m(a) AS a\n",
+            "CREATE TRIGGER g AFTER INSERT ON t\n",
+            "CREATE VIEW v AS SELECT a FROM b\n",
+            "CREATE INDEX i ON t (a)\n",
+            "ALTER TABLE t ADD a INT\n",
+            "INSERT INTO t SELECT a FROM b\n",
+            "MERGE INTO t USING b ON a = c\n",
+        ] {
+            assert_linear(piece, 100, |text| {
+                project(text.as_bytes(), engine);
+            });
+        }
+    }
+}
+
+/// The index of marks finds what a search of the text would.
+#[test]
+fn a_dollar_quote_ends_at_the_next_mark_of_its_own() {
+    for text in texts(&["$", "a", "b", " "], 8) {
+        let src = text.as_bytes();
+        let mut dollars = DollarTags { src, places: None };
+        for at in 0..src.len() {
+            let end = DollarTags::mark(src, at).and_then(|mark| {
+                let body = at + mark.len();
+                let close = src[body..].windows(mark.len()).position(|w| w == mark)?;
+                Some(body + close + mark.len())
+            });
+            assert_eq!(dollars.end(at), end, "{text:?} at {at}");
+        }
+    }
+}
+
+/// The pass from the back finds the end that reading on from a token finds.
+#[test]
+fn a_block_ends_where_reading_on_from_its_start_ends() {
+    let pieces = [
+        "BEGIN ", "END ", "IF ", "CASE ", "; ", "( ", ") ", ". ",
+    ];
+    for text in texts(&pieces, 5) {
+        let doc = document(text.as_bytes(), &db2::ENGINE);
+        let ends = doc.block_ends();
+        for a in 0..doc.toks.len() {
+            if a > 0 && doc.text(a - 1) == b"." {
+                // No statement starts inside a name.
+                continue;
+            }
+            let (mut depth, mut i) = (0usize, a);
+            while i < doc.toks.len() && !(doc.text(i) == b";" && depth == 0) {
+                let named = i > a && doc.text(i - 1) == b"." || doc.text(i + 1) == b".";
+                if doc.text(i) == b"(" {
+                    i = doc.pair[i];
+                } else if !named && doc.is(i, &["begin", "case"]) {
+                    depth += 1;
+                } else if !named && doc.is(i, &["end"]) {
+                    if doc.is(i + 1, &["if"]) {
+                        i += 1;
+                    } else {
+                        i += usize::from(doc.is(i + 1, &["case"]));
+                        depth = depth.saturating_sub(1);
+                    }
+                }
+                i += 1;
+            }
+            assert_eq!(ends[a], (depth == 0).then_some(i), "{text:?} at {a}");
+        }
     }
 }

@@ -117,3 +117,32 @@ fn a_body_that_is_one_call_calls() {
         assert!(sites.iter().any(|p| p.last() == "f"), "{sql}");
     }
 }
+
+#[test]
+fn brackets_on_one_line_take_work_that_grows_with_it() {
+    for piece in ["[ ", "[", "[a] ", "[\n", "\" ", "a[ ", "/* "] {
+        assert_linear(piece, 6, |text| {
+            tokens(text.as_bytes());
+        });
+    }
+}
+
+/// The same brackets as when the end of each is searched for anew.
+#[test]
+fn a_bracket_closes_on_its_line() {
+    for text in texts(&["[", "]", "a", " ", ".", "\n"], 6) {
+        let src = text.as_bytes();
+        let found = tokens(src).spans;
+        for (i, span) in found.iter().enumerate() {
+            let before = i.checked_sub(1).map(|b| &found[b]);
+            let name = before.is_none_or(|b| b.end < span.start || src[b.end - 1] == b'.');
+            if src[span.start] != b'[' || !name {
+                continue;
+            }
+            let rest = &src[span.start..];
+            let end = rest.iter().position(|c| matches!(c, b']' | b'\n'));
+            let len = end.filter(|&i| rest[i] == b']').map_or(1, |i| i + 1);
+            assert_eq!(span.len(), len, "{text:?} at {}", span.start);
+        }
+    }
+}

@@ -59,6 +59,13 @@ The binder takes every `name(` for a call. `engines::only_calls` removes those
 that are not, such as `WITH f (a) AS`, `FROM t AS f (a)`, `INDEX f (a)` and
 `INSERT INTO f (a)`. Otherwise a function of the same name gets a false caller.
 
+These questions have an answer further on in the file, and would read the rest
+of it for each token or statement: where a dollar quote, block, name, clause or
+statement ends, and where the next `BEGIN ATOMIC` stands. One pass answers each
+of them for the whole file, and every later question is a lookup. In Db2, a terminator reads the blanks behind it and
+not the line. The tests count looks at tokens at two sizes, and they compare the
+lookups with a plain search on all short texts.
+
 ## Sources
 
 | Short name | Repository and path | Commit |

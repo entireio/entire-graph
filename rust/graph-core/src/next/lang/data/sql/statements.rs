@@ -4,7 +4,7 @@
 //! it hold a call. The shared grammar knows few of the constructs of either
 //! dialect, so it only gets the statements that this reader does not accept.
 use super::grammar::{class, Grammar, Terminal};
-use super::{blank, entity_at, fingerprint, normalize, tables as table_sites, BaseView};
+use super::{blank, entity_at, fingerprint, normalize, tables as table_sites, visited, BaseView};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -90,7 +90,9 @@ fn name_byte(c: u8) -> bool {
 }
 
 fn run(src: &[u8], from: usize, keep: impl Fn(u8) -> bool) -> usize {
-    from + src[from..].iter().take_while(|c| keep(**c)).count()
+    let len = src[from..].iter().take_while(|c| keep(**c)).count();
+    visited(len + 1);
+    from + len
 }
 
 fn line_end(src: &[u8], from: usize) -> usize {
@@ -102,6 +104,7 @@ fn line_end(src: &[u8], from: usize) -> usize {
 fn quoted(src: &[u8], at: usize, close: u8, escapes: bool) -> Option<usize> {
     let mut i = at + 1;
     while i < src.len() {
+        visited(1);
         if escapes && src[i] == b'\\' {
             i += 2;
         } else if src[i] == close {
@@ -134,18 +137,46 @@ pub(super) fn dollar(src: &[u8], at: usize) -> Option<(usize, Option<usize>)> {
     Some((tag.len(), close))
 }
 
-fn operator_end(src: &[u8], start: usize, flavor: Flavor) -> usize {
-    if flavor == Flavor::Sqlite {
-        let rest = &src[start..];
-        let long: [&[u8]; 9] = [
-            b"->>", b"->", b"||", b"<<", b">>", b"<=", b">=", b"<>", b"==",
-        ];
-        let size = long
-            .iter()
-            .find(|o| rest.starts_with(o))
-            .map_or(1, |o| o.len());
-        return start + if rest.starts_with(b"!=") { 2 } else { size };
+fn sqlite_operator(src: &[u8], start: usize) -> usize {
+    let rest = &src[start..];
+    let long: [&[u8]; 9] = [
+        b"->>", b"->", b"||", b"<<", b">>", b"<=", b">=", b"<>", b"==",
+    ];
+    let size = long
+        .iter()
+        .find(|o| rest.starts_with(o))
+        .map_or(1, |o| o.len());
+    start + if rest.starts_with(b"!=") { 2 } else { size }
+}
+
+/// Operator characters without a gap, which can be several operators of
+/// PostgreSQL. All of them are found in one pass: `+++` is three.
+#[derive(Default)]
+struct Operators {
+    range: Range<usize>,
+    /// Behind the last character that standard operators lack, and behind the
+    /// last that is no sign.
+    special: usize,
+    unsigned: usize,
+}
+
+impl Operators {
+    /// The end of the operator at `at`.
+    fn end(&mut self, src: &[u8], at: usize) -> usize {
+        if !self.range.contains(&at) {
+            *self = operators(src, at);
+        }
+        // A trailing sign belongs to the operand, unless the operator has a
+        // character that standard operators lack.
+        if self.special > at {
+            self.range.end
+        } else {
+            self.unsigned.max(at + 1)
+        }
     }
+}
+
+fn operators(src: &[u8], start: usize) -> Operators {
     let mut end = run(src, start, |c| b"~!@#^&|`?+-*/%<>=".contains(&c));
     for i in start + 1..end {
         if src[i..].starts_with(b"--")
@@ -156,14 +187,15 @@ fn operator_end(src: &[u8], start: usize, flavor: Flavor) -> usize {
             break;
         }
     }
-    // A trailing sign belongs to the operand, unless the operator has a
-    // character that standard operators lack.
-    if !src[start..end].iter().any(|c| b"~!@#^&|`?%".contains(c)) {
-        while end > start + 1 && matches!(src[end - 1], b'+' | b'-') {
-            end -= 1;
-        }
+    let behind = |found: fn(&u8) -> bool| {
+        let last = src[start..end].iter().rposition(found);
+        last.map_or(0, |i| start + i + 1)
+    };
+    Operators {
+        range: start..end,
+        special: behind(|c| b"~!@#^&|`?%".contains(c)),
+        unsigned: behind(|c| !matches!(c, b'+' | b'-')),
     }
-    end
 }
 
 /// `@extschema@`, `@extschema:name@` and build-time names such as `@VERSION@`.
@@ -244,25 +276,41 @@ fn unescaped(text: &str) -> Option<String> {
 fn psql_command(src: &[u8], at: usize) -> (usize, &[u8]) {
     let name_end = run(src, at + 1, |c| !c.is_ascii_whitespace() && c != b'\\');
     let name = &src[at + 1..name_end];
-    let end = line_end(src, at);
     if name.eq_ignore_ascii_case(b"copy")
         || matches!(name, b"h" | b"help" | b"ef" | b"ev" | b"sf" | b"sv")
         || name.starts_with(b"!")
     {
-        return (end, name);
+        return (line_end(src, name_end), name);
     }
+    // Many commands can share a line, so none of them looks for its end first.
     let mut i = name_end;
-    while i < end {
-        match src[i] {
+    while let Some(&c) = src.get(i).filter(|c| **c != b'\n') {
+        visited(1);
+        match c {
             b'\\' if src.get(i + 1) == Some(&b'\\') => return (i + 2, name),
             b'\\' => return (i, name),
-            quote @ (b'\'' | b'"' | b'`') => {
-                i = quoted(&src[..end], i, quote, quote == b'\'').unwrap_or(end)
-            }
+            b'\'' | b'"' | b'`' => i = argument(src, i),
             _ => i += 1,
         }
     }
-    (end, name)
+    (i, name)
+}
+
+/// The end of a quoted argument of a psql command, which ends with its line.
+fn argument(src: &[u8], at: usize) -> usize {
+    let quote = src[at];
+    let line = |i: usize| src.get(i).filter(|c| **c != b'\n');
+    let mut i = at + 1;
+    while let Some(&c) = line(i) {
+        visited(1);
+        i += 1;
+        if quote == b'\'' && c == b'\\' || c == quote && line(i) == Some(&quote) {
+            i += usize::from(line(i).is_some());
+        } else if c == quote {
+            break;
+        }
+    }
+    i
 }
 
 const SENDS: &[&[u8]] = &[
@@ -309,6 +357,11 @@ pub(super) fn read(src: &[u8], flavor: Flavor, check: Option<Check>) -> Script<'
     let (mut first, mut depth, mut blocks) = (0, 0usize, 0usize);
     let mut brackets = 0usize;
     let mut copies = 0;
+    // From here on no line ends the rows of a COPY.
+    let mut endless = usize::MAX;
+    let mut operators = Operators::default();
+    // The statement that was checked last at a line with CREATE, and how often.
+    let mut checked = (0, 0);
     let mut i = 0;
     loop {
         if i >= src.len() {
@@ -322,7 +375,7 @@ pub(super) fn read(src: &[u8], flavor: Flavor, check: Option<Check>) -> Script<'
         if c == b'\n' && copies > 0 {
             // The rows follow the line that sent the COPY.
             let start = i + 1;
-            let mut at = start;
+            let mut at = if start < endless { start } else { src.len() };
             while at < src.len() {
                 let end = line_end(src, at);
                 if src[at..end].trim_ascii_end() == b"\\." {
@@ -339,6 +392,7 @@ pub(super) fn read(src: &[u8], flavor: Flavor, check: Option<Check>) -> Script<'
             // Without the closing line the text is not known to be data.
             if at >= src.len() && s.client.last().is_none_or(|c| c.range.end != at) {
                 copies = 0;
+                endless = endless.min(start);
                 i = start;
             } else {
                 i = at;
@@ -523,7 +577,12 @@ pub(super) fn read(src: &[u8], flavor: Flavor, check: Option<Check>) -> Script<'
             b'0'..=b'9' | b'.' => number(src, i),
             _ if name_start(c) => word(run(src, i, |c| name_byte(c) || c == b'$')),
             _ if b"~!@#^&|`?+-*/%<>=".contains(&c) && (postgres || c != b'^') => {
-                (Operator, operator_end(src, i, flavor))
+                let end = if postgres {
+                    operators.end(src, i)
+                } else {
+                    sqlite_operator(src, i)
+                };
+                (Operator, end)
             }
             _ => (Bad, i + 1),
         };
@@ -542,6 +601,12 @@ pub(super) fn read(src: &[u8], flavor: Flavor, check: Option<Check>) -> Script<'
         let at = s.tokens.len() - 1;
         let start = s.tokens[at].start;
         if line_start && at > first && s.is(at, "create") {
+            if checked.0 != first {
+                checked = (first, 0);
+            }
+            checked.1 += 1;
+            let check = check.filter(|_| checked.1 <= CHECKS);
+            visited(check.map_or(0, |_| at - first));
             let broken = check.is_some_and(|c| c(&s, first..at + 1).is_some_and(|f| f <= start));
             if broken {
                 s.tokens.pop();
@@ -595,6 +660,10 @@ pub(super) fn read(src: &[u8], flavor: Flavor, check: Option<Check>) -> Script<'
 
 /// A file in which more literals than this stay open is not SQL of this dialect.
 const RESUMES: usize = 200;
+
+/// How often one statement is checked at a line with CREATE. Only CREATE SCHEMA
+/// goes on with such lines, and each check reads the statement from its start.
+const CHECKS: usize = 200;
 
 fn number(src: &[u8], at: usize) -> (Lexeme, usize) {
     let digits = |from: usize| run(src, from, |c| c.is_ascii_digit() || c == b'_');
@@ -1560,4 +1629,105 @@ pub(super) fn sites(content: &[u8], references: Vec<Reference>) -> Vec<table_sit
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{assert_linear, texts};
+    use super::*;
+
+    fn script(text: &str) -> Script<'_> {
+        read(text.as_bytes(), Flavor::Postgres, Some(|_, _| None))
+    }
+
+    #[test]
+    fn psql_commands_on_one_line_take_work_that_grows_with_it() {
+        for piece in [
+            "a \\gset ",
+            "\\gse ",
+            "\\gse 'a\\\\' \"b\" ",
+            "\\x\\\\ ",
+            "\\a 'b ",
+            "\\copy a ",
+        ] {
+            assert_linear(piece, 6, |text| {
+                script(text);
+            });
+        }
+    }
+
+    #[test]
+    fn operators_on_one_line_take_work_that_grows_with_it() {
+        for piece in ["+", "-+", "+*", "a+", "@+"] {
+            assert_linear(piece, 6, |text| {
+                script(text);
+            });
+        }
+    }
+
+    #[test]
+    fn copies_without_an_end_take_work_that_grows_with_the_text() {
+        assert_linear("COPY a FROM stdin;\n", 6, |text| {
+            script(text);
+        });
+    }
+
+    #[test]
+    fn a_long_schema_is_not_checked_at_each_of_its_lines() {
+        for head in ["CREATE SCHEMA s\n", "SELECT 1;\nCREATE SCHEMA s\n"] {
+            assert_linear("CREATE TABLE t (a int)\n", 40, |text| {
+                script(&format!("{head}{text}"));
+            });
+        }
+    }
+
+    /// The same as `psql_command`, but it looks for the end of the line first.
+    #[test]
+    fn a_psql_command_ends_as_in_its_line_alone() {
+        let plain = |src: &[u8]| {
+            let end = line_end(src, 0);
+            let mut i = run(src, 1, |c| !c.is_ascii_whitespace() && c != b'\\');
+            while i < end {
+                match src[i] {
+                    b'\\' if src.get(i + 1) == Some(&b'\\') => return i + 2,
+                    b'\\' => return i,
+                    quote @ (b'\'' | b'"') => {
+                        let close = quoted(&src[..end], i, quote, quote == b'\'');
+                        i = close.unwrap_or(end).min(end);
+                    }
+                    _ => i += 1,
+                }
+            }
+            end
+        };
+        for text in texts(&["\\", "'", "\"", "a", " ", "\n"], 6) {
+            let text = format!("\\a{text}");
+            let src = text.as_bytes();
+            assert_eq!(psql_command(src, 0).0, plain(src), "{text:?}");
+        }
+    }
+
+    /// Against the rule in PostgreSQL's scan.l, applied at each operator anew.
+    #[test]
+    fn operators_end_as_when_each_is_read_alone() {
+        let plain = |src: &[u8], at: usize| {
+            let mut end = run(src, at, |c| b"~!@#^&|`?+-*/%<>=".contains(&c));
+            let comment = |i: &usize| matches!(&src[*i..], [b'-', b'-', ..] | [b'/', b'*', ..]);
+            end = (at + 1..end).find(comment).unwrap_or(end);
+            if !src[at..end].iter().any(|c| b"~!@#^&|`?%".contains(c)) {
+                while end > at + 1 && matches!(src[end - 1], b'+' | b'-') {
+                    end -= 1;
+                }
+            }
+            end
+        };
+        for text in texts(&["+", "-", "*", "/", "@", "a"], 6) {
+            let src = text.as_bytes();
+            for t in script(&text).tokens {
+                if t.kind == Lexeme::Operator {
+                    assert_eq!(t.end, plain(src, t.start), "{text:?} at {}", t.start);
+                }
+            }
+        }
+    }
 }

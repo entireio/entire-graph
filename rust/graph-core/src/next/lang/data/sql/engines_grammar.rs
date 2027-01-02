@@ -15,7 +15,7 @@
 //!   of the words in `functions`, and `word` is any word or quoted name;
 //! - `str`, `num` and `op` are a literal, a number and one of the `operators`;
 //! - `size` is a number with a unit such as `4K`, and `any` is any one token.
-use super::{Kind, Token};
+use super::{visited, Kind, Token};
 use std::collections::HashMap;
 
 enum Node {
@@ -132,13 +132,10 @@ impl Grammar {
         }
     }
 
-    /// Match all tokens against the first rule. The error is the token that no
-    /// rule could read, or the number of tokens if more had to follow. Otherwise
-    /// returns whether the rules read every token, and did not pass over one
-    /// with `any`.
-    pub(super) fn check(&self, src: &[u8], toks: &[Token]) -> Result<bool, usize> {
-        let words: Vec<u32> = toks
-            .iter()
+    /// The number of each token's text in this grammar, for `check`.
+    pub(super) fn words(&self, src: &[u8], toks: &[Token]) -> Vec<u32> {
+        visited(toks.len());
+        toks.iter()
             .map(|t| match t.kind {
                 Kind::Word | Kind::Mark => {
                     let text = String::from_utf8_lossy(&src[t.start..t.end]);
@@ -147,9 +144,16 @@ impl Grammar {
                 }
                 _ => u32::MAX,
             })
-            .collect();
+            .collect()
+    }
+
+    /// Match all tokens against the first rule. The error is the token that no
+    /// rule could read, or the number of tokens if more had to follow. Otherwise
+    /// returns whether the rules read every token, and did not pass over one
+    /// with `any`.
+    pub(super) fn check(&self, src: &[u8], toks: &[Token], words: &[u32]) -> Result<bool, usize> {
         let rows = WINDOW.min((toks.len() + 1).next_power_of_two());
-        let run = |exact: bool, words: Vec<u32>| Run {
+        let run = |exact: bool| Run {
             grammar: self,
             src,
             toks,
@@ -163,11 +167,11 @@ impl Grammar {
             depth: 0,
             far: 0,
         };
-        let mut loose = run(false, words);
+        let mut loose = run(false);
         if loose.rule(0, 0) != Some(toks.len()) {
             return Err(loose.far);
         }
-        Ok(!loose.skipped || run(true, loose.words).rule(0, 0) == Some(toks.len()))
+        Ok(!loose.skipped || run(true).rule(0, 0) == Some(toks.len()))
     }
 }
 
@@ -277,7 +281,7 @@ struct Run<'a> {
     grammar: &'a Grammar,
     src: &'a [u8],
     toks: &'a [Token],
-    words: Vec<u32>,
+    words: &'a [u32],
     /// For each rule and token, two more than where the rule ends, 1 if it does
     /// not match and 0 if it has not been tried.
     memo: Vec<u32>,
@@ -321,29 +325,29 @@ impl Run<'_> {
         end
     }
 
+    /// Only what nests is here, in plain loops: this frame is on the stack
+    /// several times for each of the `DEPTH` nested rules.
     fn node(&mut self, node: &Node, at: usize) -> Option<usize> {
         match node {
-            Node::Seq(all) => all.iter().try_fold(at, |at, n| self.node(n, at)),
-            Node::Any(all) => all.iter().find_map(|n| self.node(n, at)),
-            Node::Optional(n) => self.node(n, at).or(Some(at)),
-            Node::Repeat(n, once) => {
-                let mut end = if *once { self.node(n, at)? } else { at };
-                while let Some(next) = self.node(n, end).filter(|next| *next > end) {
-                    end = next;
+            Node::Seq(all) => {
+                let mut end = at;
+                for n in all {
+                    end = self.node(n, end)?;
                 }
                 Some(end)
             }
-            Node::List(n, trailing) => {
-                let mut end = self.node(n, at)?;
-                while let Some(comma) = self.text(COMMA, end) {
-                    match self.node(n, comma) {
-                        Some(next) => end = next,
-                        None if *trailing => return Some(comma),
-                        None => break,
+            Node::Any(all) => {
+                for n in all {
+                    let end = self.node(n, at);
+                    if end.is_some() {
+                        return end;
                     }
                 }
-                Some(end)
+                None
             }
+            Node::Optional(n) => self.node(n, at).or(Some(at)),
+            Node::Repeat(n, once) => self.repeat(n, *once, at),
+            Node::List(n, trailing) => self.list(n, *trailing, at),
             Node::Ahead(n, positive) => {
                 let (far, ahead) = (self.far, std::mem::replace(&mut self.ahead, true));
                 let found = self.node(n, at).is_some();
@@ -351,6 +355,34 @@ impl Run<'_> {
                 (found == *positive).then_some(at)
             }
             Node::Rule(rule) => self.rule(*rule, at),
+            _ => self.leaf(node, at),
+        }
+    }
+
+    fn repeat(&mut self, node: &Node, once: bool, at: usize) -> Option<usize> {
+        let mut end = if once { self.node(node, at)? } else { at };
+        while let Some(next) = self.node(node, end).filter(|next| *next > end) {
+            end = next;
+        }
+        Some(end)
+    }
+
+    fn list(&mut self, node: &Node, trailing: bool, at: usize) -> Option<usize> {
+        let mut end = self.node(node, at)?;
+        while let Some(comma) = self.text(COMMA, end) {
+            match self.node(node, comma) {
+                Some(next) => end = next,
+                None if trailing => return Some(comma),
+                None => break,
+            }
+        }
+        Some(end)
+    }
+
+    /// Match what has no other node in it.
+    #[inline(never)]
+    fn leaf(&mut self, node: &Node, at: usize) -> Option<usize> {
+        match node {
             Node::Text(text) => self.text(*text, at),
             Node::Id => self.token(at, |run, kind| {
                 let plain = kind == Kind::Word && !run.flag(&run.grammar.functions, at);
@@ -390,6 +422,9 @@ impl Run<'_> {
                 self.token(at, |_, _| true)
             }
             Node::Operator => self.operator(at),
+            // `node` keeps these to itself.
+            Node::Seq(_) | Node::Any(_) | Node::Optional(_) | Node::Repeat(..) => None,
+            Node::List(..) | Node::Ahead(..) | Node::Rule(_) => None,
         }
     }
 

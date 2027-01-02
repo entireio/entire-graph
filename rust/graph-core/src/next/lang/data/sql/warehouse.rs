@@ -16,8 +16,12 @@ mod expressions;
 mod options;
 #[path = "warehouse/procedural.rs"]
 mod procedural;
+#[path = "warehouse/work.rs"]
+mod work;
 
 use expressions::List;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use work::{visit, Way, Work};
 
 /// How names compare once their quotes are gone.
 #[derive(Clone, Copy, PartialEq)]
@@ -165,6 +169,11 @@ const UNREAD: u8 = b'}';
 /// Hide the declarations and statements the reader accepts.
 pub(super) fn declarations(spec: &Spec, view: &mut BaseView) {
     let read = read(spec, view.masked);
+    // The first list counts where a routine was read twice.
+    let mut parameters = HashMap::new();
+    for (at, names) in &read.parameters {
+        parameters.entry(*at).or_insert(names);
+    }
     let (mut cursor, mut line) = (0, 1);
     for d in &read.declarations {
         line += newlines(&view.masked[cursor..d.span.start]);
@@ -179,8 +188,8 @@ pub(super) fn declarations(spec: &Spec, view: &mut BaseView) {
         );
         // The signature can hold a whole statement, whose parentheses are not
         // a list of parameters.
-        let inputs = read.parameters.iter().find(|p| p.0 == d.span.start);
-        declared.parameter_names = Some(inputs.map(|p| p.1.clone()).unwrap_or_default());
+        let inputs = parameters.get(&d.span.start);
+        declared.parameter_names = Some(inputs.map(|p| (*p).clone()).unwrap_or_default());
         view.declarations.push(declared);
     }
     let mut from = 0;
@@ -373,7 +382,9 @@ fn literal_prefix(spec: &Spec, text: &[u8], i: usize) -> Option<(usize, bool)> {
     if !spec.raw_literals {
         return None;
     }
-    let len = text[i..].iter().take_while(|b| word_char(**b)).count();
+    // No prefix has more than two letters.
+    let word = text[i..].iter().take(3);
+    let len = word.take_while(|b| word_char(**b)).count();
     let prefix = &text[i..i + len];
     let raw = prefix.iter().any(|b| b.eq_ignore_ascii_case(&b'r'));
     let known = matches!(
@@ -597,11 +608,14 @@ struct Declaration {
     name: String,
 }
 
+#[derive(Clone)]
 struct Found {
     offset: usize,
     table: Vec<String>,
     kind: &'static str,
     alter: Option<Vec<String>>,
+    /// A name of one part, which can be that of a table in `Out::scopes`.
+    bare: Option<String>,
 }
 
 struct Out {
@@ -609,6 +623,9 @@ struct Out {
     /// The parameters of a routine, by where its declaration starts.
     parameters: Vec<(usize, Vec<String>)>,
     sites: Vec<Found>,
+    /// Table expressions and temporary tables: where the scope of each starts,
+    /// its name, and where the scope ends.
+    scopes: BTreeMap<(usize, String), usize>,
     /// Statements left to the grammar.
     kept: Vec<Range<usize>>,
     /// Where a statement could not be read.
@@ -628,12 +645,30 @@ impl Out {
             declarations: Vec::new(),
             parameters: Vec::new(),
             sites: Vec::new(),
+            scopes: BTreeMap::new(),
             kept: Vec::new(),
             unread: Vec::new(),
             code: vec![b' '; len],
             skipped: Vec::new(),
             vague: false,
         }
+    }
+
+    /// Remove the uses of names that stand for no table of the database. Only
+    /// now is it known where each of them is in scope: a procedure can turn out
+    /// to have no end, and what follows it was read as a part of it.
+    fn only_tables(&mut self) {
+        let mut scopes = std::mem::take(&mut self.scopes).into_iter().peekable();
+        // How far the scopes of a name reach that start before this use.
+        let mut reach = HashMap::<String, usize>::new();
+        self.sites.retain(|site| {
+            while let Some(((_, name), end)) = scopes.next_if(|((at, _), _)| *at <= site.offset) {
+                let far = reach.entry(name).or_default();
+                *far = end.max(*far);
+            }
+            let far = site.bare.as_ref().and_then(|name| reach.get(name));
+            far.is_none_or(|far| *far <= site.offset)
+        });
     }
 }
 
@@ -662,9 +697,12 @@ fn read(spec: &Spec, text: &[u8]) -> Out {
             *code = *b;
         }
     }
-    Reader::new(spec, text, 0, &mut out).script();
+    let mut reader = Reader::new(spec, text, 0, &mut out);
+    reader.script();
+    reader.leave(0);
     out.declarations.sort_by_key(|d| d.span.start);
     out.sites.sort_by_key(|s| s.offset);
+    out.only_tables();
     out.kept.sort_by_key(|k| k.start);
     out
 }
@@ -775,10 +813,12 @@ struct Reader<'t, 'o> {
     i: usize,
     out: &'o mut Out,
     stops: Stops,
-    /// Table expressions and temporary tables in scope.
-    local: Vec<String>,
+    /// Table expressions and temporary tables in scope, and since where.
+    local: Vec<(String, usize)>,
     /// For each opening parenthesis the index of the one that closes it.
     closes: Vec<usize>,
+    /// The same where a semicolon ends nothing, once `balanced` needs it.
+    pairs: Vec<usize>,
     /// Inside brackets, where a colon separates two bounds.
     slicing: bool,
     /// Where a star can stand besides after a word such as SELECT.
@@ -811,6 +851,7 @@ struct Reader<'t, 'o> {
     routine: bool,
     in_literal: bool,
     created: Option<Name>,
+    work: Work,
 }
 
 impl<'t, 'o> Reader<'t, 'o> {
@@ -833,6 +874,7 @@ impl<'t, 'o> Reader<'t, 'o> {
                 code.copy_from_slice(&text[t.start..t.end]);
             }
         }
+        visit(toks.len());
         let (mut open, mut closes) = (Vec::new(), vec![0; toks.len()]);
         for (n, t) in toks.iter().enumerate() {
             match (t.kind, text[t.start]) {
@@ -856,6 +898,7 @@ impl<'t, 'o> Reader<'t, 'o> {
             stops: NONE,
             local: Vec::new(),
             closes,
+            pairs: Vec::new(),
             slicing: false,
             starts: usize::MAX,
             named: usize::MAX,
@@ -875,12 +918,14 @@ impl<'t, 'o> Reader<'t, 'o> {
             routine: false,
             in_literal: false,
             created: None,
+            work: Work::default(),
         }
     }
 
     // Tokens
 
     fn tok(&self, k: usize) -> Option<Tok> {
+        visit(1);
         self.toks.get(self.i + k).copied()
     }
 
@@ -895,6 +940,7 @@ impl<'t, 'o> Reader<'t, 'o> {
 
     // A word after a dot or an @ is a name, whatever it spells.
     fn is(&self, k: usize, word: &str) -> bool {
+        visit(1);
         let at = self.i + k;
         self.toks.get(at).is_some_and(|t| {
             t.kind == Kind::Word
@@ -955,38 +1001,64 @@ impl<'t, 'o> Reader<'t, 'o> {
 
     // WITH also starts clauses. A table expression has a query after its name,
     // or a plain list of columns.
-    fn query_at(&self, k: usize) -> bool {
-        if self.is(k, "SELECT") {
-            return true;
-        }
-        let name = k + 1 + usize::from(self.is(k + 1, "RECURSIVE"));
+    fn query_at(&self, mut k: usize) -> bool {
         let word = |k| match self.kind(k) {
             Some(Kind::Literal) => self.spec.literal_names,
             kind => matches!(kind, Some(Kind::Word | Kind::Name)),
         };
         const AFTER: &[&str] = &["AS", "MATERIALIZED", "MAX"];
-        self.is(k, "WITH")
-            && word(name)
-            // WITH CREDENTIALS AS 'text'
-            && !(self.is(name + 1, "AS") && self.kind(name + 2) == Some(Kind::Literal))
-            && (self.any(name + 1, AFTER)
+        loop {
+            if self.is(k, "SELECT") {
+                return true;
+            }
+            let name = k + 1 + usize::from(self.is(k + 1, "RECURSIVE"));
+            if !self.is(k, "WITH")
+                || !word(name)
+                // WITH CREDENTIALS AS 'text'
+                || self.is(name + 1, "AS") && self.kind(name + 2) == Some(Kind::Literal)
+            {
+                return false;
+            }
+            let session = self.is(name, "SESSION") && word(name + 1);
+            if self.any(name + 1, AFTER)
                 || self.is(name, "FUNCTION") && word(name + 1)
-                || self.is(name, "SESSION") && word(name + 1) && self.mark(name + 2, b'=')
-                || self.is(name, "SESSION") && word(name + 1) && self.mark(name + 2, b'.')
-                || self.mark(name + 1, b'(')
-                    && (self.nested_query(name + 1)
-                        || word(name + 2)
-                            && (self.mark(name + 3, b',')
-                                || self.mark(name + 3, b')')
-                                    && (self.any(name + 4, AFTER) || self.mark(name + 4, b'(')))))
+                || session && (self.mark(name + 2, b'=') || self.mark(name + 2, b'.'))
+            {
+                return true;
+            }
+            if !self.mark(name + 1, b'(') {
+                return false;
+            }
+            // WITH a (WITH b (... A column can also have the name with.
+            let inner = self.behind(name + 1);
+            if self.is(inner, "WITH") && word(inner + 1) {
+                k = inner;
+                continue;
+            }
+            return self.opens_query(inner)
+                || word(name + 2)
+                    && (self.mark(name + 3, b',')
+                        || self.mark(name + 3, b')')
+                            && (self.any(name + 4, AFTER) || self.mark(name + 4, b'(')));
+        }
     }
 
     // The first token behind any number of opening parentheses.
-    fn nested_query(&self, mut k: usize) -> bool {
+    fn behind(&self, mut k: usize) -> usize {
         while self.mark(k, b'(') {
             k += 1;
         }
-        self.query_at(k) || self.is(k, "FROM") || self.is(k, "VALUES") || self.transform_at(k)
+        k
+    }
+
+    fn nested_query(&self, k: usize) -> bool {
+        let k = self.behind(k);
+        self.query_at(k) || self.opens_query(k)
+    }
+
+    // The ways a query starts other than WITH.
+    fn opens_query(&self, k: usize) -> bool {
+        self.any(k, &["SELECT", "FROM", "VALUES"]) || self.transform_at(k)
     }
 
     // MAP and REDUCE are also functions, types and names.
@@ -1002,7 +1074,17 @@ impl<'t, 'o> Reader<'t, 'o> {
 
     fn deeper(&mut self) -> Option<()> {
         self.depth += 1;
+        self.work.limited |= self.depth >= DEPTH;
         (self.depth < DEPTH).then_some(())
+    }
+
+    /// Read one level deeper. Any reader that can reach itself goes through
+    /// this or calls `deeper`, so that no file exhausts the stack.
+    fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        self.deeper()?;
+        let found = read(self)?;
+        self.depth -= 1;
+        Some(found)
     }
 
     // Names
@@ -1254,14 +1336,12 @@ impl<'t, 'o> Reader<'t, 'o> {
         {
             return;
         }
-        if key.len() == 1 && self.local.contains(&key[0]) {
-            return;
-        }
         self.out.sites.push(Found {
             offset: self.base + name.at,
             table: table.to_vec(),
             kind,
             alter,
+            bare: (key.len() == 1).then(|| key[0].clone()),
         });
     }
 
@@ -1373,7 +1453,10 @@ impl<'t, 'o> Reader<'t, 'o> {
     // f(TABLE t), f(input => TABLE(t)) and ML.PREDICT(MODEL m, TABLE t).
     fn table_argument(&mut self) -> Option<()> {
         self.skip(1);
-        let start = self.i;
+        if self.failed(Way::Table) {
+            return Some(());
+        }
+        let place = self.place();
         let open = self.punct(b'(').is_some();
         if let Some(name) = self.name() {
             let end = self.mark(0, b')') || !open && self.mark(0, b',');
@@ -1385,7 +1468,7 @@ impl<'t, 'o> Reader<'t, 'o> {
                 return Some(());
             }
         }
-        self.i = start;
+        self.back(Way::Table, place);
         Some(())
     }
 
@@ -1420,7 +1503,7 @@ impl<'t, 'o> Reader<'t, 'o> {
                 break;
             }
         }
-        self.local.truncate(scope);
+        self.leave(scope);
         self.stops = stops;
         self.depth -= 1;
         Some(())
@@ -1464,11 +1547,11 @@ impl<'t, 'o> Reader<'t, 'o> {
             self.eat("MATERIALIZED");
             let key = name.key.join(".");
             if recursive {
-                self.local.push(key);
+                self.enter(key);
                 self.paren_query()?;
             } else {
                 self.paren_query()?;
-                self.local.push(key);
+                self.enter(key);
             }
             // WITH DEPTH AS d MAX 10
             if self.is(0, "WITH") && self.is(1, "DEPTH") {
@@ -1516,8 +1599,9 @@ impl<'t, 'o> Reader<'t, 'o> {
                 return Some(());
             } else if self.any(0, &["BEGIN", "IF", "CASE", "WHILE", "LOOP", "REPEAT"]) {
                 let inline = self.inline.replace(self.blocks + 1);
-                self.block()?;
+                let read = self.block();
                 self.inline = inline;
+                read?;
                 break;
             } else if self.kind(0) == Some(Kind::Dollar) {
                 self.skip(1);
@@ -1607,12 +1691,14 @@ impl<'t, 'o> Reader<'t, 'o> {
         if !self.spec.correlated_paths {
             return;
         }
-        let aliases = &self.aliases[aliases..];
-        let mut n = 0;
-        self.out.sites.retain(|s| {
-            n += 1;
-            n <= sites || s.table.len() < 2 || !aliases.contains(&s.table[0])
-        });
+        let aliases: HashSet<&String> = self.aliases[aliases..].iter().collect();
+        if aliases.is_empty() {
+            return;
+        }
+        let mut found = self.out.sites.split_off(sites);
+        visit(found.len());
+        found.retain(|s| s.table.len() < 2 || !aliases.contains(&s.table[0]));
+        self.out.sites.append(&mut found);
     }
 
     fn select(&mut self) -> Option<()> {
@@ -2292,30 +2378,33 @@ impl<'t, 'o> Reader<'t, 'o> {
         self.decorations(name)
     }
 
-    // Parentheses around text that is not SQL.
+    // Parentheses around text that is not SQL, where a semicolon ends nothing.
     fn balanced(&mut self) -> Option<()> {
-        let mut depth = 0;
-        loop {
-            self.tok(0).filter(|t| t.kind != Kind::Broken)?;
-            depth += usize::from(self.mark(0, b'('));
-            depth -= usize::from(self.mark(0, b')'));
+        if !self.mark(0, b'(') {
+            let t = self.tok(0)?;
+            (t.kind != Kind::Broken && !self.mark(0, b')')).then_some(())?;
             self.skip(1);
-            if depth == 0 {
-                return Some(());
-            }
+            return Some(());
         }
+        if self.pairs.is_empty() {
+            self.pairs = pairs(self.text, &self.toks);
+        }
+        let end = self.pairs[self.i];
+        (end > 0).then(|| self.i = end + 1)
     }
 
     fn table_argument_or_call(&mut self) -> Option<()> {
-        let start = self.i;
-        self.skip(1);
-        if let Some(name) = self.name() {
-            if self.punct(b')').is_some() {
-                self.site(&name, "sql_read");
-                return Some(());
+        if !self.failed(Way::Stream) {
+            let place = self.place();
+            self.skip(1);
+            if let Some(name) = self.name() {
+                if self.punct(b')').is_some() {
+                    self.site(&name, "sql_read");
+                    return Some(());
+                }
             }
+            self.back(Way::Stream, place);
         }
-        self.i = start;
         self.arguments()
     }
 
@@ -2904,7 +2993,7 @@ impl<'t, 'o> Reader<'t, 'o> {
                 query = true;
             } else if self.is(0, "FLOW") && self.changes_at(1) {
                 self.skip(1);
-                self.changes()?;
+                self.nested(Self::changes)?;
                 return Some(true);
             } else if self.eat("AS") {
                 if self.query_at(0)
@@ -3122,7 +3211,7 @@ impl<'t, 'o> Reader<'t, 'o> {
         if !self.routine {
             self.declare(start, "table", &name);
         } else if temporary {
-            self.local.push(name.key.join("."));
+            self.enter(name.key.join("."));
         } else {
             self.site(&name, "sql_write");
         }
@@ -3222,7 +3311,7 @@ impl<'t, 'o> Reader<'t, 'o> {
                 let routine = std::mem::replace(&mut self.routine, true);
                 if self.any(0, &["BEGIN", "DECLARE"]) {
                     self.block()?;
-                } else if self.statement()? != Step::Same {
+                } else if self.nested(Self::statement)? != Step::Same {
                     return None;
                 }
                 self.routine = routine;
@@ -3356,7 +3445,7 @@ impl<'t, 'o> Reader<'t, 'o> {
         if let Some(t) = body.filter(|_| parameters && !foreign) {
             self.body(t);
         }
-        self.local.truncate(scope);
+        self.leave(scope);
         self.routine = outer;
         if !outer {
             self.declare(start, "function", &name);
@@ -3436,6 +3525,19 @@ impl<'t, 'o> Reader<'t, 'o> {
 
     // SQL in a literal is read on its own. A mistake in it stays inside.
     fn body(&mut self, t: Tok) {
+        if self.knows_body(t) {
+            return;
+        }
+        let sites = self.out.sites.len();
+        if self.nested(|r| r.literal(t)).is_none() {
+            self.depth -= 1;
+            self.out.unread.push(self.base + t.end - 1);
+            return;
+        }
+        self.keep_body(t, sites);
+    }
+
+    fn literal(&mut self, t: Tok) -> Option<()> {
         let raw = self.bytes(t);
         let (width, after) = contents(self.spec, raw, t.kind);
         let mut text = raw[width..raw.len() - after].to_vec();
@@ -3443,8 +3545,11 @@ impl<'t, 'o> Reader<'t, 'o> {
             unescape(self.spec, raw, width, after, &mut text);
         }
         let base = self.base + t.start + width;
+        let scope = self.local.len();
+        let local = std::mem::take(&mut self.local);
         let mut inner = Reader::new(self.spec, &text, base, self.out);
-        inner.local = self.local.clone();
+        inner.local = local;
+        inner.depth = self.depth;
         inner.routine = true;
         inner.in_literal = true;
         let statement = inner.toks.iter().any(|t| inner.bytes(*t) == b";")
@@ -3466,6 +3571,9 @@ impl<'t, 'o> Reader<'t, 'o> {
                 }
             }
         }
+        inner.leave(scope);
+        self.local = inner.local;
+        Some(())
     }
 
     // Scripts
@@ -3474,6 +3582,7 @@ impl<'t, 'o> Reader<'t, 'o> {
         let mut open = Vec::new();
         while self.i < self.toks.len() {
             let at = self.i;
+            self.work.limited = false;
             match self.step() {
                 Step::Open => open.push(at),
                 Step::Close => drop(open.pop()),
@@ -3497,9 +3606,17 @@ impl<'t, 'o> Reader<'t, 'o> {
     // A block up to its END, with the declarations before it.
     fn block(&mut self) -> Option<()> {
         self.deeper()?;
-        let outer = self.blocks;
-        loop {
-            self.tok(0)?;
+        let (outer, scope) = (self.blocks, self.local.len());
+        let (mut levels, mut limited) = (Vec::new(), None);
+        let end = loop {
+            let level = self.level(outer);
+            if let Some(end) = self.known_end(&level) {
+                break end;
+            }
+            if self.tok(0).is_none() {
+                break None;
+            }
+            levels.push(level);
             // HPL/SQL: the body of a routine can be one statement.
             const MORE: &[&str] = &["DECLARE", "BEGIN"];
             let single = self.spec.procedural
@@ -3509,11 +3626,21 @@ impl<'t, 'o> Reader<'t, 'o> {
             if single {
                 self.declaring = false;
             }
-            self.step();
-            if self.blocks == outer && !self.declaring {
-                break;
+            if self.step_of_block() {
+                limited.get_or_insert(levels.len());
             }
-        }
+            if self.blocks == outer && !self.declaring {
+                break Some(self.i);
+            }
+        };
+        // The way through a statement that was too deep has to be tried again.
+        levels.drain(..limited.unwrap_or(0));
+        self.keep_end(levels, end);
+        self.blocks = outer;
+        self.declaring = false;
+        self.i = end?;
+        // A temporary table of the block is not one of the script.
+        self.leave(scope);
         self.depth -= 1;
         Some(())
     }
@@ -3528,7 +3655,8 @@ impl<'t, 'o> Reader<'t, 'o> {
         self.names = 0;
         let scope = self.local.len();
         self.stops = CLAUSES;
-        self.aliases.clear();
+        // A block can stand in a query, which has aliases of its own.
+        let aliases = std::mem::take(&mut self.aliases);
         let outer = std::mem::take(&mut self.out.vague);
         let step = self.statement();
         let vague = std::mem::replace(&mut self.out.vague, outer);
@@ -3539,6 +3667,7 @@ impl<'t, 'o> Reader<'t, 'o> {
                 self.out.skipped.push(base + span.start..base + span.end);
             }
             self.heading = heading;
+            self.aliases = aliases;
             match step {
                 Step::Open => self.blocks += 1,
                 Step::Close => self.blocks -= 1,
@@ -3546,8 +3675,8 @@ impl<'t, 'o> Reader<'t, 'o> {
             }
             return step;
         }
-        self.local.truncate(scope);
         self.correlated(sites, 0);
+        self.aliases = aliases;
         (self.depth, self.blocks, self.routine) = (depth, blocks, routine);
         self.declaring = false;
         self.package = false;
@@ -3556,6 +3685,8 @@ impl<'t, 'o> Reader<'t, 'o> {
             .iter()
             .position(|t| self.bytes(*t) == b";");
         self.i = end.map_or(self.toks.len(), |p| start + p + 1);
+        visit(self.i - start);
+        self.give_up(scope, start);
         // What was read before the mistake still counts.
         let heading = std::mem::replace(&mut self.heading, heading);
         if let Some((start, kind, name)) = heading.filter(|_| !routine) {
@@ -3564,7 +3695,8 @@ impl<'t, 'o> Reader<'t, 'o> {
             }
         }
         let declared = self.out.declarations.len() > declarations;
-        self.keep(start, self.i, !declared);
+        // The grammar would spend all its time on a statement that is too deep.
+        self.keep(start, self.i, !declared && !self.work.limited);
         Step::Same
     }
 
@@ -3709,7 +3841,7 @@ impl<'t, 'o> Reader<'t, 'o> {
                 self.word("FOR")?;
                 self.eat("NOT");
                 self.skip(1);
-                return self.statement();
+                return self.nested(Self::statement);
             }
             if self.is(1, "HANDLER") {
                 while !self.any(0, &["BEGIN", "SET", "INSERT", "UPDATE", "CALL", "SELECT"]) {
@@ -3795,7 +3927,7 @@ impl<'t, 'o> Reader<'t, 'o> {
                 self.parameters()?;
             }
             self.eat_any(&["AS", "FROM"]).then_some(())?;
-            return self.statement();
+            return self.nested(Self::statement);
         } else if self.is(0, "UNLOAD") && self.mark(1, b'(') {
             // The query is a literal, but a fixed one.
             self.skip(2);
@@ -3850,7 +3982,7 @@ impl<'t, 'o> Reader<'t, 'o> {
             if self.mark(0, b'(') && !self.nested_query(0) {
                 self.raw()?;
             }
-            return self.statement();
+            return self.nested(Self::statement);
         } else if self.eat("RETURN") {
             self.returned()?;
         } else if self.eat("PERFORM") {
@@ -4064,7 +4196,7 @@ impl<'t, 'o> Reader<'t, 'o> {
         {
             self.body(t);
         }
-        self.statement()
+        self.nested(Self::statement)
     }
 
     fn calls_or_sets(&self) -> bool {
@@ -4352,6 +4484,12 @@ impl<'t, 'o> Reader<'t, 'o> {
 
     // DECLARE a, b INT DEFAULT 1, a CONSTANT INT := 1 and c CURSOR FOR SELECT 1
     fn variable(&mut self) -> Option<()> {
+        while self.variables()? {}
+        Some(())
+    }
+
+    // The names of one type. Whether a comma and further ones follow.
+    fn variables(&mut self) -> Option<bool> {
         if self.eat("OR") {
             self.word("REPLACE")?;
         }
@@ -4361,7 +4499,7 @@ impl<'t, 'o> Reader<'t, 'o> {
         self.if_not_exists();
         if self.spec.procedural && self.is(0, "TYPE") && self.is(2, "IS") {
             self.skip(1);
-            return self.table_type();
+            return self.table_type().map(|()| false);
         }
         // DECLARE CURSOR c IS SELECT 1 and DECLARE GLOBAL TEMPORARY TABLE t (a INT)
         let leading = self.is(0, "CURSOR") && self.any(2, &["IS", "AS", "FOR", "WITH", "WITHOUT"]);
@@ -4370,7 +4508,8 @@ impl<'t, 'o> Reader<'t, 'o> {
             self.eat("GLOBAL");
             self.word("TEMPORARY")?;
             self.word("TABLE")?;
-            return self.create_table(self.i - 1, true, false);
+            self.create_table(self.i - 1, true, false)?;
+            return Some(false);
         }
         loop {
             self.punct(b'@');
@@ -4397,22 +4536,22 @@ impl<'t, 'o> Reader<'t, 'o> {
                 "WITH", "WITHOUT", "HOLD", "RETURN", "TO", "CALLER", "CLIENT", "ONLY",
             ]) {}
             self.eat_any(&["FOR", "IS", "AS"]).then_some(())?;
-            return if self.nested_query(0) {
-                self.query()
+            if self.nested_query(0) {
+                self.query()?;
             } else {
-                self.expr()
-            };
+                self.expr()?;
+            }
+            return Some(false);
         }
         if self.eat("EXCEPTION") {
-            return if self.mark(0, b'(') {
-                self.raw()
-            } else {
-                Some(())
-            };
+            if self.mark(0, b'(') {
+                self.raw()?;
+            }
+            return Some(false);
         }
         if self.is(0, "ALIAS") && self.is(1, "FOR") {
             self.skip(2);
-            return self.expr();
+            return self.expr().map(|()| false);
         }
         if self.eat("CONDITION") {
             if self.eat("FOR") {
@@ -4421,9 +4560,9 @@ impl<'t, 'o> Reader<'t, 'o> {
                 self.expr()?;
             }
             if self.spec.procedural && self.punct(b',').is_some() {
-                return self.variable();
+                return Some(true);
             }
-            return Some(());
+            return Some(false);
         }
         let value = |r: &Self| {
             r.mark(0, b':') && r.mark(1, b'=')
@@ -4440,7 +4579,7 @@ impl<'t, 'o> Reader<'t, 'o> {
         }
         while !self.done() && !self.line_ends(self.head) {
             if self.punct(b',').is_some() {
-                return self.variable();
+                return Some(true);
             }
             if self.eat("NOT") {
                 self.eat_any(&["NULL", "CASESPECIFIC", "CS"])
@@ -4461,10 +4600,10 @@ impl<'t, 'o> Reader<'t, 'o> {
             self.skip(if self.mark(0, b':') { 2 } else { 1 });
             self.returned()?;
             if self.punct(b',').is_some() {
-                return self.variable();
+                return Some(true);
             }
         }
-        Some(())
+        Some(false)
     }
 
     // A block ends with its own semicolon.
@@ -4683,6 +4822,26 @@ impl<'t, 'o> Reader<'t, 'o> {
     }
 }
 
+// For each opening parenthesis the one that closes it, across semicolons. None
+// closes behind a literal without an end.
+fn pairs(text: &[u8], toks: &[Tok]) -> Vec<usize> {
+    visit(toks.len());
+    let (mut open, mut pairs) = (Vec::new(), vec![0; toks.len()]);
+    for (n, t) in toks.iter().enumerate() {
+        match (t.kind, text[t.start]) {
+            (Kind::Broken, _) => open.clear(),
+            (Kind::Mark, b'(') => open.push(n),
+            (Kind::Mark, b')') => {
+                if let Some(at) = open.pop() {
+                    pairs[at] = n;
+                }
+            }
+            _ => {}
+        }
+    }
+    pairs
+}
+
 /// What one file yields in `dialect`: declarations as `kind name`, and tables
 /// as `line kind name`.
 #[cfg(test)]
@@ -4755,3 +4914,7 @@ mod tests;
 #[cfg(test)]
 #[path = "warehouse/loose_tests.rs"]
 mod loose_tests;
+
+#[cfg(test)]
+#[path = "warehouse/limits_tests.rs"]
+mod limits_tests;
