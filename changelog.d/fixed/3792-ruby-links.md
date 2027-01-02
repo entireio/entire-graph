@@ -14,5 +14,5 @@ still allow the known path prefix or suffix. Outbound requests no longer
 register local routes. Tasks, tests and modules keep their own requests
 even with a syntax error elsewhere in the file. Cleanup assignments and
 loops that run at least once keep their client bindings. Expected query
-text in matchers no longer creates table dependencies. Ruby revision 14
+text in matchers no longer creates table dependencies. Ruby revision 15
 refreshes cached dependencies.
