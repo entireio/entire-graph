@@ -2,9 +2,9 @@
 //! Use the full profile's existing type-dependency family so impact follows it.
 //! File endpoints own standalone statements, as for package initializers.
 use super::*;
-use crate::syntax::sql_names::{self as names, Path, Rules, Use};
+use crate::syntax::sql_names::{self as names, test_file, Path, Rules, Use};
 use full_calls::sql::Names;
-use graph_core::sql_catalog::{test_file, Catalog, Declaration, Target};
+use graph_core::sql_catalog::{Catalog, Declaration, Target};
 
 fn declaration<'a>(table: &'a Symbol, file: &'a File) -> Declaration<'a> {
     Declaration {
@@ -434,7 +434,15 @@ fn sqlite_folds_both_constraint_names_inside_the_fixture_schema() {
         });
     }
     crate::populate(&mut inv);
-    // SQLite has no such ALTER TABLE. The file reports that and still names both.
+    // SQLite cannot add a foreign key to a table. The one error is at FOREIGN,
+    // and the statement still names both tables.
+    let [failure] = inv.failures.as_slice() else {
+        panic!("{:?}", inv.failures);
+    };
+    assert_eq!(failure.code, "E_PARSE_ERROR");
+    assert_eq!(failure.file_path, "fixtures/schema.sqlite.sql");
+    let at = "error ERROR at line 1 column 110 near \"F\"";
+    assert!(failure.detail.ends_with(at), "{}", failure.detail);
     let mut edges = Vec::new();
     let names = Names::new(&inv);
     let tables = Tables::new(&inv, &names);

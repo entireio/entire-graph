@@ -17,6 +17,26 @@ mod families;
 pub(crate) use self::candidates::{EVERY, READS};
 use self::families::{lists_all, supplied, Home, Supplied};
 
+/// Whether a file belongs to tests or to the data they load. The library's
+/// catalog has the rule: no other file sees what only such a file defines.
+pub(crate) fn test_file(path: &str) -> bool {
+    use graph_core::sql_catalog::{Catalog, Declaration, Target};
+    let id = String::new();
+    let only = [path].into_iter().map(|file_path| Declaration {
+        target: Target {
+            id: &id,
+            file_path,
+        },
+        view: false,
+        source: "".into(),
+        qualified_name: "t",
+    });
+    Catalog::new(only)
+        .reads()
+        .get(&["t".to_owned()], "schema.sql")
+        .is_none()
+}
+
 /// Whether a script repeats what others define, as a migration does.
 pub(crate) fn derived(path: &str) -> bool {
     path.rsplit('/').next().is_some_and(|s| s.contains("--"))
@@ -2411,7 +2431,7 @@ impl<'a> Index<'a> {
                 (c.kind == "module" || named).then_some(c)
             };
             let first = index.defs.len();
-            let tests = graph_core::sql_catalog::test_file(&f.path);
+            let tests = test_file(&f.path);
             for s in &f.symbols {
                 let (mut full, name_at) = read(f, s, &facts.rules, 0);
                 let depth = std::iter::successors(holder(s), |c| holder(c))
