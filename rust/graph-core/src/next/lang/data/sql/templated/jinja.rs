@@ -535,7 +535,7 @@ struct Reader<'a> {
 }
 
 /// What the grammar says against a tag, if anything.
-fn check(text: &str, kind: TagKind) -> Option<String> {
+pub(super) fn check(text: &str, kind: TagKind) -> Option<String> {
     if kind == TagKind::Expression && text.trim().is_empty() {
         return Some("template tag without an expression".into());
     }
