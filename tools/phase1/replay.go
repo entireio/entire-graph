@@ -12,9 +12,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -341,18 +341,22 @@ func main() {
 			return 0
 		}
 		if len(os.Args) != 3 {
-			panic("provide pinned reference worker and companion")
+			panic("provide a connected reference stream")
 		}
-		cmd := exec.Command(os.Args[1], "--reference")
-		cmd.Env = append(os.Environ(), "ENTIRE_GRAPH_RUST_BINARY="+os.Args[2])
-		cmd.Stderr = os.Stderr
-		stdin, err := cmd.StdinPipe()
+		if os.Args[1] != "--reference-fd" {
+			panic("expected --reference-fd")
+		}
+		fd, err := strconv.Atoi(os.Args[2])
 		check(err)
-		stdout, err := cmd.StdoutPipe()
-		check(err)
-		check(cmd.Start())
-		defer func() { check(stdin.Close()); check(cmd.Wait()) }()
-		ref := reference{json.NewEncoder(stdin), json.NewDecoder(stdout)}
+		if fd < 3 {
+			panic("invalid reference stream")
+		}
+		socket := os.NewFile(uintptr(fd), "reference")
+		if socket == nil {
+			panic("missing reference stream")
+		}
+		defer socket.Close()
+		ref := reference{json.NewEncoder(socket), json.NewDecoder(socket)}
 		decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 		for {
 			var in input

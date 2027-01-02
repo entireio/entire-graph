@@ -411,51 +411,6 @@ func (s *jsScanState) bindingShadowsReceiver(root string, position, anchorStart 
 	return false
 }
 
-// namespaceCallsForSymbol returns the canonical namespace-qualified calls made
-// within the symbol's source range (nested callables included, matching the
-// symbol's block text).
-func (s *jsScanState) namespaceCallsForSymbol(symbol SymbolRecord) map[string]struct{} {
-	if s == nil || len(s.namespaces) == 0 {
-		return nil
-	}
-	start, end := s.symbolByteRange(symbol)
-	out := map[string]struct{}{}
-	first := sort.Search(len(s.calls), func(i int) bool { return s.calls[i].startByte >= start })
-	for _, call := range s.calls[first:] {
-		if call.startByte >= end {
-			break
-		}
-		if qualified := s.qualifiedNamespaceCall(call); qualified != "" {
-			out[qualified] = struct{}{}
-		}
-	}
-	return out
-}
-
-// topLevelNamespaceCalls returns the canonical namespace-qualified calls not
-// covered by any symbol's source range. Coverage uses symbolByteRange — the
-// exact byte partition the per-symbol scan (namespaceCallsForSymbol) uses —
-// so a call belongs to a symbol iff its byte offset lies within that symbol's
-// range and to the file otherwise: no call site is attributed to nobody (or
-// to two owners) when a declaration and a call share one source line. Symbols
-// without byte metadata keep the whole-line fallback inside symbolByteRange.
-func (s *jsScanState) topLevelNamespaceCalls(symbols []SymbolRecord) map[string]struct{} {
-	if s == nil || len(s.namespaces) == 0 {
-		return nil
-	}
-	spans := s.symbolByteSpans(symbols)
-	out := map[string]struct{}{}
-	for _, call := range s.calls {
-		if spans.contains(call.startByte) {
-			continue
-		}
-		if qualified := s.qualifiedNamespaceCall(call); qualified != "" {
-			out[qualified] = struct{}{}
-		}
-	}
-	return out
-}
-
 type jsByteSpans []struct{ start, end int }
 
 func (spans jsByteSpans) contains(position int) bool {
@@ -465,39 +420,6 @@ func (spans jsByteSpans) contains(position int) bool {
 		}
 	}
 	return false
-}
-
-func (s *jsScanState) symbolByteSpans(symbols []SymbolRecord) jsByteSpans {
-	spans := make(jsByteSpans, 0, len(symbols))
-	for _, symbol := range symbols {
-		start, end := s.symbolByteRange(symbol)
-		if end > start {
-			spans = append(spans, struct{ start, end int }{start, end})
-		}
-	}
-	return spans
-}
-
-// topLevelBlock returns content with every symbol's source range blanked out
-// (spaces preserve byte offsets and line structure), so the generic top-level
-// call scan sees exactly the source no per-symbol scan covers. Symbols with
-// exact byte metadata mask only their own bytes — a call sharing a line with
-// a declaration stays visible to the top-level scan — while symbols without
-// byte metadata fall back to masking their whole line range, matching their
-// line-based per-symbol blocks.
-func (s *jsScanState) topLevelBlock(content string, symbols []SymbolRecord) string {
-	masked := []byte(content)
-	for _, symbol := range symbols {
-		start, end := s.symbolByteRange(symbol)
-		start = maxInt(0, start)
-		end = minInt(end, len(masked))
-		for i := start; i < end; i++ {
-			if masked[i] != '\n' {
-				masked[i] = ' '
-			}
-		}
-	}
-	return string(masked)
 }
 
 // symbolByteRange prefers the exact tree-sitter declaration range and falls
@@ -1289,8 +1211,6 @@ func (u *jsScopedUse) at(offsets []int) *jsScopedUse {
 	return &selected
 }
 
-type jsScopedUses map[string]map[string]*jsScopedUse
-
 // Track imported local names and declarations matching filtered builtins.
 // Parameters and other bindings can shadow an import even when there is
 // no same-named callable symbol in this file.
@@ -1324,80 +1244,4 @@ func newJSCallCollisions(symbols []SymbolRecord, imports map[string][]string) js
 		}
 	}
 	return c
-}
-
-// A parameter with the same name can shadow a function or class at an individual call site.
-func (s *jsScanState) scopedUses(symbols []SymbolRecord, imports map[string][]string, collisions jsCallCollisions) jsScopedUses {
-	if s == nil || len(s.bareCalls) == 0 {
-		return nil
-	}
-	scopes, byStart := collisions.scopes, collisions.byStart
-	for _, bindings := range [][]jsBindingScope{s.bindings, s.mergedBindings} {
-		for _, binding := range bindings {
-			if _, ok := scopes[binding.Name]; ok {
-				scopes[binding.Name] = append(scopes[binding.Name], binding)
-			}
-		}
-	}
-	result := jsScopedUses{}
-	for _, call := range s.bareCalls {
-		bindings, ok := scopes[call.name]
-		if !ok {
-			continue
-		}
-		// Two bindings can cover the call. The innermost one wins.
-		var closest *jsBindingScope
-		for i, b := range bindings {
-			if b.startByte < call.pos && call.pos < b.endByte && (closest == nil || b.startByte > closest.startByte) {
-				closest = &bindings[i]
-			}
-		}
-		var target *SymbolRecord
-		if closest != nil {
-			target = byStart[closest.declarationStart]
-		}
-		add := func(id string, start int) {
-			if result[id] == nil {
-				result[id] = map[string]*jsScopedUse{}
-			}
-			use := result[id][call.name]
-			if use == nil {
-				use = &jsScopedUse{sites: map[int]*SymbolRecord{}}
-				result[id][call.name] = use
-			}
-			if closest == nil {
-				if len(imports[call.name]) == 0 {
-					return
-				}
-			} else if target == nil || target.Name != call.name || target.ID == id {
-				return
-			}
-			use.sites[call.pos-start] = target
-			use.add(target)
-		}
-		top := true
-		for _, symbol := range symbols {
-			start, end := s.symbolByteRange(symbol)
-			if start <= call.pos && call.pos < end {
-				add(symbol.ID, start)
-				top = false
-			}
-		}
-		if top {
-			add("", 0)
-		}
-	}
-	return result
-}
-
-// The generic scanner also sees a nested function's declaration as name().
-// With an imported alias, use the actual bare call sites to tell those apart,
-// even when an entire block fits on one line.
-func jsNestedDeclaration(from SymbolRecord, name string, symbols []SymbolRecord) bool {
-	for _, s := range symbols {
-		if s.Name == name && s.Kind == "function" && from.sourceStartByte < s.sourceStartByte && s.sourceEndByte <= from.sourceEndByte {
-			return true
-		}
-	}
-	return false
 }

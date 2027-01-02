@@ -159,7 +159,7 @@ func childFailureExcerpt(out string) string {
 func parseInChild(t *testing.T, path, src string) []Entity {
 	t.Helper()
 	assertReachesTheParser(t, src)
-	entities, _, status := TreeSitterParser{}.ParseWithStatus(path, src)
+	entities, _, status := fixtureParser{}.ParseWithStatus(path, src)
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want code E_PARSE_DEPTH_EXCEEDED", status)
 	}
@@ -318,7 +318,7 @@ func TestDeepParameterPatternStillReportsTruncation(t *testing.T) {
 	src := deepParameterPattern(6000) // above the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("truncated.rs", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("truncated.rs", src)
 
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want E_PARSE_DEPTH_EXCEEDED", status)
@@ -491,7 +491,7 @@ func TestParseNestingUnderTheWalkLimitIsNotTruncated(t *testing.T) {
 	src := nestedSource("def outer():\n    return ", '(', ')', 4900, "1", "\n") // below the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("shallow.py", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("shallow.py", src)
 
 	if status.ParseError {
 		t.Fatalf("nesting under the limit must not report a failure, got %+v", status)
@@ -509,7 +509,7 @@ func TestNameDescentUnderTheWalkLimitStillNamesEntities(t *testing.T) {
 	src := nestedSource("int ", '(', ')', 400, "f", "(void) { return 1; }\n") // below the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("shallow.c", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("shallow.c", src)
 
 	if status.ParseError {
 		t.Fatalf("nesting under the limit must not report a failure, got %+v", status)
@@ -527,7 +527,7 @@ func TestParseTruncatedWalkStillEmitsShallowSymbols(t *testing.T) {
 	src := nestedSource("def outer():\n    return ", '(', ')', 6000, "1", "\n") // above the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("truncated.py", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("truncated.py", src)
 
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want code E_PARSE_DEPTH_EXCEEDED", status)
@@ -548,7 +548,7 @@ func TestInitializerTypeBodiesWalkIsBudgeted(t *testing.T) {
 	src := nestedSource("class C {\n  x = ", '(', ')', 6000, "1", ";\n}\n") // above the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("field.ts", src)
+	entities, language, status := fixtureParser{}.ParseWithStatus("field.ts", src)
 
 	if language != "TypeScript" {
 		t.Fatalf("language = %q, want TypeScript", language)
@@ -574,7 +574,7 @@ func TestDeepNameDescentStillReportsTruncation(t *testing.T) {
 	src := nestedSource("int ", '(', ')', 6000, "f", "(void) { return 1; }\n") // above the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	_, _, status := TreeSitterParser{}.ParseWithStatus("truncated.c", src)
+	_, _, status := fixtureParser{}.ParseWithStatus("truncated.c", src)
 
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want E_PARSE_DEPTH_EXCEEDED even though the name descent truncated silently", status)
@@ -748,7 +748,7 @@ func TestDeepAndMalformedIsTotalNotPartial(t *testing.T) {
 	// 6000 levels is above the walk limit; the `$` makes the tree HasError.
 	broken := nestedSource("x = ", '(', ')', 6000, "$", "\n")
 	assertReachesTheParser(t, broken)
-	_, _, status := TreeSitterParser{}.ParseWithStatus("mod.py", broken)
+	_, _, status := fixtureParser{}.ParseWithStatus("mod.py", broken)
 	if status.Code != "E_PARSE_ERROR" {
 		t.Fatalf("status = %+v, want E_PARSE_ERROR: a malformed tree dominates depth truncation", status)
 	}
@@ -781,7 +781,7 @@ func TestDeepButWellFormedStaysPartial(t *testing.T) {
 	t.Parallel()
 	clean := nestedSource("x = ", '(', ')', 6000, "1", "\n")
 	assertReachesTheParser(t, clean)
-	_, _, status := TreeSitterParser{}.ParseWithStatus("mod.py", clean)
+	_, _, status := fixtureParser{}.ParseWithStatus("mod.py", clean)
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want E_PARSE_DEPTH_EXCEEDED for a clean but deep tree", status)
 	}
@@ -855,7 +855,7 @@ func TestSnapshotReportsBothPhasesOfDepthTruncation(t *testing.T) {
 	// Preconditions: this fixture really does truncate in both phases. Without
 	// these the test could pass for the wrong reason if the fixture ever stops
 	// exercising one of the walks.
-	if _, _, status := (TreeSitterParser{}).ParseWithStatus("deep.ts", src); status.Code != "E_PARSE_DEPTH_EXCEEDED" {
+	if _, _, status := (fixtureParser{}).ParseWithStatus("deep.ts", src); status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("entity phase status = %+v, want E_PARSE_DEPTH_EXCEEDED", status)
 	}
 	scan, err := newJSScanState(t.Context(), "deep.ts", src)
@@ -990,14 +990,14 @@ func TestAnalyzeSkipsEntityDiffWhenTruncatedSideIsEmpty(t *testing.T) {
 	// Preconditions, so the fixture cannot silently stop exercising the path:
 	// the head side must be the well-formed depth-truncated ZERO-entity shape,
 	// and the base side must be a clean POPULATED one.
-	headEntities, _, headStatus := TreeSitterParser{}.ParseWithStatus("svc.js", head)
+	headEntities, _, headStatus := fixtureParser{}.ParseWithStatus("svc.js", head)
 	if headStatus.Code != "E_PARSE_DEPTH_EXCEEDED" || !headStatus.Partial {
 		t.Fatalf("head status = %+v, want a well-formed depth-truncated (Partial) status", headStatus)
 	}
 	if len(headEntities) != 0 {
 		t.Fatalf("head entities = %v, want zero: the fixture must truncate before any declaration", entityNames(headEntities))
 	}
-	baseEntities, _, baseStatus := TreeSitterParser{}.ParseWithStatus("svc.js", base)
+	baseEntities, _, baseStatus := fixtureParser{}.ParseWithStatus("svc.js", base)
 	if baseStatus.Code != "" {
 		t.Fatalf("base status = %+v, want a clean parse", baseStatus)
 	}
@@ -1046,7 +1046,7 @@ func TestAnalyzeSkipsEntityDiffWhenTruncatedSideIsEmpty(t *testing.T) {
 func TestAnalyzeDiffsLegitimatelyEmptyFileNormally(t *testing.T) {
 	t.Parallel()
 	head := "// every declaration really was deleted\n1 + 1;\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("svc.js", head)
+	entities, _, status := fixtureParser{}.ParseWithStatus("svc.js", head)
 	if status.Code != "" || status.ParseError {
 		t.Fatalf("head status = %+v, want a clean parse: this boundary is an UNtruncated empty side", status)
 	}
@@ -1083,7 +1083,7 @@ func TestAnalyzeKeepsEntityDiffWhenTruncatedSideHasEntities(t *testing.T) {
 	t.Parallel()
 	head := "function alpha() { return 99 }\n" + nestedBlockJS(6000, "function beta() { return 2 }")
 	assertReachesTheParser(t, head)
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("svc.js", head)
+	entities, _, status := fixtureParser{}.ParseWithStatus("svc.js", head)
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" || !status.Partial {
 		t.Fatalf("head status = %+v, want a well-formed depth-truncated status", status)
 	}
@@ -1184,7 +1184,7 @@ func TestAnalyzeSuppressesCombinedDepthAndMalformedEvenWithRecoveredEntities(t *
 	// uses, with a real shallow declaration recovered ahead of it.
 	broken := "def alpha():\n    return 99\n\n" + nestedSource("x = ", '(', ')', 6000, "$", "\n")
 	assertReachesTheParser(t, broken)
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("mod.py", broken)
+	entities, _, status := fixtureParser{}.ParseWithStatus("mod.py", broken)
 	if status.Code != "E_PARSE_ERROR" || status.Partial {
 		t.Fatalf("status = %+v, want a total E_PARSE_ERROR (Partial false) even though alpha was recovered", status)
 	}
@@ -1229,7 +1229,7 @@ func TestAnalyzeDoesNotSuppressAddedFileEntitiesWhenTheOnlySideIsDepthTruncated(
 	t.Parallel()
 	head := "function alpha() { return 1 }\n" + nestedBlockJS(6000, "function beta() { return 2 }")
 	assertReachesTheParser(t, head)
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("svc.js", head)
+	entities, _, status := fixtureParser{}.ParseWithStatus("svc.js", head)
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" || !status.Partial {
 		t.Fatalf("status = %+v, want a well-formed depth-truncated status", status)
 	}

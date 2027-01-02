@@ -13,7 +13,7 @@ import (
 
 func parseC(t *testing.T, src string) []Entity {
 	t.Helper()
-	entities, lang, status := TreeSitterParser{}.ParseWithStatus("sample.c", src)
+	entities, lang, status := fixtureParser{}.ParseWithStatus("sample.c", src)
 	if lang != "C" {
 		t.Fatalf("expected C, got %s", lang)
 	}

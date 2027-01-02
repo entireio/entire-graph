@@ -45,14 +45,6 @@ const (
 	containmentReasonLexical   = "symbol is lexically nested in container"
 )
 
-// containmentReason says how a symbol's container was established.
-func containmentReason(symbol SymbolRecord) string {
-	if containerName(symbol.QualifiedName) != "" {
-		return containmentReasonQualified
-	}
-	return containmentReasonLexical
-}
-
 // lexicalEntityParents returns, for each entity, the index of the smallest other entity that
 // strictly encloses its line range, or -1 when nothing does.
 //

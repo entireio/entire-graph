@@ -21,27 +21,13 @@ func TestRustSourceExtensions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		engine, binary string
-		enabled        bool
-	}{
-		{"", "", true},
-		{"rust", "", true},
-		{"go", "", true},
-		{"", exe, true},
-		{"go", exe, true},
-		{"rust", exe, true},
-		{"rust", filepath.Join(t.TempDir(), "missing"), true},
-		{"rust", "./standalone-graph", true},
-	} {
-		engine := tc.engine
-		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", tc.binary)
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+	for _, binary := range []string{"", exe, filepath.Join(t.TempDir(), "missing"), "./standalone-graph"} {
+		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
 		reported := Capabilities().SupportedFileExtensions
 		for ext, want := range map[string]string{".mjs": "JavaScript", ".cjs": "JavaScript", ".mts": "TypeScript", ".cts": "TypeScript", ".pyi": "Python"} {
 			spec, ok := languageForPath("example" + ext)
-			if ok != tc.enabled || ok && spec.language != want || ok != slices.Contains(reported, ext) {
-				t.Errorf("%s routing %s: language=%q supported=%t", engine, ext, spec.language, ok)
+			if !ok || spec.language != want || ok != slices.Contains(reported, ext) {
+				t.Errorf("companion %q routing %s: language=%q supported=%t", binary, ext, spec.language, ok)
 			}
 		}
 	}
@@ -49,32 +35,28 @@ func TestRustSourceExtensions(t *testing.T) {
 
 func TestEngineDialectRouting(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", "unavailable")
-	{
-		const engine = "rust"
-
-		caps := Capabilities()
-		for _, tc := range []struct {
-			ext, goLang, rustLang string
-		}{
-			{".luau", "", "Lua"},
-			{".ets", "", "TypeScript"},
-			{".cu", "", "C++"},
-			{".cuh", "", "C++"},
-			{".ino", "Arduino", "C++"},
-			{".metal", "Metal", "C++"},
-			{".vh", "", "Verilog"},
-			{".v", "V", "V"}, // Rust checks the contents before assigning Verilog.
-		} {
-			want := tc.rustLang
-			spec, ok := languageForPath("example" + tc.ext)
-			if spec.language != want || ok != (want != "") || slices.Contains(caps.SupportedFileExtensions, tc.ext) != ok {
-				t.Errorf("%s %s: routed to %q, expected %q and matching capabilities", engine, tc.ext, spec.language, want)
-			}
+	caps := Capabilities()
+	for _, tc := range []struct {
+		ext, language string
+	}{
+		{".luau", "Lua"},
+		{".ets", "TypeScript"},
+		{".cu", "C++"},
+		{".cuh", "C++"},
+		{".ino", "C++"},
+		{".metal", "C++"},
+		{".vh", "Verilog"},
+		{".v", "V"}, // Rust checks the contents before assigning Verilog.
+	} {
+		want := tc.language
+		spec, ok := languageForPath("example" + tc.ext)
+		if spec.language != want || !ok || slices.Contains(caps.SupportedFileExtensions, tc.ext) != ok {
+			t.Errorf("%s: routed to %q, expected %q and matching capabilities", tc.ext, spec.language, want)
 		}
-		for _, lang := range []string{"Arduino", "Metal"} {
-			if slices.Contains(caps.InventoryOnlyLanguages, lang) {
-				t.Errorf("%s: unexpected inventory tier for %s", engine, lang)
-			}
+	}
+	for _, lang := range []string{"Arduino", "Metal"} {
+		if slices.Contains(caps.InventoryOnlyLanguages, lang) {
+			t.Errorf("unexpected inventory tier for %s", lang)
 		}
 	}
 }
@@ -101,49 +83,48 @@ func TestEngineSelection(t *testing.T) {
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", test.binary)
 		// Routing and reporting require no subprocess. Exercise retired settings
 		// and invalid companions on every host, even without a Rust build.
-		wantRust := true
 		caps := Capabilities()
 		if caps.Engine != "rust" ||
-			Supported("go.mod") != wantRust ||
-			slices.Contains(caps.InventoryOnlyLanguages, "Go Module") != wantRust ||
-			Supported("guide.MDX") != wantRust ||
+			!Supported("go.mod") ||
+			!slices.Contains(caps.InventoryOnlyLanguages, "Go Module") ||
+			!Supported("guide.MDX") ||
 			!Supported("guide.md") ||
-			slices.Contains(caps.SupportedFileExtensions, ".mdx") != wantRust ||
-			slices.Contains(caps.SemanticLanguages, "Markdown") != wantRust ||
-			slices.Contains(caps.InventoryOnlyLanguages, "Markdown") == wantRust ||
-			slices.Contains(caps.RelationSupportByLanguage["Kotlin"], "INHERITS") != wantRust ||
-			slices.Contains(caps.RelationSupportByLanguage["Markdown"], "X-ENTIRE:REFERENCES") != wantRust ||
-			caps.OptionalLocalOnlyFeatures["rust_markdown_section_identities"] != wantRust {
-			t.Errorf("engine %q companion %q: expected Rust routing enabled=%t", test.engine, test.binary, wantRust)
+			!slices.Contains(caps.SupportedFileExtensions, ".mdx") ||
+			!slices.Contains(caps.SemanticLanguages, "Markdown") ||
+			slices.Contains(caps.InventoryOnlyLanguages, "Markdown") ||
+			!slices.Contains(caps.RelationSupportByLanguage["Kotlin"], "INHERITS") ||
+			!slices.Contains(caps.RelationSupportByLanguage["Markdown"], "X-ENTIRE:REFERENCES") ||
+			!caps.OptionalLocalOnlyFeatures["rust_markdown_section_identities"] {
+			t.Errorf("engine %q companion %q: expected Rust routing support", test.engine, test.binary)
 		}
 		for _, ext := range []string{".ps1", ".psm1", ".psd1"} {
-			if Supported("deploy"+strings.ToUpper(ext)) != wantRust || slices.Contains(caps.SupportedFileExtensions, ext) != wantRust {
-				t.Errorf("engine %q companion %q: expected %s enabled=%t", test.engine, test.binary, ext, wantRust)
+			if !Supported("deploy"+strings.ToUpper(ext)) || !slices.Contains(caps.SupportedFileExtensions, ext) {
+				t.Errorf("engine %q companion %q: expected %s support", test.engine, test.binary, ext)
 			}
 		}
-		if slices.Contains(caps.SemanticLanguages, "PowerShell") != wantRust ||
+		if !slices.Contains(caps.SemanticLanguages, "PowerShell") ||
 			slices.Contains(caps.InventoryOnlyLanguages, "PowerShell") ||
-			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "CALLS") != wantRust ||
-			slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "IMPORTS") != wantRust {
-			t.Errorf("engine %q companion %q: expected PowerShell enabled=%t", test.engine, test.binary, wantRust)
+			!slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "CALLS") ||
+			!slices.Contains(caps.RelationSupportByLanguage["PowerShell"], "IMPORTS") {
+			t.Errorf("engine %q companion %q: expected PowerShell support", test.engine, test.binary)
 		}
-		if Supported("Main.DFM") != wantRust ||
-			slices.Contains(caps.SemanticLanguages, "Pascal") != wantRust ||
-			slices.Contains(caps.InventoryOnlyLanguages, "Pascal") == wantRust ||
-			InventoryOnlyLanguage("Pascal") == wantRust ||
-			slices.Contains(caps.RelationSupportByLanguage["Pascal"], "CALLS") != wantRust {
-			t.Errorf("engine %q companion %q: expected Pascal enabled=%t", test.engine, test.binary, wantRust)
+		if !Supported("Main.DFM") ||
+			!slices.Contains(caps.SemanticLanguages, "Pascal") ||
+			slices.Contains(caps.InventoryOnlyLanguages, "Pascal") ||
+			InventoryOnlyLanguage("Pascal") ||
+			!slices.Contains(caps.RelationSupportByLanguage["Pascal"], "CALLS") {
+			t.Errorf("engine %q companion %q: expected Pascal support", test.engine, test.binary)
 		}
 		for ext, lang := range map[string]string{
 			".cbl": "COBOL", ".cob": "COBOL", ".cobol": "COBOL", ".cpy": "COBOL",
 			".f": "Fortran", ".f90": "Fortran", ".f95": "Fortran", ".f03": "Fortran", ".f08": "Fortran",
 		} {
-			if Supported("source"+strings.ToUpper(ext)) != (wantRust || ext == ".cob") ||
-				slices.Contains(caps.SupportedFileExtensions, ext) != (wantRust || ext == ".cob") ||
-				slices.Contains(caps.SemanticLanguages, lang) != wantRust ||
-				slices.Contains(caps.InventoryOnlyLanguages, lang) != (!wantRust && lang == "COBOL") ||
-				slices.Contains(caps.RelationSupportByLanguage[lang], "CALLS") != wantRust ||
-				slices.Contains(caps.RelationSupportByLanguage[lang], "IMPORTS") != wantRust {
+			if !Supported("source"+strings.ToUpper(ext)) ||
+				!slices.Contains(caps.SupportedFileExtensions, ext) ||
+				!slices.Contains(caps.SemanticLanguages, lang) ||
+				slices.Contains(caps.InventoryOnlyLanguages, lang) ||
+				!slices.Contains(caps.RelationSupportByLanguage[lang], "CALLS") ||
+				!slices.Contains(caps.RelationSupportByLanguage[lang], "IMPORTS") {
 				t.Errorf("engine %q companion %q: unexpected capabilities for %s", test.engine, test.binary, ext)
 			}
 		}

@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"regexp"
 	"slices"
 	"testing"
 )
@@ -488,3 +489,8 @@ func TestPythonClosureConstructor(t *testing.T) {
 		t.Fatalf("Local constructors: %v", constructors)
 	}
 }
+
+// Cheap candidates only. The parser confirms package scope and distinguishes
+// method values from unrelated selectors, comments and strings.
+var goVarDeclaration = regexp.MustCompile(`(?:^|[;\n]|\*/)\s*var\b`)
+var goMethodArgument = regexp.MustCompile(`(?:[,(]|\*/|//[^\n]*\n)\s*[\pL_][\pL\p{Nd}_]*\s*(?:\.\s*[\pL_][\pL\p{Nd}_]*\s*)?\.\s*(?:/[*/]|[\pL_][\pL\p{Nd}_]*\s*(?:[,)]|/[*/]))`)

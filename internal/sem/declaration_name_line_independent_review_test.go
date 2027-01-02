@@ -29,7 +29,7 @@ func TestDeclarationNameLineIndependentReviewTypedefAliasCoordinates(t *testing.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			entities, language := (TreeSitterParser{}).Parse("aliases.c", tc.source)
+			entities, language := (fixtureParser{}).Parse("aliases.c", tc.source)
 			if language != "C" {
 				t.Fatalf("language = %q, want C", language)
 			}

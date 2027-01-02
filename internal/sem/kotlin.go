@@ -552,29 +552,6 @@ func kotlinChainedReceiverCalls(block string) []kotlinChainedCall {
 	return out
 }
 
-// kotlinImplicitReceiverCallTarget resolves a receiver-less call inside a
-// Kotlin extension function body: `fun ApplicationCall.respondResource(...)`
-// calling bare `resolveResource(...)` dispatches on the implicit extension
-// receiver. Resolution order mirrors the language: a member method of the
-// receiver type (walking its supertype chain), then a type-directed extension
-// function whose declared receiver matches the receiver type or one of its
-// spelled supertypes.
-func kotlinImplicitReceiverCallTarget(from SymbolRecord, name string, methodsByContainer map[string]map[string]SymbolRecord, superContainerByID map[string]string, symbolsByShortName map[string][]SymbolRecord) (SymbolRecord, string, bool) {
-	receiverType := kotlinExtensionReceiver(from.Signature, from.Name)
-	if receiverType == "" {
-		return SymbolRecord{}, "", false
-	}
-	if typeSym, ok := firstTypeLikeNamedPreferFile(symbolsByShortName[receiverType], receiverType, from.FilePath); ok {
-		if method, _, ok := lookupMethodUpChain(typeSym.ID, name, methodsByContainer, superContainerByID); ok && method.ID != from.ID {
-			return method, "receiver-less call in extension function resolved to a method of the extension receiver type", true
-		}
-	}
-	if target, typeDirected, ok := kotlinExtensionFunctionTarget(receiverCall{Method: name}, receiverType, from, symbolsByShortName); ok && typeDirected && target.ID != from.ID {
-		return target, "receiver-less call in extension function resolved to a Kotlin extension function on the receiver type", true
-	}
-	return SymbolRecord{}, "", false
-}
-
 // kotlinLambdaParam is one trailing-lambda parameter, with its explicit type
 // annotation when spelled (`{ call: ApplicationCall -> ... }`).
 type kotlinLambdaParam struct {

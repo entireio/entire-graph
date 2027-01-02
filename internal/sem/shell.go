@@ -2,14 +2,6 @@ package sem
 
 import "regexp"
 
-// shellCallLanguage reports whether a language invokes functions as bare
-// commands (`name arg ...`) rather than `name(...)` call expressions, so the
-// generic paren-based call scanner cannot see its call sites at all — before
-// this hook, shell scripts produced zero CALLS edges.
-func shellCallLanguage(lang string) bool {
-	return lang == "Bash" || lang == "Zsh"
-}
-
 // shellKeyword lists words that keep the scanner in command position: the word
 // after `if`, `then`, `do`, `!`, etc. is itself a command.
 var shellKeyword = map[string]bool{

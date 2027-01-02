@@ -24,54 +24,50 @@ func TestCOBOLFortranEngines(t *testing.T) {
 			writeFile(t, repo, filepath.Base(name), string(data))
 		}
 	}
-	{
-		const engine = "rust"
+	t.Run("rust", func(t *testing.T) {
+		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+			snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			if err != nil {
+				t.Fatal(err)
+			}
+			head := snap.Header
+			if head.InventoryOnlyLanguage("COBOL") != (false) {
+				t.Fatalf("%s: incorrect COBOL inventory status for engine %q", profile, "rust")
+			}
 
-		t.Run(engine, func(t *testing.T) {
-			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
-				if err != nil {
-					t.Fatal(err)
-				}
-				head := snap.Header
-				if head.InventoryOnlyLanguage("COBOL") != (false) {
-					t.Fatalf("%s: incorrect COBOL inventory status for engine %q", profile, engine)
-				}
-
-				if len(snap.Files) != 6 || head.LanguageTiers["COBOL"] != "semantic" || head.LanguageTiers["Fortran"] != "semantic" ||
-					head.Completeness.Health.Status != "ok" || len(head.PartialFailures) > 0 {
-					t.Fatalf("%s: tiers %v health %+v failures %v", profile, head.LanguageTiers, head.Completeness.Health, head.PartialFailures)
-				}
-				names := map[string]string{}
-				for _, f := range snap.Files {
-					names[f.ID] = f.Path
-				}
-				for _, s := range snap.Symbols {
-					names[s.ID] = s.QualifiedName
-				}
-				var got []string
-				for _, r := range snap.Relations {
-					if r.Type == "CALLS" || r.Type == "IMPORTS" {
-						got = append(got, names[r.FromID]+" "+r.Type+" "+names[r.ToID])
-					}
-				}
-				want := []string{
-					"ledger.cbl IMPORTS ENTRY.cpy", "LEDGER CALLS LEDGER.MAIN",
-					"LEDGER.MAIN CALLS LEDGER.MAIN.POST-ENTRY", "LEDGER.MAIN.POST-ENTRY CALLS CHECKER",
-					"main.f08 IMPORTS ledger", "main CALLS ledger.post", "main CALLS ledger.amount",
-					"main CALLS audit", "ledger.post CALLS ledger.amount",
-				}
-				if profile == ProfileSyntaxOnly {
-					want = nil
-				}
-				slices.Sort(got)
-				slices.Sort(want)
-				if !slices.Equal(got, want) {
-					t.Errorf("%s: got %v want %v", profile, got, want)
+			if len(snap.Files) != 6 || head.LanguageTiers["COBOL"] != "semantic" || head.LanguageTiers["Fortran"] != "semantic" ||
+				head.Completeness.Health.Status != "ok" || len(head.PartialFailures) > 0 {
+				t.Fatalf("%s: tiers %v health %+v failures %v", profile, head.LanguageTiers, head.Completeness.Health, head.PartialFailures)
+			}
+			names := map[string]string{}
+			for _, f := range snap.Files {
+				names[f.ID] = f.Path
+			}
+			for _, s := range snap.Symbols {
+				names[s.ID] = s.QualifiedName
+			}
+			var got []string
+			for _, r := range snap.Relations {
+				if r.Type == "CALLS" || r.Type == "IMPORTS" {
+					got = append(got, names[r.FromID]+" "+r.Type+" "+names[r.ToID])
 				}
 			}
-		})
-	}
+			want := []string{
+				"ledger.cbl IMPORTS ENTRY.cpy", "LEDGER CALLS LEDGER.MAIN",
+				"LEDGER.MAIN CALLS LEDGER.MAIN.POST-ENTRY", "LEDGER.MAIN.POST-ENTRY CALLS CHECKER",
+				"main.f08 IMPORTS ledger", "main CALLS ledger.post", "main CALLS ledger.amount",
+				"main CALLS audit", "ledger.post CALLS ledger.amount",
+			}
+			if profile == ProfileSyntaxOnly {
+				want = nil
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: got %v want %v", profile, got, want)
+			}
+		}
+	})
 }
 
 func TestCOBOLFortranBodyOverlay(t *testing.T) {

@@ -789,7 +789,7 @@ func TestSwiftChainedReceiverCalls(t *testing.T) {
 // go-tree-sitter rejected them, so nearly every swift-testing test file
 // surfaced as an E_PARSE_ERROR partial failure.
 func TestSwiftTestingMacrosParse(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("ParserTests.swift", `import Testing
+	entities, language, status := fixtureParser{}.ParseWithStatus("ParserTests.swift", `import Testing
 
 struct ParserTests {
     @Test func parsesValue() throws {
@@ -819,7 +819,7 @@ struct ParserTests {
 // for the 0.5.0 grammar. The blanking also removed the closing parens on that
 // line, which the 0.7.4 grammar then reports as a missing `)`.
 func TestSwiftLeadingOperatorContinuationParses(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("ExclusionTests.swift", `struct ExclusionTests {
+	_, language, status := fixtureParser{}.ParseWithStatus("ExclusionTests.swift", `struct ExclusionTests {
     @Test func rejectsAmbiguousName() {
         #expect(resolve(["a"], in: paths)
             == .ambiguous(["a": ["x/a", "y/a"]]))
@@ -838,7 +838,7 @@ func TestSwiftLeadingOperatorContinuationParses(t *testing.T) {
 // parameter list. Masking empty attribute calls (`@Option()`) for the 0.5.0
 // grammar also stripped that `()`, leaving an invalid parameter type.
 func TestSwiftAttributeBeforeEmptyFunctionTypeParses(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("TestUtils.swift", `public func assertNil<T>(block: @autoclosure() -> T?, _ message: String? = nil) {
+	_, language, status := fixtureParser{}.ParseWithStatus("TestUtils.swift", `public func assertNil<T>(block: @autoclosure() -> T?, _ message: String? = nil) {
     XCTAssert(block() == nil, message ?? "")
 }
 `)

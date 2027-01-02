@@ -1,5 +1,6 @@
 // Exercise the private transport with the same source and symbol metadata
 // on a cold run and a fully reused run, including zero-symbol importers.
+// Diagnostic-bearing sources are never published into the extraction pack.
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -33,15 +34,28 @@ fn provider(cached: Option<&[Value]>, malformed: bool) -> Vec<Value> {
     writeln!(
         input,
         "{}",
-        json!({"version":2,"key":"test","profile":"full","workers":3})
+        json!({"version":2,"key":"test","profile":"full","workers":3,"capture_facts":cached.is_none()})
     )
     .unwrap();
     let mut rows = cached.unwrap_or_default().iter().skip(1);
     for (path, language, text) in files {
-        let count = cached.map(|_| rows.next().unwrap()["count"].as_u64().unwrap());
-        writeln!(input,"{}",json!({"id":format!("file:{path}"),"path":path,"size":text.len(),"language":language,"skip":false,"cached":count})).unwrap();
+        let declarations = cached.map_or(0, |_| rows.next().unwrap()["count"].as_u64().unwrap());
+        let facts = cached
+            .and_then(|cold| {
+                cold.iter()
+                    .find(|row| row["record_type"] == "facts" && row["path"] == path)
+            })
+            .map(|row| &row["facts"]);
+        if cached.is_some() {
+            assert_eq!(facts.is_some(), path != "broken.ts", "{path}");
+        }
+        let count = facts.map(|_| declarations);
+        writeln!(input,"{}",json!({"id":format!("file:{path}"),"path":path,"size":text.len(),"language":language,"skip":false,"cached":count,"facts":facts})).unwrap();
         input.write_all(text.as_bytes()).unwrap();
-        for row in rows.by_ref().take(count.unwrap_or_default() as usize) {
+        for row in rows.by_ref().take(declarations as usize) {
+            if count.is_none() {
+                continue;
+            }
             // The host echoes each symbol alongside its private fields.
             let cached = json!({
                 "Symbol":row["symbol"], "Local":row["local"], "Bodyless":row["bodyless"],
@@ -63,25 +77,38 @@ fn provider(cached: Option<&[Value]>, malformed: bool) -> Vec<Value> {
     frames
 }
 
+fn replay(cold: &[Value], malformed: bool) {
+    let warm = provider(Some(cold), malformed);
+    assert_eq!(cold[0], json!([2, if malformed { 10 } else { 9 }]));
+    assert_eq!(warm[0], json!([2, if malformed { 10 } else { 9 }, 9]));
+    let mut captured = 0;
+    let expected: Vec<_> = cold[1..]
+        .iter()
+        .filter(|row| {
+            if row["record_type"] == "facts" {
+                captured += 1;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    assert_eq!(captured, 9);
+    assert_eq!(warm[1..].iter().collect::<Vec<_>>(), expected);
+}
+
 #[test]
 fn cached_symbols_keep_call_exclusions() {
     let cold = provider(None, false);
     assert_eq!(cold.last().unwrap()["failures"], json!([]));
-    let warm = provider(Some(&cold), false);
-    assert_eq!(warm[0], json!([2, 9, 9]));
-    assert_eq!(warm[1..], cold[1..]);
+    replay(&cold, false);
 }
 
 #[test]
-fn cached_diagnostics_are_owned_by_host() {
+fn uncached_diagnostics_survive_sibling_reuse() {
     let cold = provider(None, true);
-    let mut warm = provider(Some(&cold), true);
     let failures = &cold.last().unwrap()["failures"];
     assert_eq!(failures.as_array().unwrap().len(), 1);
     assert_eq!(failures[0]["file_path"], "broken.ts");
-    let cached = &mut warm.last_mut().unwrap()["failures"];
-    assert_eq!(*cached, json!([]));
-    // The host appends the diagnostics stored alongside cached symbols.
-    *cached = failures.clone();
-    assert_eq!(cold[1..], warm[1..]);
+    replay(&cold, true);
 }

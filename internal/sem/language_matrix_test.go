@@ -392,25 +392,21 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 
 func TestObjectiveCppLanguageTier(t *testing.T) {
 	const language = "Objective-C++"
-	{
-		const engine = "rust"
-
-		t.Run(engine, func(t *testing.T) {
-			const semantic = true
-			report := Capabilities()
-			if slices.Contains(report.SemanticLanguages, language) != semantic ||
-				slices.Contains(report.InventoryOnlyLanguages, language) == semantic ||
-				slices.Contains(report.RelationSupportByLanguage[language], "CALLS") != semantic ||
-				InventoryOnlyLanguage(language) == semantic {
-				t.Fatalf("%s reports inconsistent %s coverage", engine, language)
-			}
-			tiers := languageTiers(map[string]struct{}{language: {}})
-			want := "semantic"
-			if tiers[language] != want {
-				t.Fatalf("tier = %q, want %q", tiers[language], want)
-			}
-		})
-	}
+	t.Run("rust", func(t *testing.T) {
+		const semantic = true
+		report := Capabilities()
+		if slices.Contains(report.SemanticLanguages, language) != semantic ||
+			slices.Contains(report.InventoryOnlyLanguages, language) == semantic ||
+			slices.Contains(report.RelationSupportByLanguage[language], "CALLS") != semantic ||
+			InventoryOnlyLanguage(language) == semantic {
+			t.Fatalf("%s reports inconsistent %s coverage", "rust", language)
+		}
+		tiers := languageTiers(map[string]struct{}{language: {}})
+		want := "semantic"
+		if tiers[language] != want {
+			t.Fatalf("tier = %q, want %q", tiers[language], want)
+		}
+	})
 }
 
 // The public profile filter runs after native resolution. Checking only the
@@ -490,23 +486,19 @@ func TestObjectiveCppChangeParser(t *testing.T) {
 }
 
 func TestGoModuleRoutingAndCapabilities(t *testing.T) {
-	{
-		const engine = "rust"
-
-		const want = true
-		if spec, ok := languageForPath("sub/go.mod"); ok != want || ok && spec.language != "Go Module" {
-			t.Fatalf("%s go.mod routing = %q, %t", engine, spec.language, ok)
-		}
-		if _, ok := languageForPath("other.mod"); ok {
-			t.Fatalf("%s treated unrelated .mod file as a manifest", engine)
-		}
-		if _, eligible := sourceFileLanguage("sub/go.mod", ""); eligible {
-			t.Fatalf("%s counted go.mod as source in graph health", engine)
-		}
-		report := Capabilities()
-		if report.Engine != engine || slices.Contains(report.InventoryOnlyLanguages, "Go Module") != want {
-			t.Fatalf("%s Go Module capability disagrees with routing", engine)
-		}
+	const want = true
+	if spec, ok := languageForPath("sub/go.mod"); ok != want || ok && spec.language != "Go Module" {
+		t.Fatalf("%s go.mod routing = %q, %t", "rust", spec.language, ok)
+	}
+	if _, ok := languageForPath("other.mod"); ok {
+		t.Fatalf("%s treated unrelated .mod file as a manifest", "rust")
+	}
+	if _, eligible := sourceFileLanguage("sub/go.mod", ""); eligible {
+		t.Fatalf("%s counted go.mod as source in graph health", "rust")
+	}
+	report := Capabilities()
+	if report.Engine != "rust" || slices.Contains(report.InventoryOnlyLanguages, "Go Module") != want {
+		t.Fatalf("%s Go Module capability disagrees with routing", "rust")
 	}
 }
 

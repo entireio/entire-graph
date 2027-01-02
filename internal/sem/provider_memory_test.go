@@ -1,36 +1,41 @@
 package sem
 
 import (
-	"runtime"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// BenchmarkProviderTypeResolution isolates the full profile's evidence
-// indexes and signature edges from parsing, Git reads and the snapshot sink.
-// Each signature references the last symbol in the file.
+// BenchmarkProviderTypeResolution includes extraction and companion transport.
+// Every signature references the final type in the file.
 func BenchmarkProviderTypeResolution(b *testing.B) {
 	const functions = 1024
-	files := []FileRecord{{Path: "a.ts", ID: "file:a.ts", Language: "TypeScript"}}
-	records, _ := tf142r7TypeRecords(functions)
-	spec := resolveProfile(ProfileFull)
-	spec.callResolution = "none"
-	spec.relations = relationTypeSet("DEFINES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE")
-	read := func(string) (string, bool) { return "", false }
-
+	repo := b.TempDir()
+	var src strings.Builder
+	for i := range functions {
+		fmt.Fprintf(&src, "function F%d(x: Zzz): Zzz {return x}\n", i)
+	}
+	src.WriteString("interface Zzz { value: string }\n")
+	if err := os.WriteFile(filepath.Join(repo, "a.ts"), []byte(src.String()), 0600); err != nil {
+		b.Fatal(err)
+	}
 	b.ReportAllocs()
 	for b.Loop() {
-		byID, filesByID := recordIndexes(files, records, nil)
-		edges := 0
-		forEachRelation(b.Context(), "repo", files, records, read, nil, spec, 1, nil, func(r RelationRecord) {
-			if r.Type != "DEFINES" {
-				edges++
-			}
-		}, nil)
-		if edges != functions*3 {
-			b.Fatalf("got %d type edges, want %d", edges, functions*3)
+		snap, err := BuildProviderSnapshotWithOptions(b.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull, Workers: 1})
+		if err != nil {
+			b.Fatal(err)
 		}
-		runtime.KeepAlive(byID)
-		runtime.KeepAlive(filesByID)
+		counts := map[string]int{}
+		for _, r := range snap.Relations {
+			counts[r.Type]++
+		}
+		for _, kind := range []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"} {
+			if counts[kind] != functions {
+				b.Fatalf("%s: %d, want %d", kind, counts[kind], functions)
+			}
+		}
 	}
 }
 

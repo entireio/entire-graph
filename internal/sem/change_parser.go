@@ -39,12 +39,10 @@ func newChangeParser(ctx context.Context, deadline time.Time) (*changeParser, er
 		return nil, err
 	}
 	p := &changeParser{binary: binary, parent: ctx}
-	{
-		if deadline.IsZero() {
-			p.ctx, p.cancel = context.WithCancel(ctx)
-		} else {
-			p.ctx, p.cancel = context.WithDeadline(ctx, deadline)
-		}
+	if deadline.IsZero() {
+		p.ctx, p.cancel = context.WithCancel(ctx)
+	} else {
+		p.ctx, p.cancel = context.WithDeadline(ctx, deadline)
 	}
 	return p, nil
 }

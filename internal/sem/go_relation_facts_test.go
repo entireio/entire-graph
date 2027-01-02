@@ -1,8 +1,6 @@
 package sem
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,7 +13,7 @@ import (
 
 func assertGoRelationScannersEqual(t *testing.T, path, source string) (used, fallback int) {
 	t.Helper()
-	entities, language, _ := (TreeSitterParser{}).ParseWithStatus(path, source)
+	entities, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
 	for _, symbol := range entitySymbols("test", path, language, entities) {
 		if typeLikeKind(symbol.Kind) {
 			continue
@@ -175,49 +173,7 @@ func TestGoRelationFactsRepositoryDifferential(t *testing.T) {
 func TestGoRelationFactsRelationsMatchReference(t *testing.T) {
 	repo := writeProviderParallelFixture(t)
 	writeParallelSharedStateFixture(t, repo)
-	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	read := func(path string) (string, bool) {
-		content, err := os.ReadFile(filepath.Join(repo, path))
-		return string(content), err == nil
-	}
-	for _, profile := range []Profile{ProfileFull, ProfileFast, ProfileSyntaxOnly} {
-		t.Run(string(profile), func(t *testing.T) {
-			var reference []byte
-			for _, shared := range []bool{false, true} {
-				for _, workers := range []int{1, 8} {
-					spec := resolveProfile(profile)
-					if !shared {
-						spec.shareRelationFacts = false
-					}
-					records := map[string][]SymbolRecord{}
-					for _, symbol := range snapshot.Symbols {
-						records[symbol.FilePath] = append(records[symbol.FilePath], symbol)
-					}
-					var out bytes.Buffer
-					encoder := json.NewEncoder(&out)
-					if err := forEachRelation(t.Context(), "test", snapshot.Files, records, read, nil, spec, workers, nil,
-						func(record RelationRecord) {
-							if err := encoder.Encode(record); err != nil {
-								t.Error(err)
-							}
-						}, func(failure PartialFailure) { t.Errorf("unexpected failure: %+v", failure) }); err != nil {
-						t.Fatal(err)
-					}
-					if reference == nil {
-						reference = append([]byte(nil), out.Bytes()...)
-						if len(reference) == 0 {
-							t.Fatal("empty relation oracle")
-						}
-					} else if !bytes.Equal(reference, out.Bytes()) {
-						t.Fatalf("shared=%v workers=%d: %s", shared, workers, firstParallelMatrixDifference(reference, out.Bytes()))
-					}
-				}
-			}
-		})
-	}
+	assertCompanionRelationOrder(t, repo)
 }
 
 func TestGoRelationFactsActivationAndMasking(t *testing.T) {

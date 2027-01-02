@@ -41,7 +41,7 @@ func broken( {
 func TestParseStatusDefersGoGrammarGapToGoParser(t *testing.T) {
 	t.Parallel()
 
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("demo.go", goGrammarGapSource)
+	entities, language, status := fixtureParser{}.ParseWithStatus("demo.go", goGrammarGapSource)
 	if language != "Go" {
 		t.Fatalf("language = %q", language)
 	}
@@ -64,7 +64,7 @@ func TestParseStatusDefersGoGrammarGapToGoParser(t *testing.T) {
 		}
 	}
 
-	_, _, invalid := TreeSitterParser{}.ParseWithStatus("broken.go", goInvalidSource)
+	_, _, invalid := fixtureParser{}.ParseWithStatus("broken.go", goInvalidSource)
 	if !invalid.ParseError || invalid.GrammarGap || invalid.Code != "E_PARSE_ERROR" {
 		t.Fatalf("invalid Go reported as %+v, want E_PARSE_ERROR", invalid)
 	}
@@ -259,7 +259,7 @@ func lostAfterNew() {}
 func TestParseStatusKeepsParseErrorWhenGrammarGapLosesDeclarations(t *testing.T) {
 	t.Parallel()
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("lost.go", goGrammarGapLostSource)
+	entities, _, status := fixtureParser{}.ParseWithStatus("lost.go", goGrammarGapLostSource)
 	names := map[string]bool{}
 	for _, entity := range entities {
 		names[entity.Name] = true
@@ -305,7 +305,7 @@ func Free() {}
 	}
 	// The entities a clean parse of this exact file produces lose nothing, so
 	// the comparison agrees with the entity walk's own naming.
-	clean, _, status := TreeSitterParser{}.ParseWithStatus("demo.go", src)
+	clean, _, status := fixtureParser{}.ParseWithStatus("demo.go", src)
 	if status.ParseError {
 		t.Fatalf("fixture does not parse cleanly: %+v", status)
 	}

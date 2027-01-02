@@ -53,7 +53,6 @@ func languageForShebang(content string) (languageSpec, bool) {
 		return languageSpec{}, false
 	}
 	ext, ok := shebangInterpreterExtensions[interpreter]
-
 	if !ok {
 		return languageSpec{}, false
 	}

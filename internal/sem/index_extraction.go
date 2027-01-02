@@ -37,6 +37,7 @@ type indexExtraction struct {
 	priorResolutions int
 	incomplete       bool // A storage or memory limit prevented a complete replacement.
 	force            bool
+	initialOnly      bool
 	retry            bool
 	previous, next   map[string]declarationFrames
 	keys             map[string]string
@@ -239,7 +240,7 @@ func (c *indexExtraction) writePack(files map[string]declarationFrames) error {
 		}
 		return nil
 	}
-	if c.routedProfile == ProfileFull && c.incomplete {
+	if c.initialOnly || c.routedProfile == ProfileFull && c.incomplete {
 		// A concurrent writer may have published since start. Never replace
 		// its complete generation with a partial one, even on a cold cache.
 		return publishInitialPack(c.entry, encode)

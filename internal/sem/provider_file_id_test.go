@@ -19,7 +19,7 @@ func TestDefinitionsReuseCanonicalFileID(t *testing.T) {
 		{Path: path, ID: "synthetic"},
 		{Path: path},
 	} {
-		for _, mode := range []string{"compact", "structural", "fast", "full"} {
+		for _, mode := range []string{"compact", "structural"} {
 			t.Run(mode+"/"+file.ID, func(t *testing.T) {
 				var edges []RelationRecord
 				emit := func(edge RelationRecord) {
@@ -33,9 +33,7 @@ func TestDefinitionsReuseCanonicalFileID(t *testing.T) {
 					emitStructuralRelationsCompact(repo, files, compact, nil, emit)
 				case "structural":
 					emitStructuralRelations(repo, files, byFile, nil, emit)
-				default:
-					read := func(string) (string, bool) { return "", false }
-					forEachRelation(t.Context(), repo, files, byFile, read, nil, resolveProfile(Profile(mode)), 1, nil, emit, nil)
+
 				}
 				if len(edges) != len(records) {
 					t.Fatalf("got %d definitions, want %d", len(edges), len(records))
@@ -52,6 +50,36 @@ func TestDefinitionsReuseCanonicalFileID(t *testing.T) {
 					t.Fatal("definitions copied an existing canonical file ID")
 				}
 			})
+		}
+	}
+}
+
+func TestCompanionDefinitionsUseCanonicalFileID(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "definitions.go", "package p\nfunc One(){}\nfunc Two(){}\n")
+	for _, profile := range []Profile{ProfileFast, ProfileFull} {
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{}
+		for _, s := range snap.Symbols {
+			want[s.ID] = true
+		}
+		if len(want) < 2 || len(snap.Files) != 1 {
+			t.Fatalf("%s: missing declarations", profile)
+		}
+		for _, r := range snap.Relations {
+			if r.Type != "DEFINES" {
+				continue
+			}
+			if r.FromID != snap.Files[0].ID || !want[r.ToID] {
+				t.Fatalf("%s: %+v", profile, r)
+			}
+			delete(want, r.ToID)
+		}
+		if len(want) != 0 {
+			t.Fatalf("%s: missing definitions %v", profile, want)
 		}
 	}
 }

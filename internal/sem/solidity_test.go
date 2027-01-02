@@ -16,66 +16,62 @@ func TestSolidityEngineProfiles(t *testing.T) {
 		}
 		writeFile(t, repo, file, string(data))
 	}
-	{
-		const engine = "rust"
+	t.Run("rust", func(t *testing.T) {
+		tier := "inventory-only"
+		wantRelations := []string{"CONTAINS", "DEFINES"}
+		{
+			tier = "semantic"
+			wantRelations = []string{"CALLS", "CONTAINS", "DEFINES", "EMITS", "IMPORTS", "INHERITS", "USES_TYPE"}
+		}
+		if got := Capabilities().RelationSupportByLanguage["Solidity"]; !slices.Equal(got, wantRelations) {
+			t.Fatalf("Solidity capability mismatch: %v", got)
+		}
+		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+			snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.Header.LanguageTiers["Solidity"] != tier {
+				t.Fatalf("%s: tiers %v", profile, snap.Header.LanguageTiers)
+			}
 
-		t.Run(engine, func(t *testing.T) {
-			tier := "inventory-only"
-			wantRelations := []string{"CONTAINS", "DEFINES"}
-			{
-				tier = "semantic"
-				wantRelations = []string{"CALLS", "CONTAINS", "DEFINES", "EMITS", "IMPORTS", "INHERITS", "USES_TYPE"}
+			names := map[string]string{}
+			for _, file := range snap.Files {
+				names[file.ID] = file.Path
 			}
-			if got := Capabilities().RelationSupportByLanguage["Solidity"]; !slices.Equal(got, wantRelations) {
-				t.Fatalf("Solidity capability mismatch: %v", got)
+			for _, symbol := range snap.Symbols {
+				names[symbol.ID] = symbol.QualifiedName
 			}
-			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
-				if err != nil {
-					t.Fatal(err)
+			var got, want []string
+			for _, edge := range snap.Relations {
+				if edge.Type == "CONTAINS" || edge.Type == "DEFINES" {
+					continue
 				}
-				if snap.Header.LanguageTiers["Solidity"] != tier {
-					t.Fatalf("%s: tiers %v", profile, snap.Header.LanguageTiers)
-				}
-
-				names := map[string]string{}
-				for _, file := range snap.Files {
-					names[file.ID] = file.Path
-				}
-				for _, symbol := range snap.Symbols {
-					names[symbol.ID] = symbol.QualifiedName
-				}
-				var got, want []string
-				for _, edge := range snap.Relations {
-					if edge.Type == "CONTAINS" || edge.Type == "DEFINES" {
-						continue
-					}
-					got = append(got, names[edge.FromID]+" "+edge.Type+" "+names[edge.ToID])
-				}
-				if profile != ProfileSyntaxOnly {
-					want = []string{
-						"Vault.sol IMPORTS Base.sol",
-						"Vault.sol IMPORTS Check.sol",
-						"Vault.sol IMPORTS Numbers.sol",
-						"Vault.deposit CALLS Vault.active",
-						"Vault.deposit CALLS check",
-						"Vault.deposit CALLS Base.deposit",
-						"Vault.deposit CALLS Vault.record",
-						"Vault.deposit CALLS Numbers.twice",
-						"Vault.record CALLS Sink.save",
-					}
-				}
-				if profile == ProfileFull {
-					want = append(want, "Vault INHERITS Base", "Vault USES_TYPE Numbers", "Vault.record EMITS Vault.Saved")
-				}
-				slices.Sort(got)
-				slices.Sort(want)
-				if !slices.Equal(got, want) {
-					t.Errorf("%s: got %v, want %v", profile, got, want)
+				got = append(got, names[edge.FromID]+" "+edge.Type+" "+names[edge.ToID])
+			}
+			if profile != ProfileSyntaxOnly {
+				want = []string{
+					"Vault.sol IMPORTS Base.sol",
+					"Vault.sol IMPORTS Check.sol",
+					"Vault.sol IMPORTS Numbers.sol",
+					"Vault.deposit CALLS Vault.active",
+					"Vault.deposit CALLS check",
+					"Vault.deposit CALLS Base.deposit",
+					"Vault.deposit CALLS Vault.record",
+					"Vault.deposit CALLS Numbers.twice",
+					"Vault.record CALLS Sink.save",
 				}
 			}
-		})
-	}
+			if profile == ProfileFull {
+				want = append(want, "Vault INHERITS Base", "Vault USES_TYPE Numbers", "Vault.record EMITS Vault.Saved")
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: got %v, want %v", profile, got, want)
+			}
+		}
+	})
 }
 
 func TestSolidityCachedCaller(t *testing.T) {

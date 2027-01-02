@@ -24,73 +24,6 @@ var (
 	zigDottedCallRe      = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)+)\s*\(`)
 )
 
-func clojureCallIdentifiers(content string) map[string]struct{} {
-	stripped := stripCodeLiteralsAndComments(content)
-	out := map[string]struct{}{}
-	for _, match := range clojureCallHeadRe.FindAllStringSubmatch(stripped, -1) {
-		if len(match) < 2 {
-			continue
-		}
-		name := clojureCallableName(match[1])
-		if name == "" || clojureCallNameIgnored(name) {
-			continue
-		}
-		out[name] = struct{}{}
-	}
-	return out
-}
-
-func clojureCallableName(name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return ""
-	}
-	if strings.Contains(name, "/") {
-		parts := strings.Split(name, "/")
-		name = parts[len(parts)-1]
-	}
-	return strings.Trim(name, ".")
-}
-
-func clojureCallNameIgnored(name string) bool {
-	switch name {
-	case ".", "..", "->", "->>", "as->", "case", "catch", "comment", "cond", "cond->", "cond->>", "def", "defmacro", "defmethod", "defmulti", "defn", "defn-", "defonce", "defprotocol", "defrecord", "deftype", "do", "doseq", "dotimes", "doto", "extend-protocol", "extend-type", "finally", "fn", "for", "if", "if-let", "if-not", "import", "let", "letfn", "loop", "new", "ns", "quote", "recur", "require", "set!", "throw", "try", "use", "var", "when", "when-let", "when-not", "while", "with-open":
-		return true
-	default:
-		return strings.HasPrefix(name, ":")
-	}
-}
-
-func sqlCallIdentifiers(content string) map[string]struct{} {
-	stripped := stripSQLComments(content)
-	out := map[string]struct{}{}
-	for _, match := range sqlRoutineCallRe.FindAllStringSubmatch(stripped, -1) {
-		if len(match) < 2 {
-			continue
-		}
-		name := normalizeSQLDottedName(match[1])
-		if strings.Contains(name, ".") {
-			parts := strings.Split(name, ".")
-			name = parts[len(parts)-1]
-		}
-		name = strings.TrimSpace(name)
-		if name == "" || sqlCallNameIgnored(name) {
-			continue
-		}
-		out[name] = struct{}{}
-	}
-	return out
-}
-
-func sqlCallNameIgnored(name string) bool {
-	switch strings.ToLower(name) {
-	case "array", "cast", "coalesce", "count", "date_part", "exists", "extract", "function", "greatest", "if", "least", "lower", "max", "min", "nullif", "procedure", "sum", "upper", "values":
-		return true
-	default:
-		return false
-	}
-}
-
 func jsCallableArgumentIdentifiers(content string) map[string]struct{} {
 	stripped := stripCodeLiteralsAndComments(content)
 	out := map[string]struct{}{}
@@ -166,69 +99,6 @@ func jsCallableArgumentIgnored(name string) bool {
 	default:
 		return false
 	}
-}
-
-func juliaCallIdentifiers(content string) map[string]struct{} {
-	stripped := maskJuliaLiteralsAndComments(content)
-	out := map[string]struct{}{}
-	for _, match := range juliaCallRe.FindAllStringSubmatchIndex(stripped, -1) {
-		if len(match) < 4 {
-			continue
-		}
-		name := stripped[match[2]:match[3]]
-		if juliaCallNameIgnored(stripped, match[2], name) {
-			continue
-		}
-		out[name] = struct{}{}
-	}
-	return out
-}
-
-func juliaCallNameIgnored(content string, start int, name string) bool {
-	for i := start - 1; i >= 0; i-- {
-		switch content[i] {
-		case ' ', '\t':
-			continue
-		case '.':
-			return true
-		default:
-			i = -1
-		}
-	}
-	switch strings.TrimSuffix(name, "!") {
-	case "begin", "catch", "do", "else", "elseif", "end", "finally", "for", "function", "if", "let", "macro", "quote", "return", "try", "while":
-		return true
-	default:
-		return false
-	}
-}
-
-func maskJuliaLiteralsAndComments(content string) string {
-	bytes := []byte(stripCodeLiteralsAndComments(content))
-	for i := 0; i < len(bytes); i++ {
-		if bytes[i] != '#' {
-			continue
-		}
-		if i+1 < len(bytes) && bytes[i+1] == '=' {
-			j := i + 2
-			for j+1 < len(bytes) && !(bytes[j] == '=' && bytes[j+1] == '#') {
-				j++
-			}
-			if j+1 < len(bytes) {
-				j += 2
-			}
-			maskBytes(bytes, i, j)
-			i = j - 1
-			continue
-		}
-		j := i + 1
-		for j < len(bytes) && bytes[j] != '\n' && bytes[j] != '\r' {
-			j++
-		}
-		maskBytes(bytes, i, j)
-		i = j
-	}
-	return string(bytes)
 }
 
 func fsharpDottedCallIdentifiers(content string) map[string]struct{} {
@@ -483,29 +353,6 @@ func fsharpDottedApplyIgnored(content string, start int) bool {
 	}
 }
 
-func luaDottedCallIdentifiers(content string) map[string]struct{} {
-	return dottedCallIdentifiers(maskLuaLiteralsAndComments(content), luaDottedCallRe)
-}
-
-func zigDottedCallIdentifiers(content string) map[string]struct{} {
-	return dottedCallIdentifiers(stripCodeLiteralsAndComments(content), zigDottedCallRe)
-}
-
-func dottedCallIdentifiers(content string, pattern *regexp.Regexp) map[string]struct{} {
-	out := map[string]struct{}{}
-	for _, match := range pattern.FindAllStringSubmatch(content, -1) {
-		if len(match) < 2 {
-			continue
-		}
-		name := lastDottedCallSegment(match[1])
-		if name == "" {
-			continue
-		}
-		out[name] = struct{}{}
-	}
-	return out
-}
-
 func lastDottedCallSegment(name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -518,41 +365,6 @@ func lastDottedCallSegment(name string) string {
 		return ""
 	}
 	return strings.TrimSpace(fields[len(fields)-1])
-}
-
-func maskLuaLiteralsAndComments(content string) string {
-	bytes := []byte(content)
-	for i := 0; i < len(bytes); i++ {
-		switch bytes[i] {
-		case '"', '\'':
-			quote := bytes[i]
-			for j := i + 1; j < len(bytes); j++ {
-				if bytes[j] == '\n' || bytes[j] == '\r' {
-					i = j
-					break
-				}
-				if bytes[j] == '\\' {
-					j++
-					continue
-				}
-				if bytes[j] == quote {
-					maskBytes(bytes, i, j+1)
-					i = j
-					break
-				}
-			}
-		case '-':
-			if i+1 < len(bytes) && bytes[i+1] == '-' {
-				j := i + 2
-				for j < len(bytes) && bytes[j] != '\n' && bytes[j] != '\r' {
-					j++
-				}
-				maskBytes(bytes, i, j)
-				i = j
-			}
-		}
-	}
-	return string(bytes)
 }
 
 func objectiveCMessageReceiverCalls(content string) []receiverCall {

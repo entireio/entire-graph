@@ -145,7 +145,7 @@ fn main() {}
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			entities, language, status := TreeSitterParser{}.ParseWithStatus("regression.rs", tc.source)
+			entities, language, status := fixtureParser{}.ParseWithStatus("regression.rs", tc.source)
 			if language != "Rust" || status.ParseError || status.Code != "" {
 				t.Fatalf("language=%q status=%+v", language, status)
 			}
@@ -172,7 +172,7 @@ func TestRustSplitInnerAttributeAfterTrivia(t *testing.T) {
 		"/* outer /* nested */ end */\n", "// #!\n/* note */ ",
 	} {
 		source := prefix + "#!\n[allow(dead_code)]\nfn keep() {}\n"
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("attr.rs", source)
+		entities, _, status := fixtureParser{}.ParseWithStatus("attr.rs", source)
 		if status.ParseError || status.Code != "" || len(entities) != 1 || entities[0].Name != "keep" ||
 			entities[0].StartLine != strings.Count(prefix, "\n")+3 {
 			t.Errorf("prefix %q: status=%+v entities=%+v", prefix, status, entities)

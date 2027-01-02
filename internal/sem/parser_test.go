@@ -2,9 +2,7 @@ package sem
 
 import (
 	"context"
-	sqlgrammar "github.com/entireio/entire-graph/internal/sem/grammars/sql"
-	treesittertsx "github.com/smacker/go-tree-sitter/typescript/tsx"
-	"path/filepath"
+	"time"
 
 	"strings"
 	"testing"
@@ -20,7 +18,7 @@ def validate_token(token: str) -> bool:
 async def refresh_token(token):
     return token
 `
-	entities, language := TreeSitterParser{}.Parse("auth.py", input)
+	entities, language := fixtureParser{}.Parse("auth.py", input)
 	if language != "Python" {
 		t.Fatalf("language = %q", language)
 	}
@@ -39,7 +37,7 @@ async def refresh_token(token):
 }
 
 func TestCompareSignatureBodyRenameAddRemove(t *testing.T) {
-	before, _ := TreeSitterParser{}.Parse("auth.py", `def validate_token(token):
+	before, _ := fixtureParser{}.Parse("auth.py", `def validate_token(token):
     return bool(token)
 
 def old_name(value):
@@ -48,7 +46,7 @@ def old_name(value):
 def removed():
     return False
 `)
-	after, _ := TreeSitterParser{}.Parse("auth.py", `def validate_token(token, *, issuer=None):
+	after, _ := fixtureParser{}.Parse("auth.py", `def validate_token(token, *, issuer=None):
     return bool(token)
 
 def new_name(value):
@@ -139,7 +137,7 @@ jobs:
 	}
 
 	for _, tt := range tests {
-		entities, language := TreeSitterParser{}.Parse(tt.path, tt.input)
+		entities, language := fixtureParser{}.Parse(tt.path, tt.input)
 		if language != tt.language {
 			t.Fatalf("%s language = %q", tt.path, language)
 		}
@@ -156,7 +154,7 @@ jobs:
 }
 
 func TestTreeSitterParserTypeScriptExportedFactoryVariables(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("slice.ts", `function buildCreateSlice() {
+	entities, language := fixtureParser{}.Parse("slice.ts", `function buildCreateSlice() {
   return function createSlice() {}
 }
 
@@ -183,7 +181,7 @@ const internalSlice = buildCreateSlice()
 }
 
 func TestTreeSitterParserCMasksBSDMacros(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("server.c", `#include "tmux.h"
+	entities, language, status := fixtureParser{}.ParseWithStatus("server.c", `#include "tmux.h"
 
 TAILQ_HEAD(clients, client);
 RB_GENERATE_STATIC(args_tree, args_entry, entry,
@@ -254,7 +252,7 @@ server_loop(void)
 }
 
 func TestTreeSitterParserCMasksPostgresMacros(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("verify_nbtree.c", `#include "postgres.h"
+	entities, language, status := fixtureParser{}.ParseWithStatus("verify_nbtree.c", `#include "postgres.h"
 
 PG_MODULE_MAGIC_EXT(
 					.name = "amcheck",
@@ -288,7 +286,7 @@ check_all(List *items)
 }
 
 func TestTreeSitterParserCMasksMultilineAttributes(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("xmalloc.h", `#ifndef XMALLOC_H
+	_, language, status := fixtureParser{}.ParseWithStatus("xmalloc.h", `#ifndef XMALLOC_H
 #define XMALLOC_H
 
 int xasprintf(char **, const char *, ...)
@@ -311,7 +309,7 @@ __attribute__((weak)) extern int LLVMFuzzerInitialize(int *argc, char ***argv);
 }
 
 func TestTreeSitterParserCMasksPreprocessorAlternates(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("utf8.c", `static void
+	_, language, status := fixtureParser{}.ParseWithStatus("utf8.c", `static void
 utf8_add_to_width_cache(void)
 {
 #ifdef HAVE_UTF8PROC
@@ -332,7 +330,7 @@ utf8_add_to_width_cache(void)
 }
 
 func TestTreeSitterParserCMasksBSDTreeTables(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("utf8.c", `#include "tmux.h"
+	_, language, status := fixtureParser{}.ParseWithStatus("utf8.c", `#include "tmux.h"
 
 struct utf8_width_item {
 	wchar_t wc;
@@ -403,7 +401,7 @@ utf8_add_to_width_cache(const char *s)
 }
 
 func TestTreeSitterParserBashMasksHereDocPipelines(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("regress.sh", `#!/bin/sh
+	entities, language, status := fixtureParser{}.ParseWithStatus("regress.sh", `#!/bin/sh
 
 cat <<EOF|cmp -s $TMP - || exit 1
 expected
@@ -434,7 +432,7 @@ query_decrpm() {
 }
 
 func TestTreeSitterParserZshParsesCompletionExpansions(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("completion.zsh", `#compdef base-test
+	entities, language, status := fixtureParser{}.ParseWithStatus("completion.zsh", `#compdef base-test
 
 __base-test_complete() {
     local -ar non_empty_completions=("${@:#(|:*)}")
@@ -472,7 +470,7 @@ __base-test_cursor_index_in_current_word() {
 }
 
 func TestTreeSitterParserJavaScriptAssignmentMethodEntities(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("application.js", `var app = exports = module.exports = {};
+	entities, language := fixtureParser{}.Parse("application.js", `var app = exports = module.exports = {};
 
 app.init = function init() {
   this.ready = true;
@@ -504,7 +502,7 @@ res.json = function json(obj) {
 }
 
 func TestTreeSitterParserTypeScriptExportedVariablesSurviveParseRecovery(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("slice.ts", `type Broken = <
+	entities, language, status := fixtureParser{}.ParseWithStatus("slice.ts", `type Broken = <
 
 export const createSlice = /* @__PURE__ */ buildCreateSlice()
 `)
@@ -523,7 +521,7 @@ export const createSlice = /* @__PURE__ */ buildCreateSlice()
 }
 
 func TestTreeSitterParserParseErrorDetailIncludesLocation(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("slice.ts", `type Broken = <
+	_, language, status := fixtureParser{}.ParseWithStatus("slice.ts", `type Broken = <
 
 export const createSlice = /* @__PURE__ */ buildCreateSlice()
 `)
@@ -539,7 +537,7 @@ export const createSlice = /* @__PURE__ */ buildCreateSlice()
 }
 
 func TestTreeSitterParserTypeScriptMasksGeneratedKeywordProperties(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("types.generated.ts", `export type IdQueryType = {
+	entities, language, status := fixtureParser{}.ParseWithStatus("types.generated.ts", `export type IdQueryType = {
   equals?: Maybe<Scalars['ID']>
   in?: Maybe<Scalars['ID']>
   notIn?: Maybe<Scalars['ID']>
@@ -557,7 +555,7 @@ func TestTreeSitterParserTypeScriptMasksGeneratedKeywordProperties(t *testing.T)
 }
 
 func TestTreeSitterParserTypeScriptMasksStaticAccessorMethod(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("index.d.ts", `export class AxiosHeaders {
+	entities, language, status := fixtureParser{}.ParseWithStatus("index.d.ts", `export class AxiosHeaders {
   static from(thing?: AxiosHeaders | string): AxiosHeaders;
   static accessor(header: string | string[]): AxiosHeaders;
 }
@@ -654,11 +652,11 @@ func TestTreeSitterParserTypeScriptStaticAccessorMaskPreservesFollowingEntity(t 
 	oneSpace := "class C {\n  static accessor() { return 1; }\n  bar() { return 42; }\n}\n"
 	twoSpace := "class C {\n  static  accessor() { return 1; }\n  bar() { return 42; }\n}\n"
 
-	oneEntities, _, oneStatus := TreeSitterParser{}.ParseWithStatus("c.ts", oneSpace)
+	oneEntities, _, oneStatus := fixtureParser{}.ParseWithStatus("c.ts", oneSpace)
 	if oneStatus.ParseError {
 		t.Fatalf("one-space parse error: %#v", oneStatus)
 	}
-	twoEntities, _, twoStatus := TreeSitterParser{}.ParseWithStatus("c.ts", twoSpace)
+	twoEntities, _, twoStatus := fixtureParser{}.ParseWithStatus("c.ts", twoSpace)
 	if twoStatus.ParseError {
 		t.Fatalf("two-space parse error: %#v", twoStatus)
 	}
@@ -683,7 +681,7 @@ func TestTreeSitterParserTypeScriptStaticAccessorMaskPreservesFollowingEntity(t 
 }
 
 func TestTreeSitterParserTypeScriptMasksGenericCallableTypeSignatures(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("callable.ts", `export interface TakePattern<State> {
+	_, language, status := fixtureParser{}.ParseWithStatus("callable.ts", `export interface TakePattern<State> {
   <Predicate extends AnyListenerPredicate<State>>(
     predicate: Predicate,
   ): TakePatternOutputWithoutTimeout<State, Predicate>
@@ -702,7 +700,7 @@ func TestTreeSitterParserTypeScriptMasksGenericCallableTypeSignatures(t *testing
 }
 
 func TestTreeSitterParserTypeScriptMasksCallableSelectorReturnSignatures(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("combineSlices.ts", `export interface CombinedSliceReducer<DeclaredState, InitialState> {
+	_, language, status := fixtureParser{}.ParseWithStatus("combineSlices.ts", `export interface CombinedSliceReducer<DeclaredState, InitialState> {
   selector: {
     <Selector extends (state: DeclaredState, ...args: any[]) => unknown>(
       selectorFn: Selector,
@@ -725,7 +723,7 @@ func TestTreeSitterParserTypeScriptMasksCallableSelectorReturnSignatures(t *test
 }
 
 func TestTreeSitterParserTypeScriptMasksNamedGenericTypeMembers(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("createAsyncThunk.ts", `type CreateAsyncThunk<CurriedThunkApiConfig extends AsyncThunkConfig> =
+	_, language, status := fixtureParser{}.ParseWithStatus("createAsyncThunk.ts", `type CreateAsyncThunk<CurriedThunkApiConfig extends AsyncThunkConfig> =
   CreateAsyncThunkFunction<CurriedThunkApiConfig> & {
     withTypes<ThunkApiConfig extends AsyncThunkConfig>(): CreateAsyncThunk<
       OverrideThunkApiConfigs<CurriedThunkApiConfig, ThunkApiConfig>
@@ -741,7 +739,7 @@ func TestTreeSitterParserTypeScriptMasksNamedGenericTypeMembers(t *testing.T) {
 }
 
 func TestTreeSitterParserTypeScriptMasksAdjacentGenericCallableTypeAliases(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("createAsyncThunk.ts", `export type CreateAsyncThunkFunction<
+	_, language, status := fixtureParser{}.ParseWithStatus("createAsyncThunk.ts", `export type CreateAsyncThunkFunction<
   CurriedThunkApiConfig extends AsyncThunkConfig,
 > = {
   <Returned, ThunkArg = void>(
@@ -788,7 +786,7 @@ type CreateAsyncThunk<CurriedThunkApiConfig extends AsyncThunkConfig> =
 }
 
 func TestTreeSitterParserTypeScriptMasksNestedGenericCallableOverloads(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("listenerMiddleware/types.ts", `export type AddListenerOverloads<Return, AdditionalOptions = unknown> = {
+	_, language, status := fixtureParser{}.ParseWithStatus("listenerMiddleware/types.ts", `export type AddListenerOverloads<Return, AdditionalOptions = unknown> = {
   <
     MiddlewareActionType extends UnknownAction,
     ListenerPredicateType extends ListenerPredicate<MiddlewareActionType>,
@@ -826,7 +824,7 @@ func TestTreeSitterParserTypeScriptMasksNestedGenericCallableOverloads(t *testin
 }
 
 func TestTreeSitterParserTypeScriptDoesNotMaskRuntimeGenericArrows(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("runtime.ts", `export const prepareAutoBatched =
+	_, language, status := fixtureParser{}.ParseWithStatus("runtime.ts", `export const prepareAutoBatched =
   <T>() =>
   (payload: T): { payload: T; meta: unknown } => ({
     payload,
@@ -846,7 +844,7 @@ const memoizeSpy = vi.fn(
 }
 
 func TestTreeSitterParserTypeScriptDoesNotMaskTemplateHTML(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("docusaurus.config.ts", "const config = {\n  html: `\n    <a href=\"https://www.netlify.com\">\n      <img src=\"badge.svg\" />\n    </a>\n  `,\n}\n")
+	_, language, status := fixtureParser{}.ParseWithStatus("docusaurus.config.ts", "const config = {\n  html: `\n    <a href=\"https://www.netlify.com\">\n      <img src=\"badge.svg\" />\n    </a>\n  `,\n}\n")
 	if language != "TypeScript" {
 		t.Fatalf("language = %q", language)
 	}
@@ -856,7 +854,7 @@ func TestTreeSitterParserTypeScriptDoesNotMaskTemplateHTML(t *testing.T) {
 }
 
 func TestTreeSitterParserJavaMasksAnnotatedVarargs(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("ClassUtils.java", `package org.junit.platform.commons.util;
+	entities, language, status := fixtureParser{}.ParseWithStatus("ClassUtils.java", `package org.junit.platform.commons.util;
 
 class ClassUtils {
   public static String nullSafeToString(@Nullable Class<?> @Nullable... classes) {
@@ -879,7 +877,7 @@ class ClassUtils {
 }
 
 func TestTreeSitterParserJavaMasksModuleImports(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("JUnitRunModule.java", `package p;
+	entities, language, status := fixtureParser{}.ParseWithStatus("JUnitRunModule.java", `package p;
 
 import module org.junit.jupiter.api;
 
@@ -947,11 +945,11 @@ func TestTreeSitterParserJavaModuleImportMaskPreservesFollowingEntity(t *testing
 	oneSpace := "import module java.base;\nclass C {\n  int bar() { return 42; }\n}\n"
 	multiSpace := "import module   java.base;\nclass C {\n  int bar() { return 42; }\n}\n"
 
-	oneEntities, _, oneStatus := TreeSitterParser{}.ParseWithStatus("C.java", oneSpace)
+	oneEntities, _, oneStatus := fixtureParser{}.ParseWithStatus("C.java", oneSpace)
 	if oneStatus.ParseError {
 		t.Fatalf("one-space parse error: %#v", oneStatus)
 	}
-	multiEntities, _, multiStatus := TreeSitterParser{}.ParseWithStatus("C.java", multiSpace)
+	multiEntities, _, multiStatus := fixtureParser{}.ParseWithStatus("C.java", multiSpace)
 	if multiStatus.ParseError {
 		t.Fatalf("multi-space parse error: %#v", multiStatus)
 	}
@@ -976,7 +974,7 @@ func TestTreeSitterParserJavaModuleImportMaskPreservesFollowingEntity(t *testing
 }
 
 func TestTreeSitterParserGroovyMasksQuotedMethodNames(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("GroovyAssertEqualsTests.groovy", `package org.junit.jupiter.api
+	entities, language, status := fixtureParser{}.ParseWithStatus("GroovyAssertEqualsTests.groovy", `package org.junit.jupiter.api
 
 class GroovyAssertEqualsTests {
     @Test
@@ -1002,7 +1000,7 @@ class GroovyAssertEqualsTests {
 }
 
 func TestTreeSitterParserGroovyMasksJavaStyleCasts(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("PrimitiveAndWrapperTypeHelpers.groovy", `package org.junit.jupiter.api
+	entities, language, status := fixtureParser{}.ParseWithStatus("PrimitiveAndWrapperTypeHelpers.groovy", `package org.junit.jupiter.api
 
 class PrimitiveAndWrapperTypeHelpers {
     static char c(int number) {
@@ -1026,7 +1024,7 @@ class PrimitiveAndWrapperTypeHelpers {
 }
 
 func TestTreeSitterParserKotlinMasksSuspendLambdaInvocation(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("KotlinAssertionsTests.kt", `import kotlinx.coroutines.runBlocking
+	entities, language, status := fixtureParser{}.ParseWithStatus("KotlinAssertionsTests.kt", `import kotlinx.coroutines.runBlocking
 
 fun expectedContextExceptionTesting() =
     runBlocking<Unit> {
@@ -1047,7 +1045,7 @@ fun expectedContextExceptionTesting() =
 }
 
 func TestTreeSitterParserKotlinMasksMultiDollarStrings(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("GenerateJreRelatedSourceCode.kt", `fun render(year: String): String {
+	_, language, status := fixtureParser{}.ParseWithStatus("GenerateJreRelatedSourceCode.kt", `fun render(year: String): String {
     return licenseHeader.replace($$"$YEAR", year)
 }
 `)
@@ -1060,7 +1058,7 @@ func TestTreeSitterParserKotlinMasksMultiDollarStrings(t *testing.T) {
 }
 
 func TestTreeSitterParserKotlinMasksGradleListOptionAssignment(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("documentation.gradle.kts", `tasks.withType<Javadoc>().configureEach {
+	_, language, status := fixtureParser{}.ParseWithStatus("documentation.gradle.kts", `tasks.withType<Javadoc>().configureEach {
     (this as StandardJavadocDocletOptions).apply {
         addMultilineStringsOption("tag").value = listOf(
             "apiNote:a:API Note:",
@@ -1079,7 +1077,7 @@ func TestTreeSitterParserKotlinMasksGradleListOptionAssignment(t *testing.T) {
 }
 
 func TestTreeSitterParserKotlinMasksGradleOptionValueMapAssignment(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("documentation.gradle.kts", `tasks.withType<Javadoc>().configureEach {
+	_, language, status := fixtureParser{}.ParseWithStatus("documentation.gradle.kts", `tasks.withType<Javadoc>().configureEach {
     (this as StandardJavadocDocletOptions).apply {
         addStringsOption("-module", ",").value = modularProjects.map { it.javaModuleName }
         use(true)
@@ -1095,7 +1093,7 @@ func TestTreeSitterParserKotlinMasksGradleOptionValueMapAssignment(t *testing.T)
 }
 
 func TestTreeSitterParserKotlinMasksGradleWhenGetOrElse(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("junitbuild.publishing-conventions.gradle.kts", `val jupiterProjects = listOf<Project>()
+	_, language, status := fixtureParser{}.ParseWithStatus("junitbuild.publishing-conventions.gradle.kts", `val jupiterProjects = listOf<Project>()
 
 group = buildParameters.publishing.group
     .getOrElse(when (project) {
@@ -1112,7 +1110,7 @@ group = buildParameters.publishing.group
 }
 
 func TestTreeSitterParserKotlinMasksModernCallAndAnnotationSyntax(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("KoinModern.kt", `import kotlin.reflect.KClass
+	entities, language, status := fixtureParser{}.ParseWithStatus("KoinModern.kt", `import kotlin.reflect.KClass
 
 @Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)
 public annotation class Single(val binds: Array<KClass<*>> = [], val createdAtStart: Boolean = false)
@@ -1149,7 +1147,7 @@ private fun Koin.checkDefinition(allParameters: ParametersBinding) {
 }
 
 func TestTreeSitterParserKotlinMasksGradleAllOpenBlock(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("benchmark.gradle.kts", `plugins {
+	_, language, status := fixtureParser{}.ParseWithStatus("benchmark.gradle.kts", `plugins {
     kotlin("jvm")
 }
 
@@ -1172,7 +1170,7 @@ benchmark {
 }
 
 func TestTreeSitterParserYAMLMasksAntoraPlaceholders(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("antora-playbook.yml", `antora:
+	entities, language, status := fixtureParser{}.ParseWithStatus("antora-playbook.yml", `antora:
   extensions:
   - '@antora/collector-extension'
 content:
@@ -1196,7 +1194,7 @@ ui:
 }
 
 func TestTreeSitterParserYAMLMasksQuotedMappingKeys(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("mkdocs.yml", `nav:
+	entities, language, status := fixtureParser{}.ParseWithStatus("mkdocs.yml", `nav:
   - API Documentation:
       - macros:
           - 'NLOHMANN_DEFINE_DERIVED_TYPE_INTRUSIVE, NLOHMANN_DEFINE_DERIVED_TYPE_INTRUSIVE_WITH_DEFAULT, NLOHMANN_DEFINE_DERIVED_TYPE_INTRUSIVE_ONLY_SERIALIZE, NLOHMANN_DEFINE_DERIVED_TYPE_NON_INTRUSIVE, NLOHMANN_DEFINE_DERIVED_TYPE_NON_INTRUSIVE_WITH_DEFAULT, NLOHMANN_DEFINE_DERIVED_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE': api/macros/nlohmann_define_derived_type.md
@@ -1220,7 +1218,7 @@ func TestTreeSitterParserCSharp13SyntaxParses(t *testing.T) {
 	// `field` keyword. Regression: dotnet/runtime Task.cs lost its
 	// top-level `class Task` symbol and every member after the first
 	// `params ReadOnlySpan<Task>` overload.
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("Scheduler.cs", `namespace Runtime.Tasks;
+	entities, language, status := fixtureParser{}.ParseWithStatus("Scheduler.cs", `namespace Runtime.Tasks;
 
 public partial class Scheduler(string name) : SchedulerBase(name)
 {
@@ -1260,7 +1258,7 @@ func TestTreeSitterParserCSharpPointerDerefCastMasked(t *testing.T) {
 	// Prefix dereference of a pointer cast (`*(T*)&x`) is the one unsafe
 	// construct the C# 13 grammar still rejects; the masker blanks the
 	// `*`s so the rest of the method parses.
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("Cache.cs", `public class Cache
+	entities, language, status := fixtureParser{}.ParseWithStatus("Cache.cs", `public class Cache
 {
     public unsafe Task<TResult> Fetch<TResult>(TResult result)
     {
@@ -1295,7 +1293,7 @@ func TestTreeSitterParserCSharpPointerDerefCastMasked(t *testing.T) {
 func TestTreeSitterParserCSharpErrorNodeDoesNotSuppressSiblings(t *testing.T) {
 	// Even when a member fails to parse, the enclosing class, its other
 	// members, and later top-level declarations must still be extracted.
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("Salvage.cs", `namespace Demo.Space
+	entities, language, status := fixtureParser{}.ParseWithStatus("Salvage.cs", `namespace Demo.Space
 {
     public partial class Container
     {
@@ -1336,7 +1334,7 @@ func TestTreeSitterParserCSharpErrorNodeDoesNotSuppressSiblings(t *testing.T) {
 }
 
 func TestTreeSitterParserCSharpMasksPreprocessorAndPrimaryConstructors(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("WrappedReaderTests.cs", "\ufeff"+`#if !NET5_0_OR_GREATER
+	entities, language, status := fixtureParser{}.ParseWithStatus("WrappedReaderTests.cs", "\ufeff"+`#if !NET5_0_OR_GREATER
 namespace System.Diagnostics.CodeAnalysis
 {
     internal sealed class NotNullWhenAttribute : Attribute {}
@@ -1381,7 +1379,7 @@ public class WrappedReaderTests
 }
 
 func TestTreeSitterParserSwiftMasksModernSyntax(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("CommandParser.swift", `struct Runner {
+	entities, language, status := fixtureParser{}.ParseWithStatus("CommandParser.swift", `struct Runner {
   @Option() var generateCompletionScript: String
 
   mutating func parse(
@@ -1432,7 +1430,7 @@ func TestTreeSitterParserSwiftMasksModernSyntax(t *testing.T) {
 // emit duplicate class symbols, and their members (any modifier combination)
 // must qualify under the extended type so call resolution can find them.
 func TestTreeSitterParserSwiftExtensionMembersScopeToExtendedType(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("CommandParser.swift", `struct CommandParser {
+	entities, language, status := fixtureParser{}.ParseWithStatus("CommandParser.swift", `struct CommandParser {
   var commandTree: Tree
 
   struct Nested {
@@ -1499,7 +1497,7 @@ extension Array<Element> {
 }
 
 func TestTreeSitterParserDetectsCPlusPlusHeaders(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("args.h", `#ifndef FMT_ARGS_H_
+	entities, language, status := fixtureParser{}.ParseWithStatus("args.h", `#ifndef FMT_ARGS_H_
 #define FMT_ARGS_H_
 
 #include <memory>
@@ -1526,7 +1524,7 @@ class dynamic_arg_list {
 }
 
 func TestTreeSitterParserCPlusPlusMasksFmtMacros(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("format.cc", `#if __has_include(<cxxabi.h>)
+	_, language, status := fixtureParser{}.ParseWithStatus("format.cc", `#if __has_include(<cxxabi.h>)
 #  include <cxxabi.h>
 #endif
 
@@ -1550,7 +1548,7 @@ FMT_END_NAMESPACE
 }
 
 func TestTreeSitterParserCPlusPlusMasksAnnotationMacros(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("base.h", `#if FMT_CPLUSPLUS > 201703L && FMT_HAS_INCLUDE(<version>)
+	entities, language, status := fixtureParser{}.ParseWithStatus("base.h", `#if FMT_CPLUSPLUS > 201703L && FMT_HAS_INCLUDE(<version>)
 #  include <version>
 #endif
 
@@ -1577,7 +1575,7 @@ class GTEST_API_ ScopedFakeTestPartResultReporter
 }
 
 func TestTreeSitterParserCPlusPlusMasksComplexPreprocessorForms(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("os.h", `#  if FMT_HAS_INCLUDE(<xlocale.h>)
+	_, language, status := fixtureParser{}.ParseWithStatus("os.h", `#  if FMT_HAS_INCLUDE(<xlocale.h>)
 #    include <xlocale.h>
 #  endif
 
@@ -1595,7 +1593,7 @@ inline auto get() -> int { return 1; }
 }
 
 func TestTreeSitterParserCPlusPlusMasksFunctionLikeMacros(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("format.h", `template <typename To, typename From, FMT_ENABLE_IF(sizeof(To) > sizeof(From))>
+	_, language, status := fixtureParser{}.ParseWithStatus("format.h", `template <typename To, typename From, FMT_ENABLE_IF(sizeof(To) > sizeof(From))>
 auto convert(From value) -> To {
   return static_cast<To>(value);
 }
@@ -1631,7 +1629,7 @@ extern "C" __declspec(dllimport) int __stdcall WriteConsoleW(void*);
 }
 
 func TestTreeSitterParserCPlusPlusMasksTestDeclarationMacros(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("base-test.cc", `template <typename T> struct mock_buffer final : fmt::detail::buffer<T> {
+	_, language, status := fixtureParser{}.ParseWithStatus("base-test.cc", `template <typename T> struct mock_buffer final : fmt::detail::buffer<T> {
   MOCK_METHOD(size_t, do_grow, (size_t));
   static void grow(fmt::detail::buffer<T>& buf, size_t capacity) {}
 };
@@ -1763,7 +1761,7 @@ void insert(InputIt first, InputIt last) {}
 }
 
 func TestTreeSitterParserCPlusPlusMasksFmtExceptionAndCasts(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("format-inl.h", `void format_system_error(int error_code) {
+	_, language, status := fixtureParser{}.ParseWithStatus("format-inl.h", `void format_system_error(int error_code) {
   FMT_TRY {
     auto ec = std::error_code(error_code, std::generic_category());
   }
@@ -1783,7 +1781,7 @@ void set_fill_size(size_t size) {
 }
 
 func TestTreeSitterParserCPlusPlusMasksMoreFmtForms(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("base.h", `FMT_TYPE_CONSTANT(int, int_type)
+	_, language, status := fixtureParser{}.ParseWithStatus("base.h", `FMT_TYPE_CONSTANT(int, int_type)
 FMT_FORMAT_AS(signed char, int);
 
 enum : unsigned {
@@ -1882,7 +1880,7 @@ class max_size_allocator {
 }
 
 func TestTreeSitterParserCPlusPlusExtractsTrailingReturnTemplateFunction(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("format.h", `template <size_t SIZE>
+	entities, language, status := fixtureParser{}.ParseWithStatus("format.h", `template <size_t SIZE>
 FMT_NODISCARD auto to_string(const basic_memory_buffer<char, SIZE>& buf)
     -> std::string {
   return {buf.data(), buf.size()};
@@ -1907,7 +1905,7 @@ FMT_NODISCARD auto to_string(const basic_memory_buffer<char, SIZE>& buf)
 }
 
 func TestTreeSitterParserCPlusPlusMasksNlohmannMacros(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("json.hpp", `NLOHMANN_JSON_NAMESPACE_BEGIN
+	entities, language, status := fixtureParser{}.ParseWithStatus("json.hpp", `NLOHMANN_JSON_NAMESPACE_BEGIN
 
 JSON_HEDLEY_NON_NULL(1)
 JSON_HEDLEY_RETURNS_NON_NULL
@@ -1986,7 +1984,7 @@ NLOHMANN_JSON_NAMESPACE_END
 }
 
 func TestTreeSitterParserCPlusPlusMasksDoctestMacros(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("unit.cpp", `DOCTEST_MSVC_SUPPRESS_WARNING(4189)
+	entities, language, status := fixtureParser{}.ParseWithStatus("unit.cpp", `DOCTEST_MSVC_SUPPRESS_WARNING(4189)
 TEST_CASE("modifiers" * doctest::test_suite("json"))
 {
     SECTION("clear()")
@@ -2169,7 +2167,7 @@ DOCTEST_MSVC_SUPPRESS_WARNING_POP
 }
 
 func TestTreeSitterParserCPlusPlusExtractsUsingAliases(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("json_fwd.hpp", `namespace nlohmann {
+	entities, language, status := fixtureParser{}.ParseWithStatus("json_fwd.hpp", `namespace nlohmann {
 template<typename>
 class basic_json;
 using json = basic_json<>;
@@ -2188,7 +2186,7 @@ using ordered_json = basic_json<nlohmann::ordered_map>;
 			seen[entity.Name] = entity
 		}
 	}
-	for _, name := range []string{"json", "ordered_json"} {
+	for _, name := range []string{"nlohmann.json", "nlohmann.ordered_json"} {
 		entity, ok := seen[name]
 		if !ok {
 			t.Fatalf("missing C++ using alias %q in %#v", name, entities)
@@ -2200,7 +2198,7 @@ using ordered_json = basic_json<nlohmann::ordered_map>;
 }
 
 func TestTreeSitterParserTypeScriptMasksTypeofDynamicImportTypeArgument(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("configureStore.test.ts", `vi.doMock('redux', async (importOriginal) => {
+	_, language, status := fixtureParser{}.ParseWithStatus("configureStore.test.ts", `vi.doMock('redux', async (importOriginal) => {
   const redux = await importOriginal<typeof import('redux')>()
   return redux
 })
@@ -2213,12 +2211,12 @@ func TestTreeSitterParserTypeScriptMasksTypeofDynamicImportTypeArgument(t *testi
 	}
 }
 
-func TestTreeSitterParserObjectiveCInventoryFallback(t *testing.T) {
+func TestObjectiveCImplementationAndHeader(t *testing.T) {
 	// A .h that sniffs as Objective-C parses with the tree-sitter-objc grammar
 	// (the header is the canonical anchor of the class: definition lookups
 	// expect e.g. AFHTTPSessionManager at AFHTTPSessionManager.h), so the
 	// @interface must yield a class symbol rather than an inventory document.
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("AppDelegate.h", `#import <RCTAppDelegate.h>
+	entities, language, status := fixtureParser{}.ParseWithStatus("AppDelegate.h", `#import <RCTAppDelegate.h>
 #import <UIKit/UIKit.h>
 
 @interface AppDelegate : RCTAppDelegate
@@ -2241,7 +2239,7 @@ func TestTreeSitterParserObjectiveCInventoryFallback(t *testing.T) {
 		t.Fatalf("expected Objective-C class entity from header, got %#v", entities)
 	}
 
-	entities, language, status = TreeSitterParser{}.ParseWithStatus("AppDelegate.mm", `#import "AppDelegate.h"
+	entities, language, status = fixtureParser{}.ParseWithStatus("AppDelegate.mm", `#import "AppDelegate.h"
 
 @implementation AppDelegate
 
@@ -2253,13 +2251,13 @@ func TestTreeSitterParserObjectiveCInventoryFallback(t *testing.T) {
 	if status.ParseError {
 		t.Fatalf("unexpected parse status: %#v", status)
 	}
-	if len(entities) == 0 || entities[0].Kind != "document" {
-		t.Fatalf("expected Objective-C++ inventory entity, got %#v", entities)
+	if len(entities) == 0 || entities[0].Kind != "class" || entities[0].Name != "AppDelegate" {
+		t.Fatalf("expected Objective-C++ class, got %#v", entities)
 	}
 }
 
 func TestTreeSitterParserTypeScriptGraphQLResolverEntities(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("src/resolvers.ts", `export const resolvers = {
+	entities, language := fixtureParser{}.Parse("src/resolvers.ts", `export const resolvers = {
   Query: {
     user: (_parent, args) => ({ id: args.id }),
     viewer(_parent, _args, ctx) {
@@ -2306,7 +2304,7 @@ func TestTreeSitterParserTypeScriptGraphQLResolverEntities(t *testing.T) {
 }
 
 func TestTreeSitterParserTypeScriptGraphQLModularResolverEntities(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("src/user.resolvers.ts", `export const Query = {
+	entities, language := fixtureParser{}.Parse("src/user.resolvers.ts", `export const Query = {
   user: getUser,
 }
 
@@ -2344,7 +2342,7 @@ const helper = {
 }
 
 func TestTreeSitterParserKotlinPrimaryConstructorFieldEntities(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("User.kt", `package com.acme
+	entities, language := fixtureParser{}.Parse("User.kt", `package com.acme
 
 data class User(
   val id: String,
@@ -2505,7 +2503,7 @@ abstract interface class Client {
 }
 
 func TestGraphQLSchemaFieldEntities(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("schema.graphql", `schema {
+	entities, language := fixtureParser{}.Parse("schema.graphql", `schema {
   query: Query
 }
 
@@ -2550,7 +2548,7 @@ type User {
 }
 
 func TestGraphQLSchemaAliasedRootEntities(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("schema.graphql", `schema {
+	entities, language := fixtureParser{}.Parse("schema.graphql", `schema {
   query: RootQuery
   mutation: RootMutation
 }
@@ -2586,7 +2584,7 @@ func TestTreeSitterParserSupportsYAMLWorkflowExtensions(t *testing.T) {
 		t.Fatal(".yaml workflow should be supported")
 	}
 
-	entities, language := TreeSitterParser{}.Parse(".github/workflows/deploy.yaml", `name: Deploy
+	entities, language := fixtureParser{}.Parse(".github/workflows/deploy.yaml", `name: Deploy
 on: workflow_dispatch
 jobs:
   publish:
@@ -2613,7 +2611,7 @@ jobs:
 }
 
 func TestTreeSitterParserDoesNotTreatEveryYAMLFileAsWorkflow(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("pnpm-workspace.yaml", `packages:
+	entities, language := fixtureParser{}.Parse("pnpm-workspace.yaml", `packages:
   - apps/*
 `)
 	if language != "YAML" {
@@ -2627,7 +2625,7 @@ func TestTreeSitterParserDoesNotTreatEveryYAMLFileAsWorkflow(t *testing.T) {
 }
 
 func TestTreeSitterParserDockerComposeServiceEntities(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("docker-compose.yml", `services:
+	entities, language := fixtureParser{}.Parse("docker-compose.yml", `services:
   api:
     image: example/api:latest
   db:
@@ -2648,7 +2646,7 @@ func TestTreeSitterParserDockerComposeServiceEntities(t *testing.T) {
 }
 
 func TestTreeSitterParserKubernetesMultiDocumentResources(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("k8s/resources.yaml", `apiVersion: v1
+	entities, language := fixtureParser{}.Parse("k8s/resources.yaml", `apiVersion: v1
 kind: ConfigMap
 metadata:
   name: api-config
@@ -2712,7 +2710,7 @@ insert into public.contracts (id)
 values ('00000000-0000-0000-0000-000000000000')
 on conflict (id) do update set created_at = excluded.created_at;
 `
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("supabase/migrations/202605090001_phase2_contract.sql", input)
+	entities, language, status := fixtureParser{}.ParseWithStatus("supabase/migrations/202605090001_phase2_contract.sql", input)
 	if language != "SQL" {
 		t.Fatalf("language = %q", language)
 	}
@@ -2761,7 +2759,7 @@ DEFAULT FOR TYPE int4 USING bloom AS
 
 SELECT 1 AS ok \gset
 `
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("contrib/amcheck/amcheck--1.0.sql", input)
+	entities, language, status := fixtureParser{}.ParseWithStatus("contrib/amcheck/amcheck--1.0.sql", input)
 	if language != "SQL" {
 		t.Fatalf("language = %q", language)
 	}
@@ -2954,7 +2952,7 @@ service Auth { rpc Validate(User) returns (User); }
 	}
 
 	for _, tt := range tests {
-		entities, language := TreeSitterParser{}.Parse(tt.path, tt.input)
+		entities, language := fixtureParser{}.Parse(tt.path, tt.input)
 		if language != tt.language {
 			t.Fatalf("%s language = %q", tt.path, language)
 		}
@@ -3011,7 +3009,7 @@ func TestTreeSitterParserCSharpBOMPreservesSymbolNames(t *testing.T) {
 	// byte-length-preserving (3-byte BOM -> 3 spaces); a 3->1 byte replacement
 	// previously drifted every name by -2 (e.g. "WidgetFactory" -> "s WidgetFacto").
 	src := "\ufeffnamespace Acme.Demo\n{\n    public class WidgetFactory\n    {\n        public int CounterValue;\n        public string BuildWidget(string name) { return name; }\n    }\n}\n"
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("Widget.cs", src)
+	entities, language, status := fixtureParser{}.ParseWithStatus("Widget.cs", src)
 	if language != "C#" {
 		t.Fatalf("language = %q", language)
 	}
@@ -3040,7 +3038,7 @@ func TestTreeSitterParserKotlinNamesSkipAnnotationsAndTypeParameters(t *testing.
 	// "@OptIn class Koin" must be "Koin" (not "OptIn"), and "fun <T> get()" must
 	// be "get" (not the type parameter "T").
 	src := "@OptIn(KoinInternalApi::class)\nclass Koin {\n    fun <T> get(): T { return resolve() }\n    inline fun <reified T> getOrNull(): T? { return null }\n}\n"
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("Koin.kt", src)
+	entities, language, status := fixtureParser{}.ParseWithStatus("Koin.kt", src)
 	if language != "Kotlin" {
 		t.Fatalf("language = %q", language)
 	}
@@ -3078,7 +3076,7 @@ func TestTreeSitterParserCMasksExportAndAttributeMacros(t *testing.T) {
 		"PGDLLIMPORT int log_min_messages = 0;\n" +
 		"static int counter pg_attribute_unused() = 0;\n" +
 		"int real_function(int value)\n{\n    return value + log_min_messages;\n}\n"
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("guc.c", src)
+	entities, language, status := fixtureParser{}.ParseWithStatus("guc.c", src)
 	if language != "C" {
 		t.Fatalf("language = %q", language)
 	}
@@ -3110,7 +3108,7 @@ func TestTreeSitterParserCMasksCatalogStructMacros(t *testing.T) {
 		"} FormData_pg_authid;\n" +
 		"END_CATALOG_STRUCT\n\n" +
 		"int role_count(int n)\n{\n\treturn n + 1;\n}\n"
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("pg_authid.h", src)
+	entities, language, status := fixtureParser{}.ParseWithStatus("pg_authid.h", src)
 	if language != "C" {
 		t.Fatalf("language = %q", language)
 	}
@@ -3139,7 +3137,7 @@ func TestTreeSitterParserCPlusPlusMasksNamespaceAndAnnotationMacros(t *testing.T
 		"  int realMethod(int n) { return n; }\n" +
 		"};\n\n" +
 		"ASMJIT_END_SUB_NAMESPACE\n"
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("assembler.cpp", src)
+	entities, language, status := fixtureParser{}.ParseWithStatus("assembler.cpp", src)
 	if language != "C++" {
 		t.Fatalf("language = %q", language)
 	}
@@ -3171,7 +3169,7 @@ func TestTreeSitterParserOCamlInterfaceValSignatures(t *testing.T) {
 		"   : Cmm.expression\n" +
 		"  -> (unit -> Debuginfo.t)\n" +
 		"  -> Cmm.expression\n"
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("afl.mli", src)
+	entities, language, status := fixtureParser{}.ParseWithStatus("afl.mli", src)
 	if language != "OCaml" {
 		t.Fatalf("language = %q", language)
 	}
@@ -3192,7 +3190,7 @@ func TestRustCfgWrapperMacroItemsExtracted(t *testing.T) {
 	// struct TcpListener { ... } }`). tree-sitter-rust parses a macro body as
 	// an opaque token_tree, so without unwrapping the wrapper every item
 	// inside — TcpListener included — vanished from the snapshot.
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("listener.rs", `use std::io;
+	entities, language, status := fixtureParser{}.ParseWithStatus("listener.rs", `use std::io;
 
 cfg_net! {
     pub struct TcpListener {
@@ -3232,7 +3230,7 @@ cfg_net! {
 }
 
 func TestRustCfgWrapperMacroNestedAndCfgIf(t *testing.T) {
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("nested.rs", `cfg_net! {
+	entities, _, status := fixtureParser{}.ParseWithStatus("nested.rs", `cfg_net! {
     cfg_io_util! {
         pub struct Inner;
     }
@@ -3273,7 +3271,7 @@ func TestRustNonCfgMacrosStayOpaque(t *testing.T) {
 	// item position (macro_rules!, quote! in build scripts) and in function
 	// bodies (matches!, vec!) — must remain opaque token trees: their bodies
 	// are patterns/templates, not items.
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("lib.rs", `macro_rules! ready {
+	entities, _, status := fixtureParser{}.ParseWithStatus("lib.rs", `macro_rules! ready {
     ($e:expr) => { struct NotAnItem; };
 }
 
@@ -3306,7 +3304,7 @@ func TestTreeSitterParserCTypedefReturnTypeDoesNotSwallowFunctionName(t *testing
 	// named "jv_kind" — the pre-order name fallback latched onto the
 	// typedef'd return type instead of the declarator. Only void/primitive
 	// returns produced correct names.
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("jv.c", `typedef enum { JV_KIND_INVALID } jv_kind;
+	entities, language, status := fixtureParser{}.ParseWithStatus("jv.c", `typedef enum { JV_KIND_INVALID } jv_kind;
 typedef struct { int x; } jv;
 
 jv_kind jv_get_kind(jv x) {
@@ -3349,7 +3347,7 @@ func TestTreeSitterParserCAnonymousTypedefStructUsesAliasName(t *testing.T) {
 	// codebase-memory-mcp: anonymous typedef structs in cbm.h were named after
 	// the first field type/name (`CBMArena`, `name`, ...), not the trailing
 	// typedef alias (`CBMExtractCtx`, `CBMDefinition`, ...).
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("cbm.h", `typedef struct {
+	entities, language, status := fixtureParser{}.ParseWithStatus("cbm.h", `typedef struct {
     const char *name;
     const char *qualified_name;
 } CBMDefinition;
@@ -3391,7 +3389,7 @@ func TestTreeSitterParserCSharpBareAsyncArgumentMasked(t *testing.T) {
 	// head; the ERROR swallowed HttpConnectionPool's class declaration and
 	// left every member unqualified. The masker rewrites the token to a
 	// same-length literal so the file parses.
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("Pool.cs", `internal sealed class HttpConnectionPool
+	entities, language, status := fixtureParser{}.ParseWithStatus("Pool.cs", `internal sealed class HttpConnectionPool
 {
     public string SendAsync(string request, bool async)
     {
@@ -3440,7 +3438,7 @@ func TestCFamilyFieldSignatureCarriesTheDeclarator(t *testing.T) {
 
 	fieldOf := func(t *testing.T, source string) Entity {
 		t.Helper()
-		entities, _, _ := TreeSitterParser{}.ParseWithStatus("member.cpp", source)
+		entities, _, _ := fixtureParser{}.ParseWithStatus("member.cpp", source)
 		for _, entity := range entities {
 			if entity.Kind == "field" {
 				return entity
@@ -3477,7 +3475,7 @@ func TestCFamilyBitFieldWidthIsPartOfTheField(t *testing.T) {
 
 	fieldOf := func(t *testing.T, source string) Entity {
 		t.Helper()
-		entities, _, _ := TreeSitterParser{}.ParseWithStatus("member.cpp", source)
+		entities, _, _ := fixtureParser{}.ParseWithStatus("member.cpp", source)
 		for _, entity := range entities {
 			if entity.Kind == "field" {
 				return entity
@@ -3522,7 +3520,7 @@ func TestCFamilyBitFieldWidthIsPartOfTheField(t *testing.T) {
 func TestAnonymousAggregateMembersAreScopedToTheirInstance(t *testing.T) {
 	t.Parallel()
 
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("packet.cpp",
+	entities, _, _ := fixtureParser{}.ParseWithStatus("packet.cpp",
 		"struct Packet {\n  union { int i; float f; } value;\n  int plain;\n};\n")
 	names := map[string]string{}
 	for _, entity := range entities {
@@ -3565,7 +3563,7 @@ func TestConversionOperatorWithAPlainTargetKeepsItsName(t *testing.T) {
 		{"struct S {\n  operator bool() { return true; }\n};\n", "S.operator bool"},
 		{"struct S {\n  operator MyType() { return {}; }\n};\n", "S.operator MyType"},
 	} {
-		entities, _, _ := TreeSitterParser{}.ParseWithStatus("conv.cpp", testCase.source)
+		entities, _, _ := fixtureParser{}.ParseWithStatus("conv.cpp", testCase.source)
 		names := map[string]bool{}
 		for _, entity := range entities {
 			names[entity.Name] = true
@@ -3579,58 +3577,40 @@ func TestConversionOperatorWithAPlainTargetKeepsItsName(t *testing.T) {
 	}
 }
 
-// Historical fixture helpers are confined to tests. Production uses the Rust companion.
-type TreeSitterParser struct{}
+// fixtureParser adapts direct raw-parser assertions to the same request and
+// response protocol used by the change analyzer. A transport failure must
+// never turn a negative assertion into a passing test.
+type fixtureParser struct{}
 
-func (TreeSitterParser) Parse(path, content string) ([]Entity, string) {
-	entities, language, _ := TreeSitterParser{}.ParseWithStatus(path, content)
-	return entities, language
+func (p fixtureParser) Parse(path, content string) ([]Entity, string) {
+	entities, lang, _ := p.ParseWithStatus(path, content)
+	return entities, lang
 }
-
-// ParseWithStatus parses without a cancellation deadline of its own. It is the
-// entry point for callers that have no context to stop it.
-func (TreeSitterParser) ParseWithStatus(path, content string) ([]Entity, string, ParseStatus) {
-	return TreeSitterParser{}.ParseWithStatusCtx(context.Background(), path, content)
+func (p fixtureParser) ParseWithStatus(path, content string) ([]Entity, string, ParseStatus) {
+	return p.ParseWithStatusCtx(context.Background(), path, content)
 }
-
-// ParseWithStatusCtx is ParseWithStatus under a caller deadline. Both halves of
-// the per-file cost observe ctx: the tree-sitter parse (whose 5s internal cap is
-// now derived from ctx rather than from context.Background, so an expiring budget
-// sets the C parser's cancellation flag) and the entity walk, which is the far
-// larger term — it is superlinear in nesting depth and, before ctx reached it,
-// could run for minutes on one pathological file with nothing able to stop it.
-func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
+func (fixtureParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
 	spec, ok := rawParserLanguage(path, content)
 	if !ok {
 		return nil, "", ParseStatus{}
 	}
-	if spec.language == "Vue" {
-		// A single-file component parses through its script blocks under their
-		// JavaScript or TypeScript grammar (see vue.go). A component with no
-		// script, or a script language the provider does not parse, keeps the
-		// grammar-less component/element extraction below.
-		if view, ok := vueScriptViewOf(content); ok {
-			return parseVueComponent(ctx, path, content, view)
-		} else if view.unsupported {
-			entities, language, status := parseWithSpec(ctx, path, content, spec, false, false)
-			if !status.ParseError {
-				status = ParseStatus{ParseError: true, Partial: true, Code: "E_UNSUPPORTED_LANGUAGE", Detail: "Vue script language is not supported"}
-			}
-			return entities, language, status
-		}
+	if ctx.Err() != nil {
+		return nil, spec.language, parseStoppedStatus(ctx, "change parser")
 	}
-	flowJS := false
-	if spec.language == "JavaScript" && looksLikeFlowJavaScript(content) {
-		// Flow-typed JavaScript parses with the vendored TSX grammar (a
-		// near-superset of Flow's annotation syntax) plus a small
-		// position-preserving mask; tree-sitter-javascript chokes on every
-		// type annotation. The language label stays "JavaScript", mirroring
-		// the .jsx routing. See flowjs.go for the probe evidence.
-		spec.grammar = treesittertsx.GetLanguage()
-		flowJS = true
+	parser, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		panic(err)
 	}
-	if spec.language == "SQL" {
-		spec.grammar = sqlgrammar.GetLanguage()
+	defer parser.abort()
+	entities, language, status, err := parser.parse(ctx, path, content)
+	if err == nil {
+		err = parser.finish()
 	}
-	return parseWithSpec(ctx, path, content, spec, strings.EqualFold(filepath.Ext(path), ".tsx"), flowJS)
+	if ctx.Err() != nil {
+		return nil, spec.language, parseStoppedStatus(ctx, "change parser")
+	}
+	if err != nil {
+		panic(err)
+	}
+	return entities, language, status
 }

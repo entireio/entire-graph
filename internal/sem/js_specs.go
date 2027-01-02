@@ -90,15 +90,6 @@ type jsSpecScan struct {
 	tests             []jsSpecTest
 }
 
-func newJSSpecScan(imports map[string][]string, aliases, direct map[string]string) *jsSpecScan {
-	return &jsSpecScan{
-		defaults: map[string]bool{}, namespaces: map[string]string{}, imports: imports, aliases: aliases, direct: direct,
-		callbacks: map[int]jsSpecCall{}, appSetups: map[jsSpecBinding]jsSpecCall{}, scopes: map[string][]jsBindingScope{},
-		wrappers: map[jsSpecBinding]jsSpecCall{}, helpers: map[jsSpecBinding]jsSpecCall{},
-		parameters: map[int][]string{}, functions: map[jsSpecBinding]int{}, registrations: map[int][]jsSpecRegistration{},
-	}
-}
-
 func (s *jsSpecScan) exported(name string) string {
 	if alias := s.aliases[name]; alias != "" {
 		return alias

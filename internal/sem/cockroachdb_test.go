@@ -128,7 +128,7 @@ func malformedCockroachStatements() []string {
 
 func TestCockroachDBRejectsMalformedStatements(t *testing.T) {
 	for _, src := range malformedCockroachStatements() {
-		_, _, status := (TreeSitterParser{}).ParseWithStatus("migration.sql", src)
+		_, _, status := (fixtureParser{}).ParseWithStatus("migration.sql", src)
 		if !status.ParseError {
 			t.Errorf("missing parse error for %q", src)
 		}

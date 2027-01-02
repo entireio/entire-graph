@@ -70,17 +70,6 @@ func rustAssociatedPathVarTypes(block string) map[string]string {
 	return out
 }
 
-func rustTurbofishCallIdentifiers(block string) map[string]struct{} {
-	stripped := stripCodeLiteralsAndComments(block)
-	out := map[string]struct{}{}
-	for _, m := range rustTurbofishCallRe.FindAllStringSubmatch(stripped, -1) {
-		if len(m) == 2 {
-			out[m[1]] = struct{}{}
-		}
-	}
-	return out
-}
-
 var rustModulePathCallsRe = regexp.MustCompile(`\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*\(`)
 
 func rustModulePathCalls(block string) []rustPathCall {

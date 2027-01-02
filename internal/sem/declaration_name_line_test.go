@@ -55,7 +55,7 @@ func TestParserNameLineIsTheNameToken(t *testing.T) {
 		{"protobuf-synthetic-offset", "a/x.proto", "service S {\n  rpc Run(Req) returns (Res);\n}\n", "Run", "rpc", 2},
 	}
 	for _, c := range cases {
-		entities, _ := TreeSitterParser{}.Parse(c.path, c.src)
+		entities, _ := fixtureParser{}.Parse(c.path, c.src)
 		var got []string
 		matched := false
 		for _, entity := range entities {

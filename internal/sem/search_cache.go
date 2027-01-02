@@ -696,6 +696,16 @@ func loadOrBuildSearchSnapshotNoting(
 			options.indexSpool = querySpool
 		}
 		options.streamOrder = new([]int)
+		// A cold full lookup can seed a later worktree overlay too. Capture the
+		// private facts with this snapshot, without reading or replacing an
+		// existing extraction generation.
+		if resolveProfile(options.Profile).name == ProfileFull && querySpool == nil {
+			if capture := newIndexExtraction(ctx, cacheDir, absRepo, repositoryKey, options); capture != nil {
+				capture.force, capture.initialOnly = true, true
+				options.extraction = capture
+				defer capture.fragments.close()
+			}
+		}
 	}
 	snapshot, err := buildSearchSnapshot(ctx, repo, providerVersion, options, entry, repositoryKey, tree)
 	if err != nil && querySpool.active() && querySpool.scratchFailed && ctx.Err() == nil {
@@ -724,6 +734,7 @@ func loadOrBuildSearchSnapshotNoting(
 	// returned snapshot reports the commit this call is serving, not whatever
 	// HEAD happened to be mid-build.
 	snapshot.Header.Commit = commit
+	options.extraction.publish(snapshot.Header)
 	// Cache persistence is best effort. Retrieval correctness never depends on
 	// a writable cache directory.
 	if generationKnown && persistBuilt {

@@ -1571,7 +1571,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 				SearchLatencyMS:           totalLatency,
 			},
 			RepoIgnored:     selection.repoIgnored,
-			Warnings:        withWarningEffectScopes(withRepoIgnoreDisclosure(selection.ignores.withPolicyWarnings(warnings), selection.repoIgnored)),
+			Warnings:        withWarningEffectScopes(withRepoIgnoreDisclosure(selection.ignores.withPolicyWarnings(selection.withBridgeWarning(warnings)), selection.repoIgnored)),
 			PartialFailures: withFailureEffectScopes(withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored)),
 			Completeness:    completeness,
 		}, nil
@@ -2504,7 +2504,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		CoverageNote:          coverageNote,
 		RepoIgnored:           selection.repoIgnored,
 		Stats:                 stats,
-		Warnings:              withWarningEffectScopes(withRepoIgnoreDisclosure(selection.ignores.withPolicyWarnings(diagnostics.Warnings), selection.repoIgnored)),
+		Warnings:              withWarningEffectScopes(withRepoIgnoreDisclosure(selection.ignores.withPolicyWarnings(selection.withBridgeWarning(diagnostics.Warnings)), selection.repoIgnored)),
 		PartialFailures:       withFailureEffectScopes(withRepoIgnorePartialFailures(partialFailures, selection.repoIgnored)),
 		Completeness:          diagnostics.Completeness,
 		replayProvenancePaths: replayProvenancePaths,
@@ -2935,7 +2935,8 @@ func (inv committedSearchInventory) rulesOut(path string, view *checkoutView) bo
 }
 
 type searchFileSelection struct {
-	inventory committedSearchInventory
+	bridgeWarning *ProviderWarning
+	inventory     committedSearchInventory
 	// Size before --in. A complete directory is still a selective snapshot,
 	// and the cost of building a whole-tree cache depends on the whole tree.
 	repositoryFiles           int
@@ -3733,7 +3734,7 @@ func preselectSearchFiles(
 	}
 	// An explicit MaxIndexedFiles is an exact compatibility limit, so the bridge
 	// spends only what preselection left unused.
-	selection.files = bridgeRegistrationHandlerFiles(ctx, source, selection.files, options.MaxIndexedFiles-len(selection.files))
+	selection.files = selection.bridgeRegistrationHandlerFiles(ctx, source, selection.files, options.MaxIndexedFiles-len(selection.files))
 	selection.filesContentRead += contentReads
 	selection.preselectionBackend = "go-content"
 	selection.preselectionFilesExamined = len(scanPaths)
@@ -3779,6 +3780,22 @@ const (
 	searchRegistrationBridgeScanLimit   = 50_000
 )
 
+// Selection diagnostics belong to this query, never to the cached graph.
+// Keep one warning even if several candidate files fail.
+func (s *searchFileSelection) warnBridge(path, detail string) {
+	if s.bridgeWarning == nil {
+		s.bridgeWarning = &ProviderWarning{Code: "W_REGISTRATION_BRIDGE_INCOMPLETE", Severity: "warning", FilePath: path, Detail: detail,
+			EffectOnCompleteness: "some registered handlers may be absent from search results"}
+	}
+}
+
+func (s searchFileSelection) withBridgeWarning(warnings []ProviderWarning) []ProviderWarning {
+	if s.bridgeWarning == nil {
+		return warnings
+	}
+	return append([]ProviderWarning{*s.bridgeWarning}, warnings...)
+}
+
 // bridgeRegistrationHandlerFiles adds the source files that define the handlers
 // named by the command tables already in the selection.
 //
@@ -3808,7 +3825,7 @@ const (
 // it. Accepting any file that merely applies the name would let call sites
 // consume the budget while the definition sits further down the path order, and
 // the handler symbol — the whole point of the bridge — would still be missing.
-func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, selected []string, budget int) []string {
+func (s *searchFileSelection) bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, selected []string, budget int) []string {
 	if budget > searchRegistrationBridgeMaxHandlers {
 		budget = searchRegistrationBridgeMaxHandlers
 	}
@@ -3834,10 +3851,15 @@ func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, s
 	// actually needed bridging was never reached.
 	parser, err := newChangeParser(ctx, time.Time{})
 	if err != nil {
+		s.warnBridge("", "handler parser unavailable")
 		return selected
 	}
-	defer parser.abort()
-	handlers = unplacedRegistrationHandlers(handlers, placedRegistrationHandlers(ctx, parser, handlers, selected, source.read))
+	defer func() {
+		if err := parser.finish(); err != nil {
+			s.warnBridge("", "handler parser did not finish")
+		}
+	}()
+	handlers = unplacedRegistrationHandlers(handlers, s.placedRegistrationHandlers(ctx, parser, handlers, selected, source.read))
 	if len(handlers) > budget {
 		handlers = handlers[:budget]
 	}
@@ -3878,7 +3900,7 @@ func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, s
 			continue
 		}
 		parsed++
-		defined := topLevelFunctionNames(ctx, parser, filePath, content)
+		defined := s.topLevelFunctionNames(ctx, parser, filePath, content)
 		for _, handler := range handlers {
 			if placed[handler] || !defined[handler] {
 				continue
@@ -3906,9 +3928,10 @@ func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, s
 // to share the name is a different symbol, and accepting one would mark the
 // handler placed, spend a slot on the wrong file, and hide the real definition
 // that a later path would have supplied.
-func topLevelFunctionNames(ctx context.Context, parser *changeParser, path, content string) map[string]bool {
+func (s *searchFileSelection) topLevelFunctionNames(ctx context.Context, parser *changeParser, path, content string) map[string]bool {
 	entities, _, status, err := parser.parse(ctx, path, content)
-	if err != nil || status.Partial {
+	if err != nil || status.Partial || status.ParseError {
+		s.warnBridge(path, "handler definition could not be verified")
 		return nil
 	}
 	names := make(map[string]bool, len(entities))
@@ -3923,7 +3946,7 @@ func topLevelFunctionNames(ctx context.Context, parser *changeParser, path, cont
 
 // placedRegistrationHandlers reports which handlers the already-selected files
 // define, so the bridge neither re-adds their file nor spends budget on them.
-func placedRegistrationHandlers(ctx context.Context, parser *changeParser, handlers, selected []string, read contentReader) map[string]bool {
+func (s *searchFileSelection) placedRegistrationHandlers(ctx context.Context, parser *changeParser, handlers, selected []string, read contentReader) map[string]bool {
 	route := newLanguageRouter()
 	placed := make(map[string]bool, len(handlers))
 	for _, filePath := range selected {
@@ -3947,7 +3970,7 @@ func placedRegistrationHandlers(ctx context.Context, parser *changeParser, handl
 		if !candidate {
 			continue
 		}
-		defined := topLevelFunctionNames(ctx, parser, filePath, content)
+		defined := s.topLevelFunctionNames(ctx, parser, filePath, content)
 		for _, handler := range handlers {
 			if defined[handler] {
 				placed[handler] = true

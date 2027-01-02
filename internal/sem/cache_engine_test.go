@@ -177,43 +177,40 @@ func TestRustUnnamedBitfieldCacheParity(t *testing.T) {
 	ctx := t.Context()
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	var baseline []byte
-	{
-		const engine = "rust"
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		cold, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
-		if err != nil || hit {
-			t.Fatalf("%s cold: hit=%v err=%v", engine, hit, err)
-		}
-		warm, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
-		if err != nil || !hit {
-			t.Fatalf("%s warm: hit=%v err=%v", engine, hit, err)
-		}
-		focus, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, "dev", opts, cache, false, SnapshotFocus{Names: []string{"Flags", "ready"}})
-		if err != nil || !hit || !focused || len(focus.Symbols) == 0 {
-			t.Fatalf("%s focus: hit=%v focused=%v err=%v", engine, hit, focused, err)
-		}
-		for i, entry := range []cachedSearchSnapshot{
-			newCachedSearchSnapshot("dev", cold.Header.Commit, cold.Header.Tree, opts, cold),
-			newCachedSearchSnapshot("dev", warm.Header.Commit, warm.Header.Tree, opts, warm),
-			newCachedSearchSnapshot("dev", focus.Header.Commit, focus.Header.Tree, opts, focus),
-		} {
-			h := entry.Snapshot.Header
-			f := h.PartialFailures
-			health := h.Completeness.Health
-			{
-				if len(f) != 0 || h.Stats.PartialFailures != 0 || health.Status != "ok" || health.FlaggedFiles != 0 {
-					t.Fatalf("Rust cache %d: failures %v health %v", i, f, health)
-				}
+
+	cold, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
+	if err != nil || hit {
+		t.Fatalf("%s cold: hit=%v err=%v", "rust", hit, err)
+	}
+	warm, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
+	if err != nil || !hit {
+		t.Fatalf("%s warm: hit=%v err=%v", "rust", hit, err)
+	}
+	focus, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, "dev", opts, cache, false, SnapshotFocus{Names: []string{"Flags", "ready"}})
+	if err != nil || !hit || !focused || len(focus.Symbols) == 0 {
+		t.Fatalf("%s focus: hit=%v focused=%v err=%v", "rust", hit, focused, err)
+	}
+	for i, entry := range []cachedSearchSnapshot{
+		newCachedSearchSnapshot("dev", cold.Header.Commit, cold.Header.Tree, opts, cold),
+		newCachedSearchSnapshot("dev", warm.Header.Commit, warm.Header.Tree, opts, warm),
+		newCachedSearchSnapshot("dev", focus.Header.Commit, focus.Header.Tree, opts, focus),
+	} {
+		h := entry.Snapshot.Header
+		f := h.PartialFailures
+		health := h.Completeness.Health
+		{
+			if len(f) != 0 || h.Stats.PartialFailures != 0 || health.Status != "ok" || health.FlaggedFiles != 0 {
+				t.Fatalf("Rust cache %d: failures %v health %v", i, f, health)
 			}
-			data, err := json.Marshal(entry.Snapshot.Symbols)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if i == 0 {
-				baseline = data
-			} else if i == 1 && !bytes.Equal(baseline, data) {
-				t.Fatalf("different cached symbols in view %d", i)
-			}
+		}
+		data, err := json.Marshal(entry.Snapshot.Symbols)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			baseline = data
+		} else if i == 1 && !bytes.Equal(baseline, data) {
+			t.Fatalf("different cached symbols in view %d", i)
 		}
 	}
 }

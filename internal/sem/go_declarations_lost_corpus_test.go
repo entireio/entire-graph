@@ -31,7 +31,7 @@ func TestGoDeclarationsLostAgreesWithCleanParses(t *testing.T) {
 		if !valid {
 			continue
 		}
-		entities, _, status := TreeSitterParser{}.ParseWithStatus(path, string(src))
+		entities, _, status := fixtureParser{}.ParseWithStatus(path, string(src))
 		if status.ParseError || status.Partial {
 			continue
 		}

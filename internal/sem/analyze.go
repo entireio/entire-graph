@@ -63,8 +63,7 @@ type AnalyzeProgressEvent struct {
 // the deadline in file order because earlier work can consume the budget while
 // this result waits in the pipeline.
 type changedFileScan struct {
-	delta *fileDelta
-
+	delta    *fileDelta
 	warnings []ProviderWarning
 	stopped  bool
 	err      error
@@ -240,7 +239,6 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	result := Result{Base: base, Head: head, SchemaVersion: SchemaVersion, IdentityRevision: IdentityRevision()}
 	result.Warnings = append(result.Warnings, policyWarnings...)
 	var deltas []*fileDelta
-
 	appendBudgetWarnings := func(start int) {
 		for _, skipped := range changed[start:] {
 			result.Warnings = append(result.Warnings, budgetSkippedFileWarning(skipped.Path, start, len(changed), options.MaxDuration))
@@ -704,7 +702,6 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if !entitiesSkipped {
 			alignChangeKeys(beforeEntities, afterEntities)
 			changes, removed, added = compareEntities(beforeEntities, afterEntities, oneSidedSuppressed)
-
 		}
 		if len(changes) == 0 && len(removed) == 0 && len(added) == 0 {
 			// The file changed but no named symbol did: the edit lives at

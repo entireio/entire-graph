@@ -126,7 +126,7 @@ func nestedCallableLanguageCases() []struct {
 
 func nestedCallableSymbols(t *testing.T, path, language, src string) []SymbolRecord {
 	t.Helper()
-	entities, _, status := TreeSitterParser{}.ParseWithStatus(path, src)
+	entities, _, status := fixtureParser{}.ParseWithStatus(path, src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}

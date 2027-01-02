@@ -84,7 +84,7 @@ func TestTF142R6SourceMaskingObservesBudget(t *testing.T) {
 	if masked := maskRustUnsupportedSyntax(expired, source); masked != source {
 		t.Errorf("an expired budget must run no unwrap passes, source was rewritten")
 	}
-	entities, language, status := TreeSitterParser{}.ParseWithStatusCtx(expired, "lib.rs", source)
+	entities, language, status := fixtureParser{}.ParseWithStatusCtx(expired, "lib.rs", source)
 	if language != "Rust" {
 		t.Fatalf("language = %q, want Rust", language)
 	}
@@ -97,7 +97,7 @@ func TestTF142R6SourceMaskingObservesBudget(t *testing.T) {
 	if masked := maskRustUnsupportedSyntax(context.Background(), source); masked == source {
 		t.Errorf("an unbudgeted Rust mask must still unwrap cfg_*! wrappers")
 	}
-	unbudgeted, _, _ := TreeSitterParser{}.ParseWithStatus("lib.rs", source)
+	unbudgeted, _, _ := fixtureParser{}.ParseWithStatus("lib.rs", source)
 	found := false
 	for _, entity := range unbudgeted {
 		if entity.Name == "Listener" {

@@ -20,10 +20,6 @@ type vueDeclaration struct {
 	members       map[string]int // public name to declaration byte offset in this factory
 }
 
-func (d *vueDeclaration) componentMember() bool {
-	return d != nil && d.members == nil && d.templateNames == nil
-}
-
 // Keep the parser and cache replay in agreement about sources that can
 // carry private component or store declarations.
 func mayHaveVueDeclarations(path, content string) bool {
@@ -232,26 +228,6 @@ func vueScriptRelation(from, to SymbolRecord, kind, reason, evidence, detail str
 			Kind: evidence, FilePath: from.FilePath, StartLine: from.StartLine,
 			EndLine: from.EndLine, Detail: detail,
 		}},
-	}
-}
-
-func vueOptionRelations(from SymbolRecord, block string, methods map[string]SymbolRecord, emit func(RelationRecord)) {
-	if handler := from.vue.handler; handler != "" {
-		if to, ok := methods[handler]; ok {
-			emit(vueScriptRelation(from, to, "CALLS", "Vue watcher names its handler", "watch_handler", handler))
-		}
-		return
-	}
-	seen := map[string]bool{}
-	code := stripCodeLiteralsAndComments(block)
-	for _, m := range vuexThisMemberRe.FindAllStringSubmatchIndex(code, -1) {
-		name := code[m[2]:m[3]]
-		to := methods[name]
-		if to.vue == nil || !to.vue.computed || to.ID == from.ID || seen[name] || strings.HasPrefix(strings.TrimSpace(code[m[1]:]), "(") {
-			continue
-		}
-		seen[name] = true
-		emit(vueScriptRelation(from, to, "ACCESSES", "Vue instance reads a computed property", "computed_property", name))
 	}
 }
 

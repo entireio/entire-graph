@@ -399,47 +399,6 @@ type vueStoreScan struct {
 	refs       map[string]bool
 }
 
-func vueStoreImports(path string, imports map[string][]string, aliases map[string]string, byName, records map[string][]SymbolRecord) *vueStoreScan {
-	var scan *vueStoreScan
-	for local, modules := range imports {
-		name := aliases[local]
-		if name == "" {
-			name = local
-		}
-		var target SymbolRecord
-		for _, s := range byName[name] {
-			if s.vue == nil || s.vue.members == nil || !importedNameMatchesFile(modules, path, s.FilePath) {
-				continue
-			}
-			if target.ID != "" {
-				target = SymbolRecord{}
-				break
-			}
-			target = s
-		}
-		if target.ID == "" {
-			continue
-		}
-		if scan == nil {
-			scan = &vueStoreScan{factories: map[string]SymbolRecord{}, locals: map[string][]vueStoreBinding{}, records: records, scopes: map[string][]jsBindingScope{}}
-		}
-		scan.factories[local] = target
-	}
-	if scan != nil {
-		scan.refs = map[string]bool{}
-		for local, modules := range imports {
-			if local == "storeToRefs" && aliases[local] == "" || aliases[local] == "storeToRefs" {
-				for _, mod := range modules {
-					if mod == "pinia" {
-						scan.refs[local] = true
-					}
-				}
-			}
-		}
-	}
-	return scan
-}
-
 func vueStoreSource(n *sitter.Node, src []byte) vueStoreUse {
 	if !validNode(n) {
 		return vueStoreUse{}
@@ -632,10 +591,6 @@ func (s *vueStoreScan) target(use vueStoreUse) (SymbolRecord, bool) {
 		use = next
 	}
 	return SymbolRecord{}, false
-}
-
-func (s *vueStoreScan) handledFactory(owner, name string) bool {
-	return s != nil && s.handled[[2]string{owner, name}]
 }
 
 func (s *vueStoreScan) pinia(name string) bool {

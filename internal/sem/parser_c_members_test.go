@@ -7,7 +7,7 @@ import (
 
 func memberIndex(t *testing.T, path, content string) map[string]Entity {
 	t.Helper()
-	entities, _ := TreeSitterParser{}.Parse(path, content)
+	entities, _ := fixtureParser{}.Parse(path, content)
 	out := make(map[string]Entity, len(entities))
 	for _, entity := range entities {
 		out[entity.Kind+":"+entity.Name] = entity

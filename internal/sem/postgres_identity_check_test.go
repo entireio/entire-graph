@@ -29,7 +29,7 @@ func TestPostgresIdentityAndCheckMigrations(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := "CREATE TABLE before_tbl (id int);\nCREATE TABLE subject (\n" + definition + "\n);\nCREATE TABLE after_tbl (id int);\n"
-			entities, _, status := TreeSitterParser{}.ParseWithStatus("migration.sql", src)
+			entities, _, status := fixtureParser{}.ParseWithStatus("migration.sql", src)
 			if status.ParseError {
 				t.Fatalf("unexpected parse error: %s\nmasked:\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
 			}
@@ -77,7 +77,7 @@ func TestPostgresIdentityCheckMalformedClausesStillFail(t *testing.T) {
 		"CREATE TABLE t (id int, CONSTRAINT positive CHECK (id > 0;",
 		"CREATE TABLE t (id int CHECK (id > 0; CREATE TABLE after_tbl (id int);",
 	} {
-		if _, _, status := (TreeSitterParser{}).ParseWithStatus("bad.sql", src); !status.ParseError {
+		if _, _, status := (fixtureParser{}).ParseWithStatus("bad.sql", src); !status.ParseError {
 			t.Errorf("malformed SQL reported as complete: %s", src)
 		}
 	}
@@ -140,7 +140,7 @@ func TestPostgresUnicodeCheckConstraintNames(t *testing.T) {
 						t.Fatalf("newline moved at byte %d", i)
 					}
 				}
-				entities, _, status := (TreeSitterParser{}).ParseWithStatus("unicode.sql", src)
+				entities, _, status := (fixtureParser{}).ParseWithStatus("unicode.sql", src)
 				if status.ParseError {
 					t.Fatalf("parse error: %s\n%s", status.Detail, masked)
 				}

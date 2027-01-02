@@ -54,13 +54,13 @@ func TestTF142R4GrammarlessParsersObserveBudget(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			// An unbudgeted parse must be unchanged: this is the control.
-			live, _, _ := TreeSitterParser{}.ParseWithStatus(tc.path, tc.content)
+			live, _, _ := fixtureParser{}.ParseWithStatus(tc.path, tc.content)
 			if len(live) == 0 {
 				t.Fatalf("fixture parses to nothing without a budget; the probe never armed")
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // the caller's budget has already expired
-			got, _, status := TreeSitterParser{}.ParseWithStatusCtx(ctx, tc.path, tc.content)
+			got, _, status := fixtureParser{}.ParseWithStatusCtx(ctx, tc.path, tc.content)
 			if len(got) != 0 {
 				t.Fatalf("an expired budget must abandon the file, got %d entities (the parser never consulted ctx)", len(got))
 			}
@@ -77,7 +77,7 @@ func TestTF142R4GrammarlessParsersObserveBudget(t *testing.T) {
 func TestTF142R4GroovyScanStopsMidFile(t *testing.T) {
 	t.Parallel()
 	src := tf142r4GroovyBomb(200)
-	full, _, _ := TreeSitterParser{}.ParseWithStatus("Bomb.groovy", src)
+	full, _, _ := fixtureParser{}.ParseWithStatus("Bomb.groovy", src)
 	if len(full) < 100 {
 		t.Fatalf("fixture should yield hundreds of entities, got %d", len(full))
 	}

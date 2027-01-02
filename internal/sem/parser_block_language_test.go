@@ -25,7 +25,7 @@ func TestOnlyHCLBlocksAreSymbols(t *testing.T) {
 		},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			entities, _ := TreeSitterParser{}.Parse(tc.path, tc.source)
+			entities, _ := fixtureParser{}.Parse(tc.path, tc.source)
 			found := false
 			for _, entity := range entities {
 				if entity.Kind == "block" {
@@ -41,7 +41,7 @@ func TestOnlyHCLBlocksAreSymbols(t *testing.T) {
 		})
 	}
 
-	entities, language := TreeSitterParser{}.Parse("main.tf", "resource \"aws_s3_bucket\" \"logs\" {\n  bucket = \"logs\"\n}\n")
+	entities, language := fixtureParser{}.Parse("main.tf", "resource \"aws_s3_bucket\" \"logs\" {\n  bucket = \"logs\"\n}\n")
 	if language != "HCL" {
 		t.Fatalf("language = %q, want HCL", language)
 	}

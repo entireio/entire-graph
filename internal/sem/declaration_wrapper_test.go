@@ -138,7 +138,7 @@ int untemplated(int v) {
 
 func TestCPlusPlusTemplateDefinitionsStartAtTheirOutermostHead(t *testing.T) {
 	t.Parallel()
-	entities, _ := TreeSitterParser{}.Parse("calc.cpp", templatedCPlusPlusSource)
+	entities, _ := fixtureParser{}.Parse("calc.cpp", templatedCPlusPlusSource)
 	lines := strings.Split(templatedCPlusPlusSource, "\n")
 	found := map[string]bool{}
 	for _, entity := range entities {
@@ -218,7 +218,7 @@ func TestCPlusPlusTemplateHeadEditChangesTheBodyHashNotTheSignature(t *testing.T
 func TestPythonRouteBelowAnotherDecoratorKeepsItsRoute(t *testing.T) {
 	t.Parallel()
 	source := "@login_required\n@app.route(\"/inner\")\ndef inner_route():\n    return 1\n\n\n@app.get(\"/outer\")\n@login_required\ndef outer_route():\n    return 2\n"
-	entities, _ := TreeSitterParser{}.Parse("app.py", source)
+	entities, _ := fixtureParser{}.Parse("app.py", source)
 	routes := map[string]string{}
 	literals := map[string][]string{}
 	for _, symbol := range entitySymbols("local/example", "app.py", "Python", entities) {
@@ -388,7 +388,7 @@ func TestTypeCardRendersATemplateFromItsDeclaration(t *testing.T) {
 	// The class keyword and its name occupy different lines, so the name line
 	// alone cannot recover the start of the declaration.
 	const source = "template<typename T, int N = sizeof(T)>\nclass\nPoint {\n    T x[N];\n};\n"
-	entities, language := TreeSitterParser{}.Parse("point.cpp", source)
+	entities, language := fixtureParser{}.Parse("point.cpp", source)
 	cache := newSearchRelatedFileCache(func(string) (string, bool) { return source, true }, 1)
 	for _, symbol := range entitySymbols("local/test", "point.cpp", language, entities) {
 		if symbol.Name != "Point" || symbol.Kind != "class" {
@@ -482,7 +482,7 @@ func TestCPlusPlusTemplateDoesNotTakeAHeadLeftByADeletedOverload(t *testing.T) {
 		{
 			// An unexpanded macro in front of the return type makes the return
 			// type and the name parse as one qualified_identifier without `::`.
-			name:   "ref",
+			name:   "std.reference_wrapper.ref",
 			source: "namespace std {\n  template<typename _Tp>\n    void ref(const _Tp&&) = delete;\n\n  template<typename _Tp>\n    void cref(const _Tp&&) = delete;\n\n  /// std::ref overload\n  template<typename _Tp>\n    _GLIBCXX20_CONSTEXPR\n    inline reference_wrapper<_Tp>\n    ref(reference_wrapper<_Tp> __t) noexcept\n    { return __t; }\n}\n",
 			start:  9, end: 13,
 		},
@@ -524,7 +524,7 @@ func TestCPlusPlusTemplateDoesNotTakeAHeadLeftByADeletedOverload(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			entities, _ := TreeSitterParser{}.Parse("move.h", test.source)
+			entities, _ := fixtureParser{}.Parse("move.h", test.source)
 			var names []string
 			for _, entity := range entities {
 				names = append(names, entity.Name)

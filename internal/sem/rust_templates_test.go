@@ -10,23 +10,19 @@ import (
 
 func TestTemplateSelectionWithoutCompanion(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
-	{
-		const engine = "rust"
-
-		const rust = true
-		if (Capabilities().Engine == "rust") != rust || Supported("view.cshtml") != rust || Supported("home.liquid") != rust ||
-			InventoryOnlyLanguage("Razor") == rust || InventoryOnlyLanguage("Blade") == rust {
-			t.Fatalf("missing companion changed template routing for engine %q", engine)
+	const rust = true
+	if (Capabilities().Engine == "rust") != rust || Supported("view.cshtml") != rust || Supported("home.liquid") != rust ||
+		InventoryOnlyLanguage("Razor") == rust || InventoryOnlyLanguage("Blade") == rust {
+		t.Fatalf("missing companion changed template routing for engine %q", "rust")
+	}
+	caps := Capabilities()
+	for _, language := range []string{"Razor", "Blade", "Liquid"} {
+		if slices.Contains(caps.SemanticLanguages, language) != rust {
+			t.Fatalf("unexpected %s tier for engine %q", language, "rust")
 		}
-		caps := Capabilities()
-		for _, language := range []string{"Razor", "Blade", "Liquid"} {
-			if slices.Contains(caps.SemanticLanguages, language) != rust {
-				t.Fatalf("unexpected %s tier for engine %q", language, engine)
-			}
-		}
-		if _, err := rustEnginePath(); (err != nil) != rust {
-			t.Fatalf("engine %q: unexpected missing worker result %v", engine, err)
-		}
+	}
+	if _, err := rustEnginePath(); (err != nil) != rust {
+		t.Fatalf("engine %q: unexpected missing worker result %v", "rust", err)
 	}
 }
 
@@ -86,71 +82,67 @@ func TestTemplateEngineContracts(t *testing.T) {
 	} {
 		writeFile(t, repo, path, src)
 	}
-	{
-		const engine = "rust"
+	t.Run("rust", func(t *testing.T) {
 
-		t.Run(engine, func(t *testing.T) {
-
-			const rust = true
-			caps := Capabilities()
-			for _, language := range []string{"Razor", "Blade", "Liquid"} {
-				if slices.Contains(caps.SemanticLanguages, language) != rust ||
-					slices.Contains(caps.InventoryOnlyLanguages, language) ||
-					slices.Contains(caps.RelationSupportByLanguage[language], "CALLS") != rust {
-					t.Fatalf("%s template tier mismatch for %s", engine, language)
-				}
+		const rust = true
+		caps := Capabilities()
+		for _, language := range []string{"Razor", "Blade", "Liquid"} {
+			if slices.Contains(caps.SemanticLanguages, language) != rust ||
+				slices.Contains(caps.InventoryOnlyLanguages, language) ||
+				slices.Contains(caps.RelationSupportByLanguage[language], "CALLS") != rust {
+				t.Fatalf("%s template tier mismatch for %s", "rust", language)
 			}
-			for _, ext := range []string{".liquid", ".cshtml"} {
-				if Supported("file"+ext) != rust || slices.Contains(caps.SupportedFileExtensions, ext) != rust {
-					t.Fatalf("wrong support for %s", ext)
-				}
+		}
+		for _, ext := range []string{".liquid", ".cshtml"} {
+			if Supported("file"+ext) != rust || slices.Contains(caps.SupportedFileExtensions, ext) != rust {
+				t.Fatalf("wrong support for %s", ext)
 			}
-			snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
-			if err != nil {
-				t.Fatal(err)
+		}
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := snap.Header
+		if len(header.PartialFailures) != 0 || header.Completeness.Health.Status != "ok" {
+			t.Fatalf("health %+v failures %+v", header.Completeness.Health, header.PartialFailures)
+		}
+		var ids []string
+		for _, s := range snap.Symbols {
+			ids = append(ids, strings.TrimPrefix(s.ID, header.RepoKey+":"))
+		}
+		for _, id := range []string{"Razor:Home.razor:document:Home", "Blade:views/home.blade.php:document:home.blade"} {
+			if !slices.Contains(ids, id) {
+				t.Errorf("missing %s in %v", id, ids)
 			}
-			header := snap.Header
-			if len(header.PartialFailures) != 0 || header.Completeness.Health.Status != "ok" {
-				t.Fatalf("health %+v failures %+v", header.Completeness.Health, header.PartialFailures)
+		}
+		// The display name may contain dots. Its compound ID remains
+		// anchored to the inventory document across engine changes.
+		wantName := "card.dark"
+		if !slices.ContainsFunc(snap.Symbols, func(s SymbolRecord) bool {
+			return s.Name == wantName && strings.HasSuffix(s.ID, ":Blade:views/card.dark.blade.php:document:card.dark.blade")
+		}) {
+			t.Errorf("missing dotted Blade document with short name %q", wantName)
+		}
+		for _, id := range []string{"Razor:Home.razor:method:Home.Save", "Razor:Page.cshtml:method:Page.Show", "Liquid:templates/home.liquid:document:home"} {
+			if slices.Contains(ids, id) != rust {
+				t.Errorf("unexpected %s support for %s in %v", "rust", id, ids)
 			}
-			var ids []string
-			for _, s := range snap.Symbols {
-				ids = append(ids, strings.TrimPrefix(s.ID, header.RepoKey+":"))
+		}
+		for _, edge := range []struct{ kind, from, to string }{
+			{"CALLS", ":document:Home", ":document:Card"},
+			{"CALLS", ":method:Home.Save", ":method:Store.Update"},
+			{"IMPORTS", ":file:Page.cshtml", ":file:Store.cs"},
+			{"USES_TYPE", ":document:Page", ":class:Customer"},
+			{"USES_TYPE", ":document:Home", ":class:Store"},
+			{"CALLS", ":document:home.blade", ":document:part.blade"},
+			{"CALLS", ":document:home", ":document:card"},
+		} {
+			found := slices.ContainsFunc(snap.Relations, func(r RelationRecord) bool {
+				return r.Type == edge.kind && strings.HasSuffix(r.FromID, edge.from) && strings.HasSuffix(r.ToID, edge.to)
+			})
+			if found != rust {
+				t.Errorf("edge %+v present=%v in %s: %v", edge, found, "rust", snap.Relations)
 			}
-			for _, id := range []string{"Razor:Home.razor:document:Home", "Blade:views/home.blade.php:document:home.blade"} {
-				if !slices.Contains(ids, id) {
-					t.Errorf("missing %s in %v", id, ids)
-				}
-			}
-			// The display name may contain dots. Its compound ID remains
-			// anchored to the inventory document across engine changes.
-			wantName := "card.dark"
-			if !slices.ContainsFunc(snap.Symbols, func(s SymbolRecord) bool {
-				return s.Name == wantName && strings.HasSuffix(s.ID, ":Blade:views/card.dark.blade.php:document:card.dark.blade")
-			}) {
-				t.Errorf("missing dotted Blade document with short name %q", wantName)
-			}
-			for _, id := range []string{"Razor:Home.razor:method:Home.Save", "Razor:Page.cshtml:method:Page.Show", "Liquid:templates/home.liquid:document:home"} {
-				if slices.Contains(ids, id) != rust {
-					t.Errorf("unexpected %s support for %s in %v", engine, id, ids)
-				}
-			}
-			for _, edge := range []struct{ kind, from, to string }{
-				{"CALLS", ":document:Home", ":document:Card"},
-				{"CALLS", ":method:Home.Save", ":method:Store.Update"},
-				{"IMPORTS", ":file:Page.cshtml", ":file:Store.cs"},
-				{"USES_TYPE", ":document:Page", ":class:Customer"},
-				{"USES_TYPE", ":document:Home", ":class:Store"},
-				{"CALLS", ":document:home.blade", ":document:part.blade"},
-				{"CALLS", ":document:home", ":document:card"},
-			} {
-				found := slices.ContainsFunc(snap.Relations, func(r RelationRecord) bool {
-					return r.Type == edge.kind && strings.HasSuffix(r.FromID, edge.from) && strings.HasSuffix(r.ToID, edge.to)
-				})
-				if found != rust {
-					t.Errorf("edge %+v present=%v in %s: %v", edge, found, engine, snap.Relations)
-				}
-			}
-		})
-	}
+		}
+	})
 }

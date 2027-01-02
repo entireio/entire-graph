@@ -10,7 +10,7 @@ import (
 
 func requireNoTSParseError(t *testing.T, path, src string) []Entity {
 	t.Helper()
-	entities, _, status := TreeSitterParser{}.ParseWithStatus(path, src)
+	entities, _, status := fixtureParser{}.ParseWithStatus(path, src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -221,7 +221,7 @@ func TestTypeScriptOverloadSignaturesEachEmitSymbol(t *testing.T) {
 	// on an overload set collapses back to a single target.
 	// See TestNeighborsExactSymbolIDDisambiguatesSameFileOverloads in
 	// internal/cli for the consumer side of this contract.
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("renderList.ts", src)
+	entities, _, _ := fixtureParser{}.ParseWithStatus("renderList.ts", src)
 	ids := map[string]bool{}
 	for _, symbol := range entitySymbols("gh/vuejs/core", "src/renderList.ts", "TypeScript", entities) {
 		if ids[symbol.ID] {
@@ -301,7 +301,7 @@ func TestTypeScriptBodylessDeclarationCoverage(t *testing.T) {
 func TestTypeScriptOverloadSignaturesKeepImplementationSymbolIDStable(t *testing.T) {
 	bareID := func(t *testing.T, path, src string) []string {
 		t.Helper()
-		entities, _, status := TreeSitterParser{}.ParseWithStatus(path, src)
+		entities, _, status := fixtureParser{}.ParseWithStatus(path, src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}

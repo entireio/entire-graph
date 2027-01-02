@@ -374,7 +374,7 @@ func TestGroovyParseStatusReportsUnbalancedBraces(t *testing.T) {
 
 func TestGroovyExtensionRouting(t *testing.T) {
 	for _, path := range []string{"build.gradle", "Script.groovy", "helper.gvy"} {
-		entities, language, status := TreeSitterParser{}.ParseWithStatus(path, "def helper() { }\n")
+		entities, language, status := fixtureParser{}.ParseWithStatus(path, "def helper() { }\n")
 		if language != "Groovy" {
 			t.Fatalf("%s language = %q, want Groovy", path, language)
 		}

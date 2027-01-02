@@ -9,28 +9,24 @@ import (
 )
 
 func TestApexEngineRouting(t *testing.T) {
-	{
-		const engine = "rust"
-
-		t.Run(engine, func(t *testing.T) {
-			caps := Capabilities()
-			const want = true
-			if slices.Contains(caps.SemanticLanguages, "Apex") != want || slices.Contains(caps.SupportedLanguages, "Apex") != want {
-				t.Fatalf("%s: unexpected Apex capability", engine)
+	t.Run("rust", func(t *testing.T) {
+		caps := Capabilities()
+		const want = true
+		if slices.Contains(caps.SemanticLanguages, "Apex") != want || slices.Contains(caps.SupportedLanguages, "Apex") != want {
+			t.Fatalf("%s: unexpected Apex capability", "rust")
+		}
+		for _, relation := range []string{"CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"} {
+			if slices.Contains(caps.RelationSupportByLanguage["Apex"], relation) != want {
+				t.Errorf("%s: unexpected Apex relation support for %s", "rust", relation)
 			}
-			for _, relation := range []string{"CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"} {
-				if slices.Contains(caps.RelationSupportByLanguage["Apex"], relation) != want {
-					t.Errorf("%s: unexpected Apex relation support for %s", engine, relation)
-				}
+		}
+		for _, ext := range []string{".cls", ".trigger"} {
+			spec, ok := languageForPath("Example" + ext)
+			if ok != want || ok && spec.language != "Apex" || slices.Contains(caps.SupportedFileExtensions, ext) != want {
+				t.Errorf("%s: unexpected routing for %s", "rust", ext)
 			}
-			for _, ext := range []string{".cls", ".trigger"} {
-				spec, ok := languageForPath("Example" + ext)
-				if ok != want || ok && spec.language != "Apex" || slices.Contains(caps.SupportedFileExtensions, ext) != want {
-					t.Errorf("%s: unexpected routing for %s", engine, ext)
-				}
-			}
-		})
-	}
+		}
+	})
 
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
 	if _, ok := languageForPath("Example.cls"); !ok || !slices.Contains(Capabilities().SemanticLanguages, "Apex") {

@@ -45,7 +45,11 @@ func TestRelationFactsLanguageCorpus(t *testing.T) {
 	counts := map[string]int{}
 	for path, source := range relationFactsCorpus(t) {
 		t.Run(path, func(t *testing.T) {
-			entities, language, _ := (TreeSitterParser{}).ParseWithStatus(path, source)
+			entities, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
+			// A .m fixture can resolve to MATLAB after content inspection.
+			if !callExtractionLanguage(language) {
+				return
+			}
 			for _, symbol := range entitySymbols("test", path, language, entities) {
 				if typeLikeKind(symbol.Kind) {
 					continue
@@ -82,8 +86,7 @@ func TestRelationFactsLanguageCorpus(t *testing.T) {
 	}
 }
 
-// Resolution is compared too: sharing raw facts must preserve complete ordered
-// relations, including evidence and misses, in both serial and parallel passes.
+// Check the complete ordered stream on the full multilingual corpus.
 func TestRelationFactsAllLanguageRelationsMatchReference(t *testing.T) {
 	repo := t.TempDir()
 	for path, source := range relationFactsCorpus(t) {
@@ -95,52 +98,7 @@ func TestRelationFactsAllLanguageRelationsMatchReference(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	read := func(path string) (string, bool) {
-		content, err := os.ReadFile(filepath.Join(repo, path))
-		return string(content), err == nil
-	}
-	for _, profile := range []Profile{ProfileFull, ProfileFast, ProfileSyntaxOnly} {
-		t.Run(string(profile), func(t *testing.T) {
-			var reference []byte
-			for _, shared := range []bool{false, true} {
-				for _, workers := range []int{1, 8} {
-					spec := resolveProfile(profile)
-					if !shared {
-						spec.shareRelationFacts = false
-					}
-					records := map[string][]SymbolRecord{}
-					for _, symbol := range snapshot.Symbols {
-						records[symbol.FilePath] = append(records[symbol.FilePath], symbol)
-					}
-					var output bytes.Buffer
-					encoder := json.NewEncoder(&output)
-					if err := forEachRelation(t.Context(), "test", snapshot.Files, records, read, nil, spec, workers, nil, func(record RelationRecord) {
-						if err := encoder.Encode(record); err != nil {
-							t.Error(err)
-						}
-					}, func(failure PartialFailure) {
-						if err := encoder.Encode(failure); err != nil {
-							t.Error(err)
-						}
-					}); err != nil {
-						t.Fatal(err)
-					}
-					if reference == nil {
-						reference = append([]byte(nil), output.Bytes()...)
-						if len(reference) == 0 {
-							t.Fatal("empty relation stream")
-						}
-					} else if !bytes.Equal(reference, output.Bytes()) {
-						t.Fatalf("shared=%v workers=%d: %s", shared, workers, firstParallelMatrixDifference(reference, output.Bytes()))
-					}
-				}
-			}
-		})
-	}
+	assertCompanionRelationOrder(t, repo)
 }
 
 func FuzzRelationFactsAllLanguages(f *testing.F) {
@@ -179,7 +137,7 @@ func BenchmarkRelationFactsLanguageCorpus(b *testing.B) {
 	}
 	corpus := map[string][]sample{}
 	for path, source := range relationFactsCorpus(b) {
-		entities, language, _ := (TreeSitterParser{}).ParseWithStatus(path, source)
+		entities, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
 		for _, symbol := range entitySymbols("test", path, language, entities) {
 			if typeLikeKind(symbol.Kind) {
 				continue
@@ -221,5 +179,40 @@ func BenchmarkRelationFactsLanguageCorpus(b *testing.B) {
 				}
 			})
 		}
+	}
+}
+
+func assertCompanionRelationOrder(t *testing.T, repo string) {
+	t.Helper()
+	for _, profile := range []Profile{ProfileFull, ProfileFast, ProfileSyntaxOnly} {
+		t.Run(string(profile), func(t *testing.T) {
+			var reference []byte
+			for _, workers := range []int{1, 8} {
+				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile, Workers: workers})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(snap.Relations) == 0 {
+					t.Fatal("empty relation stream")
+				}
+				var out bytes.Buffer
+				encoder := json.NewEncoder(&out)
+				for _, r := range snap.Relations {
+					if err := encoder.Encode(r); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for _, failure := range snap.Header.PartialFailures {
+					if err := encoder.Encode(failure); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if reference == nil {
+					reference = out.Bytes()
+				} else if !bytes.Equal(reference, out.Bytes()) {
+					t.Fatal(firstParallelMatrixDifference(reference, out.Bytes()))
+				}
+			}
+		})
 	}
 }

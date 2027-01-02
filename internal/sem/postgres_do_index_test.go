@@ -26,7 +26,7 @@ func TestPostgresDoLanguagePreservesDeclarations(t *testing.T) {
 				"  EXECUTE $other$CREATE TABLE phantom (id int);$other$;\n" +
 				"  -- CREATE TABLE commented (id int);\n" +
 				"END;\n" + wrapper[1] + "\nCREATE TABLE after_tbl (id int);\n"
-			entities, _, status := (TreeSitterParser{}).ParseWithStatus("migration.sql", src)
+			entities, _, status := (fixtureParser{}).ParseWithStatus("migration.sql", src)
 			if status.ParseError {
 				t.Fatalf("parse error: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
 			}
@@ -73,7 +73,7 @@ func TestPostgresConstraintKeywordPrefixes(t *testing.T) {
 			if got := maskPostgresUnsupportedSyntax(context.Background(), src); got != src {
 				t.Fatalf("identifier changed:\n%s", got)
 			}
-			entities, _, status := (TreeSitterParser{}).ParseWithStatus("indexes.sql", src)
+			entities, _, status := (fixtureParser{}).ParseWithStatus("indexes.sql", src)
 			if status.ParseError {
 				t.Fatalf("parse error: %s", status.Detail)
 			}
@@ -104,7 +104,7 @@ func TestPostgresDoMalformedWrapperStillFails(t *testing.T) {
 		"DO $$ BEGIN NULL; END; $$ trailing_garbage;",
 		"DO $$ BEGIN CREATE TABLE unterminated (id int); END;",
 	} {
-		_, _, status := (TreeSitterParser{}).ParseWithStatus("bad.sql", src)
+		_, _, status := (fixtureParser{}).ParseWithStatus("bad.sql", src)
 		if !status.ParseError {
 			t.Errorf("malformed source accepted: %s", src)
 		}
@@ -120,7 +120,7 @@ func TestPostgresDoTextInsideLiteralIsUntouched(t *testing.T) {
 	}
 	// The two blocks have different tags, including a quoted dollar tag in a body.
 	src := "DO $first$ BEGIN RAISE NOTICE '$second$;'; END; $first$ LANGUAGE plpgsql;\nDO $second$ BEGIN NULL; END; $second$;\nCREATE TABLE tail_tbl (id int);\n"
-	entities, _, status := (TreeSitterParser{}).ParseWithStatus("blocks.sql", src)
+	entities, _, status := (fixtureParser{}).ParseWithStatus("blocks.sql", src)
 	if status.ParseError || countEntity(entities, "table", "tail_tbl") != 1 {
 		t.Fatalf("adjacent blocks: %+v %+v", status, entities)
 	}
@@ -225,7 +225,7 @@ BEGIN
 END;
 $body$ LANGUAGE plpgsql;
 `
-	entities, _, status := (TreeSitterParser{}).ParseWithStatus("quoted.sql", src)
+	entities, _, status := (fixtureParser{}).ParseWithStatus("quoted.sql", src)
 	if status.ParseError {
 		t.Fatalf("parse error: %s", status.Detail)
 	}
@@ -244,7 +244,7 @@ func TestPostgresDoOtherLanguageBodyIsNotProjected(t *testing.T) {
 		"DO $py$" + body + "$py$ LANGUAGE 'plpython3u';\n",
 	} {
 		src += "CREATE TABLE after_tbl (id int);\n"
-		entities, _, status := (TreeSitterParser{}).ParseWithStatus("py.sql", src)
+		entities, _, status := (fixtureParser{}).ParseWithStatus("py.sql", src)
 		if status.ParseError {
 			t.Errorf("parse error: %s\n%s", status.Detail, src)
 		}
@@ -279,7 +279,7 @@ $fn$ LANGUAGE plpgsql;
 /* it's a "block comment */
 CREATE TABLE after_tbl (id int);
 `
-	entities, _, status := (TreeSitterParser{}).ParseWithStatus("guarded.sql", src)
+	entities, _, status := (fixtureParser{}).ParseWithStatus("guarded.sql", src)
 	if status.ParseError {
 		t.Fatalf("parse error: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
 	}
@@ -312,7 +312,7 @@ func TestPostgresDoRejectedProjectionMasksBlock(t *testing.T) {
 			src := "CREATE TABLE before_tbl (id int);\n" +
 				"DO $$\nDECLARE r record;\nBEGIN\n  FOR r IN SELECT 1 LOOP\n    " + ddl + "\n  END LOOP;\nEND $$;\n" +
 				"CREATE TABLE after_tbl (id int);\n"
-			entities, _, status := (TreeSitterParser{}).ParseWithStatus("rejected.sql", src)
+			entities, _, status := (fixtureParser{}).ParseWithStatus("rejected.sql", src)
 			if status.ParseError {
 				t.Fatalf("projected DDL failed the file: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
 			}
@@ -341,7 +341,7 @@ END $bad$ LANGUAGE plpgsql;
 DO LANGUAGE plpgsql $$ BEGIN CREATE INDEX good_idx ON good_first (id); END $$;
 CREATE TABLE after_tbl (id int);
 `
-	entities, _, status := (TreeSitterParser{}).ParseWithStatus("mixed.sql", src)
+	entities, _, status := (fixtureParser{}).ParseWithStatus("mixed.sql", src)
 	if status.ParseError {
 		t.Fatalf("parse error: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
 	}

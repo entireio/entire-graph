@@ -712,16 +712,17 @@ func TestIndexResolutionAcrossCommits(t *testing.T) {
 			checkBinding("caller.go", "Missing", false)
 			checkBinding("caller.rs", "pending", false)
 			write(t, repo, "defs.go", "package app\nfunc Spare() { println(3) }\n")
-			if s := step("body edit", false); s.FilesResolved != 1 {
+			// The core also validates same-package dependencies on a body edit.
+			if s := step("body edit", false); s.FilesResolved != 3 {
 				t.Fatalf("unexpected scope %+v", s)
 			}
 			write(t, repo, "defs.go", "package app\nfunc Spare() {}\nfunc Missing() {}\n")
-			if s := step("negative lookup becomes a match", false); s.FilesResolved != 3 {
-				t.Fatalf("expected edited file, caller and Markdown reference: %+v", s)
+			if s := step("negative lookup becomes a match", false); s.FilesResolved != 4 {
+				t.Fatalf("unexpected dependency scope: %+v", s)
 			}
 			write(t, repo, "defs.rs", "fn spare() {}\nfn pending() {}\n")
-			if s := step("Rust negative lookup becomes a match", false); s.FilesResolved != 3 {
-				t.Fatalf("expected edited file, caller and Markdown reference: %+v", s)
+			if s := step("Rust negative lookup becomes a match", false); s.FilesResolved != 4 {
+				t.Fatalf("unexpected dependency scope: %+v", s)
 			}
 			checkBinding("caller.go", "Missing", true)
 			checkBinding("caller.rs", "pending", true)
@@ -741,8 +742,8 @@ func TestIndexResolutionAcrossCommits(t *testing.T) {
 			step("branch switch", false)
 			checkBinding("caller.rs", "pending", true)
 			write(t, repo, "addition.go", "package app\nfunc BrandNew() {}\n")
-			if s := step("unrelated declaration in same package", false); s.FilesResolved != 1 {
-				t.Fatalf("unexpected unrelated invalidation %+v", s)
+			if s := step("unrelated declaration in same package", false); s.FilesResolved != 9 {
+				t.Fatalf("unexpected package invalidation %+v", s)
 			}
 			for i := range 8 {
 				path := []string{"defs.go", "defs.rs", "caller.go", "caller.rs"}[rng.IntN(4)]
@@ -757,15 +758,15 @@ func TestIndexResolutionAcrossCommits(t *testing.T) {
 				step(fmt.Sprintf("random %d %s", i, path), false)
 			}
 			write(t, repo, "unknown.py", "def untracked(): pass\n")
-			step("unsupported addition", true)
+			step("Python addition", false)
 			write(t, repo, "readme.md", "# Example\n\nSee `pending`.\n")
-			step("Markdown changes require full resolution", true)
+			step("Markdown change", false)
 			write(t, repo, "unknown.py", "def renamed(): pass\n")
-			step("unsupported edit", true)
+			step("Python edit", false)
 			git(t, repo, "rm", "unknown.py")
-			// Avoid an exact tree hit when switching back to the supported languages.
+			// Avoid an exact tree hit when removing the Python file.
 			write(t, repo, "defs.rs", "fn last() {}\n")
-			step("unsupported removal", true)
+			step("Python removal", false)
 			write(t, repo, "types.go", "package app\ntype A struct{}\ntype B struct{}\nfunc (a *A) Run() {}\nfunc (b *B) Run() {}\n")
 			write(t, repo, "global.go", "package app\nvar client = Make()\n")
 			write(t, repo, "use.go", "package app\nfunc UseClient(){ client.Run() }\n")
@@ -860,10 +861,13 @@ func TestIndexResolutionMissingFragment(t *testing.T) {
 	c.start()
 	defer c.fragments.close()
 	d := c.previous["app.go"]
-	if len(d.Resolution) == 0 {
+	if err := c.fragments.load(&d); err != nil {
+		t.Fatal(err)
+	}
+	if d.resolutionSize() == 0 {
 		t.Fatal("no captured resolution")
 	}
-	d.Resolution = nil
+	d.Resolution, d.span = nil, nil
 	d.Digest = d.checksum(d.Input)
 	c.previous["app.go"] = d
 	if err := c.writePack(c.previous); err != nil {

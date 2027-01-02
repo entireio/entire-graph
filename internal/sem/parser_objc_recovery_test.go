@@ -18,7 +18,7 @@ import (
 // a SIMILAR_TO near-clone.
 func TestObjectiveCRecoveredMethodsAreQualifiedByTheirContainer(t *testing.T) {
 	t.Parallel()
-	entities, language := TreeSitterParser{}.Parse("Ledger.m", `@interface Ledger : NSObject
+	entities, language := fixtureParser{}.Parse("Ledger.m", `@interface Ledger : NSObject
 - (int)add:(int)amount;
 @end
 
@@ -44,7 +44,7 @@ func TestObjectiveCRecoveredMethodsAreQualifiedByTheirContainer(t *testing.T) {
 			counts[entity.Name]++
 		}
 	}
-	for _, want := range []string{"Ledger.add", "Ledger.twice"} {
+	for _, want := range []string{"Ledger.add:", "Ledger.twice:"} {
 		if counts[want] != 1 {
 			t.Errorf("method %q has %d records, want exactly 1: %#v", want, counts[want], counts)
 		}
@@ -62,7 +62,7 @@ func TestObjectiveCRecoveredMethodsAreQualifiedByTheirContainer(t *testing.T) {
 // written outside any container is still recovered rather than dropped.
 func TestObjectiveCRecoveredMethodsUseCategoryOwner(t *testing.T) {
 	t.Parallel()
-	entities, _ := TreeSitterParser{}.Parse("Ledger+Math.m", `@implementation Ledger (Math)
+	entities, _ := fixtureParser{}.Parse("Ledger+Math.m", `@implementation Ledger (Math)
 
 - (int)square:(int)amount {
     return amount * amount;
@@ -76,7 +76,7 @@ static int Helper(int amount) { return amount; }
 	for _, entity := range entities {
 		found[entity.Kind+":"+entity.Name] = true
 	}
-	if !found["method:Ledger.square"] {
+	if !found["method:Ledger.square:"] {
 		t.Errorf("category method should be attributed to Ledger: %#v", found)
 	}
 	if found["method:square"] {

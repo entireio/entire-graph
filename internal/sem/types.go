@@ -156,41 +156,6 @@ func pythonBaseEdges(signature string) []rawSupertype {
 	return edges
 }
 
-// rustSupertypeEdges scans Rust source for trait implementations
-// (`impl Trait for Type` → Type IMPLEMENTS Trait) and supertraits
-// (`trait T: Super` → T EXTENDS Super). Each edge names the anchor type so the
-// caller can resolve it to a symbol. Rust inheritance is not in any single
-// symbol signature, so it is scanned from content.
-type rustSupertypeEdge struct {
-	Anchor     string // the type/trait the relation originates from
-	Super      string
-	Relation   string
-	Confidence float64
-}
-
-func rustSupertypeEdges(content string) []rustSupertypeEdge {
-	var edges []rustSupertypeEdge
-	for _, m := range rustImplForRe.FindAllStringSubmatch(content, -1) {
-		trait := lastTypeSegment(m[1])
-		anchor := m[2]
-		if trait == "" || anchor == "" {
-			continue
-		}
-		edges = append(edges, rustSupertypeEdge{Anchor: anchor, Super: trait, Relation: "IMPLEMENTS", Confidence: 0.9})
-	}
-	for _, m := range rustSupertraitRe.FindAllStringSubmatch(content, -1) {
-		anchor := m[1]
-		for _, name := range splitTypeList(m[2]) {
-			// Skip lifetime/marker bounds that are not real supertraits.
-			if name == "" || strings.HasPrefix(name, "'") {
-				continue
-			}
-			edges = append(edges, rustSupertypeEdge{Anchor: anchor, Super: name, Relation: "EXTENDS", Confidence: 0.85})
-		}
-	}
-	return edges
-}
-
 var (
 	phpUseTraitRe   = regexp.MustCompile(`(?m)^[ \t]*use[ \t]+([A-Za-z_\\][\w\\]*(?:[ \t]*,[ \t]*[A-Za-z_\\][\w\\]*)*)[ \t]*[;{]`)
 	rubyMixinRe     = regexp.MustCompile(`(?m)^[ \t]*(include|prepend|extend)[ \t]+([A-Z][\w:]*(?:[ \t]*,[ \t]*[A-Z][\w:]*)*)[ \t]*(?:#.*)?$`)
@@ -333,30 +298,6 @@ var (
 	emitCallRe   = regexp.MustCompile(`(?i)\.\s*\$?(?:emit|publish|dispatch|broadcast)\s*\(\s*["']([^"']+)["']`)
 	listenCallRe = regexp.MustCompile(`(?i)\.\s*\$?(?:on|once|subscribe|addeventlistener|addlistener)\s*\(\s*["']([^"']+)["']`)
 )
-
-// channelEvents extracts emit/listen calls naming a channel from a code block.
-// These are weak, naming-pattern detections (EventEmitter/Socket.IO/pub-sub),
-// so callers emit them at low confidence with a warning code. Emitter and
-// listener of the same name share a channel endpoint for matching.
-func channelEvents(content string) []channelEvent {
-	var out []channelEvent
-	seen := map[string]bool{}
-	add := func(relation, name string) {
-		key := relation + " " + name
-		if name == "" || seen[key] {
-			return
-		}
-		seen[key] = true
-		out = append(out, channelEvent{Relation: relation, Name: name})
-	}
-	for _, m := range emitCallRe.FindAllStringSubmatch(content, -1) {
-		add("EMITS", m[1])
-	}
-	for _, m := range listenCallRe.FindAllStringSubmatch(content, -1) {
-		add("LISTENS_ON", m[1])
-	}
-	return out
-}
 
 type serviceBoundary struct {
 	Relation     string
@@ -1025,20 +966,6 @@ var (
 	functionCallbackParamRe  = regexp.MustCompile(`(?s)^\s*(?:async\s+)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\(\s*\$?([A-Za-z_$][\w$]*)`)
 	simpleIdentifierRe       = regexp.MustCompile(`^\$?[A-Za-z_$][\w$]*$`)
 )
-
-func asyncCallSites(body symbolBody) map[string][]int {
-	var sites map[string][]int
-	for _, re := range []*regexp.Regexp{awaitCallRe, goRoutineCallRe, spawnCallRe} {
-		for _, match := range re.FindAllStringSubmatchIndex(body.stripped, -1) {
-			if sites == nil {
-				sites = map[string][]int{}
-			}
-			name := strings.TrimPrefix(body.stripped[match[2]:match[3]], "$")
-			sites[name] = append(sites[name], match[2])
-		}
-	}
-	return sites
-}
 
 func returnFlowCallSites(body symbolBody) map[string][]int {
 	stripped := body.stripped
@@ -2473,208 +2400,11 @@ func likelyUserTypeName(name string) bool {
 	}
 }
 
-type configTarget struct {
-	Name         string
-	Confidence   float64
-	Reason       string
-	EvidenceKind string
-	WarningCodes []string
-}
-
-func configTargets(symbol SymbolRecord, content string) []configTarget {
-	switch symbol.Language {
-	case "HCL":
-		if symbol.Kind == "block" {
-			return []configTarget{{
-				Name:         hclReferenceableName(symbol.QualifiedName),
-				Confidence:   0.9,
-				Reason:       "HCL block declares configurable infrastructure",
-				EvidenceKind: "hcl_block",
-			}}
-		}
-	case "YAML":
-		if targets := composeServiceConfigTargets(symbol, content); len(targets) > 0 {
-			return targets
-		}
-		if symbol.Kind == "resource" && (isKubernetesPath(symbol.FilePath) || looksLikeKubernetesManifest(content)) {
-			targets := []configTarget{{
-				Name:         "kubernetes/" + strings.ToLower(symbol.QualifiedName),
-				Confidence:   0.9,
-				Reason:       "YAML manifest declares a Kubernetes resource",
-				EvidenceKind: "kubernetes_resource",
-			}}
-			targets = append(targets, kubernetesResourceConfigTargets(content)...)
-			return targets
-		}
-		if isKubernetesPath(symbol.FilePath) || looksLikeKubernetesManifest(content) {
-			return []configTarget{{
-				Name:         "kubernetes/" + symbol.Name,
-				Confidence:   0.75,
-				Reason:       "YAML manifest configures a Kubernetes resource",
-				EvidenceKind: "kubernetes_yaml",
-			}}
-		}
-		if yamlWorkflowPath(symbol.FilePath) {
-			return []configTarget{{
-				Name:         "github-actions/" + symbol.Name,
-				Confidence:   0.85,
-				Reason:       "GitHub Actions workflow/job configures automation",
-				EvidenceKind: "workflow_yaml",
-			}}
-		}
-	case "Kustomize":
-		return []configTarget{{
-			Name:         "kustomize/" + symbol.Name,
-			Confidence:   0.85,
-			Reason:       "Kustomize manifest configures Kubernetes overlays and resources",
-			EvidenceKind: "kustomize_yaml",
-		}}
-	case "Dockerfile":
-		if symbol.Kind == "stage" {
-			return []configTarget{{
-				Name:         "docker/" + symbol.Name,
-				Confidence:   0.85,
-				Reason:       "Dockerfile stage configures a container image",
-				EvidenceKind: "dockerfile_stage",
-			}}
-		}
-	case "JSON", "JSON5":
-		if symbol.Kind == "section" {
-			return []configTarget{{
-				Name:         strings.ToLower(symbol.Language) + "/" + symbol.Name,
-				Confidence:   0.65,
-				Reason:       "JSON project/config key detected",
-				EvidenceKind: "json_config",
-			}}
-		}
-	case "TOML":
-		if symbol.Kind == "section" || symbol.Kind == "setting" {
-			return []configTarget{{
-				Name:         "toml/" + symbol.Name,
-				Confidence:   0.7,
-				Reason:       "TOML project/config entry detected",
-				EvidenceKind: "toml_config",
-			}}
-		}
-	case "XML":
-		if symbol.Kind == "element" {
-			return []configTarget{{
-				Name:         "xml/" + symbol.Name,
-				Confidence:   0.65,
-				Reason:       "XML project/config element detected",
-				EvidenceKind: "xml_config",
-			}}
-		}
-	case "Make":
-		if symbol.Kind == "target" {
-			return []configTarget{{
-				Name:         "make/" + symbol.Name,
-				Confidence:   0.75,
-				Reason:       "Make target configures build automation",
-				EvidenceKind: "make_target",
-			}}
-		}
-	}
-	return nil
-}
-
-func kubernetesResourceConfigTargets(content string) []configTarget {
-	var targets []configTarget
-	for _, image := range kubernetesImageRefs(content) {
-		targets = append(targets, configTarget{
-			Name:         "kubernetes/image/" + image,
-			Confidence:   0.82,
-			Reason:       "Kubernetes resource references a container image",
-			EvidenceKind: "kubernetes_image",
-		})
-	}
-	for _, env := range kubernetesEnvVarRefs(content) {
-		targets = append(targets, configTarget{
-			Name:         "kubernetes/env/" + env,
-			Confidence:   0.78,
-			Reason:       "Kubernetes resource declares an environment variable",
-			EvidenceKind: "kubernetes_env",
-		})
-	}
-	for _, port := range kubernetesPortRefs(content) {
-		targets = append(targets, configTarget{
-			Name:         "kubernetes/port/" + port,
-			Confidence:   0.78,
-			Reason:       "Kubernetes resource declares a port",
-			EvidenceKind: "kubernetes_port",
-		})
-	}
-	return targets
-}
-
 var kubernetesImageRefsRe = regexp.MustCompile(`(?im)^\s*image:\s*["']?([^"'\s#]+)`)
-
-func kubernetesImageRefs(content string) []string {
-	var refs []string
-	for _, match := range kubernetesImageRefsRe.FindAllStringSubmatch(content, -1) {
-		if len(match) == 2 {
-			refs = append(refs, strings.TrimSpace(match[1]))
-		}
-	}
-	return dedupeConfigValues(refs)
-}
 
 var kubernetesEnvVarRefsNameRe = regexp.MustCompile(`^\s*-\s*name:\s*["']?([A-Za-z_][A-Za-z0-9_]*)`)
 
-func kubernetesEnvVarRefs(content string) []string {
-	var refs []string
-	inEnv := false
-	envIndent := -1
-	for _, line := range strings.Split(content, "\n") {
-		if yamlIgnoreLine(line) {
-			continue
-		}
-		indent := yamlIndent(line)
-		if inEnv && indent <= envIndent {
-			inEnv = false
-			envIndent = -1
-		}
-		if key, ok := yamlLineKey(line); ok && key == "env" {
-			inEnv = true
-			envIndent = indent
-			continue
-		}
-		if !inEnv {
-			continue
-		}
-		if match := kubernetesEnvVarRefsNameRe.FindStringSubmatch(line); len(match) == 2 {
-			refs = append(refs, match[1])
-		}
-	}
-	return dedupeConfigValues(refs)
-}
-
 var kubernetesPortRefsRe = regexp.MustCompile(`(?im)^\s*(?:-\s*)?(?:containerPort|targetPort|nodePort|port):\s*["']?([0-9]+)`)
-
-func kubernetesPortRefs(content string) []string {
-	var refs []string
-	for _, match := range kubernetesPortRefsRe.FindAllStringSubmatch(content, -1) {
-		if len(match) == 2 {
-			refs = append(refs, strings.TrimSpace(match[1]))
-		}
-	}
-	return dedupeConfigValues(refs)
-}
-
-func dedupeConfigValues(values []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" || seen[value] {
-			continue
-		}
-		seen[value] = true
-		out = append(out, value)
-	}
-	sort.Strings(out)
-	return out
-}
 
 func isKubernetesPath(path string) bool {
 	slash := filepath.ToSlash(strings.ToLower(path))
@@ -2901,16 +2631,6 @@ func isAssignTarget(after string) bool {
 		}
 	}
 	return false
-}
-
-// goReceiverVar returns the receiver variable name from a Go method signature
-// (`func (a *T) M(...)` -> "a"), so a.field accesses resolve to the enclosing
-// type. Empty for non-Go or non-method signatures.
-func goReceiverVar(signature string) string {
-	if m := goReceiverRe.FindStringSubmatch(signature); m != nil {
-		return m[1]
-	}
-	return ""
 }
 
 // receiverCall is a `receiver.method(` / `receiver->method(` call site, used by
@@ -3706,34 +3426,3 @@ var (
 		"string": true, "true": true, "void": true, "this": true,
 	}
 )
-
-// phpDocblockReturnTypes maps each PHP function/method name in a file to the
-// class-like '@return' type of its docblock. WordPress-era PHP declares
-// return types in docblocks rather than native hints, so this is the only
-// source for factory-return receiver inference there ('@return
-// WP_REST_Server' lets rest_get_server()->dispatch() resolve). Union types
-// take their first class-like member; FQCNs reduce to the short class name.
-func phpDocblockReturnTypes(content string) map[string]string {
-	out := map[string]string{}
-	for _, m := range phpDocblockFuncRe.FindAllStringSubmatch(content, -1) {
-		doc, name := m[1], m[2]
-		tag := phpDocReturnTagRe.FindStringSubmatch(doc)
-		if tag == nil {
-			continue
-		}
-		for _, alt := range strings.Split(tag[1], "|") {
-			alt = strings.TrimPrefix(alt, "\\")
-			if i := strings.LastIndex(alt, "\\"); i >= 0 {
-				alt = alt[i+1:]
-			}
-			if alt == "" || phpDocPrimitiveSet[strings.ToLower(alt)] || !isCapitalized(alt) {
-				continue
-			}
-			if _, exists := out[name]; !exists {
-				out[name] = alt
-			}
-			break
-		}
-	}
-	return out
-}

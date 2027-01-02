@@ -16,7 +16,7 @@ func TestReview302QualifiedNameBindingToken(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			source := "local " + tc.qualifier + " = {}\nfunction " + tc.qualifier + ".\nA()\nend\n"
-			entities, language := (TreeSitterParser{}).Parse("qualified.lua", source)
+			entities, language := (fixtureParser{}).Parse("qualified.lua", source)
 			if language != "Lua" {
 				t.Fatalf("language = %q, want Lua", language)
 			}

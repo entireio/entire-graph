@@ -75,18 +75,6 @@ func (s *pythonBareImportScopes) importModules(from SymbolRecord, name string) [
 	return uniqueStrings(modules)
 }
 
-// genericImportModules excludes `import module as local` bindings. They are
-// retained by importModules for the established scope API, but a module object
-// cannot be treated as a bare callable by provider resolution.
-func (s *pythonBareImportScopes) genericImportModules(from SymbolRecord, name string) []string {
-	sets := s.genericImportModuleSets(from, name)
-	var modules []string
-	for _, set := range sets {
-		modules = append(modules, set...)
-	}
-	return uniqueStrings(modules)
-}
-
 func (s *pythonBareImportScopes) importModuleSets(from SymbolRecord, name string) [][]string {
 	if s == nil || !s.complete {
 		return nil
@@ -95,77 +83,6 @@ func (s *pythonBareImportScopes) importModuleSets(from SymbolRecord, name string
 		return s.module[name]
 	}
 	return s.imports[from.ID][name]
-}
-
-func (s *pythonBareImportScopes) genericImportModuleSets(from SymbolRecord, name string) [][]string {
-	if s == nil || !s.complete {
-		return nil
-	}
-	var contexts []pythonImportContext
-	if from.Kind == "file" {
-		contexts = s.moduleContexts[name]
-	} else {
-		contexts = s.contexts[from.ID][name]
-	}
-	var sets [][]string
-	for _, context := range contexts {
-		if context.member == name {
-			sets = appendModuleSet(sets, context.modules)
-		}
-	}
-	return sets
-}
-
-func (s *pythonBareImportScopes) importContexts(from SymbolRecord, name string) []pythonImportContext {
-	if s == nil || !s.complete {
-		return nil
-	}
-	if from.Kind == "file" {
-		return s.moduleContexts[name]
-	}
-	return s.contexts[from.ID][name]
-}
-
-func (s *pythonBareImportScopes) methodCallsName(from SymbolRecord, name string, candidates []SymbolRecord) bool {
-	// A definition itself also looks like a call to the text scanner.
-	// Require an actual bare call in the method, with a visible binding.
-	if s == nil || !s.complete || from.Kind != "method" {
-		return false
-	}
-	if len(s.contexts[from.ID][name]) > 0 {
-		return true
-	}
-	if s.genericAllowed[from.ID][name] {
-		for _, target := range candidates {
-			if target.FilePath == from.FilePath && target.Kind == "function" && !target.Local && target.ContainerID == "" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// genericCallAllowed is true when at least one call for this owner/name can
-// use ordinary bare-name resolution. Alias and module-object bindings are
-// deliberately not generic, while an unbound name or an ordinary `from ...
-// import name` binding is. This union is needed because provider relations are
-// per owner/name rather than per individual call site.
-func (s *pythonBareImportScopes) genericCallAllowed(from SymbolRecord, name string) bool {
-	if s == nil || !s.complete {
-		return true
-	}
-	if from.Kind == "file" {
-		allowed, ok := s.moduleGeneric[name]
-		if !ok {
-			return true
-		}
-		return allowed
-	}
-	allowed, ok := s.genericAllowed[from.ID][name]
-	if !ok {
-		return true
-	}
-	return allowed
 }
 
 type pythonBindingScope struct {

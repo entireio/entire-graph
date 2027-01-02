@@ -9,7 +9,7 @@ import (
 )
 
 func TestTypeScriptEntityParameterNamesComeFromFormalParameters(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("src/run.ts", `class Runner {
+	entities, language := fixtureParser{}.Parse("src/run.ts", `class Runner {
   run(value: Map<A, B>, other: Client): (B: Client) => void { return null as any; }
 }
 `)
@@ -1461,7 +1461,7 @@ export class Runner {
 // `=>`) as its Signature, never the whole function body — otherwise any body
 // edit reads as a signature change in entity diffs.
 func TestTypeScriptArrowFunctionSignatureExcludesBody(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("handlers.ts", `const handle = (a: number, b: string): boolean => {
+	entities, language := fixtureParser{}.Parse("handlers.ts", `const handle = (a: number, b: string): boolean => {
   const x = a + 1;
   console.log(b);
   doSomethingExpensive(x);

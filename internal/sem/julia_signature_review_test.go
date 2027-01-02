@@ -7,7 +7,7 @@ const juliaRenameTypedParams = "(x::AbstractArray{Float64,3}, y::Dict{Symbol,Vec
 func TestJuliaHeaderSignatureIdentityIsRevisioned(t *testing.T) {
 	parse := func(source string) []SymbolRecord {
 		t.Helper()
-		entities, _, status := (TreeSitterParser{}).ParseWithStatus("overloads.jl", source)
+		entities, _, status := (fixtureParser{}).ParseWithStatus("overloads.jl", source)
 		if status.ParseError || len(entities) != 2 {
 			t.Fatalf("parse = %#v, status = %#v", entities, status)
 		}
@@ -50,7 +50,7 @@ func TestJuliaOneLineRenameRetainsBodyEvidence(t *testing.T) {
 		t.Run(form.name, func(t *testing.T) {
 			parse := func(source string) []Entity {
 				t.Helper()
-				entities, _, status := (TreeSitterParser{}).ParseWithStatus("rename.jl", source+"\n")
+				entities, _, status := (fixtureParser{}).ParseWithStatus("rename.jl", source+"\n")
 				if status.ParseError || len(entities) != 1 {
 					t.Fatalf("parse = %#v, status = %#v", entities, status)
 				}
@@ -72,7 +72,7 @@ func TestJuliaOneLineRenameRetainsBodyEvidence(t *testing.T) {
 func TestJuliaTypedRenameFallbackRetainsSimilarBodies(t *testing.T) {
 	parse := func(source string) Entity {
 		t.Helper()
-		entities, _, status := (TreeSitterParser{}).ParseWithStatus("rename.jl", source+"\n")
+		entities, _, status := (fixtureParser{}).ParseWithStatus("rename.jl", source+"\n")
 		if status.ParseError || len(entities) != 1 {
 			t.Fatalf("parse = %#v, status = %#v", entities, status)
 		}

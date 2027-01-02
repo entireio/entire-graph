@@ -134,7 +134,7 @@ can_use_homebrew() {
   is_mac -ge 1014 || return 1
 }
 `
-	entities, language, _ := TreeSitterParser{}.ParseWithStatus("scripts/build-tool", source)
+	entities, language, _ := fixtureParser{}.ParseWithStatus("scripts/build-tool", source)
 	if language != "Bash" {
 		t.Fatalf("language = %q, want Bash", language)
 	}
@@ -160,7 +160,7 @@ func TestBashFdDuplexRedirectMasked(t *testing.T) {
 		"    return 0\n" +
 		"  fi\n" +
 		"}\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("preflight", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("preflight", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -184,7 +184,7 @@ func TestBashArithmeticBaseLiteralMasked(t *testing.T) {
 		"    return 1\n" +
 		"  fi\n" +
 		"}\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("check.sh", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("check.sh", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}

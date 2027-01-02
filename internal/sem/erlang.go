@@ -12,10 +12,8 @@ package sem
 // Language == "Erlang" so no other language's extraction shifts.
 
 import (
-	"path/filepath"
 	"regexp"
 	"sort"
-	"strings"
 )
 
 // erlangCallSite is one call expression found in an Erlang block: a remote
@@ -152,92 +150,4 @@ func erlangCallPrefixIgnored(content string, start int) bool {
 		return true
 	}
 	return false
-}
-
-// erlangFileDefinesModule reports whether an Erlang source file defines module
-// `module`: by filename convention (`mod` lives in `mod.erl`) or by the
-// extracted `-module(mod).` attribute symbol.
-func erlangFileDefinesModule(path, module string, symbolsByShortName map[string][]SymbolRecord) bool {
-	base := filepath.Base(path)
-	if strings.HasSuffix(base, ".erl") && strings.TrimSuffix(base, ".erl") == module {
-		return true
-	}
-	for _, s := range symbolsByShortName[module] {
-		if s.Language == "Erlang" && s.Kind == "module" && s.FilePath == path {
-			return true
-		}
-	}
-	return false
-}
-
-// erlangCallRelations resolves the call sites in an Erlang function's block.
-// Local calls resolve within the same file only (a bare call is module-local
-// by language rule); remote calls resolve to functions defined in the file of
-// the module named by the qualifier. Erlang identifies functions by
-// name/arity and the parser folds each arity into its own symbol, so a name
-// may match several arity symbols in the target module — each is emitted,
-// matching the conservative name-level resolution used elsewhere. Recursive
-// calls to the enclosing symbol itself are skipped; a same-name call landing
-// on a sibling arity (`f(X) -> f(X, default)`) is a real edge and kept.
-func erlangCallRelations(from SymbolRecord, block string, sameFile []SymbolRecord, symbolsByShortName map[string][]SymbolRecord) []RelationRecord {
-	var relations []RelationRecord
-	for _, site := range erlangCallSites(block) {
-		var targets []resolvedCallTarget
-		if site.Module == "" {
-			for _, to := range sameFile {
-				if to.ID == from.ID || to.Kind != "function" || to.Name != site.Name {
-					continue
-				}
-				targets = append(targets, resolvedCallTarget{
-					SymbolRecord: to,
-					Confidence:   0.92,
-					Reason:       "local call resolved to same-module function",
-					Resolution:   "exact",
-					Scope:        "file",
-				})
-			}
-		} else {
-			for _, to := range symbolsByShortName[site.Name] {
-				if to.ID == from.ID || to.Language != "Erlang" || to.Kind != "function" {
-					continue
-				}
-				if !erlangFileDefinesModule(to.FilePath, site.Module, symbolsByShortName) {
-					continue
-				}
-				targets = append(targets, resolvedCallTarget{
-					SymbolRecord: to,
-					Confidence:   0.9,
-					Reason:       "remote call resolved to the module named by the qualifier",
-					Resolution:   "exact",
-					Scope:        "module",
-				})
-			}
-		}
-		detail := site.Name
-		if site.Module != "" {
-			detail = site.Module + ":" + site.Name
-		}
-		for _, to := range targets {
-			relations = append(relations, RelationRecord{
-				RecordType:    "relation",
-				FromID:        from.ID,
-				ToID:          to.ID,
-				Type:          "CALLS",
-				Confidence:    to.Confidence,
-				Reason:        to.Reason,
-				RelationScope: to.Scope,
-				Resolution:    to.Resolution,
-				TargetKind:    "symbol",
-				Evidence: []Evidence{{
-					Kind:      "call_site",
-					FilePath:  from.FilePath,
-					StartLine: from.StartLine,
-					EndLine:   from.EndLine,
-					Detail:    detail,
-				}},
-				WarningCodes: []string{},
-			})
-		}
-	}
-	return relations
 }

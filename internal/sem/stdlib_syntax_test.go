@@ -33,7 +33,7 @@ _LIBCPP_POP_MACROS
 		if len(src) != len(masked) || strings.Count(masked, sep) != strings.Count(src, sep) {
 			t.Fatalf("offsets changed for %q: %q", sep, masked)
 		}
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("algorithm.hpp", src)
+		entities, _, status := fixtureParser{}.ParseWithStatus("algorithm.hpp", src)
 		if status.ParseError {
 			t.Fatal(status.Detail)
 		}
@@ -58,7 +58,7 @@ _LIBCPP_POP_MACROS
 func TestLibcxxFieldNamesSurviveAttributes(t *testing.T) {
 	t.Parallel()
 	const source = "_LIBCPP_BEGIN_NAMESPACE_STD\ntemplate<class Iter>\nstruct Result {\n  _LIBCPP_NO_UNIQUE_ADDRESS Iter in;\n};\n_LIBCPP_END_NAMESPACE_STD\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("result.hpp", source)
+	entities, _, status := fixtureParser{}.ParseWithStatus("result.hpp", source)
 	if status.ParseError {
 		t.Fatal(status.Detail)
 	}
@@ -80,7 +80,7 @@ func TestLibcxxTemplateAndLambdaSyntax(t *testing.T) {
 		"void check() {\n  if (auto code = get();\n      !valid(code)) {\n    report(code);\n  }\n}",
 	} {
 		src := "_LIBCPP_BEGIN_NAMESPACE_STD\n" + body + "\n_LIBCPP_END_NAMESPACE_STD\n"
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("test.hpp", src)
+		entities, _, status := fixtureParser{}.ParseWithStatus("test.hpp", src)
 		if status.ParseError || len(entities) != 1 || entities[0].Name != "check" {
 			t.Errorf("%s: %s, got %v", body, status.Detail, entities)
 		}
@@ -90,7 +90,7 @@ func TestLibcxxTemplateAndLambdaSyntax(t *testing.T) {
 func TestLibcxxMalformedSourceStillFails(t *testing.T) {
 	t.Parallel()
 	for _, s := range []string{"void broken( {", "void bad() {\n_LIBCPP_REQUIRE_CPP17_OUTPUT_ITERATOR(T, decltype(x);\n}", "_LIBCPP_FUTURE_UNKNOWN int broken(int x) {}"} {
-		if _, _, status := (TreeSitterParser{}).ParseWithStatus("test.hpp", "_LIBCPP_BEGIN_NAMESPACE_STD\n"+s+"\n_LIBCPP_END_NAMESPACE_STD\n"); !status.ParseError {
+		if _, _, status := (fixtureParser{}).ParseWithStatus("test.hpp", "_LIBCPP_BEGIN_NAMESPACE_STD\n"+s+"\n_LIBCPP_END_NAMESPACE_STD\n"); !status.ParseError {
 			t.Errorf("lost error in %q", s)
 		}
 	}
@@ -100,7 +100,7 @@ func TestPythonTemplateStrings(t *testing.T) {
 	t.Parallel()
 	for _, lit := range []string{`t""`, `T"hello {arg!s}"`, `rt"hello {arg}"`, `Tr'raw'`, `t"one" t"two"`, `t"""hi {arg}"""`} {
 		src := "from lib import convert\n_Template = type(" + lit + ")\ndef render(arg):\n    return convert(" + lit + ")\n"
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("annotationlib.py", src)
+		entities, _, status := fixtureParser{}.ParseWithStatus("annotationlib.py", src)
 		if status.ParseError {
 			t.Errorf("%s: %s", lit, status.Detail)
 			continue
@@ -124,7 +124,7 @@ func TestPythonTemplateStrings(t *testing.T) {
 func TestPythonTemplateStringsKeepRealErrors(t *testing.T) {
 	t.Parallel()
 	for _, src := range []string{`x = t"unclosed {arg"`, `x = tt"bad"`, `x = t"one" "two"`, `x = f"one" t"two"`, `x = t "space"`, "x = t\"\"\ndef broken(\n"} {
-		if _, _, status := (TreeSitterParser{}).ParseWithStatus("test.py", src); !status.ParseError {
+		if _, _, status := (fixtureParser{}).ParseWithStatus("test.py", src); !status.ParseError {
 			t.Errorf("lost error in %q", src)
 		}
 	}

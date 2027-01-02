@@ -71,13 +71,11 @@ func (c *doctorChecks) engine(ctx context.Context) {
 		c.problem(err.Error() + "; every graph command needs it (set ENTIRE_GRAPH_RUST_BINARY to a working standalone-graph, or reinstall the plugin)")
 		return
 	}
-	{
-		bundled := ""
-		if status.Bundled != "" {
-			bundled = " bundled=" + status.Bundled
-		}
-		c.line("engine=%s path=%s protocol=%d%s", status.Engine, status.Path, status.Protocol, bundled)
+	bundled := ""
+	if status.Bundled != "" {
+		bundled = " bundled=" + status.Bundled
 	}
+	c.line("engine=%s path=%s protocol=%d%s", status.Engine, status.Path, status.Protocol, bundled)
 }
 
 // entireOnPath reports every distinct `entire` executable on PATH, in PATH order. Only the first

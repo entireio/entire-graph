@@ -79,7 +79,7 @@ func TestFunctionValueBindingIsOneSymbol(t *testing.T) {
 		testCase := testCase
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			entities, _ := TreeSitterParser{}.Parse(testCase.path, testCase.source)
+			entities, _ := fixtureParser{}.Parse(testCase.path, testCase.source)
 			matches := make([]Entity, 0, 2)
 			for _, entity := range entities {
 				if entity.Name == testCase.symbol {
@@ -111,7 +111,7 @@ func TestFunctionValueBindingIsOneSymbol(t *testing.T) {
 func TestExportedNonFunctionVariableSurvives(t *testing.T) {
 	t.Parallel()
 	source := "export const fn = () => 1;\n\nexport const LIMIT = 42;\n"
-	entities, _ := TreeSitterParser{}.Parse("consts.ts", source)
+	entities, _ := fixtureParser{}.Parse("consts.ts", source)
 	var limit *Entity
 	for index := range entities {
 		if entities[index].Name == "LIMIT" {
@@ -314,7 +314,7 @@ func TestFunctionValueBindingLanguageSurvey(t *testing.T) {
 		testCase := testCase
 		t.Run(testCase.path, func(t *testing.T) {
 			t.Parallel()
-			entities, _ := TreeSitterParser{}.Parse(testCase.path, testCase.source)
+			entities, _ := fixtureParser{}.Parse(testCase.path, testCase.source)
 			count := 0
 			for _, entity := range entities {
 				if entity.Name == testCase.symbol {
@@ -371,7 +371,7 @@ func TestJavaScriptNestedCallableIsNotAClassMember(t *testing.T) {
 
 	symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 		t.Helper()
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("widget.js", src)
+		entities, _, status := fixtureParser{}.ParseWithStatus("widget.js", src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
@@ -536,7 +536,7 @@ func TestNestedCallableIDSurvivesAnUnrelatedClass(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			idOfAHelper := func(t *testing.T, src string) string {
 				t.Helper()
-				entities, _, status := TreeSitterParser{}.ParseWithStatus(testCase.path, src)
+				entities, _, status := fixtureParser{}.ParseWithStatus(testCase.path, src)
 				if status.ParseError {
 					t.Fatalf("unexpected parse error: %s", status.Detail)
 				}
@@ -652,7 +652,7 @@ func TestNestedCallableInsideAnUnqualifiedCallableKeepsTheEnclosingScope(t *test
 		t.Run(testCase.name, func(t *testing.T) {
 			symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 				t.Helper()
-				entities, _, status := TreeSitterParser{}.ParseWithStatus(testCase.path, src)
+				entities, _, status := fixtureParser{}.ParseWithStatus(testCase.path, src)
 				if status.ParseError {
 					t.Fatalf("unexpected parse error: %s", status.Detail)
 				}
@@ -715,7 +715,7 @@ func TestNestedCallableInsideAnUnqualifiedCallableKeepsTheEnclosingScope(t *test
 func TestNestedCallableQualificationOnlyReplacesATypeScope(t *testing.T) {
 	symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 		t.Helper()
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("w.js", src)
+		entities, _, status := fixtureParser{}.ParseWithStatus("w.js", src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
@@ -859,7 +859,7 @@ func TestNestedCallableScopeResetIsGatedByLanguage(t *testing.T) {
 		"    helper(1)\n" +
 		"  end\n" +
 		"end\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("c.rb", rubySrc)
+	entities, _, status := fixtureParser{}.ParseWithStatus("c.rb", rubySrc)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -891,7 +891,7 @@ func TestStaticBlockCallbackKeepsClassScope(t *testing.T) {
 			const classB = "class B { static { const cb = () => { function helper() {} }; } }\n"
 			parse := func(src string) []SymbolRecord {
 				t.Helper()
-				entities, _, status := TreeSitterParser{}.ParseWithStatus(tc.path, src)
+				entities, _, status := fixtureParser{}.ParseWithStatus(tc.path, src)
 				if status.ParseError {
 					t.Fatalf("parse error: %s", status.Detail)
 				}
@@ -936,7 +936,7 @@ func TestAnonymousClassCallableHelpersAreLocalFunctions(t *testing.T) {
 			"static { (() => { function helper() {} })(); }",
 		} {
 			t.Run(tc.language+"/"+body, func(t *testing.T) {
-				entities, _, status := TreeSitterParser{}.ParseWithStatus(tc.path, "class A { helper() {} "+body+" }")
+				entities, _, status := fixtureParser{}.ParseWithStatus(tc.path, "class A { helper() {} "+body+" }")
 				if status.ParseError {
 					t.Fatalf("parse error: %s", status.Detail)
 				}

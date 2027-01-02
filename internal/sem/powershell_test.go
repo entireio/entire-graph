@@ -9,51 +9,47 @@ import (
 // Check PowerShell routing and relationships at each profile.
 func TestPowerShellEngineProfiles(t *testing.T) {
 	root := filepath.Join("testdata", "langmatrix", "powershell")
-	{
-		const engine = "rust"
+	t.Run("rust", func(t *testing.T) {
+		for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+			snap, err := BuildProviderSnapshotWithOptions(t.Context(), root, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			if err != nil {
+				t.Fatal(err)
+			}
 
-		t.Run(engine, func(t *testing.T) {
-			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-				snap, err := BuildProviderSnapshotWithOptions(t.Context(), root, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				health := snap.Header.Completeness.Health
-				if snap.Header.LanguageTiers["PowerShell"] != "semantic" || health.Status != "ok" || health.SourceFiles != 4 || len(snap.Header.PartialFailures) != 0 {
-					t.Fatalf("%s: health=%+v failures=%v tiers=%v", profile, health, snap.Header.PartialFailures, snap.Header.LanguageTiers)
-				}
-				names := map[string]string{}
-				for _, f := range snap.Files {
-					names[f.ID] = f.Path
-				}
-				for _, s := range snap.Symbols {
-					names[s.ID] = s.QualifiedName
-				}
-				var got, want []string
-				for _, r := range snap.Relations {
-					if r.Type == "IMPORTS" || r.Type == "CALLS" {
-						got = append(got, r.Type+" "+names[r.FromID]+" "+names[r.ToID]+" "+r.Resolution)
-					}
-				}
-				if profile != ProfileSyntaxOnly {
-					want = []string{
-						"CALLS Invoke-Deploy Select-Ready exact",
-						"CALLS Invoke-Deploy Send-Job import_resolved",
-						"CALLS Runner.Run Invoke-Deploy exact",
-						"CALLS Select-Ready Get-State import_resolved",
-						"CALLS deploy.ps1 Invoke-Deploy exact",
-						"IMPORTS deploy.ps1 Jobs.psd1 import_resolved",
-						"IMPORTS deploy.ps1 lib.ps1 import_resolved",
-					}
-				}
-				slices.Sort(got)
-				if !slices.Equal(got, want) {
-					t.Fatalf("%s: got %v, want %v", profile, got, want)
+			health := snap.Header.Completeness.Health
+			if snap.Header.LanguageTiers["PowerShell"] != "semantic" || health.Status != "ok" || health.SourceFiles != 4 || len(snap.Header.PartialFailures) != 0 {
+				t.Fatalf("%s: health=%+v failures=%v tiers=%v", profile, health, snap.Header.PartialFailures, snap.Header.LanguageTiers)
+			}
+			names := map[string]string{}
+			for _, f := range snap.Files {
+				names[f.ID] = f.Path
+			}
+			for _, s := range snap.Symbols {
+				names[s.ID] = s.QualifiedName
+			}
+			var got, want []string
+			for _, r := range snap.Relations {
+				if r.Type == "IMPORTS" || r.Type == "CALLS" {
+					got = append(got, r.Type+" "+names[r.FromID]+" "+names[r.ToID]+" "+r.Resolution)
 				}
 			}
-		})
-	}
+			if profile != ProfileSyntaxOnly {
+				want = []string{
+					"CALLS Invoke-Deploy Select-Ready exact",
+					"CALLS Invoke-Deploy Send-Job import_resolved",
+					"CALLS Runner.Run Invoke-Deploy exact",
+					"CALLS Select-Ready Get-State import_resolved",
+					"CALLS deploy.ps1 Invoke-Deploy exact",
+					"IMPORTS deploy.ps1 Jobs.psd1 import_resolved",
+					"IMPORTS deploy.ps1 lib.ps1 import_resolved",
+				}
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s: got %v, want %v", profile, got, want)
+			}
+		}
+	})
 }
 
 func TestPowerShellModuleImports(t *testing.T) {
@@ -92,24 +88,20 @@ func TestPowerShellChangedScript(t *testing.T) {
 	write(t, repo, "deploy.ps1", "function Send-Job { return 2 }\n")
 	ancestorTestCommit(t, repo, "after")
 	head := rev(t, repo, "HEAD")
-	{
-		const engine = "rust"
-
-		t.Run(engine, func(t *testing.T) {
-			result, err := AnalyzeGitRange(t.Context(), repo, base, head, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			unsupported := slices.ContainsFunc(result.Warnings, func(w ProviderWarning) bool {
-				return w.Code == "W_UNSUPPORTED_FILE" && w.FilePath == "deploy.ps1"
-			})
-
-			if unsupported || len(result.Files) != 1 || result.Files[0].Language != "PowerShell" ||
-				!slices.ContainsFunc(result.Files[0].Changes, func(c EntityChange) bool {
-					return c.Type == "body_changed" && c.Kind == "function" && c.Name == "Send-Job"
-				}) {
-				t.Fatalf("Rust must report the changed function: %+v", result)
-			}
+	t.Run("rust", func(t *testing.T) {
+		result, err := AnalyzeGitRange(t.Context(), repo, base, head, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unsupported := slices.ContainsFunc(result.Warnings, func(w ProviderWarning) bool {
+			return w.Code == "W_UNSUPPORTED_FILE" && w.FilePath == "deploy.ps1"
 		})
-	}
+
+		if unsupported || len(result.Files) != 1 || result.Files[0].Language != "PowerShell" ||
+			!slices.ContainsFunc(result.Files[0].Changes, func(c EntityChange) bool {
+				return c.Type == "body_changed" && c.Kind == "function" && c.Name == "Send-Job"
+			}) {
+			t.Fatalf("Rust must report the changed function: %+v", result)
+		}
+	})
 }

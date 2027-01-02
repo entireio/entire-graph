@@ -131,15 +131,11 @@ func TestReleaseIdentityDoesNotInstallCompanion(t *testing.T) {
 		t.Fatal("cache or status lookup tried to install the worker")
 		return "", nil
 	}
-	{
-		const engine = "rust"
-
-		caps := Capabilities()
-		if !(Capabilities().Engine == "rust") || !slices.Contains(caps.SemanticLanguages, "Svelte") || len(caps.RelationSupportByLanguage["Verilog"]) == 0 ||
-			len(caps.RelationSupportByLanguage["Fortran"]) == 0 ||
-			len(caps.RelationSupportByLanguage["Visual Basic .NET"]) == 0 {
-			t.Fatalf("missing release capabilities for engine %q", engine)
-		}
+	caps := Capabilities()
+	if !(Capabilities().Engine == "rust") || !slices.Contains(caps.SemanticLanguages, "Svelte") || len(caps.RelationSupportByLanguage["Verilog"]) == 0 ||
+		len(caps.RelationSupportByLanguage["Fortran"]) == 0 ||
+		len(caps.RelationSupportByLanguage["Visual Basic .NET"]) == 0 {
+		t.Fatalf("missing release capabilities for engine %q", "rust")
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	if got, err := cacheEngineDigest(); err != nil || !bytes.Equal(got, digest[:]) {

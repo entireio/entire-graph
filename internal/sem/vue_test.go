@@ -94,7 +94,7 @@ func TestVueScriptViewDialects(t *testing.T) {
 // file-level component, document and element symbols keep their IDs and
 // containers.
 func TestVueComponentParsesScriptDeclarations(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("src/components/TaskCard.vue", vueTaskCardSample)
+	entities, language, status := fixtureParser{}.ParseWithStatus("src/components/TaskCard.vue", vueTaskCardSample)
 	if language != "Vue" {
 		t.Fatalf("language = %q, want Vue", language)
 	}
@@ -145,7 +145,7 @@ func TestVueComponentWithoutScriptKeepsFileEntities(t *testing.T) {
 		"<template>\n  <div id=\"only\"></div>\n</template>\n",
 		"<template>\n  <div id=\"only\"></div>\n</template>\n<script lang=\"coffee\">\nx = 1\n</script>\n",
 	} {
-		entities, language, status := TreeSitterParser{}.ParseWithStatus("Only.vue", source)
+		entities, language, status := fixtureParser{}.ParseWithStatus("Only.vue", source)
 		if language != "Vue" || status.ParseError != strings.Contains(source, "coffee") {
 			t.Fatalf("language %q status %+v", language, status)
 		}
@@ -162,7 +162,7 @@ func TestVueComponentWithoutScriptKeepsFileEntities(t *testing.T) {
 // A script syntax error is reported against the component's own line numbers.
 func TestVueScriptParseErrorUsesFileLines(t *testing.T) {
 	source := "<template>\n  <div></div>\n</template>\n\n<script setup lang=\"ts\">\nconst ok = 1\nfunction broken( {\n</script>\n"
-	_, language, status := TreeSitterParser{}.ParseWithStatus("Broken.vue", source)
+	_, language, status := fixtureParser{}.ParseWithStatus("Broken.vue", source)
 	if language != "Vue" || !status.ParseError || status.Code != "E_PARSE_ERROR" {
 		t.Fatalf("language %q status %+v", language, status)
 	}
@@ -444,7 +444,7 @@ func TestVueScriptIsNotMarkup(t *testing.T) {
 const id = 'fake'
 const example = ' id="example"'
 </script>`
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("App.vue", source)
+	entities, _, _ := fixtureParser{}.ParseWithStatus("App.vue", source)
 	for _, e := range entities {
 		if e.Kind == "element" && e.Name != "real" {
 			t.Errorf("element from script: %s", e.Name)

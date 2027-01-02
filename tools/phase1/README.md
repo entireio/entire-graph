@@ -37,6 +37,23 @@ The historical repository witnesses record earlier decisions. They are
 outside the public replay and make no claim about current performance or
 repository licensing.
 
+## Maintaining the reference
+
+The fixed commit is the independent implementation used to review the
+ledger. Keep it fixed across ordinary changes to the shipping core. Only
+the replay adapter is copied over it. Keep that adapter buildable with
+both trees and use each tree's own host, revisions and companion.
+
+If an incompatible build or schema change requires a new reference,
+review the replacement separately. Verify its provenance and independence,
+update the pinned workflow commit, these instructions, the adapter and
+its checks together. If the replacement has no selector, replace the
+selector probe with a positive check of the reference implementation.
+Compare old and proposed references on every public fixture and profile.
+Audit every changed event and update approved keys with the reason for
+each change before accepting the new baseline. Never substitute a second
+invocation of the candidate or accept an empty comparison.
+
 ## Reviewing a change
 
 Each entry in [differences.jsonl](../../rust/graph-core/src/next/notes/differences.jsonl)

@@ -87,7 +87,7 @@ func TestDefaultExportIdentityCorrectionIsRevisioned(t *testing.T) {
 // changes (the cache is keyed on the git TREE of the source, which an edit to
 // the parser does not touch), so the bump is the entire invalidation mechanism.
 func TestPythonNestedCallableCorrectionIsRevisioned(t *testing.T) {
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("c.py",
+	entities, _, status := fixtureParser{}.ParseWithStatus("c.py",
 		"class C:\n    def m(self):\n        def helper(v):\n            return v\n        return helper(1)\n")
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
@@ -147,7 +147,7 @@ func TestRemainingNestedCallableCorrectionsAreRevisioned(t *testing.T) {
 		phantom:   "local/example:PHP:c.php:method:C.helper",
 	}} {
 		t.Run(testCase.language, func(t *testing.T) {
-			entities, _, status := TreeSitterParser{}.ParseWithStatus(testCase.path, testCase.src)
+			entities, _, status := fixtureParser{}.ParseWithStatus(testCase.path, testCase.src)
 			if status.ParseError {
 				t.Fatalf("unexpected parse error: %s", status.Detail)
 			}

@@ -219,7 +219,7 @@ func TestJSXTextRunScansEachByteOnce(t *testing.T) {
 func TestJSXBareAmpersandKeepsRealParseErrors(t *testing.T) {
 	t.Parallel()
 	src := "export function Footer() {\n  return <p>Terms & Privacy</p>\n}\nfunction broken( {\n"
-	_, _, status := TreeSitterParser{}.ParseWithStatus("Footer.tsx", src)
+	_, _, status := fixtureParser{}.ParseWithStatus("Footer.tsx", src)
 	if !status.ParseError || status.Code != "E_PARSE_ERROR" {
 		t.Fatalf("status = %+v, want E_PARSE_ERROR", status)
 	}

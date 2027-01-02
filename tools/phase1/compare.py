@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 
@@ -99,9 +100,25 @@ def main():
             (out / f"{i}.jsonl").open("wb") as output,
             (out / f"{i}.log").open("wb") as log,
         ):
-            subprocess.run(
-                [worker, *historical], env=env, input=payload, stdout=output, stderr=log, check=True
-            )
+            # Keep process creation here. Each worker owns one independent
+            # reference process and one private bidirectional stream.
+            client, server = socket.socketpair()
+            reference_env = dict(env, ENTIRE_GRAPH_RUST_BINARY=str(historical[1]))
+            with client, server, subprocess.Popen(
+                [historical[0], "--reference"], env=reference_env,
+                stdin=server, stdout=server, stderr=log,
+            ) as child:
+                server.close()
+                try:
+                    subprocess.run(
+                        [worker, "--reference-fd", str(client.fileno())],
+                        pass_fds=(client.fileno(),), env=env, input=payload,
+                        stdout=output, stderr=log, check=True,
+                    )
+                finally:
+                    client.close()
+                if child.wait():
+                    raise subprocess.CalledProcessError(child.returncode, child.args)
 
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(execute, range(min(args.jobs, len(inputs)))))

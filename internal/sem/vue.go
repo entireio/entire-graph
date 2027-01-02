@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 )
 
 // Vue single-file components (.vue) are parsed through their script blocks.
@@ -375,45 +374,6 @@ func isVuePath(path string) bool {
 	return strings.EqualFold(filepath.Ext(path), ".vue")
 }
 
-// vueScriptReader wraps the relation phase's content reader so every reread of
-// a .vue file returns its script view: the scanners see the script at its real
-// offsets and never the template. A component without a parseable script reads
-// as blank lines, so nothing in its markup can turn into a relation.
-//
-// Components are reread many times in one pass (imports, mixins, the worker,
-// readable-import checks), so each view is computed once per path.
-func vueScriptReader(read contentReader) contentReader {
-	if read == nil {
-		return nil
-	}
-	var mu sync.Mutex
-	views := map[string]string{}
-	return func(path string) (string, bool) {
-		if !isVuePath(path) {
-			return read(path)
-		}
-		mu.Lock()
-		view, cached := views[path]
-		mu.Unlock()
-		if cached {
-			return view, true
-		}
-		content, ok := read(path)
-		if !ok {
-			return content, false
-		}
-		if script, scriptOK := vueScriptViewOf(content); scriptOK {
-			view = script.content
-		} else {
-			view = vueBlankView(content)
-		}
-		mu.Lock()
-		views[path] = view
-		mu.Unlock()
-		return view, true
-	}
-}
-
 func vueBlankView(content string) string {
 	blank := []byte(content)
 	for i, ch := range blank {
@@ -433,25 +393,6 @@ func scriptAnalysisLanguage(language string) string {
 		return "TypeScript"
 	}
 	return language
-}
-
-// vueFileLevelKind reports the symbols every .vue file carries for the file as
-// a whole. They span the file or a template line, so they are neither callers
-// nor declarations the script-level scanners should mask out.
-func vueFileLevelKind(kind string) bool {
-	return kind == "component" || kind == "document" || kind == "element"
-}
-
-// vueScriptSymbols drops a component's file-level symbols from the set the
-// relation scanners walk.
-func vueScriptSymbols(symbols []SymbolRecord) []SymbolRecord {
-	out := make([]SymbolRecord, 0, len(symbols))
-	for _, symbol := range symbols {
-		if !vueFileLevelKind(symbol.Kind) {
-			out = append(out, symbol)
-		}
-	}
-	return out
 }
 
 // jsImporterExtension reports whether a file with this extension imports
@@ -512,171 +453,11 @@ func vueComponentRecord(records []SymbolRecord) (SymbolRecord, bool) {
 	return SymbolRecord{}, false
 }
 
-// vueComponentParent is a component's mixin, or the component it extends.
-type vueComponentParent struct {
-	targetID   string
-	relation   string // "INHERITS" for a mixin, "EXTENDS" for extends
-	name       string // the identifier written in the option
-	resolution string
-}
-
 var (
 	vueMixinsOptionRe  = regexp.MustCompile(`(?:^|[\s,{])mixins\s*:\s*\[([^\]]*)\]`)
 	vueExtendsOptionRe = regexp.MustCompile(`(?:^|[\s,{])extends\s*:\s*([A-Za-z_$][\w$]*)`)
 	vueIdentifierRe    = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
 )
-
-// vueComponentParents resolves each component's `extends:` and `mixins: [...]`
-// options to the symbols they name, keyed by the component's symbol ID, extends
-// first and mixins in declaration order. An identifier resolves to a same-file
-// declaration or, through the component's imports, to the named export of the
-// imported module; a component imported from a .vue file is that file's
-// component.
-//
-// A component whose script is external (<script src="./x.js">) declares its
-// options in that file, so they are read, and their imports resolved, there.
-func vueComponentParents(files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent, readRaw contentReader, knownFiles map[string]bool, manifestImports manifestImportResolver, stop func() bool, external func(SymbolRecord, SymbolRecord)) map[string][]vueComponentParent {
-	parents := map[string][]vueComponentParent{}
-	for _, file := range files {
-		if stop != nil && stop() {
-			return parents
-		}
-		if file.Language != "Vue" {
-			continue
-		}
-		component, ok := vueComponentRecord(recordsByFile[file.Path])
-		if !ok {
-			continue
-		}
-		content, ok := readContent(file.Path)
-		if !ok {
-			continue
-		}
-		optionsPath := file.Path
-		if strings.TrimSpace(content) == "" && readRaw != nil {
-			if raw, rawOK := readRaw(file.Path); rawOK {
-				for _, src := range vueScriptSources(raw) {
-					target, found := resolveLocalImport(file.Path, src, knownFiles)
-					if !found {
-						resolved, ok := manifestImports.resolve(file.Path, src)
-						target, found = resolved.Path, ok
-					}
-					if found && jsLikeExtension(filepath.Ext(target)) {
-						if external, readOK := readContent(target); readOK {
-							optionsPath, content = target, external
-						}
-						break
-					}
-				}
-			}
-		}
-		if optionsPath != file.Path {
-			for _, member := range recordsByFile[optionsPath] {
-				if member.vue.componentMember() {
-					external(component, member)
-				}
-			}
-		}
-		var imports map[string][]string
-		resolve := func(name, relation string) (vueComponentParent, bool) {
-			for _, record := range recordsByFile[optionsPath] {
-				if record.Name == name && !vueFileLevelKind(record.Kind) {
-					return vueComponentParent{targetID: record.ID, relation: relation, name: name, resolution: "exact"}, true
-				}
-			}
-			if imports == nil {
-				imports = importedJavaScriptNames(content)
-			}
-			for _, spec := range imports[name] {
-				resolution := "import_resolved"
-				target, ok := resolveLocalImport(optionsPath, spec, knownFiles)
-				if !ok {
-					resolved, manifestOK := manifestImports.resolve(optionsPath, spec)
-					target = resolved.Path
-					if !manifestOK {
-						// An alias the resolver cannot read (a jsconfig.json or
-						// bundler alias) still names the file by its path suffix;
-						// accept it only when exactly one file matches.
-						if target, ok = vueAliasSuffixTarget(spec, knownFiles); !ok {
-							continue
-						}
-						resolution = "pattern"
-					}
-				}
-				if isVuePath(target) {
-					if parent, ok := vueComponentRecord(recordsByFile[target]); ok {
-						return vueComponentParent{targetID: parent.ID, relation: relation, name: name, resolution: resolution}, true
-					}
-					continue
-				}
-				for _, record := range recordsByFile[target] {
-					if record.Name == name && record.ContainerID == "" {
-						return vueComponentParent{targetID: record.ID, relation: relation, name: name, resolution: resolution}, true
-					}
-				}
-			}
-			return vueComponentParent{}, false
-		}
-		var list []vueComponentParent
-		code := stripCodeLiteralsAndComments(content)
-		if match := vueExtendsOptionRe.FindStringSubmatch(code); match != nil {
-			if parent, ok := resolve(match[1], "EXTENDS"); ok {
-				list = append(list, parent)
-			}
-		}
-		if match := vueMixinsOptionRe.FindStringSubmatch(code); match != nil {
-			for _, name := range vueIdentifierRe.FindAllString(match[1], -1) {
-				if parent, ok := resolve(name, "INHERITS"); ok {
-					list = append(list, parent)
-				}
-			}
-		}
-		if len(list) > 0 {
-			parents[component.ID] = list
-		}
-	}
-	return parents
-}
-
-// vueMergeParentMethods gives each component the methods of its mixins and
-// extends base, as Vue merges them: the component's own methods win, a later
-// mixin wins over an earlier one, and every mixin wins over the extends base.
-// A parent is merged before its children, so a component extending a component
-// that uses a mixin reaches the mixin's methods too. Merged entries keep their
-// own symbol IDs, so `this.nextPage()` resolves to the mixin's declaration and
-// override derivation (which skips identical IDs) sees no false override.
-func vueMergeParentMethods(parents map[string][]vueComponentParent, methodsByContainer map[string]map[string]SymbolRecord) {
-	merged := map[string]bool{}
-	var merge func(id string, visiting map[string]bool)
-	merge = func(id string, visiting map[string]bool) {
-		if merged[id] || visiting[id] {
-			return
-		}
-		visiting[id] = true
-		list := parents[id]
-		for _, parent := range list {
-			merge(parent.targetID, visiting)
-		}
-		own := methodsByContainer[id]
-		for i := len(list) - 1; i >= 0; i-- {
-			for name, method := range methodsByContainer[list[i].targetID] {
-				if own == nil {
-					own = map[string]SymbolRecord{}
-				}
-				if _, exists := own[name]; !exists {
-					own[name] = method
-				}
-			}
-		}
-		if own != nil {
-			methodsByContainer[id] = own
-		}
-		merged[id] = true
-	}
-	for _, id := range sortedKeysOf(parents) {
-		merge(id, map[string]bool{})
-	}
-}
 
 // vueAliasSuffixTarget resolves an aliased module spec (`@/mixins/paging`,
 // `~/components/X.vue`) by the path that follows the alias: the one known file

@@ -605,7 +605,7 @@ double run() { Ledger ledger; return ledger.Add(3.5); }
 func TestCPlusPlusDeclarationOverloadIDsSurviveSiblingEdits(t *testing.T) {
 	t.Parallel()
 	ids := func(source string) []string {
-		entities, _ := TreeSitterParser{}.Parse("ledger.hpp", source)
+		entities, _ := fixtureParser{}.Parse("ledger.hpp", source)
 		var out []string
 		for _, symbol := range entitySymbols("local/test", "ledger.hpp", "C++", entities) {
 			if symbol.Kind == "method" && symbol.Name == "Add" {
