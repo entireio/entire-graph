@@ -1,0 +1,211 @@
+fixture-archive v1
+file "helpers.py" 21
+def imported(): pass
+
+file "use.py" 894
+from helpers import imported
+from outside import external
+
+def default(): pass
+
+def other(): pass
+
+data = 3
+
+def either(callback): return callback or default
+def right(flag): return flag and other
+def branch(flag): return run(default if flag else imported)
+def tested(flag): return 1 if default else flag
+def shadowed(default): return default or None
+def reassigned(flag):
+    other = flag
+    return other or data
+def called(callback): return callback or default()
+def outside(callback): return callback or external
+
+class Worker:
+    def __init__(self): self.replaced = data
+    def step(self): pass
+    def replaced(self): pass
+    @property
+    def size(self): return 1
+    @staticmethod
+    def fixed(): pass
+    def start(self): run(self.step, self.fixed)
+    def closure(self): return lambda: run(self.step)
+    def none(self): run(self.replaced, self.size, self.inherited, self.step())
+
+file "scopes.py" 1046
+import builtins
+import builtins as lib
+from builtins import staticmethod as static
+
+class A:
+    def go(self): return 1
+    def change(self, other):
+        def assign():
+            nonlocal self
+            self = other
+        assign()
+        return self.go
+    def keep(self, other):
+        def nested(self):
+            def assign():
+                nonlocal self
+                self = other
+            assign()
+            return self.go
+        return self.go
+    def read(self):
+        def capture():
+            nonlocal self
+            return self.go
+        return capture()
+    @builtins.staticmethod
+    def borrow(self): return self.go
+    @lib.staticmethod
+    def alias(self): return self.go
+    @static
+    def short(self): return self.go
+    @lib.classmethod
+    def owner(cls): return cls
+    def choose(self):
+        return (self.borrow, self.alias, self.short, self.owner)
+    def defer(self):
+        return lambda: self.go
+    def hide(self):
+        return lambda self: self.go
+
+class B:
+    def go(self): return 2
+
+file "callbacks.py" 22
+def work(): return 23
+
+file "receivers.py" 1552
+class Select:
+    def __init__(self): (self).select = 0
+    def select(self): return 1
+    def get(self): return self.select
+
+class Build:
+    def __init__(obj): obj.build = 0
+    def build(self): return 2
+    def get(self): return self.build
+
+class Capture:
+    def work(self): return 3
+    def get(self, other):
+        def change():
+            nonlocal self
+            self = other
+        change()
+        return self.work
+
+class Other:
+    work = 19
+
+class Local:
+    def work(self): return 4
+    def get(self):
+        import callbacks as self
+        return self.work
+
+class Factory:
+    def build(this): return 5
+    def choose(obj: "Factory"):
+        return ((obj)).build
+    def capture(obj):
+        return lambda: obj.build
+    def shadow(obj):
+        def assign(obj):
+            obj.build = 0
+        return obj.build
+    def unrelated(self, obj):
+        obj.build = 0
+        return self.build
+    def changed(obj, target):
+        def assign():
+            nonlocal obj
+            obj = target
+        assign()
+        return obj.build
+    @staticmethod
+    def borrowed(obj):
+        obj.build = 0
+        return obj.build
+
+class Replace:
+    def build(self): return 8
+    def __init__(instance):
+        def change():
+            (instance).build = 0
+        change()
+    def choose(self): return self.build
+
+class Alias:
+    def work(self): return 9
+    def pick(obj):
+        import callbacks as obj
+        return (obj).work
+    def hidden(self):
+        import callbacks as self
+        self = None
+        return self.work
+
+file "owner.py" 602
+class Unrelated:
+    pass
+
+class Keep:
+    def work(self): return 4
+    def change(self):
+        self = Unrelated()
+        self.work = 0
+    def get(self): return self.work
+
+class Before:
+    def work(self): return 5
+    def change(self):
+        self.work = 0
+        self = Unrelated()
+    def get(self): return self.work
+
+class Methods:
+    @classmethod
+    def work(cls): return 6
+    @classmethod
+    def choose(cls): return cls.work
+    @classmethod
+    def replaced(cls): return 7
+    @classmethod
+    def change(cls): (cls).replaced = 0
+    @classmethod
+    def get(cls): return cls.replaced
+
+file "control.py" 575
+class Separate: pass
+class Sometimes:
+    def work(self): return 1
+    def replace(self, flag):
+        if flag:
+            self = Separate()
+        self.work = 0
+    def choose(self): return self.work
+
+class Earlier:
+    def work(self): return 2
+    def replace(self):
+        def change(): self.work = 0
+        change()
+        self = Separate()
+    def choose(self): return self.work
+
+class Inside:
+    def work(self): return 3
+    def replace(self, flag):
+        if flag:
+            self = Separate()
+            self.work = 0
+    def choose(self): return self.work
+

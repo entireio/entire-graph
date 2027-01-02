@@ -333,6 +333,9 @@ fn walker_for_tree<'a>(root: Node, source: &'a str, symbols: &'a [Symbol]) -> Wa
         rebound_modules: HashMap::new(),
         calls: Vec::new(),
         values: Vec::new(),
+        binding_blocks: HashMap::new(),
+        replaced: HashSet::new(),
+        fixed: HashSet::new(),
         selectors: Vec::new(),
         conditional: root
             .children()
@@ -1144,6 +1147,13 @@ pub(crate) enum Binding<'a> {
     Other,
 }
 
+#[derive(Clone, Copy)]
+struct MethodReceiver<'a> {
+    name: &'a str,
+    class_scope: usize,
+    owner: &'a str,
+}
+
 #[derive(Default)]
 struct Frame<'a> {
     definition: Option<(&'a Symbol, Node, usize)>,
@@ -1192,6 +1202,12 @@ struct Walker<'a> {
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
     values: Vec<(usize, Node)>,
+    /// End of the suite containing each direct assignment or import.
+    binding_blocks: HashMap<usize, usize>,
+    /// Bodies of functions with a decorator that can replace the function.
+    replaced: HashSet<usize>,
+    /// Bodies of static methods, whose first parameter is no object.
+    fixed: HashSet<usize>,
     selectors: Vec<(usize, &'a str, &'a str, usize, Option<usize>)>,
     conditional: Vec<std::ops::Range<usize>>,
     rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
@@ -1373,7 +1389,7 @@ impl<'a> Walker<'a> {
         while let Some(n) = stack.pop() {
             match n.ty() {
                 b"identifier" => self.bind(frame, self.text(n), at, Binding::Other),
-                b"attribute" if at != usize::MAX && self.self_field(n).is_some() => {
+                b"attribute" if at != usize::MAX && Self::value_attribute(n).is_some() => {
                     if let Some(owner) = self.frames[frame].attribute_owner {
                         self.frames[owner].attributes.push((n, frame));
                     }
@@ -1867,24 +1883,39 @@ impl<'a> Walker<'a> {
         false
     }
 
+    fn collect_value(&mut self, scope: usize, value: Node) {
+        let mut pending = vec![value];
+        while let Some(value) = pending.pop() {
+            let operands = |n: Node| n.children().into_iter().filter(|v| v.ty() != b"comment");
+            match value.ty() {
+                b"parenthesized_expression" => pending.extend(operands(value).next()),
+                // `a or b` can give either operand. `a and b` gives a
+                // function only through `b`.
+                b"boolean_operator" => {
+                    pending.extend(value.field(b"right"));
+                    if value.field(b"operator").is_some_and(|op| op.ty() == b"or") {
+                        pending.extend(value.field(b"left"));
+                    }
+                }
+                // `a if test else b`: the test is not a value.
+                b"conditional_expression" => {
+                    let mut parts = operands(value);
+                    let first = parts.next();
+                    pending.extend(parts.nth(1));
+                    pending.extend(first);
+                }
+                b"identifier" | b"attribute" => self.values.push((scope, value)),
+                _ => {}
+            }
+        }
+    }
+
     fn collect_values(&mut self, scope: usize, n: Node, children: &[Node]) {
-        let mut record = |mut value: Node| {
-            while value.ty() == b"parenthesized_expression" {
-                let Some(inner) = value.children().into_iter().find(|v| v.ty() != b"comment")
-                else {
-                    return;
-                };
-                value = inner;
-            }
-            if matches!(value.ty(), b"identifier" | b"attribute") {
-                self.values.push((scope, value));
-            }
-        };
         match n.ty() {
             b"argument_list" | b"list" | b"tuple" | b"set" | b"return_statement"
             | b"expression_list" => {
                 for &value in children {
-                    record(value);
+                    self.collect_value(scope, value);
                 }
             }
             b"keyword_argument"
@@ -1893,16 +1924,136 @@ impl<'a> Walker<'a> {
             | b"named_expression"
             | b"pair" => {
                 if let Some(value) = n.field(b"value") {
-                    record(value);
+                    self.collect_value(scope, value);
                 }
             }
             b"assignment" => {
                 if let Some(value) = n.field(b"right") {
-                    record(value);
+                    self.collect_value(scope, value);
                 }
             }
             _ => {}
         }
+    }
+
+    /// Grouping preserves a receiver. A call, a subscript or a chained
+    /// attribute is not a reference to the parameter itself.
+    fn value_attribute(node: Node) -> Option<(Node, Node)> {
+        if node.ty() != b"attribute" {
+            return None;
+        }
+        let mut object = node.field(b"object")?;
+        while object.ty() == b"parenthesized_expression" {
+            object = object
+                .children()
+                .into_iter()
+                .find(|child| child.ty() != b"comment")?;
+        }
+        (object.ty() == b"identifier").then_some((object, node.field(b"attribute")?))
+    }
+
+    // Follow nonlocal declarations to the frame that owns the captured
+    // cell. A nested parameter or a global declaration ends the search.
+    fn receiver_binding(&self, mut scope: usize, name: &str) -> Option<usize> {
+        loop {
+            let frame = &self.frames[scope];
+            if frame.globals.contains(name) {
+                return None;
+            }
+            if !frame.nonlocals.contains(name) && frame.bindings.contains_key(name) {
+                return Some(scope);
+            }
+            scope = frame.parent?;
+        }
+    }
+
+    /// Class of the first parameter, before any writes to its binding.
+    fn method_receiver(&self, receiver: usize) -> Option<MethodReceiver<'a>> {
+        let frame = &self.frames[receiver];
+        let (from, definition, header) = frame.method()?;
+        let first = definition
+            .field(b"parameters")?
+            .children()
+            .into_iter()
+            .find(|p| p.ty() != b"comment")?;
+        // An annotation or a default wraps the identifier. A splat
+        // or keyword-only parameter cannot receive the instance.
+        let name = match first.ty() {
+            b"identifier" => first,
+            b"typed_parameter" | b"default_parameter" | b"typed_default_parameter" => first
+                .children()
+                .into_iter()
+                .find(|p| p.ty() != b"comment")
+                .filter(|p| p.ty() == b"identifier")?,
+            _ => return None,
+        };
+        if self.fixed.contains(&definition.field(b"body")?.start()) {
+            return None;
+        }
+        Some(MethodReceiver {
+            name: self.text(name),
+            class_scope: self.frames[header].parent?,
+            owner: from.container_id.as_str(),
+        })
+    }
+
+    /// The method `self.name` reads where `self` is an object of `owner`: the
+    /// only binding of the name in the class. A decorator such as `property`
+    /// can replace the function, so only `staticmethod` and `classmethod`
+    /// keep it.
+    fn own_method(
+        &self,
+        (scope, owner): (usize, &str),
+        name: &str,
+        definitions: &HashMap<usize, &'a Symbol>,
+    ) -> Option<&'a Symbol> {
+        let class = &self.frames[scope];
+        let [(at, Binding::Other)] = class.bindings.get(name)?.as_slice() else {
+            return None;
+        };
+        let to = *definitions
+            .get(at)
+            .filter(|_| !self.replaced.contains(at))?;
+        (class.kind == Kind::Class
+            && to.kind == "method"
+            && to.name == name
+            && to.container_id.as_str() == owner)
+            .then_some(to)
+    }
+
+    /// A write can hide a method even when the receiver is uncertain.
+    /// An earlier rebind rules it out only inside the suite that executed
+    /// the rebind. A closure may run before a later outer assignment.
+    fn rebound_before_write(&self, scope: usize, object: Node) -> bool {
+        let pos = object.start();
+        let (binding, _) = self.binding_site(scope, self.text(object), pos, Lookup::AtSite, None);
+        binding.is_some_and(|(at, _)| {
+            at != 0 && at < pos && self.binding_blocks.get(&at).is_some_and(|end| pos < *end)
+        })
+    }
+
+    fn written_fields(
+        &self,
+        mut receiver_for: impl FnMut(usize, Node) -> Option<(usize, MethodReceiver<'a>)>,
+    ) -> HashSet<(&'a str, &'a str)> {
+        let mut fields = HashSet::new();
+        for frame in &self.frames {
+            for &(node, scope) in &frame.attributes {
+                let target = match node.ty() {
+                    b"call" => continue,
+                    b"attribute" => Some(node),
+                    _ => node.field(b"left"),
+                };
+                if let Some((object, field)) = target.and_then(Self::value_attribute) {
+                    if let Some((_, receiver)) = receiver_for(scope, object) {
+                        if !self.rebound_before_write(scope, object) {
+                            fields.insert((receiver.owner, self.text(field)));
+                        }
+                    }
+                }
+            }
+        }
+        fields
     }
 
     fn function_values(&self) -> Vec<ValueSite> {
@@ -1919,14 +2070,61 @@ impl<'a> Walker<'a> {
                 Some((def.field(b"body")?.start(), symbol))
             })
             .collect();
+        // A write through nonlocal changes the enclosing binding even
+        // when the read is in a sibling closure. Reads alone are harmless.
+        let mut captured_writes = HashSet::new();
+        for (scope, frame) in self.frames.iter().enumerate() {
+            for &name in &frame.nonlocals {
+                if frame.bindings.contains_key(name) {
+                    if let Some(binding) = self.receiver_binding(scope, name) {
+                        captured_writes.insert((binding, name));
+                    }
+                }
+            }
+        }
+        let written = std::cell::OnceCell::new();
+        let mut receivers = HashMap::new();
+        let mut receiver_for = |scope, object: Node| {
+            let name = self.text(object);
+            let binding = self.receiver_binding(scope, name)?;
+            let receiver = (*receivers
+                .entry(binding)
+                .or_insert_with(|| self.method_receiver(binding)))?;
+            (receiver.name == name).then_some((binding, receiver))
+        };
         self.values
             .iter()
             .filter_map(|&(scope, value)| {
                 let (binding, member) = if value.ty() == b"attribute" {
-                    (
-                        value.field(b"object").filter(|o| o.ty() == b"identifier")?,
-                        Some(value.field(b"attribute")?),
-                    )
+                    let (object, field) = Self::value_attribute(value)?;
+                    let name = self.text(object);
+                    // A rebound name no longer proves a receiver, but may
+                    // still resolve to an imported module at this site.
+                    let own = receiver_for(scope, object).filter(|(id, _)| {
+                        // Reads require a definite parameter binding.
+                        !captured_writes.contains(&(*id, name))
+                            && self.loader_binding(scope, object).0 == Some((0, Binding::Other))
+                    });
+                    if let Some((_, receiver)) = own {
+                        let field_name = self.text(field);
+                        let method = self.own_method(
+                            (receiver.class_scope, receiver.owner),
+                            field_name,
+                            &definitions,
+                        )?;
+                        let written =
+                            written.get_or_init(|| self.written_fields(&mut receiver_for));
+                        if written.contains(&(receiver.owner, field_name)) {
+                            return None;
+                        }
+                        return Some(ValueSite {
+                            owner: self.frames[scope].owner.into(),
+                            name: field_name.into(),
+                            at: field.start(),
+                            target: FunctionValue::Local(method.id.clone()),
+                        });
+                    }
+                    (object, Some(field))
                 } else {
                     (value, None)
                 };
@@ -1962,6 +2160,30 @@ impl<'a> Walker<'a> {
             .collect()
     }
 
+    /// Resolve built-in method decorators where the class suite runs.
+    /// A similarly named member of an unrelated module is not evidence.
+    fn method_decorator(&self, scope: usize, decorator: Node) -> Option<&'a str> {
+        let inner = |n: Node| n.children().into_iter().find(|c| c.ty() != b"comment");
+        let mut expr = inner(decorator)?;
+        while expr.ty() == b"parenthesized_expression" {
+            expr = inner(expr)?;
+        }
+        let binding = |n: Node| self.binding(scope, self.text(n), n.start(), false, None).0;
+        match expr.ty() {
+            b"identifier" => match binding(expr) {
+                Some(Binding::Import((name, "builtins"))) => Some(name),
+                None => Some(self.text(expr)),
+                _ => None,
+            },
+            b"attribute" => {
+                let module = expr.field(b"object").filter(|n| n.ty() == b"identifier")?;
+                matches!(binding(module), Some(Binding::Module("builtins")))
+                    .then_some(self.text(expr.field(b"attribute")?))
+            }
+            _ => None,
+        }
+    }
+
     fn collect(&mut self, root: Node, mut imports: Option<&mut ImportWalk<'a>>) {
         let mut todo = vec![(root, 0)];
         let mut annotation = 0..0;
@@ -1978,7 +2200,51 @@ impl<'a> Walker<'a> {
                 if matches!(n.ty(), b"type" | b"type_alias_statement") {
                     annotation = n.start()..n.end();
                 } else {
+                    if n.ty() == b"block" && self.frames[scope].attribute_owner.is_some() {
+                        for &stmt in &children {
+                            let site = match stmt.ty() {
+                                b"import_statement" | b"import_from_statement" => stmt.start(),
+                                b"expression_statement" => {
+                                    let Some(assignment) = stmt.child(b"assignment") else {
+                                        continue;
+                                    };
+                                    let Some(left) = assignment
+                                        .field(b"left")
+                                        .filter(|n| n.ty() == b"identifier")
+                                    else {
+                                        continue;
+                                    };
+                                    let Some(right) = assignment.field(b"right") else {
+                                        continue;
+                                    };
+                                    if right.ty() == b"identifier"
+                                        && self.text(left) == self.text(right)
+                                    {
+                                        continue;
+                                    }
+                                    assignment.end()
+                                }
+                                _ => continue,
+                            };
+                            self.binding_blocks.insert(site, n.end());
+                        }
+                    }
                     self.collect_values(scope, n, &children);
+                    if n.ty() == b"decorated_definition" {
+                        if let Some(body) = n.field(b"definition").and_then(|d| d.field(b"body")) {
+                            for decorator in children.iter().filter(|c| c.ty() == b"decorator") {
+                                match self.method_decorator(scope, *decorator) {
+                                    Some("staticmethod") => {
+                                        self.fixed.insert(body.start());
+                                    }
+                                    Some("classmethod") => {}
+                                    _ => {
+                                        self.replaced.insert(body.start());
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             // Each module and class suite tracks its own active conditional
@@ -2061,6 +2327,14 @@ impl<'a> Walker<'a> {
                     }
                     let child = self.child(self.parent(scope), Kind::Function, id);
                     self.frames[child].definition = definition;
+                    // A lambda's expression is its return value in the child
+                    // scope, where its own parameters may shadow outer names.
+                    if n.ty() == b"lambda"
+                        && imports.is_none()
+                        && !annotation.contains(&body.start())
+                    {
+                        self.collect_value(child, body);
+                    }
                     self.targets(child, n.field(b"parameters"), 0, false);
                     // Only nested writes to a captured self can invalidate
                     // an enclosing method's receiver type.

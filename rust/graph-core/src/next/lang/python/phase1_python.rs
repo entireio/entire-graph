@@ -1,6 +1,10 @@
 use super::*;
 
 fn records(files: &[(&str, &str)]) -> Vec<String> {
+    selected_records(files, &["CALLS", "TESTS"])
+}
+
+fn selected_records(files: &[(&str, &str)], kinds: &[&str]) -> Vec<String> {
     let mut inv = Inventory {
         full: true,
         files: files
@@ -31,7 +35,7 @@ fn records(files: &[(&str, &str)]) -> Vec<String> {
     crate::next::link::resolve_with_sites(
         &mut inv,
         |r| {
-            if r.kind == "CALLS" || r.kind == "TESTS" {
+            if kinds.contains(&r.kind.as_str()) {
                 if let Some(from) = names.get(&r.from_id) {
                     let to = names
                         .get(&r.to_id)
@@ -360,5 +364,127 @@ fn top_level_alias_skips_a_partial_module_suffix() {
     assert_eq!(
         rows,
         ["CALLS case.py statistics.mean import_external 0.78 st.mean"]
+    );
+}
+
+#[test]
+fn python_function_value_receiver_writes() {
+    if !crate::next::selected("Python") {
+        return;
+    }
+    let rows = selected_records(
+        &[
+            ("helpers.py", "def work(): pass"),
+            (
+                "use.py",
+                r#"class A:
+    def __init__(obj):
+        (obj).work = 0
+    def work(self): pass
+    def none(self): return self.work
+    def pick(self):
+        import helpers as self
+        return self.work
+class B:
+    def work(self): pass
+    def change(obj):
+        obj = A()
+        obj.work = 0
+    def get(obj): return (obj).work
+class Conditional:
+    def work(self): pass
+    def change(self, flag):
+        if flag: self = A()
+        self.work = 0
+    def get(self): return self.work
+class Captured:
+    def work(self): pass
+    def change(self):
+        def assign(): self.work = 0
+        assign()
+        self = A()
+    def get(self): return self.work
+class C:
+    @classmethod
+    def work(cls): pass
+    @classmethod
+    def hidden(cls): pass
+    @classmethod
+    def change(cls): cls.hidden = 0
+    @classmethod
+    def get(cls): return (cls.work, cls.hidden)
+"#,
+            ),
+        ],
+        &["X-ENTIRE:REFERENCES"],
+    );
+    let pairs: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let parts: Vec<_> = row.split_whitespace().collect();
+            (parts[1], parts[2])
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        [("A.pick", "work"), ("B.get", "B.work"), ("C.get", "C.work")]
+    );
+}
+
+#[test]
+fn python_function_value_alternatives() {
+    if !crate::next::selected("Python") {
+        return;
+    }
+    let rows = selected_records(
+        &[(
+            "use.py",
+            r#"import builtins
+def one(): pass
+def two(): pass
+def choose(flag):
+    val = one or two
+    return two if flag else one
+def shadow(one): return one or None
+class Job:
+    def run(self): pass
+    def pick(self, ok): return ok and self.run
+    def call(self): self.run()
+    def defer(self): return lambda: self.run
+    def shadow(self): return lambda self: self.run
+    def changed(self, other):
+        def rebind():
+            nonlocal self
+            self = other
+        rebind()
+        return self.run
+    @builtins.staticmethod
+    def borrow(self): return self.run
+    def give(self): return self.borrow
+    def hidden(self, other):
+        self = other
+        return self.run
+"#,
+        )],
+        &["X-ENTIRE:REFERENCES"],
+    );
+    let mut pairs: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let parts: Vec<_> = row.split_whitespace().collect();
+            (parts[1], parts[2])
+        })
+        .collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+    assert_eq!(
+        pairs,
+        [
+            ("Job.defer", "Job.run"),
+            ("Job.give", "Job.borrow"),
+            ("Job.pick", "Job.run"),
+            ("choose", "one"),
+            ("choose", "two")
+        ]
     );
 }

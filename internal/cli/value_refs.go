@@ -55,28 +55,40 @@ const valueReferenceProfileCode = "W_JAVA_METHOD_REFERENCES_NOT_READ"
 
 const valueReferenceProfileText = "Java method references are not read in this profile; rerun with --profile full"
 
+const unreadValueReferencesCode = "W_VALUE_REFERENCES_NOT_READ"
+const unreadValueReferencesText = "This profile omits value uses. To include them, rerun with --profile full"
+
 // valueReferenceProfileNote is the text form of that warning, or "" when
 // warnings do not carry it, so text and JSON cannot disagree.
 func valueReferenceProfileNote(warnings []sem.ProviderWarning) string {
 	if hasWarningCode(warnings, valueReferenceProfileCode) {
 		return valueReferenceProfileText
 	}
+	if hasWarningCode(warnings, unreadValueReferencesCode) {
+		return unreadValueReferencesText
+	}
 	return ""
 }
 
 // withValueReferenceProfileWarning returns warnings plus the one for a profile
-// that omits Java method references. The input is never mutated.
+// that omits value uses in the focus language. The input is never mutated.
 func withValueReferenceProfileWarning(warnings []sem.ProviderWarning, profile string, focus neighborEndpoint) []sem.ProviderWarning {
 	if profile == "full" || focus.External || (focus.Kind != "function" && focus.Kind != "method") {
 		return warnings
 	}
-	if focus.Language != "Java" {
+	var code string
+	switch focus.Language {
+	case "Java":
+		code = valueReferenceProfileCode
+	case "Python":
+		code = unreadValueReferencesCode
+	default:
 		return warnings
 	}
 	return append(slices.Clip(warnings), sem.ProviderWarning{
-		Code:        valueReferenceProfileCode,
+		Code:        code,
 		Severity:    "info",
-		EffectScope: sem.DiagnosticEffectScope(valueReferenceProfileCode, ""),
+		EffectScope: sem.DiagnosticEffectScope(code, ""),
 		EffectOnCompleteness: "references to " + focus.Name + " as a value (assigned, passed or stored without a call) " +
 			"are not read in this profile, so their absence here does not show that there are none",
 		Detail: "rerun with --profile full",
@@ -171,7 +183,8 @@ func snapshotWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 }
 
 func notSnapshotDiagnostic(code string) bool {
-	return code == valueReferenceDisclosureCode || code == valueReferenceProfileCode || code == inventoryMentionDisclosureCode || code == swiftCallerDisclosureCode || sem.IsRunWarning(code)
+	return code == valueReferenceDisclosureCode || code == valueReferenceProfileCode || code == unreadValueReferencesCode ||
+		code == inventoryMentionDisclosureCode || code == swiftCallerDisclosureCode || sem.IsRunWarning(code)
 }
 
 // hasWarningCode reports whether warnings carry code.

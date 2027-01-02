@@ -790,6 +790,29 @@ type system. An unresolved tie produces no inferred target. Receiver matches hav
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
 
+## Python function values
+
+In the full profile, a function passed as an argument, assigned or returned
+can produce an `X-ENTIRE:REFERENCES` edge. Lambda bodies count as returns.
+This includes both alternatives of
+`fn or fallback` and `fn if ready else fallback`, and the right side of
+`ready and fn`. A name used only as a test contributes no value reference.
+A call such as `fn()` remains a call.
+
+For a bound method such as `self.method`, the receiver is the first
+positional parameter, regardless of its name or surrounding parentheses.
+A static method has no receiver. Only an unambiguous method defined in
+that class qualifies. Properties, inherited methods and methods replaced
+by instance writes are excluded.
+
+A class method can refer to another method through its class parameter.
+Writing to `cls.method` can replace that method. After the parameter is
+reassigned, a write through its new binding no longer hides the original
+method. A conditional reassignment may leave the receiver intact. A write
+that could still reach it suppresses the method link. When the receiver
+name instead names an imported module, the lookup can link to a function
+in that module.
+
 ## Python object fields
 
 A Python class has a `field` symbol for each of these names, one per class

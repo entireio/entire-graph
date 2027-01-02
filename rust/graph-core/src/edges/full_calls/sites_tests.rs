@@ -148,6 +148,8 @@ fn own_methods_as_values() {
         "main.js",
         "A.constructor",
     );
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def go(self):\n  run(self.@work); self.work()\n  return lambda: run(self.@work)\n def no(this, self): run(self.work)")], "app.py", "A.work");
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def set(self, f): self.work = f\n def go(self): run(self.work)")], "app.py", "A.work");
 }
 
 #[test]
@@ -264,6 +266,291 @@ fn alias_callback_and_await() {
     check("TypeScript", &files, "CALLS", "api.ts", "work");
     check("TypeScript", &files, "ASYNC_CALLS", "api.ts", "work");
     check("TypeScript", &[files[0], ("main.ts", "import {work as task} from './api';\nasync function run() { queue(@task); await task(); await task(); }")], "X-ENTIRE:REFERENCES", "api.ts", "work");
+}
+
+#[test]
+fn python_alternatives() {
+    values("Python", &[("app.py", "def work(): pass\ndef a(f): return f or @work\ndef b(f): return run(@work if f else None)\ndef c(f): return 1 if work else f or work()\ndef d(work): return work or 1")], "app.py", "work");
+}
+
+#[test]
+fn a_python_module_imported_as_self() {
+    let helpers = ("helpers.py", "def run(): pass");
+    values("Python", &[helpers, ("use.py", "import helpers as self\ndef callback(): return self.@run\nclass A:\n def go(self): return self.run\n def no(this): return self.@run")], "helpers.py", "run");
+}
+
+#[test]
+fn a_first_parameter_that_only_starts_like_self() {
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def no(selfish, self): return self.work\n def typed(self: 'A'): return self.@work")], "app.py", "A.work");
+}
+
+#[test]
+fn python_self_is_read_once_for_each_scope() {
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def go(self, a, b):\n  run(self.@work, self.@work); return lambda: run(self.@work, lambda self: run(self.work))\n def no(this, self, a): run(self.work)\nclass B:\n def work(self): pass\n def go(self): run(self.work)")], "app.py", "A.work");
+}
+
+#[test]
+fn python_value_paths() {
+    values(
+        "Python",
+        &[(
+            "pick.py",
+            r#"def job(): pass
+def pick(ok, send):
+    chosen = (@job or None)
+    send(ok and (@job if ok else @job))
+    send(job and None)
+    send(job())
+    return None if job else @job
+def shadow(job): return job or None
+def changed():
+    job = None
+    return job
+"#,
+        )],
+        "pick.py",
+        "job",
+    );
+    values(
+        "Python",
+        &[(
+            "pick.py",
+            r#"class A:
+    def job(self): pass
+    def choose(self=None):
+        a = self.@job
+        return self.@job if a else self.@job
+    def bad(self, other):
+        self = other
+        return self.job
+    def nested(self):
+        def shadow(self):
+            self.job = None
+            return self.job
+        return self.@job
+"#,
+        )],
+        "pick.py",
+        "A.job",
+    );
+}
+
+#[test]
+fn python_captured_receiver() {
+    values(
+        "Python",
+        &[(
+            "use.py",
+            r#"class Task:
+    def work(self): pass
+    def changed(self, other):
+        def update():
+            nonlocal self
+            self = other
+        update()
+        return self.work
+    def captured(self, other):
+        def separate(self):
+            def update():
+                nonlocal self
+                self = other
+            update()
+            return self.work
+        def read():
+            nonlocal self
+            return self.@work
+        return lambda: self.@work
+    def shadow(self): return lambda self: self.work
+"#,
+        )],
+        "use.py",
+        "Task.work",
+    );
+}
+
+#[test]
+fn python_receiver_attributes_follow_the_first_parameter() {
+    values(
+        "Python",
+        &[(
+            "app.py",
+            r#"class A:
+    def build(self): pass
+    def choose(obj: 'A'): return ((obj)).@build
+    def nested(obj):
+        def reset(obj): obj.build = 0
+        return lambda: obj.@build
+    def hidden(obj, target):
+        def assign():
+            nonlocal obj
+            obj = target
+        assign()
+        return obj.build
+    def unrelated(self, obj):
+        obj.build = 0
+        return self.@build
+"#,
+        )],
+        "app.py",
+        "A.build",
+    );
+    for assignment in [
+        "def __init__(self): (self).build = 0",
+        "def __init__(obj): obj.build = 0",
+        "def __init__(obj): ((obj)).build, other = 0, 1",
+        "def __init__(obj):\n        def change(): (obj).build = 0\n        change()",
+    ] {
+        let code = format!("class A:\n    def build(self): pass\n    {assignment}\n    def get(self): return self.build");
+        values("Python", &[("app.py", &code)], "app.py", "A.build");
+    }
+}
+
+#[test]
+fn python_receiver_mutation_in_source_order() {
+    values(
+        "Python",
+        &[(
+            "use.py",
+            r#"class Other: pass
+class A:
+    def work(self): pass
+    def change(self):
+        before = self.@work
+        self = Other()
+        self.work = 0
+        return self.work
+    def nested(obj):
+        obj = Other()
+        def replace(): obj.work = 0
+        replace()
+    def get(self): return self.@work
+"#,
+        )],
+        "use.py",
+        "A.work",
+    );
+    values(
+        "Python",
+        &[(
+            "use.py",
+            r#"class Other: pass
+class A:
+    def work(self): pass
+    def change(self):
+        self.work = 0
+        self = Other()
+    def get(self): return self.work
+"#,
+        )],
+        "use.py",
+        "A.work",
+    );
+}
+
+#[test]
+fn python_possible_receiver_writes() {
+    for body in [
+        "if flag: self = Other()\n        self.work = 0",
+        "def set_value(): self.work = 0\n        set_value()\n        self = Other()",
+        "for self in others: pass\n        self.work = 0",
+        "try: self = Other()\n        except Exception: pass\n        self.work = 0",
+        "self = self\n        self.work = 0",
+    ] {
+        let code=format!("class Other: pass\nclass A:\n    def work(self): pass\n    def replace(self, flag, others):\n        {body}\n    def choose(self): return self.work");
+        values("Python", &[("use.py", &code)], "use.py", "A.work");
+    }
+    values(
+        "Python",
+        &[(
+            "use.py",
+            r#"class Other: pass
+class A:
+    def work(self): pass
+    def replace(self, flag):
+        if flag:
+            self = Other()
+            self.work = 0
+    def choose(self): return self.@work
+"#,
+        )],
+        "use.py",
+        "A.work",
+    );
+}
+
+#[test]
+fn python_class_method_receiver() {
+    let code = r#"class A:
+    @classmethod
+    def work(cls): pass
+    @classmethod
+    def changed(cls): pass
+    @classmethod
+    def replace(cls): (cls).changed = 0
+    @classmethod
+    def choose(cls): return (cls.work, cls.changed)
+"#;
+    assert_eq!(
+        value_edges("Python", &sources(&[("use.py", code)])),
+        [("A.choose".to_owned(), "A.work".to_owned(), 1.0)]
+    );
+}
+
+#[test]
+fn python_receiver_rebound_to_import() {
+    values(
+        "Python",
+        &[
+            ("helpers.py", "def work(): pass"),
+            (
+                "app.py",
+                r#"class A:
+    def work(self): pass
+    def get(self):
+        import helpers as self
+        return self.@work
+    def wrapped(obj):
+        import helpers as obj
+        return (obj).@work
+    def hidden(self):
+        import helpers as self
+        self = None
+        return self.work
+"#,
+            ),
+        ],
+        "helpers.py",
+        "work",
+    );
+}
+
+#[test]
+fn python_builtin_method_decorators() {
+    let code = r#"import builtins
+import builtins as lib
+from builtins import staticmethod as static
+class A:
+    def work(self): pass
+    @builtins.staticmethod
+    def borrow(self): return self.work
+    @lib.staticmethod
+    def alias(self): return self.work
+    @static
+    def short(self): return self.work
+    @lib.classmethod
+    def owner(cls): return cls
+    def choose(self): return (self.borrow, self.alias, self.short, self.owner)
+"#;
+    let mut edges = value_edges("Python", &sources(&[("use.py", code)]));
+    edges.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(
+        edges,
+        ["A.alias", "A.borrow", "A.owner", "A.short"].map(|to| (
+            "A.choose".to_owned(),
+            to.to_owned(),
+            1.0
+        ))
+    );
 }
 
 #[test]
@@ -395,6 +682,12 @@ fn names_that_no_longer_mean_the_method() {
             values(language, &[(path, &code)], path, "A.work");
         }
     }
+    // The `@` here is the source's own.
+    let code = "class A:\n def work(self): pass\n @staticmethod\n def f(self): run(self.work)\n def g(self): run(self.work)";
+    assert_eq!(
+        value_edges("Python", &sources(&[("app.py", code)])),
+        [("A.g".to_owned(), "A.work".to_owned(), 1.0)]
+    );
 }
 
 #[test]
