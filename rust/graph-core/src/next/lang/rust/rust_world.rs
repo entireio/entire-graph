@@ -12,6 +12,7 @@ use crate::syntax::rust_receivers::places::{
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use included::Included;
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -388,6 +389,74 @@ impl Val {
         }
     }
 
+    // Only the standard wrappers have these trailing defaults. Keep the
+    // compact representation for projection and repeated parameter equality.
+    fn wrapper_defaults(holder: Holder) -> &'static [&'static str] {
+        const GLOBAL: &str = "std::alloc::Global";
+        match holder {
+            Holder::Many("HashSet") => &["std::hash::RandomState", GLOBAL],
+            Holder::Many("Vec" | "VecDeque" | "BTreeSet" | "BinaryHeap" | "LinkedList")
+            | Holder::Pointer {
+                name: "Box" | "Rc" | "Arc",
+                standard: true,
+            } => &[GLOBAL],
+            _ => &[],
+        }
+    }
+
+    fn wrapper(holder: Holder, mut args: Vec<Self>) -> Self {
+        let defaults = Self::wrapper_defaults(holder);
+        while let [_, rest @ .., Self::Foreign(path, params)] = args.as_slice() {
+            if !params.is_empty() || defaults.get(rest.len()) != Some(&path.as_str()) {
+                break;
+            }
+            args.pop();
+        }
+        if args.len() == 1 {
+            Self::Held(holder, Box::new(args.remove(0)))
+        } else {
+            Self::Composite(Shape::Wrapper(holder), args.into())
+        }
+    }
+
+    fn shape_and_args(&self) -> Option<(Shape, &[Self])> {
+        match self {
+            Self::Held(h, item) => Some((Shape::Wrapper(*h), std::slice::from_ref(item.as_ref()))),
+            Self::Composite(shape, args) => Some((*shape, args)),
+            _ => None,
+        }
+    }
+
+    // Bind and check the same slots at the wider written arity. Only
+    // declared defaults can fill a missing argument. Nested comparisons
+    // continue to consume the caller's matching budget.
+    fn matching_parts<'a>(&'a self, other: &'a Self) -> Option<(Cow<'a, [Self]>, Cow<'a, [Self]>)> {
+        let (shape, left) = self.shape_and_args()?;
+        let (other, right) = other.shape_and_args()?;
+        if shape != other {
+            return None;
+        }
+        let arity = left.len().max(right.len());
+        let align = |args: &'a [Self]| {
+            if args.len() == arity {
+                return Some(Cow::Borrowed(args));
+            }
+            let Shape::Wrapper(holder) = shape else {
+                return None;
+            };
+            let missing =
+                Self::wrapper_defaults(holder).get(args.len().checked_sub(1)?..arity - 1)?;
+            let mut expanded = args.to_vec();
+            expanded.extend(
+                missing
+                    .iter()
+                    .map(|name| Self::Foreign((*name).into(), Rc::default())),
+            );
+            Some(Cow::Owned(expanded))
+        };
+        Some((align(left)?, align(right)?))
+    }
+
     fn collection(&self) -> Option<&'static str> {
         match self {
             Self::Held(Holder::Many(name), _)
@@ -736,6 +805,9 @@ fn foreign_type(name: &Name) -> Option<String> {
         | ["std", "boxed", "Box"]
         | ["std", "option", "Option"]
         | ["std", "result", "Result"] => Some(item.clone()),
+        ["std", "collections", "hash_map", "RandomState" | "DefaultHasher"] => {
+            Some(format!("std::hash::{item}"))
+        }
         ["std", "collections", "hash_map", "HashMap"]
         | ["std", "collections", "hash_set", "HashSet"]
         | ["std", "collections", "btree_map", "BTreeMap"]
@@ -1546,8 +1618,8 @@ impl<'r> Resolver<'r> {
                     *holder,
                     Box::new(self.read(file, facts, held, defaults_left)),
                 ),
-                _ => Val::Composite(
-                    Shape::Wrapper(*holder),
+                _ => Val::wrapper(
+                    *holder,
                     args.iter()
                         .map(|a| self.read(file, facts, a, defaults_left))
                         .collect(),
@@ -1931,6 +2003,9 @@ impl<'r> Resolver<'r> {
             return Fit::Unknown;
         }
         *budget -= 1;
+        if let Some((left, right)) = expected.matching_parts(value) {
+            return self.match_args(&left, &right, bindings, budget);
+        }
         match (expected, value) {
             (
                 Val::Bounds {
@@ -1979,9 +2054,6 @@ impl<'r> Resolver<'r> {
                     self.meets(value, &bounds, *allows_unsized, budget)
                 })
             }
-            (Val::Composite(x, a), Val::Composite(y, b)) if x == y && a.len() == b.len() => {
-                self.match_args(a, b, bindings, budget)
-            }
             (Val::Primitive(a, _), Val::Primitive(b, _)) if a == b => Fit::Yes,
             (Val::Foreign(a, left), Val::Foreign(b, right)) => match foreign_fit(a, b) {
                 Fit::Yes => self.match_args(left, right, bindings, budget),
@@ -1989,9 +2061,6 @@ impl<'r> Resolver<'r> {
             },
             (Val::Type(a, left), Val::Type(b, right)) if a == b => {
                 self.match_args(left, right, bindings, budget)
-            }
-            (Val::Held(a, left), Val::Held(b, right)) if a == b => {
-                self.match_value(left, right, bindings, budget)
             }
             (
                 Val::Bounds {
@@ -3530,13 +3599,6 @@ fn collect_bindings(
         ) => {
             given.insert(name.clone(), value.clone());
         }
-        (Val::Composite(x, left), Val::Composite(y, right))
-            if x == y && left.len() == right.len() =>
-        {
-            for (p, v) in left.iter().zip(right.iter()) {
-                collect_bindings(p, v, given, budget);
-            }
-        }
         (Val::Foreign(a, left), Val::Foreign(b, right)) if a == b => {
             for (p, v) in left.iter().zip(right.iter()) {
                 collect_bindings(p, v, given, budget);
@@ -3547,10 +3609,13 @@ fn collect_bindings(
                 collect_bindings(p, v, given, budget);
             }
         }
-        (Val::Held(a, left), Val::Held(b, right)) if a == b => {
-            collect_bindings(left, right, given, budget)
+        _ => {
+            if let Some((left, right)) = pattern.matching_parts(other) {
+                for (p, v) in left.iter().zip(right.iter()) {
+                    collect_bindings(p, v, given, budget);
+                }
+            }
         }
-        _ => {}
     }
 }
 
@@ -3628,6 +3693,10 @@ fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
             },
             Some(other) => other.clone(),
         },
+        Val::Composite(Shape::Wrapper(h), items) => Val::wrapper(
+            *h,
+            items.iter().map(|item| substitute(item, given)).collect(),
+        ),
         Val::Composite(shape, items) => Val::Composite(
             *shape,
             items.iter().map(|item| substitute(item, given)).collect(),

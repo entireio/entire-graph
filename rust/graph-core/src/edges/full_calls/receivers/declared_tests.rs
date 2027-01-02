@@ -8352,3 +8352,80 @@ fn outside(xs: Vec<Box<dyn Tick>>) { use outer::*; xs.get(0).unwrap().tick(); }
         ["hidden", "inherent", "outside"]
     );
 }
+
+#[test]
+fn rust_loop_competing_sets_compare_the_element_and_default_hasher() {
+    let lib = b"
+use std::collections::hash_set::HashSet as Set;
+use std::collections::hash_map::RandomState as State;
+pub struct Item;
+impl Item { pub fn ping(&self) {} }
+pub struct Other;
+impl Other { pub fn ping(&self) {} }
+struct Custom;
+mod any {
+    pub trait Select: Sized { fn iter(self) -> Vec<crate::Other> { vec![] } }
+    impl<T, S> Select for std::collections::HashSet<T, S> {}
+}
+mod standard {
+    pub trait Select: Sized { fn iter(self) -> Vec<crate::Other> { vec![] } }
+    impl<T> Select for super::Set<T> {}
+}
+mod custom {
+    pub trait Select: Sized { fn iter(self) -> Vec<crate::Other> { vec![] } }
+    impl Select for super::Set<crate::Item, crate::Custom> {}
+}
+fn omitted(xs: Set<Item>) { use any::Select; for x in xs.iter() { x.ping(); } }
+fn explicit(xs: Set<Item, State>) { use standard::Select; for x in xs.iter() { x.ping(); } }
+fn qualified(xs: Set<Item, std::hash::RandomState>) { use standard::Select; for x in xs.iter() { x.ping(); } }
+fn exact(xs: Set<Item, Custom>) { use custom::Select; for x in xs.iter() { x.ping(); } }
+fn borrowed(xs: &Set<Item>) { use any::Select; for x in xs.iter() { x.ping(); } }
+fn different(xs: Set<Item, Custom>) { use standard::Select; for x in xs.iter() { x.ping(); } }
+fn defaulted(xs: Set<Item>) { use custom::Select; for x in xs.iter() { x.ping(); } }
+fn element(xs: Set<Other, Custom>) { use custom::Select; for x in xs.iter() { x.ping(); } }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    for from in ["omitted", "explicit", "qualified", "exact"] {
+        assert!(calls_from(&calls, from).is_empty(), "{from}");
+    }
+    for from in ["borrowed", "different", "defaulted"] {
+        assert_eq!(
+            calls_from(&calls, from),
+            ["Item.ping@src/lib.rs:5"],
+            "{from}"
+        );
+    }
+    assert_eq!(calls_from(&calls, "element"), ["Other.ping@src/lib.rs:7"]);
+}
+
+#[test]
+fn rust_loop_allocator_defaults_survive_borrows_and_nested_wrappers() {
+    let lib = b"
+use std::alloc::Global;
+use std::vec::Vec as List;
+pub trait Tick { fn tick(&self); }
+pub struct Other;
+impl Other { pub fn tick(&self) {} }
+mod generic {
+    pub trait Select: Sized { fn iter(self) -> Vec<crate::Other> { vec![] } }
+    impl<T, A: std::alloc::Allocator> Select for Vec<T, A> {}
+}
+mod nested {
+    pub trait Select: Sized { fn iter(self) -> Vec<crate::Other> { vec![] } }
+    impl<T: ?Sized, A: std::alloc::Allocator> Select for Vec<Box<T, A>> {}
+}
+mod borrowed {
+    pub trait Select: Sized { fn iter(self) -> Vec<crate::Other> { vec![] } }
+    impl<T> Select for &Vec<T> {}
+}
+fn omitted(xs: Vec<Box<dyn Tick>>) { use generic::Select; for x in xs.iter() { x.tick(); } }
+fn explicit(xs: List<Box<dyn Tick>, Global>) { use borrowed::Select; for x in xs.iter() { x.tick(); } }
+fn inner(xs: Vec<Box<dyn Tick>>) { use nested::Select; for x in xs.iter() { x.tick(); } }
+fn direct(xs: List<Box<dyn Tick, Global>, Global>) { for x in xs.iter() { x.tick(); } }
+fn pointer(xs: &Box<Vec<Box<dyn Tick>>, Global>) { for x in xs.iter() { x.tick(); } }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        ["direct", "pointer"]
+    );
+}
