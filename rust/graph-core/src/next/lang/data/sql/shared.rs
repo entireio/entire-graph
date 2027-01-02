@@ -1,0 +1,352 @@
+//! Parts of the SQL reader that no dialect owns: the scan for comments and
+//! literals, edits that keep every byte offset, and the constraints that the
+//! grammar lacks in any dialect.
+use super::*;
+use crate::next::pattern::bytes::Regex;
+
+pub(super) fn blank(bytes: &mut [u8]) {
+    for c in bytes {
+        if *c != b'\n' && *c != b'\r' {
+            *c = b' '
+        }
+    }
+}
+
+pub(super) fn replacement(span: &mut [u8], text: &[u8]) {
+    blank(span);
+    for (a, b) in span
+        .iter_mut()
+        .filter(|c| !matches!(**c, b'\n' | b'\r'))
+        .zip(text)
+    {
+        *a = *b
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mask {
+    Comments,
+    Literals,
+    Calls,
+    RoutineBody,
+}
+
+// A routine body is executable SQL even when delimited as a literal.
+// Scan it once more, treating its own literals as data.
+fn routine(prefix: &[u8]) -> bool {
+    // Work backwards over three adjacent tokens at most. Validating the
+    // entire prefix for every literal makes a long INSERT list quadratic.
+    fn last_word(prefix: &[u8]) -> (&[u8], &[u8]) {
+        let prefix = prefix.trim_ascii_end();
+        let pos = prefix
+            .iter()
+            .rposition(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+            .map_or(0, |i| i + 1);
+        prefix.split_at(pos)
+    }
+    let prefix = prefix.trim_ascii_end();
+    let (before, keyword) = last_word(prefix);
+    if keyword.eq_ignore_ascii_case(b"as") || keyword.eq_ignore_ascii_case(b"do") {
+        return true;
+    }
+    let before = match prefix.last() {
+        Some(quote @ (b'\'' | b'"')) => {
+            let Some(start) = prefix[..prefix.len() - 1].iter().rposition(|b| b == quote) else {
+                return false;
+            };
+            &prefix[..start]
+        }
+        _ if keyword.is_empty() => return false,
+        _ => before,
+    };
+    let (before, language) = last_word(before);
+    language.eq_ignore_ascii_case(b"language") && last_word(before).1.eq_ignore_ascii_case(b"do")
+}
+
+// Every file still gets the union of the dialects' comments and literals.
+// Escape strings, dollar quotes and the routine bodies inside them come from
+// PostgreSQL.
+pub(super) fn scan(src: &[u8], mode: Mask) -> Vec<u8> {
+    let mut masked = src.to_vec();
+    let mut i = 0;
+    while i < src.len() {
+        let rest = &src[i..];
+        if rest.starts_with(b"--") {
+            let end = i + rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
+            blank(&mut masked[i..end]);
+            i = end;
+        } else if rest.starts_with(b"/*") {
+            let start = i;
+            let mut depth = 1;
+            i += 2;
+            while i < src.len() && depth > 0 {
+                if src[i..].starts_with(b"/*") {
+                    depth += 1;
+                    i += 2
+                } else if src[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    i += 2
+                } else {
+                    i += 1
+                }
+            }
+            blank(&mut masked[start..i])
+        } else if matches!(rest[0], 39 | 34) {
+            let start = i;
+            let quote = rest[0];
+            let escape = i > 0 && matches!(src[i - 1], b'e' | b'E') && quote == 39;
+            i += 1;
+            while i < src.len() {
+                if escape && src[i] == 92 && i + 1 < src.len() {
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+                if src[i - 1] == quote {
+                    if src.get(i) != Some(&quote) {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            if i > start + 1 && (mode == Mask::Literals || mode != Mask::Comments && quote == 39) {
+                let body = start + 1..i - usize::from(src[i - 1] == quote);
+                // E immediately before a quote introduces an escape string.
+                let prefix_end = start
+                    - usize::from(
+                        escape
+                            && (start == 1
+                                || !src[start - 2].is_ascii_alphanumeric()
+                                    && src[start - 2] != b'_'),
+                    );
+                if mode == Mask::Calls && routine(&masked[..prefix_end]) {
+                    // Collapse doubled delimiters without shifting later sites.
+                    let mut inner = src[body.clone()].to_vec();
+                    let mut j = 0;
+                    while j + 1 < inner.len() {
+                        if inner[j..].starts_with(b"''") {
+                            inner[j] = b' ';
+                            j += 1;
+                        }
+                        j += 1;
+                    }
+                    masked[body].copy_from_slice(&scan(&inner, Mask::RoutineBody));
+                } else {
+                    blank(&mut masked[body]);
+                }
+            }
+        } else if rest[0] == b'$' {
+            let end = rest
+                .iter()
+                .skip(1)
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count()
+                + 1;
+            if rest.get(end) == Some(&b'$') {
+                let delim = &rest[..=end];
+                i += delim.len();
+                let start = i;
+                let end = src[i..]
+                    .windows(delim.len())
+                    .position(|s| s == delim)
+                    .map_or(src.len(), |pos| start + pos);
+                i = (end + delim.len()).min(src.len());
+                if mode == Mask::Calls && routine(&masked[..start - delim.len()]) {
+                    masked[start..end].copy_from_slice(&scan(&src[start..end], Mask::RoutineBody));
+                } else if mode != Mask::Comments {
+                    blank(&mut masked[start..end]);
+                }
+            } else {
+                i += 1
+            }
+        } else {
+            i += 1
+        }
+    }
+    masked
+}
+
+// Calls in a routine body count even when the body is a quoted literal.
+pub(super) fn calls(src: &str) -> String {
+    String::from_utf8(scan(src.as_bytes(), Mask::Calls)).unwrap_or_else(|_| src.to_owned())
+}
+
+pub(super) fn clean_tree(sql: &[u8]) -> Option<Tree> {
+    let mut parser = Parser::new(unsafe { tree_sitter_sql() });
+    let tree = parser.parse(sql)?;
+    let tree = reparse::recover(&mut parser, tree, sql, Language::Sql);
+    (!unsafe { ts_tree_root_node(tree.0) }.has_error()).then_some(tree)
+}
+
+pub(super) fn keyword_char(c: u8) -> bool {
+    c == b'$' || c == b'_' || c.is_ascii_alphanumeric() || !c.is_ascii()
+}
+
+// The search view has comments and literals blanked. A malformed clause
+// must not eat the following statement or suppress its diagnostic.
+pub(super) fn paren_end(search: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (i, c) in search.iter().enumerate().skip(open) {
+        match *c {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            b';' => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+pub(super) fn entity(src: &[u8], start: usize, end: usize, kind: &str, name: String) -> Entity {
+    let line = 1 + src[..start].iter().filter(|b| **b == b'\n').count();
+    entity_at(src, start, end, line, kind, name)
+}
+
+pub(super) fn entity_at(
+    src: &[u8],
+    start: usize,
+    end: usize,
+    line: usize,
+    kind: &str,
+    name: String,
+) -> Entity {
+    let block = String::from_utf8_lossy(&src[start..end]);
+    let mut e = Entity {
+        kind: kind.into(),
+        name,
+        signature: block
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(';')
+            .into(),
+        start_line: line,
+        end_line: line + block.bytes().filter(|b| *b == b'\n').count(),
+        source_start_byte: start,
+        source_end_byte: end,
+        body_hash: hash(&normalize(&block)),
+        ..Default::default()
+    };
+    e.fingerprint = fingerprint(&e, &block);
+    e
+}
+
+pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8]) {
+    static IDENTITY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\bgenerated\s+(?:always|by\s+default)\s+as\s+identity\b")
+    });
+    static CHECK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?i)\b(?:constraint\s+(?:"(?:[^"]|"")*"|[a-z_\x{80}-\x{10ffff}][a-z0-9_$\x{80}-\x{10ffff}]*)\s+)?check\s*\("#,
+        )
+    });
+    let valid_start = |start: usize| start == 0 || !keyword_char(search[start - 1]);
+    for m in IDENTITY.find_iter(search) {
+        if !valid_start(m.start()) || search.get(m.end()).is_some_and(|c| keyword_char(*c)) {
+            continue;
+        }
+        let tail = search[m.end()..].trim_ascii_start();
+        let end = if tail.starts_with(b"(") {
+            let Some(end) = paren_end(search, search.len() - tail.len()) else {
+                continue;
+            };
+            end
+        } else {
+            m.end()
+        };
+        blank(&mut masked[m.start()..end]);
+    }
+    let mut last = 0;
+    for m in CHECK.find_iter(search) {
+        if m.start() < last || !valid_start(m.start()) {
+            continue;
+        }
+        let Some(end) = paren_end(search, m.end() - 1) else {
+            continue;
+        };
+        last = end;
+        let before = search[..m.start()].trim_ascii_end().last();
+        let rep: &[u8] = if matches!(before, Some(b',' | b'(')) {
+            b"_ int"
+        } else {
+            b""
+        };
+        replacement(&mut masked[m.start()..end], rep);
+    }
+    // Table-level constraints remain after the CHECK pass. The grammar
+    // accepts a dummy column at the same position as their original text.
+    static TABLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:primary key|foreign key|unique|constraint)\b"));
+    let search = scan(masked, Mask::Literals);
+    let mut last = 0;
+    for m in TABLE.find_iter(&search) {
+        let start = m.start();
+        if start < last
+            || search.get(m.end()).is_some_and(|c| keyword_char(*c))
+            || !matches!(
+                search[..start].trim_ascii_end().last(),
+                None | Some(b',' | b'(')
+            )
+        {
+            continue;
+        }
+        let mut end = search.len();
+        for (i, c) in search.iter().enumerate().skip(m.end()) {
+            match *c {
+                b'(' => {
+                    end = paren_end(&search, i).unwrap_or(search.len());
+                    break;
+                }
+                b',' => {
+                    end = i + 1;
+                    break;
+                }
+                b'\n' | b'\r' => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        last = end;
+        replacement(&mut masked[start..end], b"constraint_dummy text");
+    }
+}
+
+#[test]
+fn calls_see_routine_bodies_but_not_their_literals() {
+    for sql in [
+        "CREATE FUNCTION run() RETURNS int AS $f$ SELECT $$fake()$$, real() $f$ LANGUAGE SQL;",
+        "CREATE FUNCTION run() RETURNS int AS 'SELECT ''fake()'', real()' LANGUAGE SQL;",
+        "DO LANGUAGE plpgsql $$ BEGIN /* fake() */ PERFORM real(); END $$;",
+        "DO $$ BEGIN /* fake() */ PERFORM real(); END $$;",
+        "SELECT real(), 'fake()é",
+    ] {
+        let code = super::calls(sql);
+        assert_eq!(code.len(), sql.len());
+        assert!(
+            code.contains("real()") && !code.contains("fake()"),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn constraint_projection_requires_complete_clauses() {
+    assert_symbols(
+        "CREATE TABLE t (id int, CONSTRAINT valid$检查1 CHECK (id > 0), label text, PRIMARY KEY (id, label));",
+        &["table t"],
+    );
+    for sql in [
+        "CREATE TABLE t (id bigint GENERATED BY DEFAULT AS IDENTITY (START WITH 7;",
+        "CREATE TABLE t (id int, CONSTRAINT positive CHECK (id > 0;",
+    ] {
+        assert_invalid(sql);
+        assert_eq!(symbols(&inventory(sql)), ["table t"]);
+    }
+}

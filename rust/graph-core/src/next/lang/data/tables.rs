@@ -38,7 +38,7 @@ fn project_routine(block: &mut [u8]) {
     let Some(tag) = body.get(1) else {
         // AS BEGIN / AS SELECT starts an unquoted body. Reuse the dialect
         // projection so a later AS 'alias' cannot hide the surrounding SQL.
-        dialects::prepare(&block.to_vec(), block, &mut Vec::new());
+        guess(SqlDialect::Generic, &block.to_vec(), block, &mut Vec::new());
         return;
     };
     let start = tag.end();
@@ -109,7 +109,8 @@ fn reference_timeout(path: &str) -> Diagnostic {
 }
 
 pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Diagnostic> {
-    let mut src = without_copy_data(&f.content);
+    let mut src = f.content.clone();
+    postgresql::inline_data(&f.content, &mut src);
     for s in f.symbols.iter().filter(|s| s.kind == "function") {
         if let Some(block) = src.get_mut(s.source_start_byte..s.source_end_byte) {
             project_routine(block);
@@ -123,7 +124,7 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
         // The ON table is a dependency even for a trigger whose body
         // mentions only another table. Its header is absent from the DML tree.
         let (mut cursor, mut line) = (0, 1);
-        dialects::sqlite_schema(&code, &mut masked, |_, _, _, table| {
+        sqlite::schema(&code, &mut masked, |_, _, _, table| {
             line += src[cursor..table.start]
                 .iter()
                 .filter(|b| **b == b'\n')
