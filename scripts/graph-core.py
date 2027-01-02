@@ -133,7 +133,7 @@ def verify_release(pair):
     # Check shared suffixes, CRLF and native paths on each archive target.
     env = dict(os.environ, ENTIRE_GRAPH_RUST_BINARY=str(pair / CORE))
     run("go", "test", "-count=1", "-run",
-        "^TestScript(LanguageEngines|SharedExtensions|NativePaths)$",
+        "^TestScript(LanguageProfiles|SharedExtensions|NativePaths)$",
         "./internal/sem", cwd=ROOT, env=env)
     with tempfile.TemporaryDirectory() as tmp:
         installed = Path(tmp) / "pkg"
