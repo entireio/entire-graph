@@ -358,6 +358,18 @@ impl<'a> Forwarders<'a> {
         }))
     }
 
+    // A static definition contributes to another translation unit only
+    // if that unit includes it. Ordinary external functions remain visible.
+    pub(super) fn function_visible(&self, from: &Symbol, to: &Symbol) -> bool {
+        let internal = self
+            .units
+            .get(to.file_path.as_str())
+            .and_then(|unit| unit.file.facts.as_deref())
+            .and_then(|facts| facts.c_internal.as_deref())
+            .is_some_and(|names| names.binary_search(&to.name).is_ok());
+        !internal || self.visible(from, to)
+    }
+
     // Direct include or one facade. Never fall back to a basename match.
     fn visible(&self, from: &Symbol, decl: &Symbol) -> bool {
         let Some(unit) = self.facts(&from.file_path) else {

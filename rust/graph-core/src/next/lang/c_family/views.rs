@@ -62,6 +62,14 @@ impl Views {
         let Some(view) = slot.into_inner().flatten() else {
             return;
         };
+        if self.project && file.language == "C" {
+            let root = unsafe { ts_tree_root_node(view.tree.0) };
+            let names = internal_functions(root, &file.content);
+            if !names.is_empty() {
+                file.facts.get_or_insert_with(Default::default).c_internal =
+                    Some(names.into_boxed_slice());
+            }
+        }
         if let Some(scopes) = view.scopes {
             file.facts.get_or_insert_with(Default::default).scopes = scopes.into();
         }
@@ -121,4 +129,36 @@ pub(super) fn read(src: &[u8], cpp: bool, project: Option<&[u8]>, raw: bool) -> 
         original,
         directives: source_tree.filter(|_| raw),
     })
+}
+
+// A static prototype also gives a later definition internal linkage.
+// Visit file-scope declarations inside conditional branches, never the
+// bodies of functions or the parameters of their declarators.
+fn internal_functions(root: Node, src: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut stack = root.children();
+    while let Some(node) = stack.pop() {
+        match node.ty() {
+            b"preproc_if" | b"preproc_ifdef" | b"preproc_else" | b"preproc_elif" => {
+                stack.extend(node.children())
+            }
+            b"declaration" | b"function_definition"
+                if node.children().into_iter().any(|child| {
+                    child.ty() == b"storage_class_specifier" && child.text(src) == b"static"
+                }) =>
+            {
+                for decl in declarators(node) {
+                    if let Some((name, true)) =
+                        binding(decl, src, node.ty() == b"function_definition")
+                    {
+                        names.push(name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
 }

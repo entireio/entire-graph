@@ -345,3 +345,44 @@ fn builtin_unrelated_declarations_do_not_shadow_runtime_calls() {
         ["run CALLS println".into()].into()
     );
 }
+
+#[test]
+fn builtin_c_external_and_internal_linkage() {
+    let files = [
+        ("defs.c", "void close(int n) {}\nvoid shut(int n) {}\nstatic void hide(int n) {}\nstatic void copy(int);\nvoid copy(int n) {}\n"),
+        ("use.c", "void run(int n) { close(n); shut(n); hide(n); copy(n); }\n"),
+    ];
+    assert_eq!(
+        calls("C", true, &files),
+        ["run CALLS close".into(), "run CALLS shut".into()].into()
+    );
+    let header = [
+        ("defs.h", "static inline void close(int n) {}\n"),
+        (
+            "use.c",
+            "#include \"defs.h\"\nvoid run(int n) { close(n); }\n",
+        ),
+    ];
+    assert_eq!(calls("C", true, &header), ["run CALLS close".into()].into());
+}
+
+#[test]
+fn builtin_perl_receiver_keeps_independent_bare_and_qualified_calls() {
+    let files = [
+        ("run.pl", "sub shut {}\nsub new {}\nsub run { main::shut(); }\nsub mixed { Foo->new(); new(); }\nsub arrow { Foo->new(); }\n"),
+        ("Foo.pm", "package Foo;\nsub new {}\n"),
+    ];
+    for full in [false, true] {
+        assert_eq!(
+            calls("Perl", full, &files),
+            [
+                "run CALLS shut".into(),
+                "mixed CALLS Foo.new".into(),
+                "mixed CALLS new".into(),
+                "arrow CALLS Foo.new".into()
+            ]
+            .into(),
+            "full={full}"
+        );
+    }
+}

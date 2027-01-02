@@ -52,8 +52,10 @@ describe the previous exclusions.
 Dart checks `print Error Map Object RegExp Set String` from `dart:core`
 in `next/lang/dart/bindings.rs` before considering unimported files.
 In `next/link/full_calls/direct.rs`, Kotlin checks package and import
-visibility for `print` and `println`. Lua's `print` there and C's `close` in
-`next/lang/c_family/bindings.rs` require more than a workspace name match. C# uses
+visibility for `print` and `println`. Lua's `print` also requires a visible
+declaration. For C, `next/lang/c_family/views.rs` records internal linkage
+from static declarations. Cross-file calls can reach external definitions
+and included static functions. C# uses
 the same member lookup for `Map` as for other method names.
 For Rust and projected Rattle files, parsed names and associated paths
 supplement the compatibility scan. Local value bindings hide module

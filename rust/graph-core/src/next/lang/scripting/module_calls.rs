@@ -14,29 +14,20 @@ impl Modules<'_> {
         let Some(sites) = &file.module_sites else {
             return;
         };
-        let calls = &sites.calls;
-        let first = calls.partition_point(|c| c.span.start < offset);
-        for call in &calls[first..] {
-            if call.span.start >= offset + len {
+        let methods = &sites.perl_methods;
+        let first = methods.partition_point(|span| span.start < offset);
+        for span in &methods[first..] {
+            if span.start >= offset + len {
                 break;
             }
-            if call.span.end > offset + len {
-                continue;
-            }
-            let Some((_, name)) = call.name.rsplit_once('.') else {
-                continue;
-            };
-            let Some(raw) = file
+            let Some(name) = file
                 .content
-                .get(call.span.clone())
+                .get(span.clone())
                 .and_then(|s| std::str::from_utf8(s).ok())
             else {
                 continue;
             };
-            if names.contains_key(name)
-                && qualified_name(raw, call).is_none()
-                && !tokens.retain_offsets(name, |pos| offset + *pos + name.len() != call.span.end)
-            {
+            if !tokens.retain_offsets(name, |pos| offset + *pos != span.start) {
                 names.remove(name);
             }
         }
@@ -104,10 +95,7 @@ pub(super) fn qualified_sub<'a>(
     source: &str,
     call: &'a crate::syntax::module_sites::Call,
 ) -> Option<&'a str> {
-    qualified_name(source.get(call.span.clone())?, call)
-}
-
-fn qualified_name<'a>(raw: &str, call: &'a crate::syntax::module_sites::Call) -> Option<&'a str> {
+    let raw = source.get(call.span.clone())?;
     let raw = raw.strip_prefix('&').unwrap_or(raw);
     let (package, member) = raw.rsplit_once("::")?;
     // Main can be implicit, with no package owner on its declarations.

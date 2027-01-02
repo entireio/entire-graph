@@ -1030,7 +1030,7 @@ pub(crate) fn parse_refined(file: &mut File, keep: &mut Option<Tree>) -> Parsed 
 }
 
 fn extract(file: &mut File, full: bool, raw: Option<&mut Option<Tree>>) -> Parsed {
-    let project = full && raw.is_none() && crate::next::selected(&file.language);
+    let project = full && raw.is_none() && crate::next::use_family(&file.language);
     let views = Views::new(project, raw.is_some());
     let header = c_header(&file.path);
     let candidate = classify(file);

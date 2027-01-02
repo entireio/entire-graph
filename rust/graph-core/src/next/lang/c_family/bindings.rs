@@ -165,7 +165,7 @@ impl<'a> Index<'a> {
             } else {
                 aliases::Aliases::default()
             },
-            forwarders: if inv.full && crate::next::selected("C") {
+            forwarders: if inv.full && crate::next::use_family("C") {
                 forwarders::Forwarders::new(&inv.files)
             } else {
                 forwarders::Forwarders::default()
@@ -563,11 +563,12 @@ impl<'a> Resolver<'a> {
             }
             return;
         }
-        // An unrelated definition cannot stand in for a runtime close.
-        // Same-file declarations (including prototypes) were handled above.
-        if from.language == "C" && crate::next::use_family("C") && name == "close" {
-            return;
-        }
+        let candidates = candidates.filter(|to| {
+            from.language != "C"
+                || to.language != "C"
+                || to.kind != "function"
+                || self.index.forwarders.function_visible(from, to)
+        });
         let mut remaining = candidates.clone();
         let Some(first) = remaining.next() else {
             return;
