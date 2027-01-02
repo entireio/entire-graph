@@ -16,7 +16,7 @@ use std::ops::Range;
 
 #[path = "templated/jinja.rs"]
 mod jinja;
-use jinja::{string_end, word, word_byte, Block, Tag, TagKind};
+use jinja::{string_end, word, word_byte, work, Block, Tag, TagKind};
 
 pub(super) const RULES: TemplateRules = TemplateRules {
     project: |path, src, dialect| {
@@ -46,20 +46,24 @@ fn read(src: &str) -> jinja::Template {
         return jinja::Template::default();
     }
     let mut found = jinja::read(src);
-    let broken = |at: usize, found: &jinja::Template| found.damage.iter().any(|d| d.0 == at);
-    if found.damage.is_empty() || found.tags.iter().any(|t| !broken(t.span.start, &found)) {
+    let broken: HashSet<usize> = found.damage.iter().map(|d| d.0).collect();
+    if broken.is_empty() || found.tags.iter().any(|t| !broken.contains(&t.span.start)) {
         return found;
     }
     // No tag is whole, so this may be no template. What looks like a broken
     // tag in a comment or a literal is text, as `-- {#}` or `'[{{"a": 1}}]'`.
-    let text = |at: usize| {
-        let mut lexer = Lexer::default();
-        lexer.run(src.as_bytes(), 0, at, |_| {});
+    // One pass answers for all of them.
+    let mut places: Vec<_> = broken.into_iter().collect();
+    places.sort_unstable();
+    let mut lexer = Lexer::default();
+    places.retain(|at| {
+        lexer.run(src.as_bytes(), lexer.cursor, *at, |_| {});
         matches!(
             lexer.state,
             State::Line | State::Block | State::Quote(b'\'')
         )
-    };
+    });
+    let text = |at: usize| places.binary_search(&at).is_ok();
     found.tags.retain(|t| !text(t.span.start));
     found.damage.retain(|d| !text(d.0));
     found
@@ -144,11 +148,13 @@ struct Argument<'a> {
 
 /// The arguments of a call whose parenthesis opens at `open`, and its end.
 fn arguments(src: &str, open: usize) -> Option<(Vec<Argument<'_>>, usize)> {
-    let bytes = src.as_bytes();
+    // A string must not run past the limit either: `f(f(f('...` reads it once
+    // for each call.
+    let bytes = &src.as_bytes()[..src.len().min(open + ARGUMENTS)];
     let (mut i, mut depth, mut start) = (open + 1, 0usize, open + 1);
     let mut parts = Vec::new();
     let end = loop {
-        match *bytes.get(i).filter(|_| i - open < ARGUMENTS)? {
+        match *bytes.get(i)? {
             b'\'' | b'"' => {
                 i = string_end(bytes, i)?;
                 continue;
@@ -496,6 +502,19 @@ fn folder(path: &str) -> Folder {
         .unwrap_or(Folder::Unknown)
 }
 
+/// Whether a tag is one of Go's `text/template`, as `{{ .Schema }}`,
+/// `{{ if .Extra }}` or `{{ $id }}`. No expression of Jinja starts like that.
+fn go_template(src: &str, tags: &[Tag]) -> bool {
+    tags.iter().any(|tag| {
+        let text = src.get(tag.inner.clone()).unwrap_or_default().trim();
+        let name = word(text.as_bytes()).len();
+        let argument = text[name..].trim_start();
+        // `a.b` is an attribute in Jinja, and `.b` an argument in Go.
+        let apart = name == 0 || argument.len() < text.len() - name;
+        tag.kind == TagKind::Expression && apart && argument.starts_with(['.', '$'])
+    })
+}
+
 /// The model or function that a file defines, named by the file: a query
 /// without a CREATE, or a function's body. `dbt_project` says that a directory
 /// above holds a `dbt_project.yml`. Without that knowledge a file needs a
@@ -525,7 +544,8 @@ fn file_entity(path: &str, src: &str, tags: &[Tag], dbt_project: bool) -> Option
             })
     };
     let (kind, prefix) = match folder(path) {
-        Folder::Models if dbt_project || !tags.is_empty() => ("table", MODEL),
+        Folder::Models if dbt_project || calls_dbt() => ("table", MODEL),
+        Folder::Models if !tags.is_empty() && !go_template(src, tags) => ("table", MODEL),
         Folder::Functions if dbt_project || calls_dbt() => ("function", FUNCTION),
         Folder::Unknown if calls_dbt() => ("table", MODEL),
         _ => return None,
@@ -822,6 +842,7 @@ impl Lexer {
     }
 
     fn run(&mut self, text: &[u8], from: usize, to: usize, mut visit: impl FnMut(&str)) {
+        work(to.saturating_sub(from));
         let mut i = from;
         while i < to {
             let c = text[i];
@@ -1080,11 +1101,19 @@ struct Plan {
 }
 
 /// What a reading assumes about the conditions of the template.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Conditions {
     known: HashMap<String, bool>,
     /// `a == 'x'` makes `a == 'y'` false.
     values: HashMap<String, String>,
+    /// What each assumption replaced. A macro forgets its own at its end, and
+    /// a file can hold many of both, so they are taken back one by one.
+    replaced: Vec<Replaced>,
+}
+
+enum Replaced {
+    Known(String, Option<bool>),
+    Value(String, Option<String>),
 }
 
 /// A condition without its negation, and whether it had one.
@@ -1138,9 +1167,32 @@ impl Conditions {
         };
         let holds = holds != negated;
         if let Some((left, right)) = text.split_once("==").filter(|_| holds) {
-            self.values.insert(left.to_owned(), right.to_owned());
+            let old = self.values.insert(left.to_owned(), right.to_owned());
+            self.replaced.push(Replaced::Value(left.to_owned(), old));
         }
-        self.known.insert(text, holds);
+        let old = self.known.insert(text.clone(), holds);
+        self.replaced.push(Replaced::Known(text, old));
+    }
+
+    /// Forget all but the first `count` assumptions.
+    fn forget(&mut self, count: usize) {
+        work(self.replaced.len() - count);
+        for replaced in self.replaced.drain(count..).rev() {
+            match replaced {
+                Replaced::Known(key, Some(old)) => {
+                    self.known.insert(key, old);
+                }
+                Replaced::Known(key, None) => {
+                    self.known.remove(&key);
+                }
+                Replaced::Value(key, Some(old)) => {
+                    self.values.insert(key, old);
+                }
+                Replaced::Value(key, None) => {
+                    self.values.remove(&key);
+                }
+            }
+        }
     }
 }
 
@@ -1385,6 +1437,8 @@ impl Projector<'_> {
         let free = self.at_statement(self.tags[open].span.start);
         let mut out = Vec::new();
         let mut kept: Option<(String, u8)> = None;
+        // Whether the text after the block can follow a whole statement.
+        let mut ends = None;
         for (at, end) in spans {
             if separates(self.text(*at)) {
                 return None;
@@ -1421,10 +1475,14 @@ impl Projector<'_> {
             });
             if statements {
                 // Nothing may continue the last one.
-                let after = self.tags.get(spans.last()?.1).map_or(0, |t| t.span.end);
-                let rest = self.out.get(after..self.region).unwrap_or_default();
-                let next = next_token(rest);
-                if after > 0 && !(matches!(next.as_str(), "" | ";") || starts_statement(&next)) {
+                let last = spans.last()?.1;
+                let ends = *ends.get_or_insert_with(|| {
+                    let after = self.tags.get(last).map_or(0, |t| t.span.end);
+                    let rest = self.out.get(after..self.region).unwrap_or_default();
+                    let next = next_token(rest);
+                    after == 0 || matches!(next.as_str(), "" | ";") || starts_statement(&next)
+                });
+                if !ends {
                     return None;
                 }
             }
@@ -1438,9 +1496,9 @@ impl Projector<'_> {
         self.lexer.last.clear();
         let close = self.close(block.end);
         let outer = std::mem::replace(&mut self.region, close);
-        let conditions = self.plan.conditions.clone();
+        let assumed = self.plan.conditions.replaced.len();
         self.body(open + 1..block.end, depth + 1);
-        self.plan.conditions = conditions;
+        self.plan.conditions.forget(assumed);
         self.region = outer;
         let content = self.tags[open].span.end..self.close(block.end);
         let end = match self.tags.get(block.end) {
@@ -1714,11 +1772,12 @@ fn after_expressions(text: &[u8]) -> String {
 /// follows the last of them.
 fn clause_after(text: &[u8]) -> String {
     let (mut rest, mut first) = (text, next_token(text));
+    let mut steps = jinja::steps(text);
     while next_token(rest) == "{" {
         let Some(at) = rest.windows(2).position(|w| w == b"{{") else {
             break;
         };
-        let Some((_, end, _)) = jinja::tag_end(rest, at + 2, b"}}") else {
+        let Some((_, end, _)) = jinja::tag_end(rest, at + 2, b"}}", &mut steps) else {
             break;
         };
         rest = &rest[end..];
@@ -1730,15 +1789,17 @@ fn clause_after(text: &[u8]) -> String {
     first
 }
 
-/// How many `{{ }}` follow each other from here, up to two.
+/// How many `{{ }}` follow each other from here, up to two. Many tags can ask,
+/// so this looks no further than the arguments of a call may reach.
 fn following(text: &[u8]) -> usize {
     if next_token(text) != "{" {
         return 0;
     }
+    let text = &text[..text.len().min(leading(text) + ARGUMENTS)];
     let second = text
         .windows(2)
         .position(|w| w == b"{{")
-        .and_then(|at| jinja::tag_end(text, at + 2, b"}}"))
+        .and_then(|at| jinja::tag_end(text, at + 2, b"}}", &mut jinja::steps(text)))
         .is_some_and(|(_, end, _)| next_token(&text[end..]) == "{");
     1 + usize::from(second)
 }
@@ -1761,6 +1822,7 @@ fn leading(text: &[u8]) -> usize {
             break;
         }
     }
+    work(i);
     i.min(text.len())
 }
 
@@ -1980,10 +2042,11 @@ fn declared(path: &str, other: &Other, generated: &[Range<usize>], entities: &mu
     if !plain || !CREATE.is_match(text) {
         return;
     }
+    let key = |e: &Entity| (e.kind.clone(), e.name.clone());
+    let mut known: HashSet<_> = entities.iter().map(key).collect();
     for entity in crate::syntax::parse(path, "SQL", text).entities {
-        let same = |e: &Entity| e.kind == entity.kind && e.name == entity.name;
-        let from = entity.source_start_byte;
-        if !invented(text, other.start, from, &entity.name, generated) && !entities.iter().any(same)
+        let span = entity.source_start_byte..entity.source_end_byte;
+        if !invented(text, other.start, span, &entity.name, generated) && known.insert(key(&entity))
         {
             entities.push(entity);
         }
@@ -1994,16 +2057,16 @@ fn declared(path: &str, other: &Other, generated: &[Range<usize>], entities: &mu
 /// linker's pass takes such symbols back as well, but change analysis reads one
 /// file without it.
 pub(super) fn invented_entity(template: &Template, e: &Entity) -> bool {
-    let from = e.source_start_byte;
-    invented(&template.masked, 0, from, &e.name, &template.generated)
+    let span = e.source_start_byte..e.source_end_byte;
+    invented(&template.masked, 0, span, &e.name, &template.generated)
 }
 
-/// Whether the mask wrote part of the name of what is declared from `from` on.
+/// Whether the mask wrote part of the name of what is declared in `span`.
 /// `text` starts at `start` in the source.
 fn invented(
     text: &[u8],
     start: usize,
-    from: usize,
+    span: Range<usize>,
     name: &str,
     generated: &[Range<usize>],
 ) -> bool {
@@ -2012,11 +2075,15 @@ fn invented(
         return true;
     }
     let edge = |c: Option<&u8>| !c.is_some_and(|c| word_byte(*c));
-    let at = (from..text.len()).find(|&i| {
+    // Not every name is written in the text. Past the declaration it would be
+    // another one.
+    let end = span.end.min(text.len());
+    let at = (span.start..end).find(|&i| {
         text[i..].starts_with(name)
             && edge(i.checked_sub(1).and_then(|i| text.get(i)))
             && edge(text.get(i + name.len()))
     });
+    work(at.unwrap_or(end).saturating_sub(span.start));
     at.is_some_and(|at| {
         let i = generated.partition_point(|g| g.end <= start + at);
         let written = generated.get(i);
@@ -2503,8 +2570,8 @@ pub(crate) fn declare_models(inv: &mut Inventory) {
         if f.symbols.iter().any(plain) {
             if let Some(p) = project(&f.path, src, false, f.sql().dialect) {
                 f.symbols.retain(|s| {
-                    let from = s.source_start_byte;
-                    !plain(s) || !invented(&p.masked, 0, from, &s.name, &p.generated)
+                    let span = s.source_start_byte..s.source_end_byte;
+                    !plain(s) || !invented(&p.masked, 0, span, &s.name, &p.generated)
                 });
             }
         }
@@ -2647,7 +2714,13 @@ pub(super) struct Models<'a> {
     /// The linker's index of names, for what its own readers do not pass to
     /// it. Most repositories never need it.
     names: std::cell::OnceCell<names::Index<'a>>,
+    /// What `pick` found in a package, by the list it looked through. Many
+    /// calls can ask for a name that many files declare.
+    picked: std::cell::RefCell<HashMap<(usize, Option<String>), Picked<'a>>>,
 }
+
+/// The first match, and whether there is another.
+type Picked<'a> = (Option<&'a Symbol>, bool);
 
 impl<'a> Models<'a> {
     fn new(inv: &'a Inventory) -> Self {
@@ -2659,6 +2732,7 @@ impl<'a> Models<'a> {
             implementations: HashMap::new(),
             inv,
             names: Default::default(),
+            picked: Default::default(),
         };
         for file in &inv.files {
             if let Some(directory) = project_file(&file.path) {
@@ -2790,10 +2864,14 @@ impl<'a> Models<'a> {
         candidates: &[&'a Symbol],
     ) -> Option<&'a Symbol> {
         let within = |package: Option<&str>| {
-            let mut matches = candidates
-                .iter()
-                .filter(|s| self.package(&s.file_path) == package);
-            (matches.next().copied(), matches.next().is_some())
+            let key = (candidates.as_ptr() as usize, package.map(str::to_owned));
+            *self.picked.borrow_mut().entry(key).or_insert_with(|| {
+                let mut matches = candidates.iter().filter(|s| {
+                    work(1);
+                    self.package(&s.file_path) == package
+                });
+                (matches.next().copied(), matches.next().is_some())
+            })
         };
         match within(package.or_else(|| self.package(from))) {
             (Some(one), false) => Some(one),
@@ -3111,22 +3189,217 @@ fn only_templates_are_templates() {
     assert!(project("m.sql", &deep, true, SqlDialect::Generic).is_some());
 }
 
+/// The steps of every scan in this module while `run` runs.
+#[cfg(test)]
+fn steps_of(run: impl FnOnce()) -> usize {
+    jinja::WORK.with(|w| w.set(0));
+    run();
+    jinja::WORK.with(std::cell::Cell::get)
+}
+
+/// Texts of `n` parts, each of which once made a scan start over.
+#[cfg(test)]
+fn hostile(n: usize) -> Vec<(&'static str, String)> {
+    let go = "insert into {{ .Schema }}.orders (id, total) values ({{ .ID }}, {{ .Total }});\n";
+    let each = |text: fn(usize) -> String| (0..n).map(text).collect::<String>();
+    vec![
+        ("every tag broken, Go", go.repeat(n)),
+        ("every tag broken, expressions", "{{ a b }}\n".repeat(n)),
+        (
+            "every tag broken, statements",
+            "{% set a = b c %}\n".repeat(n),
+        ),
+        ("broken and whole in turn", "{{ a b }} {{ c }}\n".repeat(n)),
+        ("unterminated at the end", "{{ a b }}\n".repeat(n) + "{{ a"),
+        ("never terminated", "{{ a\n".repeat(n)),
+        ("broken in comments", "-- {{ a b }}\n".repeat(n)),
+        ("escaped quotes", "{{ a \\'\n".repeat(n)),
+        ("escaped quotes in DROP", "drop {{ a \\' }};\n".repeat(n)),
+        (
+            "strings that end together",
+            "{{ , \\'\n".repeat(n) + "' " + &"()\n".repeat(n) + "}}",
+        ),
+        (
+            "escaped quotes in a macro",
+            format!(
+                "{{% macro m() %}}{}{{% endmacro %}}",
+                "{{ \\' }}\n".repeat(n)
+            ),
+        ),
+        (
+            "JavaScript without an end",
+            "mle language javascript {{\n".repeat(n),
+        ),
+        (
+            "ends without a start",
+            "{% if a %}\n".repeat(n) + &"{% endfor %}\n".repeat(n),
+        ),
+        (
+            "macros after conditions",
+            each(|i| format!("{{% if a{i} %}}select 1;{{% endif %}}\n"))
+                + &each(|i| format!("{{% macro m{i}() %}}select 1{{% endmacro %}}\n")),
+        ),
+        (
+            "branches before a long gap",
+            format!(
+                "{{% if a %}}select 1;{}{{% endif %}}{}select 1",
+                "{% elif b %}select 1;\n".repeat(n),
+                " \n".repeat(n)
+            ),
+        ),
+        (
+            "nested calls around a string",
+            format!("{{{{ {}'{}' }}}}", "f(".repeat(n), "a\n".repeat(20 * n)),
+        ),
+        ("open brackets", "{{(".repeat(n)),
+        ("open lists", "{{1,".repeat(n)),
+        ("whole tags", "{{ a }} ".repeat(n)),
+        ("array literals", "'{{1},{2}}', ".repeat(n)),
+        ("open captures", "{% set a %}select ".repeat(n)),
+        ("open conditions", "{% if a %}b".repeat(n)),
+    ]
+}
+
 #[test]
-fn hostile_templates_stay_linear() {
-    for part in [
-        "{{(",
-        "{{1,",
-        "{{ a }} ",
-        "'{{1},{2}}', ",
-        "{% set a %}select ",
-        "{% if a %}b",
-    ] {
-        let src = part.repeat(200_000 / part.len()) + "}}";
-        let start = std::time::Instant::now();
-        if let Some(p) = project("m.sql", &src, true, SqlDialect::Generic) {
-            assert_eq!(p.masked.len(), src.len());
+fn hostile_templates_take_linear_steps() {
+    let run = |n: usize| {
+        hostile(n).into_iter().map(|(name, src)| {
+            let reading = steps_of(|| drop(read(&src)));
+            let projecting = steps_of(|| {
+                if let Some(p) = project("m.sql", &src, true, SqlDialect::Generic) {
+                    assert_eq!(p.masked.len(), src.len());
+                }
+            });
+            let calls = steps_of(|| drop(text_of_calls(&src, SqlDialect::SqlServer)));
+            (name, src.len(), [reading, projecting, calls])
+        })
+    };
+    for ((name, size, small), (_, double, large)) in run(500).zip(run(1000)) {
+        for (i, (small, large)) in small.into_iter().zip(large).enumerate() {
+            assert!(
+                large <= 2 * small + small / 4 + 1000,
+                "{name}, {i}: {small} steps for {size} bytes, {large} for {double}"
+            );
         }
-        assert!(start.elapsed().as_secs() < 5, "{part}");
+        // What one reading of the tags may take, whatever the text.
+        assert!(large[0] <= 12 * double, "{name}: {} for {double}", large[0]);
+    }
+}
+
+#[test]
+fn a_missing_package_is_looked_up_once() {
+    let steps = |n: usize| {
+        let src = "{{ nope.m() }}\n{% macro m() %}select 1{% endmacro %}\n".repeat(n);
+        let f = File {
+            id: "file:m.sql".into(),
+            path: "m.sql".into(),
+            language: "SQL".into(),
+            content: src.as_str().into(),
+            symbols: (0..n)
+                .map(|i| Symbol {
+                    id: format!("m{i}"),
+                    kind: "function".into(),
+                    name: "m".into(),
+                    signature: "{% macro m() %}".into(),
+                    file_path: "m.sql".into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let inv = Inventory {
+            files: vec![f],
+            ..Default::default()
+        };
+        let models = Models::new(&inv);
+        steps_of(|| models.resolve(&inv.files[0], &mut |r| panic!("{}", r.to_id)))
+    };
+    let (small, large) = (steps(200), steps(400));
+    assert!(large <= 2 * small + 1000, "{small} then {large}");
+}
+
+// The name of a materialization is not written anywhere in the file.
+#[test]
+fn a_name_is_only_looked_for_in_its_declaration() {
+    let steps = |n: usize| {
+        let text = b"create table a (b int);\n".repeat(n);
+        let size = text.len() / n;
+        steps_of(|| {
+            for i in 0..n {
+                assert!(!invented(
+                    &text,
+                    0,
+                    i * size..(i + 1) * size,
+                    "missing",
+                    &[]
+                ));
+            }
+        })
+    };
+    assert_eq!(steps(200), 2 * steps(100));
+    let text = b"create table ____ (a int); select kept".as_slice();
+    let tag = 13..17;
+    assert!(!invented(text, 0, 0..26, "kept", &[34..38]));
+    assert!(invented(text, 0, 0..26, "____", &[tag]));
+}
+
+#[test]
+fn a_macro_forgets_only_its_own_conditions() {
+    let mut c = Conditions::default();
+    c.assume("if a", true);
+    c.assume("if b == 'x'", true);
+    let count = c.replaced.len();
+    c.assume("if a", false);
+    c.assume("if b == 'y'", true);
+    c.assume("if c", true);
+    assert_eq!(c.holds("if a"), Some(false));
+    c.forget(count);
+    assert_eq!(c.holds("if a"), Some(true));
+    assert_eq!(c.holds("if b == 'x'"), Some(true));
+    assert_eq!(c.holds("if b == 'y'"), Some(false));
+    assert_eq!(c.holds("if c"), None);
+}
+
+// `{{ .Schema }}` is a tag of Go's templates. dbt does not read such a file.
+#[test]
+fn go_templates_are_reported_and_are_no_models() {
+    let src = "create table customers (id int);
+create view v as select id from customers;
+insert into {{ .Schema }}.orders (id) select {{ .ID }} from customers;
+{{ if .Extra }}create table extra (id int references customers);{{ end }}
+";
+    for path in ["db/schema.sql", "db/models/schema.sql"] {
+        let found = graph(&[(path, src)]);
+        assert!(
+            found.contains(&format!("E_PARSE_ERROR {path}")),
+            "{found:?}"
+        );
+        for row in ["table customers", "view v", "v > customers"] {
+            assert!(found.contains(&row.to_owned()), "{path} {row}: {found:?}");
+        }
+        assert!(!found.contains(&"table schema".to_owned()), "{found:?}");
+        assert!(!found.iter().any(|r| r.ends_with("orders")), "{found:?}");
+    }
+    let query = "select id from {{ .Schema }}.orders where id = {{ $id }}";
+    assert!(projected("models/q.sql", query).entities.is_empty());
+    for src in [
+        // The folder of a project decides before the tags do.
+        ("dbt_project.yml", "models/q.sql", query),
+        // One broken tag does not make a dbt model anything else.
+        ("a.yml", "models/q.sql", "select id from {{ ref('orders' }}"),
+        (
+            "a.yml",
+            "models/q.sql",
+            "select {{ .a }} from {{ ref('b') }}",
+        ),
+    ] {
+        let (other, path, text) = src;
+        let found = graph(&[(other, "name: shop\n"), (path, text)]);
+        assert!(found.contains(&"table q".to_owned()), "{text}: {found:?}");
+        assert!(
+            found.iter().any(|r| r.starts_with("E_")),
+            "{text}: {found:?}"
+        );
     }
 }
 
