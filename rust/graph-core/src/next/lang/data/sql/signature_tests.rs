@@ -164,9 +164,38 @@ fn an_index_is_signed_with_all_its_lines() {
     }
 }
 
+/// The calls and flows of one file.
+fn relations(path: &str, sql: &str) -> Vec<String> {
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: "SQL".into(),
+            content: sql.into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{sql}: {:?}", inv.failures);
+    let mut found = Vec::new();
+    let keep = |r: &crate::model::Relation| matches!(r.kind.as_ref(), "CALLS" | "DATA_FLOWS");
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if keep(&r) {
+                found.push(format!("{} {} {}", r.kind, r.to_id, r.resolution));
+            }
+        },
+        None,
+    );
+    found
+}
+
 /// `a` is a column. The call binds, but nothing is handed on from a parameter.
 #[test]
-fn a_view_and_a_table_have_no_parameters_to_forward() {
+fn a_view_a_table_and_a_trigger_have_no_parameters_to_forward() {
     if !crate::next::use_family("SQL") {
         return;
     }
@@ -187,33 +216,53 @@ fn a_view_and_a_table_have_no_parameters_to_forward() {
             "postgresql/a.sql",
             "CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql AS 'SELECT a';\nCREATE TABLE v (\n  a int CHECK (f(a))\n);\n",
         ),
+        // Here the grammar declares the view and the table.
+        (
+            "oracle/a.sql",
+            "CREATE FUNCTION f(a INT) RETURN INT IS BEGIN RETURN a; END;\n/\nCREATE VIEW v AS SELECT f(a) FROM t;\n",
+        ),
+        (
+            "oracle/a.sql",
+            "CREATE FUNCTION f(a INT) RETURN INT IS BEGIN RETURN a; END;\n/\nCREATE TABLE v (a INT, CHECK (f(a) > 0));\n",
+        ),
+        (
+            "cockroachdb/a.sql",
+            "CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql AS 'SELECT a';\nCREATE VIEW v AS SELECT f(a) FROM t;\n",
+        ),
+        (
+            "a.sql",
+            "CREATE FUNCTION pub.f(a INT) RETURNS INT LANGUAGE sql AS 'SELECT a';\nCREATE VIEW pub.v AS SELECT pub.f(a) FROM t;\n",
+        ),
+        (
+            "mysql/a.sql",
+            "CREATE FUNCTION f(a INT) RETURNS INT RETURN a;\nCREATE TRIGGER g AFTER INSERT ON t FOR EACH ROW SET @x = f(a);\n",
+        ),
+        (
+            "mariadb/a.sql",
+            "CREATE FUNCTION f(a INT) RETURNS INT RETURN a;\nCREATE TRIGGER g AFTER INSERT ON t FOR EACH ROW SET @x = f(a);\n",
+        ),
+        (
+            "db2/a.sql",
+            "CREATE FUNCTION f(a INT) RETURNS INT RETURN a + 1;\nCREATE TRIGGER g AFTER INSERT ON t FOR EACH ROW SET @x = f(a);\n",
+        ),
     ] {
-        let mut inv = Inventory {
-            full: true,
-            files: vec![File {
-                id: format!("file:{path}"),
-                path: path.into(),
-                language: "SQL".into(),
-                content: sql.into(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        crate::populate(&mut inv);
-        assert!(inv.failures.is_empty(), "{sql}: {:?}", inv.failures);
-        let mut found = Vec::new();
-        let keep = |r: &crate::model::Relation| matches!(r.kind.as_ref(), "CALLS" | "DATA_FLOWS");
-        crate::next::link::resolve_with_sites(
-            &mut inv,
-            |r| {
-                if keep(&r) {
-                    found.push(format!("{} {} {}", r.kind, r.to_id, r.resolution));
-                }
-            },
-            None,
-        );
+        let found = relations(path, sql);
         assert_eq!(found.len(), 1, "{sql}: {found:?}");
-        assert!(found[0].starts_with("CALLS ") && found[0].contains(":f "), "{found:?}");
-        assert!(found[0].ends_with(" exact"), "{found:?}");
+        assert!(found[0].starts_with("CALLS ") && found[0].contains("f exact"), "{found:?}");
+    }
+}
+
+/// The rule above is only for what has no parameters: a routine still hands its
+/// own on.
+#[test]
+fn a_function_forwards_its_parameter() {
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    let sql = "CREATE FUNCTION f(a INT) RETURNS INT RETURN a;\nCREATE FUNCTION g(a INT) RETURNS INT RETURN f(a);\n";
+    let found = relations("mysql/a.sql", sql);
+    for kind in ["CALLS", "DATA_FLOWS"] {
+        let of = |r: &&String| r.starts_with(kind) && r.contains(":f ") && r.ends_with(" exact");
+        assert_eq!(found.iter().filter(of).count(), 1, "{kind}: {found:?}");
     }
 }
