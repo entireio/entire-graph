@@ -11,4 +11,5 @@ The Kotlin revision refreshes implicit print and println calls using the
 same bounded supertype lookup as other inherited methods. It also invalidates
 constructor calls to unrelated packages that hid implicit runtime types.
 Rust and Rattle revisions refresh generic calls on typed constants and
-calls written with raw identifiers.
+calls written with raw identifiers. Qualified generic calls keep their
+module target even when the caller defines a function with the same name.

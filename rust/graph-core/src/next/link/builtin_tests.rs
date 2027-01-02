@@ -250,6 +250,72 @@ fn builtin_rust_raw_generic_calls_keep_identifier_ranges() {
 }
 
 #[test]
+fn builtin_rust_qualified_generics_keep_targets_and_identifier_ranges() {
+    let source = "mod helpers;\nfn load<T>() {}\nfn run() { helpers::r#load::<u8>(); load::<u16>(); }\nfn plain() { helpers::load::<u8>(); }\nfn missing() { absent::r#load::<u8>(); }\nfn associated() { helpers::Reader::r#read::<u8>(); }\n";
+    let files = [
+        ("src/lib.rs", source),
+        (
+            "src/helpers.rs",
+            "pub fn load<T>() {}\npub struct Reader;\nimpl Reader { pub fn read<T>() {} }\n",
+        ),
+    ];
+    let local = "run CALLS load@src/lib.rs".to_owned();
+    assert_eq!(
+        calls_with_targets("Rust", false, &files, true),
+        [local.clone()].into()
+    );
+    assert_eq!(
+        calls_with_targets("Rust", true, &files, true),
+        [
+            local,
+            "run CALLS load@src/helpers.rs".into(),
+            "plain CALLS load@src/helpers.rs".into(),
+            "associated CALLS Reader.read@src/helpers.rs".into(),
+        ]
+        .into()
+    );
+
+    let mut inv = Inventory {
+        full: true,
+        files: files
+            .iter()
+            .map(|&(path, source)| File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: "Rust".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let ranges = std::cell::RefCell::new(BTreeSet::new());
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |_| {},
+        Some(&|frame| {
+            if frame.kind == "CALLS" {
+                for range in frame.sites {
+                    ranges.borrow_mut().insert((frame.to_id.to_owned(), range));
+                }
+            }
+        }),
+    );
+    assert_eq!(
+        ranges.into_inner(),
+        [
+            ("src/helpers.rs:function:load", [2, 22, 2, 26]),
+            ("src/lib.rs:function:load", [2, 36, 2, 40]),
+            ("src/helpers.rs:function:load", [3, 22, 3, 26]),
+            ("src/helpers.rs:method:Reader.read", [5, 37, 5, 41]),
+        ]
+        .map(|(id, range)| (format!(":Rust:{id}"), range))
+        .into()
+    );
+}
+
+#[test]
 fn builtin_recursion_uses_the_input_family() {
     let source = "fn copy(n: u8) { if n > 0 { copy(n - 1); } }\n";
     for full in [false, true] {

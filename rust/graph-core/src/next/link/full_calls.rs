@@ -686,8 +686,8 @@ impl Calls<'_> {
             // On the selected route the syntax tree already distinguishes
             // parsed bare generics from names qualified by a type or module.
             if self.source.use_rust_resolver() {
-                if let (Some(from), Some(tokens)) = (from, tokens.as_mut()) {
-                    self.rust_generic_modules(from, block, offset, &mut names, tokens);
+                if let Some(from) = from {
+                    self.rust_generic_modules(from, block, offset, emit);
                 }
             } else {
                 for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {

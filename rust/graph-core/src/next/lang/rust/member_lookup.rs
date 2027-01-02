@@ -491,16 +491,15 @@ impl<'a> Calls<'a> {
         }
     }
 
-    // The full module pass also accepts generic calls to functions in
-    // another file. Keep their lookup and evidence, but never treat the
-    // last segment of an unresolved type path as a free function.
-    pub(in crate::edges::full_calls) fn rust_generic_modules<'b>(
+    // A qualified generic call names a particular declaration. Keep that
+    // target and its range together: a second, bare lookup could choose a
+    // local namesake or combine calls to different modules.
+    pub(in crate::edges::full_calls) fn rust_generic_modules(
         &self,
         from: &Symbol,
-        block: &'b str,
+        block: &str,
         offset: usize,
-        names: &mut std::collections::BTreeMap<&'b str, bool>,
-        tokens: &mut scip::Tokens,
+        emit: &mut dyn FnMut(Relation),
     ) {
         let Some(facts) = self.rust_facts(&self.source.path) else {
             return;
@@ -516,17 +515,37 @@ impl<'a> Calls<'a> {
             let Some(prefix) = block.get(start..path.end - offset) else {
                 continue;
             };
-            let Some(name) = block.get(site.start - offset..site.end - offset) else {
+            let Some(written) = block.get(site.start - offset..site.end - offset) else {
                 continue;
             };
-            let (name, pos) = self.rust_call_spelling(name, site.start - offset);
-            if self
-                .rust_module_call(from, prefix, name, path.start)
-                .is_some_and(|(to, _)| to.kind == "function")
+            if self.source.content.get(site.clone()) != Some(written.as_bytes())
+                || self.rust_unread_at(path.start)
+                || self.rust_nonlocal_at(site.start)
+                || !self.rust_factory_owned_by(from, site.start)
             {
-                names.insert(name, false);
-                tokens.push(name, pos);
+                continue;
             }
+            let Some((to, detail)) = self.rust_module_call(from, prefix, written, path.start)
+            else {
+                continue;
+            };
+            // The receiver pass already owns resolved associated calls.
+            if to.kind == "method" && self.rust_selected_factory_at(site.start).is_some() {
+                continue;
+            }
+            let mut edge = resolved_call(
+                from,
+                to,
+                0.86,
+                "Rust path call resolved through module files",
+                scope(from, to),
+                "import_resolved",
+            );
+            evidence(&mut edge, from, "call_site", &detail);
+            if let Some(output) = self.sites {
+                output.token(&edge, &to.name, site.end - to.name.len());
+            }
+            emit(edge);
         }
     }
 
