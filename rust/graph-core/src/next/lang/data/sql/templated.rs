@@ -1207,6 +1207,19 @@ fn condition(statement: &str) -> Option<(String, bool)> {
     Some((text, negated))
 }
 
+// Only to make the steps of a copy count: one for each macro is quadratic.
+#[cfg(test)]
+impl Clone for Conditions {
+    fn clone(&self) -> Self {
+        work(self.known.len() + self.values.len());
+        Self {
+            known: self.known.clone(),
+            values: self.values.clone(),
+            replaced: Vec::new(),
+        }
+    }
+}
+
 impl Conditions {
     fn holds(&self, statement: &str) -> Option<bool> {
         let (text, negated) = condition(statement)?;
@@ -3384,6 +3397,8 @@ fn hostile(n: usize) -> Vec<(&'static str, String)> {
         ),
         ("open brackets", "{{(".repeat(n)),
         ("open lists", "{{1,".repeat(n)),
+        ("open brackets with an end", "{{(".repeat(n) + "}}"),
+        ("open lists with an end", "{{1,".repeat(n) + "}}"),
         ("whole tags", "{{ a }} ".repeat(n)),
         ("array literals", "'{{1},{2}}', ".repeat(n)),
         ("open captures", "{% set a %}select ".repeat(n)),
