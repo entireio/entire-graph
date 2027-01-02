@@ -164,20 +164,21 @@ func install(root string, render func() (string, error), out io.Writer, plan *Pl
 	// modifying anything. In particular, Claude import detection must see the same
 	// validated snapshot that is rendered below.
 	agentsContent := renderPointerBlock(agentsSource, agentsBegin, agentsEnd, pointer)
-	claudeBlock := pointer
-	if !sharedInstructions && claudeDirectlyImportsAgents(claudeSource, claudePath, agentsPath) {
-		claudeBlock = agentPointerBegin + "\n<!-- Entire agent instructions are inherited through AGENTS.md. -->\n" + agentPointerEnd + "\n"
-	}
+	// A CLAUDE.md that imports AGENTS.md already reaches the pointer, so it needs no block.
+	claudeInherits := !sharedInstructions && claudeDirectlyImportsAgents(claudeSource, claudePath, agentsPath)
 	var claudeContent []byte
-	if !sharedInstructions {
-		claudeContent = renderPointerBlock(claudeSource, claudeBegin, claudeEnd, claudeBlock)
+	switch {
+	case claudeInherits:
+		claudeContent = removePointerBlock(claudeSource, claudeBegin, claudeEnd)
+	case !sharedInstructions:
+		claudeContent = renderPointerBlock(claudeSource, claudeBegin, claudeEnd, pointer)
 	}
 
 	// The next run must find the block where this one puts it, outside Markdown code.
 	if err := ensureRenderedBlockIsLive(agentsPath, agentsContent); err != nil {
 		return result, fmt.Errorf("agent instructions: %w", err)
 	}
-	if !sharedInstructions {
+	if !sharedInstructions && !claudeInherits {
 		if err := ensureRenderedBlockIsLive(claudePath, claudeContent); err != nil {
 			return result, fmt.Errorf("agent instructions: %w", err)
 		}
@@ -2171,11 +2172,28 @@ func claudeDirectlyImportsAgents(content []byte, claudePath, agentsPath string) 
 		if !filepath.IsAbs(candidate) {
 			candidate = filepath.Join(filepath.Dir(claudePath), candidate)
 		}
-		if filepath.Clean(candidate) == filepath.Clean(agentsPath) {
+		if namesAgentsFile(filepath.Clean(candidate), filepath.Clean(agentsPath)) {
 			found = true
 		}
 	}
 	return found && until == ""
+}
+
+// namesAgentsFile reports whether an import path reaches AGENTS.md. A spelling that differs
+// only in case, such as @agents.md, counts when the filesystem opens the same file for both.
+func namesAgentsFile(candidate, agentsPath string) bool {
+	if candidate == agentsPath {
+		return true
+	}
+	if !strings.EqualFold(candidate, agentsPath) {
+		return false
+	}
+	imported, err := os.Stat(candidate)
+	if err != nil {
+		return false
+	}
+	agents, err := os.Stat(agentsPath)
+	return err == nil && os.SameFile(imported, agents)
 }
 
 func markdownIndent(line string) int {
@@ -2208,6 +2226,25 @@ func nextCodeSpanWidth(line string, open int) int {
 		cursor += width
 	}
 	return open
+}
+
+// removePointerBlock drops the lines of an already validated managed block, and the blank line
+// setup put before it unless that line now separates the user's own text.
+func removePointerBlock(existing []byte, begin, end int) []byte {
+	if begin < 0 || end <= begin {
+		return existing
+	}
+	before, after := string(existing[:begin]), string(existing[end+len(agentPointerEnd):])
+	after = strings.TrimPrefix(strings.TrimPrefix(after, "\r"), "\n")
+	if after == "" || after[0] == '\r' || after[0] == '\n' {
+		for _, newline := range []string{"\r\n", "\n"} {
+			if strings.HasSuffix(before, newline+newline) {
+				before = strings.TrimSuffix(before, newline)
+				break
+			}
+		}
+	}
+	return []byte(before + after)
 }
 
 // renderPointerBlock appends the block to an empty/unmanaged snapshot, or replaces its already

@@ -14,6 +14,7 @@ import (
 
 const testAgentPointerBlock = Pointer
 
+// testInheritedAgentPointerBlock is what earlier versions left in a CLAUDE.md that imports AGENTS.md.
 const testInheritedAgentPointerBlock = agentPointerBegin + "\n" +
 	"<!-- Entire agent instructions are inherited through AGENTS.md. -->\n" +
 	agentPointerEnd + "\n"
@@ -116,17 +117,8 @@ func TestInitAgentsMigratesClaudeToAgentsInheritance(t *testing.T) {
 
 	runInitAgentsForTest(t, repo)
 	claude := readFileForTest(t, claudePath)
-	if !strings.Contains(claude, "# Claude-only rules\n") || !strings.Contains(claude, "\nKeep this footer.\n") {
-		t.Fatalf("unmanaged CLAUDE.md content was not preserved:\n%s", claude)
-	}
-	if !strings.Contains(claude, "@AGENTS.md") {
-		t.Fatalf("user-owned AGENTS.md import was removed:\n%s", claude)
-	}
-	if !strings.Contains(claude, testInheritedAgentPointerBlock) {
-		t.Fatalf("legacy direct block was not migrated to inheritance notice:\n%s", claude)
-	}
-	if strings.Contains(claude, "@.entire/agent-guide.md") {
-		t.Fatalf("CLAUDE.md retained a duplicate direct guide import:\n%s", claude)
+	if want := "# Claude-only rules\n\n@AGENTS.md\n\nKeep this footer.\n"; claude != want {
+		t.Fatalf("CLAUDE.md = %q, want only the user's text %q", claude, want)
 	}
 	agents := readFileForTest(t, filepath.Join(repo, "AGENTS.md"))
 	if !strings.Contains(agents, testAgentPointerBlock) {
@@ -146,8 +138,8 @@ func TestInitAgentsRestoresClaudeDirectPointerWhenAgentsImportIsRemoved(t *testi
 		t.Fatal(err)
 	}
 	runInitAgentsForTest(t, repo)
-	if got := readFileForTest(t, claudePath); !strings.Contains(got, testInheritedAgentPointerBlock) {
-		t.Fatalf("CLAUDE.md did not initially inherit through AGENTS.md:\n%s", got)
+	if got := readFileForTest(t, claudePath); got != "# Claude rules\n@AGENTS.md\n" {
+		t.Fatalf("CLAUDE.md that imports AGENTS.md changed:\n%s", got)
 	}
 
 	withoutImport := strings.ReplaceAll(readFileForTest(t, claudePath), "@AGENTS.md\n", "")
@@ -159,7 +151,7 @@ func TestInitAgentsRestoresClaudeDirectPointerWhenAgentsImportIsRemoved(t *testi
 	if !strings.Contains(got, "# Claude rules\n") {
 		t.Fatalf("unmanaged content was lost while restoring direct pointer:\n%s", got)
 	}
-	if !strings.Contains(got, testAgentPointerBlock) || strings.Contains(got, testInheritedAgentPointerBlock) {
+	if !strings.Contains(got, testAgentPointerBlock) {
 		t.Fatalf("CLAUDE.md direct guide pointer was not restored:\n%s", got)
 	}
 
@@ -169,8 +161,8 @@ func TestInitAgentsRestoresClaudeDirectPointerWhenAgentsImportIsRemoved(t *testi
 	}
 	runInitAgentsForTest(t, repo)
 	got = readFileForTest(t, claudePath)
-	if !strings.Contains(got, testInheritedAgentPointerBlock) || strings.Contains(got, "@.entire/agent-guide.md") {
-		t.Fatalf("CLAUDE.md did not migrate back to inheritance:\n%s", got)
+	if want := "@./AGENTS.md\n# Claude rules\n"; got != want {
+		t.Fatalf("CLAUDE.md = %q, want the pointer removed again: %q", got, want)
 	}
 }
 
@@ -191,13 +183,13 @@ func TestInitAgentsRecognizesLiveAgentsImportPathVariants(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := t.TempDir()
-			if err := os.WriteFile(filepath.Join(repo, "CLAUDE.md"), []byte(tt.content(repo)), 0o644); err != nil {
+			content := tt.content(repo)
+			if err := os.WriteFile(filepath.Join(repo, "CLAUDE.md"), []byte(content), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			runInitAgentsForTest(t, repo)
-			got := readFileForTest(t, filepath.Join(repo, "CLAUDE.md"))
-			if !strings.Contains(got, testInheritedAgentPointerBlock) {
-				t.Fatalf("live import variant did not select inheritance block:\n%s", got)
+			if got := readFileForTest(t, filepath.Join(repo, "CLAUDE.md")); got != content {
+				t.Fatalf("CLAUDE.md with a live import changed:\n%s", got)
 			}
 		})
 	}
@@ -229,9 +221,6 @@ func TestInitAgentsIgnoresNonLiveAndExcludedAgentsMentions(t *testing.T) {
 			}
 			runInitAgentsForTest(t, repo)
 			got := readFileForTest(t, filepath.Join(repo, "CLAUDE.md"))
-			if strings.Contains(got, testInheritedAgentPointerBlock) {
-				t.Fatalf("excluded or ambiguous mention selected inheritance block:\n%s", got)
-			}
 			if !strings.Contains(got, "@.entire/agent-guide.md") {
 				t.Fatalf("safe direct guide pointer is missing:\n%s", got)
 			}
@@ -286,8 +275,56 @@ func TestInitAgentsRecognizesImportWithUnrelatedInlineCode(t *testing.T) {
 	}
 	runInitAgentsForTest(t, repo)
 	got := readFileForTest(t, filepath.Join(repo, "CLAUDE.md"))
-	if !strings.Contains(got, testInheritedAgentPointerBlock) {
+	if got != content {
 		t.Fatalf("unrelated inline code hid the live AGENTS.md import:\n%s", got)
+	}
+}
+
+func TestInitAgentsRemovesBlockFromClaudeThatImportsAgents(t *testing.T) {
+	for _, tt := range []struct{ name, content, want string }{
+		{"notice from an earlier version", "@AGENTS.md\n\n" + testInheritedAgentPointerBlock, "@AGENTS.md\n"},
+		{"direct pointer", "@AGENTS.md\n\n" + testAgentPointerBlock, "@AGENTS.md\n"},
+		{"CRLF", "@AGENTS.md\r\n\r\n" + strings.ReplaceAll(testAgentPointerBlock, "\n", "\r\n"), "@AGENTS.md\r\n"},
+		{"block first", testAgentPointerBlock + "\n@AGENTS.md\n", "\n@AGENTS.md\n"},
+		{"text right after the block", "@AGENTS.md\n\nOne.\n\n" + testAgentPointerBlock + "Two.\n", "@AGENTS.md\n\nOne.\n\nTwo.\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := t.TempDir()
+			claudePath := filepath.Join(repo, "CLAUDE.md")
+			if err := os.WriteFile(claudePath, []byte(tt.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				runInitAgentsForTest(t, repo)
+				if got := readFileForTest(t, claudePath); got != tt.want {
+					t.Fatalf("CLAUDE.md = %q, want %q", got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// TestInitAgentsMatchesImportCaseLikeTheFilesystem covers a repository that names the file
+// agents.md. Where that opens AGENTS.md, the import reaches the pointer. Where the two are
+// different files it does not, so CLAUDE.md still needs its own.
+func TestInitAgentsMatchesImportCaseLikeTheFilesystem(t *testing.T) {
+	repo := t.TempDir()
+	const content = "# Rules\n\n@agents.md\n"
+	for name, body := range map[string]string{"agents.md": "# Agents\n", "CLAUDE.md": content} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := os.Stat(filepath.Join(repo, "AGENTS.md"))
+	sameFile := err == nil
+
+	runInitAgentsForTest(t, repo)
+	got := readFileForTest(t, filepath.Join(repo, "CLAUDE.md"))
+	if sameFile && got != content {
+		t.Fatalf("CLAUDE.md changed although @agents.md opens AGENTS.md:\n%s", got)
+	}
+	if !sameFile && !strings.Contains(got, testAgentPointerBlock) {
+		t.Fatalf("CLAUDE.md lost its pointer although @agents.md is a different file:\n%s", got)
 	}
 }
 
