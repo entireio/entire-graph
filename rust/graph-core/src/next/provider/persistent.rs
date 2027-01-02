@@ -108,12 +108,7 @@ impl Generation {
             }
             seed.update(&buf[..n]);
         }
-        seed.update(serde_json::to_vec(&(
-            &inv.root,
-            &inv.key,
-            inv.full,
-            std::env::var("ENTIRE_GRAPH_NEXT").ok(),
-        ))?);
+        seed.update(serde_json::to_vec(&(&inv.root, &inv.key, inv.full))?);
         let name = crate::model::digest_hex(&seed.clone().finalize());
         let keys: Vec<Key> = inv
             .files

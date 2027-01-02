@@ -134,6 +134,8 @@ fn declared(file: &File, lang: Lang, root: Node) -> (Fields, bool) {
     let mut budget = file.content.len() * 4 + 1024;
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
+        #[cfg(test)]
+        STEPS.with(|s| s.set(s.get() + 1));
         if let Some((names, ty)) = lang.declaration(n) {
             if let Some(ty) = ty {
                 out.push(
@@ -172,7 +174,7 @@ pub(crate) fn cached_constants(file: &File) -> Option<Box<serde_json::value::Raw
 }
 
 pub(crate) fn restore_constants(file: &mut File, data: &serde_json::value::RawValue) {
-    if !crate::next::use_family(&file.language) {
+    if !crate::next::registered(&file.language) {
         return;
     }
     if let Some(sites) = CONSTANTS.unpack::<Box<[Range<usize>]>>(file, data) {
@@ -236,6 +238,8 @@ pub(super) fn constant_sites(file: &File, root: Node) -> Vec<Range<usize>> {
         let mut out = Vec::new();
         let mut stack = vec![n];
         while let Some(c) = stack.pop() {
+            #[cfg(test)]
+            STEPS.with(|s| s.set(s.get() + 1));
             let named = c.children();
             if named.is_empty() {
                 out.extend(
@@ -271,6 +275,8 @@ pub(super) fn constant_sites(file: &File, root: Node) -> Vec<Range<usize>> {
     };
     let mut stack = vec![(root, true)];
     while let Some((n, top)) = stack.pop() {
+        #[cfg(test)]
+        STEPS.with(|s| s.set(s.get() + 1));
         let ty = n.ty();
         match file.language.as_str() {
             "JavaScript" | "TypeScript" | "Vue" if top && ty == b"lexical_declaration" => {
@@ -568,6 +574,8 @@ impl Lang {
         let mut out = Vec::new();
         let mut stack = vec![ty];
         while let Some(n) = stack.pop() {
+            #[cfg(test)]
+            STEPS.with(|s| s.set(s.get() + 1));
             if *budget == 0 {
                 break;
             }
@@ -651,6 +659,8 @@ impl Lang {
                 if names.iter().any(reserved) {
                     let mut inner = vec![n];
                     while let Some(c) = inner.pop() {
+                        #[cfg(test)]
+                        STEPS.with(|s| s.set(s.get() + 1));
                         match c.ty() {
                             b"identifier" if !reserved(&c) => out.push(c.start()..c.end()),
                             b"type_identifier" | b"qualified_type" => out.push(c.start()..c.end()),
@@ -722,4 +732,257 @@ mod packed_tests {
         assert_eq!(fields.types(1).count(), 0);
         assert_eq!(fields.types(2).count(), 0);
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Comments, attribute strings and discriminants in a Rust payload name
+    // no type; the element types do.
+    #[test]
+    fn rust_payloads_read_only_their_types() {
+        let src = "struct Customer;\nstruct Order(/* Customer */ i32, #[serde(rename = \"Customer\")] Invoice, Vec<Line>);\nenum Event {\n    // Customer\n    Paid(Invoice),\n    Moved { to: Address, note: &'static str },\n    Code = 3,\n}\nstruct Plain { a: Customer }\n";
+        let mut want = vec![
+            row(&["Event"], &["Invoice", "Address"]),
+            row(&["Order"], &["Invoice", "Vec", "Line"]),
+        ];
+        want.sort();
+        assert_eq!(types_of("Rust", "a.rs", src), want);
+    }
+
+    // A brace initializer or a function type is part of no regex's field
+    // shape; the tree reads both, and an initializer names no type.
+    #[test]
+    fn dart_fields_read_their_types_from_the_tree() {
+        let src = "class Bean {}\nclass Other {}\nclass Holder {\n  Map<String, Bean> byName = {};\n  void Function(Bean) cb;\n  int count = Other.zero;\n  void run(Other o) {}\n}\n";
+        let got = types_of("Dart", "a.dart", src);
+        assert_eq!(
+            got,
+            vec![
+                row(&["Bean"], &[]),
+                row(&["Holder"], &["Map", "String", "Bean", "Bean", "int"]),
+                row(&["Other"], &[]),
+            ]
+        );
+    }
+
+    // Every walk here is bounded by the file: nested inline Go structs, whose
+    // field types each enclosing declaration walks again, stay within the
+    // file's budget, and so do the declaration and constant walks.
+    #[test]
+    fn walks_stay_within_the_file_budget() {
+        let depth = 3000;
+        let src = format!(
+            "package m\n\nconst C = 1\n\ntype O struct {{\n{}int{}\n}}\n",
+            "A struct {\n".repeat(depth),
+            "\n}".repeat(depth)
+        );
+        let file = File {
+            path: "m.go".into(),
+            language: "Go".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        STEPS.with(|s| s.set(0));
+        let (declared, exhausted) = declarations(&file, None).unwrap();
+        assert!(!declared.ends.is_empty());
+        // The nesting outruns the budget, which the caller reports.
+        assert!(exhausted);
+        let _ = constants(&file, None).unwrap();
+        let steps = STEPS.with(|s| s.get());
+        // The declaration and constant walks visit each node once; the type
+        // walks share the budget of four steps per byte.
+        assert!(
+            steps <= 2 * src.len() + 4 * src.len() + 1024,
+            "{steps} steps for {} bytes",
+            src.len()
+        );
+    }
+
+    // Literal values name no type; a forward reference and the first
+    // argument of Annotated do.
+    #[test]
+    fn python_annotations_read_types_not_values() {
+        let src = "from typing import Literal, Annotated, Optional\nclass Order:\n    tag: Literal[\"Customer\"]\n    buyer: Optional[\"Customer\"]\n    meta: Annotated[Invoice, \"Customer\"]\n    other: models.Account = None\n    def m(self):\n        x: Line = 1\n";
+        let got = types_of("Python", "a.py", src);
+        assert_eq!(
+            got,
+            vec![row(
+                &["Order"],
+                &[
+                    "Literal",
+                    "Optional",
+                    "Customer",
+                    "Annotated",
+                    "Invoice",
+                    "models.Account"
+                ]
+            )]
+        );
+    }
+
+    // A long chain of subscripts reads no text per level: the walk stays
+    // within the file's budget.
+    #[test]
+    fn python_subscript_chains_stay_linear() {
+        let depth = 20000;
+        let src = format!("class C:\n    x: A{}\n", "[0]".repeat(depth));
+        let file = File {
+            path: "a.py".into(),
+            language: "Python".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        STEPS.with(|s| s.set(0));
+        let _ = declarations(&file, None).unwrap();
+        let steps = STEPS.with(|s| s.get());
+        assert!(
+            steps <= 6 * src.len() + 1024,
+            "{steps} steps for {} bytes",
+            src.len()
+        );
+    }
+
+    // A method declaration after a field on one line, and a comment in a
+    // field's type, name no type of the holder.
+    #[test]
+    fn scala_fields_and_parameters_read_their_types() {
+        let src = "abstract class Holder(val owner: Account, n: Int) {\n  val size: Int; def use(c: Customer): Unit\n  var items: List[Line] = Nil\n  val count: Int /* Customer */ = 0\n  val x: p.Remote = null\n}\ncase class Pair(left: Account, right: Line)\n@deprecated(\"case\") class Svc(/* val */ repo: Repo)\n";
+        assert_eq!(
+            types_of("Scala", "a.scala", src),
+            // `n: Int` is a plain constructor parameter; every parameter of
+            // the case class is a field.
+            vec![
+                row(
+                    &["Holder"],
+                    &["Account", "Int", "List", "Line", "Int", "p.Remote"]
+                ),
+                row(&["Pair"], &["Account", "Line"]),
+                // A `case` string in an annotation and a `val` comment make
+                // no field.
+                row(&["Svc"], &[]),
+            ]
+        );
+    }
+
+    fn types_of(language: &str, path: &str, src: &str) -> Vec<(Vec<String>, Vec<String>)> {
+        let file = File {
+            path: path.into(),
+            language: language.into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let text = |r: &Range<usize>| src[r.clone()].to_string();
+        let fields = declarations(&file, None).unwrap().0;
+        let mut out: Vec<_> = (0..fields.ends.len())
+            .map(|i| {
+                (
+                    fields
+                        .names()
+                        .filter(|(id, _)| *id == i)
+                        .map(|(_, r)| text(&r))
+                        .collect(),
+                    fields.types(i).map(|r| text(&r)).collect(),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn row(names: &[&str], types: &[&str]) -> (Vec<String>, Vec<String>) {
+        (
+            names.iter().map(|s| s.to_string()).collect(),
+            types.iter().map(|s| s.to_string()).collect(),
+        )
+    }
+
+    #[test]
+    fn go_function_types_name_parameters_not_types() {
+        let src = "package m\n\ntype Order struct {\n\tA func(Customer int) (Invoice error)\n\tB func(Customer, chan int)\n\tC func(xs ...Customer)\n\tD func(func(Customer))\n\tE, F *other.Customer `json:\"e\"`\n\tBox[Customer]\n\tG func(a, b Customer)\n\tM func(Customer, map[string]int)\n\tN func(a Invoice, c chan Customer)\n\tR func() (Customer, chan int)\n}\n";
+        let got = types_of("Go", "m.go", src);
+        let mut want = vec![
+            row(&["A"], &["int", "error"]),
+            row(&["B"], &["Customer", "int"]),
+            row(&["C"], &["Customer"]),
+            row(&["D"], &["Customer"]),
+            row(&["E", "F"], &["other.Customer"]),
+            row(&["Box[Customer]"], &["Box", "Customer"]),
+            row(&["G"], &["Customer"]),
+            row(&["M"], &["Customer", "string", "int"]),
+            row(&["N"], &["Invoice", "Customer"]),
+            row(&["R"], &["Customer", "int"]),
+        ];
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    fn constants_of(language: &str, path: &str, src: &str) -> Vec<String> {
+        let file = File {
+            path: path.into(),
+            language: language.into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let mut out: Vec<_> = constants(&file, None)
+            .unwrap()
+            .into_iter()
+            .map(|r| src[r].to_string())
+            .collect();
+        out.sort();
+        out
+    }
+
+    // A constant earlier on the line marks nothing after it.
+    #[test]
+    fn constants_carry_their_own_modifiers() {
+        let ts = "export const A = 1; export let mutable = 2;\nconst B = 3, C = 4;\nfunction f() { const local = 5; }\n";
+        assert_eq!(constants_of("TypeScript", "a.ts", ts), ["A", "B", "C"]);
+        let go = "package m\n\nconst A = 1; var b = 2\nconst (\n\tC = iota\n\tD\n)\nfunc f() { const local = 1 }\n";
+        assert_eq!(constants_of("Go", "m.go", go), ["A", "C", "D"]);
+        let java = "class K { static final int A = 1; static int b = 2; final int c = 3; public static final String D = \"d\"; }\n";
+        assert_eq!(constants_of("Java", "K.java", java), ["A", "D"]);
+        let cs = "class K { const int A = 1; static int b = 2; static readonly int C = 3; readonly int d = 4; }\n";
+        assert_eq!(constants_of("C#", "K.cs", cs), ["A", "C"]);
+        let php = "<?php\nclass K { const A = 1; public $b = 2; const C = 3, D = 4; }\nenum E: string { case X = 'x'; private const L = 'l'; }\n";
+        assert_eq!(constants_of("PHP", "K.php", php), ["A", "C", "D", "L", "X"]);
+    }
+
+    #[test]
+    fn typescript_csharp_and_java_names_are_not_types() {
+        let ts = "import * as ns from './c';\nclass Order {\n  a: ns.Customer;\n  b: (Customer: number) => Invoice;\n  c: { Customer: number };\n}\n";
+        // The object type's own key is a declaration that no field symbol
+        // names.
+        let mut want = vec![
+            row(&["Customer"], &[]),
+            row(&["a"], &["ns.Customer"]),
+            row(&["b"], &["Invoice"]),
+            row(&["c"], &[]),
+        ];
+        want.sort();
+        assert_eq!(types_of("TypeScript", "a.ts", ts), want);
+
+        let cs = "class Order {\n  (int Customer, Invoice b) pair;\n  List<Customer> All { get; }\n  [Obsolete] N.Customer one, two;\n}\n";
+        let mut want = vec![
+            row(&["All"], &["List", "Customer"]),
+            row(&["one", "two"], &["N.Customer"]),
+            row(&["pair"], &["Invoice"]),
+        ];
+        want.sort();
+        assert_eq!(types_of("C#", "A.cs", cs), want);
+
+        let java = "class Order {\n  private @NonNull Map<String, Customer> byId, other;\n  p.Invoice last;\n}\n";
+        let mut want = vec![
+            row(&["byId", "other"], &["Map", "String", "Customer"]),
+            row(&["last"], &["p.Invoice"]),
+        ];
+        want.sort();
+        assert_eq!(types_of("Java", "Order.java", java), want);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

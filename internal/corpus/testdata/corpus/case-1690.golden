@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=9 relations=23 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=9 relations=24 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "stack.go" Go
@@ -11,6 +11,7 @@ symbol Go:stack.go:type:Queue 5-5 "Queue[K comparable, V any] struct{}"
 symbol Go:stack.go:method:Queue.Push 6-6 "func (q *Queue[K, V]) Push(k K, v V)" qualified "Queue.Push" in Go:stack.go:type:Queue
 symbol Go:stack.go:function:NewStack 7-7 "func NewStack[T any]() *Stack[T]"
 symbol Go:stack.go:function:use 8-15 "func use()"
+CALLS Go:stack.go:function:use -> Go:stack.go:function:NewStack exact 0.92 file/symbol
 CALLS Go:stack.go:function:use -> Go:stack.go:method:Queue.Push type_inferred 0.85 file/symbol
 CALLS Go:stack.go:function:use -> Go:stack.go:method:Stack.Push type_inferred 0.85 file/symbol
 CALLS Go:stack.go:method:Stack.Push -> Go:stack.go:method:Stack.grow type_inferred 0.85 file/symbol
@@ -34,4 +35,4 @@ USES_TYPE Go:stack.go:function:NewStack -> Go:stack.go:type:Stack exact 0.85 fil
 USES_TYPE Go:stack.go:method:Queue.Push -> Go:stack.go:type:Queue exact 0.85 file/symbol
 USES_TYPE Go:stack.go:method:Stack.Push -> Go:stack.go:type:Stack exact 0.85 file/symbol
 USES_TYPE Go:stack.go:method:Stack.grow -> Go:stack.go:type:Stack exact 0.85 file/symbol
-records sha256 ee3cb41252e88ef91e0242d32022ef00f8679bc5e8a6141bdc1d4e44bc87b743
+records sha256 c010a746d5f1d2c9b29d80bee3cb17491956c5b95d2a5a332dff722ec4d9b4dc

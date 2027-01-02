@@ -530,7 +530,7 @@ Relation vocabulary:
   evidence for callable annotations and `body` evidence for references
   inside the callable, including local annotations, casts, type arguments
   and constructions. If both refer to the same target, the signature takes
-  precedence. The Go rollback engine does not emit this body evidence.
+  precedence.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
   parameter or return position. These positional edges are emitted only when the
   parser captured enough signature text to classify the reference.

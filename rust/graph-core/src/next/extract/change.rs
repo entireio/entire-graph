@@ -128,7 +128,11 @@ pub(crate) fn keys(
         Some(grammar) => {
             let tree = match parsed.filter(|t| unsafe { ts_tree_language(t.0) } == grammar) {
                 Some(tree) => tree,
-                None => Parser::new(grammar).parse(src)?,
+                None => {
+                    #[cfg(test)]
+                    KEY_PARSES.with(|n| n.set(n.get() + 1));
+                    Parser::new(grammar).parse(src)?
+                }
             };
             let root = unsafe { ts_tree_root_node(tree.0) };
             // A tree with errors may have taken code for a comment.
@@ -343,7 +347,10 @@ impl<'a> Source<'a> {
             let src = self.src;
             let mut newlines = 0;
             src.iter()
-                .inspect(|_| {})
+                .inspect(|_| {
+                    #[cfg(test)]
+                    CODING_BYTES_READ.with(|n| n.set(n.get() + 1));
+                })
                 .position(|&b| {
                     newlines += usize::from(b == b'\n');
                     newlines == 2
@@ -371,6 +378,8 @@ impl<'a> Source<'a> {
                 break answer;
             }
 
+            #[cfg(test)]
+            CGO_STEPS.with(|n| n.set(n.get() + 1));
             passed.push(at);
             let rest = src[at..].trim_ascii_start();
             match go_comment(rest) {
@@ -2459,3 +2468,18 @@ use self::rust_change_keys::stringifying_macro_rules;
 #[path = "../lang/go/change_keys.rs"]
 mod go_change_keys;
 use self::go_change_keys::{go_comment, imports_c};
+
+#[cfg(test)]
+thread_local! {
+    // Sources `keys` parsed itself on this thread, rather than reusing the
+    // tree it was given.
+    pub(crate) static KEY_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    // Bytes the coding-line check has read, and steps the cgo scan has
+    // taken, on this thread: tests bound the work per file with them.
+    pub(crate) static CODING_BYTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static CGO_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}

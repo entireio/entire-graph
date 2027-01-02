@@ -294,7 +294,7 @@ pub(super) fn collect_with_lua_exports(
             });
         };
         match (lang, n.ty()) {
-            (Dart, b"class_definition") if crate::next::use_family("Dart") => {
+            (Dart, b"class_definition") => {
                 dart::fields(n, src.as_bytes(), &mut sites);
             }
             (Dart, b"formal_parameter" | b"initialized_variable_definition") => {
@@ -407,9 +407,7 @@ pub(super) fn collect_with_lua_exports(
                 };
                 // The grammar represents super.m(args) without an
                 // intervening selector wrapper around the member name.
-                if head.ty() == b"unconditional_assignable_selector"
-                    && crate::next::selected("Dart")
-                {
+                if head.ty() == b"unconditional_assignable_selector" {
                     if let (Some(id), Some(base)) = (
                         head.child(b"identifier"),
                         code_sibling(head, false).filter(|n| n.ty() == b"super"),
@@ -433,8 +431,7 @@ pub(super) fn collect_with_lua_exports(
                     let Some(id) = head
                         .child(b"unconditional_assignable_selector")
                         .or_else(|| {
-                            crate::next::use_family("Dart")
-                                .then(|| head.child(b"conditional_assignable_selector"))
+                            true.then(|| head.child(b"conditional_assignable_selector"))
                                 .flatten()
                         })
                         .and_then(|selector| selector.child(b"identifier"))
@@ -446,10 +443,7 @@ pub(super) fn collect_with_lua_exports(
                         break;
                     };
                     // A null assertion on the receiver preserves its nominal type.
-                    head = if crate::next::use_family("Dart")
-                        && prev.ty() == b"selector"
-                        && text(prev) == "!"
-                    {
+                    head = if prev.ty() == b"selector" && text(prev) == "!" {
                         code_sibling(prev, false).unwrap_or(prev)
                     } else {
                         prev
@@ -749,4 +743,133 @@ fn script_language<'de, D: serde::Deserializer<'de>>(
             .ok_or_else(|| serde::de::Error::custom("invalid cached script language"))
     })
     .transpose()
+}
+
+#[cfg(test)]
+pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
+    let (lang, grammar) = grammar_for(&f.language, &f.path, false, false)?;
+    if !supported(lang) {
+        return None;
+    }
+    let mut parser = Parser::new(grammar);
+    // Parse what a cold parse parses: the identifier mask as well.
+    let mut text = parse_text(lang, &f.content);
+    let Some(tree) = super::dialect::parse(&mut parser, (lang, &f.path), &f.content, &mut text)
+    else {
+        f.failures.push(diagnostic(
+            &f.path,
+            "E_PARSE_TIMEOUT",
+            "tree-sitter parse exceeded 5s while recovering module references".into(),
+        ));
+        return None;
+    };
+    // Match the declaration walk's position-preserving Luau projection.
+    let src = if lang == Language::Lua {
+        &*text
+    } else {
+        &f.content
+    };
+    collect_with_lua_exports(
+        unsafe { ts_tree_root_node(tree.0) },
+        src,
+        lang,
+        &f.path,
+        None,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn static_references_survive_comments_and_cache_rebuilds() {
+        let cases = [
+            (
+                "main.luau",
+                "Lua",
+                "local r: any = require(script.Parent --[[comment]] .Tax.Rates)\nr.ping()",
+                "Rates",
+                "r.ping",
+            ),
+            (
+                "main.lua",
+                "Lua",
+                "-- require('ghost')\nlocal s = \"require 'ghost'\"\nlocal r = require --[[α]] ('right')\nr --[[β]] .ping()",
+                "right",
+                "r.ping",
+            ),
+            (
+                "main.lua",
+                "Lua",
+                "local r = require 'right'\nr: --[[γ]] ping()",
+                "right",
+                "r.ping",
+            ),
+            (
+                "main.dart",
+                "Dart",
+                "// import 'ghost.dart';\nimport /*α*/ 'right.dart' as r;\nvoid f(){ print('r.ghost()'); r[0].ghost(); r /*β*/ . /*γ*/ ping /*δ*/ (); }",
+                "right.dart",
+                "r.ping",
+            ),
+            (
+                "main.dart",
+                "Dart",
+                "import 'right.dart' as r;\nvoid f(){ new r. /* note */ Widget /*note*/ (); }",
+                "right.dart",
+                "r.Widget",
+            ),
+            (
+                "main.dart",
+                "Dart",
+                "import 'right.dart' as r;\nvoid f(){ r /*a*/ .Widget. /*b*/ named (); }",
+                "right.dart",
+                "r.Widget.named",
+            ),
+            (
+                "main.sh",
+                "Bash",
+                "abcé <<EOF| cat\nsource ./ghost.sh\nEOF\n# source ./ghost.sh\necho './ghost.sh'\nsource ./tool.sh\nbash ./live.sh\n",
+                "./tool.sh",
+                "./live.sh",
+            ),
+            (
+                "main.ex",
+                "Elixir",
+                "# alias Ghost\nalias(\n # note\n Right)\nIO.puts(\"Right.ghost()\")\nRight.ping()\n",
+                "Right",
+                "Right.ping",
+            ),
+            (
+                "main.pl",
+                "Perl",
+                "# use Wrong;\nuse Right;\nsub f { my $s = 'Wrong::ghost()'; Right::ping(); }\n",
+                "Right",
+                "Right.ping",
+            ),
+        ];
+        for (path, language, src, spec, expected) in cases {
+            let mut file = File {
+                path: path.into(),
+                language: language.into(),
+                content: src.into(),
+                ..Default::default()
+            };
+            let cold = crate::parse(&file);
+            assert!(cold.failures.is_empty(), "{src}: {:?}", cold.failures);
+            file.cached = true;
+            for sites in [cold.module_sites.unwrap(), rebuild(&mut file).unwrap()] {
+                let imports: Vec<_> = sites.imports.iter().map(|i| i.spec.as_str()).collect();
+                assert_eq!(imports, [spec], "{src}");
+                let count = sites.calls.iter().filter(|c| c.name == expected).count();
+                assert_eq!(count, 1, "{src}: {sites:?}");
+                for call in sites.calls {
+                    assert!(src.get(call.span.clone()).is_some(), "{call:?}");
+                    assert!(!call.name.contains("ghost"), "{call:?}");
+                }
+            }
+            assert!(file.failures.is_empty(), "{src}: {:?}", file.failures);
+        }
+    }
 }

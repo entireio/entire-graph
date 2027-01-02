@@ -53,7 +53,7 @@ done
 
 # Use the companion the archive ships, never one from the environment, and
 # keep caches out of the runner's home directory.
-unset ENTIRE_GRAPH_ENGINE ENTIRE_GRAPH_RUST_BINARY
+unset ENTIRE_GRAPH_RUST_BINARY
 GIT_CONFIG_GLOBAL=/dev/null
 GIT_CONFIG_SYSTEM=/dev/null
 XDG_CACHE_HOME=$work/cache

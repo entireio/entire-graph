@@ -364,7 +364,7 @@ the counters.
 
 | Note version | Export | What the two position counters measure |
 |---|---|---|
-| `entire-graph-scip-omissions/v1` | Go rollback, `fast` and `syntax-only` | `emitted_references` counts whole-line occurrences from native evidence. `missing_evidence_relations` counts relations with a target but no usable line evidence. |
+| `entire-graph-scip-omissions/v1` | `fast` and `syntax-only` | `emitted_references` counts whole-line occurrences from native evidence. `missing_evidence_relations` counts relations with a target but no usable line evidence. |
 | `entire-graph-scip-omissions/v2` | Full Rust with acknowledged reference positions | `emitted_references` counts distinct measured occurrences. `missing_evidence_relations` counts relations with a target but no measured token, even when native evidence gives a line span. |
 
 Both versions evolve **additively only** within a version, on the
@@ -434,7 +434,7 @@ The default Rust engine collects identifier positions only for
 The companion must acknowledge position support or the export fails.
 Ordinary snapshots, agent commands, cache keys and native relation evidence
 are unchanged. The `fast` and `syntax-only` profiles do not request positions.
-Explicit rollback with `ENTIRE_GRAPH_ENGINE=go` retains the previous SCIP
+These profiles retain the previous SCIP
 projection of native evidence as whole lines. Coincident whole-line
 references with the same symbol and roles count once in `emitted_references`.
 

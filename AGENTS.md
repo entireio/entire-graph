@@ -339,7 +339,7 @@ removal and its reason in a new file under
 See `tools/mergebasecompare/README.md`.
 
 Select by behavior. Go tests cover CLI output, caching, Git and the maintained
-Rust engine as well as explicit Go rollback. For a language change, include
+Rust core and companion compatibility. For a language change, include
 the affected fixtures and a control from another language. Review golden
 changes and rerun without `-update`. For a new expensive test, document the
 regression it catches and why a smaller fixture or lower-level assertion would
@@ -350,7 +350,7 @@ For direct Go test commands on Unix, first run `mise run build:rust` and
 `export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"`. On Windows,
 use the absolute path with the `.exe` suffix.
 
-Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols, or otherwise changes what the engine emits for a language, must bump an identity revision in the same commit (see *Which identity revision to bump* below) — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. The maintained parser and relation engine lives in `rust/graph-core`. The Go engine is frozen for explicit rollback. Go host logic lives under `internal/` (`sem` = graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
+Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols, or otherwise changes what the engine emits for a language, must bump an identity revision in the same commit (see *Which identity revision to bump* below) — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. The maintained parser and relation engine lives in `rust/graph-core`. Roll back by reinstalling a previous release. Go host logic lives under `internal/` (`sem` = graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
 
 ### Which identity revision to bump
 
@@ -387,7 +387,7 @@ before the split.
 The rule that makes this hold between releases: **a released engine's output
 for a language may change only together with that language's revision or the
 core revision; development builds are isolated by their binary.** A release
-keys its caches on the engine's name (`rust` or `go`), not on the companion's
+keys its caches on the engine's name (`rust`), not on the companion's
 bytes, so a Rust change that alters any language's output without a bump
 would be served stale caches by users who upgrade. That cost is accepted:
 with the binary in release keys, every release would discard every cache and

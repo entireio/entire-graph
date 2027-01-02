@@ -78,10 +78,13 @@ fn csharp_unreachable_nearest_namesake_does_not_hide_a_member() {
         ("class Base { protected void fetch() {} }\n\nclass Nearby { public void fetch() {} }\nclass Caller : Base { void go() { fetch(); } }", "Base.fetch"),
     ] {
         let files = [("C.cs", src)];
-        // Two declarations remain ambiguous. Choosing the reachable one
-        // must not upgrade the confidence or invent a fast-profile edge.
+        // Only the current type or its base can supply this method.
+        // The fast profile does not perform receiver inference.
         check(&files, false, "Caller.go", &[]);
-        check(&files, true, "Caller.go", &[(target, "name_only", 0.62)]);
+        // Local receiver inference has higher confidence than an
+        // inherited member selected among same-file namesakes.
+        let (resolution, confidence) = if target == "Base.fetch" { ("name_only",0.62) } else { ("type_inferred",0.83) };
+        check(&files, true, "Caller.go", &[(target, resolution, confidence)]);
     }
 }
 

@@ -18,14 +18,14 @@ import (
 
 // TestRedactionEnginesAgree runs every case-table row the Rust engine parses,
 // plus generated rows whose credential URL is split across comment and blank
-// gaps of every width around the old look-ahead bound, through both engines:
+// gaps of every width around the old look-ahead bound, through both output paths,
 // the Rust engine's symbol records and the Go quoted-source rule that def and
 // query show. Every signature must appear in the Go output of its file
 // exactly, whitespace normalized as signatures are; the only difference
 // allowed is how a mask is written. A record shows <redacted> for a whole
 // value, quoted source keeps the quotes and the + or comments between the
 // pieces of a run and masks each piece (or, for a credential line inside a
-// longer literal, that line). A literal one engine masks and the other shows
+// longer literal, that line). A literal one path masks and the other shows
 // fails the match.
 func TestRedactionEnginesAgree(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "redact", "testdata", "secret-cases.json"))

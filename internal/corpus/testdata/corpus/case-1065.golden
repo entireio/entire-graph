@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=12 relations=26 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=12 relations=30 partial_failures=0 completeness=ok
 languages Rust=semantic
 file "src/lib.rs" Rust
 symbol Rust:src/lib.rs:struct:A 1-1 "pub struct A"
@@ -14,8 +14,12 @@ symbol Rust:src/lib.rs:function:make 14-14 "pub fn make()"
 symbol Rust:src/lib.rs:function:helper 15-15 "pub fn helper()"
 symbol Rust:src/lib.rs:function:caller 16-22 "pub fn caller()"
 CALLS Rust:src/lib.rs:function:caller -> Rust:src/lib.rs:function:helper name_only 0.62 file/symbol
+CALLS Rust:src/lib.rs:function:caller -> Rust:src/lib.rs:method:A.new type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:caller -> Rust:src/lib.rs:method:B.make type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:caller -> Rust:src/lib.rs:method:B.new type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:A.run -> Rust:src/lib.rs:method:A.helper type_inferred 0.9 file/symbol
 CALLS Rust:src/lib.rs:method:B.run -> Rust:src/lib.rs:method:B.helper type_inferred 0.9 file/symbol
+CALLS Rust:src/lib.rs:method:B.run -> Rust:src/lib.rs:method:B.make type_inferred 0.81 file/symbol
 CONTAINS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:method:A.helper exact 1 file/symbol
 CONTAINS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:method:A.new exact 1 file/symbol
 CONTAINS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:method:A.run exact 1 file/symbol
@@ -39,4 +43,4 @@ RETURNS_TYPE Rust:src/lib.rs:method:A.new -> Rust:src/lib.rs:struct:A exact 0.85
 RETURNS_TYPE Rust:src/lib.rs:method:B.new -> Rust:src/lib.rs:struct:B exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:method:A.new -> Rust:src/lib.rs:struct:A exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:method:B.new -> Rust:src/lib.rs:struct:B exact 0.85 file/symbol
-records sha256 46b55db2441bd90c7e061507d6687754d46be2e7a694805e9ba9794c9df736c3
+records sha256 e9ea5e4d2ceb1c00e6123b13c5479656629ac153c40b90f3704fc7a924a2a4a1

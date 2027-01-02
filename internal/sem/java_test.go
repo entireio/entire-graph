@@ -107,9 +107,7 @@ func (ForeignBuilder) run() {}
 	// Fluent chain: every chained method resolves against the constructed
 	// nested type, including the terminal build() past nested call arguments.
 	builder := "Retrofit.Builder"
-	if !RustEngineEnabled() {
-		builder = "Builder" // The Go rollback engine keeps the unqualified class name.
-	}
+
 	for _, method := range []string{"baseUrl", "addConverterFactory", "build"} {
 		target := builder + "." + method
 		r, ok := calls["SimpleService.main->"+target]

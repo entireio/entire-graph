@@ -241,7 +241,7 @@ func TestNonProgramTextPathAndInventoryOnlyLanguage(t *testing.T) {
 		}
 	}
 	var header sem.SnapshotHeader
-	if got, want := header.InventoryOnlyLanguage("COBOL"), !sem.RustEngineEnabled(); got != want {
+	if got, want := header.InventoryOnlyLanguage("COBOL"), false; got != want {
 		t.Fatalf("COBOL inventory status without tiers = %t, want %t", got, want)
 	}
 	for _, language := range []string{"Go", "TypeScript", "Markdown", ""} {

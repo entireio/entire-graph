@@ -873,7 +873,7 @@ func relationSupportByProfile() map[string][]string {
 	out := map[string][]string{}
 	for _, p := range []Profile{ProfileFull, ProfileFast, ProfileSyntaxOnly} {
 		spec := resolveProfile(p)
-		if p == ProfileFast && RustEngineEnabled() {
+		if p == ProfileFast {
 			spec.relations[goValueReference] = true
 		}
 		out[string(p)] = spec.relationSet()
@@ -952,11 +952,9 @@ func Capabilities() CapabilityReport {
 		languageSet[language] = struct{}{}
 		inventoryOnlyLanguageSet[language] = struct{}{}
 	}
-	if RustEngineEnabled() {
-		for _, language := range rustContentLanguages {
-			languageSet[language] = struct{}{}
-			inventoryOnlyLanguageSet[language] = struct{}{}
-		}
+	for _, language := range rustContentLanguages {
+		languageSet[language] = struct{}{}
+		inventoryOnlyLanguageSet[language] = struct{}{}
 	}
 	sort.Strings(extensions)
 	languages := make([]string, 0, len(languageSet))
@@ -968,7 +966,7 @@ func Capabilities() CapabilityReport {
 	inventoryOnlyLanguages := sortedSetKeys(inventoryOnlyLanguageSet)
 
 	report := CapabilityReport{
-		Engine:                          selectedGraphEngine(),
+		Engine:                          "rust",
 		SchemaVersion:                   SchemaVersion,
 		Provider:                        ProviderName,
 		SupportedFileExtensions:         extensions,
@@ -1003,7 +1001,7 @@ func Capabilities() CapabilityReport {
 			"partial_failure_effect_scope": true,
 			// Preview Markdown uses Unicode section names and full spans.
 			// Its compound IDs can differ from the Go inventory.
-			"rust_markdown_section_identities": RustEngineEnabled(),
+			"rust_markdown_section_identities": true,
 		},
 		FeaturesRequiringNetworkAccess: map[string]bool{
 			"grammar_download":  false,
@@ -1014,11 +1012,9 @@ func Capabilities() CapabilityReport {
 			"network_discovery": false,
 		},
 	}
-	if RustEngineEnabled() {
-		report.OptionalLocalOnlyFeatures["rust_verilog"] = true
-		report.EnumMemberReadLanguages = []string{"Java"}
-	}
-	if _, php := semanticLanguageSet["PHP"]; php && RustEngineEnabled() {
+	report.OptionalLocalOnlyFeatures["rust_verilog"] = true
+	report.EnumMemberReadLanguages = []string{"Java"}
+	if _, php := semanticLanguageSet["PHP"]; php {
 		report.EnumMemberReadLanguages = append(report.EnumMemberReadLanguages, "PHP")
 	}
 	return report
@@ -1073,18 +1069,14 @@ var rustSemanticSupport = func() map[string][]string {
 }()
 
 func supportsSemanticExtraction(spec languageSpec) bool {
-	return supportsSemanticExtractionForEngine(spec, RustEngineEnabled())
-}
-
-func supportsSemanticExtractionForEngine(spec languageSpec, rust bool) bool {
-	if _, ok := rustSemanticSupport[spec.language]; ok && rust {
+	if _, ok := rustSemanticSupport[spec.language]; ok {
 		return true
 	}
 	if spec.inventoryOnly {
 		return false
 	}
 	if spec.grammar != nil || spec.language == "Apex" || spec.language == "PowerShell" ||
-		rustTemplateLanguage(spec.language) || (spec.language == "Markdown" && rust) {
+		rustTemplateLanguage(spec.language) || spec.language == "Markdown" {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -1100,16 +1092,12 @@ func supportsSemanticExtractionForEngine(spec languageSpec, rust bool) bool {
 // tier reported per-repo matches `capabilities --json`, without duplicating
 // the semantic/inventory split.
 func languageTiers(languageSet map[string]struct{}) map[string]string {
-	return languageTiersForEngine(languageSet, RustEngineEnabled())
-}
-
-func languageTiersForEngine(languageSet map[string]struct{}, rust bool) map[string]string {
 	if len(languageSet) == 0 {
 		return nil
 	}
 	semantic := make(map[string]struct{})
-	for _, spec := range languageSpecsForEngine(rust) {
-		if supportsSemanticExtractionForEngine(spec, rust) {
+	for _, spec := range builtinLanguageSpecs() {
+		if supportsSemanticExtraction(spec) {
 			semantic[spec.language] = struct{}{}
 		}
 	}
@@ -1152,45 +1140,41 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 	for _, language := range specialFilenameLanguages() {
 		mergeLanguageSupport(support, language, languageSpec{language: language}, false)
 	}
-	if RustEngineEnabled() {
-		for _, language := range rustContentLanguages {
-			mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
-		}
+	for _, language := range rustContentLanguages {
+		mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
 	}
 	// Rust recognizes additional nominal bases, embedded Go types and Gradle relations.
 	// Advertise them only for the active engine. The shared support table
 	// also drives the Go resolver and must stay independent of this choice.
-	if RustEngineEnabled() {
-		for language, extra := range map[string][]string{
-			"Go":          {"EXTENDS", "INHERITS"},
-			"Julia":       {"EXTENDS", "INHERITS"},
-			"C++":         {"EXTENDS", "INHERITS", "OVERRIDES"},
-			"Objective-C": {"EXTENDS", "INHERITS", "IMPLEMENTS"},
-			"Dart":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
-			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "CONFIGURES", "RESOURCE_DEPENDS_ON"},
-			"Groovy":      {"CONFIGURES", "RESOURCE_DEPENDS_ON"},
-			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
-			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
-			// Imports and cross-file references read from each file's syntax tree.
-			"Protocol Buffers": {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
-		} {
-			relations := append(support[language], extra...)
-			sort.Strings(relations)
-			support[language] = slices.Compact(relations)
-		}
+	for language, extra := range map[string][]string{
+		"Go":          {"EXTENDS", "INHERITS"},
+		"Julia":       {"EXTENDS", "INHERITS"},
+		"C++":         {"EXTENDS", "INHERITS", "OVERRIDES"},
+		"Objective-C": {"EXTENDS", "INHERITS", "IMPLEMENTS"},
+		"Dart":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+		"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "CONFIGURES", "RESOURCE_DEPENDS_ON"},
+		"Groovy":      {"CONFIGURES", "RESOURCE_DEPENDS_ON"},
+		"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+		"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+		// Imports and cross-file references read from each file's syntax tree.
+		"Protocol Buffers": {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
+	} {
+		relations := append(support[language], extra...)
+		sort.Strings(relations)
+		support[language] = slices.Compact(relations)
 	}
 	return support
 }
 
 func supportedLanguageSpecs() map[string]languageSpec {
-	specs := languageSpecsForEngine(RustEngineEnabled())
-	for ext, target := range configuredAliases(RustEngineEnabled).targets {
+	specs := builtinLanguageSpecs()
+	for ext, target := range configuredAliases().targets {
 		specs[ext] = target.spec
 	}
 	return specs
 }
 
-func languageSpecsForEngine(rust bool) map[string]languageSpec {
+func builtinLanguageSpecs() map[string]languageSpec {
 	specs := make(map[string]languageSpec, len(treeSitterLanguages)+len(inventoryLanguageExtensions))
 	for ext, spec := range treeSitterLanguages {
 		specs[ext] = spec
@@ -1198,20 +1182,16 @@ func languageSpecsForEngine(rust bool) map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
-	if rust {
-		for ext, spec := range rustLanguageExtensions {
-			specs[ext] = spec
-		}
-		specs[".mdx"] = specs[".md"]
+	for ext, spec := range rustLanguageExtensions {
+		specs[ext] = spec
 	}
+	specs[".mdx"] = specs[".md"]
 	return specs
 }
 
 func specialFilenameLanguages() []string {
 	languages := []string{"Dockerfile", "Kustomize", "Make"}
-	if RustEngineEnabled() {
-		languages = append(languages, "Go Module")
-	}
+	languages = append(languages, "Go Module")
 	return languages
 }
 
@@ -1228,7 +1208,7 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
 	}
-	if extra, ok := rustSemanticSupport[language]; ok && RustEngineEnabled() {
+	if extra, ok := rustSemanticSupport[language]; ok {
 		for _, relation := range extra {
 			set[relation] = true
 		}
@@ -1255,7 +1235,7 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 			set[relation] = true
 		}
 	}
-	if (language == "Markdown" || language == "Python" || fastScriptReferences(language)) && RustEngineEnabled() {
+	if language == "Markdown" || language == "Python" || fastScriptReferences(language) {
 		set[goValueReference] = true
 	}
 	if importCapable {
@@ -1408,10 +1388,10 @@ func (sc sourceContext) oversizeAt(path string) (oversizeFile, bool) {
 // complete in-memory header.
 func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) SnapshotHeader {
 	// The fast Rust profile emits references for scripts only.
-	// Keep the header on other snapshots and the rollback engine unchanged.
-	if spec.name == ProfileFast && RustEngineEnabled() {
+	// Keep the header on other profiles unchanged.
+	if spec.name == ProfileFast {
 		for _, path := range sc.paths {
-			lang, _ := languageForPathWithEngine(path, RustEngineEnabled)
+			lang, _ := routeLanguage(path)
 			if fastScriptReferences(lang.language) {
 				spec.relations = maps.Clone(spec.relations)
 				spec.relations[goValueReference] = true
@@ -1625,68 +1605,6 @@ func registrationBindableKind(kind string) bool {
 	return false
 }
 
-// registrationCandidateCounts counts, across the whole corpus, how many symbols
-// of a kind a registration table can bind carry each handler name. A verb is
-// attached only to a name that is counted exactly once, so the count has to be
-// complete before the FIRST candidate is emitted.
-//
-// It is a separate pass because the file pipeline cannot supply it. That
-// pipeline reduces results as workers finish -- the coordinator admits only
-// twice the worker count of unreduced results -- so at the moment a handler's
-// own file is reduced, the files after it have not been parsed and its rivals
-// are not yet knowable. Holding the candidate RECORDS back until the loop ended
-// answered that, but it moved them out of their file's place in the record
-// stream: a symbol from the first file was written after the last file's record
-// and its symbols, which the snapshot format documents as impossible ("file
-// records, then symbol records, emitted per file as parsing progresses"), and a
-// consumer that closes file-scoped state when the next file record arrives has
-// nowhere to put them. Buffering the DECISION instead keeps every symbol in its
-// own file's block.
-//
-// The cost is confined to repositories that ship a registration table: with no
-// commands/<name>.json the map is empty and this returns immediately. Where
-// there is one, files not known to be empty are read and tokenized once more.
-// Only files that mention a handler name are parsed a second time.
-func registrationCandidateCounts(
-	ctx context.Context,
-	sc sourceContext,
-	spec profileSpec,
-	maxParseBytes int,
-	workers int,
-	aliasesByHandler map[string][]string,
-) (map[string]int, error) {
-	counts := map[string]int{}
-	if len(aliasesByHandler) == 0 {
-		return counts, nil
-	}
-	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
-		func(workerCtx context.Context, index int, path string) providerFileResult {
-			// An empty input cannot mention a handler. Its normal pass still
-			// owns any file record or diagnostic.
-			if sc.emptyFiles[path] {
-				return providerFileResult{index: index, path: path}
-			}
-			content, readable := sc.read(path)
-			if !readable || !mentionsRegistrationHandlerInFile(path, content, aliasesByHandler) {
-				return providerFileResult{index: index, path: path}
-			}
-			return processProviderFile(workerCtx, sc, spec, maxParseBytes, index, path)
-		},
-		func(result providerFileResult) error {
-			for _, symbol := range result.symbols {
-				if len(aliasesByHandler[symbol.Name]) > 0 && registrationBindableKind(symbol.Kind) {
-					counts[symbol.Name]++
-				}
-			}
-			return nil
-		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	return counts, nil
-}
-
 // mentionsRegistrationHandler reports whether the content writes a handler name
 // as a whole identifier. Content is tokenized once and each token looked up,
 // rather than searched once per handler, so a table of several hundred verbs
@@ -1813,23 +1731,19 @@ func StreamSnapshot(ctx context.Context, repo, providerVersion string, options P
 // used by tests to compare one-worker output with bounded parallel output.
 func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, workers int, emit func(record any) error) error {
 	started := time.Now()
-	engine, routed, err := selectedRustEngine()
+	engine, err := rustEnginePath()
 	if err != nil {
 		return err
 	}
-	// The registry exchange needs no source. Start it alongside inventory
-	// and finish before any verdict, provider request or public record.
-	var registry chan error
-	if routed {
-		registry = make(chan error, 1)
-		go func() { registry <- verifyFamilyRegistry(ctx, engine) }()
-	}
+	// Check the companion concurrently with inventory, before emitting a header.
+	registry := make(chan error, 1)
+	go func() { registry <- verifyCoreIdentity(ctx, engine) }()
 	// A full pack is immutable after validation. Read and verify it during
 	// Git inventory setup when there is ample headroom. If the listing
 	// selects spooling, apply the reduced budget before reading a routed pack.
 	var loaded chan struct{}
 	growth := membudget.Growth()
-	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && (c.routedProfile == "" || options.indexSpool == nil) && (growth == 0 || growth > 2*maxExtractionBytes) {
+	if c := options.extraction; c != nil && !c.force && !c.retry && (c.routedProfile == "" || options.indexSpool == nil) && (growth == 0 || growth > 2*maxExtractionBytes) {
 		loaded = make(chan struct{})
 		go func() { defer close(loaded); c.start() }()
 	}
@@ -1842,10 +1756,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		closeSource = sync.OnceFunc(func() { _ = sc.close() })
 		defer closeSource()
 	}
-	if registry != nil {
-		if probeErr := <-registry; probeErr != nil {
-			return probeErr
-		}
+	if probeErr := <-registry; probeErr != nil {
+		return probeErr
 	}
 	if err != nil {
 		return err
@@ -1908,10 +1820,6 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		spec.flowBufferBudget = *options.flowBufferBudget
 	}
 	maxParseBytes := resolveMaxParseBytes(options.MaxParseBytes)
-	if engine == "" {
-		// The frozen Go engine keeps its historical bound.
-		workers = boundedProviderWorkerCount(workers)
-	}
 	workers = min(max(1, len(sc.paths)), providerWorkersForBudget(workers, maxParseBytes, membudget.Growth()))
 	if err := emit(leanHeader(sc, providerVersion, spec)); err != nil {
 		return err
@@ -1923,27 +1831,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var fileWarnings []ProviderWarning
 	var files []FileRecord
 	recordsByFile := map[string][]SymbolRecord{}
-	structuralByFile := map[string][]structuralSymbol{}
-	precomputedImports := map[string][]string{}
 	symbolCount := 0
 	relationCount := 0
 	parsedFileCount := 0
 
-	// Command verbs bound to handlers through registration tables
-	// (commands/<name>.json) never appear in the handler body; index them once as
-	// searchable aliases so they can be attached to the handler symbol below.
-	//
-	// The alias scan reads whole files, so it gets the cancellable reader (see
-	// cancellableReader) rather than sc.read: on a repository with many or
-	// large command manifests the pass used to run to completion before
-	// anything observed a cancellation. The reader bounds it to one in-flight
-	// read, and the census below returns the context's error.
 	cancellableRead := cancellableReader(ctx, sc.read)
 	var core *rustProvider
-	var aliasesByHandler map[string][]string
-	var aliasCandidateCount map[string]int
 	earlyProgress := false
-	if engine != "" {
+	{
 		if options.extraction != nil && (!options.indexSpool.active() ||
 			options.extraction.boundForSpool(len(sc.paths), options.indexSpool.growth())) {
 			sc.extraction = options.extraction
@@ -1994,50 +1889,25 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// The routed committed index has finished reading its files, manifests
 		// and checkpoints. Release Git pack mappings before the workspace joins.
 		// Overlays and late project-version callbacks can still read the source.
-		if routed && !options.Worktree && options.extraction != nil && options.ProjectVersion == nil && sc.overlay == nil && closeSource != nil {
+		if !options.Worktree && options.extraction != nil && options.ProjectVersion == nil && sc.overlay == nil && closeSource != nil {
 			closeSource()
 		}
-	} else {
-		aliasesByHandler = collectRegistrationAliases(ctxStop(ctx), sc.paths, cancellableRead)
-		censusSource := sc
-		censusSource.read = cancellableRead
-		// A command verb names ONE callable. The verb was attached to every symbol
-		// that happened to share the handler's unqualified name, so a repository
-		// with a same-named function in another package — or a method, or a
-		// declaration in a different language entirely — answered the command query
-		// with symbols that are not the handler, ranked as an exact alias hit.
-		// Uniqueness is only knowable once the corpus is parsed, so it is decided
-		// by its own census pass BEFORE the file loop; the candidate symbols
-		// themselves are then emitted in their own file's place, as every other
-		// symbol is.
-		if sc.overlay != nil {
-			aliasCandidateCount = sc.overlay.aliasCounts(aliasesByHandler)
-		} else {
-			aliasCandidateCount, err = registrationCandidateCounts(ctx, censusSource, spec, maxParseBytes, workers, aliasesByHandler)
-		}
-		if err != nil {
-			return err
-		}
-
 	}
 	// Only Rust decodes fresh strings for every field. Share repeated values
 	// when we retain the graph, without growing a dictionary of arbitrary IDs.
 	var decoded snapshotStrings
-	spoolRust := core != nil && options.indexSpool.active()
-	collectRust := core != nil && options.rustSnapshotSymbols != nil && !spoolRust
+	spoolRust := options.indexSpool.active()
+	collectRust := options.rustSnapshotSymbols != nil && !spoolRust
 	if collectRust {
 		decoded = newSnapshotStrings(nil)
 	}
-	// The full Rust profile needs these records only for boundary evidence.
-	// Go resolution can mutate per-file records (e.g. ContainerID) after
-	// emission, so its accumulating sink must keep independent copies.
 	shareSymbols := collectRust && spec.includeEvidence
 	// A Rust stream has already emitted the symbols when the companion
 	// starts sending relations. Only external boundary evidence can refer
 	// back to their source fields. Avoid retaining both the decoded graph
 	// and a second symbol index alongside the companion's live graph.
 	var boundaryIndex rustBoundaryIndex
-	if core != nil && spec.includeEvidence && !spoolRust && !collectRust {
+	if spec.includeEvidence && !spoolRust && !collectRust {
 		boundaryIndex = make(rustBoundaryIndex)
 	}
 	// Phase 1: workers independently read, classify, and parse files. Only this
@@ -2046,17 +1916,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// polled before every reduction: reducing one more result means emitting a
 	// whole file's symbol list into the caller's sink after it was cancelled.
 	reduceFile := func(result providerFileResult) error {
-		if core == nil && sc.searchText != nil {
-			sc.searchText.add(sc, result)
-		}
 		if sc.overlay != nil && !sc.overlay.accept(result) {
 			return errInvalidOverlay
 		}
 		failures = append(failures, result.failures...)
 		fileWarnings = append(fileWarnings, result.warnings...)
-		if result.hasPrecomputedImports {
-			precomputedImports[result.path] = result.precomputedImports
-		}
 		if result.file == nil {
 			return nil
 		}
@@ -2081,40 +1945,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		}
 		if result.parsed {
 			parsedFileCount++
-			if core == nil {
-				if !result.reused {
-					applyCppSpecializationAliases(result.symbols)
-				}
-				for index := range result.symbols {
-					symbol := &result.symbols[index]
-					// Only a callable can carry the verb: a registration table
-					// binds it to a function, never to a type, field, constant
-					// or variable, so counting those kinds turned an unrelated
-					// same-named struct into a phantom rival and suppressed the
-					// one real handler. An ambiguous name carries none, because
-					// a symbol that claims to be a command it does not implement
-					// is worse than a command with no symbol.
-					if len(aliasesByHandler[symbol.Name]) == 0 || !registrationBindableKind(symbol.Kind) {
-						continue
-					}
-					if aliasCandidateCount[symbol.Name] == 1 {
-						symbol.Aliases = appendUnique(symbol.Aliases, aliasesByHandler[symbol.Name]...)
-					}
-				}
-			}
 			if !shareSymbols {
 				for _, symbol := range result.symbols {
-					if core == nil {
-						// Mask only the emitted copy. Rollback resolution still
-						// reads the original declarations in result.symbols.
-						symbol.Signature = result.headers.display(symbol.Language, symbol.FilePath, symbol.Signature, symbol.StartLine, false)
-					}
 					if err := emit(symbol); err != nil {
 						return err
 					}
 				}
 			}
-			if core != nil {
+			{
 				if boundaryIndex != nil {
 					if err := boundaryIndex.add(ctx, result.file, result.symbols); err != nil {
 						return err
@@ -2122,10 +1960,6 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 				} else if shareSymbols {
 					recordsByFile[result.path] = result.symbols
 				}
-			} else if spec.name == ProfileSyntaxOnly {
-				structuralByFile[result.path] = compactStructuralSymbols(result.symbols)
-			} else {
-				recordsByFile[result.path] = retainedSymbolsForProfile(result.symbols, spec)
 			}
 			symbolCount += len(result.symbols)
 			lc.Symbols += len(result.symbols)
@@ -2136,19 +1970,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		completenessLangs[result.language] = lc
 		return nil
 	}
-	if core != nil {
-		err = core.files(ctx, reduceFile)
-	} else {
-		err = runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
-			func(workerCtx context.Context, index int, path string) providerFileResult {
-				return processProviderFile(workerCtx, sc, spec, maxParseBytes, index, path)
-			},
-			reduceFile)
-	}
+	err = core.files(ctx, reduceFile)
 	if err != nil {
 		return err
 	}
-	if sc.overlay != nil && sc.overlay.stats.FilesReparsed != len(sc.overlay.proof.edited) {
+	if sc.overlay != nil && sc.overlay.stats.FilesReparsed != len(sc.overlay.proof.edited)+sc.overlay.diagnosticReads {
 		return errInvalidOverlay
 	}
 	if shareSymbols && symbolCount > 0 {
@@ -2244,18 +2070,14 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// maximum-sized manifests first.
 		options.ProjectVersion(ScipProjectVersion(ManifestReader(cancellableRead)))
 	}
-	if core == nil && spec.name == ProfileSyntaxOnly {
-		emitStructuralRelationsCompact(sc.key, files, structuralByFile, relationsShouldStop, func(r RelationRecord) {
-			emitRelation(r, nil, nil)
-		})
-	} else {
+	{
 		var symbolsByID map[string]*SymbolRecord
 		var filesByID map[string]*FileRecord
 		if spec.includeEvidence {
 			symbolsByID, filesByID = recordIndexes(files, recordsByFile, relationsShouldStop)
 		}
 		var relationFailures []PartialFailure
-		if core != nil {
+		{
 			var diagnostics rustDiagnostics
 			diagnostics, err = core.relations(ctx, func(r RelationRecord) error {
 				if collectRust {
@@ -2273,14 +2095,6 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			fileWarnings = mergeRustWarnings(fileWarnings, diagnostics.Warnings)
 			relationFailures = diagnostics.Failures
-		} else {
-			if err := forEachRelation(ctx, sc.key, files, recordsByFile, cancellableRead, precomputedImports, spec, workers, relationsShouldStop, func(r RelationRecord) {
-				emitRelation(r, symbolsByID, filesByID)
-			}, func(failure PartialFailure) {
-				relationFailures = append(relationFailures, failure)
-			}); err != nil {
-				return err
-			}
 		}
 		// A file can fail in both phases with the same code (a parse budget
 		// blown in the entity pass usually blows the relation-phase scope parse
@@ -2289,7 +2103,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// failure set. The single record carries BOTH phases' effect and detail
 		// text (mergePartialFailures folds duplicates) so neither loss is hidden.
 		failures = mergePartialFailures(failures, relationFailures)
-		if core != nil {
+		{
 			sort.SliceStable(failures, func(i, j int) bool { return failures[i].FilePath < failures[j].FilePath })
 		}
 		// Checked BEFORE calling fileChangesWithRelations, not only inside the
@@ -2356,7 +2170,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	summary := SnapshotSummary{
 		RecordType:      "summary",
 		Languages:       sortedKeys(languageSet),
-		LanguageTiers:   languageTiersForEngine(languageSet, engine != ""),
+		LanguageTiers:   languageTiers(languageSet),
 		Warnings:        withWarningEffectScopes(warnings),
 		PartialFailures: withFailureEffectScopes(failures),
 		Stats: ProviderStats{
@@ -2381,16 +2195,6 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	}
 	emitProgress(BuildPhaseFinalize, len(sc.paths), symbolCount, relationCount)
 	return nil
-}
-
-func parseWithProfile(ctx context.Context, parser TreeSitterParser, spec profileSpec, langSpec languageSpec, path, content string) ([]Entity, string, ParseStatus) {
-	if useFastCFamilyParser(spec, langSpec) {
-		// The fast C/C++ parser bypasses tree-sitter entirely, so it needs the
-		// caller's stop predicate handed to it directly -- ParseWithStatusCtx,
-		// which derives one from ctx, is never reached on this path.
-		return fastCFamilyEntities(path, content, langSpec.language, ctxStop(ctx)), langSpec.language, ParseStatus{}
-	}
-	return parser.ParseWithStatusCtx(ctx, path, content)
 }
 
 func sourceLineCount(content string) int {
@@ -5450,21 +5254,6 @@ func sameFileOverloadSet(candidates []SymbolRecord) ([]SymbolRecord, bool) {
 	return candidates, true
 }
 
-// buildRelations collects every relation, deduplicates (first occurrence wins,
-// in emission order), and sorts for stable output. Used by the in-memory
-// snapshot path; the streaming path uses forEachRelation directly.
-func buildRelations(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader) ([]RelationRecord, error) {
-	var relations []RelationRecord
-	if err := forEachRelation(ctx, repoKey, files, recordsByFile, readContent, nil, resolveProfile(ProfileFull), defaultProviderWorkerCount(), nil, func(r RelationRecord) {
-		relations = append(relations, r)
-	}, nil); err != nil {
-		return nil, err
-	}
-	relations = dedupeRelations(relations)
-	sortSnapshotRelations(relations)
-	return relations, nil
-}
-
 type structuralSymbol struct {
 	ID          string
 	FilePath    string
@@ -5691,2188 +5480,6 @@ type routeHandlerEntry struct {
 type httpCallEntry struct {
 	route    string
 	relation RelationRecord
-}
-
-// errRelationScanStopped unwinds the pipeline when the consumer has errored or
-// the context is done. It never reaches a caller: forEachRelation reports a stop
-// by returning, exactly as the sequential loop did.
-var errRelationScanStopped = errors.New("relation scan stopped")
-
-func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, recordsByFile map[string][]SymbolRecord, readContent contentReader, precomputedImports map[string][]string, spec profileSpec, workers int, shouldStop func() bool, emit func(RelationRecord), recordFailure func(PartialFailure)) (relationErr error) {
-	// Nothing above the file loop used to consult shouldStop, so entering this
-	// function with an already-expired budget still bought three whole-repository
-	// index passes plus partialTypeCanonicalIDs before the first guard could run.
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if spec.name == ProfileSyntaxOnly {
-		emitStructuralRelations(repoKey, files, recordsByFile, shouldStop, emit)
-		return
-	}
-	// Every relation scanner rereads source through readContent. Single-file
-	// components read as their script view, so no scanner can see template
-	// markup and every offset still matches the file (see vue.go).
-	readRawContent := readContent
-	readContent = vueScriptReader(readContent)
-	needsTool := spec.emits("HANDLES_TOOL")
-	needsCallScan := spec.emits("CALLS") && spec.callResolution != "none"
-	needsReceiverCalls := spec.emits("CALLS") && spec.callResolution == "full"
-	needsFields := spec.emits("READS_FIELD") || spec.emits("WRITES_FIELD") || spec.emits("ACCESSES")
-	needsTypes := spec.emits("EXTENDS") || spec.emits("INHERITS") || spec.emits("IMPLEMENTS") || spec.emits("OVERRIDES")
-	needsOverrides := spec.emits("OVERRIDES")
-	// C# extension methods and Kotlin extension functions/properties are members
-	// of the type they extend for every purpose except where they are written.
-	// The extra CONTAINS edge is what makes them answer "what can I do with an
-	// Edit?". It resolves same-file first, so it still works at profiles that
-	// build no cross-file type index.
-	needsExtensionMembers := spec.emits("CONTAINS")
-	needsAsyncCalls := spec.emits("ASYNC_CALLS")
-	needsDataFlow := spec.emits("DATA_FLOWS")
-	needsServiceRelations := spec.emits("HANDLES_GRPC") || spec.emits("HANDLES_GRAPHQL") || spec.emits("HANDLES_TRPC")
-	// Shallow call resolution needs the global short-name index too: without
-	// it, cross-file targets are invisible and shallow degenerates to
-	// same-file calls only, leaving the fast profile with no caller edges for
-	// graph-aware ranking. The emit-time shallowCallRelationRetained filter
-	// still drops the low-precision resolutions the index makes reachable.
-	needsSignatureTypeImports := spec.emits("USES_TYPE") || spec.emits("PARAM_TYPE") || spec.emits("RETURNS_TYPE") || spec.emits("TESTS")
-	needsGlobalSymbolsByShortName := spec.callResolution == "full" || spec.callResolution == "shallow" ||
-		needsReceiverCalls || needsFields || needsTypes || needsOverrides || needsAsyncCalls ||
-		needsDataFlow || needsSignatureTypeImports
-	symbolsByShortName := map[string][]SymbolRecord{}
-	childNamesByContainer := map[string]map[string]bool{}
-	methodsByContainer := map[string]map[string]SymbolRecord{}
-	ambiguousCPlusPlusMethods := map[string]map[string]bool{}
-	fieldsByContainer := map[string]map[string]SymbolRecord{}
-	returnTypesBySymbolNameAndFile := map[string]map[string][]string{}
-	returnTypesBySymbolNameAndDir := map[string]map[string][]string{}
-	var inheritanceEdges []RelationRecord // captured for OVERRIDES derivation
-	routeHandlers := map[string][]SymbolRecord{}
-	httpCallsByRoute := map[string][]RelationRecord{}
-	graphqlSchemaFields := map[string][]SymbolRecord{}
-	graphqlResolvers := map[string][]SymbolRecord{}
-	graphqlOperationRootAliases := buildGraphQLOperationRootAliases(files, recordsByFile, shouldStop)
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	crossFileContainers := needsCallScan || needsReceiverCalls || needsFields || needsOverrides
-	// Cross-file namespace membership is only consulted by the JS/TS
-	// merged-declaration fallback (rare), and the lookup memoizes per file, so
-	// building the closure up front costs nothing for repositories without
-	// TypeScript namespaces.
-	foreignJSNamespaceOf := jsCrossFileNamespaceLookup(ctx, readContent, recordsByFile)
-	// The per-file slices stay fixed throughout resolution. Duplicate type
-	// names need only references to them, even for very large buckets.
-	typeLikeByShortName := map[string][]*SymbolRecord{}
-	if crossFileContainers {
-		for _, file := range files {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			records := recordsByFile[file.Path]
-			for si := range records {
-				if si%stopPollStride == 0 && shouldStop != nil && shouldStop() {
-					return
-				}
-				if symbol := &records[si]; typeLikeKind(symbol.Kind) {
-					typeLikeByShortName[symbol.Name] = append(typeLikeByShortName[symbol.Name], symbol)
-				}
-			}
-		}
-	}
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	partialContainerCanonical, partialContainerFile := partialTypeCanonicalIDs(shouldStop, files, recordsByFile)
-	// Iterate files in their (stable) slice order, not the recordsByFile map, so
-	// structural relations stream deterministically.
-	for _, file := range files {
-		if shouldStop != nil && shouldStop() {
-			return
-		}
-		records := recordsByFile[file.Path]
-		emitDefinition := definitionEmitter(repoKey, file.Path, file.ID, emit)
-		for si, symbol := range records {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			containsScope := "file"
-			// A partial type is ONE type written in several declarations. Each
-			// part owned only the members it happened to declare, so the type's
-			// member set was split and "what does this type have?" returned a
-			// slice of it. Point every part's members at the canonical part.
-			if canonical, ok := partialContainerCanonical[symbol.ContainerID]; ok && canonical != symbol.ContainerID {
-				symbol.ContainerID = canonical
-				records[si].ContainerID = canonical
-				if partialContainerFile[canonical] != symbol.FilePath {
-					containsScope = "module"
-				}
-			}
-			if crossFileContainers && symbol.ContainerID == "" && (symbol.Kind == "method" || symbol.Kind == "field") {
-				if parent := containerName(symbol.QualifiedName); parent != "" {
-					if container := resolveContainerAcrossFiles(parent, symbol.FilePath, typeLikeByShortName); container != nil && container.ID != symbol.ID {
-						symbol.ContainerID = container.ID
-						// Write through so later passes (receiver-call scans read
-						// recordsByFile again) see the resolved container too.
-						records[si].ContainerID = container.ID
-						if container.FilePath != symbol.FilePath {
-							containsScope = "module"
-						}
-					}
-				}
-			}
-			if symbol.Kind == "route" {
-				routeHandlers[symbol.Name] = append(routeHandlers[symbol.Name], symbol)
-			}
-			if endpoint := graphqlBoundaryEndpoint(symbol, graphqlOperationRootAliases); endpoint != "" {
-				switch symbol.Kind {
-				case "graphql_schema_field":
-					graphqlSchemaFields[endpoint] = append(graphqlSchemaFields[endpoint], symbol)
-				case "graphql_resolver":
-					graphqlResolvers[endpoint] = append(graphqlResolvers[endpoint], symbol)
-				}
-			}
-			emitDefinition(symbol.FilePath, symbol.ID)
-			if symbol.ContainerID != "" {
-				emit(RelationRecord{
-					RecordType:    "relation",
-					FromID:        symbol.ContainerID,
-					ToID:          symbol.ID,
-					Type:          "CONTAINS",
-					Confidence:    1,
-					Reason:        containmentReason(symbol),
-					RelationScope: containsScope,
-					Resolution:    "exact",
-					TargetKind:    "symbol",
-					WarningCodes:  []string{},
-				})
-			}
-			if needsTool && symbol.Kind == "tool" && symbol.ContainerID != "" {
-				emit(RelationRecord{
-					RecordType:    "relation",
-					FromID:        symbol.ContainerID,
-					ToID:          symbol.ID,
-					Type:          "HANDLES_TOOL",
-					Confidence:    0.85,
-					Reason:        "tool boundary inferred from handler symbol body",
-					RelationScope: "file",
-					Resolution:    "pattern",
-					TargetKind:    "symbol",
-					Evidence: []Evidence{{
-						Kind:      "symbol_body",
-						FilePath:  symbol.FilePath,
-						StartLine: symbol.StartLine,
-						EndLine:   symbol.EndLine,
-						Detail:    symbol.QualifiedName,
-					}},
-					WarningCodes: []string{},
-				})
-			}
-			if needsGlobalSymbolsByShortName {
-				indexSymbolName(symbolsByShortName, records, si)
-			}
-			if symbol.ContainerID != "" && (needsCallScan || needsReceiverCalls || needsFields || needsOverrides) {
-				if childNamesByContainer[symbol.ContainerID] == nil {
-					childNamesByContainer[symbol.ContainerID] = map[string]bool{}
-				}
-				childNamesByContainer[symbol.ContainerID][symbol.Name] = true
-				if (needsReceiverCalls || needsOverrides) && symbol.Kind == "method" {
-					if methodsByContainer[symbol.ContainerID] == nil {
-						methodsByContainer[symbol.ContainerID] = map[string]SymbolRecord{}
-					}
-					if ambiguousCPlusPlusMethods[symbol.ContainerID][symbol.Name] {
-						continue
-					}
-					// This index is keyed by NAME, so C++ overloads collide in
-					// it. Last-write-wins made the winner depend on source
-					// order: with `void f(int) { ... }` followed by
-					// `void f(double);`, the bodyless declaration replaced the
-					// inline definition and every `obj.f(...)` call resolved to
-					// the declaration, leaving the real implementation with no
-					// callers at all.
-					//
-					// A body is what a caller means, so a bodyless entry never
-					// displaces one that has a body. The reverse still applies,
-					// which is what lets a real definition replace a declaration
-					// indexed before it.
-					existing, collides := methodsByContainer[symbol.ContainerID][symbol.Name]
-					if collides && symbol.Language == "C++" && existing.Language == "C++" &&
-						normalize(existing.Signature) != normalize(symbol.Signature) {
-						// A name-keyed index cannot select between overloads. Keeping
-						// either entry would turn source order into a confidently wrong
-						// CALLS edge, so make the name unavailable to this coarse tier.
-						delete(methodsByContainer[symbol.ContainerID], symbol.Name)
-						if ambiguousCPlusPlusMethods[symbol.ContainerID] == nil {
-							ambiguousCPlusPlusMethods[symbol.ContainerID] = map[string]bool{}
-						}
-						ambiguousCPlusPlusMethods[symbol.ContainerID][symbol.Name] = true
-						continue
-					}
-					if !collides || (existing.bodyless && !symbol.bodyless) {
-						methodsByContainer[symbol.ContainerID][symbol.Name] = symbol
-					}
-				}
-				// C# receiver-call resolution also reads the field index:
-				// class-level `Type Name { get; }` members type `Name.Method()`
-				// receivers (csharpMemberType), so the map is built whenever
-				// receiver calls are resolved, not only for field relations.
-				if (needsFields || (needsReceiverCalls && symbol.Language == "C#")) && symbol.Kind == "field" {
-					if fieldsByContainer[symbol.ContainerID] == nil {
-						fieldsByContainer[symbol.ContainerID] = map[string]SymbolRecord{}
-					}
-					fieldsByContainer[symbol.ContainerID][symbol.Name] = symbol
-				}
-			}
-			if needsReceiverCalls && !typeLikeKind(symbol.Kind) {
-				for _, typeName := range symbolTypeReferences(symbol)["RETURNS_TYPE"] {
-					if returnTypesBySymbolNameAndFile[symbol.Name] == nil {
-						returnTypesBySymbolNameAndFile[symbol.Name] = map[string][]string{}
-					}
-					returnTypesBySymbolNameAndFile[symbol.Name][symbol.FilePath] = append(returnTypesBySymbolNameAndFile[symbol.Name][symbol.FilePath], typeName)
-					if symbol.Language == "Go" {
-						// A Go package spans every file in a directory, so a factory
-						// is commonly declared in a sibling file of its callers; key
-						// return types by directory too for the package-level lookup.
-						dir := filepath.ToSlash(filepath.Dir(symbol.FilePath))
-						if returnTypesBySymbolNameAndDir[symbol.Name] == nil {
-							returnTypesBySymbolNameAndDir[symbol.Name] = map[string][]string{}
-						}
-						returnTypesBySymbolNameAndDir[symbol.Name][dir] = append(returnTypesBySymbolNameAndDir[symbol.Name][dir], typeName)
-					}
-				}
-			}
-		}
-	}
-	// PHP declares return types in docblocks far more often than in native
-	// hints (WordPress uses docblocks exclusively), and the signature pass
-	// above cannot see them. Harvest '@return Type' from the docblock
-	// directly above each PHP function/method so factory-return and
-	// chained-call receiver inference work (rest_get_server()->dispatch()
-	// must resolve through '@return WP_REST_Server').
-	if needsReceiverCalls {
-		for _, file := range files {
-			if file.Language != "PHP" {
-				continue
-			}
-			content, ok := readContent(file.Path)
-			if !ok {
-				continue
-			}
-			for name, typeName := range phpDocblockReturnTypes(content) {
-				if returnTypesBySymbolNameAndFile[name] == nil {
-					returnTypesBySymbolNameAndFile[name] = map[string][]string{}
-				}
-				returnTypesBySymbolNameAndFile[name][file.Path] = append(returnTypesBySymbolNameAndFile[name][file.Path], typeName)
-			}
-		}
-	}
-	// superContainerByID maps a class container to its (direct) superclass
-	// container, so receiver-call resolution can follow inheritance: a
-	// `this.method()` whose method is declared on a base class resolves up the
-	// chain. Built after the symbol pass so the global short-name index is
-	// complete; same-file resolution is preferred (a subclass and its base
-	// usually share a file — e.g. zod's ZodType hierarchy), falling back to the
-	// global index. Single-inheritance only (first EXTENDS edge), which matches
-	// class semantics in every language that reaches here.
-	superContainerByID := map[string]string{}
-	implementersByContainer := map[string][]string{}
-	if needsReceiverCalls {
-		for _, file := range files {
-			for _, symbol := range recordsByFile[file.Path] {
-				if !typeLikeKind(symbol.Kind) {
-					continue
-				}
-				for _, edge := range supertypesFromSignature(scriptAnalysisLanguage(symbol.Language), symbol.Signature) {
-					sup, ok := firstTypeLikeNamed(recordsByFile[symbol.FilePath], edge.Super)
-					if !ok || sup.ID == symbol.ID {
-						sup, ok = firstTypeLikeNamed(sharedTypeCandidates(symbol, symbolsByShortName[edge.Super]), edge.Super)
-					}
-					if !ok || sup.ID == symbol.ID {
-						continue
-					}
-					implementersByContainer[sup.ID] = append(implementersByContainer[sup.ID], symbol.ID)
-					if edge.Relation == "EXTENDS" {
-						if _, exists := superContainerByID[symbol.ID]; !exists {
-							superContainerByID[symbol.ID] = sup.ID
-						}
-					}
-				}
-			}
-		}
-	}
-	handledRoutes := map[string]struct{}{}
-	// goRouteMasks holds, per Go file, the byte spans of route arguments the
-	// Go route pass decided; the route literal fallback never reads them.
-	var goRouteMasks map[string][][2]int
-	// Shared by the route pass below and the per-file loop further down, which
-	// both resolve routes spelled as constants out of the same files.
-	constantsByFile := newFileStringConstants()
-	knownFiles := map[string]bool{}
-	var flowFileIndex map[string]int
-	if needsDataFlow {
-		flowFileIndex = make(map[string]int, len(files))
-	}
-	for index, file := range files {
-		if shouldStop != nil && shouldStop() {
-			return
-		}
-		knownFiles[file.Path] = true
-		if needsDataFlow {
-			flowFileIndex[file.Path] = index
-		}
-		if route := webRouteBoundary(file.Path); route != "" {
-			handledRoutes[route] = struct{}{}
-		}
-	}
-	if spec.emits("HANDLES_ROUTE") {
-		goRoutes, goInline, masks, routeFailures := goHTTPRouteRelations(files, recordsByFile, readContent, constantsByFile)
-		goRouteMasks = masks
-		if recordFailure != nil {
-			for _, failure := range routeFailures {
-				recordFailure(failure)
-			}
-		}
-		for _, r := range goRoutes {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			if goRouteRelationUnplaced(r.Relation) {
-				// A relative route under an unseen prefix is no full path an
-				// HTTP client call can be matched to, and claims no literal.
-				continue
-			}
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-			handledRoutes[r.Route] = struct{}{}
-		}
-		for _, r := range goInline {
-			// Inline-handler registrations replace the route literal fallback
-			// at their own call sites (masked below), so they claim nothing by
-			// string: an identical literal elsewhere is still scanned.
-			emit(r.Relation)
-			if goRouteRelationUnplaced(r.Relation) {
-				continue
-			}
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-		}
-		for _, r := range djangoRouteRelations(files, recordsByFile, readContent, shouldStop) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-			handledRoutes[r.Route] = struct{}{}
-		}
-		for _, r := range pythonTornadoRouteRelations(files, recordsByFile, readContent) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-			handledRoutes[r.Route] = struct{}{}
-		}
-		for _, r := range pythonDirectRouteRelations(files, recordsByFile, readContent) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-			handledRoutes[r.Route] = struct{}{}
-		}
-		for _, r := range csharpMinimalAPIRouteRelations(files, recordsByFile, readContent) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-			handledRoutes[r.Route] = struct{}{}
-		}
-		for _, r := range laravelRouteRelations(files, recordsByFile, readContent) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-			handledRoutes[r.Route] = struct{}{}
-		}
-		for _, r := range railsRouteRelations(files, recordsByFile, readContent) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-			handledRoutes[r.Route] = struct{}{}
-		}
-		for _, r := range jsDirectRouteRelations(files, recordsByFile, readContent) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-			handledRoutes[r.Route] = struct{}{}
-		}
-	}
-	manifestImports := buildManifestImportResolver(files, readContent, shouldStop)
-	templates := vueTemplates{records: recordsByFile, files: knownFiles, read: readContent, manifests: manifestImports, full: spec.name == ProfileFull}
-	// Vue merges a component's mixins and extends base into the component, so
-	// their methods answer `this.x()` unless the component defines x itself.
-	// Merging them here, before any worker reads the map, lets receiver
-	// resolution find them with no Vue-specific lookup.
-	// script src supplies a component's instance methods. Keep lexical
-	// containers unchanged even when multiple SFCs use the same JS file.
-	vueOwners := map[string][]string{}
-	vueParents := vueComponentParents(files, recordsByFile, readContent, readRawContent, knownFiles, manifestImports, shouldStop, func(component, member SymbolRecord) {
-		emit(vueScriptRelation(component, member, "CONTAINS", "Vue script src supplies a component option", "script_src", member.FilePath))
-		if methodsByContainer[component.ID] == nil {
-			methodsByContainer[component.ID] = map[string]SymbolRecord{}
-		}
-		methodsByContainer[component.ID][member.Name] = member
-		vueOwners[member.ID] = append(vueOwners[member.ID], component.ID)
-	})
-	if needsReceiverCalls || needsOverrides {
-		vueMergeParentMethods(vueParents, methodsByContainer)
-	}
-	// Vuex reaches store members by string (dispatch, commit, getters, map
-	// helpers); nil when the repository has no Vuex store.
-	var vuex *vuexStore
-	if needsCallScan {
-		vuex = templates.buildRegistries(ctx, files, shouldStop)
-	}
-	// Build package scopes, explicit method sets and typed receiver plans once
-	// before the per-file workers start reading them.
-	goFileImportIndex := newGoFileImports(readContent, files, manifestImports.goModules)
-	if needsReceiverCalls {
-		goFileImportIndex.indexDispatch(ctx, workers, files, recordsByFile, symbolsByShortName, methodsByContainer, goRouteMasks, emit, shouldStop)
-	}
-
-	// pythonModuleExists reports whether the repo contains a Python file that the
-	// strict dotted-module matcher resolves `module` to (the module's own source
-	// file or that package's __init__). It disambiguates a `from pkg import sub`
-	// submodule import from an `import pkg as sub` alias rename — both record the
-	// identical importsByName entry — by asking whether the submodule actually
-	// exists. Results are memoized; the scan is restricted to Python files so a
-	// same-stem file in another language is never mistaken for a module.
-	// Shared by the relation workers below, so the memo is locked. Each module
-	// is scanned for once and answered from the map after that.
-	var pythonModuleMu sync.Mutex
-	pythonModuleFileExists := map[string]bool{}
-	pythonModuleExists := func(module string) bool {
-		pythonModuleMu.Lock()
-		defer pythonModuleMu.Unlock()
-		if v, ok := pythonModuleFileExists[module]; ok {
-			return v
-		}
-		found := false
-		for p := range knownFiles {
-			if ext := path.Ext(p); ext != ".py" && ext != ".pyi" {
-				continue
-			}
-			if dottedModuleMatchesFileStrict(module, p) {
-				found = true
-				break
-			}
-		}
-		pythonModuleFileExists[module] = found
-		return found
-	}
-
-	// Package-level vars of package-qualified types, keyed by directory. A Go
-	// package spans every file in a directory and a var is commonly declared in
-	// one file but called in another, so this must be built before the per-file
-	// loop. Used to resolve method calls on such vars to the right imported type.
-	// Per-file import bindings (local name -> imported modules plus resolved
-	// repo paths), kept for the signature-type and TESTS passes that run after
-	// this loop so a bare type name resolves through the file's imports before
-	// any global short-name fallback (a common name like Config otherwise binds
-	// to whichever same-name type sorts first across the workspace).
-	resolvedImportsByFile := map[string]map[string][]string{}
-	pkgVarTypesByDir := map[string]map[string]pkgQualType{}
-	if needsReceiverCalls {
-		for _, file := range files {
-			if file.Language != "Go" {
-				continue
-			}
-			content, ok := readContent(file.Path)
-			if !ok {
-				continue
-			}
-			vars := collectPackageVarTypes(content)
-			if len(vars) == 0 {
-				continue
-			}
-			dir := filepath.ToSlash(filepath.Dir(file.Path))
-			if pkgVarTypesByDir[dir] == nil {
-				pkgVarTypesByDir[dir] = map[string]pkgQualType{}
-			}
-			for n, qt := range vars {
-				pkgVarTypesByDir[dir][n] = qt
-			}
-		}
-	}
-
-	// Every F# module path in the project, collected once: an F# qualifier is
-	// read against the whole project, not against the caller file. Repos with no
-	// F# file get two empty maps for one pass over the file list.
-	var fsharpProjectModulePathBySymbolID map[string]string
-	var fsharpProjectDeclaredModulePaths map[string]bool
-	if needsCallScan {
-		fsharpProjectModulePathBySymbolID, fsharpProjectDeclaredModulePaths = fsharpProjectModulePaths(files, recordsByFile, readContent)
-	}
-
-	// The file scan. Every index built above is read-only from here on, and the
-	// four accumulators it feeds are append-only, so files resolve on workers
-	// while a reducer replays each file's relations, failures and accumulator
-	// entries in the original file order. The reducer decides emission order, so
-	// worker timing cannot reach the snapshot bytes.
-	resolveFileRelations := func(workerCtx context.Context, file FileRecord, stream func(scannedRelation)) fileRelationScan {
-		emit := func(r RelationRecord) { stream(scannedRelation{relation: r}) }
-		var result fileRelationScan
-		// Relations stream through a bounded channel to the ordered reducer.
-		// Failures remain per-file metadata, replayed after that file's relations.
-		var bufferFailure func(PartialFailure)
-		if recordFailure != nil {
-			bufferFailure = func(failure PartialFailure) { result.failures = append(result.failures, failure) }
-		}
-		recordFailure := bufferFailure
-		// The outer shouldStop reads emitErr, which the reducer writes. A worker
-		// has to ask the context instead.
-		shouldStop := func() bool { return workerCtx.Err() != nil }
-		if shouldStop() {
-			return result
-		}
-		// A Vue component's script is analysed as TypeScript from here on. The
-		// emitted records keep "Vue": symbol IDs and the file record are built
-		// elsewhere, and file is this worker's own copy.
-		vueFile := file.Language == "Vue"
-		if vueFile {
-			file.Language = scriptAnalysisLanguage(file.Language)
-		}
-		imports, havePrecomputedImports := precomputedImports[file.Path]
-		content := ""
-		if !havePrecomputedImports || !skipFastProfilePerSymbolScan(spec, file.Language) {
-			var ok bool
-			content, ok = readContent(file.Path)
-			if !ok {
-				return result
-			}
-			if !havePrecomputedImports {
-				imports = importsFor(file.Path, content)
-			}
-		}
-		var vueRaw string
-		if vueFile && readRawContent != nil {
-			// <script src="./x.js"> imports the component's script; the tag is
-			// blank in the script view, so its src comes from the raw file.
-			if raw, ok := readRawContent(file.Path); ok {
-				vueRaw = raw
-				imports = append(imports, vueScriptSources(raw)...)
-			}
-		}
-		fromID := fileID(repoKey, file.Path)
-		for _, imported := range imports {
-			if resolved, ok := resolveLocalImportWithAliases(file.Path, imported, knownFiles, manifestImports.pythonAliases); ok {
-				emit(RelationRecord{
-					RecordType:    "relation",
-					FromID:        fromID,
-					ToID:          fileID(repoKey, resolved),
-					Type:          "IMPORTS",
-					Confidence:    0.95,
-					Reason:        "relative import resolved to local file",
-					RelationScope: "module",
-					Resolution:    "import_resolved",
-					TargetKind:    "file",
-					Evidence: []Evidence{{
-						Kind:     "import_statement",
-						FilePath: file.Path,
-						Detail:   imported,
-					}},
-					WarningCodes: []string{},
-				})
-				continue
-			}
-			if resolved, ok := manifestImports.resolve(file.Path, imported); ok {
-				emit(RelationRecord{
-					RecordType:    "relation",
-					FromID:        fromID,
-					ToID:          fileID(repoKey, resolved.Path),
-					Type:          "IMPORTS",
-					Confidence:    resolved.Confidence,
-					Reason:        resolved.Reason,
-					RelationScope: resolved.Scope,
-					Resolution:    "import_resolved",
-					TargetKind:    "file",
-					Evidence: []Evidence{{
-						Kind:     resolved.EvidenceKind,
-						FilePath: file.Path,
-						Detail:   imported,
-					}},
-					WarningCodes: []string{},
-				})
-				continue
-			}
-			warningCodes := []string{}
-			if isRelativeImportSpec(file.Path, imported) {
-				warningCodes = []string{"UNRESOLVED_RELATIVE_IMPORT"}
-			}
-			emit(RelationRecord{
-				RecordType:    "relation",
-				FromID:        fromID,
-				ToID:          externalID("import", imported),
-				Type:          "IMPORTS",
-				Confidence:    0.8,
-				Reason:        "import declaration matched by language-specific scanner",
-				RelationScope: "external",
-				Resolution:    "name_only",
-				TargetKind:    "external",
-				Evidence: []Evidence{{
-					Kind:     "import_statement",
-					FilePath: file.Path,
-					Detail:   imported,
-				}},
-				WarningCodes: warningCodes,
-			})
-		}
-		var importsByName map[string][]string
-		var jsAliases map[string]string
-		if jsImporterExtension(importExtension(file.Path)) {
-			importsByName, jsAliases = jsNamesAndAliases(content)
-		} else {
-			importsByName = importedNamesFor(file.Path, content)
-		}
-		var specModules, specAliases map[string]string
-		if jsAliases != nil && spec.emits("TESTS") && IsConventionalTestPath(file.Path) {
-			specModules = map[string]string{}
-			specAliases = maps.Clone(jsAliases)
-		}
-		importsByName, callImports := resolvedImportedNameModulesWithAliases(file.Path, importsByName, manifestImports, knownFiles, readContent, jsAliases, specModules)
-		var clientVerbs map[string]bool
-		if jsAliases != nil {
-			clientVerbs = jsClientVerbs(callImports, jsAliases, readContent)
-		}
-		// Keep evidence and module lookup keyed by the local spelling.
-		// Renamed imports may only bind the exported name in that module.
-		callCandidates := func(from SymbolRecord, name string) []SymbolRecord {
-			original := jsAliases[name]
-			if original == "" {
-				return sharedTypeCandidates(from, symbolsByShortName[name])
-			}
-			var matches []SymbolRecord
-			for _, to := range sharedTypeCandidates(from, symbolsByShortName[original]) {
-				if importedNameMatchesFile(callImports[name], file.Path, to.FilePath) {
-					matches = append(matches, to)
-				}
-			}
-			return matches
-		}
-		if needsSignatureTypeImports && len(importsByName) > 0 {
-			result.resolvedImports = importsByName
-		}
-		// The Python dotted-call composer resolves `alias.<tail>.fn()` from the
-		// syntactic form each import binding was recorded with (plain, alias
-		// rename, or from-import), keyed by [local name][module]. resolvedImported-
-		// NameModules only appends resolved file paths, so the original dotted
-		// modules the form map keys on survive in importsByName.
-		var pythonImportForms map[string]map[string]pythonImportForm
-		if file.Language == "Python" {
-			pythonImportForms = importedPythonImportForms(content)
-		}
-		if skipFastProfilePerSymbolScan(spec, file.Language) {
-			return result
-		}
-		lines := strings.Split(content, "\n")
-		currentFileSymbols := recordsByFile[file.Path]
-		if vueFile {
-			currentFileSymbols = vueScriptSymbols(currentFileSymbols)
-		}
-		// callExtractionLanguage keeps the scan inside the set `capabilities
-		// --json` declares CALLS for. Without it the scan also ran over
-		// inventory-only `document` symbols (whose block is the whole file) and
-		// over data/markup languages, inventing cross-language call edges.
-		fileNeedsCallScan := needsCallScan && callExtractionLanguage(file.Language) && !skipFastCFamilyCallScan(spec, file.Language)
-		if file.Language == "Go" && spec.emits(goValueReference) {
-			goValueRelations(file, content, currentFileSymbols, symbolsByShortName, importsByName, manifestImports.goModules, emit)
-		}
-		var pythonBareScopes *pythonBareImportScopes
-		callInputs := func(name string, from SymbolRecord, modules map[string][]string) pythonCallImportInputs {
-			inputs := pythonCallImportBinding(name, from, file.Language, pythonBareScopes, symbolsByShortName, modules, file.Path, manifestImports, knownFiles, readContent)
-			// An unresolved export cannot bind an unrelated declaration with
-			// the spelling chosen by the importing file.
-			if jsAliases[name] != "" {
-				inputs.rawCandidates = nil
-			}
-			return inputs
-		}
-		var pythonIncompleteAliases map[string][]pythonImportContext
-		if fileNeedsCallScan && file.Language == "Python" {
-			pythonBareScopes = newPythonBareImportScopes(ctx, content, currentFileSymbols)
-			if !pythonBareScopes.complete {
-				pythonIncompleteAliases = pythonIncompleteAliasContexts(importedPythonBindings(content))
-			}
-		}
-		// Components consume routes and services; they never declare them. Their
-		// api.get(...) calls would read as route handlers, so these scans stay
-		// off for Vue. Its channel scan uses Vue's own event patterns.
-		fileNeedsRouteScan := spec.emits("HANDLES_ROUTE") && routeScanLanguage(file.Language) && !vueFile
-		fileNeedsHTTPScan := spec.emits("HTTP_CALLS") && httpScanLanguage(file.Language)
-		fileNeedsServiceScan := needsServiceRelations && serviceScanLanguage(file.Language) && !vueFile
-		fileNeedsChannelScan := channelScanLanguage(file.Language)
-		var fileStringConstants map[string]string
-		if fileNeedsRouteScan || fileNeedsHTTPScan {
-			fileStringConstants = constantsByFile.forFile(file.Path, content)
-		}
-		var routeSymbolsByID map[string]SymbolRecord
-		var maskedLines []string
-		if fileNeedsRouteScan {
-			if spans := goRouteMasks[file.Path]; len(spans) > 0 {
-				maskedLines = strings.Split(goRouteMaskContent(content, spans), "\n")
-			}
-			routeSymbolsByID = map[string]SymbolRecord{}
-			for _, symbol := range currentFileSymbols {
-				routeSymbolsByID[symbol.ID] = symbol
-			}
-		}
-		var phpPropTypes map[string]string
-		if file.Language == "PHP" && spec.callResolution == "full" {
-			// Property types are declared at the class level, outside any
-			// method's block: collect them once per file so property-receiver
-			// calls (`$this->prop->method()`) can resolve.
-			phpPropTypes = phpPropertyTypes(content)
-		}
-		var hsImports haskellFileImports
-		if file.Language == "Haskell" && fileNeedsCallScan {
-			// Import declarations live at the top of the file, outside any
-			// binding's block: parse them once per file so qualified
-			// applications (`Utils.fn` via `import qualified ... as Utils`)
-			// and imported bare names can resolve.
-			hsImports = haskellImports(content)
-		}
-		var ocamlOpenedModules []string
-		var ocamlOpenedCallables map[string]bool
-		var ocamlOpenedReferences map[string]bool
-		if file.Language == "OCaml" && fileNeedsCallScan {
-			ocamlOpenedModules = ocamlOpenModules(content)
-			ocamlOpenedCallables = ocamlOpenedCallableNames(ocamlOpenedModules, symbolsByShortName)
-			ocamlOpenedReferences = ocamlOpenedCallableReferenceNames(ocamlOpenedModules, symbolsByShortName)
-		}
-		var kotlinPropTypes map[string]string
-		if file.Language == "Kotlin" && spec.callResolution == "full" {
-			// Kotlin property types live at the class level too (primary
-			// constructor val/var parameters, modifier-prefixed declarations
-			// and factory initializers): collect them once per file so
-			// property-receiver calls (`taskQueue.execute(...)`) can resolve.
-			kotlinPropTypes = kotlinPropertyTypes(content, returnTypesBySymbolNameAndFile)
-			for name, typeName := range kotlinFieldInitializerTypes(content, recordsByFile[file.Path]) {
-				if existing, ok := kotlinPropTypes[name]; !ok || existing == typeName {
-					kotlinPropTypes[name] = typeName
-				} else {
-					delete(kotlinPropTypes, name)
-				}
-			}
-		}
-		var typeScriptPropTypes map[string]string
-		if file.Language == "TypeScript" && spec.callResolution == "full" {
-			// TypeScript class-property receivers are commonly typed by Angular
-			// DI initializers (`private router = inject(Router)`) or field
-			// annotations outside the method body. Collect those once per file
-			// and let receiverCallRelations apply the usual shadowing rules.
-			typeScriptPropTypes = typeScriptPropertyTypes(content, recordsByFile[file.Path])
-		}
-		var fsharpModulePathBySymbolID map[string]string
-		var fsharpDeclaredModulePaths map[string]bool
-		var fsharpShadowBindings []fsharpShadowBinding
-		if file.Language == "F#" && fileNeedsCallScan {
-			fsharpModulePathBySymbolID, fsharpDeclaredModulePaths = fsharpProjectModulePathBySymbolID, fsharpProjectDeclaredModulePaths
-			// Module abbreviations and value bindings are file-scoped, so this
-			// is read per file rather than merged into the project-wide map.
-			// They keep their positions: which of them shadows a qualifier is a
-			// question each call block answers for itself, below.
-			fsharpShadowBindings = fsharpFileShadowBindings(content)
-		}
-		var fsharpCallableNames map[string]bool
-		if file.Language == "F#" && fileNeedsCallScan {
-			// The names a bare juxtaposition call may name: this file's own
-			// callables, plus those an `open` brings into scope unqualified.
-			// Computed once per file rather than per symbol.
-			fsharpCallableNames = fsharpFileCallableNames(currentFileSymbols)
-			for name := range fsharpOpenedCallableNames(fsharpOpenedModules(content), symbolsByShortName) {
-				fsharpCallableNames[name] = true
-			}
-		}
-		var jsSymbolNamespaces map[string]string
-		var jsScan *jsScanState
-		var collisions jsCallCollisions
-		var stores *vueStoreScan
-		if fileNeedsCallScan && (file.Language == "JavaScript" || file.Language == "TypeScript") {
-			// Vue files already use the TypeScript analysis language here.
-			// Share the same scope scan for namespace receivers and bare
-			// calls that may shadow imports, including setup store calls.
-			var jsScanErr error
-			stores = vueStoreImports(file.Path, callImports, jsAliases, symbolsByShortName, recordsByFile)
-			var specs *jsSpecScan
-			if specModules != nil {
-				specs = newJSSpecScan(importsByName, specAliases, specModules)
-			}
-			collisions = newJSCallCollisions(currentFileSymbols, importsByName)
-			jsScan, jsScanErr = scanJSWithBindings(ctx, file.Path, content, stores, specs, collisions)
-			if stores != nil && jsScanErr == nil {
-				top, ok := vueComponentRecord(recordsByFile[file.Path])
-				if !ok {
-					top = SymbolRecord{ID: fromID, FilePath: file.Path, Kind: "file"}
-				}
-				stores.emit(jsScan, top, emit)
-			}
-			if specs != nil && jsScanErr == nil {
-				resolve := func(path, module string) string {
-					target, _ := resolveImportSpecPath(path, module, manifestImports, knownFiles, readContent)
-					return target
-				}
-				specs.emit(ctx, file, jsScan, stores, recordsByFile, methodsByContainer, readContent, resolve, emit)
-			}
-			if jsScanErr != nil && recordFailure != nil {
-				// Surface the degraded relation pass the same way entity-phase
-				// parse failures are surfaced, so a timed-out or failed scope
-				// parse is observable instead of silently dropping namespace
-				// call classification for the file.
-				recordFailure(jsScanPartialFailure(file.Path, jsScanErr))
-			}
-			if jsScan.depthTruncated && recordFailure != nil {
-				// A relation-phase walk stopped at the depth limit. Reported
-				// separately from jsScanErr because it is a PARTIAL result, not
-				// a failed parse: the scope state above the limit is real and
-				// still used below. Same code and severity as the entity phase,
-				// so one file truncated in both phases stays one record — but
-				// mergePartialFailures folds this record's effect and detail into
-				// it, because the loss described here (calls not classified) is
-				// not the entity phase's loss (declarations not extracted).
-				recordFailure(jsScanDepthPartialFailure(file.Path))
-			}
-			// Without namespaces there is nothing to map: every namespace-call
-			// consumer below is gated on jsNamespaceCalls entries, which require
-			// scanned namespaces, so skipping the per-symbol declaration matching
-			// on namespace-less files (the overwhelming majority) is free.
-			if len(jsScan.namespaces) > 0 {
-				jsSymbolNamespaces = jsNamespaceBySymbolID(content, currentFileSymbols, jsScan.namespaces)
-			}
-		}
-		if jsScan != nil && len(jsScan.renders) > 0 {
-			renders := jsScan.renderCalls(workerCtx, file.Path, currentFileSymbols, symbolsByShortName, manifestImports, knownFiles, readContent, spec.includeEvidence)
-			if len(renders.edges) > 0 {
-				original := emit
-				emit = func(r RelationRecord) { renders.merge(&r); original(r) }
-				defer renders.flush(original)
-			}
-		}
-		scopedCalls := jsScan.scopedUses(currentFileSymbols, importsByName, collisions)
-		// Factory calls are emitted separately. A shadowed import can only
-		// resolve to local declarations visible at the actual call sites.
-		storeLocalTargets := func(from SymbolRecord, owner, name string) []resolvedCallTarget {
-			use := scopedCalls[owner][name]
-			if use == nil {
-				return resolveCallTargets(name, from, nil, currentFileSymbols, nil, false)
-			}
-			var targets []resolvedCallTarget
-			for _, local := range use.locals {
-				targets = append(targets, resolvedCallTarget{SymbolRecord: local, Confidence: 0.92, Reason: "direct call expression resolved to same-file symbol", Resolution: "exact", Scope: "file"})
-			}
-			return targets
-		}
-		resolveCall := func(name string, from SymbolRecord, raw []SymbolRecord, modules [][]string, imports map[string][]string, methods bool, offsets []int) []resolvedCallTarget {
-			owner := from.ID
-			if from.Kind == "component" || from.Kind == "file" {
-				owner = ""
-			}
-			use := scopedCalls[owner][name].at(offsets)
-			sameFile := currentFileSymbols
-			var targets []resolvedCallTarget
-			if use != nil {
-				for _, s := range use.locals {
-					targets = append(targets, resolvedCallTarget{
-						SymbolRecord: s, Confidence: 0.92,
-						Reason:     "direct call expression resolved to same-file symbol",
-						Resolution: "exact", Scope: "file",
-					})
-				}
-				if !use.imported {
-					return targets
-				}
-				sameFile = nil
-			}
-			resolved := resolveCallTargetsWithRawImport(name, from, callCandidates(from, name), raw, modules, sameFile, imports, methods)
-			if len(targets) == 0 {
-				return resolved
-			}
-			return append(targets, resolved...)
-		}
-		var swiftTypes swiftFileTypes
-		if file.Language == "Swift" && spec.callResolution == "full" {
-			// Swift stored-property types and enum-case payload types live at
-			// the type level, outside any method's block: collect them once per
-			// file so property receivers (`self._buffer!.discardReadBytes()`)
-			// and enum-case pattern bindings (`case .available(var buffer):`)
-			// can resolve.
-			swiftTypes = swiftFileTypeInfo(content)
-		}
-		emitChannels := func(from SymbolRecord, events []channelEvent) {
-			for _, event := range events {
-				if !spec.emits(event.Relation) {
-					continue
-				}
-				emit(RelationRecord{
-					RecordType:    "relation",
-					FromID:        from.ID,
-					ToID:          externalID("channel", event.Name),
-					Type:          event.Relation,
-					Confidence:    0.6,
-					Reason:        "event/channel name detected by emit/listen pattern",
-					RelationScope: "external",
-					Resolution:    "pattern",
-					TargetKind:    "channel",
-					Evidence: []Evidence{{
-						Kind:      "channel_call_site",
-						FilePath:  from.FilePath,
-						StartLine: from.StartLine,
-						EndLine:   from.EndLine,
-						Detail:    event.Name,
-					}},
-					WarningCodes: []string{"WEAK_PATTERN"},
-				})
-			}
-		}
-		var renders vueRenders
-		if vueRaw != "" && fileNeedsCallScan {
-			if owner, ok := vueComponentRecord(recordsByFile[file.Path]); ok {
-				renders = templates.scan(workerCtx, owner, vueRaw, content, jsScan, stores, emit, emitChannels)
-			}
-		}
-		vuexFile := vuex != nil && needsCallScan && jsImporterExtension(filepath.Ext(file.Path))
-		var vuexBindings map[string]vuexBinding
-		if vuexFile {
-			vuexBindings = vuexMapBindings(content)
-		}
-		// emitVuexCalls links the store members a block reaches by string, from a
-		// symbol's own block or, for the top-level pass, from the file or component.
-		emitVuexCalls := func(from SymbolRecord, block string) {
-			scope := file.Path
-			if vuex.namespaceOf[from.ID] != "" {
-				scope = from.ID
-			}
-			for _, call := range vuex.callsIn(scope, block, vuexBindings) {
-				if call.target.ID == from.ID {
-					continue
-				}
-				scope := "file"
-				if call.target.FilePath != file.Path {
-					scope = "module"
-				}
-				emit(RelationRecord{
-					RecordType:    "relation",
-					FromID:        from.ID,
-					ToID:          call.target.ID,
-					Type:          "CALLS",
-					Confidence:    0.7,
-					Reason:        "Vuex dispatch, commit, getter or map-helper string names the store member",
-					RelationScope: scope,
-					Resolution:    "pattern",
-					TargetKind:    "symbol",
-					Evidence: []Evidence{{
-						Kind:      "store_call_site",
-						FilePath:  file.Path,
-						StartLine: from.StartLine,
-						EndLine:   from.EndLine,
-						Detail:    call.detail,
-					}},
-					WarningCodes: []string{},
-				})
-			}
-		}
-		for _, from := range currentFileSymbols {
-			if shouldStop() {
-				return result
-			}
-			block := relationBlockFromLines(lines, from)
-			if file.Language == "JavaScript" || file.Language == "TypeScript" || file.Language == "Julia" {
-				if exact, ok := exactSymbolSource(content, from); ok {
-					block = exact
-				}
-			}
-			if fileNeedsCallScan && !typeLikeKind(from.Kind) && file.Language == "Erlang" {
-				// Erlang call sites carry information the generic scanner cannot
-				// use: a bare call is module-local by language rule, and a remote
-				// `mod:fun(...)` call names the target module explicitly (module
-				// `mod` lives in `mod.erl` by convention). A dedicated scanner
-				// also keeps Erlang's variables (capitalized), `?MACRO(...)`
-				// expansions, and `%` comments out of the call-name set.
-				for _, r := range erlangCallRelations(from, block, currentFileSymbols, symbolsByShortName) {
-					emit(r)
-				}
-			} else if fileNeedsCallScan && !typeLikeKind(from.Kind) && file.Language == "OCaml" {
-				// OCaml applies functions by juxtaposition (`Mod.fn arg`), so
-				// the generic `name(` scanner sees almost no OCaml call sites;
-				// a dedicated scanner reads applications directly and uses the
-				// module qualifier (module `Mod` lives in `mod.ml` by language
-				// convention) to resolve targets. Interfaces (`.mli`) contain
-				// only type mentions, and a nested module's block spans its
-				// members' bodies, so both are skipped rather than misread.
-				if from.Kind != "module" && ocamlCallScanFile(file.Path) {
-					for _, r := range ocamlCallRelations(from, block, currentFileSymbols, symbolsByShortName, ocamlOpenedModules, ocamlOpenedCallables, ocamlOpenedReferences) {
-						emit(r)
-					}
-				}
-			} else if fileNeedsCallScan && !typeLikeKind(from.Kind) && file.Language == "Haskell" {
-				// Haskell applies functions by whitespace (`fn arg`, `fn $
-				// arg`, `Alias.fn arg`), so the generic `name(` scanner sees
-				// almost no Haskell call sites; a dedicated scanner reads
-				// applications directly, resolves qualified names through the
-				// file's import aliases, and resolves bare names against
-				// same-file bindings and the import section.
-				for _, r := range haskellCallRelations(from, block, currentFileSymbols, symbolsByShortName, hsImports) {
-					emit(r)
-				}
-			} else if fileNeedsCallScan && !typeLikeKind(from.Kind) {
-				callBlock := block
-				if file.Language == "F#" && from.Kind == "module" {
-					// A module's block spans its members, so scanning it whole
-					// credits the module with the calls its FUNCTIONS make.
-					// Its own initialisation code is what is left once those
-					// are blanked out, and it is the only scan that can see it.
-					callBlock = fsharpModuleInitBlock(lines, from, currentFileSymbols)
-				}
-				if file.Language == "Rust" {
-					callBlock = stripRustCodegenMacroBodies(block)
-				}
-				if file.Language == "C#" {
-					// Multi-line verbatim/raw string bodies (SQL blocks and the
-					// like) survive the generic stripper's line-scoped string
-					// masking and would register as call sites.
-					callBlock = maskCSharpTextBlocks(block)
-				}
-				if file.Language == "Swift" {
-					// Multiline string bodies ("""...""") likewise survive the
-					// line-scoped masking and would register as call sites.
-					callBlock = maskSwiftMultilineStrings(block)
-				}
-				if file.Language == "Groovy" {
-					// Triple-quoted, slashy, and interpolated string bodies
-					// survive the generic line-scoped masking and would
-					// register as call sites.
-					callBlock = maskGroovyLiteralsAndComments(block)
-				}
-				callNames := callLikeIdentifiers(callBlock, file.Language)
-				// Restore suppressed names only at actual calls to the local
-				// declaration. A parameter or inner binding has no such target.
-				for name, use := range scopedCalls[from.ID] {
-					if len(use.locals) > 0 && callNameIgnored("", 0, name, file.Language) {
-						callNames[name] = struct{}{}
-					}
-				}
-				jsCallableArgumentOnly := map[string]bool{}
-				jsNamespaceCalls := map[string]struct{}{}
-				fsharpCallQualifiers := map[string]map[string]struct{}{}
-				var juliaLocalBindings map[string]struct{}
-				if file.Language == "Julia" {
-					callNames = juliaCallIdentifiers(callBlock)
-					if len(callNames) > 0 && from.Kind == "method" && !from.Local && from.ContainerID != "" {
-						juliaLocalBindings = juliaLocalBindingNames(ctx, callBlock)
-					}
-				}
-				if file.Language == "Rust" {
-					for name := range rustTurbofishCallIdentifiers(callBlock) {
-						callNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "Ruby" {
-					// Ruby method names may end in `!`/`?` and are commonly called
-					// without parentheses; the generic scanner misses both.
-					for name := range rubySuffixedCallIdentifiers(callBlock) {
-						callNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "Kotlin" {
-					// Kotlin trailing-lambda calls (`runTask { ... }`) carry no
-					// parentheses, so the generic `name(` scanner never sees
-					// them.
-					for name := range kotlinBareLambdaCallIdentifiers(callBlock) {
-						callNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "Groovy" {
-					// Groovy command expressions (`visitType p.type`,
-					// `print 'x'`) likewise carry no parentheses. callBlock is
-					// already Groovy-masked above.
-					for name := range groovyCommandCallIdentifiers(callBlock) {
-						callNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "JavaScript" || file.Language == "TypeScript" {
-					// Same-file namespaces (`Parser.parseSourceFile(...)`) are kept
-					// qualified so duplicate terminal names in other namespaces cannot
-					// steal the edge. Imported and ordinary object receivers are handled
-					// by their receiver-aware resolution paths below. Shadowing and
-					// namespace context come from the AST-derived scan state at each
-					// call site's own position.
-					for name := range jsScan.namespaceCallsForSymbol(from) {
-						callNames[name] = struct{}{}
-						jsNamespaceCalls[name] = struct{}{}
-					}
-					for name := range jsCallableArgumentIdentifiers(callBlock) {
-						if _, directCall := callNames[name]; !directCall {
-							jsCallableArgumentOnly[name] = true
-						}
-						callNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "F#" {
-					// F# module-qualified calls (`UpdateProcess.SmartInstall(...)`,
-					// `LoadingScripts.ScriptGeneration.constructScriptsFromData(...)`)
-					// hide the target behind a dotted path; forward pipes
-					// (`value |> normalize`) apply a function by juxtaposition, with
-					// no dot and no parentheses, so neither the dotted scanners nor
-					// the generic `name(` one sees them. Resolution matches on the
-					// name, but the qualifier is kept so a call naming a module this
-					// file declares stays inside it.
-					masked := maskFSharpBlockComments(callBlock)
-					// Shadowing is lexical AND ordered, so it is answered per
-					// call SITE: only the file's bindings that reach the line a
-					// call is written on may un-qualify it. A binding local to a
-					// sibling function, written below the block, or written
-					// below the call inside this very block, is not in scope
-					// there and leaves the qualifier alone.
-					fsharpShadowedQualifiers := fsharpShadowsAt(fsharpShadowBindings, masked, from.StartLine)
-					// An unqualified call written with parentheses (`convert(x)`)
-					// has no dot and no pipe, so only the generic scanner above
-					// sees it and it reached no qualifier record. A block holding
-					// both `A.convert(x)` and `convert(x)` was then restricted to
-					// A, and the bare site -- which meant this module's own
-					// `convert` -- resolved to A's. Record the generic names
-					// first, unqualified, exactly as a bare pipe target is
-					// recorded, so both spellings of a bare call clear the
-					// restriction alike. They are read from the masked block for
-					// the same reason the targets are: a call inside `(* ... *)`
-					// is not a call site.
-					for name := range callLikeIdentifiers(masked, file.Language) {
-						// A bare spelling carries no qualifier to shadow, so no
-						// binding can change what it records.
-						recordFSharpCallQualifier(fsharpCallQualifiers, fsharpDeclaredModulePaths, nil, name, name)
-					}
-					for target, offsets := range fsharpCallTargetSites(masked) {
-						name := lastDottedCallSegment(target)
-						if name == "" {
-							continue
-						}
-						callNames[name] = struct{}{}
-						// One record per SIGHTING: the same spelling written
-						// above and below a binding of its head is two call
-						// sites with two different answers.
-						for _, offset := range offsets {
-							recordFSharpCallQualifier(fsharpCallQualifiers, fsharpDeclaredModulePaths, fsharpShadowedQualifiers(offset), name, target)
-						}
-					}
-					// Plain juxtaposition (`add ledger amount`) is F#'s ordinary
-					// call syntax and has neither a dot, a pipe nor parentheses
-					// to mark it. Whitespace alone does not say which of several
-					// adjacent names is the one being applied, so the scan is
-					// restricted to names that are callable bindings in this
-					// file — an unrecognized name is never guessed into a call.
-					for name := range fsharpJuxtapositionCallIdentifiers(callBlock, fsharpCallableNames) {
-						callNames[name] = struct{}{}
-						// Juxtaposition is a bare spelling just like convert(x).
-						// Keep it beside any A.convert sighting with the same
-						// terminal name instead of inheriting A's restriction.
-						recordFSharpCallQualifier(fsharpCallQualifiers, fsharpDeclaredModulePaths, nil, name, name)
-					}
-				}
-				if file.Language == "Lua" {
-					// Lua table/module calls (`vim.split(...)`, `M.joinpath(...)`)
-					// are dotted or colon-qualified; the generic scanner drops the
-					// final segment because it follows a selector.
-					for name := range luaDottedCallIdentifiers(callBlock) {
-						callNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "Zig" {
-					// Zig code frequently calls imported analyzer helpers through
-					// module aliases (`analysis.resolveVarDeclAlias(...)`).
-					for name := range zigDottedCallIdentifiers(callBlock) {
-						callNames[name] = struct{}{}
-					}
-				}
-				if shellCallLanguage(file.Language) {
-					// Shell functions are invoked as bare commands with no
-					// parentheses; the generic scanner sees no call sites at all.
-					for name := range shellCommandCallIdentifiers(callBlock) {
-						callNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "Clojure" || file.Language == "ClojureScript" {
-					// Clojure calls are list heads, usually `(name ...)` or
-					// `(alias/name ...)`, not `name(...)`.
-					for name := range clojureCallIdentifiers(callBlock) {
-						callNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "SQL" {
-					// PostgreSQL function/procedure bodies call routines as
-					// `name(...)` or `schema.name(...)`. The generic scanner
-					// drops schema-qualified calls because of the preceding dot.
-					for name := range sqlCallIdentifiers(callBlock) {
-						callNames[name] = struct{}{}
-					}
-				}
-				callImportsByName := callImports
-				// Python module-qualified dotted calls (`pkg.mod.fn()`) are resolved
-				// by a dedicated, strictly module-scoped path (emitted after the
-				// generic loop below): the generic resolver ignores the module
-				// qualifier and would mis-resolve to an unrelated same-named symbol.
-				var pythonDottedRelations []RelationRecord
-				if file.Language == "Python" {
-					allDotted, externalDotted := pythonDottedCallImportedNames(callBlock, importsByName, pythonImportForms, pythonModuleExists)
-					if len(allDotted) > 0 {
-						pythonDottedRelations = pythonDottedCallRelations(from, allDotted, externalDotted, importsByName, symbolsByShortName, childNamesByContainer[from.ID])
-					}
-				}
-				for _, name := range sortedKeysOf(callNames) {
-					if scopedCalls != nil && scopedCalls[from.ID][name] == nil && len(importsByName[name]) != 0 && jsNestedDeclaration(from, name, currentFileSymbols) {
-						continue
-					}
-					if stores.handledFactory(from.ID, name) && scopedCalls[from.ID][name] == nil {
-						continue
-					}
-					if name == from.Name && !pythonBareScopes.methodCallsName(from, name, symbolsByShortName[name]) && !jsMethodCallsImport(from, callBlock, importsByName) {
-						continue
-					}
-					inputs := callInputs(name, from, callImportsByName)
-					rawCandidates := inputs.rawCandidates
-					rawImportModuleSets := inputs.rawImportModuleSets
-					importsForCall := inputs.imports
-					var pythonAliasTargets []resolvedCallTarget
-					var pythonAliasExternal []RelationRecord
-					pythonGenericAllowed := inputs.genericAllowed
-					if file.Language == "Python" {
-						// The raw FFI exception is valid only for imports visible at an
-						// unshadowed AST call site in this callable. Ordinary filtered
-						// resolution keeps its established file-level map when scope
-						// analysis is incomplete; that incomplete view may only disable
-						// the raw cross-language exception, never ordinary imports.
-						if pythonBareScopes.complete {
-							pythonAliasTargets, pythonAliasExternal, _ = resolvePythonAliasImportTargets(name, from, pythonBareScopes.importContexts(from, name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
-						} else {
-							rawCandidates = nil
-							if contexts := pythonIncompleteAliases[name]; len(contexts) > 0 {
-								pythonAliasExternal = pythonAliasExternalCallRelations(from, contexts)
-								pythonGenericAllowed = false
-							}
-						}
-					}
-					// A container's block spans its members' definition lines, which
-					// look like calls (e.g. `def validate(self):`). Skip the names of
-					// direct children so a class is not credited with calling its own
-					// methods; the real call site lives in the calling function.
-					if childNamesByContainer[from.ID][name] && scopedCalls[from.ID][name] == nil {
-						continue
-					}
-					var targets []resolvedCallTarget
-					suppressExternal := false
-					if stores.pinia(name) {
-						// The import was shadowed. Preserve same-file callable
-						// resolution without falling back to the hidden import.
-						targets = storeLocalTargets(from, from.ID, name)
-						suppressExternal = true
-					} else if file.Language == "Python" && !pythonGenericAllowed {
-						suppressExternal = true
-					} else if _, namespaceCall := jsNamespaceCalls[name]; namespaceCall {
-						// Same-file namespace members first, then members of a
-						// merged same-file value declaration, then the terminal-name
-						// fallback for namespaces reopened in another file. Shadowed
-						// receiver roots never reach jsNamespaceCalls, so the
-						// fallback stays scope-accurate; self-calls and the caller's
-						// own member names stay excluded from it, matching the
-						// bare-name path.
-						targets = resolveJSNamespaceCallChain(name, from, currentFileSymbols, jsSymbolNamespaces, symbolsByShortName, foreignJSNamespaceOf, func(terminal string) bool {
-							return terminal == from.Name || childNamesByContainer[from.ID][terminal]
-						})
-					} else if quals := fsharpResolvableQualifiers(fsharpCallQualifiers[name]); len(quals) > 0 {
-						// One resolution per SPELLING, not one per name: with both
-						// `A.convert` and `B.convert` written in this caller, a single
-						// entry had to pick one module or neither, and picking neither
-						// left `resolveCallTargets` choosing the same-file definition
-						// nearest the call site -- one real call dropped and the
-						// survivor decided by line distance rather than by what was
-						// written. A bare sighting is a spelling too, resolved
-						// unrestricted BESIDE the qualified ones rather than
-						// cancelling them. Targets are de-duplicated because two
-						// qualifiers may name the same module by different relative
-						// paths, and because a bare and a qualified sighting can agree.
-						seenTargets := map[string]bool{}
-						for _, qualifier := range quals {
-							for _, to := range resolveCallTargets(name, from,
-								fsharpQualifiedScope(symbolsByShortName[name], qualifier, fsharpModulePathBySymbolID[from.ID], fsharpModulePathBySymbolID, fsharpDeclaredModulePaths),
-								fsharpQualifiedScope(currentFileSymbols, qualifier, fsharpModulePathBySymbolID[from.ID], fsharpModulePathBySymbolID, fsharpDeclaredModulePaths),
-								callImportsByName, false) {
-								if seenTargets[to.ID] {
-									continue
-								}
-								seenTargets[to.ID] = true
-								targets = append(targets, to)
-							}
-						}
-					} else {
-						targets = resolveCall(name, from, rawCandidates, rawImportModuleSets, importsForCall, false, nil)
-						juliaTargets, found, blocked := resolveJuliaSameContainerMethodCallTargets(name, from, currentFileSymbols, juliaLocalBindings)
-						genericSameContainerType := len(targets) == 1 && typeLikeKind(targets[0].Kind) &&
-							targets[0].FilePath == from.FilePath && targets[0].ContainerID == from.ContainerID
-						if blocked {
-							targets = nil
-							suppressExternal = true
-						} else if found && !genericSameContainerType {
-							targets = juliaTargets
-							suppressExternal = len(juliaTargets) == 0
-						}
-					}
-					normalTargets := targets
-					if file.Language == "Python" {
-						targets = unionResolvedCallTargets(normalTargets, pythonAliasTargets)
-					}
-					for _, to := range targets {
-						// A bare identifier passed as an argument may be a callback, but
-						// it is not a construction. Keep callback discovery additive while
-						// preventing `fn(input)` from linking the argument `input` to an
-						// unrelated same-named type alias.
-						if jsCallableArgumentOnly[name] && typeLikeKind(to.Kind) {
-							continue
-						}
-						// Call to a type (class/struct/...) is a constructor/conversion, not a
-						// callable->callable call: keep it as CONSTRUCTS for agents, out of CALLS.
-						relType := "CALLS"
-						if typeLikeKind(to.Kind) {
-							relType = "CONSTRUCTS"
-						}
-						emit(RelationRecord{
-							RecordType:    "relation",
-							FromID:        from.ID,
-							ToID:          to.ID,
-							Type:          relType,
-							Confidence:    to.Confidence,
-							Reason:        to.Reason,
-							RelationScope: to.Scope,
-							Resolution:    to.Resolution,
-							TargetKind:    "symbol",
-							Evidence: []Evidence{{
-								Kind:      "call_site",
-								FilePath:  from.FilePath,
-								StartLine: from.StartLine,
-								EndLine:   from.EndLine,
-								Detail:    name,
-							}},
-							WarningCodes: []string{},
-						})
-					}
-					if len(targets) == 0 && file.Language == "Kotlin" && spec.callResolution == "full" {
-						// A bare call inside a Kotlin extension-function body
-						// (`fun ApplicationCall.respondResource(...)` calling
-						// `resolveResource(...)`) dispatches on the implicit
-						// extension receiver: resolve it against the receiver
-						// type's members and matching extension functions.
-						if to, reason, ok := kotlinImplicitReceiverCallTarget(from, name, methodsByContainer, superContainerByID, symbolsByShortName); ok {
-							scope := "file"
-							if to.FilePath != from.FilePath {
-								scope = "module"
-							}
-							emit(RelationRecord{
-								RecordType:    "relation",
-								FromID:        from.ID,
-								ToID:          to.ID,
-								Type:          "CALLS",
-								Confidence:    0.8,
-								Reason:        reason,
-								RelationScope: scope,
-								Resolution:    "type_inferred",
-								TargetKind:    "symbol",
-								Evidence: []Evidence{{
-									Kind:      "call_site",
-									FilePath:  from.FilePath,
-									StartLine: from.StartLine,
-									EndLine:   from.EndLine,
-									Detail:    name,
-								}},
-								WarningCodes: []string{},
-							})
-							continue
-						}
-					}
-					if file.Language == "Python" {
-						for _, relation := range pythonAliasExternal {
-							emit(relation)
-						}
-						if pythonGenericAllowed && len(normalTargets) == 0 && !suppressExternal {
-							for _, relation := range importedExternalCallRelationsForName(from, name, importsForCall[name]) {
-								emit(relation)
-							}
-						}
-					} else if len(targets) == 0 && !suppressExternal {
-						for _, relation := range importedExternalCallRelationsForName(from, name, importsForCall[name]) {
-							emit(relation)
-						}
-					}
-				}
-				if pythonBareScopes != nil && pythonBareScopes.complete && needsReceiverCalls {
-					pythonBareScopes.attributes.relations(from, symbolsByShortName, emit)
-				}
-				for _, relation := range pythonDottedRelations {
-					emit(relation)
-				}
-			}
-			callableSymbol := !typeLikeKind(from.Kind)
-			// One stripped copy of this symbol, read by every generic scanner
-			// below. Behind the union of their guards, and behind the callable
-			// test all of them apply, so a profile that runs none of them and a
-			// symbol none of them look at both still cost nothing.
-			var body symbolBody
-			if callableSymbol && (needsAsyncCalls || needsDataFlow || needsFields || spec.callResolution == "full") {
-				body = newRelationSymbolBody(block, file.Language, spec)
-			}
-			if needsAsyncCalls && callableSymbol {
-				asyncSites := asyncCallSites(body)
-				for _, name := range sortedKeysOf(asyncSites) {
-					if name == from.Name {
-						continue
-					}
-					inputs := callInputs(name, from, callImports)
-					var targets []resolvedCallTarget
-					if file.Language != "Python" || inputs.genericAllowed {
-						targets = resolveCall(name, from, inputs.rawCandidates, inputs.rawImportModuleSets, inputs.imports, false, asyncSites[name])
-					}
-					if file.Language == "Python" && pythonBareScopes != nil && pythonBareScopes.complete {
-						aliasTargets, _, _ := resolvePythonAliasImportTargets(name, from, pythonBareScopes.importContexts(from, name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
-						targets = unionResolvedCallTargets(targets, aliasTargets)
-					}
-					for _, to := range targets {
-						if typeLikeKind(to.Kind) {
-							continue // construction, not an async call
-						}
-						emit(RelationRecord{
-							RecordType:    "relation",
-							FromID:        from.ID,
-							ToID:          to.ID,
-							Type:          "ASYNC_CALLS",
-							Confidence:    minFloat(to.Confidence, 0.85),
-							Reason:        "async call site resolved to symbol",
-							RelationScope: to.Scope,
-							Resolution:    to.Resolution,
-							TargetKind:    "symbol",
-							Evidence: []Evidence{{
-								Kind:      "async_call_site",
-								FilePath:  from.FilePath,
-								StartLine: from.StartLine,
-								EndLine:   from.EndLine,
-								Detail:    name,
-							}},
-							WarningCodes: []string{},
-						})
-					}
-				}
-			}
-			// A module body cannot hand a value back to a caller and a module has
-			// no parameters to forward, so every flow found in a module's block
-			// (which spans its members) belongs to a member function, and that
-			// member already emits it.
-			if needsDataFlow && callableSymbol && from.Kind != "module" {
-				// Only unscoped callees can share a name-only target cache.
-				// Distinct evidence for a shadowed name can reach different sites.
-				var flowTargets map[string][]resolvedCallTarget
-				if body.facts != nil {
-					flowTargets = map[string][]resolvedCallTarget{}
-				}
-				for _, flow := range returnFlowCalls(body, symbolFlowParameterNames(from), flowSyntaxFor(file.Language)) {
-					if flow.Name == from.Name {
-						continue
-					}
-					scoped := scopedCalls[from.ID][flow.Name] != nil
-					targets, cached := flowTargets[flow.Name]
-					if !cached {
-						inputs := callInputs(flow.Name, from, callImports)
-						if file.Language != "Python" || inputs.genericAllowed {
-							targets = resolveCall(flow.Name, from, inputs.rawCandidates, inputs.rawImportModuleSets, inputs.imports, true, flow.sites)
-						}
-						if file.Language == "Python" && pythonBareScopes != nil && pythonBareScopes.complete {
-							aliasTargets, _, _ := resolvePythonAliasImportTargets(flow.Name, from, pythonBareScopes.importContexts(from, flow.Name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
-							targets = unionResolvedCallTargets(targets, aliasTargets)
-						}
-						if flowTargets != nil && !scoped {
-							flowTargets[flow.Name] = targets
-						}
-					}
-					for _, to := range targets {
-						if flow.Direction == "caller_to_callee" && to.Resolution == "name_only" {
-							continue
-						}
-						fromID, toID := to.ID, from.ID
-						confidenceCap := 0.75
-						if flow.Direction == "caller_to_callee" {
-							fromID, toID = from.ID, to.ID
-							confidenceCap = 0.7
-						}
-						item := Evidence{
-							Kind:      flow.EvidenceKind,
-							FilePath:  from.FilePath,
-							StartLine: from.StartLine,
-							EndLine:   from.EndLine,
-							Detail:    flow.Detail,
-						}
-						stream(scannedRelation{flowTargetFile: to.FilePath, relation: RelationRecord{
-							RecordType:    "relation",
-							FromID:        fromID,
-							ToID:          toID,
-							Type:          "DATA_FLOWS",
-							Confidence:    minFloat(to.Confidence, confidenceCap),
-							Reason:        flow.Reason,
-							RelationScope: to.Scope,
-							Resolution:    to.Resolution,
-							TargetKind:    "symbol",
-							Evidence:      []Evidence{item},
-							WarningCodes:  []string{},
-						}})
-					}
-				}
-			}
-			if fileNeedsServiceScan {
-				// A Go declaration can share a line with another function.
-				// Keep its request literals local to the owning symbol.
-				serviceBlock := block
-				if file.Language == "Go" {
-					if exact, ok := exactSymbolSource(content, from); ok {
-						serviceBlock = exact
-					}
-				}
-				for _, boundary := range serviceBoundaries(from, serviceBlock) {
-					if !spec.emits(boundary.Relation) {
-						continue
-					}
-					emit(RelationRecord{
-						RecordType:    "relation",
-						FromID:        from.ID,
-						ToID:          externalID(boundary.Kind, boundary.Name),
-						Type:          boundary.Relation,
-						Confidence:    boundary.Confidence,
-						Reason:        boundary.Reason,
-						RelationScope: "external",
-						Resolution:    "pattern",
-						TargetKind:    boundary.Kind,
-						Evidence: []Evidence{{
-							Kind:      boundary.EvidenceKind,
-							FilePath:  from.FilePath,
-							StartLine: from.StartLine,
-							EndLine:   from.EndLine,
-							Detail:    boundary.Name,
-						}},
-						WarningCodes: boundary.WarningCodes,
-					})
-				}
-			}
-			if fileNeedsRouteScan {
-				routeBlock := block
-				if maskedLines != nil {
-					routeBlock = relationBlockFromLines(maskedLines, from)
-				}
-				if file.Language == "JavaScript" || file.Language == "TypeScript" {
-					routeBlock = maskJSClientCalls(routeBlock, clientVerbs, from)
-				}
-				for _, route := range routeLiteralsForSymbol(file.Path, content, routeBlock, from, routeSymbolsByID, fileStringConstants) {
-					if _, ok := handledRoutes[route]; ok {
-						continue
-					}
-					relation := RelationRecord{
-						RecordType:    "relation",
-						FromID:        from.ID,
-						ToID:          externalID("route", route),
-						Type:          "HANDLES_ROUTE",
-						Confidence:    0.7,
-						Reason:        "route-like string literal found inside handler symbol",
-						RelationScope: "external",
-						Resolution:    "pattern",
-						TargetKind:    "route",
-						Evidence: []Evidence{{
-							Kind:      "route_literal",
-							FilePath:  from.FilePath,
-							StartLine: from.StartLine,
-							EndLine:   from.EndLine,
-							Detail:    route,
-						}},
-						WarningCodes: []string{},
-					}
-					emit(relation)
-					result.routeHandlers = append(result.routeHandlers, routeHandlerEntry{route: route, handler: from})
-				}
-			}
-			if fileNeedsHTTPScan && callableSymbol {
-				for _, call := range httpCallsWithConstants(block, fileStringConstants) {
-					confidence := 0.7
-					if call.Absolute {
-						confidence = 0.6 // host ignored; cross-service path match is weaker
-					}
-					relation := RelationRecord{
-						RecordType:    "relation",
-						FromID:        from.ID,
-						ToID:          externalID("route", call.Path),
-						Type:          "HTTP_CALLS",
-						Confidence:    confidence,
-						Reason:        "outbound HTTP client call to " + call.Method + " " + call.Path,
-						RelationScope: "external",
-						Resolution:    "pattern",
-						TargetKind:    "route",
-						Evidence: []Evidence{{
-							Kind:      "http_call_site",
-							FilePath:  from.FilePath,
-							StartLine: from.StartLine,
-							EndLine:   from.EndLine,
-							Detail:    call.Method + " " + call.Path,
-						}},
-						WarningCodes: []string{},
-					}
-					emit(relation)
-					result.httpCalls = append(result.httpCalls, httpCallEntry{route: call.Path, relation: relation})
-				}
-			}
-			// A variable whose value is an object (a mixin, an options object)
-			// encloses the methods that make the calls; they are the callers.
-			if vuexFile && !typeLikeKind(from.Kind) && from.Kind != "variable" {
-				emitVuexCalls(from, block)
-			}
-			if fileNeedsChannelScan {
-				// A store dispatch in a JS/TS mixin is a Vuex call just as it
-				// is in the component. Keep generic dispatch in other projects.
-				if vueFile || vuexFile {
-					emitChannels(from, vueChannelEvents(block))
-				} else {
-					emitChannels(from, channelEvents(block))
-				}
-				// NestJS microservice handlers declare their transport channel via
-				// an @MessagePattern/@EventPattern decorator rather than a runtime
-				// .on()/.subscribe() call, so the generic channelEvents scan misses
-				// them. They are the consumer side of the transport, so emit them as
-				// LISTENS_ON; the emitter side (client.emit/client.send) is picked up
-				// by the generic emit scan and matched on the shared channel name.
-				if spec.emits("LISTENS_ON") && !typeLikeKind(from.Kind) && jsLikeExtension(filepath.Ext(file.Path)) {
-					for _, channel := range nestJSMessagePatternChannelsAroundSymbol(content, from) {
-						emit(RelationRecord{
-							RecordType:    "relation",
-							FromID:        from.ID,
-							ToID:          externalID("channel", channel),
-							Type:          "LISTENS_ON",
-							Confidence:    0.7,
-							Reason:        "NestJS @MessagePattern/@EventPattern handler",
-							RelationScope: "external",
-							Resolution:    "pattern",
-							TargetKind:    "channel",
-							Evidence: []Evidence{{
-								Kind:      "message_pattern_decorator",
-								FilePath:  from.FilePath,
-								StartLine: from.StartLine,
-								EndLine:   from.EndLine,
-								Detail:    channel,
-							}},
-							WarningCodes: []string{},
-						})
-					}
-				}
-			}
-			// The receiver pass resolves `recv.method(...)` and is a second
-			// producer of CALLS, so it takes the same language gate as the
-			// bare-name scan above: without it an inventory-only `document`
-			// symbol still reached it and matched a `x.y(...)` shape anywhere
-			// in the file against another language's methods.
-			if spec.callResolution == "full" && callExtractionLanguage(file.Language) {
-				owners := vueOwners[from.ID]
-				external := len(owners) > 0
-				if !external {
-					owners = []string{from.ContainerID}
-				}
-				send := emit
-				if len(owners) > 1 {
-					seen := map[[2]string]bool{}
-					send = func(r RelationRecord) {
-						key := [2]string{r.Type, r.ToID}
-						if !seen[key] {
-							seen[key] = true
-							emit(r)
-						}
-					}
-				}
-				for _, owner := range owners {
-					receiver := from
-					receiver.ContainerID = owner
-					if from.vue.componentMember() && (vueFile || external) {
-						vueOptionRelations(from, block, methodsByContainer[owner], send)
-					}
-					for _, r := range receiverCallRelations(receiver, body, methodsByContainer, superContainerByID, implementersByContainer, symbolsByShortName, returnTypesBySymbolNameAndFile, returnTypesBySymbolNameAndDir, importsByName, manifestImports.goModules, goFileImportIndex, pkgVarTypesByDir[filepath.ToSlash(filepath.Dir(file.Path))], phpPropTypes, kotlinPropTypes, typeScriptPropTypes, fieldsByContainer, swiftTypes) {
-						send(r)
-					}
-				}
-				for _, r := range importedReceiverCallRelations(from, body, importsByName, symbolsByShortName, goFileImportIndex.dispatch) {
-					emit(r)
-				}
-			}
-			if needsFields {
-				for _, r := range fieldAccessRelations(from, body, fieldsByContainer, symbolsByShortName) {
-					emit(r)
-				}
-			}
-		}
-
-		// Erlang has no top-level call expressions: everything outside function
-		// bodies is a module attribute, and attribute payloads like
-		// `-spec name(...)` or `-export([...])` are declarations that would
-		// register as bogus file->function call sites. OCaml is skipped for
-		// the mirror-image reason: expression code lives in `let` bindings
-		// (extracted as symbols and scanned by the dedicated OCaml pass), so
-		// what remains at top level is declarations — opens, type definitions,
-		// signatures — whose `name (` sequences are type syntax, not calls.
-		// Haskell matches the same shape: all expressions live in top-level
-		// bindings (extracted as symbols and scanned by the dedicated Haskell
-		// pass), and what remains at top level — module/export lists, imports
-		// like `hiding (doesFileExist)`, class/instance heads — would only
-		// register bogus file->symbol call sites.
-		if fileNeedsCallScan && file.Language != "Erlang" && file.Language != "OCaml" && file.Language != "Haskell" {
-			topLevelSource := topLevelBlockFromLines(lines, currentFileSymbols)
-			if jsScan != nil {
-				// Byte-exact complement of the per-symbol scans: a JS/TS call
-				// sharing a line with a declaration (`export function f() {}
-				// helper();`) is outside every symbol's byte range, so it must
-				// stay visible to the top-level scan instead of vanishing with
-				// the line-granular mask.
-				topLevelSource = jsScan.topLevelBlock(content, currentFileSymbols)
-			}
-			topLevel := stripDeclarationOnlyCallSignatures(file.Language, topLevelSource)
-			if file.Language == "Rust" {
-				topLevel = stripRustCodegenMacroBodies(topLevel)
-			}
-			if file.Language == "Groovy" {
-				// Multi-line string bodies at script level would otherwise
-				// register as top-level call sites.
-				topLevel = maskGroovyLiteralsAndComments(topLevel)
-			}
-			if strings.TrimSpace(topLevel) != "" {
-				fileSource := SymbolRecord{
-					ID:       fileID(repoKey, file.Path),
-					Kind:     "file",
-					Name:     filepath.Base(file.Path),
-					FilePath: file.Path,
-					Language: file.Language,
-				}
-				if vueFile {
-					// A component's top-level script runs as the component's own
-					// setup, so its calls belong to the component, as a function
-					// component's calls belong to that function.
-					if component, ok := vueComponentRecord(recordsByFile[file.Path]); ok {
-						fileSource = component
-						fileSource.Language = file.Language
-						if fileNeedsChannelScan {
-							emitChannels(fileSource, vueChannelEvents(topLevel))
-						}
-					}
-				}
-				// Store strings outside any declaration: a <script setup> body's own
-				// `store.dispatch(...)` or a `computed(() => store.getters[...])`.
-				if vuexFile {
-					emitVuexCalls(fileSource, topLevel)
-				}
-				topLevelNames := callLikeIdentifiers(topLevel, file.Language)
-				jsCallableArgumentOnly := map[string]bool{}
-				jsNamespaceCalls := map[string]struct{}{}
-				topLevelFSharpQualifiers := map[string]map[string]struct{}{}
-				if file.Language == "Julia" {
-					topLevelNames = juliaCallIdentifiers(topLevel)
-				}
-				if file.Language == "Rust" {
-					for name := range rustTurbofishCallIdentifiers(topLevel) {
-						topLevelNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "JavaScript" || file.Language == "TypeScript" {
-					// Statement-position calls inside namespace bodies resolve their
-					// relative receivers through the namespace each call lexically
-					// sits in (`B.f()` inside `namespace A` canonicalizes to A.B.f).
-					for name := range jsScan.topLevelNamespaceCalls(currentFileSymbols) {
-						topLevelNames[name] = struct{}{}
-						jsNamespaceCalls[name] = struct{}{}
-					}
-					for name := range jsCallableArgumentIdentifiers(topLevel) {
-						if _, directCall := topLevelNames[name]; !directCall {
-							jsCallableArgumentOnly[name] = true
-						}
-						topLevelNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "F#" {
-					// Statement-position pipelines (`"x" |> normalize |> ignore` in an
-					// .fsx script, or in a module body) are bound to no symbol, so the
-					// per-symbol scan above never sees them.
-					masked := maskFSharpBlockComments(topLevel)
-					// The top-level block spans the file with every symbol's
-					// lines blanked, so it is already in file coordinates and a
-					// binding buried in a function body covers only lines that
-					// hold no top-level call site.
-					fsharpShadowedQualifiers := fsharpShadowsAt(fsharpShadowBindings, masked, 1)
-					// Same as the per-symbol path: a parenthesised bare call is
-					// seen only by the generic scanner, so it has to clear the
-					// qualifier here too, and it carries no qualifier to shadow.
-					for name := range callLikeIdentifiers(masked, file.Language) {
-						recordFSharpCallQualifier(topLevelFSharpQualifiers, fsharpDeclaredModulePaths, nil, name, name)
-					}
-					for target, offsets := range fsharpCallTargetSites(masked) {
-						name := lastDottedCallSegment(target)
-						if name == "" {
-							continue
-						}
-						topLevelNames[name] = struct{}{}
-						for _, offset := range offsets {
-							recordFSharpCallQualifier(topLevelFSharpQualifiers, fsharpDeclaredModulePaths, fsharpShadowedQualifiers(offset), name, target)
-						}
-					}
-				}
-				if file.Language == "Lua" {
-					for name := range luaDottedCallIdentifiers(topLevel) {
-						topLevelNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "Zig" {
-					for name := range zigDottedCallIdentifiers(topLevel) {
-						topLevelNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "Clojure" || file.Language == "ClojureScript" {
-					for name := range clojureCallIdentifiers(topLevel) {
-						topLevelNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "SQL" {
-					for name := range sqlCallIdentifiers(topLevel) {
-						topLevelNames[name] = struct{}{}
-					}
-				}
-				if file.Language == "Ruby" {
-					for name := range rubySuffixedCallIdentifiers(topLevel) {
-						topLevelNames[name] = struct{}{}
-					}
-				}
-				for _, name := range sortedKeysOf(topLevelNames) {
-					if stores.handledFactory(fileSource.ID, name) && scopedCalls[""][name] == nil {
-						continue
-					}
-					inputs := callInputs(name, fileSource, callImports)
-					rawCandidates := inputs.rawCandidates
-					rawImportModuleSets := inputs.rawImportModuleSets
-					importsForCall := inputs.imports
-					var pythonAliasTargets []resolvedCallTarget
-					var pythonIncompleteAliasExternal []RelationRecord
-					pythonGenericAllowed := inputs.genericAllowed
-					if file.Language == "Python" {
-						if pythonBareScopes.complete {
-							pythonAliasTargets, _, _ = resolvePythonAliasImportTargets(name, fileSource, pythonBareScopes.importContexts(fileSource, name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
-						} else {
-							rawCandidates = nil
-							if contexts := pythonIncompleteAliases[name]; len(contexts) > 0 {
-								pythonIncompleteAliasExternal = pythonAliasExternalCallRelations(fileSource, contexts)
-								pythonGenericAllowed = false
-							}
-						}
-					}
-					var targets []resolvedCallTarget
-					if stores.pinia(name) {
-						targets = storeLocalTargets(fileSource, "", name)
-					} else if file.Language == "Python" && !pythonGenericAllowed {
-						targets = nil
-					} else if _, namespaceCall := jsNamespaceCalls[name]; namespaceCall {
-						// Same chain as the per-symbol namespace path above; the
-						// file-level pseudo-symbol has no self-call or member names
-						// to exclude, so the terminal fallback is unguarded.
-						targets = resolveJSNamespaceCallChain(name, fileSource, currentFileSymbols, jsSymbolNamespaces, symbolsByShortName, foreignJSNamespaceOf, nil)
-					} else if quals := fsharpResolvableQualifiers(topLevelFSharpQualifiers[name]); len(quals) > 0 {
-						// Same as the per-symbol path: each spelling resolves on its
-						// own, so a statement-position `1 |> A.convert |> B.convert`
-						// keeps both edges and a file that writes `convert(1)` as
-						// well as `A.convert(2)` keeps both of those.
-						seenTargets := map[string]bool{}
-						for _, qualifier := range quals {
-							for _, to := range resolveCallTargets(name, fileSource,
-								fsharpQualifiedScope(symbolsByShortName[name], qualifier, "", fsharpModulePathBySymbolID, fsharpDeclaredModulePaths),
-								fsharpQualifiedScope(currentFileSymbols, qualifier, "", fsharpModulePathBySymbolID, fsharpDeclaredModulePaths),
-								importsByName, false) {
-								if seenTargets[to.ID] {
-									continue
-								}
-								seenTargets[to.ID] = true
-								targets = append(targets, to)
-							}
-						}
-					} else {
-						targets = resolveCall(name, fileSource, rawCandidates, rawImportModuleSets, importsForCall, false, nil)
-					}
-					if file.Language == "Python" {
-						targets = unionResolvedCallTargets(targets, pythonAliasTargets)
-					}
-					for _, to := range targets {
-						if jsCallableArgumentOnly[name] && typeLikeKind(to.Kind) {
-							continue
-						}
-						relType := "CALLS"
-						if typeLikeKind(to.Kind) {
-							relType = "CONSTRUCTS"
-						}
-						edge := RelationRecord{
-							RecordType:    "relation",
-							FromID:        fileSource.ID,
-							ToID:          to.ID,
-							Type:          relType,
-							Confidence:    minFloat(to.Confidence, 0.8),
-							Reason:        "top-level call expression resolved to symbol",
-							RelationScope: to.Scope,
-							Resolution:    to.Resolution,
-							TargetKind:    "symbol",
-							Evidence: []Evidence{{
-								Kind:     "top_level_call_site",
-								FilePath: file.Path,
-								Detail:   name,
-							}},
-							WarningCodes: []string{},
-						}
-						renders.merge(&edge)
-						emit(edge)
-					}
-					for _, relation := range pythonIncompleteAliasExternal {
-						emit(relation)
-					}
-				}
-			}
-		}
-
-		renders.flush(emit)
-		if needsTypes {
-			for _, r := range typeRelationsForFile(repoKey, file, content, recordsByFile[file.Path], symbolsByShortName) {
-				if r.Type == "EXTENDS" || r.Type == "IMPLEMENTS" {
-					result.inheritance = append(result.inheritance, r)
-				}
-				emit(r)
-			}
-		}
-		if needsTypes && vueFile {
-			if component, ok := vueComponentRecord(recordsByFile[file.Path]); ok {
-				for _, parent := range vueParents[component.ID] {
-					if !spec.emits(parent.relation) {
-						continue
-					}
-					reason := "Vue component lists the mixin in its mixins option"
-					if parent.relation == "EXTENDS" {
-						reason = "Vue component names the component in its extends option"
-					}
-					r := RelationRecord{
-						RecordType:    "relation",
-						FromID:        component.ID,
-						ToID:          parent.targetID,
-						Type:          parent.relation,
-						Confidence:    0.85,
-						Reason:        reason,
-						RelationScope: "module",
-						Resolution:    parent.resolution,
-						TargetKind:    "symbol",
-						Evidence: []Evidence{{
-							Kind:     "component_option",
-							FilePath: file.Path,
-							Detail:   parent.name,
-						}},
-						WarningCodes: []string{},
-					}
-					if r.Type == "EXTENDS" {
-						result.inheritance = append(result.inheritance, r)
-						emit(r)
-						// As for a class, extending a component also inherits its
-						// members, so EXTENDS carries its INHERITS pair.
-						if spec.emits("INHERITS") {
-							r.Type = "INHERITS"
-							emit(r)
-						}
-						continue
-					}
-					emit(r)
-				}
-			}
-		}
-		if needsExtensionMembers {
-			for _, r := range extensionMemberRelations(repoKey, recordsByFile[file.Path], symbolsByShortName) {
-				emit(r)
-			}
-		}
-		return result
-	}
-	// Syntax-only resolves no content-derived relations, so it runs no scan at
-	// all rather than starting workers that would each return nothing.
-	if profileNeedsPerFileScan(spec) {
-		// Only the endpoints can produce a flow. Finalize it after the later
-		// file, even if that file yields no flows or fails to load. The ordered
-		// reducer sees producers in file, symbol and returnFlowCalls order.
-		// Forward references may span the entire scan. Limit retained edges
-		// across all files together, including a single high-fan-in callee.
-		pending := dataFlowBuffer{budget: spec.flowBufferBudget}
-		defer func() {
-			if err := pending.close(); err != nil {
-				relationErr = errors.Join(relationErr, fmt.Errorf("clean up pending data flows: %w", err))
-			}
-		}()
-		scanErr := runIndexedStreamingPipeline(ctx, len(files), workers,
-			func(workerCtx context.Context, index int, stream func(scannedRelation)) fileRelationScan {
-				return resolveFileRelations(workerCtx, files[index], stream)
-			},
-			func(index int, item scannedRelation) error {
-				if shouldStop != nil && shouldStop() {
-					return errRelationScanStopped
-				}
-				if item.relation.Type != "DATA_FLOWS" {
-					emit(item.relation)
-					return nil
-				}
-				last := max(index, flowFileIndex[item.flowTargetFile])
-				return pending.add(ctx, last, item.relation)
-			},
-			func(index int, scanned fileRelationScan) error {
-				if shouldStop != nil && shouldStop() {
-					return errRelationScanStopped
-				}
-				if err := pending.flush(ctx, index, shouldStop, emit); err != nil {
-					return err
-				}
-				if recordFailure != nil {
-					for _, failure := range scanned.failures {
-						recordFailure(failure)
-					}
-				}
-				if scanned.resolvedImports != nil {
-					resolvedImportsByFile[files[index].Path] = scanned.resolvedImports
-				}
-				for _, entry := range scanned.routeHandlers {
-					routeHandlers[entry.route] = append(routeHandlers[entry.route], entry.handler)
-				}
-				for _, entry := range scanned.httpCalls {
-					httpCallsByRoute[entry.route] = append(httpCallsByRoute[entry.route], entry.relation)
-				}
-				inheritanceEdges = append(inheritanceEdges, scanned.inheritance...)
-				return nil
-			})
-		if scanErr != nil {
-			if errors.Is(scanErr, errRelationScanStopped) {
-				return nil // The caller owns the sink or cancellation error.
-			}
-			return fmt.Errorf("scan relations: %w", scanErr)
-		}
-	}
-
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if recordFailure != nil {
-		for _, failure := range goFileImportIndex.partialFailures() {
-			recordFailure(failure)
-		}
-	}
-
-	if needsOverrides {
-		for _, r := range overrideRelations(inheritanceEdges, methodsByContainer, shouldStop) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r)
-		}
-	}
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if spec.emits("HANDLES_ROUTE") {
-		for _, r := range crossFileExpressRouterRelations(files, recordsByFile, readContent, knownFiles, shouldStop) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-		}
-		if shouldStop != nil && shouldStop() {
-			return
-		}
-		for _, r := range pythonIncludeRouterRelations(files, recordsByFile, readContent, knownFiles, shouldStop) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r.Relation)
-			routeHandlers[r.Route] = append(routeHandlers[r.Route], r.Handler)
-		}
-	}
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if spec.emits("CALLS") {
-		for _, r := range routeBridgeRelations(shouldStop, routeHandlers, httpCallsByRoute) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r)
-		}
-		if shouldStop != nil && shouldStop() {
-			return
-		}
-		for _, r := range graphqlSchemaResolverRelations(shouldStop, graphqlSchemaFields, graphqlResolvers) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r)
-		}
-	}
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if spec.emits("USES_TYPE") || spec.emits("PARAM_TYPE") || spec.emits("RETURNS_TYPE") {
-		emitSignatureRelations(shouldStop, recordsByFile, symbolsByShortName, resolvedImportsByFile, spec, emit)
-	}
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if spec.emits("TESTS") {
-		for _, r := range testRelations(shouldStop, recordsByFile, symbolsByShortName, resolvedImportsByFile) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r)
-		}
-	}
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if spec.emits("RESOURCE_DEPENDS_ON") {
-		for _, r := range resourceDependsOnRelations(recordsByRelationSupport(recordsByFile, "RESOURCE_DEPENDS_ON"), readContent, shouldStop) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r)
-		}
-	}
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if spec.emits("CONFIGURES") {
-		for _, r := range configuresRelations(recordsByRelationSupport(recordsByFile, "CONFIGURES"), readContent, shouldStop) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r)
-		}
-	}
-	if shouldStop != nil && shouldStop() {
-		return
-	}
-	if spec.emits("SIMILAR_TO") {
-		for _, r := range similarityRelations(recordsByFile, readContent, shouldStop) {
-			if shouldStop != nil && shouldStop() {
-				return
-			}
-			emit(r)
-		}
-	}
-	return nil
 }
 
 // routeBridgeRelations pairs every HTTP client call on a route with every
@@ -23281,7 +20888,7 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 	}
 	// Registration prefers native files. Explicit TypeScript targets use
 	// binary search and need lexical order across all suffixes.
-	aliases := configuredAliases(RustEngineEnabled)
+	aliases := configuredAliases()
 	if len(aliases.targets) > 0 {
 		sort.Strings(jsPaths)
 	}
@@ -23659,7 +21266,7 @@ func jsManifestTarget(value any) string {
 // tsConfigs walks local configs in decreasing precedence. A stack visits
 // the child first, then the last parent and its ancestors before earlier
 // parents. Visiting a path once handles cycles and shared ancestors. Only
-// the Go engine's root aliases use it; visitTSConfigInputs supplies the
+// root alias tests use it. visitTSConfigInputs supplies the
 // configs the Rust engine and worktree verification depend on.
 func tsConfigs(readContent contentReader) iter.Seq2[string, string] {
 	return func(yield func(string, string) bool) {
@@ -24324,7 +21931,7 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 	// Local lookup already exhausted native extensions and index files.
 	if strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../") {
 		base := filepath.ToSlash(filepath.Join(filepath.Dir(importingPath), spec))
-		if target := resolver.jsModuleFiles[base]; target != "" && configuredAliases(RustEngineEnabled).importAlias(target) != "" {
+		if target := resolver.jsModuleFiles[base]; target != "" && configuredAliases().importAlias(target) != "" {
 			return manifestImportResolution{Path: target, Confidence: 0.95, Scope: "module",
 				Reason: "relative import resolved to local file", EvidenceKind: "import_statement"}, true
 		}
@@ -26857,7 +24464,7 @@ func importedNameMatchesFile(modules []string, importingPath, targetPath string)
 	// Resolved modules (including JS/TS re-exports) take precedence
 	// over basename guesses from the authored specifier.
 	ext := importExtension(importingPath)
-	if jsImporterExtension(ext) || (ext == ".py" && configuredAliases(RustEngineEnabled).pythonImportUsesAlias(importingPath, targetPath, modules)) {
+	if jsImporterExtension(ext) || (ext == ".py" && configuredAliases().pythonImportUsesAlias(importingPath, targetPath, modules)) {
 		authoritative := false
 		for _, module := range modules {
 			if module == missingTSPathAlias {
@@ -32047,3 +29654,5 @@ func absInt(x int) int {
 	}
 	return x
 }
+
+var errRelationScanStopped = errors.New("relation scan stopped")

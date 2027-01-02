@@ -138,8 +138,6 @@ var treeSitterLanguages = map[string]languageSpec{
 	".dockerfile": {language: "Dockerfile"},
 }
 
-type TreeSitterParser struct{}
-
 const treeSitterParseTimeout = 5 * time.Second
 
 // maxParseWalkDepth bounds every recursive walk this package performs over a
@@ -370,17 +368,6 @@ func goDeclarationsLostDetail(lost []string) string {
 		strings.Join(names, ", ") + suffix
 }
 
-func (TreeSitterParser) Parse(path, content string) ([]Entity, string) {
-	entities, language, _ := TreeSitterParser{}.ParseWithStatus(path, content)
-	return entities, language
-}
-
-// ParseWithStatus parses without a cancellation deadline of its own. It is the
-// entry point for callers that have no context to stop it.
-func (TreeSitterParser) ParseWithStatus(path, content string) ([]Entity, string, ParseStatus) {
-	return TreeSitterParser{}.ParseWithStatusCtx(context.Background(), path, content)
-}
-
 // ctxStop returns a cheap "has this context finished?" predicate, or nil when
 // the context can never finish. A nil predicate is what the unbudgeted path
 // gets: the walk then carries no per-node check at all, so a build with no
@@ -420,15 +407,11 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 }
 
 // rawParserLanguage resolves the content-sensitive language of a raw parse.
-// Both change-analysis engines use it, including on an absent side of a diff.
+// Change analysis also uses it on an absent side of a diff.
 func rawParserLanguage(path, content string) (languageSpec, bool) {
-	return rawParserLanguageWithEngine(path, content, RustEngineEnabled)
-}
-
-func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
-	spec, ok := languageForPathWithEngine(path, rustEnabled)
+	spec, ok := routeLanguage(path)
 	if !ok {
-		spec, ok = languageForShebangWithEngine(content, rustEnabled())
+		spec, ok = languageForShebang(content)
 	}
 	if !ok {
 		return languageSpec{}, false
@@ -447,48 +430,6 @@ func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) 
 		spec = treeSitterLanguages[".hpp"]
 	}
 	return spec, true
-}
-
-// ParseWithStatusCtx is ParseWithStatus under a caller deadline. Both halves of
-// the per-file cost observe ctx: the tree-sitter parse (whose 5s internal cap is
-// now derived from ctx rather than from context.Background, so an expiring budget
-// sets the C parser's cancellation flag) and the entity walk, which is the far
-// larger term — it is superlinear in nesting depth and, before ctx reached it,
-// could run for minutes on one pathological file with nothing able to stop it.
-func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
-	spec, ok := rawParserLanguage(path, content)
-	if !ok {
-		return nil, "", ParseStatus{}
-	}
-	if spec.language == "Vue" {
-		// A single-file component parses through its script blocks under their
-		// JavaScript or TypeScript grammar (see vue.go). A component with no
-		// script, or a script language the provider does not parse, keeps the
-		// grammar-less component/element extraction below.
-		if view, ok := vueScriptViewOf(content); ok {
-			return parseVueComponent(ctx, path, content, view)
-		} else if view.unsupported {
-			entities, language, status := parseWithSpec(ctx, path, content, spec, false, false)
-			if !status.ParseError {
-				status = ParseStatus{ParseError: true, Partial: true, Code: "E_UNSUPPORTED_LANGUAGE", Detail: "Vue script language is not supported"}
-			}
-			return entities, language, status
-		}
-	}
-	flowJS := false
-	if spec.language == "JavaScript" && looksLikeFlowJavaScript(content) {
-		// Flow-typed JavaScript parses with the vendored TSX grammar (a
-		// near-superset of Flow's annotation syntax) plus a small
-		// position-preserving mask; tree-sitter-javascript chokes on every
-		// type annotation. The language label stays "JavaScript", mirroring
-		// the .jsx routing. See flowjs.go for the probe evidence.
-		spec.grammar = treesittertsx.GetLanguage()
-		flowJS = true
-	}
-	if spec.language == "SQL" {
-		spec.grammar = sqlgrammar.GetLanguage()
-	}
-	return parseWithSpec(ctx, path, content, spec, strings.EqualFold(filepath.Ext(path), ".tsx"), flowJS)
 }
 
 // parseWithSpec parses content under an already selected language spec. tsx
@@ -3846,7 +3787,7 @@ func maskLineText(text string) string {
 }
 
 func Supported(path string) bool {
-	return languageRouter(RustEngineEnabled).supports(path)
+	return newLanguageRouter().supports(path)
 }
 
 var (
@@ -3916,7 +3857,7 @@ func looksLikeCPlusPlusHeader(content string) bool {
 }
 
 // The host filters paths before dispatch. Reuse the host language's tier
-// for Rust dialects without changing the Go engine's extension tables.
+// for dialects that use the same grammar.
 var rustLanguageExtensions = map[string]languageSpec{
 	".ejs":      {language: "EJS"},
 	".feature":  {language: "Gherkin"},
@@ -4001,25 +3942,25 @@ func rustTemplateLanguage(language string) bool {
 }
 
 func languageForPath(path string) (languageSpec, bool) {
-	return languageRouter(RustEngineEnabled).forPath(path)
+	return newLanguageRouter().forPath(path)
 }
 
 // A shared extension is sufficient to request content, but cannot supply a
 // language for diagnostics or health when there is no source to inspect.
 func (r languageRouter) forPath(path string) (languageSpec, bool) {
-	spec, ok := languageForPathWithEngine(path, r)
+	spec, ok := routeLanguage(path)
 	if pascalInclude(path, spec.language) || sharedScriptExtension(path, spec.language) {
 		return languageSpec{}, false
 	}
 	return spec, ok
 }
 
-// Providers reuse the engine selected for this snapshot.
-func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
-	if spec, ok := builtinLanguageForPath(path, rustEnabled); ok {
+// Use built-in mappings before configured aliases.
+func routeLanguage(path string) (languageSpec, bool) {
+	if spec, ok := builtinLanguageForPath(path); ok {
 		return spec, true
 	}
-	aliases := configuredAliases(rustEnabled)
+	aliases := configuredAliases()
 	if len(aliases.targets) == 0 {
 		return languageSpec{}, false
 	}
@@ -4027,9 +3968,9 @@ func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSp
 	return target.spec, ok
 }
 
-func builtinLanguageForPath(path string, rustEnabled func() bool) (languageSpec, bool) {
+func builtinLanguageForPath(path string) (languageSpec, bool) {
 	base := filepath.Base(path)
-	if base == "go.mod" && rustEnabled() {
+	if base == "go.mod" {
 		return languageSpec{language: "Go Module"}, true
 	}
 	base = strings.ToLower(base)
@@ -4042,24 +3983,24 @@ func builtinLanguageForPath(path string, rustEnabled func() bool) (languageSpec,
 	if base == "kustomization.yaml" || base == "kustomization.yml" || base == "kustomization" {
 		return languageSpec{language: "Kustomize"}, true
 	}
-	if (base == "jenkinsfile" || strings.HasSuffix(base, ".jenkinsfile")) && rustEnabled() {
+	if base == "jenkinsfile" || strings.HasSuffix(base, ".jenkinsfile") {
 		return treeSitterLanguages[".groovy"], true
 	}
 	// Rake files are Ruby on the Rust engine, which reads their task blocks.
-	if (base == "rakefile" || strings.HasSuffix(base, ".rake")) && rustEnabled() {
+	if base == "rakefile" || strings.HasSuffix(base, ".rake") {
 		return treeSitterLanguages[".rb"], true
 	}
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
-		if rustTemplateLanguage(spec.language) && rustEnabled() {
+		if rustTemplateLanguage(spec.language) {
 			spec.inventoryOnly = false
 		}
 		return spec, true
 	}
 	ext := filepath.Ext(base)
-	if spec, ok := rustLanguageExtensions[ext]; ok && rustEnabled() {
+	if spec, ok := rustLanguageExtensions[ext]; ok {
 		return spec, true
 	}
-	if ext == ".mdx" && rustEnabled() {
+	if ext == ".mdx" {
 		return treeSitterLanguages[".md"], true
 	}
 	if spec, ok := treeSitterLanguages[ext]; ok {

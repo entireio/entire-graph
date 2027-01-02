@@ -56,7 +56,7 @@ Rust binds a method call on a struct literal or an associated call's result to t
 - Rust:src/workspace.rs:function:outside_crate -> Rust:widgets/src/lib.rs:method:Gear.turn
 - Rust:src/workspace.rs:function:outside_crate -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0
 + Rust:src/workspace.rs:function:traced -> Rust:src/macros.rs:method:Holder.hold type_inferred
-+ Rust:src/macros.rs:function:custom_ignored -> Rust:src/macros.rs:method:Holder.hold type_inferred
+- Rust:src/macros.rs:function:custom_ignored -> Rust:src/macros.rs:method:Holder.hold
 + Rust:src/macros.rs:function:evaluated_custom -> Rust:src/macros.rs:method:Holder.hold type_inferred
 + Rust:src/shadow.rs:function:shadowed_far -> Rust:src/macros.rs:method:Holder.hold type_inferred
 - Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Product.len

@@ -1,6 +1,11 @@
 package sem
 
 import (
+	"context"
+	sqlgrammar "github.com/entireio/entire-graph/internal/sem/grammars/sql"
+	treesittertsx "github.com/smacker/go-tree-sitter/typescript/tsx"
+	"path/filepath"
+
 	"strings"
 	"testing"
 )
@@ -3572,4 +3577,60 @@ func TestConversionOperatorWithAPlainTargetKeepsItsName(t *testing.T) {
 			t.Errorf("the name was sliced short again: %v", names)
 		}
 	}
+}
+
+// Historical fixture helpers are confined to tests. Production uses the Rust companion.
+type TreeSitterParser struct{}
+
+func (TreeSitterParser) Parse(path, content string) ([]Entity, string) {
+	entities, language, _ := TreeSitterParser{}.ParseWithStatus(path, content)
+	return entities, language
+}
+
+// ParseWithStatus parses without a cancellation deadline of its own. It is the
+// entry point for callers that have no context to stop it.
+func (TreeSitterParser) ParseWithStatus(path, content string) ([]Entity, string, ParseStatus) {
+	return TreeSitterParser{}.ParseWithStatusCtx(context.Background(), path, content)
+}
+
+// ParseWithStatusCtx is ParseWithStatus under a caller deadline. Both halves of
+// the per-file cost observe ctx: the tree-sitter parse (whose 5s internal cap is
+// now derived from ctx rather than from context.Background, so an expiring budget
+// sets the C parser's cancellation flag) and the entity walk, which is the far
+// larger term — it is superlinear in nesting depth and, before ctx reached it,
+// could run for minutes on one pathological file with nothing able to stop it.
+func (TreeSitterParser) ParseWithStatusCtx(ctx context.Context, path, content string) ([]Entity, string, ParseStatus) {
+	spec, ok := rawParserLanguage(path, content)
+	if !ok {
+		return nil, "", ParseStatus{}
+	}
+	if spec.language == "Vue" {
+		// A single-file component parses through its script blocks under their
+		// JavaScript or TypeScript grammar (see vue.go). A component with no
+		// script, or a script language the provider does not parse, keeps the
+		// grammar-less component/element extraction below.
+		if view, ok := vueScriptViewOf(content); ok {
+			return parseVueComponent(ctx, path, content, view)
+		} else if view.unsupported {
+			entities, language, status := parseWithSpec(ctx, path, content, spec, false, false)
+			if !status.ParseError {
+				status = ParseStatus{ParseError: true, Partial: true, Code: "E_UNSUPPORTED_LANGUAGE", Detail: "Vue script language is not supported"}
+			}
+			return entities, language, status
+		}
+	}
+	flowJS := false
+	if spec.language == "JavaScript" && looksLikeFlowJavaScript(content) {
+		// Flow-typed JavaScript parses with the vendored TSX grammar (a
+		// near-superset of Flow's annotation syntax) plus a small
+		// position-preserving mask; tree-sitter-javascript chokes on every
+		// type annotation. The language label stays "JavaScript", mirroring
+		// the .jsx routing. See flowjs.go for the probe evidence.
+		spec.grammar = treesittertsx.GetLanguage()
+		flowJS = true
+	}
+	if spec.language == "SQL" {
+		spec.grammar = sqlgrammar.GetLanguage()
+	}
+	return parseWithSpec(ctx, path, content, spec, strings.EqualFold(filepath.Ext(path), ".tsx"), flowJS)
 }

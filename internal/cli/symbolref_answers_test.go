@@ -225,7 +225,6 @@ func TestCaseFoldedLookupDisclosure(t *testing.T) {
 }
 
 func TestPythonNestedClassCaseCollision(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := newRiskScopeRepo(t, map[string]string{
 		"store.py": "class Store:\n    def record(self): pass\n    class Record:\n        def m(self): pass\n",
 	})

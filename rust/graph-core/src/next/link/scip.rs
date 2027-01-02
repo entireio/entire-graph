@@ -480,3 +480,158 @@ impl<'a> Sites<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retains_earliest_distinct_sites_and_counts_overflow() {
+        let mut ranges = Ranges::default();
+        for i in (0..=LIMIT).rev() {
+            ranges.insert((i, i + 1));
+        }
+        ranges.insert((9, 10));
+        assert_eq!(ranges.spans.len(), LIMIT);
+        assert_eq!(ranges.dropped, 1);
+        assert_eq!(ranges.spans.first(), Some(&(0, 1)));
+        assert_eq!(ranges.spans.last(), Some(&(LIMIT - 1, LIMIT)));
+    }
+
+    #[test]
+    fn utf8_offsets_validate_the_original_token() {
+        let file = File::default();
+        let source = "x\r\n🐈 f(); f()";
+        let sites = Sites::new(&file, source, &[0, 3]);
+        let relation = Relation {
+            kind: "CALLS".into(),
+            ..Default::default()
+        };
+        sites.record_offsets(&relation, "f", 3, [10, 5, 5, 2, usize::MAX]);
+        let count = std::cell::Cell::new(0);
+        sites.flush(&|frame| {
+            assert_eq!(frame.sites, [[1, 5, 1, 6], [1, 10, 1, 11]]);
+            assert_eq!(frame.sites_omitted, 2);
+            count.set(count.get() + 1);
+        });
+        assert_eq!(count.get(), 1);
+    }
+
+    fn resolve(
+        language: &str,
+        path: &str,
+        source: &str,
+        enabled: bool,
+    ) -> (Vec<u8>, Vec<[usize; 4]>) {
+        let mut inv = Inventory {
+            full: true,
+            key: "local/unit".into(),
+            files: vec![File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: language.into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate_for_provider(&mut inv, 1, false, enabled);
+        assert!(inv.failures.is_empty());
+        let ranges = RefCell::new(Vec::new());
+        let sink = |frame: Frame| ranges.borrow_mut().extend(frame.sites);
+        let mut rows = vec![];
+        let emit = |r| serde_json::to_writer(&mut rows, &r).unwrap();
+        if enabled {
+            crate::resolve_with_sites(&mut inv, emit, Some(&sink));
+        } else {
+            crate::resolve_base_relations(&mut inv, emit);
+        }
+        (rows, ranges.into_inner())
+    }
+
+    #[test]
+    fn ocaml_top_level_sites_come_from_their_own_item() {
+        // The file's call is measured where the top-level item applies
+        // `helper`, never at the call inside `run`.
+        let source = "let helper () = 1\nlet run () = helper ()\nlet () = ignore (helper ())\n";
+        let (native, _) = resolve("OCaml", "app.ml", source, false);
+        let (measured, mut ranges) = resolve("OCaml", "app.ml", source, true);
+        assert_eq!(native, measured);
+        ranges.sort();
+        assert_eq!(ranges, [[1, 13, 1, 19], [2, 17, 2, 23]]);
+    }
+
+    #[test]
+    fn direct_go_sites_skip_shadowed_local_values_without_changing_native_relations() {
+        let source = "package p\nfunc work() {}\nfunc run() {\n work()\n if true { work := func() {}; work() }\n work()\n}\nfunc skip(work func()) { work() }\n";
+        let (native, empty) = resolve("Go", "app.go", source, false);
+        let (measured, ranges) = resolve("Go", "app.go", source, true);
+        assert!(empty.is_empty());
+        assert_eq!(native, measured);
+        assert_eq!(ranges, [[3, 1, 3, 5], [5, 1, 5, 5]]);
+    }
+
+    #[test]
+    fn lua_comments_and_strings_are_not_sites() {
+        let source = "function work() end\nfunction run()\n work()\n -- work()\n local x = [[work()]]\n work()\nend\n";
+        let (native, _) = resolve("Lua", "app.lua", source, false);
+        let (measured, ranges) = resolve("Lua", "app.lua", source, true);
+        assert_eq!(native, measured);
+        assert_eq!(ranges, [[2, 1, 2, 5], [5, 1, 5, 5]]);
+    }
+
+    #[test]
+    fn rust_rejects_qualified_calls_and_scoped_bindings() {
+        let source = "fn work() {}\nfn run() {\n work();\n { let work = || {}; work(); }\n work(); other::work();\n}\nfn pass(work: fn()) { work(); }\n";
+        let (native, _) = resolve("Rust", "app.rs", source, false);
+        let (measured, sites) = resolve("Rust", "app.rs", source, true);
+        assert_eq!(native, measured);
+        assert_eq!(sites, [[2, 1, 2, 5], [4, 1, 4, 5]]);
+    }
+
+    #[test]
+    fn zig_path_calls_keep_every_site_of_one_relation() {
+        // Two calls through the same path give one relation and two sites.
+        let source = "const A = struct {\n    const Inner = struct {\n        fn init() void {}\n    };\n};\nfn run() void {\n    A.Inner.init();\n    A.Inner.init();\n}\n";
+        let (native, _) = resolve("Zig", "app.zig", source, false);
+        let (measured, mut sites) = resolve("Zig", "app.zig", source, true);
+        assert_eq!(native, measured);
+        assert_eq!(
+            String::from_utf8_lossy(&native)
+                .matches("\"CALLS\"")
+                .count(),
+            1
+        );
+        sites.sort_unstable();
+        assert_eq!(sites, [[6, 12, 6, 16], [7, 12, 7, 16]]);
+    }
+
+    #[test]
+    fn scripts_check_lexical_binding_without_an_import_collision() {
+        let source = "function work() {}\nfunction run() { work(); { const work = () => {}; work() }; work() }\nfunction pass(work) { work(); }\nfunction next() { const z = /work()/; work() }\n";
+        for (lang, path) in [("TypeScript", "app.ts"), ("JavaScript", "app.js")] {
+            let (native, _) = resolve(lang, path, source, false);
+            let (measured, mut sites) = resolve(lang, path, source, true);
+            assert_eq!(native, measured);
+            sites.sort_unstable();
+            assert_eq!(
+                sites,
+                [
+                    [1, 17, 1, 21],
+                    [1, 50, 1, 54],
+                    [1, 60, 1, 64],
+                    [3, 38, 3, 42]
+                ],
+                "{lang}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_exclusion_storage_size_is_unchanged() {
+        assert_eq!(
+            std::mem::size_of::<crate::syntax::call_sites::Exclusions>(),
+            std::mem::size_of::<Vec<std::ops::Range<usize>>>()
+        );
+    }
+}

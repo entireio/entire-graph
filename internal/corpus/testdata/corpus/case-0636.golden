@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=25 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=27 partial_failures=0 completeness=ok
 languages Elixir=semantic
 file "lib/foo.ex" Elixir
 symbol Elixir:lib/foo.ex:module:Foo 1-38 "defmodule Foo"
@@ -13,6 +13,8 @@ symbol Elixir:lib/foo.ex:method:Foo.other 30-32 "def other(x)" qualified "Foo.ot
 symbol Elixir:lib/foo.ex:method:Foo.caller 34-37 "def caller(x)" qualified "Foo.caller" in Elixir:lib/foo.ex:module:Foo
 CALLS Elixir:lib/foo.ex:method:Foo._bar -> Elixir:lib/foo.ex:method:Foo.other exact 0.92 file/symbol
 CALLS Elixir:lib/foo.ex:method:Foo.bar -> Elixir:lib/foo.ex:method:Foo.helper exact 0.92 file/symbol
+CALLS Elixir:lib/foo.ex:method:Foo.caller -> Elixir:lib/foo.ex:method:Foo.get! exact 0.92 file/symbol
+CALLS Elixir:lib/foo.ex:method:Foo.caller -> Elixir:lib/foo.ex:method:Foo.valid? exact 0.92 file/symbol
 CALLS Elixir:lib/foo.ex:method:Foo.get! -> Elixir:lib/foo.ex:method:Foo.other exact 0.92 file/symbol
 CALLS Elixir:lib/foo.ex:method:Foo.get -> Elixir:lib/foo.ex:method:Foo.helper exact 0.92 file/symbol
 CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo._bar exact 1 file/symbol
@@ -36,4 +38,4 @@ DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.other exact 1 file/symbo
 DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.valid exact 1 file/symbol
 DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.valid? exact 1 file/symbol
 DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:module:Foo exact 1 file/symbol
-records sha256 9ec211382e63e8ce6ad37a8b467e595d7bb25362057921fe38f9377020febbc0
+records sha256 dac19b071251494db9d910718148556cb3c6f03c2374afac56ca2a151bfddada

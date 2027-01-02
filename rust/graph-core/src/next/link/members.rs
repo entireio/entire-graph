@@ -1469,3 +1469,15 @@ mod go_reads;
 
 #[path = "../lang/rust/member_reads.rs"]
 mod rust_reads;
+
+#[cfg(test)]
+#[path = "../../edges/members/tests.rs"]
+mod tests;
+
+#[cfg(test)]
+thread_local! {
+    static TEMPLATE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+use javascript_constant_lookup::template;

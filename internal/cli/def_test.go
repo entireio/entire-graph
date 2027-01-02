@@ -173,7 +173,6 @@ func TestDefAcceptsLanguageSeparators(t *testing.T) {
 }
 
 func TestDefCSharpNestedTypeNamesakes(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := newRiskScopeRepo(t, map[string]string{
 		"Owners.cs": `namespace Shop {
     class Outer { public class Nested { public static void Ping() {} } }
@@ -271,7 +270,6 @@ namespace store { class Bill { public: ~Bill(); }; Bill::~Bill() {} }`)
 }
 
 func TestDefCppNestedTypeSpelling(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := newRiskScopeRepo(t, map[string]string{
 		"store.cpp": `class Store {
 public:

@@ -266,19 +266,23 @@ func TestComponentEvidenceFollowsSnapshot(t *testing.T) {
 	write(t, repo, "Panel.svelte", "<script>function load() {}</script>\n")
 	write(t, repo, "Layout.astro", "---\nfunction load() {}\n---\n")
 	for _, tc := range []struct {
-		writer, reader, tier string
-		want                 sem.EvidenceState
+		tier string
+		want sem.EvidenceState
 	}{
-		{"go", "rust", "inventory-only", sem.EvidenceRequiresVerification},
-		{"rust", "go", "semantic", sem.EvidenceConfirmed},
+		{"inventory-only", sem.EvidenceRequiresVerification},
+		{"semantic", sem.EvidenceConfirmed},
 	} {
-		t.Run(tc.writer+"-read-with-"+tc.reader, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.writer)
+		t.Run(tc.tier, func(t *testing.T) {
 			snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), repo, "test", sem.ProviderSnapshotOptions{Worktree: true, Profile: sem.ProfileFull})
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.reader)
+			// Retained snapshots describe their own support levels.
+			if tc.tier == "inventory-only" {
+				for _, lang := range []string{"Svelte", "Astro"} {
+					snapshot.Header.LanguageTiers[lang] = tc.tier
+				}
+			}
 			for _, component := range []struct{ symbol, language, kind string }{
 				{"Panel", "Svelte", "component"},
 				{"Layout", "Astro", "document"},

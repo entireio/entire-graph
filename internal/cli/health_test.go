@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/entireio/entire-graph/internal/identity"
 	"github.com/entireio/entire-graph/internal/sem"
 )
 
@@ -164,7 +163,7 @@ func TestQueryDiagnosticsSurviveOKRepositoryHealth(t *testing.T) {
 	}
 }
 
-func TestHealthFamilyEngines(t *testing.T) {
+func TestHealthOnlyRust(t *testing.T) {
 	repo, cache := t.TempDir(), t.TempDir()
 	git(t, repo, "init")
 	write(t, repo, "pulse.sh", "pulse() { echo 7; }\npulse\n")
@@ -189,47 +188,10 @@ func TestHealthFamilyEngines(t *testing.T) {
 		}
 		return out
 	}
-	names, err := identity.FamilyNames()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct{ engine, route, fallback string }{
-		{"rust", "", "old"},
-		{"rust", "off", "old"},
-		{"rust", "shell, apex,shell", "old"},
-		{"rust", "all", "next"},
-		{"go", "", "go"},
-		{"go", "off", "go"},
-	} {
-		t.Run(tc.engine+"/"+tc.route, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
-			t.Setenv("ENTIRE_GRAPH_NEXT", tc.route)
-			var result healthResponse
-			if err := json.Unmarshal([]byte(run("json")), &result); err != nil {
-				t.Fatal(err)
-			}
-			if len(result.FamilyEngines) != len(names) || len(names) == 0 {
-				t.Fatalf("incomplete family report: %v", result.FamilyEngines)
-			}
-			for _, name := range names {
-				want := tc.fallback
-				if tc.route == "shell, apex,shell" && (name == "shell" || name == "apex") {
-					want = "next"
-				}
-				if got := result.FamilyEngines[name]; got != want {
-					t.Errorf("%s served by %q, want %q", name, got, want)
-				}
-			}
-		})
-	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	t.Setenv("ENTIRE_GRAPH_NEXT", "shell")
-	if out, err := invoke("json"); err == nil || !strings.Contains(err.Error(), "ENTIRE_GRAPH_NEXT requires the Rust graph engine") || out != "" {
-		t.Fatalf("Go rollback with explicit Rust family: output %q, error %v", out, err)
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv("ENTIRE_GRAPH_NEXT", "shell,apex")
-	if text := run("text"); !strings.Contains(text, "  Family engine next: apex, shell\n") {
-		t.Fatalf("missing sorted family selection: %s", text)
+	t.Setenv("ENTIRE_GRAPH_NEXT", "off")
+	var report healthResponse
+	if err := json.Unmarshal([]byte(run("json")), &report); err != nil || report.Engine != "rust" || !strings.Contains(run("text"), "Engine: rust") {
+		t.Fatalf("unexpected health engine %q, %v", report.Engine, err)
 	}
 }

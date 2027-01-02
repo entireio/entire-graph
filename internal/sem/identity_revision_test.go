@@ -25,12 +25,10 @@ func TestParserIdentityRevisionsSnapshotAndCaches(t *testing.T) {
 	}
 }
 
-// A rollback host can have the same provider version and tree as the
-// previous build. Its old signatures can still contain unmasked defaults.
-func TestGoRollbackCredentialCacheUpgrade(t *testing.T) {
+// Previous revisions must never supply unmasked defaults.
+func TestCredentialCacheUpgrade(t *testing.T) {
 	const previous = "72"
 	requireCoreRevisionPast(t, previous, "multilingual credential masking")
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	value := strings.Join([]string{"meadow", "45", "ridge"}, "")
 	repo := identityTestRepo(t, map[string]string{
 		"app.py": "def client(contraseña='" + value + "'):\n    pass\n",
@@ -48,7 +46,7 @@ func TestGoRollbackCredentialCacheUpgrade(t *testing.T) {
 		}
 	}()
 	if run := identityIndex(t, repo, cache); run.hit || run.reused != 0 {
-		t.Fatal("Go rollback reused pre-masking data")
+		t.Fatal("Upgrade reused pre-masking data")
 	}
 	if !identityIndex(t, repo, cache).hit {
 		t.Fatal("freshly masked index was not reusable")

@@ -985,3 +985,438 @@ fn from_root(root: Node, src: &[u8]) -> Facts {
     out.value_calls = values.resolve();
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(src: &str) -> Facts {
+        let file = File {
+            path: "a.rb".into(),
+            language: "Ruby".into(),
+            content: src.into(),
+            ..Default::default()
+        };
+        facts(&file, None).unwrap().unwrap()
+    }
+
+    fn owned(src: &str, path: &str) -> Vec<Fact> {
+        parsed(src)
+            .facts
+            .into_iter()
+            .filter(|(o, _)| **o == Owner::Path(path.into()))
+            .map(|(_, f)| f)
+            .collect()
+    }
+
+    // `nesting` innermost first.
+    fn named(nesting: &[&str], spelling: &str) -> Written {
+        Written {
+            nesting: nesting
+                .iter()
+                .rev()
+                .fold(Nesting::default(), |outer, path| {
+                    outer.within((*path).into())
+                }),
+            spelling: spelling.into(),
+        }
+    }
+
+    #[test]
+    fn class_method_forms_and_their_placement() {
+        let src = "class Client < Base\n  def self.limit; end\n  def run; end\n  class << self\n    def size; end\n  end\n  \
+                   [1].each { def self.made; end }\nend\ndef Client.cap; end\n";
+        let at = |needle: &str| Some(src.find(needle).unwrap());
+        let mut facts = owned(src, "Client");
+        facts.sort_by_key(|f| format!("{f:?}"));
+        assert_eq!(
+            facts,
+            [
+                Fact::Class(Some(Some(named(&[], "Base")))),
+                Fact::Method("run".into()),
+                Fact::Singleton("limit".into(), at("def self.limit")),
+                Fact::Singleton("made".into(), None),
+                Fact::Singleton("size".into(), at("def size")),
+            ]
+        );
+        let outside = (
+            Owner::Constant(named(&[], "Client")),
+            Fact::Singleton("cap".into(), None),
+        );
+        assert!(parsed(src)
+            .facts
+            .iter()
+            .any(|(o, f)| (&**o, f) == (&outside.0, &outside.1)));
+    }
+
+    #[test]
+    fn receivers_in_parentheses_and_receivers_not_known() {
+        // Each parses cleanly and is metaprogramming on `C`.
+        for code in [
+            "  def initialize\n    (self).define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    ((self)).define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    (self.class).define_singleton_method(:limit) { 2 }\n  end",
+            "  def initialize\n    (self).class.define_singleton_method(:limit) { 2 }\n  end",
+            "  def initialize\n    me = self\n    me.define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    itself.define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    send(name).include(Spoof)\n  end",
+            "  def initialize\n    me = self\n    def me.class\n      Target\n    end\n  end",
+            "  def initialize\n    def (self).class\n      Target\n    end\n  end",
+            "  def initialize\n    class << (self)\n      def class\n        Target\n      end\n    end\n  end",
+            "  me = self\n  class << me\n    def limit\n    end\n  end",
+            "  (singleton_class).prepend(Wrap)",
+        ] {
+            let src = format!("class C\n{code}\nend\n");
+            assert!(owned(&src, "C").contains(&Fact::Meta), "{code}");
+        }
+        // `class << (self)` and `def ((self)).x` in the body define class
+        // methods; `(self).attr_reader` is a helper call naming `size`.
+        let src = "class C\n  class << (self)\n    def size; end\n  end\n  def ((self)).cap; end\n  \
+                   (self).attr_reader :size\n  def run\n    (self).class.limit\n    ((self.class)).cap\n  end\nend\n";
+        let facts = owned(src, "C");
+        assert!(!facts.contains(&Fact::Meta), "{facts:?}");
+        for fact in [
+            Fact::Singleton("size".into(), Some(src.find("def size").unwrap())),
+            Fact::Singleton("cap".into(), Some(src.find("def ((self))").unwrap())),
+            Fact::Macro("attr_reader".into()),
+            Fact::Named("size".into()),
+        ] {
+            assert!(facts.contains(&fact), "{fact:?} in {facts:?}");
+        }
+        let names: Vec<_> = parsed(src).calls.into_iter().map(|(_, _, n)| n).collect();
+        assert_eq!(names, ["cap", "limit"]);
+        // Top-level code outside a method runs on the main object.
+        let top = "me = self\nme.define_singleton_method(:class) { Target }\n";
+        assert!(!owned(top, "Object").contains(&Fact::Meta));
+        // In the body, a call on a value that may hold the class is a call
+        // on it; one over a literal is not.
+        let src = "class C\n  @me.validates :x\n  [@me].first.has_many :items\n  \
+                   KEYS = %w[a].map { |k| k.upcase }.freeze\n  Hooks.each(1) { |k| k.strip }\nend\n";
+        let facts = owned(src, "C");
+        for name in ["has_many", "validates"] {
+            assert!(
+                facts.contains(&Fact::Macro(name.into())),
+                "{name} in {facts:?}"
+            );
+        }
+        for name in ["each", "map", "upcase", "freeze", "strip"] {
+            assert!(
+                !facts.contains(&Fact::Macro(name.into())),
+                "{name} in {facts:?}"
+            );
+        }
+        assert!(!facts.contains(&Fact::Meta), "{facts:?}");
+        // `self` anywhere but as a receiver, where it is the class, hands
+        // the class to other code.
+        for code in [
+            "Hooks.each(self) { |k| k.has_many :items }",
+            "Registry.register(self)",
+            "REG = []\n  REG << self",
+            "ME, = self",
+            "->(k) { k.has_many :items }.call(self)",
+            "H = {}\n  H[:me] = self",
+            "def self.build\n    yield self\n  end",
+            "class << self\n    def make\n      Registry.register(self)\n    end\n  end",
+        ] {
+            let src = format!("class C\n  {code}\nend\n");
+            assert!(owned(&src, "C").contains(&Fact::Meta), "{code}");
+        }
+        // As a receiver, in parentheses too, and in an instance method,
+        // where it is the instance, it is not.
+        let src = "class C\n  self.private :run\n  ((self)).attr_reader :size\n  class << (self)\n  end\n  \
+                   def (self).x; end\n  def run\n    Registry.register(self)\n  end\nend\n";
+        assert!(!owned(src, "C").contains(&Fact::Meta));
+        // A call on the constant naming the class in its body is one on
+        // the class; a call on another constant is not, nor one on any
+        // constant from top-level code or another class's body.
+        let src = "class C\n  C.has_many :items\n  Client.configure\n  DEFAULT = Client.new\nend\n\
+                   Client.new.run\nRSpec.describe(Client) { Client.limit }\n";
+        let found = parsed(src).facts;
+        assert!(
+            owned(src, "C").contains(&Fact::Macro("has_many".into())),
+            "{found:?}"
+        );
+        for name in ["configure", "new", "run", "limit", "describe"] {
+            assert!(
+                !found.iter().any(|(_, f)| *f == Fact::Macro(name.into())),
+                "{name} in {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn self_class_calls_in_instance_methods_only() {
+        let src = "class Client\n  def fetch\n    self.class.limit\n    self.class.cap(1)\n    \
+                   items.each { self.class.each_item }\n    self.class.setter = 1\n    self.class.count += 1\n    \
+                   a, self.class.pair = 1, 2\n    \
+                   self.class().bad\n    self.class(1).bad\n    other.class.bad\n    \
+                   instance_eval { self.class.bad }\n    Class.new { self.class.bad }\n    \
+                   ::Struct.new(:x) { self.class.bad }\n  end\n  \
+                   def self.build\n    self.class.bad\n  end\n  class << self\n    def make\n      self.class.bad\n    end\n  end\n  \
+                   private def hidden\n    self.class.secret\n  end\n  included do\n    def inner\n      self.class.bad\n    end\n  end\nend\n\
+                   module Mixin\n  def mixed\n    self.class.bad\n  end\nend\n";
+        let calls = parsed(src).calls;
+        let names: Vec<_> = calls.iter().map(|(_, p, n)| format!("{p}.{n}")).collect();
+        assert_eq!(
+            names,
+            [
+                "Client.cap",
+                "Client.each_item",
+                "Client.limit",
+                "Client.secret"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_tables_classify_calls_on_the_class() {
+        let src = "class C\n  include Plain, helpers\n  extend Api::Tools\n  class << self\n    prepend Wrap\n    private\n  end\n  \
+                   class_attribute :limit, default: 1\n  attr_accessor *NAMES\n  alias_method :size, :count\n  has_many :things\n  \
+                   define_method(:x) { }\n  send(:include, Sent)\n  send(name)\n  singleton_class.prepend(Wrap)\n  alias class other\nend\n";
+        let scopes = &["C"];
+        assert_eq!(
+            owned(src, "C")[1..],
+            [
+                Fact::Macro("include".into()),
+                Fact::Mixin(Some(named(scopes, "Plain"))),
+                Fact::Mixin(None),
+                Fact::Macro("helpers".into()),
+                Fact::Macro("extend".into()),
+                Fact::Mixin(Some(named(scopes, "Api::Tools"))),
+                Fact::Macro("prepend".into()),
+                Fact::Mixin(Some(named(scopes, "Wrap"))),
+                Fact::Macro("private".into()),
+                Fact::Meta,
+                Fact::Macro("class_attribute".into()),
+                Fact::Named("limit".into()),
+                Fact::Macro("attr_accessor".into()),
+                Fact::Meta,
+                Fact::Macro("alias_method".into()),
+                Fact::Named("size".into()),
+                Fact::Named("count".into()),
+                Fact::Macro("has_many".into()),
+                Fact::Macro("define_method".into()),
+                Fact::Meta,
+                Fact::Macro("send".into()),
+                Fact::Mixin(Some(named(scopes, "Sent"))),
+                Fact::Macro("send".into()),
+                Fact::Meta,
+                Fact::Macro("name".into()),
+                Fact::Meta,
+                Fact::Macro("singleton_class".into()),
+                Fact::Named("class".into()),
+                Fact::Named("other".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_on_a_constant_are_facts_about_it() {
+        let src = "C.include M\nC.define_method(:class) { Target }\nC.send(:extend, N)\nC.new\nC.limit\n\
+                   class << C\n  def limit; end\nend\nmodule Api\n  C.singleton_class.prepend(W)\nend\n";
+        let found: Vec<_> = parsed(src)
+            .facts
+            .into_iter()
+            .map(|(o, f)| ((*o).clone(), f))
+            .collect();
+        let top = Owner::Constant(named(&[], "C"));
+        assert_eq!(
+            found,
+            [
+                (top.clone(), Fact::Mixin(Some(named(&[], "M")))),
+                (top.clone(), Fact::Meta),
+                (top.clone(), Fact::Mixin(Some(named(&[], "N")))),
+                (top, Fact::Singleton("limit".into(), None)),
+                (Owner::Path("Api".into()), Fact::Module),
+                (Owner::Constant(named(&["Api"], "C")), Fact::Meta),
+            ]
+        );
+    }
+
+    #[test]
+    fn paths_nesting_and_unplaced_declarations() {
+        let src = "module Api\n  class D < Base\n  end\n  class Web::G\n    class I\n    end\n  end\nend\n\
+                   class Top::H\nend\nmodule Web\n  Base = Class.new\nend\n";
+        let found = parsed(src);
+        assert_eq!(
+            owned(src, "Api::D"),
+            [Fact::Class(Some(Some(named(&["Api"], "Base"))))]
+        );
+        assert_eq!(found.unplaced, ["G", "I"]);
+        assert_eq!(
+            found.namespaces,
+            ["Api", "Api::D", "Top", "Top::H", "Web", "Web::Base"]
+        );
+        // A compact name opens only the declaration.
+        let src = "class Api::Outer\n  include Plain\nend\n";
+        assert_eq!(
+            owned(src, "Api::Outer")[2],
+            Fact::Mixin(Some(named(&["Api::Outer"], "Plain")))
+        );
+    }
+
+    #[test]
+    fn a_long_send_chain_is_unwrapped_without_recursion() {
+        let chain = ":send, ".repeat(100_000);
+        let found = owned(&format!("class C\n  send({chain}:include, M)\nend\n"), "C");
+        assert_eq!(found[2..], [Fact::Mixin(Some(named(&["C"], "M")))]);
+        let found = owned(&format!("class C\n  send({chain}name)\nend\n"), "C");
+        assert_eq!(found[2..], [Fact::Meta, Fact::Macro("name".into())]);
+    }
+
+    #[test]
+    fn a_tree_with_errors_is_not_read() {
+        let file = File {
+            path: "a.rb".into(),
+            language: "Ruby".into(),
+            content: b"class A\n  def self.x; end\n  def y\n    Api::B.new\n  end\n  def (\nend\n"
+                .to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(facts(&file, None).unwrap(), None);
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_not_read() {
+        let file = File {
+            path: "a.rb".into(),
+            language: "Ruby".into(),
+            content:
+                b"# caf\xE9\nclass A\n  def self.x; end\n  def y\n    self.class.x\n  end\nend\n"
+                    .to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(facts(&file, None).unwrap(), None);
+    }
+
+    #[test]
+    fn a_constant_path_of_any_length_is_read_without_recursion() {
+        let path = format!("{}A", "A::".repeat(50_000));
+        let found = owned(&format!("class C\n  include {path}\nend\n"), "C");
+        assert!(
+            found.contains(&Fact::Mixin(Some(named(&["C"], &path)))),
+            "{}",
+            found.len()
+        );
+    }
+
+    #[test]
+    fn a_declaration_path_of_many_segments_is_unplaced() {
+        let path = format!("{}A", "A::".repeat(64));
+        let found = parsed(&format!("class {path}\n  def self.x; end\nend\n"));
+        assert_eq!(found.unplaced, ["A"]);
+        assert!(found.namespaces.is_empty() && found.facts.is_empty());
+        let nested = "module A\n".repeat(70) + &"end\n".repeat(70);
+        assert_eq!(parsed(&nested).namespaces.len(), 64);
+        // Absolute names keep each path short, but not the nesting; one
+        // inside an unplaced declaration starts a new nesting.
+        let absolute: String = (0..70).map(|i| format!("module ::A{i}\n")).collect();
+        let found = parsed(&(absolute + &"end\n".repeat(70)));
+        assert_eq!(found.namespaces.len(), 69);
+        assert_eq!(found.unplaced, ["A64"]);
+    }
+
+    #[test]
+    fn a_declaration_path_of_many_bytes_is_unplaced() {
+        let long = format!("A{}", "a".repeat(PATH_BYTES));
+        let found = parsed(&format!("class {long}\n  def self.x; end\nend\n"));
+        assert_eq!(found.unplaced, [long.as_str()]);
+        assert!(found.namespaces.is_empty() && found.facts.is_empty());
+        let assigned = parsed(&format!("{long} = 1\n"));
+        assert_eq!(assigned.unplaced, [long.as_str()]);
+        assert!(assigned.namespaces.is_empty());
+    }
+
+    fn shared<T: ?Sized>(rc: &Arc<T>, seen: &mut HashSet<usize>) -> bool {
+        seen.insert(Arc::as_ptr(rc) as *const u8 as usize)
+    }
+
+    fn path_bytes(path: &Arc<str>, seen: &mut HashSet<usize>) -> usize {
+        if shared(path, seen) {
+            path.len()
+        } else {
+            0
+        }
+    }
+
+    fn written_bytes(w: &Written, seen: &mut HashSet<usize>) -> usize {
+        let mut size = w.spelling.len();
+        let mut at = &w.nesting.0;
+        while let Some(link) = at.as_ref().filter(|l| shared(l, seen)) {
+            size += std::mem::size_of::<Link>() + path_bytes(&link.path, seen);
+            at = &link.outer.0;
+        }
+        size
+    }
+
+    // The bytes the facts hold, each shared path, owner and nesting link
+    // counted once.
+    fn stored(found: &Facts) -> usize {
+        let mut seen = HashSet::new();
+        let mut size = 0;
+        for (owner, fact) in &found.facts {
+            size += std::mem::size_of::<(Arc<Owner>, Fact)>();
+            if shared(owner, &mut seen) {
+                size += std::mem::size_of::<Owner>();
+                size += match &**owner {
+                    Owner::Path(path) => path_bytes(path, &mut seen),
+                    Owner::Constant(w) => written_bytes(w, &mut seen),
+                };
+            }
+            size += match fact {
+                Fact::Class(Some(Some(w))) | Fact::Mixin(Some(w)) => written_bytes(w, &mut seen),
+                Fact::Method(name)
+                | Fact::Singleton(name, _)
+                | Fact::Named(name)
+                | Fact::Macro(name) => name.len(),
+                _ => 0,
+            };
+        }
+        for (_, path, name) in &found.calls {
+            size += std::mem::size_of::<(usize, Arc<str>, String)>();
+            size += path_bytes(path, &mut seen) + name.len();
+        }
+        size + found
+            .namespaces
+            .iter()
+            .chain(&found.unplaced)
+            .map(String::len)
+            .sum::<usize>()
+    }
+
+    // 63 nested declarations with names of `name` bytes, then `k` times a
+    // call, a mixin, a constant receiver and a `self.class` call in an
+    // instance method of the innermost class.
+    fn deep(name: usize, k: usize) -> String {
+        let mut src = String::new();
+        for i in 0..62 {
+            src += &format!("module M{i:02}{}\n", "a".repeat(name - 3));
+        }
+        src += &format!("class C{}\n", "a".repeat(name - 1));
+        src += &"  x 1\n  include Mixed\n  Other.extend Mixed\n".repeat(k);
+        src += &format!("  def run\n{}  end\n", "    self.class.limit\n".repeat(k));
+        src + &"end\n".repeat(63)
+    }
+
+    #[test]
+    fn stored_size_grows_by_a_constant_per_line_at_any_depth() {
+        // Long names exceed the path limit and are unplaced; short ones
+        // keep all 63 levels placed, a path of about 1,000 bytes.
+        for name in [1000, 14] {
+            let size = |k| stored(&parsed(&deep(name, k)));
+            let (one, two, four) = (size(1000), size(2000), size(4000));
+            let per_line = (two - one) / 1000;
+            assert_eq!(four - two, 2 * (two - one), "name {name}");
+            assert!(per_line <= 256, "name {name}: {per_line} bytes per line");
+            assert!(
+                two <= 2 * one && four <= 2 * two,
+                "name {name}: {one}, {two}, {four}"
+            );
+        }
+        let placed = parsed(&deep(14, 1));
+        assert!(placed
+            .calls
+            .iter()
+            .any(|(_, path, _)| path.matches("::").count() == 62));
+    }
+}

@@ -97,9 +97,7 @@ func newIndexExtraction(ctx context.Context, dir, repo, key string, opts Provide
 	// Complete snapshot discovery reserves the .json.gz suffix.
 	entry.relative = strings.TrimSuffix(entry.relative, ".json.gz") + ".pack"
 	c := &indexExtraction{entry: entry, force: opts.ForceRebuild}
-	if nextRequested() {
-		c.routedProfile = resolveProfile(opts.Profile).name
-	}
+	c.routedProfile = resolveProfile(opts.Profile).name
 	return c
 }
 
@@ -581,8 +579,6 @@ func (opts ProviderSnapshotOptions) recordIndexMiss(r providerFileResult, engine
 		}
 	case opts.ForceRebuild:
 		reason = "forced rebuild"
-	case engine == "":
-		reason = "rollback engine"
 	case opts.indexSpool.active() && (opts.extraction == nil || opts.extraction.spoolLimit == 0):
 		reason = "memory-bounded build"
 	case opts.extraction != nil && opts.extraction.misses[r.path] != "":

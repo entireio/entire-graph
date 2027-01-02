@@ -82,7 +82,7 @@ func runGroundTruth(ctx context.Context, repo, dataDir string, args ...string) (
 
 func loadGroundTruthGraph(t *testing.T, repo, dataDir string) groundTruthGraph {
 	t.Helper()
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+
 	out, err := runGroundTruth(t.Context(), repo, dataDir, "snapshot", "--format", "ndjson", "--profile", "full")
 	if err != nil {
 		t.Fatal(err)

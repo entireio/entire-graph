@@ -23,9 +23,10 @@ func TestModuleCallsByEngine(t *testing.T) {
 	} {
 		writeFile(t, repo, path, source)
 	}
-	for _, engine := range []string{"go", "rust"} {
+	{
+		const engine = "rust"
+
 		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFast})
 			if err != nil {
 				t.Fatal(err)
@@ -44,7 +45,7 @@ func TestModuleCallsByEngine(t *testing.T) {
 				if s.Language == "Perl" && s.Name == "ping" {
 					foundPerl = true
 					want := "ping"
-					if engine == "rust" {
+					{
 						want = "Org::Tools.ping"
 					}
 					if s.QualifiedName != want || !strings.HasSuffix(s.ID, ":function:"+want) {
@@ -54,7 +55,7 @@ func TestModuleCallsByEngine(t *testing.T) {
 			}
 			// Only the Rust extractor unwraps a when head before
 			// matching the declaration and computing its arity.
-			if foundGuarded != (engine == "rust") {
+			if foundGuarded != (true) {
 				t.Fatalf("guarded Elixir definition present = %t in %s", foundGuarded, engine)
 			}
 			if !foundPerl {
@@ -71,9 +72,6 @@ func TestModuleCallsByEngine(t *testing.T) {
 				}
 			}
 			for from, to := range map[string]string{"main.dart": "lib/tools.dart", "main.ex": "lib/tools.ex", "main.lua": "lib/tools.lua", "main.pl": "lib/Org/Tools.pm", "main.sh": "lib/tools.sh"} {
-				if engine == "go" {
-					to = ""
-				}
 				if calls[from] != to || imports[from] != to {
 					t.Errorf("%s: call %q, import %q, want %q", from, calls[from], imports[from], to)
 				}
@@ -90,7 +88,7 @@ func TestDartPackageManifestOutsideSelection(t *testing.T) {
 	writeFile(t, repo, "app/bin/main.dart", "import 'package:demo/tools.dart';\nvoid main() { ping(); }\n")
 	writeFile(t, repo, "app/lib/tools.dart", "void ping() {}\n")
 	writeFile(t, repo, "lib/tools.dart", "void ping() {}\n")
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+
 	for _, profile := range []Profile{ProfileFast, ProfileFull} {
 		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
 		if err != nil {
@@ -120,7 +118,6 @@ func TestDartPackageManifestOutsideSelection(t *testing.T) {
 }
 
 func TestDartManifestChangesInvalidateWorktreeReuse(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	for _, tracked := range []bool{true, false} {
 		repo, cache := cacheTestRepo(t), t.TempDir()
 		write(t, repo, "lib/main.dart", "import 'package:demo/tools.dart';\nvoid main() { ping(); }\n")
@@ -163,7 +160,6 @@ func TestDartManifestChangesInvalidateWorktreeReuse(t *testing.T) {
 // A project file outside the selection still declares the autoloads of the
 // scripts below it, so a change to it declines worktree reuse.
 func TestGodotProjectChangesInvalidateWorktreeReuse(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	for _, tracked := range []bool{true, false} {
 		repo, cache := cacheTestRepo(t), t.TempDir()
 		write(t, repo, "game/main.gd", "extends Node\nfunc run():\n\tGameState.save()\n")
@@ -211,7 +207,6 @@ func TestGodotProjectChangesInvalidateWorktreeReuse(t *testing.T) {
 // MSBuild imports these build files even though they are not graph endpoints.
 // Exercise the host's negative lookup and a warm C# declaration cache.
 func TestCSharpStaticUsingChangesInvalidateWorktreeReuse(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	for _, name := range []string{"Directory.Build.props", "Directory.Build.targets"} {
 		t.Run(name, func(t *testing.T) {
 			for _, tracked := range []bool{false, true} {

@@ -1,4 +1,6 @@
-"""Compare full snapshots of the frozen private repository cohort.
+"""Historical selector harness. Only the pre-switch checkout can run it.
+
+Compare full snapshots of the frozen private repository cohort.
 
 Use Python 3.11+ on macOS. Keep all output under a private directory.
 The manifest is local and contains repository paths. The source checkouts,
@@ -179,7 +181,13 @@ def snapshot(path, edit_path, blob, target):
     return dict(rows=n, sha256=sha.hexdigest(), languages=summary["languages"])
 
 
+def require_historical_checkout():
+    require((Path(__file__).resolve().parents[2] / "internal/sem/next.go").exists(),
+            "Retired selector harness. Use compare.py with an independent reference.")
+
+
 def run(pin, options, builds, root, retained=None):
+    require_historical_checkout()
     label = pin["id"][:3]
     dest = options.out / label
     info = dest / "result.json"
@@ -292,6 +300,7 @@ def run(pin, options, builds, root, retained=None):
 
 
 def main():
+    require_historical_checkout()
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("pins", "bin-dir", "out"):
         parser.add_argument(

@@ -223,7 +223,7 @@ def main():
     home, repo = root / "home", root / "fixture"
     home.mkdir()
     env = dict(HOME=str(home), PATH=os.environ["PATH"], GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_CONFIG_SYSTEM=os.devnull, GIT_NO_LAZY_FETCH="1", ENTIRE_GRAPH_ENGINE="rust",
+               GIT_CONFIG_SYSTEM=os.devnull, GIT_NO_LAZY_FETCH="1",
                ENTIRE_GRAPH_SEARCH_STORE="1", GOMAXPROCS="4", LANG="C", TZ="UTC",
                GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
     commit = fixture(repo, env, args.medium)

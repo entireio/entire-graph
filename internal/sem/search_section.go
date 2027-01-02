@@ -109,7 +109,7 @@ func InventoryOnlyLanguage(language string) bool {
 		return false
 	}
 	_, promoted := rustSemanticSupport[language]
-	return !((promoted || rustTemplateLanguage(language)) && RustEngineEnabled())
+	return !(promoted || rustTemplateLanguage(language))
 }
 
 // InventoryOnlyLanguage uses the snapshot's coverage for languages whose

@@ -615,9 +615,8 @@ impl<'a> Index<'a> {
                         .copied()
                         .or_else(|| self.visible_member_type(owner, obj.text))
                         .unwrap_or_else(|| {
-                            if crate::next::use_family("Apex") {
-                                form = CallForm::Static;
-                            }
+                            form = CallForm::Static;
+
                             self.type_at(owner, t, j)
                         });
                 }
@@ -798,4 +797,1258 @@ fn apex_class_qualifiers_exclude_instance_overloads() {
         .find(|s| s.start_line == 2 && s.kind == "method")
         .expect("static overload");
     assert_eq!(calls, [target.id.clone()]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_receivers_scope_and_ambiguous_calls() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, source) in [
+            (
+                "A.cls",
+                "class A { void run() {} void ignore() {} void ignore(Integer n) {} }",
+            ),
+            ("B.cls", "class B { void run() {} }"),
+            (
+                "C.cls",
+                r#"class C {
+    private A stored;
+    void test(A arg) {
+        arg?.RUN();
+        { B arg = new B(); arg.run(); }
+        stored.run(); this.done(); arg.run();
+        String s = 'B.run()'; // B.run()
+        List<Account> l = [SELECT Id FROM Account WHERE Name = :B.run()];
+        arg.ignore(); unknown.run(); run();
+        for (B arg : items) { arg.run(); }
+        arg.run(); holder.b.run();
+        for (B arg : items) arg.run();
+        arg.run();
+    }
+    void done() {}
+}"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: source.as_bytes().to_owned(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+            if r.kind == "CALLS" {
+                assert!(r.from_id.ends_with(":C.test"));
+                let target = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == r.to_id)
+                    .unwrap();
+                if target.name == "ignore" {
+                    assert_eq!(target.signature, "void ignore()");
+                }
+                calls.push((
+                    target.qualified_name.clone(),
+                    r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
+                ));
+            }
+        });
+        assert_eq!(
+            calls,
+            [
+                ("A.run".into(), vec![4, 6, 6, 11, 13]),
+                ("B.run".into(), vec![5, 10, 12]),
+                ("C.done".into(), vec![6]),
+                ("A.ignore".into(), vec![9])
+            ]
+        );
+    }
+
+    #[test]
+    fn field_and_property_names_can_repeat_the_type_ignoring_case() {
+        for (member, expected) in [
+            ("private Worker worker;", "Worker.work"),
+            (
+                "@InvocableVariable(label='worker') public WORKER worker = new Worker();",
+                "Worker.work",
+            ),
+            (
+                "@AuraEnabled public Worker WoRkEr { get; set; }",
+                "Worker.work",
+            ),
+            (
+                "class Worker { void work() {} } private Worker worker;",
+                "C.Worker.work",
+            ),
+        ] {
+            let source = format!(
+                "class C {{ {member} void run() {{ worker.work(); this.WORKER.work(); }} }}"
+            );
+            let mut inv = Inventory::default();
+            for (path, text) in [
+                ("Worker.cls", "class Worker { void work() {} }"),
+                ("C.cls", source.as_str()),
+            ] {
+                inv.files.push(File {
+                    path: path.into(),
+                    language: "Apex".into(),
+                    content: text.as_bytes().to_vec(),
+                    ..Default::default()
+                });
+            }
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            for full in [false, true] {
+                inv.full = full;
+                let mut calls = Vec::new();
+                Index::new(&inv).resolve(&inv.files[1], &mut |r| {
+                    if r.kind == "CALLS" {
+                        let to = inv
+                            .files
+                            .iter()
+                            .flat_map(|f| &f.symbols)
+                            .find(|s| s.id == r.to_id)
+                            .unwrap();
+                        calls.push((to.qualified_name.as_str(), r.evidence.len()));
+                    }
+                });
+                assert_eq!(calls, [(expected, 2)], "{member}");
+            }
+        }
+    }
+
+    #[test]
+    fn signature_types_preserve_spelling_and_resolve_in_the_apex_namespace() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            ("Ledger.cls", "class Ledger {}"),
+            ("one/Shared.cls", "class Shared {}"),
+            ("two/Shared.cls", "class SHARED {}"),
+            (
+                "Outer.cls",
+                r#"class Outer {
+                class Ledger {}
+                public List<ledger> nested(Map<Id, LEDGER> input) { return null; }
+            }"#,
+            ),
+            (
+                "Api.cls",
+                r#"class Api {
+                public ledger echo(LEDGER input) { return input; }
+                public OUTER.ledger transform(List<outer.LEDGER> rows) {return null;}
+                public missing.ledger unknown(Shared input) {return null;}
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            inv.files[4].symbols[1].signature,
+            "public ledger echo(LEDGER input)"
+        );
+        let mut edges = Vec::new();
+        let symbols = || inv.files.iter().flat_map(|f| &f.symbols);
+        crate::edges::signature::resolve(&inv, &mut |r| {
+            let from = symbols().find(|s| s.id == r.from_id).unwrap();
+            let to = symbols().find(|s| s.id == r.to_id).unwrap();
+            edges.push((from.name.as_str(), r.kind, to.qualified_name.as_str()));
+        });
+        for kind in ["USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"] {
+            let mut targets = edges
+                .iter()
+                .filter(|e| e.1 == kind)
+                .map(|e| (e.0, e.2))
+                .collect::<Vec<_>>();
+            targets.sort();
+            assert_eq!(
+                targets,
+                [
+                    ("echo", "Ledger"),
+                    ("nested", "Outer.Ledger"),
+                    ("transform", "Outer.Ledger")
+                ],
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn annotated_method_types_exclude_annotation_arguments_and_parameter_names() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            ("Ledger.cls", "class Ledger {}"),
+            ("Input.cls", "class Input {}"),
+            (
+                "C.cls",
+                r#"class C {
+                @AuraEnabled(cacheable=true) public static Ledger echo(Ledger Input) { return Input; }
+                @AuraEnabled(cacheable=true)
+                public static Map<Id, List<Ledger>> group(final Map<String, Ledger> entries, Id id) {return null;}
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        crate::edges::signature::resolve(&inv, &mut |r| {
+            if matches!(r.kind.as_str(), "PARAM_TYPE" | "RETURNS_TYPE") {
+                let from = inv.files[2]
+                    .symbols
+                    .iter()
+                    .find(|s| s.id == r.from_id)
+                    .unwrap();
+                assert!(from.signature.starts_with("@AuraEnabled(cacheable=true)"));
+                assert_eq!(r.to_id, inv.files[0].symbols[0].id);
+                edges.push((from.name.as_str(), r.kind));
+            }
+        });
+        assert_eq!(
+            edges,
+            [
+                ("echo", "PARAM_TYPE".into()),
+                ("echo", "RETURNS_TYPE".into()),
+                ("group", "PARAM_TYPE".into()),
+                ("group", "RETURNS_TYPE".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn binding_distinguishes_declaration_headers_from_operands() {
+        for (code, expected) in [
+            ("{ if (n > w) {} }", None),
+            ("{ update as user w; }", None),
+            ("{ return w; }", None),
+            ("{ invoke(n > w, other); }", None),
+            ("{ if (flag) w = null; }", None),
+            ("{ Worker[] w; }", Some("")),
+            ("{ final Map<String, List<Worker>> w; }", Some("")),
+            ("{ for (Outer.Worker w : entries) {} }", Some("Worker")),
+            (
+                "{ try {} catch (CustomException w) {} }",
+                Some("CustomException"),
+            ),
+        ] {
+            let t = tokens(code).unwrap();
+            let name = t.iter().position(|v| v.is("w")).unwrap();
+            assert_eq!(binding(&t, name, 0), expected, "{code}");
+        }
+    }
+
+    #[test]
+    fn compound_body_end_stops_before_the_following_statement() {
+        for stmt in [
+            "if (flag) do w.work(); while (flag); else w.work();",
+            "while (flag) if (other) w.work(); else w.work();",
+            "if (flag) switch on value { when 1 { w.work(); } } else w.work();",
+            "try { w.work(); } catch (Exception e) {} finally { w.work(); }",
+            "items = new List<Worker>{w};",
+        ] {
+            let code = format!("{stmt} after();");
+            let t = tokens(&code).unwrap();
+            let end = statement_end(&t, 0, &mut HashMap::new());
+            assert_eq!(t[end + 1].text, "after", "{stmt}");
+        }
+    }
+
+    fn assert_scoped_calls(source: &str, expected: &[(usize, &str)]) {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            ("Other.cls", "class Other { void work() {} }"),
+            ("Worker.cls", "class Worker { void work() {} }"),
+            (
+                "Outer.cls",
+                "class Outer { class Worker { void work() {} } }",
+            ),
+            ("C.cls", source),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(inv.files.last().unwrap(), &mut |r| {
+                if r.kind == "CALLS" {
+                    let target = inv
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == r.to_id)
+                        .unwrap();
+                    for site in r.evidence {
+                        calls.push((site.start_line, target.qualified_name.as_str()));
+                    }
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(calls, expected, "full={full}");
+        }
+    }
+
+    #[test]
+    fn typed_when_bindings_shadow_only_within_their_arm() {
+        assert_scoped_calls(
+            r#"class C {
+                Other w;
+                void run(SObject obj) {
+                    switch on obj {
+                        when Account w { w.work(); }
+                        WHEN outer.WORKER W {
+                            w?.work(); this.w.work();
+                            switch on obj {
+                                when Missing.Worker w { w.work(); }
+                                when Worker w { w.work(); }
+                                when else { w.work(); }
+                            }
+                            w.work();
+                        }
+                        when else { w.work(); }
+                    }
+                    w.work();
+                }
+                void byName(Worker w, SObject obj) {
+                    switch on obj { when Account W { w.work(); } }
+                    switch on mode { when W, OTHER { w.work(); } }
+                    w.work();
+                    switch on obj { when Account Worker { worker.work(); } }
+                }
+            }"#,
+            &[
+                (7, "Other.work"),
+                (7, "Outer.Worker.work"),
+                (10, "Worker.work"),
+                (11, "Outer.Worker.work"),
+                (13, "Outer.Worker.work"),
+                (15, "Other.work"),
+                (17, "Other.work"),
+                (21, "Worker.work"),
+                (22, "Worker.work"),
+            ],
+        );
+    }
+
+    #[test]
+    fn setter_value_is_typed_and_scoped_to_the_accessor() {
+        assert_scoped_calls(
+            r#"class C {
+                Other value;
+                String Text {
+                    get { value.work(); return ''; }
+                    set { value.work(); }
+                }
+                @AuraEnabled public Outer.Worker Current {
+                    private SET {
+                        VALUE?.work();
+                        { Worker value; value.work(); }
+                        switch on obj { when Account value { value.work(); } }
+                        value.work();
+                        this.VALUE.work();
+                    }
+                    get { value.work(); return null; }
+                }
+                List<Worker> Many { get; set { value.work(); } }
+                Missing.Worker Unknown { set { value.work(); } }
+                void run() { value.work(); }
+            }"#,
+            &[
+                (4, "Other.work"),
+                (9, "Outer.Worker.work"),
+                (10, "Worker.work"),
+                (12, "Outer.Worker.work"),
+                (13, "Other.work"),
+                (15, "Other.work"),
+                (19, "Other.work"),
+            ],
+        );
+    }
+
+    #[test]
+    fn loop_binding_lasts_through_exactly_its_own_conditional() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            ("Worker.cls", "class Worker { void work() {} }"),
+            ("Other.cls", "class Other { void work() {} }"),
+            (
+                "C.cls",
+                r#"class C {
+                Other w;
+                void run(List<Worker> ws, Boolean flag) {
+                    for (Worker w : ws)
+                        if (flag) w.work();
+                        else w.work();
+                    w.work();
+                    if (flag)
+                        for (Worker w : ws)
+                            if (flag) { w.work(); }
+                            else w.work();
+                    else w.work();
+                    for (Worker w : ws)
+                        if (flag)
+                            for (Integer i=0; i<2; i++)
+                                if (flag) w.work();
+                                else w.work();
+                        else if (!flag) w.work();
+                        else { w.work(); }
+                    w.work();
+                }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+                if r.kind == "CALLS" {
+                    let to = inv
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == r.to_id)
+                        .unwrap();
+                    calls.push((
+                        to.qualified_name.as_str(),
+                        r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
+                    ));
+                }
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("Worker.work", vec![5, 6, 10, 11, 16, 17, 18, 19]),
+                    ("Other.work", vec![7, 12, 20])
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn unbraced_control_flow_assignments_preserve_receiver_types() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            ("Worker.cls", "class Worker { void work() {} }"),
+            ("Other.cls", "class Other { void work() {} }"),
+            (
+                "C.cls",
+                r#"class C {
+                Other w;
+                void run(Worker w, Boolean flag) {
+                    if (flag) w = new Worker(); else w = new Worker();
+                    w.work();
+                    do w = new Worker(); while (flag);
+                    w.work();
+                    { final Other w = new Other(); w.work(); }
+                    w.work();
+                    this.w.work();
+                }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+                if r.kind == "CALLS" {
+                    let to = inv
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == r.to_id)
+                        .unwrap();
+                    calls.push((
+                        to.qualified_name.as_str(),
+                        r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
+                    ));
+                }
+            });
+            assert_eq!(
+                calls,
+                [("Worker.work", vec![5, 7, 9]), ("Other.work", vec![8, 10])]
+            );
+        }
+    }
+
+    #[test]
+    fn local_declarators_bind_in_order_and_restore_the_enclosing_scope() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            (
+                "Worker.cls",
+                "class Worker { void work() {} Worker copy() { return this; } }",
+            ),
+            (
+                "Other.cls",
+                "class Other { void work() {} Worker copy() { return new Worker(); } }",
+            ),
+            (
+                "C.cls",
+                r#"class C {
+                Other second;
+                void run(Worker seed) {
+                    Worker first = new Worker(), helper = new Worker();
+                    helper.work();
+                    {
+                        Worker a = second.copy(), second = a.copy(), third;
+                        second.work();
+                        third = seed;
+                        third.work();
+                    }
+                    second.work();
+                    for (Worker x = seed, second = x.copy(); ready; ready = false) second.work();
+                    second.work();
+                    {
+                        Worker p, second;
+                        second = seed;
+                        second.work();
+                    }
+                    {
+                        Map<Id, List<Worker>> map = new Map<Id, List<Worker>>{}, second;
+                        second.work();
+                    }
+                    invoke(first, second);
+                    second.work();
+                }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+                if r.kind == "CALLS" {
+                    let to = inv
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.symbols)
+                        .find(|s| s.id == r.to_id)
+                        .unwrap();
+                    calls.push((
+                        to.qualified_name.as_str(),
+                        r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
+                    ));
+                }
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("Worker.work", vec![5, 8, 10, 13, 18]),
+                    ("Other.copy", vec![7]),
+                    ("Worker.copy", vec![7, 13]),
+                    ("Other.work", vec![12, 14, 25]),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn multiple_fields_share_the_type_but_own_their_initializers() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            ("Worker.cls", "class Worker { void work() {} }"),
+            (
+                "Factory.cls",
+                "class Factory { static Worker create(Integer x, Integer y) { return new Worker(); } }",
+            ),
+            (
+                "C.cls",
+                r#"class C {
+                Worker first, second;
+                private Worker left = Factory.create(1, 2), right = new Worker();
+                Map<String, List<Worker>> byName = new Map<String, List<Worker>>{
+                    'a' => new List<Worker>{Factory.create(1, 2), new Worker()}
+                }, other;
+                void run() { first.work(); second.work(); this.left.work(); right.work(); }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let file = &inv.files[2];
+        let fields: Vec<_> = file.symbols.iter().filter(|s| s.kind == "field").collect();
+        assert_eq!(
+            fields.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["first", "second", "left", "right", "byName", "other"]
+        );
+        for field in &fields {
+            assert_eq!(
+                field.id.as_str(),
+                format!(":Apex:C.cls:field:C.{}", field.name)
+            );
+        }
+        assert_eq!(fields[1].signature, "Worker second");
+        assert_eq!(fields[3].signature, "private Worker right = new Worker()");
+        assert_eq!(fields[5].signature, "Map<String, List<Worker>> other");
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(file, &mut |r| {
+                let from = file.symbols.iter().find(|s| s.id == r.from_id).unwrap();
+                let to = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == r.to_id)
+                    .unwrap();
+                calls.push((
+                    from.name.as_str(),
+                    r.kind,
+                    to.qualified_name.as_str(),
+                    r.evidence.len(),
+                ));
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("left", "CALLS".into(), "Factory.create", 1),
+                    ("right", "CONSTRUCTS".into(), "Worker", 1),
+                    ("byName", "CALLS".into(), "Factory.create", 1),
+                    ("byName", "CONSTRUCTS".into(), "Worker", 1),
+                    ("run", "CALLS".into(), "Worker.work", 4)
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn field_initializers_resolve_calls_in_both_profiles() {
+        let mut inv = Inventory::default();
+        for (path, text) in [
+            (
+                "Worker.cls",
+                "class Worker { Integer value() { return 2; } }",
+            ),
+            (
+                "Factory.cls",
+                "class Factory { static Worker create() { return new Worker(); } }",
+            ),
+            (
+                "Consumer.cls",
+                r#"class Consumer {
+                static Worker globalWorker = Factory.create();
+                Worker worker = new Worker();
+                Integer count = worker.value();
+                List<Worker> workers = new List<Worker>{ Factory.create() };
+                String literal = 'Factory.create()';
+                @InvocableVariable(label='Factory.create()') String label;
+                Worker missing;
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+                let target = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == r.to_id)
+                    .unwrap();
+                let from = inv.files[2]
+                    .symbols
+                    .iter()
+                    .find(|s| s.id == r.from_id)
+                    .unwrap();
+                calls.push((
+                    from.name.as_str(),
+                    r.kind,
+                    target.qualified_name.as_str(),
+                    r.evidence[0].start_line,
+                ));
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("globalWorker", "CALLS".into(), "Factory.create", 2),
+                    ("worker", "CONSTRUCTS".into(), "Worker", 3),
+                    ("count", "CALLS".into(), "Worker.value", 4),
+                    ("workers", "CALLS".into(), "Factory.create", 5),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn nested_types_take_precedence_in_declarations_and_constructors() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            ("Worker.cls", "class Worker { void work() {} }"),
+            (
+                "Outer.cls",
+                r#"class Outer {
+                class Worker { void work() {} }
+                Worker stored;
+                void run(Worker arg) {
+                    arg.work();
+                    stored.work();
+                    new Worker().work();
+                    Outer.Worker w=new Outer.Worker();
+                    w.work();
+                    new Outer.Worker().work();
+                    new Missing.Worker().work();
+                }
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                content: text.as_bytes().to_vec(),
+                language: "Apex".into(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        Index::new(&inv).resolve(&inv.files[1], &mut |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                let to = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == r.to_id)
+                    .unwrap();
+                edges.push((r.kind, to.qualified_name.clone(), r.evidence.len()));
+            }
+        });
+        assert_eq!(
+            edges,
+            [
+                ("CALLS".into(), "Outer.Worker.work".into(), 5),
+                ("CONSTRUCTS".into(), "Outer.Worker".into(), 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn inheritance_uses_enclosing_types_before_global_names() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            ("Base.cls", "virtual class Base {}"),
+            ("Other.cls", "class Other { interface Contract {} }"),
+            (
+                "Outer.cls",
+                r#"class Outer {
+                virtual class Base {}
+                interface Contract {}
+                interface Derived extends Contract {}
+                class Child extends bASE implements Derived, Other.Contract,
+                    Database.Batchable<Map<String, Base>>, Missing.Contract {}
+            }"#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: "Apex".into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+            let target = inv
+                .files
+                .iter()
+                .flat_map(|f| &f.symbols)
+                .find(|s| s.id == r.to_id);
+            edges.push((r.kind, target.map_or(r.to_id, |s| s.qualified_name.clone())));
+        });
+        assert_eq!(
+            edges,
+            [
+                ("EXTENDS".into(), "Outer.Contract".into()),
+                ("INHERITS".into(), "Outer.Contract".into()),
+                ("EXTENDS".into(), "Outer.Base".into()),
+                ("INHERITS".into(), "Outer.Base".into()),
+                ("IMPLEMENTS".into(), "Outer.Derived".into()),
+                ("IMPLEMENTS".into(), "Other.Contract".into()),
+                (
+                    "IMPLEMENTS".into(),
+                    "external:type:Database.Batchable".into()
+                ),
+                ("IMPLEMENTS".into(), "external:type:Missing.Contract".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn enclosing_static_receivers_respect_lexical_shadowing() {
+        assert_scoped_calls(
+            r#"class Host {
+                private static Worker shared;
+                public static Outer.Worker current { get; set; }
+                Worker instanceOnly;
+                static Missing.Worker unknown;
+                static Other Worker;
+                class Inner {
+                    void run() {
+                        SHARED?.work();
+                        current.work();
+                        { Other shared; shared.work(); }
+                        shared.work();
+                        { Missing shared; shared.work(); }
+                        instanceOnly.work();
+                        this.shared.work();
+                        unknown.work();
+                        worker.work();
+                        Host.shared.work();
+                        Host.instanceOnly.work();
+                    }
+                    void arg(Other SHARED, Missing Host) {
+                        shared.work();
+                        Host.shared.work();
+                    }
+                }
+                class Local {
+                    Other shared;
+                    void run() { shared.work(); this.shared.work(); }
+                }
+            }"#,
+            &[
+                (9, "Worker.work"),
+                (10, "Outer.Worker.work"),
+                (11, "Other.work"),
+                (12, "Worker.work"),
+                (17, "Other.work"),
+                (18, "Worker.work"),
+                (22, "Other.work"),
+                (28, "Other.work"),
+                (28, "Other.work"),
+            ],
+        );
+    }
+
+    #[test]
+    fn inherited_receivers_precede_enclosing_static_fields() {
+        assert_scoped_calls(
+            r#"virtual class Base { protected Other shared; }
+            class Host {
+                class Worker { void work() {} }
+                static Worker shared, second;
+                class Child extends Base {
+                    void run() {
+                        shared.work();
+                        this.shared.work();
+                        super.shared.work();
+                        second.work();
+                        Host.shared.work();
+                    }
+                }
+            }"#,
+            &[
+                (7, "Other.work"),
+                (8, "Other.work"),
+                (9, "Other.work"),
+                (10, "Host.Worker.work"),
+                (11, "Host.Worker.work"),
+            ],
+        );
+    }
+
+    #[test]
+    fn only_unqualified_calls_can_fall_back_to_enclosing_static_methods() {
+        assert_scoped_calls(
+            r#"virtual class Base { protected void inherited() {} }
+            class Host {
+                private STATIC void helper() {}
+                static void inherited() {}
+                static void local() {}
+                void instanceOnly() {}
+                static void ambiguous(Integer x) {}
+                static void ambiguous(String x) {}
+                static void masked(Integer x) {}
+                class Inner extends Base {
+                    void local() {}
+                    void masked(Integer x) {}
+                    void masked(String x) {}
+                    void run(Inner other) {
+                        HELPER();
+                        Host.helper();
+                        this.helper();
+                        other.helper();
+                        new Inner().helper();
+                        instanceOnly();
+                        inherited();
+                        local();
+                        ambiguous(1);
+                        masked(1);
+                    }
+                }
+            }"#,
+            &[
+                (15, "Host.helper"),
+                (16, "Host.helper"),
+                (21, "Base.inherited"),
+                (22, "Host.Inner.local"),
+            ],
+        );
+    }
+
+    #[test]
+    fn interface_receivers_follow_parent_declarations_in_both_profiles() {
+        assert_scoped_calls(
+            r#"interface Parent { void work(); }
+            interface Child extends Parent {}
+            class APIs { interface Extra extends Parent { void ping(); } }
+            interface Combined extends Child, APIs.Extra {}
+            interface Cycle extends Cycle {}
+            class Client {
+                void run(Child arg, Combined both, Cycle invalid) {
+                    arg.work();
+                    both.work();
+                    both.ping();
+                    invalid.work();
+                }
+            }"#,
+            &[
+                (8, "Parent.work"),
+                (9, "Parent.work"),
+                (10, "APIs.Extra.ping"),
+            ],
+        );
+    }
+
+    #[test]
+    fn inherited_members_use_declaration_scope_and_overloads_remain_ambiguous() {
+        assert_scoped_calls(
+            r#"virtual class Base {
+                class Worker { void work() {} }
+                protected Worker handler;
+                public Worker helper { get; set; }
+                private Worker hidden;
+                public virtual void act(Integer n) {}
+                public virtual void reset(Integer n) {}
+            }
+            class Child extends Base {
+                void act(String name) {}
+                public override void reset(final INTEGER other) {}
+                void run() {
+                    handler.work();
+                    this.handler.work();
+                    helper.work();
+                    hidden.work();
+                    act(1);
+                    this.act('x');
+                    reset(1);
+                    super.act(1);
+                    { Other handler; handler.work(); }
+                }
+            }"#,
+            &[
+                (13, "Base.Worker.work"),
+                (14, "Base.Worker.work"),
+                (15, "Base.Worker.work"),
+                (19, "Child.reset"),
+                (20, "Base.act"),
+                (21, "Other.work"),
+            ],
+        );
+    }
+
+    #[test]
+    fn private_methods_remain_directly_callable_but_are_not_inherited() {
+        assert_scoped_calls(
+            r#"class Host {
+                private static void helper() {}
+                @TestVisible private static void checked() {}
+                class Inner {
+                    private void local() {}
+                    void run() { Host.helper(); }
+                }
+                void run(Inner value) { value.local(); }
+            }
+            @isTest class HostTest {
+                @isTest static void test() { Host.checked(); }
+            }
+            class Sub extends Host {
+                void run() { helper(); this.helper(); super.helper(); }
+            }
+            class A extends B { void run() { nonexistent(); } }
+            class B extends A {}"#,
+            &[
+                (6, "Host.helper"),
+                (8, "Host.Inner.local"),
+                (11, "Host.checked"),
+            ],
+        );
+    }
+
+    #[test]
+    fn initializer_blocks_and_inherited_calls_keep_their_owners() {
+        let source = b"class C extends Outer.Base {
+            class Worker { void work() {} }
+            static { new Worker().work(); }
+            { Worker first = new C.Worker(); first.work(); reset(); }
+            Worker item;
+            C item() { item.work(); return this; }
+            void reset(Integer n) {}
+            void run() { reset(); this.reset(); super.reset(); reset(1); hidden(); }
+        }
+        class Outer { virtual class Base extends Root {} }
+        virtual class Root { protected void reset() {} private void hidden() {} }";
+        let mut inv = Inventory::default();
+        inv.files.push(File {
+            path: "C.cls".into(),
+            language: "Apex".into(),
+            content: source.to_vec(),
+            ..Default::default()
+        });
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let file = &inv.files[0];
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(file, &mut |r| {
+                if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                    let name = |id: &str| {
+                        file.symbols
+                            .iter()
+                            .find(|s| s.id == id)
+                            .unwrap()
+                            .qualified_name
+                            .as_str()
+                    };
+                    calls.push((name(&r.from_id), name(&r.to_id), r.evidence.len()));
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(
+                calls,
+                [
+                    ("C", "C.Worker", 2),
+                    ("C", "C.Worker.work", 2),
+                    ("C", "Root.reset", 1),
+                    ("C.item", "C.Worker.work", 1),
+                    ("C.run", "C.reset", 1),
+                    ("C.run", "Root.reset", 3),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn overloads_distinguish_type_arguments_from_comparisons() {
+        let source = b"class C {
+            void accept(Type t) {}
+            void accept(Type t, Integer n) {}
+            void check(Boolean a) {}
+            void check(Boolean a, Boolean b) {}
+            void collect(Map<String, Integer> values) {}
+            void run(Object item, Integer a, Integer b, Integer c, Integer d) {
+                accept(Map<String, Integer>.class);
+                accept(Map<String, List<Map<Id, Account>>>.CLASS, 1);
+                check(a < b, c > d);
+                check(item instanceof Map<String, List<Account>>);
+                check(a < b, item instanceof Map<String, List<Map<Id, Account>>>);
+                collect(new System.Map<String, Integer>());
+            }
+        }";
+        let mut inv = Inventory::default();
+        inv.files.push(File {
+            path: "C.cls".into(),
+            language: "Apex".into(),
+            content: source.to_vec(),
+            ..Default::default()
+        });
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for full in [false, true] {
+            inv.full = full;
+            let file = &inv.files[0];
+            let mut calls = Vec::new();
+            Index::new(&inv).resolve(file, &mut |r| {
+                if r.kind == "CALLS" {
+                    let target = file.symbols.iter().find(|s| s.id == r.to_id).unwrap();
+                    for site in r.evidence {
+                        calls.push((site.start_line, target.signature.as_str()));
+                    }
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(
+                calls,
+                [
+                    (8, "void accept(Type t)"),
+                    (9, "void accept(Type t, Integer n)"),
+                    (10, "void check(Boolean a, Boolean b)"),
+                    (11, "void check(Boolean a)"),
+                    (12, "void check(Boolean a, Boolean b)"),
+                    (13, "void collect(Map<String, Integer> values)"),
+                ],
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn qualified_bases_shadowed_receivers_and_overloads() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, text) in [
+            (
+                "Outer.cls",
+                "class Outer { virtual class Base {} interface I {} class Worker { void length() {} } }",
+            ),
+            (
+                "Worker.cls",
+                "class Worker {
+                void length() {}
+                void work(Map<Id, Account> m, Integer i) {}
+                void work(String s) {}
+                void work(Integer n) {}
+            }",
+            ),
+            (
+                "Child.cls",
+                "class Child extends Outer.Base implements Outer.I, vendor.External {
+                Worker value; List<String> worker = new List<String>();
+                void run(String value, Worker w, Outer.Worker nested, Missing.Worker missing) {
+                    value.length();
+                    this.value.length();
+                    { String w; w.length(); }
+                    w.work(new Map<Id, Account>(), Math.max(1, 2));
+                    w.work('ambiguous');
+                    nested.length(); missing.length(); worker.length(); this.worker.length();
+                }
+            }",
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                content: text.as_bytes().to_vec(),
+                language: "Apex".into(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        Index::new(&inv).resolve(&inv.files[2], &mut |r| {
+            let target = inv
+                .files
+                .iter()
+                .flat_map(|f| &f.symbols)
+                .find(|s| s.id == r.to_id);
+            let name = match target {
+                Some(s) if s.name == "work" => s.signature.clone(),
+                Some(s) => s.qualified_name.clone(),
+                None => r.to_id,
+            };
+            edges.push((
+                r.kind,
+                name,
+                r.evidence.iter().map(|e| e.start_line).collect::<Vec<_>>(),
+            ));
+        });
+        assert_eq!(
+            edges,
+            [
+                ("EXTENDS".into(), "Outer.Base".into(), vec![1]),
+                ("INHERITS".into(), "Outer.Base".into(), vec![1]),
+                ("IMPLEMENTS".into(), "Outer.I".into(), vec![1]),
+                (
+                    "IMPLEMENTS".into(),
+                    "external:type:vendor.External".into(),
+                    vec![1]
+                ),
+                ("CALLS".into(), "Worker.length".into(), vec![5]),
+                (
+                    "CALLS".into(),
+                    "void work(Map<Id, Account> m, Integer i)".into(),
+                    vec![7]
+                ),
+                ("CALLS".into(), "Outer.Worker.length".into(), vec![9])
+            ]
+        );
+    }
 }

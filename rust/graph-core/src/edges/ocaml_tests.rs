@@ -1499,7 +1499,12 @@ fn each_open_is_resolved_once_and_each_file_read_once() {
         assert_eq!(rows.len(), 201, "full={full}");
         assert!(rows.contains(&"main.ml:function:c7 -> main.ml:method:M7.f7".to_owned()));
         assert!(rows.contains(&"main.ml:function:d -> other.ml:function:g".to_owned()));
-        assert_eq!(READS.with(|r| r.get()), 2, "full={full}");
+        // Full uses both projections. Fast reads each implementation once.
+        assert_eq!(
+            READS.with(|r| r.get()),
+            if full { 0 } else { 2 },
+            "full={full}"
+        );
         let resolved = RESOLVED.with(|r| r.borrow().clone());
         let unique: HashSet<_> = resolved.iter().collect();
         assert_eq!(

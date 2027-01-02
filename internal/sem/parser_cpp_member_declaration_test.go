@@ -489,13 +489,13 @@ int run() { Outer::Inner inner; return inner.Fetch(); }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if RustEngineEnabled() {
-		inner, ok := findSymbolByQualifiedName(snapshot.Symbols, "Outer.Inner")
-		method, found := findSymbolByQualifiedName(snapshot.Symbols, "Outer.Inner.Fetch")
-		if !ok || !found || method.ContainerID != inner.ID || method.FilePath != "outer.hpp" {
-			t.Fatalf("missing qualified member declaration under its type: %s", symbolNames(snapshot.Symbols))
-		}
+
+	inner, ok := findSymbolByQualifiedName(snapshot.Symbols, "Outer.Inner")
+	method, found := findSymbolByQualifiedName(snapshot.Symbols, "Outer.Inner.Fetch")
+	if !ok || !found || method.ContainerID != inner.ID || method.FilePath != "outer.hpp" {
+		t.Fatalf("missing qualified member declaration under its type: %s", symbolNames(snapshot.Symbols))
 	}
+
 	byID := map[string]SymbolRecord{}
 	for _, symbol := range snapshot.Symbols {
 		byID[symbol.ID] = symbol

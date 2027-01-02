@@ -71,7 +71,6 @@ def smoke(pair, *, probe_core=True):
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         env = os.environ.copy()
-        env.pop("ENTIRE_GRAPH_ENGINE", None)
         env.pop("ENTIRE_GRAPH_RUST_BINARY", None)
         env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
                    ENTIRE_GRAPH_SEARCH_STORE="0")
@@ -132,7 +131,7 @@ def verify_release(pair):
         sys.exit(f"Archive is missing {CORE}")
     smoke(pair)
     # Check shared suffixes, CRLF and native paths on each archive target.
-    env = dict(os.environ, ENTIRE_GRAPH_ENGINE="rust", ENTIRE_GRAPH_RUST_BINARY=str(pair / CORE))
+    env = dict(os.environ, ENTIRE_GRAPH_RUST_BINARY=str(pair / CORE))
     run("go", "test", "-count=1", "-run",
         "^TestScript(LanguageEngines|SharedExtensions|NativePaths)$",
         "./internal/sem", cwd=ROOT, env=env)

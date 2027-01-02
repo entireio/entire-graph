@@ -1,4 +1,4 @@
-stats files=19 parsed=19 symbols=194 relations=458 partial_failures=0 completeness=ok
+stats files=19 parsed=19 symbols=194 relations=478 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "engine/Cargo.toml" TOML
@@ -252,47 +252,65 @@ CALLS Rust:src/answers.rs:function:shared_chain -> Rust:src/answers.rs:method:Sh
 CALLS Rust:src/answers.rs:function:shared_let -> Rust:src/answers.rs:method:Shared.shared exact 0.92 file/symbol
 CALLS Rust:src/answers.rs:function:shared_let -> Rust:src/answers.rs:method:Shared.touch type_inferred 0.77 file/symbol
 CALLS Rust:src/bound.rs:function:alias_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/bound.rs:function:alias_chain -> Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:function:alias_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.77 file/symbol
+CALLS Rust:src/bound.rs:function:alias_let -> Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:function:qualified_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/bound.rs:function:qualified_chain -> Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:function:qualified_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.77 file/symbol
+CALLS Rust:src/bound.rs:function:qualified_let -> Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:function:returned_chain -> Rust:src/bound.rs:method:Conv.to_b exact 0.92 file/symbol
 CALLS Rust:src/bound.rs:function:returned_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:function:returned_let -> Rust:src/bound.rs:method:Conv.to_b exact 0.92 file/symbol
 CALLS Rust:src/bound.rs:function:returned_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.77 file/symbol
 CALLS Rust:src/bound.rs:function:shadow_let -> Rust:src/bound.rs:method:Lamp.glow#sig:9df50f8cf0469610 type_inferred 0.77 file/symbol
+CALLS Rust:src/bound.rs:function:shadow_let -> Rust:src/bound.rs:method:Lamp.make#sig:9617bddeea9eed57 type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:function:test_chain -> Rust:src/bound.rs:method:Conv.to_b exact 0.92 file/symbol
 CALLS Rust:src/bound.rs:function:test_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:function:test_let -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred 0.77 file/symbol
+CALLS Rust:src/bound.rs:function:test_let -> Rust:src/bound.rs:method:Lamp.make#sig:03b9aca1862e1c1f type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:method:Lamp.self_chain -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred 0.81 file/symbol
+CALLS Rust:src/bound.rs:method:Lamp.self_chain -> Rust:src/bound.rs:method:Lamp.make#sig:03b9aca1862e1c1f type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:method:Lamp.self_let -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred 0.77 file/symbol
+CALLS Rust:src/bound.rs:method:Lamp.self_let -> Rust:src/bound.rs:method:Lamp.make#sig:03b9aca1862e1c1f type_inferred 0.81 file/symbol
 CALLS Rust:src/generic.rs:function:future -> Rust:src/generic.rs:method:Fut.start exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:function:Foo.nested.inner -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:Foo.nested.inner -> Rust:src/lib.rs:method:Baz.new type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Maker.make type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.make import_resolved 0.86 module/symbol
 CALLS Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.only_item type_inferred 0.81 module/symbol
 CALLS Rust:src/lib.rs:function:macro_named -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:macro_reference -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:reference -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:reference -> Rust:src/lib.rs:method:Baz.new type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:returned_elsewhere -> Rust:src/item.rs:method:Item.other import_resolved 0.86 module/symbol
 CALLS Rust:src/lib.rs:function:returned_elsewhere -> Rust:src/other.rs:method:Other.only_other type_inferred 0.81 module/symbol
 CALLS Rust:src/lib.rs:function:unit_return -> Rust:src/lib.rs:method:Maker.unit exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:method:Foo.clone -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.clone -> Rust:src/lib.rs:method:Foo.new type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:Foo.named_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:Foo.named_new -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.named_new -> Rust:src/lib.rs:method:Foo.new type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:Foo.nested -> Rust:src/lib.rs:function:Foo.nested.inner exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:method:Foo.self_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Foo.new type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:Foo.unknown_return -> Rust:src/lib.rs:method:Foo.opaque exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Shape.bar type_inferred 0.77 file/symbol
 CALLS Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Shape.new exact 0.92 file/symbol
-CALLS Rust:src/macros.rs:function:custom_ignored -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.78 file/symbol
 CALLS Rust:src/macros.rs:function:evaluated_custom -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.78 file/symbol
 CALLS Rust:src/macros.rs:function:printed -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.78 file/symbol
+CALLS Rust:src/modules.rs:function:aliased -> Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/modules.rs:function:aliased -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/modules.rs:function:dup_literal_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/modules.rs:function:dup_make_a -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:dup_make_a -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f type_inferred 0.81 file/symbol
 CALLS Rust:src/modules.rs:function:dup_make_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:dup_make_b -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:local_gear -> Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d type_inferred 0.81 file/symbol
 CALLS Rust:src/modules.rs:function:local_gear -> Rust:src/modules.rs:method:Gear.turn#sig:2ec5bc4a6d7984b6 type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:outer_gear -> Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 type_inferred 0.81 file/symbol
 CALLS Rust:src/modules.rs:function:outer_gear -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0 type_inferred 0.81 file/symbol
 CALLS Rust:src/modules.rs:function:returned_b -> Rust:src/modules.rs:method:Conv.to_b exact 0.92 file/symbol
 CALLS Rust:src/modules.rs:function:returned_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
@@ -300,9 +318,11 @@ CALLS Rust:src/shadow.rs:function:qualified -> Rust:src/macros.rs:method:Holder.
 CALLS Rust:src/shadow.rs:function:qualified -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
 CALLS Rust:src/shadow.rs:function:shadowed_far -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.81 module/symbol
 CALLS Rust:src/shadow.rs:function:shadowed -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
+CALLS Rust:src/workspace.rs:function:absolute -> Rust:widgets/src/lib.rs:method:Widget.new type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:absolute -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Builder.build name_only 0.62 file/symbol
 CALLS Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Opened.len type_inferred 0.77 file/symbol
+CALLS Rust:src/workspace.rs:function:by_lib_name -> Rust:engine/src/lib.rs:method:Engine.new type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:by_lib_name -> Rust:engine/src/lib.rs:method:Engine.run type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:imported_local -> Rust:widgets/src/lib.rs:method:Widget.new import_resolved 0.86 module/symbol
 CALLS Rust:src/workspace.rs:function:imported_local -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.77 module/symbol
@@ -311,7 +331,7 @@ CALLS Rust:src/workspace.rs:function:imported -> Rust:widgets/src/lib.rs:method:
 CALLS Rust:src/workspace.rs:function:logged -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
 CALLS Rust:src/workspace.rs:function:qualified -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:raw_type -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.81 module/symbol
-CALLS Rust:src/workspace.rs:function:raw_type -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
+CALLS Rust:src/workspace.rs:function:raw_type -> Rust:src/macros.rs:method:Holder.make type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:traced -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:tried_chain -> Rust:src/workspace.rs:method:Opened.len type_inferred 0.81 file/symbol
 CALLS Rust:src/workspace.rs:function:tried_chain -> Rust:src/workspace.rs:method:Opened.open exact 0.92 file/symbol
@@ -684,4 +704,4 @@ USES_TYPE Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 -> Rust:src/m
 USES_TYPE Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 0.85 file/symbol
 USES_TYPE Rust:src/workspace.rs:method:Build.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
 USES_TYPE Rust:src/workspace.rs:method:Builder.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
-records sha256 d3a118e4e01d12e85767dec37a5ec0c6ab08321d4adc26871e9f9f7c2977e9ac
+records sha256 29e9732333b791a7bd379ab98f880c90652d53de625f5e7f0439b9f663fb46b7

@@ -1528,3 +1528,2002 @@ impl<'a> Calls<'a> {
 fn parent_namespace(namespace: &str) -> &str {
     namespace.rsplit_once('.').map_or("", |(parent, _)| parent)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Every CALLS edge as (caller qualified name, callee file and qualified
+    // name, resolution), so same-named nested types in two files stay apart.
+    fn relations(sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
+        let (edges, failures) = resolved(sources);
+        assert!(failures.is_empty(), "{failures:?}");
+        edges
+    }
+
+    // The edges of `relations` and the relation phase's diagnostics.
+    fn resolved(sources: &[(&str, &str)]) -> (Vec<(String, String, String)>, Vec<Diagnostic>) {
+        let files = sources
+            .iter()
+            .map(|&(path, text)| File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "C#".into(),
+                content: text.into(),
+                ..Default::default()
+            })
+            .collect();
+        let mut inv = Inventory {
+            files,
+            full: true,
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for file in &mut inv.files {
+            if crate::edges::full_calls::parse_counter::starved(&file.path) {
+                file.facts = None;
+            }
+        }
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| {
+                (
+                    s.id.clone(),
+                    (s.file_path.clone(), s.qualified_name.clone()),
+                )
+            })
+            .collect();
+        let mut edges = Vec::new();
+        let failures = crate::edges::resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    let (_, from) = &symbols[&r.from_id];
+                    let (file, to) = &symbols[&r.to_id];
+                    edges.push((from.clone(), format!("{file}:{to}"), r.resolution.clone()));
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        edges.sort();
+        edges.dedup();
+        (edges, failures)
+    }
+
+    fn calls(sources: &[(&str, &str)]) -> Vec<(String, String)> {
+        let mut edges: Vec<_> = relations(sources)
+            .into_iter()
+            .map(|(from, to, _)| (from, to))
+            .collect();
+        edges.dedup();
+        edges
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        let mut v: Vec<_> = expected
+            .iter()
+            .map(|&(a, b)| (a.to_owned(), b.to_owned()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn targets<'e>(edges: &'e [(String, String)], from: &str) -> Vec<&'e str> {
+        edges
+            .iter()
+            .filter(|(f, _)| f == from)
+            .map(|(_, t)| t.as_str())
+            .collect()
+    }
+
+    const TYPES: &[(&str, &str)] = &[
+        (
+            "Foo.cs",
+            "public class Foo { public static void Top() {} \
+             public class Inner { public static void Ping() {} } }",
+        ),
+        (
+            "Bar.cs",
+            "public class Bar { public class Inner { public static void Ping() {} } }",
+        ),
+        (
+            "Ns/Outer.cs",
+            "namespace App.Core { public class Outer { public static void Top() {} \
+             public class Nested { public static void Ping() {} \
+             public class Deep { public static void Ping() {} } } \
+             public void FromOuter() { Nested.Deep.Ping(); } \
+             public class Sibling { public void FromSibling() { Nested.Deep.Ping(); } } } }",
+        ),
+        // A namesake of every nested type in another namespace, so that no
+        // call binds by a unique name alone.
+        (
+            "Ns/Elsewhere.cs",
+            "namespace Elsewhere { public class Nested { public static void Ping() {} \
+             public class Deep { public static void Ping() {} } } \
+             public class Inner { public static void Ping() {} } }",
+        ),
+    ];
+
+    #[test]
+    fn nested_type_paths_bind_segment_by_segment() {
+        let caller = "using App.Core;\n\
+            using Alias = App.Core.Outer;\n\
+            using NestedAlias = App.Core.Outer.Nested;\n\
+            using Core = App.Core;\n\
+            public class C {\n\
+            void FooTop() { Foo.Top(); }\n\
+            void FooInner() { Foo.Inner.Ping(); }\n\
+            void BarInner() { Bar.Inner.Ping(); }\n\
+            void OuterNested() { Outer.Nested.Ping(); }\n\
+            void Full() { App.Core.Outer.Nested.Ping(); }\n\
+            void Global() { global::App.Core.Outer.Nested.Ping(); }\n\
+            void Deep() { Outer.Nested.Deep.Ping(); }\n\
+            void AliasNested() { Alias.Nested.Ping(); }\n\
+            void NestedAliasDeep() { NestedAlias.Deep.Ping(); }\n\
+            void NamespaceAlias() { Core.Outer.Nested.Ping(); }\n\
+            }";
+        let mut sources = TYPES.to_vec();
+        sources.push(("C.cs", caller));
+        assert_eq!(
+            calls(&sources),
+            pairs(&[
+                ("C.AliasNested", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("C.BarInner", "Bar.cs:Bar.Inner.Ping"),
+                ("C.Deep", "Ns/Outer.cs:Outer.Nested.Deep.Ping"),
+                ("C.FooInner", "Foo.cs:Foo.Inner.Ping"),
+                ("C.FooTop", "Foo.cs:Foo.Top"),
+                ("C.Full", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("C.Global", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("C.NamespaceAlias", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("C.NestedAliasDeep", "Ns/Outer.cs:Outer.Nested.Deep.Ping"),
+                ("C.OuterNested", "Ns/Outer.cs:Outer.Nested.Ping"),
+                ("Outer.FromOuter", "Ns/Outer.cs:Outer.Nested.Deep.Ping"),
+                (
+                    "Outer.Sibling.FromSibling",
+                    "Ns/Outer.cs:Outer.Nested.Deep.Ping"
+                ),
+            ])
+        );
+    }
+
+    #[test]
+    fn using_static_brings_nested_types() {
+        // Elsewhere.Nested is a namesake, so only the static import can
+        // choose App.Core.Outer.Nested.
+        let caller = "using static App.Core.Outer;\n\
+            public class S {\n\
+            void Nested1() { Nested.Ping(); }\n\
+            void Deep() { Nested.Deep.Ping(); }\n\
+            }";
+        let mut sources = TYPES.to_vec();
+        sources.push(("S.cs", caller));
+        let edges: Vec<_> = calls(&sources)
+            .into_iter()
+            .filter(|(f, _)| f.starts_with("S."))
+            .collect();
+        assert_eq!(
+            edges,
+            pairs(&[
+                ("S.Deep", "Ns/Outer.cs:Outer.Nested.Deep.Ping"),
+                ("S.Nested1", "Ns/Outer.cs:Outer.Nested.Ping"),
+            ])
+        );
+        // With no namesake, the static import still binds the call as a
+        // static call on the imported nested type, not by its name alone.
+        let only: Vec<_> = TYPES
+            .iter()
+            .copied()
+            .filter(|(path, _)| *path != "Ns/Elsewhere.cs")
+            .collect();
+        let mut sources = only;
+        sources.push((
+            "S.cs",
+            "using static App.Core.Outer;\npublic class S { void Nested1() { Nested.Ping(); } }",
+        ));
+        let edges: Vec<_> = relations(&sources)
+            .into_iter()
+            .filter(|(f, _, _)| f == "S.Nested1")
+            .collect();
+        assert_eq!(
+            edges,
+            [(
+                "S.Nested1".to_owned(),
+                "Ns/Outer.cs:Outer.Nested.Ping".to_owned(),
+                "type_inferred".to_owned()
+            )]
+        );
+        // A namespace import and a static import that both bring a Nested
+        // leave the name ambiguous.
+        let caller = "using Elsewhere;\nusing static App.Core.Outer;\n\
+            public class T {\n\
+            void Nested1() { Nested.Ping(); }\n\
+            void Deep() { Nested.Deep.Ping(); }\n\
+            }";
+        let mut sources = TYPES.to_vec();
+        sources.push(("T.cs", caller));
+        let edges = calls(&sources);
+        assert!(targets(&edges, "T.Nested1").is_empty(), "{edges:?}");
+        assert!(targets(&edges, "T.Deep").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_member_under_a_conditional_directive_hides_a_type_path() {
+        // Some builds hold the property Foo or the event Bar, which hides
+        // the type of that name: no type-path edge is given. The call
+        // through the property is still typed from its declaration.
+        let sources = [
+            (
+                "Lib.cs",
+                "namespace Lib { public class Foo { public class Inner { public static void Ping() {} } } }",
+            ),
+            (
+                "S.cs",
+                "public static class S { public class Bar { public static void Invoke() {} } }",
+            ),
+            (
+                "U.cs",
+                "using Lib;\nusing static S;\n\
+                 public class U {\n\
+                 #if DEBUG\n\
+                 Item Foo { get; set; }\n\
+                 #endif\n\
+                 void Call() { Foo.Inner.Ping(); }\n\
+                 }\n\
+                 public class E {\n\
+                 #if DEBUG\n\
+                 #else\n\
+                 event System.Action Bar;\n\
+                 #endif\n\
+                 void Raise() { Bar.Invoke(); }\n\
+                 }\n\
+                 public class T { void Call() { Foo.Inner.Ping(); Bar.Invoke(); } }\n\
+                 public class Item { public Item Inner; public void Ping() {} }",
+            ),
+        ];
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "U.Call"), ["U.cs:Item.Ping"]);
+        assert!(targets(&edges, "E.Raise").is_empty(), "{edges:?}");
+        // A conditional field hides nothing from a base list, which finds
+        // types only, nor through `using static`, which brings no instance
+        // member.
+        let lookups = [
+            sources[0],
+            (
+                "S.cs",
+                "public class S {\n#if DEBUG\npublic int Foo;\n#endif\n}",
+            ),
+            (
+                "U.cs",
+                "using Lib;\nusing static S;\n\
+                 public class Outer {\n#if DEBUG\nint Foo;\n#endif\n\
+                 public class D : Foo { void Call() { Inner.Ping(); } }\n}\n\
+                 public class V { void Call() { Foo.Inner.Ping(); } }",
+            ),
+        ];
+        let others = calls(&lookups);
+        assert_eq!(targets(&others, "Outer.D.Call"), ["Lib.cs:Foo.Inner.Ping"]);
+        assert_eq!(targets(&others, "V.Call"), ["Lib.cs:Foo.Inner.Ping"]);
+        // Without such a member the paths bind.
+        let mut t = targets(&edges, "T.Call");
+        t.sort();
+        assert_eq!(t, ["Lib.cs:Foo.Inner.Ping", "S.cs:S.Bar.Invoke"]);
+    }
+
+    #[test]
+    fn a_value_hides_a_bare_nested_type_of_a_static_import() {
+        // Each value named Foo hides S.Foo, which `using static S` brings;
+        // Other.Foo, a namesake, cannot be chosen by its name either.
+        let sources = [
+            (
+                "S.cs",
+                "public static class S { public class Foo { public static void Invoke() {} } }",
+            ),
+            (
+                "Other.cs",
+                "public class Other { public class Foo { public static void Invoke() {} } }",
+            ),
+            (
+                "U.cs",
+                "using static S;\n\
+                 public class U {\n\
+                 event System.Action Foo;\n\
+                 void Raise() { Foo.Invoke(); }\n\
+                 }\n\
+                 public class P {\n\
+                 System.Action Foo { get; set; }\n\
+                 void Raise() { Foo.Invoke(); }\n\
+                 }\n\
+                 public class L {\n\
+                 void Raise(System.Action Foo) { Foo.Invoke(); }\n\
+                 void Local() { System.Action Foo = null; Foo.Invoke(); }\n\
+                 }\n\
+                 public class T { void Call() { Foo.Invoke(); } }",
+            ),
+        ];
+        let edges = calls(&sources);
+        for from in ["U.Raise", "P.Raise", "L.Raise", "L.Local"] {
+            assert!(targets(&edges, from).is_empty(), "{from}: {edges:?}");
+        }
+        // With no value of the name, the static import binds it.
+        assert_eq!(targets(&edges, "T.Call"), ["S.cs:S.Foo.Invoke"]);
+        // A local of one call site hides the type at that site only.
+        let mut sources = sources.to_vec();
+        sources[2] = (
+            "U.cs",
+            "using static S;\n\
+             public class M {\n\
+             void Both(bool x) { if (x) { System.Action Foo = null; Foo.Invoke(); } Foo.Invoke(); }\n\
+             }",
+        );
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "M.Both"), ["S.cs:S.Foo.Invoke"]);
+        // A using alias of the name names its target, not the static import's.
+        sources[2] = (
+            "U.cs",
+            "using static S;\nusing Foo = Other.Foo;\n\
+             public class A { void Call() { Foo.Invoke(); } }",
+        );
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "A.Call"), ["Other.cs:Other.Foo.Invoke"]);
+    }
+
+    #[test]
+    fn values_and_ambiguous_paths_get_no_type_edge() {
+        let sources = [
+            (
+                "Lib.cs",
+                "namespace Lib { public class Foo { public class Inner { public static void Ping() {} } }\n\
+                 public class Holder { public Item Inner; }\n\
+                 public class Item { public void Ping() {} } }",
+            ),
+            // The top-level Lib.Inner sits in a file of its own, so that
+            // `Lib.cs:Foo.Inner.Ping` can only be Lib.Foo.Inner.Ping.
+            (
+                "LibInner.cs",
+                "namespace Lib { public class Inner { public static void Ping() {} } }",
+            ),
+            (
+                "Other.cs",
+                "namespace Other { public class Foo { public class Inner { public static void Ping() {} } } }",
+            ),
+            (
+                "Use.cs",
+                "using Lib;\nusing Other;\n\
+                 public class Field { private Lib.Holder Foo; void M() { Foo.Inner.Ping(); } }\n\
+                 public class Use {\n\
+                 private Lib.Item Inner;\n\
+                 void Param(Lib.Holder Foo) { Foo.Inner.Ping(); }\n\
+                 void Local() { Lib.Holder Foo = null; Foo.Inner.Ping(); }\n\
+                 void Both() { Foo.Inner.Ping(); }\n\
+                 void Missing() { Gone.Inner.Ping(); }\n\
+                 void This() { this.Inner.Ping(); }\n\
+                 void Qualified() { Lib.Foo.Inner.Ping(); Other.Foo.Inner.Ping(); }\n\
+                 }",
+            ),
+        ];
+        let edges = calls(&sources);
+        // A field, parameter or local named Foo hides the type Foo: the call
+        // goes to the member's type, never to Foo.Inner.
+        assert_eq!(targets(&edges, "Field.M"), ["Lib.cs:Item.Ping"]);
+        assert_eq!(targets(&edges, "Use.Param"), ["Lib.cs:Item.Ping"]);
+        assert!(
+            !targets(&edges, "Use.Local")
+                .iter()
+                .any(|t| t.ends_with("Inner.Ping")),
+            "{edges:?}"
+        );
+        // Two imported namespaces both declare Foo.Inner.
+        assert!(targets(&edges, "Use.Both").is_empty(), "{edges:?}");
+        assert!(targets(&edges, "Use.Missing").is_empty(), "{edges:?}");
+        // `this.Inner` is the field, not the type Lib.Inner.
+        assert!(
+            !targets(&edges, "Use.This")
+                .iter()
+                .any(|t| t.ends_with("Inner.Ping")),
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "Use.Qualified"),
+            ["Lib.cs:Foo.Inner.Ping", "Other.cs:Foo.Inner.Ping"]
+        );
+    }
+
+    // Foo.Inner is a type path, and Holder has a field Inner of type Item.
+    const HOLDER: (&str, &str) = (
+        "Lib.cs",
+        "namespace Lib { public class Foo { public class Inner { public static void Ping() {} } }\n\
+         public class value { public class Inner { public static void Ping() {} } }\n\
+         public class Holder { public Item Inner; }\n\
+         public class Item { public void Ping() {} } }",
+    );
+
+    #[test]
+    fn verbatim_names_are_the_names_they_spell() {
+        // `@Foo` declares the variable Foo, and `@Foo.Inner` spells Foo.Inner,
+        // whatever declares the value: the value hides the type Foo. A base
+        // type spelled with or without `@` is the same type, and its field
+        // Foo hides the type too. Whatever is right, the verbatim guard
+        // gives none of these calls an edge.
+        let sources = [
+            HOLDER,
+            (
+                "Use.cs",
+                "using Lib;\n\
+                 public class Field { private Holder @Foo; void M() { Foo.Inner.Ping(); } }\n\
+                 public class Prop { Holder @Foo { get; set; } void M() { Foo.Inner.Ping(); } }\n\
+                 public class Base { public Holder Foo; }\n\
+                 public class @Verbatim { public Holder Foo; }\n\
+                 public class SpelledBase : @Base { void M() { Foo.Inner.Ping(); } }\n\
+                 public class PlainBase : Verbatim { void M() { Foo.Inner.Ping(); } }\n\
+                 public class BothBase : @Verbatim { void M() { Foo.Inner.Ping(); } }\n\
+                 public class Use {\n\
+                 void Param(Holder @Foo) { Foo.Inner.Ping(); }\n\
+                 void Local() { Holder @Foo = null; Foo.Inner.Ping(); }\n\
+                 void Spelled(Holder Foo) { @Foo.Inner.Ping(); }\n\
+                 void Pattern(object o) { if (o is Holder @Foo) { Foo.Inner.Ping(); } }\n\
+                 void Out() { Make(out var @Foo); Foo.Inner.Ping(); }\n\
+                 void Each(Holder[] hs) { foreach (var @Foo in hs) { Foo.Inner.Ping(); } }\n\
+                 void Using() { using (var @Foo = Get()) { Foo.Inner.Ping(); } }\n\
+                 void Lambda() { System.Action<Holder> a = (Holder @Foo) => Foo.Inner.Ping(); }\n\
+                 void Implicit() { System.Action<Holder> a = @Foo => Foo.Inner.Ping(); }\n\
+                 void Query(Holder[] hs) { var q = from @Foo in hs select Foo.Inner.Ping(); }\n\
+                 void Type() { @Foo.Inner.Ping(); }\n\
+                 static void Make(out Holder h) { h = null; }\n\
+                 static Holder Get() => null;\n\
+                 }",
+            ),
+        ];
+        let edges = calls(&sources);
+        for from in [
+            "Field.M",
+            "Prop.M",
+            "SpelledBase.M",
+            "PlainBase.M",
+            "BothBase.M",
+            "Use.Param",
+            "Use.Local",
+            "Use.Spelled",
+            "Use.Pattern",
+            "Use.Out",
+            "Use.Each",
+            "Use.Using",
+            "Use.Lambda",
+            "Use.Implicit",
+            "Use.Query",
+        ] {
+            assert!(
+                !targets(&edges, from).contains(&"Lib.cs:Foo.Inner.Ping"),
+                "{from}: {edges:?}"
+            );
+        }
+        // With no value named Foo, `@Foo.Inner` is the type path, but it is
+        // written verbatim: no edge.
+        assert!(targets(&edges, "Use.Type").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn accessor_value_is_a_value() {
+        // `value` in a set, init, add or remove accessor is the implicit
+        // parameter, never the type `value`; elsewhere, the getter of a
+        // property with a setter included, it is the type.
+        let sources = [
+            HOLDER,
+            (
+                "Use.cs",
+                "using Lib;\n\
+                 public class P {\n\
+                 Holder Set { set { value.Inner.Ping(); } }\n\
+                 Holder Init { init { value.Inner.Ping(); } }\n\
+                 Holder this[int i] { set { value.Inner.Ping(); } }\n\
+                 event System.Action<Holder> Add { add { value.Inner.Ping(); } remove {} }\n\
+                 event System.Action<Holder> Remove { add {} remove { value.Inner.Ping(); } }\n\
+                 Holder Nested { set { System.Action a = () => value.Inner.Ping(); } }\n\
+                 Holder Get { get { value.Inner.Ping(); return null; } }\n\
+                 Holder Both { get { value.Inner.Ping(); return null; } set {} }\n\
+                 void M() { value.Inner.Ping(); }\n\
+                 Holder VerbatimSet { set { @value.Inner.Ping(); } }\n\
+                 void VerbatimM() { @value.Inner.Ping(); }\n\
+                 }",
+            ),
+        ];
+        let edges = calls(&sources);
+        let wrong: Vec<_> = edges
+            .iter()
+            .filter(|(_, to)| to == "Lib.cs:value.Inner.Ping")
+            .map(|(from, _)| from.as_str())
+            .collect();
+        // `@value` spells the same name as `value`: the parameter in a
+        // setter, the type elsewhere, where the verbatim guard still gives
+        // it no edge.
+        assert_eq!(wrong, ["P.Both", "P.Get", "P.M"], "{edges:?}");
+    }
+
+    #[test]
+    fn verbatim_twins_of_keywords_are_names() {
+        // The keyword `global::` names the global namespace; `@global::`
+        // qualifies by the using alias `@global` and so never binds the
+        // global N.Tool. An alias named like a namespace elsewhere names its
+        // target. In a file whose using directive spells `@global`, the
+        // verbatim guard gives no chain an edge.
+        let types = [
+            (
+                "N.cs",
+                "namespace N { public class Tool { public static void Ping() {} } }",
+            ),
+            (
+                "Other.cs",
+                "namespace Other { public class Tool { public static void Ping() {} } }",
+            ),
+            (
+                "OtherN.cs",
+                "namespace Other.N { public class Tool { public static void Ping() {} } }",
+            ),
+            (
+                "Core.cs",
+                "namespace Elsewhere.Core { public class Tool { public static void Ping() {} } }",
+            ),
+        ];
+        let mut sources = types.to_vec();
+        sources.push((
+            "Use.cs",
+            "using @global = Other;\nusing Core = Other;\nusing Elsewhere;\n\
+             class U {\n\
+             void Keyword() { global::N.Tool.Ping(); }\n\
+             void Verbatim() { @global::N.Tool.Ping(); }\n\
+             void Dotted() { @global.N.Tool.Ping(); }\n\
+             void Alias() { Core.Tool.Ping(); }\n\
+             }",
+        ));
+        let edges = calls(&sources);
+        for from in ["U.Keyword", "U.Verbatim", "U.Dotted", "U.Alias"] {
+            assert!(
+                !targets(&edges, from)
+                    .iter()
+                    .any(|t| t.ends_with("Tool.Ping")),
+                "{from}: {edges:?}"
+            );
+        }
+        let mut sources = types.to_vec();
+        sources.push((
+            "Use.cs",
+            "using Core = Other;\nusing Elsewhere;\n\
+             class U {\n\
+             void Keyword() { global::N.Tool.Ping(); }\n\
+             void Alias() { Core.Tool.Ping(); }\n\
+             }",
+        ));
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "U.Keyword"), ["N.cs:Tool.Ping"]);
+        assert_eq!(targets(&edges, "U.Alias"), ["Other.cs:Tool.Ping"]);
+
+        // `this` and `base` are the instance and form no receiver chain; the
+        // field Inner is found by the member pass. `@this` and `@base` are
+        // variables, so their chains get no type edge (a type declared as
+        // `@this` is not found as a path root at all, so the chain test in
+        // `syntax::csharp_paths` is what tells them from the keywords). The
+        // implicit type `var` declares nothing, while `@var` declares the
+        // variable var, which hides the type var. The verbatim declarations
+        // sit in a type and a file of their own, so the guard leaves `var` in
+        // W alone.
+        let sources = [
+            HOLDER,
+            (
+                "Var.cs",
+                "namespace Lib { public class var { public class Inner { \
+                 public static void Ping() {} } } }",
+            ),
+            (
+                "Use.cs",
+                "using Lib;\n\
+                 public class Root { public Item Inner; }\n\
+                 public class W : Root {\n\
+                 void This() { this.Inner.Ping(); }\n\
+                 void Base() { base.Inner.Ping(); }\n\
+                 void Var() { var x = new Holder(); var.Inner.Ping(); }\n\
+                 }",
+            ),
+            (
+                "Verbatim.cs",
+                "using Lib;\n\
+                 public class V : Root {\n\
+                 void VerbatimThis(Holder @this) { @this.Inner.Ping(); }\n\
+                 void VerbatimBase(Holder @base) { @base.Inner.Ping(); }\n\
+                 void VerbatimVar() { var @var = new Holder(); @var.Inner.Ping(); }\n\
+                 }",
+            ),
+        ];
+        let edges = calls(&sources);
+        for from in ["W.This", "W.Base"] {
+            assert_eq!(
+                targets(&edges, from),
+                ["Lib.cs:Item.Ping"],
+                "{from}: {edges:?}"
+            );
+        }
+        for from in ["V.VerbatimThis", "V.VerbatimBase", "V.VerbatimVar"] {
+            assert!(
+                !targets(&edges, from)
+                    .iter()
+                    .any(|t| t.ends_with("Inner.Ping")),
+                "{from}: {edges:?}"
+            );
+        }
+        assert_eq!(targets(&edges, "W.Var"), ["Var.cs:var.Inner.Ping"]);
+    }
+
+    #[test]
+    fn the_first_segment_is_resolved_before_the_path() {
+        // The global Logger, found before the using, has a property Default:
+        // Logger.Default is no type, even though Acme.Logger.Default is one.
+        let sources = [
+            (
+                "Log.cs",
+                "public class Logger { public static Item Default => null; } \
+                 public class Item { public void Info() {} }",
+            ),
+            (
+                "Acme.cs",
+                "namespace Acme { public class Logger { \
+                 public class Default { public static void Info() {} } } }",
+            ),
+            (
+                "Use.cs",
+                "using Acme;\nclass U { void M() { Logger.Default.Info(); } }",
+            ),
+        ];
+        let edges = calls(&sources);
+        assert!(
+            !targets(&edges, "U.M").contains(&"Acme.cs:Logger.Default.Info"),
+            "{edges:?}"
+        );
+        // A nested type inherited from a base class is a member too, and
+        // hides the enclosing type's namesake. The receiver pass cannot yet
+        // name Base.Nested from Sibling, so the call gets no edge rather than
+        // the hidden Outer.Nested.Deep.Ping.
+        let sources = [
+            (
+                "Base.cs",
+                "namespace N { class Base { public class Nested { public class Deep { \
+                 public static void Ping() {} } } } }",
+            ),
+            (
+                "Outer.cs",
+                "namespace N { class Outer { public class Nested { public class Deep { \
+                 public static void Ping() {} } } \
+                 class Sibling : Base { void M() { Nested.Deep.Ping(); } } \
+                 class Own { void M() { Nested.Deep.Ping(); } } } }",
+            ),
+        ];
+        let edges = calls(&sources);
+        assert!(targets(&edges, "Outer.Sibling.M").is_empty(), "{edges:?}");
+        assert_eq!(
+            targets(&edges, "Outer.Own.M"),
+            ["Outer.cs:Outer.Nested.Deep.Ping"]
+        );
+    }
+
+    // A type Foo with a nested Inner, as a member of another type.
+    const FOO: &str = "public class Foo { public class Inner { public static void Ping() {} } }";
+
+    // The caller U.M with a value Foo, declared by `decl`, at `level`. Foo
+    // as a type path binds through `using Lib;` (Lib.cs:Foo.Inner.Ping), or,
+    // with `nested`, to a type Foo one level beyond the value
+    // (in Use.cs) and Lib stays unimported. The engine names a
+    // type nested in a base only through a static import of that base, so
+    // each such base is also imported statically. `call` is the caller.
+    fn level_source(
+        level: &str,
+        decl: &str,
+        call: &str,
+        nested: bool,
+    ) -> Vec<(&'static str, String)> {
+        let foo = if nested { FOO } else { "" };
+        let import = |holder: &str| match nested {
+            true => format!("using static {holder};"),
+            false => "using Lib;".to_owned(),
+        };
+        let use_cs = match level {
+            "type" => format!(
+                "{}\npublic class B0 {{ {foo} }}\npublic class U : B0 {{ {decl} {call} }}",
+                import("B0")
+            ),
+            "base" => format!(
+                "{}\npublic class B1 {{ {foo} }}\npublic class B0 : B1 {{ {decl} }}\n\
+                 public class U : B0 {{ {call} }}",
+                import("B1")
+            ),
+            "base of base" => format!(
+                "{}\npublic class B2 {{ {foo} }}\npublic class B1 : B2 {{ {decl} }}\n\
+                 public class B0 : B1 {{ }}\npublic class U : B0 {{ {call} }}",
+                import("B2")
+            ),
+            "enclosing type" if nested => format!(
+                "public class OO {{ {foo} public class O {{ {decl} \
+                 public class U {{ {call} }} }} }}"
+            ),
+            "enclosing type" => format!(
+                "using Lib;\npublic class OO {{ public class O {{ {decl} \
+                 public class U {{ {call} }} }} }}"
+            ),
+            // The static import sits in namespace App, so its members come
+            // before the global namespace's type Foo.
+            "using static" if nested => {
+                format!(
+                    "{FOO}\nnamespace App {{ using static Stat.S;\npublic class U {{ {call} }} }}"
+                )
+            }
+            "using static" => {
+                format!("using Lib;\nusing static Stat.S;\npublic class U {{ {call} }}")
+            }
+            _ => unreachable!("{level}"),
+        };
+        let mut sources = vec![(HOLDER.0, HOLDER.1.to_owned()), ("Use.cs", use_cs)];
+        if level == "using static" {
+            let stat = if decl.starts_with("enum") {
+                format!("namespace Stat {{ public {decl} }}")
+            } else {
+                format!("namespace Stat {{ public static class S {{ {decl} }} }}")
+            };
+            sources.push(("Stat.cs", stat));
+        }
+        sources
+    }
+
+    fn caller_targets(sources: &[(&'static str, String)]) -> Vec<String> {
+        let sources: Vec<_> = sources.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        calls(&sources)
+            .into_iter()
+            .filter_map(|(from, to)| matches!(from.as_str(), "U.M" | "OO.O.U.M").then_some(to))
+            .collect()
+    }
+
+    #[test]
+    fn a_value_at_any_level_hides_the_type_path() {
+        // Each value kind at each level where C# allows it. Impossible cells:
+        // a parameter or local is no member, so it sits only in the caller
+        // (level "type"); an enum member belongs to an enum, which declares
+        // no methods, nests no types and is never a base, so it reaches a
+        // caller only through `using static`.
+        let call = "void M() { Foo.Inner.Ping(); }";
+        let members = [
+            ("field", "public static Lib.Holder Foo;"),
+            ("property", "public static Lib.Holder Foo { get; set; }"),
+            ("method group", "public static Lib.Holder Foo() => null;"),
+            ("event", "public static event System.Action Foo;"),
+            ("constant", "public const int Foo = 1;"),
+        ];
+        let levels = [
+            "type",
+            "base",
+            "base of base",
+            "enclosing type",
+            "using static",
+        ];
+        let mut cells = vec![];
+        for level in levels {
+            for (kind, decl) in members {
+                // A static member everywhere a static import needs one, an
+                // instance member elsewhere.
+                let decl = if level == "using static" {
+                    decl.to_owned()
+                } else {
+                    decl.replace("static ", "")
+                };
+                cells.push((kind, level, decl, call.to_owned()));
+            }
+        }
+        cells.push((
+            "parameter",
+            "type",
+            String::new(),
+            "void M(Lib.Holder Foo) { Foo.Inner.Ping(); }".into(),
+        ));
+        cells.push((
+            "local",
+            "type",
+            String::new(),
+            "void M() { Lib.Holder Foo = null; Foo.Inner.Ping(); }".into(),
+        ));
+        cells.push((
+            "enum member",
+            "using static",
+            "enum S { Foo }".into(),
+            call.to_owned(),
+        ));
+        assert_eq!(cells.len(), 28);
+        for (kind, level, decl, call) in &cells {
+            for nested in [false, true] {
+                let found = caller_targets(&level_source(level, decl, call, nested));
+                assert!(
+                    !found.iter().any(|t| t.ends_with("Inner.Ping")),
+                    "{kind} at {level} (nested {nested}): {found:?}"
+                );
+            }
+        }
+        // Nothing hides Foo: the type path keeps its edge at every level.
+        for level in levels {
+            let target = match level {
+                "type" => "Use.cs:B0.Foo.Inner.Ping",
+                "base" => "Use.cs:B1.Foo.Inner.Ping",
+                "base of base" => "Use.cs:B2.Foo.Inner.Ping",
+                "enclosing type" => "Use.cs:OO.Foo.Inner.Ping",
+                "using static" => "Use.cs:Foo.Inner.Ping",
+                _ => unreachable!(),
+            };
+            for (nested, expected) in [(false, "Lib.cs:Foo.Inner.Ping"), (true, target)] {
+                let found = caller_targets(&level_source(level, "", call, nested));
+                assert_eq!(found, [expected], "control at {level} (nested {nested})");
+            }
+        }
+        // A type of the global namespace comes before the usings of the
+        // compilation unit, so a static import's value Foo there does not
+        // hide it.
+        let sources = vec![
+            (HOLDER.0, HOLDER.1.to_owned()),
+            (
+                "Use.cs",
+                format!("using static Stat.S;\n{FOO}\npublic class U {{ {call} }}"),
+            ),
+            (
+                "Stat.cs",
+                "namespace Stat { public static class S { public static Lib.Holder Foo; } }"
+                    .to_owned(),
+            ),
+        ];
+        assert_eq!(caller_targets(&sources), ["Use.cs:Foo.Inner.Ping"]);
+    }
+
+    #[test]
+    fn a_derived_value_hides_an_inherited_nested_type() {
+        // The static import makes Base.Foo.Inner a candidate for the whole
+        // chain, but U's property Foo, one level nearer, is what Foo names.
+        let sources = [(
+            "Use.cs",
+            "using static Base;\n\
+             public class Base { public class Foo { public class Inner { \
+             public static void Ping() {} } } }\n\
+             public class Holder { public Item Inner; }\n\
+             public class Item { public void Ping() {} }\n\
+             public class U : Base { public new Holder Foo { get; set; } \
+             void M() { Foo.Inner.Ping(); } }\n\
+             public class V : Base { void M() { Foo.Inner.Ping(); } }",
+        )];
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "U.M"), ["Use.cs:Item.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "V.M"),
+            ["Use.cs:Base.Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn a_constructor_is_no_value() {
+        // A constructor carries its type's name but is no member a simple
+        // name finds, so `Outer` is still the type, from inside it and from
+        // a derived type.
+        let sources = [(
+            "Use.cs",
+            "public class Outer { public Outer() {} \
+             public class Inner { public static void Ping() {} } \
+             void M() { Outer.Inner.Ping(); } }\n\
+             public class D : Outer { public D() {} void M() { Outer.Inner.Ping(); } }",
+        )];
+        let edges = calls(&sources);
+        assert_eq!(
+            targets(&edges, "Outer.M"),
+            ["Use.cs:Outer.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "D.M"),
+            ["Use.cs:Outer.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    // A public Lib.Foo and Lib.Holder with a field Inner, for the
+    // accessibility tests: `Foo.Inner.Ping()` binds Lib.cs:Foo.Inner.Ping
+    // through `using Lib;` unless a nearer accessible declaration hides it.
+    const LIB: (&str, &str) = (
+        "Lib.cs",
+        "namespace Lib { public class Foo { public static void Ping() {} \
+         public class Inner { public static void Ping() {} } }\n\
+         public class Holder { public Item Inner; }\n\
+         public class Item { public void Ping() {} } }",
+    );
+
+    fn edges_of(sources: &[(&str, String)]) -> Vec<(String, String)> {
+        let sources: Vec<_> = sources.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        calls(&sources)
+    }
+
+    #[test]
+    fn an_inaccessible_nested_type_of_a_static_import_neither_binds_nor_blocks() {
+        // `using static S;` imports only the nested types the caller can
+        // access, so the private S.Foo does not make Foo ambiguous with
+        // Lib.Foo, as an accessible one does; inside S it is what Foo names.
+        let source = |access: &str| {
+            vec![
+                (LIB.0, LIB.1.to_owned()),
+                (
+                    "S.cs",
+                    format!(
+                        "public static class S {{ {access} class Foo {{ public static void Ping() {{}} }} \
+                         static void Inside() {{ Foo.Ping(); }} }}"
+                    ),
+                ),
+                (
+                    "Use.cs",
+                    "using Lib;\nusing static S;\nclass U { void M() { Foo.Ping(); } }".to_owned(),
+                ),
+            ]
+        };
+        let edges = edges_of(&source("private"));
+        assert_eq!(targets(&edges, "U.M"), ["Lib.cs:Foo.Ping"], "{edges:?}");
+        assert_eq!(
+            targets(&edges, "S.Inside"),
+            ["S.cs:S.Foo.Ping"],
+            "{edges:?}"
+        );
+        let edges = edges_of(&source("public"));
+        assert!(targets(&edges, "U.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_private_member_hides_only_inside_its_declaring_type() {
+        // A private member of a base, of a base of a base, or of a type a
+        // `using static` imports does not hide the path from a caller
+        // outside that type, and does from a caller inside it.
+        let members = [
+            ("field", "private static Lib.Holder Foo;"),
+            ("property", "private static Lib.Holder Foo { get; set; }"),
+            ("method", "private static Lib.Holder Foo() => null;"),
+            ("nested type", "private class Foo { }"),
+        ];
+        let inside = "static void Inside() { Foo.Inner.Ping(); }";
+        let call = "void M() { Foo.Inner.Ping(); }";
+        for (kind, decl) in members {
+            for level in ["base", "base of base", "using static"] {
+                let use_cs = match level {
+                    "base" => format!(
+                        "using Lib;\npublic class B0 {{ {decl} {inside} }}\n\
+                         public class U : B0 {{ {call} }}"
+                    ),
+                    "base of base" => format!(
+                        "using Lib;\npublic class B1 {{ {decl} {inside} }}\n\
+                         public class B0 : B1 {{ }}\npublic class U : B0 {{ {call} }}"
+                    ),
+                    _ => format!(
+                        "using Lib;\nusing static B0;\n\
+                         public static class B0 {{ {decl} {inside} }}\npublic class U {{ {call} }}"
+                    ),
+                };
+                let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs)]);
+                // The member pass may still type the inherited private field
+                // (Lib.cs:Item.Ping); only the type path is asserted here.
+                assert!(
+                    targets(&edges, "U.M").contains(&"Lib.cs:Foo.Inner.Ping"),
+                    "{kind} at {level}: {edges:?}"
+                );
+                let found: Vec<_> = edges
+                    .iter()
+                    .filter(|(from, to)| from.ends_with(".Inside") && to == "Lib.cs:Foo.Inner.Ping")
+                    .collect();
+                assert!(found.is_empty(), "{kind} at {level}: {edges:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_protected_member_hides_for_a_derived_caller_only() {
+        // `protected` and `private protected` reach a type deriving from
+        // the declaring type, and a type nested in one; `protected internal`
+        // reaches every caller.
+        for access in ["protected", "private protected", "protected internal"] {
+            let use_cs = format!(
+                "using Lib;\nusing static B;\n\
+                 public class B {{ {access} static Lib.Holder Foo; }}\n\
+                 public class D : B {{ void M() {{ Foo.Inner.Ping(); }} \
+                 class N {{ void M() {{ Foo.Inner.Ping(); }} }} }}\n\
+                 public class V {{ void M() {{ Foo.Inner.Ping(); }} }}"
+            );
+            let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs)]);
+            for from in ["D.M", "N.M"] {
+                assert!(
+                    !targets(&edges, from).contains(&"Lib.cs:Foo.Inner.Ping"),
+                    "{access} from {from}: {edges:?}"
+                );
+            }
+            let unrelated = targets(&edges, "V.M");
+            if access == "protected internal" {
+                assert!(unrelated.is_empty(), "{access}: {edges:?}");
+            } else {
+                assert_eq!(unrelated, ["Lib.cs:Foo.Inner.Ping"], "{access}: {edges:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_private_member_of_an_enclosing_type_hides() {
+        // The caller is inside the enclosing type, at any depth.
+        let use_cs = "using Lib;\n\
+            public class O { private Lib.Holder Foo; \
+            public class U { void M() { Foo.Inner.Ping(); } \
+            public class W { void M() { Foo.Inner.Ping(); } } } }";
+        let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs.to_owned())]);
+        for from in ["U.M", "W.M"] {
+            assert!(
+                !targets(&edges, from).contains(&"Lib.cs:Foo.Inner.Ping"),
+                "{from}: {edges:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_accessibility_of_nested_and_top_level_types() {
+        // Without a modifier a nested type of a class or a struct is
+        // private, one of an interface public, and a top-level type internal,
+        // which every caller of the one assembly reaches. A private type's
+        // public nested type is no more accessible than it is.
+        let use_cs = |stat: &str| {
+            format!(
+                "using Lib;\nusing static {stat};\n\
+                 public static class C {{ class Foo {{ public class Inner {{ public static void Ping() {{}} }} }} }}\n\
+                 public struct T {{ class Foo {{ public class Inner {{ public static void Ping() {{}} }} }} }}\n\
+                 public interface I {{ class Foo {{ public class Inner {{ public static void Ping() {{}} }} }} }}\n\
+                 public static class P {{ class Hidden {{ public class Foo {{ public class Inner {{ \
+                 public static void Ping() {{}} }} }} }} }}\n\
+                 public class U {{ void M() {{ Foo.Inner.Ping(); }} }}"
+            )
+        };
+        for stat in ["C", "T", "P.Hidden"] {
+            let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs(stat))]);
+            assert_eq!(
+                targets(&edges, "U.M"),
+                ["Lib.cs:Foo.Inner.Ping"],
+                "{stat}: {edges:?}"
+            );
+        }
+        // The interface's public Foo and Lib.Foo are both imported.
+        let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs("I"))]);
+        assert!(targets(&edges, "U.M").is_empty(), "{edges:?}");
+        // A top-level type without a modifier binds from another file.
+        let edges = edges_of(&[
+            (
+                "Top.cs",
+                "namespace App { class Top { public class Inner { public static void Ping() {} } } }"
+                    .to_owned(),
+            ),
+            (
+                "Use.cs",
+                "using App;\nclass U { void M() { Top.Inner.Ping(); } }".to_owned(),
+            ),
+        ]);
+        assert_eq!(
+            targets(&edges, "U.M"),
+            ["Top.cs:Top.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn a_record_parameter_is_a_public_property() {
+        // A record's primary-constructor parameter is a public property,
+        // which hides the path in a derived record; its private field and
+        // its type parameter do not, nor does a class's primary-constructor
+        // parameter.
+        let use_cs = "using Lib;\n\
+            public record P(Lib.Holder Foo);\n\
+            public record DP : P { DP() : base(null) {} void M() { Foo.Inner.Ping(); } }\n\
+            public record F { private static Lib.Holder Foo; }\n\
+            public record DF : F { void M() { Foo.Inner.Ping(); } }\n\
+            public record G<Foo>;\n\
+            public record DG : G<int> { void M() { Foo.Inner.Ping(); } }\n\
+            public class C(Lib.Holder Foo);\n\
+            public class DC : C { DC() : base(null) {} void M() { Foo.Inner.Ping(); } }";
+        let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs.to_owned())]);
+        assert!(
+            !targets(&edges, "DP.M").contains(&"Lib.cs:Foo.Inner.Ping"),
+            "{edges:?}"
+        );
+        for from in ["DF.M", "DG.M", "DC.M"] {
+            assert!(
+                targets(&edges, from).contains(&"Lib.cs:Foo.Inner.Ping"),
+                "{from}: {edges:?}"
+            );
+        }
+    }
+
+    // A Lib.Foo whose nested Inner has a static Ping, for the tests below.
+    const LIB_FOO: (&str, &str) = (
+        "Lib.cs",
+        "namespace Lib { public class Foo { public static class Inner { public static void Ping() {} } } }",
+    );
+
+    #[test]
+    fn a_verbatim_declared_type_is_found_by_either_spelling() {
+        // `class @Foo` declares the type Foo of namespace App, which comes
+        // before the type Lib.Foo that `using Lib;` imports, however the
+        // call spells it. A candidate declared verbatim trips the verbatim
+        // guard, so the call gets no edge: never the hidden
+        // Lib.Foo.Inner.Ping.
+        let sources = [
+            LIB_FOO,
+            (
+                "A.cs",
+                "using Lib; namespace App { public class @Foo { public static class Inner { \
+                 public static void Ping() {} } } \
+                 public class C { void Call() { Foo.Inner.Ping(); } \
+                 void Call2() { @Foo.Inner.Ping(); } } }",
+            ),
+        ];
+        let edges = calls(&sources);
+        assert!(targets(&edges, "C.Call").is_empty(), "{edges:?}");
+        assert!(targets(&edges, "C.Call2").is_empty(), "{edges:?}");
+        // Without the namesake in App, the plain spelling binds Lib.Foo;
+        // the verbatim one trips the guard.
+        let sources = [
+            LIB_FOO,
+            (
+                "A.cs",
+                "using Lib; namespace App { public class C { void Call() { Foo.Inner.Ping(); } \
+                 void Call2() { @Foo.Inner.Ping(); } } }",
+            ),
+        ];
+        let edges = calls(&sources);
+        assert_eq!(
+            targets(&edges, "C.Call"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert!(targets(&edges, "C.Call2").is_empty(), "{edges:?}");
+    }
+
+    // Lib.Foo and Other.Foo, each with a nested Inner.
+    const LIB_AND_OTHER: [(&str, &str); 2] = [
+        (
+            "Lib.cs",
+            "namespace Lib { public class Foo { public static class Inner { \
+             public static void Ping() {} } public static void Top() {} } }",
+        ),
+        (
+            "O.cs",
+            "namespace Other { public class Foo { public static class Inner { \
+             public static void Ping() {} } public static void Top() {} } }",
+        ),
+    ];
+
+    // The targets of `from` with `sources` added to `LIB_AND_OTHER`.
+    fn with_lib_and_other(sources: &[(&'static str, &'static str)], from: &str) -> Vec<String> {
+        let mut all = LIB_AND_OTHER.to_vec();
+        all.extend_from_slice(sources);
+        let edges = calls(&all);
+        targets(&edges, from)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn using_directives_are_read_from_the_syntax_tree() {
+        // Each case twice: with a directive written plainly the lookup reads
+        // it, and with a name of it written verbatim the guard gives no edge,
+        // which the merge base did not give either.
+        // (1) An alias before the namespace import names Foo.
+        let plain =
+            "using Lib;\nusing Foo = Other.Foo;\nclass U { void A() { Foo.Inner.Ping(); } }";
+        assert_eq!(
+            with_lib_and_other(&[("U.cs", plain)], "U.A"),
+            ["O.cs:Foo.Inner.Ping"]
+        );
+        let verbatim = "using Lib;\nusing @Foo = Other.Foo;\n\
+                        class U { void A() { Foo.Inner.Ping(); } void B() { @Foo.Inner.Ping(); } }";
+        for from in ["U.A", "U.B"] {
+            assert!(
+                with_lib_and_other(&[("U.cs", verbatim)], from).is_empty(),
+                "{from}"
+            );
+        }
+        // (2) The same alias inside a namespace declaration.
+        let plain = "using Lib;\nnamespace App { using Foo = Other.Foo; \
+                     class U { void A() { Foo.Inner.Ping(); } } }";
+        assert_eq!(
+            with_lib_and_other(&[("U.cs", plain)], "U.A"),
+            ["O.cs:Foo.Inner.Ping"]
+        );
+        let verbatim = "using Lib;\nnamespace App { using @Foo = Other.Foo; \
+                        class U { void A() { Foo.Inner.Ping(); } } }";
+        assert!(with_lib_and_other(&[("U.cs", verbatim)], "U.A").is_empty());
+        // (3) An alias and a member of the namespace at one level are
+        // ambiguous.
+        for directive in ["using Foo = Other.Foo;", "using @Foo = Other.Foo;"] {
+            let source = format!(
+                "namespace Lib {{ {directive} class U {{ void A() {{ Foo.Inner.Ping(); }} }} }}"
+            );
+            let source: &'static str = Box::leak(source.into_boxed_str());
+            assert!(
+                with_lib_and_other(&[("U.cs", source)], "U.A").is_empty(),
+                "{directive}"
+            );
+        }
+        // (4) A type and a static value at one level are ambiguous.
+        let s = (
+            "S.cs",
+            "namespace App { public class S { public static int Foo; } }",
+        );
+        for directive in ["using static App.S;", "using static @App.S;"] {
+            let source = format!(
+                "using Lib;\n{directive}\nnamespace X {{ class U {{ void A() {{ Foo.Inner.Ping(); }} }} }}"
+            );
+            let source: &'static str = Box::leak(source.into_boxed_str());
+            assert!(
+                with_lib_and_other(&[s, ("U.cs", source)], "U.A").is_empty(),
+                "{directive}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_written_verbatim_makes_the_lookup_uncertain() {
+        // The control: each call binds Lib.Foo.Inner.Ping.
+        let call = "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
+        assert_eq!(
+            with_lib_and_other(&[("U.cs", call)], "U.A"),
+            ["Lib.cs:Foo.Inner.Ping"]
+        );
+        // In the receiver path at the call.
+        for chain in ["@Foo.Inner", "Foo.@Inner"] {
+            let source = format!("using Lib;\nclass U {{ void A() {{ {chain}.Ping(); }} }}");
+            let source: &'static str = Box::leak(source.into_boxed_str());
+            assert!(
+                with_lib_and_other(&[("U.cs", source)], "U.A").is_empty(),
+                "{chain}"
+            );
+        }
+        // In a using directive of the calling file, even one that names
+        // something else, and in a `global using` of another file.
+        for directive in ["using @Lib;", "using Lib;\nusing @Bar = Other;"] {
+            let source = format!("{directive}\nclass U {{ void A() {{ Foo.Inner.Ping(); }} }}");
+            let source: &'static str = Box::leak(source.into_boxed_str());
+            assert!(
+                with_lib_and_other(&[("U.cs", source)], "U.A").is_empty(),
+                "{directive}"
+            );
+        }
+        let global = ("G.cs", "global using @Bar = Other;");
+        // `global::` keeps the inner directive's target from any alias.
+        let local =
+            "namespace App { using global::Lib; class U { void A() { Foo.Inner.Ping(); } } }";
+        assert!(with_lib_and_other(&[global, ("U.cs", local)], "U.A").is_empty());
+        let global = ("G.cs", "global using Bar = Other;");
+        assert_eq!(
+            with_lib_and_other(&[global, ("U.cs", local)], "U.A"),
+            ["Lib.cs:Foo.Inner.Ping"]
+        );
+        // In the declaration name of a candidate: a type, a nested type, a
+        // value the caller cannot access (it hides nothing) and a namespace.
+        // Spelled plainly, each binds T.cs's Inner.Ping.
+        let ping = "public static class Inner { public static void Ping() {} }";
+        let cases = [
+            (
+                format!("namespace Lib {{ public class @Foo {{ {ping} }} }}"),
+                "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }",
+            ),
+            (
+                format!(
+                    "namespace Lib {{ public class Foo {{ {} }} }}",
+                    ping.replace("class Inner", "class @Inner")
+                ),
+                "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }",
+            ),
+            (
+                format!(
+                    "namespace Lib {{ public class Foo {{ {ping} }} }} \
+                     public class Base {{ private static int @Foo; }}"
+                ),
+                "using Lib;\nclass U : Base { void A() { Foo.Inner.Ping(); } }",
+            ),
+            (
+                format!("namespace @Lib {{ public class Foo {{ {ping} }} }}"),
+                "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }",
+            ),
+        ];
+        for (types, call) in &cases {
+            let edges = calls(&[("T.cs", types), ("U.cs", call)]);
+            assert!(targets(&edges, "U.A").is_empty(), "{types}: {edges:?}");
+            let plain = types.replace('@', "");
+            let edges = calls(&[("T.cs", &plain), ("U.cs", call)]);
+            assert_eq!(
+                targets(&edges, "U.A"),
+                ["T.cs:Foo.Inner.Ping"],
+                "{plain}: {edges:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_directive_the_engine_does_not_follow_gives_no_edge() {
+        let ping =
+            "public class Foo { public static class Inner { public static void Ping() {} } }";
+        let o = ("O.cs", format!("namespace O {{ {ping} }}"));
+        let other = ("Other.cs", format!("namespace Other {{ {ping} }}"));
+        let lib = ("Lib.cs", format!("namespace Lib {{ {ping} }}"));
+        let run = |sources: &[(&str, String)]| {
+            let edges = edges_of(sources);
+            targets(&edges, "U.A")
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        // An inner alias whose target starts with an outer alias's name: C#
+        // reads `O.Foo` as Other.Foo; the engine does not follow it.
+        let u = "namespace N { using O = Other; namespace M { using X = O.Foo; \
+                 class U { void A() { X.Inner.Ping(); } } } }";
+        assert!(run(&[o.clone(), other.clone(), ("U.cs", u.into())]).is_empty());
+        // Without the outer alias, `O.Foo` is the namespace O's Foo.
+        let u = "namespace N { namespace M { using X = O.Foo; \
+                 class U { void A() { X.Inner.Ping(); } } } }";
+        assert_eq!(
+            run(&[o.clone(), other.clone(), ("U.cs", u.into())]),
+            ["O.cs:Foo.Inner.Ping"]
+        );
+        // An outer `using Other;` may answer an inner target `Foo`.
+        let u = "namespace N { using Other; namespace M { using X = Foo; \
+                 class U { void A() { X.Inner.Ping(); } } } }";
+        let global = ("G.cs", ping.to_owned());
+        assert!(run(&[other.clone(), global, ("U.cs", u.into())]).is_empty());
+        // An extern alias at the level of the imports may name Foo.
+        let u = "extern alias Foo;\nusing Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
+        assert!(run(&[lib.clone(), ("U.cs", u.into())]).is_empty());
+        let u = "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
+        assert_eq!(
+            run(&[lib.clone(), ("U.cs", u.into())]),
+            ["Lib.cs:Foo.Inner.Ping"]
+        );
+        // A namespace declaration the directive scanner reads differently
+        // from the tree leaves its types' paths uncertain.
+        let t = ("T.cs", format!("namespace N . M {{ {ping} }}"));
+        let g = ("G.cs", ping.to_owned());
+        let u = "namespace N.M { class U { void A() { Foo.Inner.Ping(); } } }";
+        assert!(run(&[t, g, ("U.cs", u.into())]).is_empty());
+    }
+
+    #[test]
+    fn a_cached_base_trips_the_verbatim_guard_again() {
+        // A base resolved through a verbatim alias trips the guard for every
+        // call that reaches it, not only the first.
+        let edges = edges_of(&[
+            (
+                "Other.cs",
+                "namespace Other { public class Foo { public class Inner { public class Deep { \
+                 public static void Ping() {} } } } }"
+                    .into(),
+            ),
+            ("Base.cs", "using @Q = Other; public class Base : Q.Foo {}".into()),
+            (
+                "U.cs",
+                "class U : Base { void A() { Inner.Deep.Ping(); } void B() { Inner.Deep.Ping(); } }"
+                    .into(),
+            ),
+        ]);
+        assert!(targets(&edges, "U.A").is_empty(), "{edges:?}");
+        assert!(targets(&edges, "U.B").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_file_type_of_the_global_namespace_is_seen_only_from_its_own_file() {
+        // The `file` type Foo of F.cs is in the global namespace and
+        // invisible from U.cs, where Foo is the Lib.Foo `using Lib;` imports.
+        let file = (
+            "F.cs",
+            "file class Foo { public static class Inner { public static void Ping() {} } \
+             public static void Top() {} } \
+             class Own { void A() { Foo.Inner.Ping(); } }",
+        );
+        let call = "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
+        let edges = calls(&[LIB_AND_OTHER[0], file, ("U.cs", call)]);
+        assert_eq!(
+            targets(&edges, "U.A"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "Own.A"),
+            ["F.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn a_file_type_is_seen_only_from_its_own_file() {
+        // The `file` type App.Foo of N1.cs is invisible from N2.cs, so there
+        // Foo is what the using imports: Lib.Foo, or the nested
+        // Lib.Holder.Foo that `using static` imports. In N1.cs it is App.Foo.
+        let n1 = (
+            "N1.cs",
+            "namespace App; file class Foo { public static class Inner { public static void Ping() {} } } \
+             public class Own { void Call() { Foo.Inner.Ping(); } }",
+        );
+        let edges = calls(&[
+            n1,
+            LIB_FOO,
+            (
+                "N2.cs",
+                "using Lib; namespace App; public class D { void Call() { Foo.Inner.Ping(); } }",
+            ),
+        ]);
+        assert_eq!(
+            targets(&edges, "D.Call"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "Own.Call"),
+            ["N1.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        let edges = calls(&[
+            n1,
+            (
+                "Lib.cs",
+                "namespace Lib { public static class Holder { public class Foo { \
+                 public static class Inner { public static void Ping() {} } } } }",
+            ),
+            (
+                "N2.cs",
+                "using static Lib.Holder; namespace App; \
+                 public class D { void Call() { Foo.Inner.Ping(); } }",
+            ),
+        ]);
+        assert_eq!(
+            targets(&edges, "D.Call"),
+            ["Lib.cs:Holder.Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "Own.Call"),
+            ["N1.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn a_base_is_the_type_its_full_path_names() {
+        // U derives from A.Base; the unrelated B.Base's field Foo hides
+        // nothing in U, while A.Base's own field Foo does, in V.
+        let types = (
+            "Bases.cs",
+            "namespace A { public class Base { } public class Valued { public int Foo; } }\n\
+             namespace B { public class Base { public int Foo; } public class Valued { } }",
+        );
+        let edges = calls(&[
+            LIB_FOO,
+            types,
+            (
+                "Use.cs",
+                "using Lib;\n\
+                 public class U : A.Base { void M() { Foo.Inner.Ping(); } }\n\
+                 public class V : A.Valued { void M() { Foo.Inner.Ping(); } }\n\
+                 namespace A { public class W : Base { void M() { Foo.Inner.Ping(); } } }",
+            ),
+        ]);
+        assert_eq!(
+            targets(&edges, "U.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert!(targets(&edges, "V.M").is_empty(), "{edges:?}");
+        // Inside namespace A, Base is A.Base.
+        assert_eq!(
+            targets(&edges, "W.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn a_library_base_hides_nothing() {
+        // A base no repository type declares is a library type, assumed to
+        // hide no name.
+        let edges = calls(&[
+            LIB_FOO,
+            (
+                "Use.cs",
+                "using Lib;\nusing System.Collections.Generic;\n\
+                 public class U : List<int> { void M() { Foo.Inner.Ping(); } }\n\
+                 public class V : System.Exception { void M() { Foo.Inner.Ping(); } }",
+            ),
+        ]);
+        assert_eq!(
+            targets(&edges, "U.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "V.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn interface_members_and_explicit_implementations_do_not_hide() {
+        // An interface a class implements is no base for member lookup, and
+        // an explicit implementation `I.Foo` is no member by simple name.
+        // Inside an interface, a base interface's member does hide.
+        let edges = calls(&[
+            LIB_FOO,
+            (
+                "Use.cs",
+                "using Lib;\n\
+                 public interface I { int Foo { get; } }\n\
+                 public class C : I { int I.Foo => 0; void M() { Foo.Inner.Ping(); } }\n\
+                 public struct S : I { int I.Foo => 0; void M() { Foo.Inner.Ping(); } }\n\
+                 public interface J : I { void M() { Foo.Inner.Ping(); } }",
+            ),
+        ]);
+        assert_eq!(
+            targets(&edges, "C.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(
+            targets(&edges, "S.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+        assert!(targets(&edges, "J.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn using_static_brings_only_static_members() {
+        // An instance field and an extension method are not what `using
+        // static S;` brings, so Foo is still Lib.Foo; a static field is, and
+        // hides it.
+        let source = |member: &str| {
+            [
+                LIB_FOO,
+                (
+                    "Use.cs",
+                    &*format!(
+                        "using Lib;\nusing static S;\n\
+                         public static class S {{ {member} }}\n\
+                         public class U {{ void M() {{ Foo.Inner.Ping(); }} }}"
+                    )
+                    .leak(),
+                ),
+            ]
+        };
+        for member in [
+            "public int Foo;",
+            "public static int Foo(this string s) => 0;",
+        ] {
+            let edges = calls(&source(member));
+            assert_eq!(
+                targets(&edges, "U.M"),
+                ["Lib.cs:Foo.Inner.Ping"],
+                "{member}: {edges:?}"
+            );
+        }
+        let edges = calls(&source("public static int Foo;"));
+        assert!(targets(&edges, "U.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_type_and_a_value_at_one_level_are_ambiguous() {
+        // `using Lib;` imports the type Foo and `using static S;` the static
+        // field Foo, in one declaration: no edge. In nested declarations
+        // the inner one decides.
+        let stat = ("S.cs", "public static class S { public static int Foo; }");
+        let edges = calls(&[
+            LIB_FOO,
+            stat,
+            (
+                "Use.cs",
+                "using Lib;\nusing static S;\npublic class U { void M() { Foo.Inner.Ping(); } }",
+            ),
+        ]);
+        assert!(targets(&edges, "U.M").is_empty(), "{edges:?}");
+        let edges = calls(&[
+            LIB_FOO,
+            stat,
+            (
+                "Use.cs",
+                "using static S;\nnamespace App { using Lib; \
+                 public class U { void M() { Foo.Inner.Ping(); } } }",
+            ),
+        ]);
+        assert_eq!(
+            targets(&edges, "U.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn an_unsettled_base_gives_no_edge() {
+        // A `global using` in another file is not read, so the base `Base`,
+        // a repository type, is not settled; its field `Config` may hide the
+        // type `App.Config`. A base path whose namespace sits under an
+        // implicit parent is not settled either.
+        let edges = calls(&[
+            ("G.cs", "global using Lib;"),
+            (
+                "L.cs",
+                "namespace Lib { public class Base { public static int Config; } }",
+            ),
+            (
+                "A.cs",
+                "namespace App { public class Config { public class Keys { \
+                 public static void Ping() {} } } \
+                 class C : Base { void M() { Config.Keys.Ping(); } } }",
+            ),
+        ]);
+        assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+        let edges = calls(&[
+            (
+                "L.cs",
+                "namespace A.B2 { public class Base { public static int Config; } }",
+            ),
+            (
+                "A.cs",
+                "namespace A.B { public class Config { public class Keys { \
+                 public static void Ping() {} } } \
+                 class C : B2.Base { void M() { Config.Keys.Ping(); } } }",
+            ),
+        ]);
+        assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn file_types_of_one_path_in_two_files_give_no_edge() {
+        // Each file's `Helpers` is its own type; in b.cs, Keys is a field.
+        // Either order of the files gives no edge.
+        let a = (
+            "a.cs",
+            "namespace N { file class Helpers { public class Keys { \
+             public static void Ping() {} } } }",
+        );
+        let b = (
+            "b.cs",
+            "namespace N { file class Helpers { public static int Keys; } \
+             class C { void M() { Helpers.Keys.Ping(); } } }",
+        );
+        for sources in [[a, b], [b, a]] {
+            let edges = calls(&sources);
+            assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+        }
+    }
+
+    #[test]
+    fn an_explicit_implementation_does_not_unhide_a_parameter() {
+        // The primary-constructor parameter `Config` is a value in C; the
+        // explicit `I.Config` beside it is no member by simple name.
+        let edges = calls(&[(
+            "A.cs",
+            "public class Config { public class Keys { public static void Ping() {} } }\n\
+             public class Settings { }\n\
+             public interface I { int Config { get; } }\n\
+             public class C(Settings Config) : I { int I.Config => 0; \
+             void M() { Config.Keys.Ping(); } }",
+        )]);
+        assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_namespace_comes_before_imported_types() {
+        // Inside App, Foo is the namespace App.Foo, not the imported Lib.Foo.
+        let edges = calls(&[
+            (
+                "a.cs",
+                "namespace Lib { public class Foo { public class Inner { \
+                 public static void Ping() {} } } }",
+            ),
+            (
+                "b.cs",
+                "namespace App.Foo { public class Inner { public static void Ping() {} } }",
+            ),
+            (
+                "c.cs",
+                "using Lib; namespace App { class C { void M() { Foo.Inner.Ping(); } } }",
+            ),
+        ]);
+        assert!(
+            !targets(&edges, "C.M").contains(&"a.cs:Foo.Inner.Ping"),
+            "{edges:?}"
+        );
+        assert_eq!(targets(&edges, "C.M"), ["b.cs:Inner.Ping"], "{edges:?}");
+    }
+
+    #[test]
+    fn a_generic_namesake_gives_no_edge() {
+        // `Inner` finds no generic type, so D's `Inner<T>` leaves the
+        // lookup uncertain; a base written `Base<int>` is not the
+        // non-generic `Base`.
+        let edges = calls(&[(
+            "A.cs",
+            "public class Base { public class Inner { public class Leaf { \
+             public static void Ping() {} } } public int Field; }\n\
+             public class D : Base { public class Inner<T> { public class Leaf { \
+             public static void Ping() {} } } void M() { Inner.Leaf.Ping(); } }",
+        )]);
+        assert!(targets(&edges, "D.M").is_empty(), "{edges:?}");
+        let edges = calls(&[
+            LIB_FOO,
+            (
+                "A.cs",
+                "using Lib;\npublic class Base { public static int Foo; }\n\
+                 public class Base<T> { }\n\
+                 public class U : Base<int> { void M() { Foo.Inner.Ping(); } }",
+            ),
+        ]);
+        assert!(targets(&edges, "U.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_level_the_engine_cannot_read_whole_gives_no_edge() {
+        // A root no step finds is left to no guess: `using MyCo;` imports no
+        // nested namespace, so `Xunit` is not MyCo.Xunit.
+        let edges = calls(&[
+            (
+                "P.cs",
+                "namespace MyCo.Xunit { public static class Assert { public static void Equal() {} } }",
+            ),
+            (
+                "T.cs",
+                "using MyCo; namespace App { class T { void M() { Xunit.Assert.Equal(); } } }",
+            ),
+        ]);
+        assert!(targets(&edges, "T.M").is_empty(), "{edges:?}");
+        // A `global using` alias in another file may name Foo.
+        let edges = calls(&[
+            ("G.cs", "global using Foo = Lib.Bar;"),
+            (
+                "Y.cs",
+                "namespace Y { public class Foo { public class Inner { public static void Ping() {} } } }",
+            ),
+            (
+                "C.cs",
+                "using Y; namespace Q { class C { void M() { Foo.Inner.Ping(); } } }",
+            ),
+        ]);
+        assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+        // `using static Holder;` names Lib.Holder through the outer using,
+        // which the engine does not follow: no edge, not the global Foo.
+        let edges = calls(&[
+            (
+                "L.cs",
+                "namespace Lib { public class Holder { public class Foo { public class Inner { \
+                 public static void Ping() {} } } } }",
+            ),
+            (
+                "G.cs",
+                "public class Foo { public class Inner { public static void Ping() {} } }",
+            ),
+            (
+                "C.cs",
+                "using Lib; namespace App { using static Holder; \
+                 class C { void M() { Foo.Inner.Ping(); } } }",
+            ),
+        ]);
+        assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn an_alias_through_an_inherited_nested_type_gives_no_edge() {
+        // In namespace N, `Outer` of `using A = Outer.Inner;` is N.Outer,
+        // whose `Inner` it inherits from Base: never the global
+        // Outer.Inner, which the engine would otherwise take as written.
+        let base = "namespace N { public class Base { public class Inner { \
+                    public class Leaf { public static void Ping() {} } } } \
+                    public class Outer : Base {} }";
+        let global = "public class Outer { public class Inner { \
+                      public class Leaf { public static void Ping() {} } } }";
+        let caller =
+            "namespace N { using A = Outer.Inner; class Caller { void M() { A.Leaf.Ping(); } } }";
+        let edges = calls(&[
+            ("Base.cs", base),
+            ("Global.cs", global),
+            ("Caller.cs", caller),
+        ]);
+        assert!(targets(&edges, "Caller.M").is_empty(), "{edges:?}");
+        // A directly declared N.Outer.Inner is the alias's target.
+        let own = "namespace N { public class Outer { public class Inner { \
+                   public class Leaf { public static void Ping() {} } } } }";
+        let edges = calls(&[
+            ("Own.cs", own),
+            ("Global.cs", global),
+            ("Caller.cs", caller),
+        ]);
+        assert_eq!(
+            targets(&edges, "Caller.M"),
+            ["Own.cs:Outer.Inner.Leaf.Ping"],
+            "{edges:?}"
+        );
+        // So is the global one where no N.Outer roots the target.
+        let edges = calls(&[("Global.cs", global), ("Caller.cs", caller)]);
+        assert_eq!(
+            targets(&edges, "Caller.M"),
+            ["Global.cs:Outer.Inner.Leaf.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn a_nearer_alias_answers_before_an_outer_namespace() {
+        // In A.B.C, `X` of `using T = X.Outer;` is the alias `X = Other` of
+        // A.B, which C# asks before the namespace A.X of A.
+        let decls = "namespace A.X { public class Outer { public class Inner { \
+                     public static void Ping() {} } } }";
+        let other = "namespace Other { public class Outer { public class Inner { \
+                     public static void Ping() {} } } }";
+        let caller = "namespace A.B { using X = Other; namespace C { using T = X.Outer; \
+                      class K { void M() { T.Inner.Ping(); } } } }";
+        let edges = calls(&[("AX.cs", decls), ("Other.cs", other), ("C.cs", caller)]);
+        assert!(
+            !targets(&edges, "K.M").contains(&"AX.cs:Outer.Inner.Ping"),
+            "{edges:?}"
+        );
+        // Without the alias, A.X roots the target.
+        let caller = "namespace A.B { namespace C { using T = X.Outer; \
+                      class K { void M() { T.Inner.Ping(); } } } }";
+        let edges = calls(&[("AX.cs", decls), ("Other.cs", other), ("C.cs", caller)]);
+        assert_eq!(
+            targets(&edges, "K.M"),
+            ["AX.cs:Outer.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn a_compilation_unit_read_in_part_may_hide_a_global_using() {
+        // `global using Foo = Other.Foo;` under `#if` holds in some builds,
+        // where `Foo` is Other.Foo, not the Lib.Foo `using Lib;` imports.
+        let other = "namespace Other { public class Foo { public class Inner { \
+                     public static void Ping() {} } } }";
+        let lib = "namespace Lib { public class Foo { public class Inner { \
+                   public static void Ping() {} } } }";
+        let caller = "using Lib; namespace App { class C { void M() { Foo.Inner.Ping(); } } }";
+        let hidden = "#if DEBUG\nglobal using Foo = Other.Foo;\n#endif\n";
+        let edges = calls(&[
+            ("G.cs", hidden),
+            ("Other.cs", other),
+            ("Lib.cs", lib),
+            ("C.cs", caller),
+        ]);
+        assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+        // Without it, `using Lib;` answers.
+        let edges = calls(&[("Other.cs", other), ("Lib.cs", lib), ("C.cs", caller)]);
+        assert_eq!(
+            targets(&edges, "C.M"),
+            ["Lib.cs:Foo.Inner.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn each_file_is_parsed_once_for_its_namespaces_and_directives() {
+        // The namespaces and `using` directives come from the relation
+        // phase's lexical scopes, shared by every source file: each C# file
+        // is parsed for them once, however many files look through it.
+        use crate::edges::full_calls::parse_counter;
+        let sources = [
+            (
+                "Ns/Outer.cs",
+                "namespace Ns { public class Outer { public class Inner { \
+                 public static void Ping() {} } } }",
+            ),
+            (
+                "A.cs",
+                "using Ns; namespace App { class A : B { void M() { Outer.Inner.Ping(); } } }",
+            ),
+            (
+                "B.cs",
+                "using Ns; namespace App { class B { void N() { Outer.Inner.Ping(); } } }",
+            ),
+            (
+                "C.cs",
+                "namespace App { class C : B { void K() { Ns.Outer.Inner.Ping(); } } }",
+            ),
+            (
+                "G.cs",
+                "namespace Other { class G { void P() { System.Console.WriteLine(); } } }",
+            ),
+        ];
+        parse_counter::take();
+        let edges = calls(&sources);
+        let parses = parse_counter::take();
+        for from in ["A.M", "B.N", "C.K"] {
+            assert_eq!(
+                targets(&edges, from),
+                ["Ns/Outer.cs:Outer.Inner.Ping"],
+                "{edges:?}"
+            );
+        }
+        for (path, _) in sources {
+            assert_eq!(parses.get(path), Some(&1), "{path}: {parses:?}");
+        }
+        assert_eq!(parses.len(), sources.len(), "{parses:?}");
+    }
+
+    #[test]
+    fn a_file_whose_directives_cannot_be_read_is_reported_and_unsettles_lookups() {
+        use crate::edges::full_calls::parse_counter;
+        // Enough declarations that a parse budget of a microsecond runs out.
+        let padding: String = (0..200)
+            .map(|i| format!("class Pad{i} {{ void M() {{ int x = {i}; }} }}\n"))
+            .collect();
+        let foo = format!(
+            "namespace Y {{ public class Foo {{ public class Inner {{ \
+             public static void Ping() {{}} }} }} }}\n{padding}"
+        );
+        let sources = [
+            ("G.cs", padding.as_str()),
+            ("Y.cs", foo.as_str()),
+            (
+                "C.cs",
+                "using Y; namespace Q { class C { void M() { Foo.Inner.Ping(); } } }",
+            ),
+        ];
+        let run = |starved: &[&str]| {
+            parse_counter::starve(starved);
+            let out = resolved(&sources);
+            parse_counter::starve(&[]);
+            let edges: Vec<_> = out.0.into_iter().map(|(f, t, _)| (f, t)).collect();
+            let failed: Vec<_> = out
+                .1
+                .iter()
+                .map(|d| (d.file_path.clone(), d.code.clone()))
+                .collect();
+            (edges, failed)
+        };
+        let (edges, failed) = run(&[]);
+        assert_eq!(targets(&edges, "C.M"), ["Y.cs:Foo.Inner.Ping"], "{edges:?}");
+        assert!(failed.is_empty(), "{failed:?}");
+        // G.cs may hold a `global using` that answers Foo in the
+        // compilation unit; Y.cs may declare Foo in another namespace than
+        // its type path says. Each is reported, and the lookup gives no edge.
+        for file in ["G.cs", "Y.cs"] {
+            let (edges, failed) = run(&[file]);
+            assert!(targets(&edges, "C.M").is_empty(), "{file}: {edges:?}");
+            assert_eq!(
+                failed,
+                [(file.to_owned(), "E_PARSE_TIMEOUT".to_owned())],
+                "{file}"
+            );
+        }
+
+        // A namespace an unread file declares may answer a lookup before
+        // an outer level does: in N.M, `Outer` may be the namespace N.M.Outer
+        // of U.cs, not the type N.Outer.
+        let unread = format!(
+            "namespace N.M.Outer {{ public class Inner {{ public static void Ping() {{}} }} }}\n{padding}"
+        );
+        let sources = [
+            ("U.cs", unread.as_str()),
+            (
+                "F.cs",
+                "namespace N { public class Outer { public class Inner { \
+                 public static void Ping() {} } } }",
+            ),
+            (
+                "C.cs",
+                "namespace N.M { class C { void K() { Outer.Inner.Ping(); } } }",
+            ),
+        ];
+        parse_counter::starve(&["U.cs"]);
+        let (edges, failed) = resolved(&sources);
+        parse_counter::starve(&[]);
+        let edges: Vec<_> = edges.into_iter().map(|(f, t, _)| (f, t)).collect();
+        assert!(targets(&edges, "C.K").is_empty(), "{edges:?}");
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        // Read whole, U.cs's namespace answers: N.M.Outer.Inner.Ping.
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "C.K"), ["U.cs:Inner.Ping"], "{edges:?}");
+    }
+}

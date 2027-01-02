@@ -10,10 +10,11 @@ import (
 
 func TestTemplateSelectionWithoutCompanion(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
-	for _, engine := range []string{"", "rust", "go"} {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		rust := engine != "go"
-		if RustEngineEnabled() != rust || Supported("view.cshtml") != rust || Supported("home.liquid") != rust ||
+	{
+		const engine = "rust"
+
+		const rust = true
+		if (Capabilities().Engine == "rust") != rust || Supported("view.cshtml") != rust || Supported("home.liquid") != rust ||
 			InventoryOnlyLanguage("Razor") == rust || InventoryOnlyLanguage("Blade") == rust {
 			t.Fatalf("missing companion changed template routing for engine %q", engine)
 		}
@@ -63,8 +64,8 @@ func TestTemplateRoutingIsIndependentOfCompanionPath(t *testing.T) {
 		t.Fatal("changing the binary changed template routing")
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	if Supported("file.cshtml") || !InventoryOnlyLanguage("Blade") {
-		t.Fatal("Go inherited template routing from Rust")
+	if !Supported("file.cshtml") || InventoryOnlyLanguage("Blade") {
+		t.Fatal("retired selector changed template support")
 	}
 }
 
@@ -85,14 +86,16 @@ func TestTemplateEngineContracts(t *testing.T) {
 	} {
 		writeFile(t, repo, path, src)
 	}
-	for _, engine := range []string{"", "rust", "go"} {
+	{
+		const engine = "rust"
+
 		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			rust := engine != "go"
+
+			const rust = true
 			caps := Capabilities()
 			for _, language := range []string{"Razor", "Blade", "Liquid"} {
 				if slices.Contains(caps.SemanticLanguages, language) != rust ||
-					slices.Contains(caps.InventoryOnlyLanguages, language) != (!rust && language != "Liquid") ||
+					slices.Contains(caps.InventoryOnlyLanguages, language) ||
 					slices.Contains(caps.RelationSupportByLanguage[language], "CALLS") != rust {
 					t.Fatalf("%s template tier mismatch for %s", engine, language)
 				}
@@ -121,10 +124,7 @@ func TestTemplateEngineContracts(t *testing.T) {
 			}
 			// The display name may contain dots. Its compound ID remains
 			// anchored to the inventory document across engine changes.
-			wantName := "blade"
-			if rust {
-				wantName = "card.dark"
-			}
+			wantName := "card.dark"
 			if !slices.ContainsFunc(snap.Symbols, func(s SymbolRecord) bool {
 				return s.Name == wantName && strings.HasSuffix(s.ID, ":Blade:views/card.dark.blade.php:document:card.dark.blade")
 			}) {

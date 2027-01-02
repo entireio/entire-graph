@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=37 relations=77 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=37 relations=79 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "crates/app/Cargo.toml" TOML
@@ -65,8 +65,10 @@ CALLS Rust:crates/app/src/lib.rs:function:inmacro -> Rust:crates/app/src/worker.
 CALLS Rust:crates/app/src/lib.rs:function:scoped -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
 CALLS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:function:scoped exact 0.92 file/symbol
 CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/lib.rs:method:Cache.get type_inferred 0.85 file/symbol
+CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/lib.rs:method:Cache.make type_inferred 0.81 file/symbol
 CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/worker.rs:function:gen name_only 0.68 workspace/symbol
 CALLS Rust:crates/app/src/lib.rs:method:Cache.two -> Rust:crates/app/src/lib.rs:method:Cache.get type_inferred 0.9 file/symbol
+CALLS Rust:crates/app/src/lib.rs:method:Cache.two -> Rust:crates/app/src/lib.rs:method:Cache.make type_inferred 0.81 file/symbol
 CALLS Rust:crates/app/src/parser.rs:function:parse -> Rust:crates/app/src/parser/lex.rs:function:scan import_resolved 0.86 module/symbol
 CALLS Rust:crates/app/tests/int.rs:function:it -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:workspace -> external:config:toml/workspace pattern 0.7 external/config
@@ -136,4 +138,4 @@ TESTS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:functi
 TESTS Rust:crates/app/src/lib.rs:function:t -> file:crates/app/src/lib.rs exact 1 module/file
 TESTS Rust:crates/app/tests/int.rs:function:it -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.8 module/symbol
 USES_TYPE Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:struct:Frame exact 0.85 file/symbol
-records sha256 59841a3d2f31e0186fee845f8c2e93571b68c2a9fa2a90176506778a844ae82b
+records sha256 74c823009e9f12bc7c0488b7c51af26837f1cc60414716eea380a62cdde702f6

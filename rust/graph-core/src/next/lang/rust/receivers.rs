@@ -905,7 +905,6 @@ pub(crate) fn project(file: &mut File, tree: &Tree) {
 }
 
 fn read(root: Node, source: &str, file: &File) -> Syntax {
-    let selected = file.use_rust_resolver();
     let src = source.as_bytes();
     let mut scopes = LocalScopes {
         scopes: vec![Scope::default()],
@@ -918,9 +917,8 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
     let mut returns = Vec::new();
     let mut fields = Vec::new();
     let mut tuple_fields = Vec::new();
-    let mut field_paths =
-        (selected && file.id.ends_with(".rs") && !root.has_error() && source.contains('.'))
-            .then(field_paths::Paths::default);
+    let mut field_paths = (file.id.ends_with(".rs") && !root.has_error() && source.contains('.'))
+        .then(field_paths::Paths::default);
     let mut conversions = Vec::new();
     let mut pointed = Vec::new();
     let mut bound = Vec::new();
@@ -1167,7 +1165,7 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
                     // A local macro is in textual scope only from its
                     // declaration to the end of the enclosing block.
                     // Export attributes can make block macros crate-visible.
-                    if let Some(end) = cx.block_end.filter(|_| selected && !may_export) {
+                    if let Some(end) = cx.block_end.filter(|_| !may_export) {
                         local_macros.push((n.end()..end, name, empty_expansion(n, src)));
                     } else {
                         defined_macros.push(name);
@@ -2639,5 +2637,19 @@ fn rust_associated_macro_calls_need_one_matching_impl() {
                 .any(|(from, to)| from.ends_with(":control") && to.ends_with("State.plain")),
             "{edges:?}"
         );
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../syntax/rust_receivers_tests.rs"]
+mod rust_receivers_tests;
+
+#[cfg(test)]
+impl Owner {
+    fn known(&self) -> Option<&TypeRef> {
+        match self {
+            Self::Type(t) => Some(t),
+            _ => None,
+        }
     }
 }

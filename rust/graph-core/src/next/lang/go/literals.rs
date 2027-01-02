@@ -255,3 +255,12 @@ pub(crate) fn unquote(token: &str) -> Option<String> {
     }
     Some(text)
 }
+
+#[test]
+fn incomplete_go_strings_are_not_import_paths() {
+    for token in ["\"", "\"é", "`桜", "\"path`", "`path\"", "", "x"] {
+        assert_eq!(unquote(token), None, "{token:?}");
+    }
+    assert_eq!(unquote("\"é\"").as_deref(), Some("é"));
+    assert_eq!(unquote("`桜`").as_deref(), Some("桜"));
+}

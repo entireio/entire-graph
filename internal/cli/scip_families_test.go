@@ -13,7 +13,6 @@ import (
 // identifiers (including imports and signature types) may have independent
 // references. Compare decoded symbol identities as well as byte offsets.
 func TestSCIPReferenceFamilies(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	const callback = "function work() {}\nfunction use() { items.map(@work); queue(@work); /* queue(work) */ }\nfunction skip(work) { queue(work) }\n"
 	const api = "export function work() {}\n"
 	for _, tc := range []struct {
@@ -120,7 +119,6 @@ function handle() {}
 // A measured request must retain the existing committed-file alias map in
 // the provider header. There is no separate document for a symlink.
 func TestSCIPCommittedImportThroughSymlink(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
@@ -143,7 +141,6 @@ func TestSCIPCommittedImportThroughSymlink(t *testing.T) {
 }
 
 func TestSCIPFieldRoles(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	for _, tc := range []struct{ path, token, source string }{
 		{"app.go", "Count", `package sample
 type State struct { Count int }
@@ -183,7 +180,6 @@ int f(User x) {
 }
 
 func TestSCIPHierarchyAndSignatures(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	const derived = "class Base {}\ninterface Shape {}\nclass Child extends @Base implements @Shape {\n"
 	for _, tc := range []struct{ path, language, source string }{
 		{"app.go", "Go", `package sample
@@ -234,7 +230,6 @@ func convert(Base int, a *@Base, b []@Base) *@Base {
 }
 
 func TestSCIPNestedBindings(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	const component = "<script>\nfunction work() {}\nfunction run(){ @work(); [1,2].map(work => work()); @work() }\n</script>\n"
 	for _, tc := range []struct{ path, source string }{
 		{"app.svelte", component},

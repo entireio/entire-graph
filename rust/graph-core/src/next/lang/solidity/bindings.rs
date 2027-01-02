@@ -753,7 +753,7 @@ impl<'a> Index<'a> {
                 let (declared, target) =
                     self.lookup_member(owner, &site.name, kind, args, Access::Local);
                 if declared {
-                    if target.is_none() && crate::next::selected("Solidity") {
+                    if target.is_none() {
                         return self.local_overload(from, owner, site);
                     }
                     return target;
@@ -1206,4 +1206,1513 @@ function run(Check c, bool b, uint n) external view returns (uint) {
         pairs,
         [(5, "Check.ok"), (6, "Check.ok"), (7, "Flags.count")]
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(path: &str, content: &str) -> File {
+        File {
+            id: path.into(),
+            path: path.into(),
+            language: "Solidity".into(),
+            content: content.as_bytes().to_vec(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn local_and_imported_types_stay_in_scope() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                source(
+                    "app/Main.sol",
+                    r#"
+                    import "../core.sol" as Lib;
+                    import {Parent as Base} from "../parent.sol";
+                    import "vendor/Missing.sol";
+                    contract Main is Base {
+                        function run(Lib.Service service) external {
+                            service.save(1);
+                            { Lib.Other service; service.save(); }
+                            service.save(2);
+                            other.save();
+                            inherited();
+                            // phantom();
+                            string memory example = "phantom()";
+                        }
+                    }
+                "#,
+                ),
+                source(
+                    "core.sol",
+                    r#"
+                    contract Service {
+                        function save(uint n) external {}
+                        function save() external {}
+                    }
+                    interface Other { function save() external; }
+                "#,
+                ),
+                source(
+                    "parent.sol",
+                    r#"
+                    import {Other as Target} from "./core.sol";
+                    contract Parent {
+                        Target other;
+                        function inherited() internal {}
+                    }
+                "#,
+                ),
+                source(
+                    "unrelated.sol",
+                    "function phantom() {} contract Service { function save(uint n) external {} }",
+                ),
+            ],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut targets = Vec::new();
+        let mut missing = false;
+        resolve(&inv, &mut |edge| {
+            if edge.kind == "CALLS" {
+                let to = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == edge.to_id)
+                    .unwrap();
+                targets.push((
+                    to.file_path.as_str(),
+                    to.qualified_name.as_str(),
+                    to.signature.as_str(),
+                ));
+            }
+            if edge.target_kind == "external" && edge.to_id == "external:import:vendor/Missing.sol"
+            {
+                missing = true;
+            }
+        });
+        assert!(missing);
+        assert_eq!(
+            targets,
+            [
+                ("core.sol", "Service.save", "function save(uint n) external"),
+                ("core.sol", "Other.save", "function save() external"),
+                ("core.sol", "Service.save", "function save(uint n) external"),
+                ("core.sol", "Other.save", "function save() external"),
+                (
+                    "parent.sol",
+                    "Parent.inherited",
+                    "function inherited() internal"
+                ),
+            ]
+        );
+    }
+
+    fn edges(files: Vec<File>) -> Vec<String> {
+        profile_edges(files, true)
+    }
+
+    fn profile_edges(files: Vec<File>, full: bool) -> Vec<String> {
+        let mut inv = Inventory {
+            full,
+            files,
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut names = HashMap::new();
+        for file in &inv.files {
+            names.insert(&file.id, &file.path);
+            for symbol in &file.symbols {
+                names.insert(&symbol.id, &symbol.qualified_name);
+            }
+        }
+        let mut edges = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind != "IMPORTS" {
+                edges.push(format!(
+                    "{} {} {}",
+                    names[&r.from_id], r.kind, names[&r.to_id]
+                ));
+            }
+        });
+        edges
+    }
+
+    #[test]
+    fn inheritance_arguments_belong_to_the_child_in_both_profiles() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "App.sol",
+                        r#"
+                        import {initial as feed} from "./Inputs.sol";
+                        import "./Helpers.sol" as Helpers;
+                        function seed() pure returns (uint) { return 1; }
+                        contract Base { constructor(uint value) {} }
+                        contract Child is Base(seed()) {}
+                        contract Explicit is Base(Helpers.pack({a: feed(), b: seed()})) {
+                            constructor() { seed(); }
+                        }
+                        contract Body is Base { constructor() Base(seed()) {} }
+                        contract Unresolved is Base(notImported()) {}
+                        "#,
+                    ),
+                    source(
+                        "Inputs.sol",
+                        r#"
+                        function initial() pure returns (uint) { return 2; }
+                        function notImported() pure returns (uint) { return 3; }
+                        "#,
+                    ),
+                    source(
+                        "Helpers.sol",
+                        "function pack(uint a, uint b) pure returns (uint) { return a + b; }",
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child CALLS seed",
+                    "Explicit CALLS pack",
+                    "Explicit CALLS initial",
+                    "Explicit CALLS seed",
+                    "Explicit.constructor CALLS seed",
+                    "Body.constructor CALLS seed",
+                ]
+            );
+            assert_eq!(
+                rows.iter()
+                    .filter(|row| row.ends_with(" INHERITS Base"))
+                    .count(),
+                if full { 4 } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn field_initializers_own_calls_in_both_profiles() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "App.sol",
+                        r#"
+                    import "./Lib.sol";
+                    contract App {
+                        uint x = init();
+                        uint y = Lib.doubleIt(init());
+                        uint z = service.read();
+                        string label = "init()";
+                        uint unused; // init()
+                        Service service;
+                        function init() internal pure returns (uint) { return 1; }
+                        constructor() { x = init(); }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Lib.sol",
+                        r#"
+                    interface Service { function read() external returns (uint); }
+                    library Lib { function doubleIt(uint n) internal pure returns (uint) { return n * 2; } }
+                    function init() pure returns (uint) { return 0; }
+                "#,
+                    ),
+                ],
+                full,
+            );
+            assert_eq!(
+                rows,
+                [
+                    "App.x CALLS App.init",
+                    "App.y CALLS Lib.doubleIt",
+                    "App.y CALLS App.init",
+                    "App.z CALLS Service.read",
+                    "App.constructor CALLS App.init",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn c3_precedes_shared_ancestors_and_looks_past_other_overloads() {
+        let actual = edges(vec![source(
+            "Diamond.sol",
+            r#"
+            contract A {
+                function f() internal virtual {}
+                function g(uint n) internal {}
+            }
+            contract B is A { function f() internal virtual override {} }
+            contract C is A {}
+            contract D is B, C {
+                function f() internal override(B,A) { super.f(); }
+                function g() internal {}
+                function test() public { g(1); g(); g(1,2); }
+            }
+            contract E is D { function run() public { g(2); } }
+        "#,
+        )]);
+        let calls: Vec<_> = actual
+            .iter()
+            .map(String::as_str)
+            .filter(|e| e.contains(" CALLS "))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                "D.f CALLS B.f",
+                "D.test CALLS A.g",
+                "D.test CALLS D.g",
+                "E.run CALLS A.g"
+            ]
+        );
+    }
+
+    #[test]
+    fn function_pointers_shadow_bare_calls_only_in_their_scope() {
+        let rows = edges(vec![
+            source("Imported.sol", "function imported() pure {}"),
+            source(
+                "Calls.sol",
+                r#"
+                import "./Imported.sol";
+                function free() pure {}
+                function outside(function() internal free) { free(); }
+                contract Calls {
+                    function f() public {}
+                    function run(function() internal f, function() internal imported) internal {
+                        f();
+                        imported();
+                        free();
+                    }
+                    function qualified(function() internal f) internal {
+                        this.f();
+                    }
+                    function nested() internal {
+                        f();
+                        { function() internal f = free; f(); }
+                        f();
+                        imported();
+                    }
+                    function result() internal returns (function() internal f) {
+                        f = free;
+                        f();
+                    }
+                }
+                "#,
+            ),
+        ]);
+        assert_eq!(
+            rows,
+            [
+                "Calls.run CALLS free",
+                "Calls.qualified CALLS Calls.f",
+                "Calls.nested CALLS Calls.f",
+                "Calls.nested CALLS Calls.f",
+                "Calls.nested CALLS imported",
+            ]
+        );
+    }
+
+    #[test]
+    fn local_receiver_hides_import_namespace_until_block_exit() {
+        let rows = edges(vec![
+            source("Lib.sol", "library Util { function save() internal {} }"),
+            source(
+                "App.sol",
+                r#"
+                import "./Lib.sol" as Lib;
+                interface Service { function save() external; }
+                struct Wrapper { Service Util; }
+                function test(Wrapper memory wrapper) {
+                    { Wrapper memory Lib = wrapper; Lib.Util.save(); }
+                    Lib.Util.save();
+                }
+                "#,
+            ),
+        ]);
+        assert_eq!(rows, ["test CALLS Service.save", "test CALLS Util.save"]);
+    }
+
+    #[test]
+    fn visible_state_fields_hide_namespace_prefixes_in_both_profiles() {
+        for full in [false, true] {
+            let rows = profile_edges(vec![
+                source("App.sol", r#"
+                    import "./Lib.sol" as Lib;
+                    import "./Base.sol";
+                    contract Local {
+                        function run() internal { Lib.Util.save(); }
+                        Wrapper private Lib;
+                    }
+                    contract Child is Base {
+                        function run() internal { Lib.Util.save(); }
+                    }
+                    contract Grandchild is Child {
+                        uint x = Lib.Util.save();
+                    }
+                    contract Visible is PrivateBase {
+                        function run() internal { Lib.Util.save(); }
+                    }
+                    contract Direct {
+                        Service Lib;
+                        function run() internal { Lib.save(); }
+                    }
+                    contract Sibling {
+                        Wrapper Util;
+                        function run() internal { Lib.Util.save(); }
+                    }
+                "#),
+                source("Base.sol", r#"
+                    interface Service { function save() external returns (uint); }
+                    struct Wrapper { Service Util; }
+                    contract Base { Wrapper internal Lib; }
+                    contract PrivateBase { Wrapper private Lib; }
+                "#),
+                source("Lib.sol", "library Util { function save() internal pure returns (uint) { return 0; } }"),
+            ], full);
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Local.run CALLS Service.save",
+                    "Child.run CALLS Service.save",
+                    "Grandchild.x CALLS Service.save",
+                    "Visible.run CALLS Util.save",
+                    "Direct.run CALLS Service.save",
+                    "Sibling.run CALLS Util.save",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn struct_paths_use_each_declarations_own_imports() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Child.sol",
+                        r#"
+                    import {Base as Parent} from "./Base.sol";
+                    import "./Wrong.sol";
+                    contract Child is Parent {
+                        function run(Pair memory p, Parent.Pair memory q) internal {
+                            field.box.client.save();
+                            p.box.client.save();
+                            q.box.client.save();
+                        }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Base.sol",
+                        r#"
+                    import {Wrapper as Box} from "./Wrapper.sol";
+                    contract Base {
+                        struct Pair { Box box; }
+                        Pair internal field;
+                    }
+                "#,
+                    ),
+                    source(
+                        "Wrapper.sol",
+                        r#"
+                    import "./Api.sol" as Api;
+                    struct Wrapper { Api.Service client; }
+                "#,
+                    ),
+                    source("Api.sol", "interface Service { function save() external; }"),
+                    source(
+                        "Wrong.sol",
+                        r#"
+                    interface Wrong { function save() external; }
+                    struct Box { Wrong client; }
+                    struct Pair { Box box; }
+                "#,
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(calls, ["Child.run CALLS Service.save"; 3]);
+        }
+    }
+
+    #[test]
+    fn unresolved_struct_paths_never_fall_back_to_imported_namespaces() {
+        let rows = edges(vec![
+            source("Lib.sol", "library Util { function save() internal {} }"),
+            source("Other.sol", "struct Duplicate { uint Util; } struct Clash { uint n; }"),
+            source("Defs.sol", "struct Duplicate { Service Util; } interface Service { function save() external; } interface Clash { function save() external; }"),
+            source("App.sol", r#"
+                import "./Lib.sol" as Lib;
+                import "./Other.sol";
+                import "./Defs.sol";
+                struct Bad { Service Util; Service Util; }
+                struct Conflict { Clash Util; }
+                struct Loop { Loop next; Service Util; }
+                struct Missing { Service other; }
+                contract Unknown {
+                    function bad(Bad memory Lib) internal { Lib.Util.save(); }
+                    function clash(Conflict memory Lib) internal { Lib.Util.save(); }
+                    function ambiguous(Duplicate memory Lib) internal { Lib.Util.save(); }
+                    function missing(Missing memory Lib) internal { Lib.Util.save(); }
+                    function cycle(Loop memory Lib) internal { Lib.next.Util.save(); }
+                    function unresolved() internal { Lib.Util.save(); }
+                    Missing Lib;
+                }
+            "#),
+        ]);
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
+    #[test]
+    fn struct_paths_are_bounded_and_require_a_known_terminal_type() {
+        let mut code = String::from(
+            "interface Api { function save() external; }
+             struct S0 { Api client; }
+             struct Unknown { Missing client; }
+             library Fallback { function save(uint x) internal {} }
+             contract App {
+                 using Fallback for *;
+                 function unknown(Unknown memory x) internal { x.client.save(); }
+             }",
+        );
+        for i in 1..=15 {
+            code += &format!("struct S{i} {{ S{} next; }}", i - 1);
+        }
+        for i in [14, 15] {
+            code += &format!(
+                "function run{i}(S{i} memory x) {{ x{}.client.save(); }}",
+                ".next".repeat(i)
+            );
+        }
+        let rows = edges(vec![source("Bounded.sol", &code)]);
+        assert_eq!(rows, ["App USES_TYPE Fallback", "run14 CALLS Api.save"]);
+    }
+
+    #[test]
+    fn declaration_initializers_and_try_handlers_see_outer_bindings() {
+        let rows = edges(vec![source(
+            "Scopes.sol",
+            r#"
+            contract Scopes {
+                function f() internal returns (function() internal) {}
+                function get() external returns (function() external) {}
+                function init() internal {
+                    function() internal f = f();
+                    f();
+                }
+                function test() internal {
+                    try this.get() returns (function() external f) { f(); }
+                    catch { f(); }
+                    f();
+                }
+            }
+            "#,
+        )]);
+        assert_eq!(
+            rows,
+            [
+                "Scopes.init CALLS Scopes.f",
+                "Scopes.test CALLS Scopes.get",
+                "Scopes.test CALLS Scopes.f",
+                "Scopes.test CALLS Scopes.f",
+            ]
+        );
+    }
+
+    #[test]
+    fn private_ancestors_neither_bind_nor_shadow_free_functions() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Child.sol",
+                        r#"
+                    import "./Base.sol";
+                    function f() pure {}
+                    function hidden() pure {}
+                    contract Child is Base {
+                        function run() internal { f(); hidden(); visible(); }
+                        function invalid(Base other) internal {
+                            super.f(); this.f(); other.f(); Base.f(); service.read();
+                        }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Base.sol",
+                        r#"
+                    interface Service { function read() external; }
+                    contract Base {
+                        Service private service;
+                        uint private hidden;
+                        function f() private pure {}
+                        function visible() /* private */ internal pure {}
+                        function own() internal { f(); service.read(); }
+                    }
+                "#,
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child.run CALLS f",
+                    "Child.run CALLS hidden",
+                    "Child.run CALLS Base.visible",
+                    "Base.own CALLS Base.f",
+                    "Base.own CALLS Service.read",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn instance_calls_skip_internal_methods_before_trying_extensions() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Calls.sol",
+                    r#"
+                    contract Base {
+                        function f() internal {}
+                        function g() public {}
+                        function hidden() internal {}
+                    }
+                    library Lib {
+                        function f(T t) internal {}
+                        function g(T t) internal {}
+                    }
+                    contract T is Base {
+                        using Lib for T;
+                        function direct(T t) internal {
+                            t.f(); t.g(); t.hidden();
+                            this.f(); this.g(); this.hidden();
+                        }
+                        function qualified() internal { f(); super.f(); Base.f(); Lib.f(this); }
+                    }
+                    struct Wrapper { T value; }
+                    contract Client {
+                        using Lib for T;
+                        T target;
+                        function run(Wrapper memory w) internal { target.f(); w.value.f(); }
+                    }
+                    "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "T.direct CALLS Lib.f",
+                    "T.direct CALLS Base.g",
+                    "T.direct CALLS Lib.f",
+                    "T.direct CALLS Base.g",
+                    "T.qualified CALLS Base.f",
+                    "T.qualified CALLS Base.f",
+                    "T.qualified CALLS Base.f",
+                    "T.qualified CALLS Lib.f",
+                    "Client.run CALLS Lib.f",
+                    "Client.run CALLS Lib.f",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn private_overloads_do_not_block_visible_ancestors_or_siblings() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Types.sol",
+                    r#"
+                contract Root { function run(uint x) internal {} }
+                contract Base is Root {
+                    function run(string memory x) private {}
+                    function save(uint x) private {}
+                    function save(string memory x) public {}
+                }
+                contract Child is Base {
+                    function work() internal {
+                        run(1);
+                        super.run(1);
+                        save("ok");
+                    }
+                }
+            "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child.work CALLS Root.run",
+                    "Child.work CALLS Root.run",
+                    "Child.work CALLS Base.save",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn unmatched_members_shadow_free_functions_without_blocking_other_names() {
+        let rows = edges(vec![
+            source(
+                "Free.sol",
+                "function inherited() pure {} function available() pure {}",
+            ),
+            source(
+                "Contract.sol",
+                r#"
+                import "./Free.sol";
+                function local() pure {}
+                function ambiguous(uint x) pure {}
+                contract Base { function inherited(uint n) internal {} }
+                contract Child is Base {
+                    function local(uint n) internal {}
+                    function ambiguous(uint x) internal {}
+                    function ambiguous(string memory x) internal {}
+                    function run() public { local(); inherited(); ambiguous(1); available(); }
+                }"#,
+            ),
+        ]);
+        assert_eq!(rows, ["Child INHERITS Base", "Child.run CALLS available"]);
+    }
+
+    #[test]
+    fn inherited_same_arity_overloads_require_a_unique_signature() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Types.sol",
+                    r#"
+                function f(uint x) pure {}
+                contract A {
+                    function f(uint x) public {}
+                    function g(uint x, string memory s) public virtual {}
+                }
+                contract B is A {
+                    function f(string memory x) public {}
+                    function g(uint256 renamed, string memory t) public override {}
+                    function run() public { f(1); this.f("x"); g(2, "x"); super.f(1); }
+                }
+                library Extra {
+                    function f(B b, uint x) internal {}
+                    function f(B b) internal {}
+                }
+                contract Child is B {
+                    using Extra for B;
+                    function runChild(B b) public { b.f(1); super.f("x"); super.g(1, "x"); }
+                    function extended(B b) public { b.f(); }
+                }
+            "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "B.run CALLS B.g",
+                    "B.run CALLS A.f",
+                    "Child.runChild CALLS B.g",
+                    "Child.extended CALLS Extra.f",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn user_defined_types_compare_by_declaration_across_imports() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Child.sol",
+                        r#"
+                    import {Token as Asset} from "./Token.sol";
+                    import {Token} from "./Other.sol";
+                    import {Base} from "./Base.sol";
+                    library Good { function save(Asset x) internal {} }
+                    library Many { function all(Asset[ ] storage xs) internal {} }
+                    using Many for Asset[];
+                    library Wrong { function save(Token x) internal {} }
+                    contract Child is Base {
+                        using Good for Asset;
+                        using Wrong for Token;
+                        function f(Asset t) internal override {}
+                        function g(Token t) internal {}
+                        function run() internal { token.save(); f(token); g(token); }
+                        function local(Token t) internal { t.save(); }
+                        function list() internal { tokens.all(); }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Base.sol",
+                        r#"
+                    import {Token} from "./Token.sol";
+                    contract Base {
+                        Token token;
+                        Token[] tokens;
+                        function f(Token x) internal virtual {}
+                        function g(Token x) internal {}
+                    }
+                "#,
+                    ),
+                    source("Token.sol", "interface Token {}"),
+                    source("Other.sol", "interface Token {}"),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child.run CALLS Good.save",
+                    "Child.run CALLS Child.f",
+                    "Child.local CALLS Wrong.save",
+                    "Child.list CALLS Many.all",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn using_for_matches_struct_members_and_mapping_components_in_scope() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "App.sol",
+                        r#"
+                    import {Base, State} from "./Base.sol";
+                    import {Token as Asset} from "./Api.sol";
+                    import {Token} from "./Other.sol";
+                    library Math { function twice(uint n) internal {} }
+                    library Book {
+                        function save(mapping(address => uint256) storage m) internal {}
+                        function log(mapping(Asset => mapping(uint => Asset)) storage m) internal {}
+                        function read(Asset x) internal {}
+                    }
+                    library Wrong {
+                        function log(mapping(Token => mapping(uint => Asset)) storage m) internal {}
+                        function read(Token x) internal {}
+                    }
+                    contract App is Base {
+                        using Math for uint;
+                        using Book for mapping(address => uint256);
+                        using Book for mapping(Asset => mapping(uint => Asset));
+                        using Book for Asset;
+                        using Wrong for mapping(Token => mapping(uint => Asset));
+                        using Wrong for Token;
+                        function run(State storage local) internal {
+                            state.x.twice();
+                            local.x.twice();
+                            state.token.read();
+                            balances.save();
+                            state.entries.log();
+                            wrong.save();
+                        }
+                    }
+                "#,
+                    ),
+                    source(
+                        "Base.sol",
+                        r#"
+                    import {Token} from "./Api.sol";
+                    struct State {
+                        uint256 x;
+                        Token token;
+                        mapping(Token => mapping(uint256 => Token)) entries;
+                    }
+                    contract Base {
+                        State internal state;
+                        mapping(address user => uint balance) balances;
+                        mapping(uint => address) wrong;
+                    }
+                "#,
+                    ),
+                    source("Api.sol", "interface Token {}"),
+                    source("Other.sol", "interface Token {}"),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "App.run CALLS Math.twice",
+                    "App.run CALLS Math.twice",
+                    "App.run CALLS Book.read",
+                    "App.run CALLS Book.save",
+                    "App.run CALLS Book.log",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn mapping_lookup_stops_at_the_nesting_limit() {
+        for depth in [16, 17] {
+            let ty = format!(
+                "{}uint{}",
+                "mapping(address => ".repeat(depth),
+                ")".repeat(depth)
+            );
+            let code = format!(
+                "library L {{ function save({ty} storage x) internal {{}} }}
+                contract C {{
+                    using L for {ty};
+                    {ty} data;
+                    function run() internal {{ data.save(); }}
+                }}"
+            );
+            let rows = profile_edges(vec![source("Nested.sol", &code)], false);
+            assert_eq!(
+                rows.iter().any(|row| row == "C.run CALLS L.save"),
+                depth == 16
+            );
+        }
+    }
+
+    #[test]
+    fn missing_parameter_types_need_one_consistent_origin() {
+        let rows = profile_edges(
+            vec![source(
+                "Unresolved.sol",
+                r#"
+            import {A as Conflict} from "one.sol";
+            import {B as Conflict} from "two.sol";
+            contract Base {
+                function f(Unknown t) internal virtual {}
+                function g(Conflict t) internal virtual {}
+            }
+            contract Child is Base {
+                function f(Unknown x) internal override {}
+                function g(Conflict x) internal override {}
+                function run(Unknown x, Conflict y) internal { f(x); g(y); }
+            }
+        "#,
+            )],
+            false,
+        );
+        assert_eq!(rows, ["Child.run CALLS Child.f"]);
+    }
+
+    #[test]
+    fn unresolved_override_parameters_require_matching_origins() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Base.sol",
+                        r#"
+                    import {Token} from "vendor/Api.sol";
+                    import {Request} from "first/Types.sol";
+                    contract Base {
+                        function save(Token t) internal virtual {}
+                        function put(mapping(uint => Token) storage m) internal virtual {}
+                        function invoke(function(uint) internal cb) internal virtual {}
+                        function other(Request r) internal {}
+                        function nested(mapping(uint => Request) storage m) internal {}
+                        function different(function(string memory) internal cb) internal {}
+                    }
+                "#,
+                    ),
+                    source(
+                        "Child.sol",
+                        r#"
+                    import {Base} from "./Base.sol";
+                    import {Token} from "vendor/Api.sol";
+                    import {Request} from "second/Types.sol";
+                    contract Child is Base {
+                        mapping(uint => Token) data;
+                        mapping(uint => Request) requests;
+                        function save(Token x) internal override {}
+                        function put(mapping(uint => Token) storage x) internal override {}
+                        function invoke(function(uint) internal fn) internal override {}
+                        function other(Request x) internal {}
+                        function nested(mapping(uint => Request) storage m) internal {}
+                        function different(function(uint) internal cb) internal {}
+                        function run(Token t, Request r, function(uint) internal cb) internal {
+                            save(t); put(data); invoke(cb);
+                            other(r); nested(requests); different(cb);
+                        }
+                    }
+                "#,
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Child.run CALLS Child.save",
+                    "Child.run CALLS Child.put",
+                    "Child.run CALLS Child.invoke",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn same_arity_overrides_do_not_fall_back_to_ancestors() {
+        let rows = edges(vec![source(
+            "Overrides.sol",
+            r#"
+            contract A { function f(uint x) internal virtual {} }
+            contract B is A {
+                function f(uint x) internal override {}
+                function f(string memory x) internal {}
+                function run() public { f(1); }
+                function base() public { super.f(1); }
+            }
+        "#,
+        )]);
+        assert!(
+            !rows.iter().any(|r| r.starts_with("B.run CALLS ")),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|r| r == "B.base CALLS A.f"), "{rows:?}");
+    }
+
+    #[test]
+    fn named_arguments_select_the_matching_event_and_function() {
+        let rows = edges(vec![source(
+            "Log.sol",
+            r#"contract Log {
+            event E(uint a, uint b);
+            function save(uint a, uint b) internal {}
+            function run() public { emit E({a: 1, b: 2}); save({b: 1, a: 2}); }
+        }"#,
+        )]);
+        for edge in ["Log.run EMITS Log.E", "Log.run CALLS Log.save"] {
+            assert!(rows.iter().any(|r| r == edge), "{rows:?}");
+        }
+    }
+    #[test]
+    fn overloaded_event_emission_uses_argument_count() {
+        let rows = edges(vec![source("Log.sol", "contract Log { event E(); event E(uint indexed n); function zero() public { emit E(); } function one() public { emit E(1); } function two() public { emit E(1,2); } }")]);
+        assert!(rows.iter().any(|r| r == "Log.zero EMITS Log.E"), "{rows:?}");
+        assert!(rows.iter().any(|r| r == "Log.one EMITS Log.E"), "{rows:?}");
+        assert!(!rows.iter().any(|r| r == "Log.two EMITS Log.E"), "{rows:?}");
+    }
+
+    #[test]
+    fn missing_bases_block_inherited_targets_through_descendants() {
+        for full in [false, true] {
+            for reverse in [false, true] {
+                let mut files = vec![
+                    source(
+                        "Known.sol",
+                        r#"
+                        contract Known {
+                            function hit() public virtual {}
+                            function compare(uint n) public {}
+                            event Saved();
+                            modifier allowed() { _; }
+                        }
+                    "#,
+                    ),
+                    source(
+                        "Child.sol",
+                        r#"
+                        import "./Known.sol";
+                        import {Missing} from "./Missing.sol";
+                        function hit() {}
+                        function helper() {}
+                        contract Child is Known, Missing {
+                            function own() public {}
+                            function compare(string memory s) public {}
+                            function ambiguous() public { compare(1); }
+                            function run() public allowed {
+                                super.hit(); hit(); this.hit(); emit Saved();
+                            }
+                            function localCall() public { own(); helper(); }
+                            function explicitCall() public { Known.hit(); }
+                        }
+                        contract Reverse is Missing, Known {
+                            function run() public { super.hit(); }
+                        }
+                        contract Gap is Missing {}
+                        contract Complete is Known {
+                            function run() public { super.hit(); }
+                        }
+                    "#,
+                    ),
+                    source(
+                        "Leaf.sol",
+                        r#"
+                        import "./Child.sol";
+                        contract Leaf is Child {
+                            function runLeaf() public { super.hit(); hit(); }
+                        }
+                        contract Mixed is Known, Gap {
+                            function run() public { super.hit(); }
+                        }
+                        library Extras { function hit(Child c) internal {} }
+                        contract Consumer {
+                            using Extras for Child;
+                            function run(Child c) public { c.hit(); c.own(); }
+                        }
+                    "#,
+                    ),
+                ];
+                if reverse {
+                    files.reverse();
+                }
+                let mut rows = profile_edges(files, full);
+                rows.sort();
+                let mut expected = vec![
+                    "Child.explicitCall CALLS Known.hit",
+                    "Child.localCall CALLS Child.own",
+                    "Child.localCall CALLS helper",
+                    "Complete.run CALLS Known.hit",
+                    "Consumer.run CALLS Child.own",
+                ];
+                if full {
+                    expected.extend([
+                        "Consumer USES_TYPE Extras",
+                        "Child INHERITS Known",
+                        "Reverse INHERITS Known",
+                        "Complete INHERITS Known",
+                        "Leaf INHERITS Child",
+                        "Mixed INHERITS Known",
+                        "Mixed INHERITS Gap",
+                    ]);
+                }
+                expected.sort();
+                assert_eq!(rows, expected, "full={full} reverse={reverse}");
+            }
+        }
+    }
+
+    #[test]
+    fn inheritance_cycles_never_invent_an_inherited_target() {
+        let actual = edges(vec![source(
+            "Cycle.sol",
+            r#"
+            contract A is B { function a() internal { super.b(); } }
+            contract B is A { function b() internal { a(); } }
+        "#,
+        )]);
+        assert_eq!(actual, ["A INHERITS B", "B INHERITS A"]);
+    }
+
+    #[test]
+    fn transitive_imports_respect_aliases_and_cycles() {
+        let actual = edges(vec![
+            source(
+                "A.sol",
+                "contract A { function ping() internal {} } contract Other {}",
+            ),
+            source("B.sol", r#"import "./A.sol"; import "./C.sol";"#),
+            source(
+                "C.sol",
+                r#"import "./B.sol"; contract C is A { function run() external { ping(); } }"#,
+            ),
+            source("D.sol", r#"import {A as Local} from "./B.sol";"#),
+            source(
+                "E.sol",
+                r#"import "./D.sol"; contract E is Local {} contract Hidden is Other {}"#,
+            ),
+        ]);
+        assert_eq!(
+            actual,
+            ["C INHERITS A", "E INHERITS A", "C.run CALLS A.ping"]
+        );
+    }
+
+    #[test]
+    fn extension_overloads_filter_receivers_before_checking_uniqueness() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Extensions.sol",
+                    r#"
+                    library A {
+                        function f(uint256 n) internal {}
+                        function wrong(address a) internal {}
+                        function choose(address a) internal {}
+                        function choose(uint n) internal {}
+                        function clash(uint n, bool b) internal {}
+                        function clash(uint n, uint i) internal {}
+                        function hidden(uint n) private {}
+                    }
+                    library B {
+                        function f(address a) internal {}
+                        function choose(bool b) internal {}
+                        function clash(uint n, address a) internal {}
+                        function hidden(uint n) internal {}
+                        function ambiguous(uint n) internal {}
+                        function ambiguous(uint n, bool b) internal {}
+                        function wide(uint n) internal {}
+                        function narrow(uint8 n) internal {}
+                    }
+                    library C { function ambiguous(uint n) internal {} }
+                    contract Client {
+                        using A for uint;
+                        using B for *;
+                        using B for uint;
+                        using C for uint;
+                        function run(uint n, address a, uint8 small) internal {
+                            n.f(); a.f(); n.wrong(); n.choose(); n.clash(1); n.hidden();
+                            n.ambiguous(); n.ambiguous(true); small.wide(); n.narrow();
+                        }
+                    }
+                    "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Client.run CALLS A.f",
+                    "Client.run CALLS B.f",
+                    "Client.run CALLS A.choose",
+                    "Client.run CALLS B.hidden",
+                    "Client.run CALLS B.ambiguous",
+                    "Client.run CALLS B.wide",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn extension_parameters_use_library_scope_and_external_import_origins() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "Client.sol",
+                        r#"
+                        import {Token as Asset} from "vendor/Token.sol";
+                        import {Good, Wrong} from "./Lib.sol";
+                        import {Base} from "./Base.sol";
+                        contract Derived is Base {}
+                        contract Client {
+                            using Good for *;
+                            using Wrong for *;
+                            function run(Asset t, Derived d) internal { t.save(); d.read(); }
+                        }
+                        "#,
+                    ),
+                    source(
+                        "Lib.sol",
+                        r#"
+                        import {Token} from "vendor/Token.sol";
+                        import {Token as Asset} from "unrelated/Token.sol";
+                        import {Base as Parent} from "./Base.sol";
+                        library Good {
+                            function save(Token token) internal {}
+                            function read(Parent p) internal {}
+                        }
+                        library Wrong {
+                            function save(Asset token) internal {}
+                            function read(Token token) internal {}
+                        }
+                        "#,
+                    ),
+                    source("Base.sol", "contract Base {}"),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                ["Client.run CALLS Good.save", "Client.run CALLS Good.read"]
+            );
+        }
+    }
+
+    #[test]
+    fn array_extension_keys_ignore_trivia_but_preserve_shape() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "App.sol",
+                    r#"
+                    library L {
+                        function save(uint[] storage xs) internal {}
+                        function batch(uint256[2][] storage ys) internal {}
+                        function sum(uint[1 + 2] storage zs) internal {}
+                        function tick(uint[1 hours] storage ts) internal {}
+                    }
+                    contract App {
+                        using L for uint[];
+                        using L for uint[ 2 ] [ ];
+                        using L for uint[1+2];
+                        using L for uint[1 hours];
+                        uint[ ] xs;
+                        uint /* [ */ [2] [ /* items */ ] ys;
+                        uint[ 1 /* plus */ + 2 ] zs;
+                        uint[1 /* unit */ hours] ts;
+                        uint[2 hours] later;
+                        uint[][2] reversed;
+                        uint[3][] longer;
+                        uint[1 * 2] different;
+                        function run() internal { xs.save(); ys.batch(); zs.sum(); ts.tick(); }
+                        function invalid() internal { reversed.batch(); longer.batch(); different.sum(); later.tick(); }
+                    }
+                    "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "App.run CALLS L.save",
+                    "App.run CALLS L.batch",
+                    "App.run CALLS L.sum",
+                    "App.run CALLS L.tick",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn external_array_aliases_preserve_origins_and_dimensions() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![
+                    source(
+                        "App.sol",
+                        r#"
+                        import {Token as Asset} from "vendor/Token.sol";
+                        import {Token as Other} from "elsewhere/Token.sol";
+                        import {Coin} from "vendor/Token.sol";
+                        import {Lib, Base} from "./Lib.sol";
+                        contract App is Base {
+                            using Lib for *;
+                            mapping(uint => Asset[ ]) entries;
+                            function update(Asset[ /* items */ ] memory xs) internal override {}
+                            function run(Asset[] memory xs, Asset[ 2 ] [ ] memory ys) internal {
+                                xs.save(); ys.batch(); entries.put(); update(xs);
+                            }
+                            function invalid(Other[] memory xs, Coin[] memory coins,
+                                    Asset[2] memory fixedSize, Asset[][2] memory reversed,
+                                    Asset[3][] memory longer) internal {
+                                xs.save(); coins.save(); fixedSize.save(); reversed.batch(); longer.batch();
+                            }
+                        }
+                        contract Explicit {
+                            using Lib for Asset[ /* items */ ];
+                            function run(Asset[ ] memory xs) internal { xs.save(); }
+                        }
+                        "#,
+                    ),
+                    source(
+                        "Lib.sol",
+                        r#"
+                        import {Token} from "vendor/Token.sol";
+                        library Lib {
+                            function save(Token[] memory xs) internal {}
+                            function batch(Token[2][] memory xs) internal {}
+                            function put(mapping(uint256 => Token[]) storage entries) internal {}
+                        }
+                        contract Base {
+                            function update(Token[] memory xs) internal virtual {}
+                        }
+                        "#,
+                    ),
+                ],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "App.run CALLS Lib.save",
+                    "App.run CALLS Lib.batch",
+                    "App.run CALLS Lib.put",
+                    "App.run CALLS App.update",
+                    "Explicit.run CALLS Lib.save",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn wildcard_extensions_distinguish_direct_and_nested_external_receivers() {
+        for full in [false, true] {
+            let rows = profile_edges(
+                vec![source(
+                    "Client.sol",
+                    r#"
+                import {Token as Asset} from "vendor/Token.sol";
+                library Lib {
+                    function save(Asset token) internal {}
+                    function twice(uint n) internal {}
+                }
+                struct State { Asset token; uint count; }
+                contract Client {
+                    using Lib for *;
+                    Asset token;
+                    State state;
+                    function field() internal { token.save(); }
+                    function param(Asset x) internal { x.save(); }
+                    function local() internal { Asset x = token; x.save(); }
+                    function nested() internal { state.token.save(); }
+                    function known() internal { state.count.twice(); }
+                }
+            "#,
+                )],
+                full,
+            );
+            let calls: Vec<_> = rows
+                .iter()
+                .map(String::as_str)
+                .filter(|edge| edge.contains(" CALLS "))
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "Client.field CALLS Lib.save",
+                    "Client.param CALLS Lib.save",
+                    "Client.local CALLS Lib.save",
+                    "Client.known CALLS Lib.twice",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn file_and_contract_extensions_respect_scope_and_type_aliases() {
+        let actual = edges(vec![
+            source(
+                "Functions.sol",
+                r#"
+                library L { function twice(uint x) internal pure returns (uint){ return 2*x; } }
+                library M {
+                    function work(int x) internal pure {}
+                    function flag(bool b) internal pure {}
+                }
+                using L for uint256;
+                using M for int;
+                function free(uint x) pure { x.twice(); }
+                contract Client {
+                    function run(uint x, int256 y) public pure { x.twice(); y.work(); }
+                }
+                contract Wildcard {
+                    using M for *;
+                    function check(int y, bool b) public pure { y.work(); b.flag(); }
+                }
+            "#,
+            ),
+            source(
+                "Other.sol",
+                r#"import "./Functions.sol"; function outside(uint x) pure { x.twice(); }"#,
+            ),
+        ]);
+        assert_eq!(
+            actual,
+            [
+                "Functions.sol USES_TYPE L",
+                "Functions.sol USES_TYPE M",
+                "Wildcard USES_TYPE M",
+                "free CALLS L.twice",
+                "Client.run CALLS L.twice",
+                "Client.run CALLS M.work",
+                "Wildcard.check CALLS M.work",
+                "Wildcard.check CALLS M.flag",
+            ]
+        );
+    }
+
+    #[test]
+    fn recovery_does_not_hide_invalid_syntax() {
+        for src in [
+            "using L for ;",
+            "using L for uint; contract Broken { function f(",
+            "using L for uint; nonsense;",
+        ] {
+            let parsed = crate::parse(&source("Bad.sol", src));
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        }
+    }
+
+    #[test]
+    fn malformed_contract_reports_a_parse_failure() {
+        let parsed = crate::parse(&source("broken.sol", "contract Missing { function f("));
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        assert_eq!(parsed.failures[0].file_path, "broken.sol");
+    }
 }

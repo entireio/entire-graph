@@ -315,3 +315,6 @@ pub(super) use self::swift_preprocess::swift;
 #[path = "../lang/php/preprocess.rs"]
 mod php_preprocess;
 pub(super) use self::php_preprocess::{php, php_blank_code, php_blank_comments};
+
+#[cfg(test)]
+pub(super) use jvm_preprocess::kotlin_runs;

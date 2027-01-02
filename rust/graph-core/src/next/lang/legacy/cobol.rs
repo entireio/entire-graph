@@ -252,10 +252,7 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
             procedure = !src.stack.is_empty();
             continue;
         }
-        if procedure
-            && head.eq_ignore_ascii_case("declaratives")
-            && crate::next::use_family("COBOL")
-        {
+        if procedure && head.eq_ignore_ascii_case("declaratives") {
             declaratives = true;
             continue;
         }

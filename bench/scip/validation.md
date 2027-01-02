@@ -133,7 +133,7 @@ Run both commands even if lint exits nonzero. For a working-tree fixture, add
 
 ```sh
 run=$(mktemp -d "$out/check.XXXXXXXX")
-ENTIRE_GRAPH_ENGINE=rust ENTIRE_GRAPH_RUST_BINARY="$BUILD/standalone-graph" \
+ENTIRE_GRAPH_RUST_BINARY="$BUILD/standalone-graph" \
   "$BUILD/entire-graph" snapshot --repo "$SOURCE" --profile full --format scip \
   --output "$run/index.scip" 2>"$run/omissions.json"
 lint_rc=0
@@ -145,7 +145,6 @@ printf 'lint=%s snapshot=%s\n' "$lint_rc" "$snapshot_rc"
 test "$lint_rc" -eq 0 && test "$snapshot_rc" -eq 0
 ```
 
-Use `ENTIRE_GRAPH_ENGINE=go` to check the rollback path. Inspect both
-logs and the export's omission note. Rendering all emitted occurrences
+Inspect both logs and the export's omission note. Rendering all emitted occurrences
 cannot establish that every source reference was indexed or resolved to
 the correct target.

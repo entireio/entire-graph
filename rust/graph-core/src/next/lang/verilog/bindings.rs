@@ -443,7 +443,7 @@ impl<'a> Index<'a> {
     fn scan(&mut self, file: &'a File, full: bool, emit: &mut dyn FnMut(Relation)) {
         let (ts, _) = tokens(&file.content);
         let word = |i: usize| ts.get(i).map_or("", |t| t.text);
-        let hierarchical = crate::next::use_family(&file.language);
+        let hierarchical = crate::next::registered(&file.language);
         let mut bindings = self.instances(file, &ts);
         let mut scopes = vec![Scope::default()];
         let mut owners = Vec::<&Symbol>::new();
@@ -927,5 +927,1453 @@ endmodule"#
     assert_eq!(calls.len(), 3, "{calls:?}");
     for expected in [":top.start", ":top.tick", ":other.tick"] {
         assert!(calls.iter().any(|s| s.ends_with(expected)), "{calls:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn design(language: &str, path: &str, src: &str) -> Inventory {
+        let mut inv = Inventory {
+            files: vec![File {
+                id: path.into(),
+                path: path.into(),
+                language: language.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv
+    }
+
+    #[test]
+    fn statements_and_declarations_do_not_turn_into_instances() {
+        let mut inv = design(
+            "SystemVerilog",
+            "top.sv",
+            "
+            module Cell; endmodule
+            module Top(input logic ready);
+                task tick(); endtask
+                initial do tick(); while (ready);
+                default disable iff (!ready);
+                covergroup cg(ref int x); endgroup
+                checker check_bit(input bit b); endchecker
+                initial tick();
+                generate case (1) default Cell good(); endcase endgenerate
+            endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let instances: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(instances, ["Top.good"]);
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            let mut builds = Vec::new();
+            resolve(&inv, &mut |r| {
+                assert_eq!(names[&r.from_id], "Top");
+                match r.kind.as_str() {
+                    "CALLS" => calls.push((names[&r.to_id], r.evidence[0].start_line)),
+                    "CONSTRUCTS" => builds.push(names[&r.to_id]),
+                    other => panic!("unexpected edge {other}"),
+                }
+            });
+            assert_eq!(calls, [("Top.tick", 5), ("Top.tick", 9)]);
+            assert_eq!(builds, ["Cell"]);
+        }
+        let v = design(
+            "Verilog",
+            "legacy.v",
+            "
+            module Legacy(input clk);
+                assert property (@(posedge clk) clk);
+                cover sequence (clk);
+                Cell property();
+                Cell sequence();
+            endmodule",
+        );
+        let instances: Vec<_> = v.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.signature.as_str())
+            .collect();
+        assert_eq!(instances, ["Cell property()", "Cell sequence()"]);
+    }
+
+    #[test]
+    fn assertion_operators_preserve_function_calls() {
+        for item in [
+            "property p; not valid(); endproperty",
+            "property p; nexttime valid(); endproperty",
+            "property p; s_nexttime valid(); endproperty",
+            "property p; s_eventually valid(); endproperty",
+            "property p; always valid(); endproperty",
+            "property p; s_always [1:3] valid(); endproperty",
+            "property p; 1 until valid(); endproperty",
+            "property p; 1 s_until valid(); endproperty",
+            "property p; 1 until_with valid(); endproperty",
+            "property p; 1 s_until_with valid(); endproperty",
+            "property p; 1 implies valid(); endproperty",
+            "property p; 1 iff valid(); endproperty",
+            "property p; 1 and valid(); endproperty",
+            "property p; 1 or valid(); endproperty",
+            "sequence s; 1 and valid(); endsequence",
+            "sequence s; 1 or valid(); endsequence",
+            "sequence s; 1 intersect valid(); endsequence",
+            "sequence s; 1 throughout valid(); endsequence",
+            "sequence s; 1 within valid(); endsequence",
+            "assert property (not valid());",
+            "cover sequence (1 and valid());",
+        ] {
+            let source = format!(
+                "module Top;
+                   function bit valid(); return 1; endfunction
+                   {item}
+                 endmodule"
+            );
+            let mut inv = design("SystemVerilog", "check.sv", &source);
+            let symbols = &inv.files[0].symbols;
+            assert!(!symbols.iter().any(|s| s.kind == "instance"), "{item}");
+            let names: HashMap<_, _> = symbols
+                .iter()
+                .map(|s| (&s.id, s.qualified_name.as_str()))
+                .collect();
+            for full in [false, true] {
+                inv.full = full;
+                let mut calls = Vec::new();
+                resolve(&inv, &mut |r| {
+                    assert_eq!(r.kind, "CALLS", "{item}");
+                    assert_eq!(r.resolution, "exact", "{item}");
+                    calls.push((names[&r.from_id], names[&r.to_id], r.evidence[0].start_line));
+                });
+                assert_eq!(calls, [("Top", "Top.valid", 3)], "{item}");
+            }
+        }
+    }
+
+    #[test]
+    fn assertion_declarations_leave_real_gates_and_instances_intact() {
+        let mut inv = design(
+            "SystemVerilog",
+            "mixed.sv",
+            "module Cell; task tick; endtask endmodule
+             module Top(input logic a, b);
+               not inv(x, a);
+               property p(bit v); not missing(v); endproperty : p
+               and both(y, a, b);
+               sequence s; a or missing(); endsequence : s
+               or either(z, a, b);
+               assert property (p(a));
+               if (1) begin : gen
+                 Cell child();
+                 initial child.tick();
+               end
+             endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let instances: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(
+            instances,
+            ["Top.inv", "Top.both", "Top.either", "Top.child"]
+        );
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut targets = Vec::new();
+            resolve(&inv, &mut |r| {
+                assert_eq!(names[&r.from_id], "Top");
+                assert_eq!(r.resolution, "exact");
+                targets.push((r.kind, names[&r.to_id]));
+            });
+            targets.sort();
+            assert_eq!(
+                targets,
+                [
+                    ("CALLS".to_string(), "Cell.tick"),
+                    ("CONSTRUCTS".to_string(), "Cell"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn deferred_header_aliases_belong_to_their_module() {
+        let inv = design(
+            "Verilog",
+            "ports.v",
+            "
+            module named(.A(a), .B(b), .Mirror(a), other);
+                input a; output b; inout other;
+            endmodule
+            module mixed(.Early(i), .Late(o));
+                sub before_ports();
+                function integer n; n = 0; endfunction
+                output o; input i;
+            endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (s.id.as_str(), s.qualified_name.as_str()))
+            .collect();
+        let ports: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "port")
+            .map(|s| (names[&*s.container_id], s.name.as_str()))
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                ("named", "A"),
+                ("named", "B"),
+                ("named", "Mirror"),
+                ("named", "other"),
+                ("mixed", "Early"),
+                ("mixed", "Late"),
+            ]
+        );
+    }
+
+    #[test]
+    fn data_types_and_body_imports_only_shadow_visible_port_types() {
+        let mut inv = Inventory {
+            full: true,
+            files: [
+                ("bus.sv", "interface Bus; logic x; modport sink(input x); endinterface"),
+                ("pkg.sv", "package p; typedef logic [7:0] Bus; endpackage
+                    package q; class Nested; typedef logic Bus; endclass endpackage"),
+                ("unit.sv", "typedef struct packed { int x; } Bus;
+                    module Unit(Bus word); endmodule"),
+                ("data.svh", "typedef logic Bus;"),
+                ("inc.sv", "`include \"data.svh\"\nmodule Included(Bus word); endmodule"),
+                ("top.sv", "module Directions(input Bus a, output Bus b, inout Bus c, ref Bus d); endmodule
+                    module Local(x); typedef logic Bus; Bus x; endmodule
+                    module Wild import p::*; (Bus value); endmodule
+                    module Unknown import missing::*; (Bus value); endmodule
+                    module Aliases(.X(x), .Y(y)); import p::Bus; Bus x, y; endmodule
+                    module Plain(x); import p::Bus; Bus x; endmodule
+                    module Real(.Source(x), .Other(y), .Mirror(x)); Bus.sink x, y; endmodule
+                    module Nested import q::*; (Bus visible); endmodule
+                    module Earlier(Bus visible); import p::Bus; endmodule"),
+            ].into_iter().map(|(path, src)| File {
+                id: path.into(), path: path.into(), language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(), ..Default::default()
+            }).collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols: Vec<_> = inv.files.iter().flat_map(|f| &f.symbols).collect();
+        assert_eq!(symbols.iter().filter(|s| s.kind == "port").count(), 17);
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let mut links = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "USES_TYPE" {
+                assert_eq!(names[&r.to_id], "Bus");
+                links.push(names[&r.from_id]);
+            }
+        });
+        links.sort();
+        assert_eq!(
+            links,
+            [
+                "Earlier.visible",
+                "Nested.visible",
+                "Real.Mirror",
+                "Real.Other",
+                "Real.Source"
+            ]
+        );
+    }
+
+    #[test]
+    fn nested_instances_choose_the_nearest_visible_design_unit() {
+        let mut inv = design(
+            "SystemVerilog",
+            "nested.sv",
+            "module Leaf; task tick; endtask endmodule
+             module Outer;
+               Leaf child(); initial child.tick();
+               module Leaf; task tick; endtask endmodule
+               module Sibling; Leaf child(); endmodule
+               module Private; endmodule
+               Private hidden();
+             endmodule
+             module Other;
+               module Leaf; endmodule
+               Leaf child(); Private unknown();
+             endmodule
+             module Global; Leaf child(); initial child.tick(); endmodule
+             module Ambiguous;
+               module Leaf; endmodule
+               module Leaf; endmodule
+               Leaf unknown();
+             endmodule",
+        );
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut builds = Vec::new();
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                let pair = (names[&r.from_id], names[&r.to_id]);
+                assert_eq!(r.resolution, "exact");
+                match r.kind.as_str() {
+                    "CONSTRUCTS" => builds.push(pair),
+                    "CALLS" => calls.push(pair),
+                    other => panic!("unexpected {other}"),
+                }
+            });
+            builds.sort();
+            calls.sort();
+            assert_eq!(
+                builds,
+                [
+                    ("Global", "Leaf"),
+                    ("Other", "Other.Leaf"),
+                    ("Outer", "Outer.Leaf"),
+                    ("Outer", "Outer.Private"),
+                    ("Outer.Sibling", "Outer.Leaf"),
+                ]
+            );
+            assert_eq!(
+                calls,
+                [("Global", "Leaf.tick"), ("Outer", "Outer.Leaf.tick")]
+            );
+        }
+    }
+
+    // Check symbols separately so a lost port cannot pass a negative edge test.
+    fn check_bus_ports(source: &str, ports: &[&str], bound: &[&str]) {
+        let mut inv = design("SystemVerilog", "bus.sv", source);
+        inv.full = true;
+        let symbols = &inv.files[0].symbols;
+        let actual: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "port")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(actual, ports, "{source}");
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let mut links = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "USES_TYPE" {
+                assert_eq!(names[&r.to_id], "Bus");
+                assert_eq!(r.resolution, "exact");
+                links.push(names[&r.from_id]);
+            }
+        });
+        links.sort();
+        assert_eq!(links, bound, "{source}");
+    }
+
+    #[test]
+    fn parameter_types_shadow_interfaces_only_in_their_scope() {
+        check_bus_ports(
+            "interface Bus; endinterface
+             module M #(parameter type Bus = logic)(Bus p, q); endmodule
+             module Short #(type Bus = bit)(Bus p); endmodule
+             module List #(parameter type T = logic [1:0], Bus = int)(Bus p); endmodule
+             module Body(.P(p)); localparam type Bus = logic; Bus p; endmodule
+             module Default #(parameter type T = Pair#(int, Bus))(Bus p); endmodule
+             module Other #(parameter type T = logic, parameter int W = 1)(Bus p); endmodule
+             module Plain(Bus p); endmodule",
+            &[
+                "M.p",
+                "M.q",
+                "Short.p",
+                "List.p",
+                "Body.P",
+                "Default.p",
+                "Other.p",
+                "Plain.p",
+            ],
+            &["Default.p", "Other.p", "Plain.p"],
+        );
+    }
+
+    #[test]
+    fn wildcard_imports_shadow_only_directly_exported_classes() {
+        check_bus_ports(
+            "interface Bus; endinterface
+             package P; class Bus; endclass endpackage
+             package Q; class Widget; class Bus; endclass endclass endpackage
+             module Explicit import P::Bus; (Bus p); endmodule
+             module Wild import P::*; (Bus p); endmodule
+             module Clear import Q::*; (Bus p); endmodule
+             module Plain(Bus p); endmodule",
+            &["Explicit.p", "Wild.p", "Clear.p", "Plain.p"],
+            &["Clear.p", "Plain.p"],
+        );
+    }
+
+    #[test]
+    fn body_interface_ports_follow_tasks_functions_and_end_labels() {
+        check_bus_ports(
+            "interface Bus; endinterface
+             module A(p); task t; endtask Bus p; endmodule
+             module B(.P(p)); function int f; f = 1; endfunction Bus p; endmodule
+             module C(.P(p)); task t; endtask : t (* keep *) Bus p; endmodule
+             module D(p); function void f(); endfunction : f Bus p; endmodule
+             module E(p); task t; endtask wire w; Bus p; endmodule",
+            &["A.p", "B.P", "C.P", "D.p", "E.p"],
+            &["A.p", "B.P", "C.P", "D.p", "E.p"],
+        );
+    }
+
+    #[test]
+    fn body_interface_ports_follow_complete_module_items() {
+        for item in [
+            "initial begin end",
+            "initial begin : init end : init",
+            "initial case (0) default: ; endcase",
+            "initial fork ; join",
+            "initial fork : jobs ; join_any : jobs",
+            "initial fork ; join_none",
+            "initial begin wait fork; disable fork; end",
+            "assert property (@(posedge clk) 1);",
+            "generate if (1) begin : g end endgenerate",
+            "module Child; endmodule",
+            "module Child; endmodule : Child",
+            "interface Link; endinterface : Link",
+            "program DefaultTest; endprogram : DefaultTest",
+            "class Record; endclass : Record",
+            "checker Check; endchecker : Check",
+            "clocking cb @(posedge clk); input clk; endclocking : cb",
+            "clocking cb @(posedge clk); endclocking default clocking cb;",
+            "covergroup cg; endgroup : cg",
+            "property prop; 1; endproperty : prop",
+            "sequence seq; 1; endsequence : seq",
+            "specify endspecify",
+        ] {
+            let source = format!(
+                "interface Bus; logic valid; modport sink(input valid); endinterface
+                 module Top(.Ext(x), y); wire clk; {item}
+                   (* keep *) Bus.sink x, y;
+                 endmodule"
+            );
+            check_bus_ports(&source, &["Top.Ext", "Top.y"], &["Top.Ext", "Top.y"]);
+        }
+    }
+
+    #[test]
+    fn local_declarations_do_not_claim_pending_interface_ports() {
+        check_bus_ports(
+            "interface Bus; endinterface
+             module Data(p);
+               initial begin typedef logic Bus; Bus p; end
+               input logic p;
+             endmodule
+             module Nested(.Ext(p));
+               if (1) begin : g
+                 typedef logic Bus;
+                 if (1) begin : leaf end
+                 Bus p;
+               end
+               Bus p;
+             endmodule
+             module Shadow(.Ext(p)); class Bus; endclass Bus p; endmodule
+             module Wire(p); initial begin end wire p; input wire p; endmodule",
+            &["Data.p", "Nested.Ext", "Shadow.Ext", "Wire.p"],
+            &["Nested.Ext"],
+        );
+    }
+
+    #[test]
+    fn systemverilog_keywords_can_be_verilog_instantiation_types() {
+        let mut inv = design(
+            "Verilog",
+            "design.v",
+            "module sequence; task tick; begin end endtask endmodule
+             module worker; task tick; begin end endtask endmodule
+             module outer;
+               sequence u_seq();
+               worker u_work();
+               initial begin u_seq.tick(); u_work.tick(); end
+             endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let instances: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(instances, ["outer.u_seq", "outer.u_work"]);
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut targets = Vec::new();
+            resolve(&inv, &mut |r| {
+                assert_eq!(names[&r.from_id], "outer");
+                assert_eq!(r.resolution, "exact");
+                targets.push((r.kind, names[&r.to_id]));
+            });
+            targets.sort();
+            assert_eq!(
+                targets,
+                [
+                    ("CALLS".to_string(), "sequence.tick"),
+                    ("CALLS".to_string(), "worker.tick"),
+                    ("CONSTRUCTS".to_string(), "sequence"),
+                    ("CONSTRUCTS".to_string(), "worker"),
+                ]
+            );
+        }
+        let sv = design(
+            "SystemVerilog",
+            "property.sv",
+            "module check_seq; sequence valid(); 1; endsequence endmodule",
+        );
+        assert!(!sv.files[0].symbols.iter().any(|s| s.kind == "instance"));
+    }
+
+    #[test]
+    fn conditional_directives_leave_task_calls_and_real_instances_intact() {
+        let mut inv = design(
+            "SystemVerilog",
+            "board.sv",
+            "`define FEATURE
+             module Leaf; endmodule
+             module Board;
+               task tick(); endtask
+               `ifdef FEATURE
+                 Leaf actual();
+               `endif
+               initial begin
+                 tick();
+                 `ifdef FEATURE
+                   tick();
+                 `elsif OTHER
+                   tick();
+                 `endif
+                 `ifndef DISABLED
+                   tick();
+                 `endif
+               end
+             endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let instances: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(instances, ["Board.actual"]);
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = 0;
+            let mut constructs = 0;
+            resolve(&inv, &mut |r| {
+                assert_eq!(names[&r.from_id], "Board");
+                match (r.kind.as_str(), names[&r.to_id]) {
+                    ("CALLS", "Board.tick") => calls += 1,
+                    ("CONSTRUCTS", "Leaf") => constructs += 1,
+                    other => panic!("unexpected reference {other:?}"),
+                }
+            });
+            assert_eq!((calls, constructs), (4, 1));
+        }
+    }
+
+    #[test]
+    fn interface_ports_respect_attributes_and_explicit_type_imports() {
+        let mut inv = design(
+            "SystemVerilog",
+            "bus.sv",
+            r#"interface Bus; logic value; modport view(input value); endinterface
+            package types; typedef logic [7:0] Bus; endpackage
+            module Packet import types::Bus; (input Bus value, Bus other); endmodule
+            module Unknown import missing::Bus; (Bus value); endmodule
+            module Attr((* keep = "true" *) Bus.view source,
+                        (* keep *) (* width = (2 + 1) *) Bus link, spare); endmodule
+            module Control(Bus.view source, Bus sink); endmodule
+            module Legacy(link); (* keep *) Bus.view link; endmodule"#,
+        );
+        inv.full = true;
+        let symbols = &inv.files[0].symbols;
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        assert_eq!(symbols.iter().filter(|s| s.kind == "port").count(), 9);
+        let mut bound = Vec::new();
+        let mut imports = Vec::new();
+        resolve(&inv, &mut |r| match r.kind.as_str() {
+            "IMPORTS" => imports.push((names[&r.from_id], names[&r.to_id])),
+            "USES_TYPE" => {
+                assert_eq!(names[&r.to_id], "Bus");
+                assert_eq!(r.resolution, "exact");
+                bound.push(names[&r.from_id]);
+            }
+            other => panic!("unexpected relation {other}"),
+        });
+        assert_eq!(imports, [("Packet", "types")]);
+        bound.sort();
+        assert_eq!(
+            bound,
+            [
+                "Attr.link",
+                "Attr.source",
+                "Attr.spare",
+                "Control.sink",
+                "Control.source",
+                "Legacy.link"
+            ]
+        );
+    }
+
+    #[test]
+    fn interface_ports_bind_only_unique_interfaces_in_full() {
+        let mut inv = Inventory {
+            files: [
+                (
+                    "bus.sv",
+                    "interface Bus; modport sink(input value); endinterface
+                interface Ambiguous; endinterface interface Ambiguous; endinterface
+                module Child; endmodule",
+                ),
+                (
+                    "top.sv",
+                    "module Board(Bus.sink a, b, Bus c, input logic clk,
+                    Missing d, Ambiguous e, Child f);
+                    Child u(); Missing unknown(); Ambiguous ambiguous();
+                endmodule
+                module Legacy(x, y, z); Bus x; Bus.sink y; wire z; input z; endmodule",
+                ),
+            ]
+            .into_iter()
+            .map(|(path, src)| File {
+                id: path.into(),
+                path: path.into(),
+                language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut edges = Vec::new();
+            resolve(&inv, &mut |r| {
+                edges.push((names[&r.from_id], r.kind, names[&r.to_id]))
+            });
+            let mut want = vec![("Board", "CONSTRUCTS".to_string(), "Child")];
+            if full {
+                for name in ["Board.a", "Board.b", "Board.c", "Legacy.x", "Legacy.y"] {
+                    want.push((name, "USES_TYPE".to_string(), "Bus"));
+                }
+            }
+            edges.sort();
+            assert_eq!(edges, want);
+        }
+    }
+
+    #[test]
+    fn timed_calls_are_not_instances() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "timing.sv".into(),
+                path: "timing.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"module Board;
+                    task tick(); endtask
+                    initial #DELAY tick();
+                    initial @changed tick();
+                    initial fork : workers tick(); join_any tick();
+                endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.len(), 2, "{symbols:?}");
+        let mut calls = 0;
+        resolve(&inv, &mut |r| {
+            assert_eq!(r.kind, "CALLS");
+            assert_eq!(r.from_id, symbols[0].id);
+            assert_eq!(r.to_id, symbols[1].id);
+            calls += 1;
+        });
+        assert_eq!(calls, 4);
+    }
+
+    #[test]
+    fn bare_task_after_statement_or_timing_control() {
+        for control in [
+            "initial #5",
+            "initial #(5)",
+            "initial #DELAY",
+            "initial @changed",
+            "initial @(posedge clock)",
+            "initial @*",
+            "always",
+            "always_comb",
+            "always_latch",
+            "final",
+            "initial forever",
+            "initial fork",
+            "initial fork : group",
+        ] {
+            let close = if control.contains("fork") { "join" } else { "" };
+            let src = format!("module board; task tick; endtask {control} tick; {close} endmodule");
+            let mut inv = Inventory {
+                key: "fixture".into(),
+                full: true,
+                files: vec![File {
+                    id: "board.sv".into(),
+                    path: "board.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: src.into_bytes(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let symbols = &inv.files[0].symbols;
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((r.from_id, r.to_id))
+                }
+            });
+            assert_eq!(
+                calls,
+                [(symbols[0].id.clone(), symbols[1].id.clone())],
+                "{control}"
+            );
+        }
+    }
+
+    #[test]
+    fn case_items_call_bare_tasks_but_conditional_values_do_not() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "control.sv".into(),
+                id: "control.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"module board;
+                    task tick; endtask
+                    task fallback; endtask
+                    task other; endtask
+                    initial case (1)
+                        1: tick;
+                        2: result = cond ? x : other;
+                        3: result = cond ? v[1:0] : other;
+                        4: result = cond ? {v[3:2], v[1:0]} : other;
+                        5: result = cond ? (sel ? x : v[3:2]) : other;
+                        6: result = cond ? '{default:0} : other;
+                        default: fallback;
+                    endcase
+                    initial casez (bits)
+                        default tick;
+                    endcase
+                endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = &inv.files[0].symbols;
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                assert_eq!(r.from_id, symbols[0].id);
+                calls.push(r.to_id);
+            }
+        });
+        assert_eq!(
+            calls,
+            [
+                symbols[1].id.clone(),
+                symbols[2].id.clone(),
+                symbols[1].id.clone()
+            ]
+        );
+    }
+
+    #[test]
+    fn header_defaults_resolve_calls_without_calling_declarations() {
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![File {
+                    path: "defaults.sv".into(),
+                    id: "defaults.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: b"package p;
+                        function int width(); return 8; endfunction
+                        function int sum(int x, int y); return x+y; endfunction
+                    endpackage
+                    module top #(parameter N = p::width()) ();
+                        task drive(input int n = p::sum(1, p::width())); endtask
+                    endmodule
+                    module second #(parameter N = p::sum(1, p::width()), parameter M = p::width()) (); endmodule"
+                        .to_vec(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let names: HashMap<_, _> = inv.files[0]
+                .symbols
+                .iter()
+                .map(|s| (&s.id, s.qualified_name.as_str()))
+                .collect();
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((names[&r.from_id], names[&r.to_id]));
+                }
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("top", "p.width"),
+                    ("top.drive", "p.sum"),
+                    ("top.drive", "p.width"),
+                    ("second", "p.sum"),
+                    ("second", "p.width"),
+                    ("second", "p.width"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn recursive_calls_are_not_declaration_headers() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "defs.sv".into(),
+                id: "defs.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"module m;
+                    function automatic int fact(int n);
+                        return n > 1 ? n * fact(n-1) : 1;
+                    endfunction
+                    task automatic visit; if (more) visit; endtask
+                    task automatic other(); other(); endtask
+                    task idle(); endtask
+                endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                assert_eq!(r.from_id, r.to_id);
+                calls.push(r.evidence[0].start_line);
+            }
+        });
+        assert_eq!(calls, [3, 5, 6]);
+    }
+
+    #[test]
+    fn package_imports_keep_ports_and_qualified_class_calls() {
+        let header =
+            "module board import pkg::*; import other::C; #(parameter N=4) (input logic clk)";
+        let src = format!("package pkg; class C; static function int make(); return 0; endfunction endclass endpackage
+package other; class C; static function int make(); return 1; endfunction endclass endpackage
+{header}; initial pkg::C::make(); initial unknown::C::make(); endmodule");
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "scope.sv".into(),
+                path: "scope.sv".into(),
+                language: "SystemVerilog".into(),
+                content: src.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let board = inv.files[0]
+            .symbols
+            .iter()
+            .find(|s| s.qualified_name == "board")
+            .unwrap();
+        assert_eq!(board.signature, header);
+        assert!(inv.files[0]
+            .symbols
+            .iter()
+            .any(|s| s.kind == "port" && s.name == "clk" && s.container_id == board.id));
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push(r.to_id);
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].ends_with("pkg.C.make"), "{calls:?}");
+    }
+
+    #[test]
+    fn class_qualifiers_follow_lexical_imports_before_global_names() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, src) in [
+            ("p.sv", "package p;
+                class C;
+                    static function void run(); endfunction
+                    class Inner; static task tick; endtask endclass
+                endclass
+                class D; static task ping; endtask endclass
+            endpackage"),
+            ("q.sv", "package q; class C; static function void run(); endfunction endclass endpackage"),
+            ("board.sv", "
+                class C; static function void run(); endfunction endclass
+                module board; import p::C; initial C::run(); initial C::Inner::tick;
+                    class Derived extends C::Inner; endclass
+                    class Qualified extends p::C::Inner; endclass
+                endmodule
+                module wildcard; import p::*; initial C::run(); initial D::ping(); endmodule
+                module preferred; import q::*, p::C; initial C::run(); initial q::C::run(); endmodule
+                module nested; import p::*; class C; static task run; endtask endclass initial C::run(); endmodule
+                module ambiguous; import p::*, q::*; initial C::run(); endmodule
+                module missing; import absent::C; initial C::run(); endmodule
+                module conflict; import p::C, q::C; initial C::run(); endmodule
+                module sibling; initial C::run(); endmodule
+            "),
+        ] {
+            inv.files.push(File {
+                id: path.into(), path: path.into(), language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(), ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            let mut bases = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((names[&r.from_id], names[&r.to_id]));
+                } else if r.kind == "EXTENDS" {
+                    bases.push((names[&r.from_id], names[&r.to_id]));
+                }
+            });
+            assert_eq!(
+                bases,
+                [
+                    ("board.Derived", "p.C.Inner"),
+                    ("board.Qualified", "p.C.Inner")
+                ]
+            );
+            assert_eq!(
+                calls,
+                [
+                    ("board", "p.C.run"),
+                    ("board", "p.C.Inner.tick"),
+                    ("wildcard", "p.C.run"),
+                    ("wildcard", "p.D.ping"),
+                    ("preferred", "p.C.run"),
+                    ("preferred", "q.C.run"),
+                    ("nested", "nested.C.run"),
+                    ("sibling", "C.run"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn instance_names_are_declarations_but_port_expressions_still_call_functions() {
+        let mut inv = Inventory {
+            files: vec![File {
+                path: "board.sv".into(),
+                id: "board.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"package lib;
+                    task start; endtask
+                    function int stop(); return 0; endfunction
+                    function int seed(); return 1; endfunction
+                    function int wrap(int n); return n; endfunction
+                endpackage
+                module Child #(parameter N=1)(input int x); task tick; endtask endmodule
+                module Board;
+                    import lib::*;
+                    Child #(.N(seed())) start(.x(wrap(seed()))), stop(seed());
+                    initial start.tick();
+                    initial lib::start();
+                endmodule
+                module Control; import lib::*; initial start(); endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            let mut constructs = Vec::new();
+            resolve(&inv, &mut |r| match r.kind.as_str() {
+                "CALLS" => calls.push((names[&r.from_id], names[&r.to_id])),
+                "CONSTRUCTS" => constructs.push((names[&r.from_id], names[&r.to_id])),
+                _ => {}
+            });
+            assert_eq!(constructs, [("Board", "Child")]);
+            assert_eq!(
+                calls,
+                [
+                    ("Board", "lib.seed"),
+                    ("Board", "lib.wrap"),
+                    ("Board", "lib.seed"),
+                    ("Board", "lib.seed"),
+                    ("Board", "Child.tick"),
+                    ("Board", "lib.start"),
+                    ("Control", "lib.start"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn hierarchical_calls_do_not_use_a_local_suffix() {
+        let src = "module local_unit; task tick(); endtask endmodule
+module child; task tick(); endtask endmodule
+module container; child b(); endmodule
+module board; local_unit b(); container a(); initial a.b.tick(); initial a.b.tick; endmodule
+module direct; local_unit b(); initial b.tick(); endmodule";
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "instances.sv".into(),
+                path: "instances.sv".into(),
+                language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(
+            calls[0].0.ends_with(":direct") && calls[0].1.contains("local_unit"),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn escaped_names_and_forward_instance_calls() {
+        for body in [
+            r"initial u.\tick.now (); \foo.bar u();",
+            r"\foo.bar u(); initial u.\tick.now ();",
+        ] {
+            let src = format!(
+                r"module \foo.bar ; task \tick.now (); endtask endmodule
+module board; {body} endmodule
+interface bus; initial u.\tick.now (); \foo.bar u(); endinterface
+module unrelated; initial u.\tick.now (); endmodule"
+            );
+            let mut inv = Inventory {
+                key: "fixture".into(),
+                full: true,
+                files: vec![File {
+                    id: "chip.sv".into(),
+                    path: "chip.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: src.into_bytes(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let symbols = &inv.files[0].symbols;
+            assert_eq!(symbols[0].name, r"\foo.bar");
+            assert_eq!(symbols[1].name, r"\tick.now");
+            assert_eq!(symbols[1].container_id, symbols[0].id);
+            let mut edges = Vec::new();
+            resolve(&inv, &mut |r| edges.push((r.from_id, r.kind, r.to_id)));
+            assert_eq!(edges.len(), 4, "{edges:?}");
+            for name in ["board", "bus"] {
+                let owner = symbols.iter().find(|s| s.name == name).unwrap();
+                for (kind, index) in [("CONSTRUCTS", 0), ("CALLS", 1)] {
+                    assert!(
+                        edges.contains(&(owner.id.clone(), kind.into(), symbols[index].id.clone())),
+                        "{edges:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn extern_methods_in_an_included_class_resolve_without_rekeying() {
+        for include in [true, false] {
+            let mut inv = Inventory {
+                full: true,
+                ..Default::default()
+            };
+            let header = if include { "`include \"c.svh\"\n" } else { "" };
+            for (path,src) in [
+                ("hdl/c.svh","class C; extern static function int f(); extern static task g(); endclass".to_string()),
+                ("hdl/main.sv",format!("{header}function int C::f(); g(); return 0; endfunction\ntask C::g(); endtask\nmodule top; initial C::f(); endmodule")),
+            ] {
+                inv.files.push(File{path:path.into(),id:path.into(),language:"SystemVerilog".into(),content:src.into_bytes(),..Default::default()});
+            }
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((r.from_id, r.to_id));
+                }
+            });
+            if include {
+                let defs = &inv.files[1].symbols;
+                assert_eq!(
+                    calls,
+                    [
+                        (defs[0].id.clone(), defs[1].id.clone()),
+                        (defs[2].id.clone(), defs[0].id.clone())
+                    ]
+                );
+            } else {
+                assert!(calls.is_empty(), "{calls:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn out_of_class_definitions_have_a_class_owner() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                path: "defs.sv".into(),
+                id: "defs.sv".into(),
+                language: "SystemVerilog".into(),
+                content: br#"class C;
+  extern static function int f();
+  extern static task g();
+endclass
+task g(); endtask
+function int C::f(); g(); return 1; endfunction
+task C::g(); endtask
+module top; initial begin C::f(); C::g(); end endmodule"#
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty());
+        let symbols = &inv.files[0].symbols;
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push(r.to_id)
+            }
+        });
+        assert_eq!(calls.len(), 3, "prototype calls: {calls:?}");
+        let method = symbols.iter().find(|s| s.qualified_name == "C.g").unwrap();
+        assert_eq!(
+            calls.iter().filter(|id| **id == method.id).count(),
+            2,
+            "{calls:?}"
+        );
+        for method in ["C.f", "C.g"] {
+            let s = symbols.iter().find(|s| s.qualified_name == method).unwrap();
+            assert_eq!(s.container_id, symbols[0].id);
+            assert!(calls.contains(&s.id), "{calls:?}");
+        }
+    }
+
+    #[test]
+    fn procedural_imports_follow_block_boundaries_and_source_order() {
+        let mut inv = Inventory {
+            files: vec![File {
+                path: "blocks.sv".into(),
+                id: "blocks.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"package p; function int tick(); return 1; endfunction endpackage
+                    package q; function int tick(); return 2; endfunction endpackage
+                    module board import q::*; ();
+                        initial begin : outer_block
+                            int first = tick();
+                            import p::tick;
+                            tick();
+                            begin import q::*; tick(); end
+                            tick();
+                        end : outer_block
+                        initial begin tick(); end
+                        initial begin
+                            fork : group
+                                import p::tick;
+                                begin tick(); end
+                                fork import q::tick; tick(); join_any
+                                tick();
+                            join : group
+                            tick();
+                            fork import p::*; tick(); join_none
+                            tick();
+                        end
+                        initial begin
+                            import p::tick;
+                            wait fork;
+                            disable fork;
+                            tick();
+                        end
+                        initial begin import missing::tick; tick(); end
+                        initial begin import p::*, q::*; tick(); end
+                        initial tick();
+                        task work;
+                            import p::tick;
+                            begin import q::tick; tick(); end
+                            tick();
+                        endtask
+                        initial tick();
+                    endmodule
+                    module sibling;
+                        initial begin import p::tick; tick(); end
+                        initial tick();
+                    endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(inv.files[0].symbols.iter().all(|s| s.kind != "instance"));
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((names[&r.from_id], names[&r.to_id]));
+                }
+            });
+            assert_eq!(
+                calls,
+                [
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board", "p.tick"),
+                    ("board", "q.tick"),
+                    ("board.work", "q.tick"),
+                    ("board.work", "p.tick"),
+                    ("board", "q.tick"),
+                    ("sibling", "p.tick"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_nested_imports_share_one_lookup_entry() {
+        let mut scope = Scope::default();
+        let key = Import::Explicit("tick");
+        scope.bind(key, Some("outer"));
+        for depth in 1..=4096 {
+            scope.blocks.push((Block::Begin, scope.undo.len()));
+            scope.bind(key, Some("inner"));
+            scope.bind(key, Some("inner"));
+            assert_eq!(scope.imports.len(), 1);
+            assert_eq!(scope.undo.len(), depth);
+        }
+        assert_eq!(scope.imports[&key].package, Some("inner"));
+        for _ in 0..4096 {
+            scope.close_block(Block::Begin);
+        }
+        assert!(scope.undo.is_empty());
+        assert_eq!(scope.imports[&key].package, Some("outer"));
+    }
+
+    #[test]
+    fn deep_blocks_keep_imports_and_recover_outer_visibility() {
+        let src = format!(
+            "package p; task tick; endtask endpackage
+             package q; task tick; endtask endpackage
+             module board; import q::*;
+                initial {} import p::tick;
+                    begin import q::tick; begin tick(); end tick(); end
+                    tick();
+                {}
+                initial tick();
+             endmodule",
+            "begin ".repeat(128),
+            "end ".repeat(128),
+        );
+        let mut inv = Inventory {
+            files: vec![File {
+                path: "deep.sv".into(),
+                id: "deep.sv".into(),
+                language: "SystemVerilog".into(),
+                content: src.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let mut edges = Vec::new();
+        resolve(&inv, &mut |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "IMPORTS") {
+                assert_eq!(names[&r.from_id], "board");
+                edges.push(names[&r.to_id]);
+            }
+        });
+        assert_eq!(
+            edges,
+            ["q", "p", "q", "q.tick", "q.tick", "p.tick", "q.tick"]
+        );
+    }
+
+    #[test]
+    fn package_visibility_and_shadowing() {
+        let mut inv = Inventory {
+            key: "fixture".into(),
+            full: true,
+            ..Default::default()
+        };
+        for (path, src) in [
+            ("a.sv", "package a; task tick; endtask endpackage"),
+            ("b.sv", "package b; task tick; endtask endpackage"),
+            (
+                "chip.sv",
+                r#"
+                module scoped; import a::tick; initial tick; endmodule
+                module local_task; import a::*; task tick; endtask initial tick(); endmodule
+                module neither; initial tick(); endmodule
+                module both; import a::*, b::*; initial tick(); endmodule
+                module preferred; import b::*, a::tick; initial tick(); endmodule
+                module scoped_call; initial b::tick(); endmodule
+                module masked; import a::*; initial $display("tick()"); /* tick(); */ endmodule
+                "#,
+            ),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                id: path.into(),
+                language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push((names[&r.from_id], names[&r.to_id]))
+            }
+        });
+        assert_eq!(
+            calls,
+            [
+                ("scoped", "a.tick"),
+                ("local_task", "local_task.tick"),
+                ("preferred", "a.tick"),
+                ("scoped_call", "b.tick")
+            ]
+        );
     }
 }

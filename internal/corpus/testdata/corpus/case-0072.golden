@@ -19,7 +19,7 @@ CALLS R:Upper.R:function:upper_fn -> R:helper.r:function:helper_fn name_only 0.6
 CALLS R:main.r:function:arrow_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
 CALLS R:main.r:function:eq_fn -> R:main.r:function:arrow_fn exact 0.92 file/symbol
 CALLS R:main.r:function:inner_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
-CALLS R:main.r:function:outer_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
+CALLS R:main.r:function:outer_fn -> R:main.r:function:inner_fn exact 0.92 file/symbol
 CALLS R:main.r:function:piped -> R:main.r:function:arrow_fn exact 0.92 file/symbol
 CALLS R:main.r:function:piped -> R:main.r:function:eq_fn exact 0.92 file/symbol
 CALLS R:main.r:function:super_fn -> R:main.r:function:eq_fn exact 0.92 file/symbol
@@ -40,4 +40,4 @@ DEFINES file:runme -> R:runme:function:script_fn exact 1 file/symbol
 SIMILAR_TO R:Upper.R:function:upper_fn -> R:main.r:function:arrow_fn pattern 0.88 workspace/symbol
 SIMILAR_TO R:Upper.R:function:upper_fn -> R:runme:function:script_fn pattern 0.89 workspace/symbol
 SIMILAR_TO R:main.r:function:arrow_fn -> R:runme:function:script_fn pattern 0.89 workspace/symbol
-records sha256 3ec78b7a8dbc26c6bded892d733df3e63ad10ac011bb4dc24231a60599ff417d
+records sha256 a128b0fceb3d2642ebc32631be3f5c8d74561c62a6239c7e3f569835a1842125

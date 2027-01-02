@@ -65,9 +65,7 @@ func semanticTierEdges(t *testing.T, dir string, profile Profile) []string {
 // `Money unqualified` names shop.Money, which does not exist, and
 // other/money.proto is not imported, so neither may resolve there.
 func TestSemanticTierProtobufCrossFileEdges(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Protocol Buffers type references are provided by the Rust engine")
-	}
+
 	imports := []string{
 		"shop/order.proto IMPORTS common/money.proto",
 		// The external target stays beside the local file.
@@ -113,9 +111,7 @@ func TestSemanticTierProtobufCrossFileEdges(t *testing.T) {
 // qualified, so only a leading-dot name gets a type edge beside it. Without
 // that import, the same name resolves.
 func TestSemanticTierProtobufUnresolvedImportIsFailSafe(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Protocol Buffers type references are provided by the Rust engine")
-	}
+
 	edges := func(imports string) []string {
 		repo := t.TempDir()
 		writeFile(t, repo, "time.proto", "syntax = \"proto3\";\nmessage Timestamp {}\n")
@@ -154,9 +150,7 @@ func TestSemanticTierProtobufUnresolvedImportIsFailSafe(t *testing.T) {
 // type edge; alone it resolves to the target. Without the link, the
 // mirror is the one file the path names.
 func TestSemanticTierProtobufSymlinkedImport(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Protocol Buffers imports are resolved by the Rust engine")
-	}
+
 	const money = "syntax = \"proto3\";\npackage common;\nmessage Money {}\n"
 	edges := func(link, mirror bool) []string {
 		repo := t.TempDir()

@@ -71,10 +71,7 @@ func (c *doctorChecks) engine(ctx context.Context) {
 		c.problem(err.Error() + "; every graph command needs it (set ENTIRE_GRAPH_RUST_BINARY to a working standalone-graph, or reinstall the plugin)")
 		return
 	}
-	switch status.Engine {
-	case "go":
-		c.line("engine=go (the frozen rollback engine; no companion needed)")
-	default:
+	{
 		bundled := ""
 		if status.Bundled != "" {
 			bundled = " bundled=" + status.Bundled

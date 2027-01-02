@@ -160,17 +160,13 @@ impl<'a> Index<'a> {
             }
         }
         Self {
-            aliases: if crate::next::selected("C") {
-                aliases::Aliases::new(&inv.files, &by_name)
-            } else {
-                aliases::Aliases::default()
-            },
-            forwarders: if inv.full && crate::next::selected("C") {
+            aliases: { aliases::Aliases::new(&inv.files, &by_name) },
+            forwarders: if inv.full {
                 forwarders::Forwarders::new(&inv.files)
             } else {
                 forwarders::Forwarders::default()
             },
-            literal_overloads: crate::next::selected("C++"),
+            literal_overloads: true,
             by_name,
             members,
             cpp,
@@ -1033,4 +1029,111 @@ pub(super) fn scoped_locals(
         }
     }
     shadows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::full_calls::variables::{Source, Types};
+    use super::*;
+    #[test]
+    fn objective_c_calls_into_cpp_require_c_linkage() {
+        let file = |language: &str, path: &str, text: &str| File {
+            path: path.into(),
+            language: language.into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let mut inv=Inventory {
+            key:"local/unit".into(), full:true,
+            files:vec![
+                file("C++","engine.hpp", "extern \"C\" { inline int width(void) { return 1; } }\ninline int hidden(void) { return 2; }\n"),
+                file("Objective-C","use.m", "int render(void) { return width(); }\nint skip(void) { return hidden(); }\n"),
+            ],..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut calls = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        assert_eq!(
+            calls,
+            [(
+                "local/unit:Objective-C:use.m:function:render".to_string(),
+                "local/unit:C++:engine.hpp:function:width".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn nested_macros_shadow_global_functions_and_types_only_in_their_container() {
+        for (language, ext) in [("C", "c"), ("C++", "cpp")] {
+            let file = |stem: &str, content: &str| File {
+                language: language.into(),
+                path: format!("{stem}.{ext}"),
+                content: content.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let mut inv = Inventory {
+                full: true,
+                key: "local/unit".into(),
+                files: vec![
+                    file("defs", "int INDEX(int i) { return i; }\nstruct Widget { int x; };\n"),
+                    file("use", "int inside(int n) {\n#define INDEX(i) ((i) & 7)\n#define Widget(i) (i)\nreturn INDEX(Widget(n));\n#undef Widget\n#undef INDEX\n}\nint outside(int n) { return INDEX(n); }\n"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            let mut targets = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                    assert!(
+                        !r.from_id.ends_with(":inside"),
+                        "{language} emitted {} to {}",
+                        r.kind,
+                        r.to_id
+                    );
+                    if r.from_id.ends_with(":outside") {
+                        targets.push(r.to_id);
+                    }
+                }
+            });
+            assert_eq!(
+                targets,
+                [format!("local/unit:{language}:defs.{ext}:function:INDEX")]
+            );
+        }
+    }
+    #[test]
+    fn typed_c_receivers_keep_read_write_and_address_evidence() {
+        let mut inv=Inventory{key:"local/unit".into(),full:true,files:vec![File{language:"C".into(),path:"types.c".into(),content:b"typedef struct { int a; int b; } User;\nint f(User x) { x.a += 1; return x.b; }\nint *p(User x) { return &x.b; }\n".to_vec(),..Default::default()}],..Default::default()};
+        crate::populate(&mut inv);
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if matches!(r.kind.as_str(), "WRITES_FIELD" | "READS_FIELD" | "ACCESSES") {
+                edges.push((r.kind, r.confidence, r.evidence[0].detail.clone()));
+            }
+        });
+        assert_eq!(
+            edges,
+            vec![
+                ("WRITES_FIELD".into(), 0.83, "x.a".into()),
+                ("READS_FIELD".into(), 0.83, "x.b".into()),
+                ("ACCESSES".into(), 0.83, "x.b".into())
+            ]
+        );
+    }
+    #[test]
+    fn declared_locals_respect_parameters_and_conflicts() {
+        let mut methods = Types::new();
+        methods.insert("ledger".into(), ("Ledger".into(), Source::Parameter));
+        methods.insert("ptr".into(), ("acct".into(), Source::Local));
+        scoped_locals("if (x) { Account ledger; } Ledger a; Ledger b(seed); const Ledger c{arg}; acct::Ledger* ptr = new acct::Ledger(); Ledger tmp; Account tmp;", &mut methods, "C++", false);
+        for name in ["ledger", "a", "b", "c", "ptr"] {
+            assert_eq!(methods[name].0, "Ledger");
+        }
+        assert!(!methods.contains_key("tmp"));
+        assert!(matches!(methods["ledger"].1, Source::Parameter));
+    }
 }

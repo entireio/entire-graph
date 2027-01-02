@@ -21,7 +21,7 @@ import (
 // that language.
 //
 // A key is computed before anything is parsed, so the languages come from the
-// tree's paths: every language either engine routes a path to, each language
+// tree's paths: the language selected by each path, each language
 // a file's content can move it to (keyContentLanguages), each language whose
 // extractor reads part of such a file (keyEmbeddedLanguages), and the shebang
 // languages whenever a path has no routing of its own. That set can only be
@@ -86,10 +86,8 @@ func addKeyLanguage(languages map[string]bool, language string) {
 // to by its first line.
 func keyShebangLanguages() []string {
 	seen := map[string]struct{}{}
-	for _, table := range []map[string]string{shebangInterpreterExtensions, rustShebangInterpreterExtensions} {
-		for _, ext := range table {
-			seen[treeSitterLanguages[ext].language] = struct{}{}
-		}
+	for _, ext := range shebangInterpreterExtensions {
+		seen[treeSitterLanguages[ext].language] = struct{}{}
 	}
 	return sortedKeys(seen)
 }
@@ -103,7 +101,7 @@ var (
 )
 
 // keyLanguageCounts counts, for each language, the paths of a tree that put
-// it in the key set, and the paths no engine routes. The set is the languages
+// it in the key set, and paths without a recognized language. The set is the languages
 // counted at least once, plus the shebang languages when a path is unrouted.
 type keyLanguageCounts struct {
 	languages map[string]int
@@ -111,18 +109,16 @@ type keyLanguageCounts struct {
 }
 
 // add counts path's languages delta times (+1 for a path the tree holds, -1
-// for one it no longer holds): every language either engine routes path to,
+// for one it no longer holds): the language selected by path,
 // each language its content can move it to, and each language those embed.
 func (c keyLanguageCounts) add(path string, delta int) keyLanguageCounts {
 	routed := false
-	for _, router := range []func() bool{func() bool { return true }, func() bool { return false }} {
-		if spec, ok := languageForPathWithEngine(path, router); ok {
-			routed = true
-			for _, language := range append([]string{spec.language}, keyContentLanguages[spec.language]...) {
-				c.languages[language] += delta
-				for _, embedded := range keyEmbeddedLanguages[language] {
-					c.languages[embedded] += delta
-				}
+	if spec, ok := routeLanguage(path); ok {
+		routed = true
+		for _, language := range append([]string{spec.language}, keyContentLanguages[spec.language]...) {
+			c.languages[language] += delta
+			for _, embedded := range keyEmbeddedLanguages[language] {
+				c.languages[embedded] += delta
 			}
 		}
 	}
@@ -148,7 +144,7 @@ func (c keyLanguageCounts) set() map[string]bool {
 }
 
 func languageTreeKey(tree string) string {
-	if key := configuredAliases(RustEngineEnabled).key; key != "" {
+	if key := configuredAliases().key; key != "" {
 		return tree + "\x00" + key
 	}
 	return tree

@@ -216,3 +216,27 @@ mod scope_names {
         Ok(Vec::<(Scope, Names)>::deserialize(d)?.into_iter().collect())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../legacy/tests.rs"]
+mod tests;
+
+#[cfg(test)]
+pub fn cached_references(file: &File) -> std::io::Result<Box<References>> {
+    let text = String::from_utf8_lossy(&file.content);
+    let src = scan(file, &text.lines().collect::<Vec<_>>());
+    // Boundary symbols such as tool handlers follow the scanned declarations.
+    if src.entities.len() > file.symbols.len()
+        || src
+            .entities
+            .iter()
+            .zip(&file.symbols)
+            .any(|(e, s)| e.kind != s.kind.as_str() || e.name != s.qualified_name)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "cached declaration mismatch",
+        ));
+    }
+    Ok(Box::new(src.refs))
+}

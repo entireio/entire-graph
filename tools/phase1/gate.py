@@ -112,6 +112,9 @@ def check_repositories(directory, core, witnesses):
     )
 
 
+REFERENCE_COMMIT = "e21ebc2a567b5bdbf66ff766fa90372972312d44"
+
+
 def selector_keys(entry):
     # Mixed fixtures can differ from both reference streams. Pin the
     # directional deltas, never the entire header (which contains build IDs).
@@ -156,21 +159,27 @@ def check_profile(entry, routes, reviewed):
     for key in expected.keys() - actual.keys():
         problems.append(f"missing {expected[key]} {key}")
 
-    observed = selector_keys(entry)
-    stages = {"fresh", "edit_fresh"}
-    require(set(observed) == stages, f"{prefix}: missing selector stage")
-    if reviewed:
-        require(set(selectors) == stages, f"{prefix}: stale selectors")
-    for stage, outcomes in observed.items():
-        require(
-            set(outcomes) == routes, f"{prefix}: incomplete family selectors at {stage}"
-        )
-        if not reviewed:
-            selectors = {stage: dict.fromkeys(routes, "same")}
-        if outcomes != selectors.get(stage):
-            problems.append(
-                f"{stage} expected selectors {selectors.get(stage)}, got {outcomes}. {REFERENCE}"
+    # Historical spools include selector outcomes. Current CI compares
+    # independent executables directly and still checks every reviewed key.
+    if "Reference" in entry:
+        require(entry["Reference"] == REFERENCE_COMMIT and "Selectors" not in entry,
+                f"{prefix}: invalid reference")
+    else:
+        observed = selector_keys(entry)
+        stages = {"fresh", "edit_fresh"}
+        require(set(observed) == stages, f"{prefix}: missing selector stage")
+        if reviewed:
+            require(set(selectors) == stages, f"{prefix}: stale selectors")
+        for stage, outcomes in observed.items():
+            require(
+                set(outcomes) == routes, f"{prefix}: incomplete family selectors at {stage}"
             )
+            if not reviewed:
+                selectors = {stage: dict.fromkeys(routes, "same")}
+            if outcomes != selectors.get(stage):
+                problems.append(
+                    f"{stage} expected selectors {selectors.get(stage)}, got {outcomes}. {REFERENCE}"
+                )
 
     require(
         not problems,
@@ -223,6 +232,7 @@ def main():
     total = 0
     profiles = 0
     for entry in rows:
+        require(entry.get("Reference") == REFERENCE_COMMIT, "wrong baseline")
         name = entry["ID"]
         require(name in selected, f"unexpected fixture: {name}")
         if entry["Profile"] == "full":
@@ -237,7 +247,7 @@ def main():
         profiles += 1
     require(selected and selected == set(routes), "incomplete replay selection")
     require(
-        set.union(*routes.values()) == set(LANG.values()), "missing selector family"
+        set.union(*routes.values()) == set(LANG.values()), "missing language family"
     )
     print(
         f"{len(selected)} fixtures, {profiles} profiles, {total} reviewed differences, 0 unmatched"

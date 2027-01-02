@@ -21,29 +21,25 @@ func TestBloodCapabilitiesAndProfiles(t *testing.T) {
 		t.Fatalf("missing Blood identity revision file %s: %v", revPath, err)
 	}
 
-	for _, engine := range []string{"", "go", "rust"} {
+	{
+		const engine = "rust"
+
 		t.Run("engine="+engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+
 			caps := Capabilities()
-			wantTier := "inventory-only"
-			wantRels := []string{"CONTAINS", "DEFINES"}
-			if engine != "go" {
-				wantTier = "semantic"
-				wantRels = []string{
-					"CALLS", "CONFIGURES", "CONSTRUCTS", "CONTAINS", "DEFINES",
-					"IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE",
-					"RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE",
-				}
+			wantTier := "semantic"
+			wantRels := []string{
+				"CALLS", "CONFIGURES", "CONSTRUCTS", "CONTAINS", "DEFINES",
+				"IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE",
+				"RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE",
 			}
 			if got := caps.RelationSupportByLanguage["Blood"]; !slices.Equal(got, wantRels) {
 				t.Fatalf("Blood capability relations mismatch:\n got: %v\nwant: %v", got, wantRels)
 			}
-			if engine != "go" {
+			{
 				if !slices.Contains(caps.SemanticLanguages, "Blood") {
 					t.Fatalf("expected Blood in semantic_languages, got %v", caps.SemanticLanguages)
 				}
-			} else if slices.Contains(caps.SemanticLanguages, "Blood") {
-				t.Fatalf("expected Blood NOT in Go semantic_languages")
 			}
 
 			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
@@ -54,12 +50,7 @@ func TestBloodCapabilitiesAndProfiles(t *testing.T) {
 				if got := snap.Header.LanguageTiers["Blood"]; got != wantTier {
 					t.Fatalf("%s: tier = %q, want %q", profile, got, wantTier)
 				}
-				if engine == "go" {
-					if len(snap.Symbols) != 1 || snap.Symbols[0].Kind != "document" {
-						t.Fatalf("%s: Go engine expected 1 document symbol, got %v", profile, snap.Symbols)
-					}
-					continue
-				}
+
 				var hasFastTests, hasCoveringTests, hasFullType bool
 				for _, r := range snap.Relations {
 					if r.Type == "TESTS" {
@@ -100,9 +91,7 @@ func TestBloodCapabilitiesAndProfiles(t *testing.T) {
 }
 
 func TestBloodResolveRulesPositiveAndNegative(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("semantic Blood requires the Rust companion")
-	}
+
 	repo := t.TempDir()
 
 	// Multi-package workspace where pkg_a and pkg_b BOTH have name "blood"
@@ -465,9 +454,7 @@ fn test_helper() -> i32 needs { harness.TestClock } fails { harness.TestErr } {
 }
 
 func TestBloodFocusHopLanguageAndKindScoping(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("semantic Blood requires the Rust companion")
-	}
+
 	t.Setenv(searchStoreEnv, "1")
 	repo := filepath.Join(t.TempDir(), "blood-focus")
 	writeFile(t, repo, "app.blood", `

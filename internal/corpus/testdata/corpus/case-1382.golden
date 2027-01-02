@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=17 relations=43 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=17 relations=41 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Anon.java" Java
 file "Bar.java" Java
@@ -27,8 +27,6 @@ symbol Java:Sorted.java:class:Sorted 1-3 "public final class Sorted implements C
 symbol Java:Sorted.java:method:Sorted.compareTo 2-2 "public int compareTo(Item o)" qualified "Sorted.compareTo" in Java:Sorted.java:class:Sorted
 symbol Java:T.java:class:T 1-1 "public class T"
 CALLS Java:Anon.java:method:Anon.caller -> Java:Anon.java:method:Anon.run#sig:4560d80c2474cc27 type_inferred 0.83 file/symbol
-CALLS Java:Anon.java:method:Anon.make -> Java:Anon.java:method:Anon.helper exact 0.92 file/symbol
-CALLS Java:Anon.java:method:Anon.make -> Java:Anon.java:method:Anon.run#sig:4560d80c2474cc27 name_only 0.62 file/symbol
 CALLS Java:Anon.java:method:Anon.run#sig:4560d80c2474cc27#2 -> Java:Anon.java:method:Anon.helper exact 0.92 file/symbol
 CALLS Java:Child.java:method:Child.use -> Java:Base.java:method:Base.real type_inferred 0.82 module/symbol
 CONSTRUCTS Java:Child.java:method:Child.use -> Java:Child.java:class:Child exact 0.92 file/symbol
@@ -69,4 +67,4 @@ USES_TYPE Java:Anon.java:method:Anon.caller -> Java:Anon.java:class:Anon exact 0
 USES_TYPE Java:Child.java:class:Child -> Java:Item.java:class:Item name_only 0.75 module/symbol
 USES_TYPE Java:Sorted.java:class:Sorted -> Java:Item.java:class:Item name_only 0.75 module/symbol
 USES_TYPE Java:Sorted.java:method:Sorted.compareTo -> Java:Item.java:class:Item name_only 0.75 module/symbol
-records sha256 c64d3ded6773d8cc06cba3896f26e9de118a03079684f0b457d70f535f07ec74
+records sha256 c48bdc123305d54d27a53c7688c7d244d9689cb619f15c9117e69f5a4751da5a

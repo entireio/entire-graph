@@ -30,4 +30,4 @@ DEFINES file:b.ex -> Elixir:b.ex:method:ChatServer.Api.full exact 1 file/symbol
 DEFINES file:b.ex -> Elixir:b.ex:method:ChatServer.Api.lists exact 1 file/symbol
 DEFINES file:b.ex -> Elixir:b.ex:module:ChatServer.Api exact 1 file/symbol
 IMPORTS file:b.ex -> file:a.ex import_resolved 0.9 module/file
-records sha256 e2af15c3ee4128e7444bac7d0d0dbd50707fd10f70d11d5140092785505368b1
+records sha256 66a59c7c198c92a06f57a8ed6d8cdf0ac9be30d7c8d2d7729ae200261de413be

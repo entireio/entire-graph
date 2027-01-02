@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// The Go engine keeps the original Svelte component and Astro document.
 // The companion adds script declarations without replacing either identity.
 func TestComponentScriptEngines(t *testing.T) {
 	for _, tc := range []struct{ language, ext, open, close, inventory string }{
@@ -24,10 +23,11 @@ func TestComponentScriptEngines(t *testing.T) {
 				writeFile(t, repo, importer, "import Panel from './"+path+"'\n")
 			}
 			var inventoryID string
-			for _, engine := range []string{"go", "", "rust"} {
+			{
+				const engine = "rust"
+
 				t.Run(engine, func(t *testing.T) {
-					t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-					semantic := engine != "go" || tc.language == "Vue"
+					const semantic = true
 					caps := Capabilities()
 					for _, relation := range []string{"IMPORTS", "CALLS"} {
 						if slices.Contains(caps.RelationSupportByLanguage[tc.language], relation) != semantic {
@@ -60,7 +60,7 @@ func TestComponentScriptEngines(t *testing.T) {
 						if (ids[path+":function:load"] != "") != semantic {
 							t.Fatalf("%s: symbols %v", profile, ids)
 						}
-						if profile == ProfileSyntaxOnly || !semantic {
+						if profile == ProfileSyntaxOnly {
 							continue
 						}
 						wantEdge := func(kind, from, to string) RelationRecord {
@@ -97,7 +97,6 @@ func TestComponentScriptEngines(t *testing.T) {
 }
 
 func TestComponentCapabilitiesFollowSelectedEngine(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", t.TempDir())
 	caps := Capabilities()
 	for _, lang := range []string{"Vue", "Verilog", "Solidity"} {

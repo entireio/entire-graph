@@ -215,7 +215,7 @@ fn inspect_antt(
 }
 
 pub(super) fn declarations(root: Node, src: &[u8], path: &str, parsed: &mut Parsed) {
-    if crate::next::selected("Rattle") && !root.has_error() {
+    if !root.has_error() {
         parsed.rattle = Some(Box::default());
         tuple_calls::collect(root, src, &mut parsed.component_calls);
     }
@@ -864,8 +864,7 @@ impl Runtime {
         };
         // Reserve each lookup name once. Real Rust files, skipped files and
         // competing Rattle spellings prevent an alias in either direction.
-        let mut reference_index =
-            crate::next::selected("Rattle").then(reference_calls::References::default);
+        let mut reference_index = Some(reference_calls::References::default());
         let mut candidates = HashMap::new();
         for (index, f) in inv.files.iter_mut().enumerate() {
             if f.path.ends_with(".rs") {
@@ -957,3 +956,115 @@ fn language(f: &mut File, name: &str) {
 
 // Record coordinates for manual inspection, never source text. Rank by a
 // seeded digest so the sample is independent of filesystem traversal order.
+
+#[test]
+fn rattle_module_attributes_only_change_in_the_private_view() {
+    let source = r##"#[path = "impls.rt"]
+fn ordinary() { let _ = "impls.rt"; }
+#[path = "impls.rt"]
+mod inline {}
+example! { #[path = "impls.rt"] mod inner; }
+#[path = "./impls.rt"]
+#[allow(dead_code)]
+pub mod api;"##;
+    let tree = Parser::new(unsafe { tree_sitter_rattle() })
+        .parse(source.as_bytes())
+        .unwrap();
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    assert!(!root.has_error());
+    let mut view = Projection {
+        module_paths: module_paths(root, source.as_bytes()),
+        content: source.into(),
+        signatures: vec![],
+    };
+    view.remap_modules(
+        "src/lib.rt",
+        &HashMap::from([("src/impls.rt", "src/impls.rs")]),
+    );
+    assert_eq!(
+        view.content,
+        source.replace("./impls.rt", "./impls.rs").as_bytes()
+    );
+}
+
+#[test]
+fn rattle_scip_distinguishes_calls_in_one_caller() {
+    let src = b"fn a() {} fn b() {} fn run() { a(); b(); a(); }";
+    let mut inv = Inventory {
+        full: true,
+        key: "repo".into(),
+        files: vec![File {
+            path: "lib.rt".into(),
+            language: "Rattle".into(),
+            id: "repo:file:lib.rt".into(),
+            content: src.to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate_for_provider(&mut inv, 1, false, true);
+    let targets = call_targets(&mut inv);
+    assert_eq!(targets.len(), 3, "{targets:?}");
+    let tree = Parser::new(unsafe { tree_sitter_rattle() })
+        .parse(src)
+        .unwrap();
+    let mut stack = vec![unsafe { ts_tree_root_node(tree.0) }];
+    let mut checked = 0;
+    while let Some(n) = stack.pop() {
+        if n.ty() == b"call_expression" {
+            let range = callee_range(n).unwrap();
+            let ids = &targets[&("lib.rt".into(), range)];
+            assert_eq!(ids.len(), 1);
+            let name = spelling(n.field(b"function").unwrap(), src);
+            assert!(ids.iter().all(|id| id.ends_with(&format!(":{name}"))));
+            checked += 1;
+        }
+        stack.extend(n.children());
+    }
+    assert_eq!(checked, 3);
+}
+
+#[cfg(test)]
+fn callee_range(call: Node) -> Option<[usize; 4]> {
+    let mut name = call.field(b"function")?;
+    loop {
+        name = match name.ty() {
+            b"generic_function" => name.field(b"function")?,
+            b"field_expression" => name.field(b"field")?,
+            b"scoped_identifier" => name.field(b"name")?,
+            b"identifier" | b"field_identifier" => break,
+            _ => return None,
+        };
+    }
+    let start = unsafe { ts_node_start_point(name) };
+    let end = unsafe { ts_node_end_point(name) };
+    Some([
+        start.row as usize,
+        start.column as usize,
+        end.row as usize,
+        end.column as usize,
+    ])
+}
+
+#[cfg(test)]
+fn call_targets(
+    inv: &mut Inventory,
+) -> std::collections::BTreeMap<(String, [usize; 4]), std::collections::BTreeSet<String>> {
+    let targets = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    crate::resolve_with_sites(
+        inv,
+        |_| {},
+        Some(&|frame| {
+            if matches!(frame.kind, "CALLS" | "CONSTRUCTS") {
+                for range in frame.sites {
+                    targets
+                        .borrow_mut()
+                        .entry((frame.file_path.to_owned(), range))
+                        .or_insert_with(std::collections::BTreeSet::new)
+                        .insert(frame.to_id.to_owned());
+                }
+            }
+        }),
+    );
+    targets.into_inner()
+}

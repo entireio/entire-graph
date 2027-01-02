@@ -1453,3 +1453,43 @@ mod tests {
         assert!(likely_type("BooleanValue"));
     }
 }
+
+#[test]
+fn signature_stripes_keep_file_order_and_scope_state() {
+    let mut states = [0; 11];
+    let counts = [145, 0, 92, 5, 0, 3, 65, 4, 0, 1, 100];
+    let mut actual = Vec::new();
+    for pass in 0..3 {
+        ordered::resolve(
+            &mut states,
+            4,
+            &mut |r| actual.push(r.flow_file),
+            |i, state, emit| {
+                assert_eq!(*state, pass);
+                *state += 1;
+                for _ in 0..counts[i] {
+                    emit(Relation {
+                        flow_file: i + 1,
+                        ..Default::default()
+                    });
+                }
+            },
+        );
+    }
+    assert_eq!(states, [3; 11]);
+    let expected: Vec<_> = counts
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &count)| std::iter::repeat_n(i + 1, count))
+        .collect();
+    assert_eq!(actual, expected.repeat(3));
+}
+
+#[cfg(test)]
+#[path = "../../edges/signature/tests.rs"]
+mod regression_tests;
+
+#[cfg(test)]
+pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Diagnostic> {
+    resolve_with_sites(inv, modules::Modules::new(inv), emit, None)
+}

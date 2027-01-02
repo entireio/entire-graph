@@ -139,7 +139,6 @@ type build struct {
 	Label string
 	Graph string
 	Core  string
-	Next  string
 	// Data is a directory of its own for this build's caches, so that the
 	// two builds never read each other's cache entries.
 	Data string
@@ -151,9 +150,6 @@ type build struct {
 // the last line of stderr with the fixture directory written <repo>.
 func (b build) snapshot(ctx context.Context, dir, profile string, plain bool, worker int) ([]byte, string, error) {
 	args := []string{"snapshot", "--repo", dir, "--format", "ndjson", "--profile", profile}
-	if b.Next != "" {
-		args = append(args, "--no-cache")
-	}
 	if plain {
 		args = append(args, "--worktree")
 	}
@@ -163,7 +159,6 @@ func (b build) snapshot(ctx context.Context, dir, profile string, plain bool, wo
 	cmd.Dir = dir
 	cmd.Env = append(filteredEnv(),
 		"ENTIRE_GRAPH_RUST_BINARY="+b.Core,
-		"ENTIRE_GRAPH_NEXT="+b.Next,
 		"ENTIRE_PLUGIN_DATA_DIR="+filepath.Join(b.Data, strconv.Itoa(worker)),
 		"ENTIRE_GRAPH_SEARCH_STORE=0",
 		"GIT_CONFIG_GLOBAL="+os.DevNull,
@@ -219,7 +214,6 @@ type collectOptions struct {
 	Shards     int
 	Jobs       int
 	Work       string
-	Ordered    bool
 	// Progress, when set, is called after each fixture with the number
 	// compared so far. Calls are serialised under collect's lock, one at a
 	// time and with done increasing, so the callback may keep unguarded state.
@@ -319,9 +313,6 @@ func compareFixture(ctx context.Context, opt collectOptions, f fixture, index, w
 			return nil, 0, 0, err
 		}
 		baseline = cachedBaseline{opt.Base, opt.BaseCache, key}
-	}
-	if opt.Ordered {
-		return compareOrdered(ctx, opt, f.Name, dir, plain, worker)
 	}
 	var changes []change
 	baseN, headN := 0, 0

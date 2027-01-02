@@ -17,48 +17,13 @@ job to pass on the current head. Run locally only to reproduce a CI failure.
     mise run compare:merge-base            # against origin/main
     mise run compare:merge-base -- --base-ref upstream/main --summary /tmp/summary.md
 
-## Ordered family replay
-
-From the repository root, build the host and companion together, then run
-
-    go run ./tools/mergebasecompare families
-    go run ./tools/mergebasecompare families --next swift --jobs 2 cases/swift
-
-This local mode runs the same binaries on each fixture with the route off
-and with the selected families enabled (default `all`). It bypasses caches.
-It compares every byte of the two public NDJSON streams in each profile,
-including the header, summary, duplicates and row order. It reports the
-first differing row in each stream. The corpus's invalid ignore files
-produce one refusal record each, including the exit status and message.
-A difference exits 1. Incomplete output, a companion failure or a host
-that ignores the switch exits 2. No merge base or removal lists are used.
-
 ## Pull request family parity
 
-Every ready pull request runs the fixture corpus, provider fixtures and language
-matrix through the CLI in isolated test workers. To repeat the job after building the companion,
-run the following from the repository root on Linux or macOS.
-
-    export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"
-    go test -v -count=1 -timeout 3h -run '^TestFamilyParity$' ./tools/mergebasecompare \
-        -args -family-parity=/tmp/families.json -family-jobs=6
-
-For a focused run append `-family-fixtures=cases/swift,cases/ets`. A complete run
-requires every registered family. Each worker compares the production snapshot
-with `all` and then each family named by the production file records. A mixed
-fixture counts in every selected family's total. Use the `all` total to count
-the corpus once. All streams include failures, headers, duplicates and summaries
-in their original byte order. A whole-input refusal has no records or cache to
-replay and is counted separately.
-
-Each profile starts uncached. The test then builds an explicit index for each
-route, requires a replay from that index and compares it with the fresh
-snapshot. It repeats all three profiles on a one-file edit with the previous
-indexes available. The report identifies the edited path for each replay.
-An empty inventory without a tracked file has no edit. The persisted replay is
-needed to catch cache-only drift that the uncached family command cannot see.
-Workers use the Go test harness's private read-only copy of the Rust companion
-to amortize hashing. At most six workers run, one at a time per named family.
+[Public fixture comparison](../phase1/README.md) runs independently of the
+merge-base gate. It checks the current host and worker against a pinned
+historical build. It includes cache consistency, edits, diagnostics, ordering
+and the approved ledger. The merge-base gate below independently checks
+record losses against the current target branch.
 
 ## What it does
 

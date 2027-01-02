@@ -910,7 +910,7 @@ comparisons ignore local checkout settings on both sides.
 
 | Command | What it does |
 | --- | --- |
-| `health` | Reports source indexing coverage, diagnostics and [family engine selection](operations.md#family-engine-selection) for committed HEAD. Reuses a matching index or builds one. `--refresh` rebuilds and invalidates derived query caches. `--strict` exits 4 on any structural failure. |
+| `health` | Reports source indexing coverage, diagnostics and the Rust engine name for committed HEAD. Reuses a matching index or builds one. `--refresh` rebuilds and invalidates derived query caches. `--strict` exits 4 on any structural failure. |
 | `configure` | `--log=true` or `--log=false` sets [local invocation logging](operations.md#invocation-logging) for this user across repositories. |
 | `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). Fails when the Rust engine is missing, does not start, or does not complete a provider exchange of this wrapper's protocol version, and warns about a second `entire` on PATH. `--repo DIR` also fails when that repository's guide or Claude Code hook is missing, stale or unresolvable, including from a linked worktree. `--assert "<command line>"` validates flags without running the command. |
 | `cache prune` | Removes cache artifacts unwritten for `--older-than` (default `30d`), staging files left by killed runs, and older idle version directories. `reclaimable_files` counts automatic cleanup candidates separately. `--dry-run` reports without removing. |

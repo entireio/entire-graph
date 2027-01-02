@@ -277,3 +277,279 @@ pub(super) use self::c_family_call_sites::c_exclusions;
 #[path = "../lang/scala/call_sites.rs"]
 mod scala_call_sites;
 use self::scala_call_sites::scala_callee;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scala_relations(src: &str, full: bool) -> Vec<(String, String, String, String)> {
+        let mut inv = crate::inventory::fixture_files(&[("Service.scala".into(), src.into())]);
+        inv.full = full;
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let file = &mut inv.files[0];
+        assert!(file
+            .symbols
+            .iter()
+            .any(|s| s.qualified_name == "Service.save"));
+        let cold = serde_json::to_value(&file.call_exclusions).unwrap();
+        crate::provider::round_trip(file);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            serde_json::to_value(&inv.files[0].call_exclusions).unwrap(),
+            cold
+        );
+        let mut rows = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| {
+            rows.push((r.kind, r.from_id, r.to_id, r.resolution));
+        });
+        rows.sort();
+        rows
+    }
+
+    #[test]
+    fn scala_class_layout_preserves_only_the_real_construction() {
+        let inline = include_str!("../../../tests/testdata/scala-constructs/inline/Service.scala");
+        let multiline =
+            include_str!("../../../tests/testdata/scala-constructs/multiline/Service.scala");
+        for full in [false, true] {
+            let rows = scala_relations(inline, full);
+            assert_eq!(rows, scala_relations(multiline, full), "full={full}");
+            let mut constructs = rows.iter().filter(|r| r.0 == "CONSTRUCTS");
+            let Some((_, from, to, resolution)) = constructs.next() else {
+                panic!("missing new Service(r): {rows:?}");
+            };
+            assert!(from.ends_with(":method:Factory.make"), "{from}");
+            assert!(to.ends_with(":class:Service"), "{to}");
+            assert_eq!(resolution, "exact");
+            assert_eq!(constructs.next(), None);
+        }
+    }
+
+    #[test]
+    fn scala_header_defaults_and_extractor_patterns_are_not_method_constructions() {
+        let inline =
+            include_str!("../../../tests/testdata/scala-constructs/defaults-inline/Service.scala");
+        let multiline = include_str!(
+            "../../../tests/testdata/scala-constructs/defaults-multiline/Service.scala"
+        );
+        for full in [false, true] {
+            let rows = scala_relations(inline, full);
+            assert_eq!(rows, scala_relations(multiline, full), "full={full}");
+            let constructs: Vec<_> = rows
+                .iter()
+                .filter(|r| r.0 == "CONSTRUCTS")
+                .map(|r| (r.1.rsplit(':').next(), r.2.rsplit(':').next(), r.3.as_str()))
+                .collect();
+            assert_eq!(
+                constructs,
+                [
+                    (Some("Box.replace"), Some("Box"), "exact"),
+                    (Some("Factory.fresh"), Some("Repo"), "exact"),
+                    (Some("Factory.pack"), Some("Box"), "exact"),
+                ],
+                "full={full}: {rows:?}"
+            );
+            assert!(
+                rows.iter().any(|r| r.0 == "CALLS"
+                    && r.1.ends_with(":method:Box.replace")
+                    && r.2.ends_with(":method:Box.adjust")),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn scala_infix_and_generic_applications_keep_their_calls() {
+        let src =
+            include_str!("../../../tests/testdata/scala-constructs/applications/Service.scala");
+        for full in [false, true] {
+            let rows = scala_relations(src, full);
+            let calls: Vec<_> = rows
+                .iter()
+                .filter(|r| matches!(r.0.as_str(), "CALLS" | "CONSTRUCTS"))
+                .map(|(kind, from, to, resolution)| {
+                    assert_eq!(resolution, "exact");
+                    let short = |id: &String| id.rsplit(':').next().unwrap_or_default().to_owned();
+                    format!("{kind} {} -> {}", short(from), short(to))
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "CALLS Service.chained -> Service.save",
+                    "CALLS Service.fresh -> Service.save",
+                    "CALLS Service.nested -> Service.echo",
+                    "CALLS Service.nested -> Service.save",
+                    "CALLS Service.pack -> Service.echo",
+                    "CALLS Service.run -> Service.save",
+                    "CALLS Service.selected -> Service.save",
+                    "CALLS Service.typed -> Service.save",
+                    "CONSTRUCTS Service.fresh -> Box",
+                    "CONSTRUCTS Service.pack -> Box",
+                ],
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn scala_recovered_calls_keep_the_parse_failure() {
+        let src =
+            include_str!("../../../tests/testdata/scala-constructs/recovery/Service.scala.fixture");
+        for full in [false, true] {
+            let mut inv = crate::inventory::fixture_files(&[("Service.scala".into(), src.into())]);
+            inv.full = full;
+            crate::populate_with_options(&mut inv, 1, false);
+            assert_eq!(inv.failures.len(), 1, "{:?}", inv.failures);
+            assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(inv.failures[0].file_path, "Service.scala");
+            assert!(inv.failures[0].detail.contains("error ERROR"));
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                    assert!(r.from_id.ends_with(":method:Service.incomplete"));
+                    calls.push((r.kind, r.to_id));
+                }
+            });
+            calls.sort();
+            assert_eq!(calls.len(), 2, "full={full}: {calls:?}");
+            assert_eq!(calls[0].0, "CALLS");
+            assert!(calls[0].1.ends_with(":method:Service.save"));
+            assert_eq!(calls[1].0, "CONSTRUCTS");
+            assert!(calls[1].1.ends_with(":class:Box"));
+        }
+    }
+
+    #[test]
+    fn scala_cached_sites_preserve_symbols_without_reparsing() {
+        let src =
+            include_str!("../../../tests/testdata/scala-constructs/defaults-inline/Service.scala");
+        for full in [false, true] {
+            let mut inv = crate::inventory::fixture_files(&[("Service.scala".into(), src.into())]);
+            inv.full = full;
+            crate::populate_with_options(&mut inv, 1, false);
+            let file = &mut inv.files[0];
+            let ids: Vec<_> = file.symbols.iter().map(|s| s.id.clone()).collect();
+            let exclusions = serde_json::to_vec(&file.call_exclusions).unwrap();
+            assert!(!ids.is_empty());
+            crate::provider::round_trip(file);
+            crate::populate_with_options(&mut inv, 2, false);
+            assert!(inv.failures.is_empty());
+            assert!(inv.files[0].symbols.iter().map(|s| &s.id).eq(&ids));
+            assert_eq!(
+                serde_json::to_vec(&inv.files[0].call_exclusions).unwrap(),
+                exclusions
+            );
+        }
+    }
+
+    #[test]
+    fn restored_masks_preserve_live_calls_offsets_and_line_breaks() {
+        for (path, language, src, excluded) in [
+            (
+                "scope.ml",
+                "OCaml",
+                "let f ghost = (ghost 1, live ghost)",
+                "ghost",
+            ),
+            (
+                "unit.rb",
+                "Ruby",
+                "class Invoice\n  def self.ghost(amount = live())\n  end\nend",
+                "ghost",
+            ),
+            (
+                "test.ts",
+                "TypeScript",
+                "// 😀 import('./ghost')\r\nconst s=\"require('./ghost')\";\nimport('./live');",
+                "ghost",
+            ),
+            (
+                "test.clj",
+                "Clojure",
+                "(defn f [] '(ghost) (live))",
+                "ghost",
+            ),
+            (
+                "test.cljs",
+                "ClojureScript",
+                "(defn f [] #_(ghost) (live))",
+                "ghost",
+            ),
+            (
+                "test.php",
+                "PHP",
+                "<?php function run(){ $x = ghost(...); live(); }",
+                "...",
+            ),
+            (
+                "App.kt",
+                "Kotlin",
+                "class App {\nfun run() { list.forEach { ghost -> ghost() }; live() }\n}\n",
+                "ghost()",
+            ),
+            (
+                "unit.c",
+                "C",
+                "void f(){ live(); return; ghost(); }",
+                "ghost",
+            ),
+        ] {
+            for full in [false, true] {
+                let file = File {
+                    path: path.into(),
+                    language: language.into(),
+                    content: src.into(),
+                    ..Default::default()
+                };
+                let mut inv = Inventory {
+                    files: vec![file],
+                    full,
+                    ..Default::default()
+                };
+                crate::populate_with_options(&mut inv, 1, false);
+                let file = &mut inv.files[0];
+                let cold = serde_json::to_vec(&file.call_exclusions).unwrap();
+                crate::provider::round_trip(file);
+                let file = &inv.files[0];
+                if language == "C" && !full {
+                    assert!(file.call_exclusions.native().is_empty());
+                    continue;
+                }
+                assert_eq!(
+                    serde_json::to_vec(&file.call_exclusions).unwrap(),
+                    cold,
+                    "{path}"
+                );
+                let code = filtered(&file, src).unwrap();
+                assert_eq!(code.len(), src.len());
+                assert_eq!(code.find("live"), src.find("live"));
+                if language == "Ruby" {
+                    assert!(!code.contains("self"), "{path}: {code}");
+                }
+                assert!(!code.contains(excluded), "{path}: {code}");
+                for (i, b) in src.bytes().enumerate() {
+                    if matches!(b, b'\r' | b'\n') {
+                        assert_eq!(code.as_bytes()[i], b);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn filtered_declines_split_utf8_and_mismatched_source_sizes() {
+        let src = "😀xyz\n";
+        let mut file = File {
+            content: src.into(),
+            ..Default::default()
+        };
+        file.call_exclusions = Exclusions::Native(vec![1..3]);
+        assert!(filtered(&file, src).is_none());
+        file.call_exclusions = Exclusions::Native(vec![0..4]);
+        assert_eq!(filtered(&file, src).as_deref(), Some("    xyz\n"));
+        assert!(filtered(&file, "short").is_none());
+    }
+}

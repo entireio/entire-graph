@@ -27,9 +27,9 @@ func TestRustSourceExtensions(t *testing.T) {
 	}{
 		{"", "", true},
 		{"rust", "", true},
-		{"go", "", false},
+		{"go", "", true},
 		{"", exe, true},
-		{"go", exe, false},
+		{"go", exe, true},
 		{"rust", exe, true},
 		{"rust", filepath.Join(t.TempDir(), "missing"), true},
 		{"rust", "./standalone-graph", true},
@@ -49,8 +49,9 @@ func TestRustSourceExtensions(t *testing.T) {
 
 func TestEngineDialectRouting(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", "unavailable")
-	for _, engine := range []string{"", "go", "rust"} {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+	{
+		const engine = "rust"
+
 		caps := Capabilities()
 		for _, tc := range []struct {
 			ext, goLang, rustLang string
@@ -64,17 +65,14 @@ func TestEngineDialectRouting(t *testing.T) {
 			{".vh", "", "Verilog"},
 			{".v", "V", "V"}, // Rust checks the contents before assigning Verilog.
 		} {
-			want := tc.goLang
-			if engine != "go" {
-				want = tc.rustLang
-			}
+			want := tc.rustLang
 			spec, ok := languageForPath("example" + tc.ext)
 			if spec.language != want || ok != (want != "") || slices.Contains(caps.SupportedFileExtensions, tc.ext) != ok {
 				t.Errorf("%s %s: routed to %q, expected %q and matching capabilities", engine, tc.ext, spec.language, want)
 			}
 		}
 		for _, lang := range []string{"Arduino", "Metal"} {
-			if slices.Contains(caps.InventoryOnlyLanguages, lang) != (engine == "go") {
+			if slices.Contains(caps.InventoryOnlyLanguages, lang) {
 				t.Errorf("%s: unexpected inventory tier for %s", engine, lang)
 			}
 		}
@@ -92,8 +90,8 @@ func TestEngineSelection(t *testing.T) {
 	}{
 		{"", exe, exe, false},
 		{"", "relative", "", true},
-		{"go", "ignored", "", false},
-		{"other", exe, "", true},
+		{"go", "ignored", "", true},
+		{"other", exe, exe, false},
 		{"rust", "./standalone-graph", "", true},
 		{"rust", t.TempDir(), "", true},
 		{"rust", filepath.Join(t.TempDir(), "missing"), "", true},
@@ -101,11 +99,11 @@ func TestEngineSelection(t *testing.T) {
 	} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", test.engine)
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", test.binary)
-		// Routing and reporting require no subprocess. Exercise both engines
+		// Routing and reporting require no subprocess. Exercise retired settings
 		// and invalid companions on every host, even without a Rust build.
-		wantRust := test.engine == "" || test.engine == "rust"
+		wantRust := true
 		caps := Capabilities()
-		if RustEngineEnabled() != wantRust ||
+		if caps.Engine != "rust" ||
 			Supported("go.mod") != wantRust ||
 			slices.Contains(caps.InventoryOnlyLanguages, "Go Module") != wantRust ||
 			Supported("guide.MDX") != wantRust ||
@@ -176,32 +174,7 @@ func TestRustProviderInvalidResponses(t *testing.T) {
 	}
 }
 
-func TestNextFamilySelection(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	const defaults = "zig,apex"
-	for raw, want := range map[string]string{
-		"": "apex,zig", "  ": "apex,zig", " off ": "",
-		"shell": "shell", "zig, shell,zig": "shell,zig", "all": "all",
-	} {
-		if got, err := selectNextRoute(raw, defaults); err != nil || got != want {
-			t.Errorf("selection %q = %q, %v, want %q", raw, got, err, want)
-		}
-	}
-	if _, err := selectNextRoute("shell,unknown", defaults); err == nil {
-		t.Fatal("invalid override fell back to defaults")
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	if got, err := selectNextRoute("", defaults); err != nil || got != "" {
-		t.Fatalf("Go rollback inherited Rust defaults: %q, %v", got, err)
-	}
-	if _, err := selectNextRoute("shell", defaults); err == nil {
-		t.Fatal("explicit Rust family accepted by Go rollback")
-	}
-}
-
 func TestRustCommandIsStdioOnly(t *testing.T) {
-	t.Setenv(nextEnv, "off")
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

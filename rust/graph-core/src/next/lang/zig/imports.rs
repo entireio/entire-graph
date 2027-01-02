@@ -721,3 +721,42 @@ impl<'a> Calls<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Blanking the function names of each function's block visits only the
+    // names in that block: twice the functions cost at most twice the
+    // steps, however many names the file holds.
+    #[test]
+    fn masking_each_block_visits_only_its_own_names() {
+        let steps = |n: usize| {
+            let source: String = (0..n)
+                .map(|i| {
+                    format!(
+                        "fn f{i}() void {{ const S = struct {{ fn g{i}() void {{}} }}; _ = S; }}\n"
+                    )
+                })
+                .collect();
+            let facts = crate::syntax::zig_paths::read(source.as_bytes()).unwrap();
+            assert_eq!(facts.functions.len(), 2 * n);
+            let mut steps = 0;
+            let mut start = 0;
+            for (i, line) in source.split_inclusive('\n').enumerate() {
+                let masked = mask(&facts.functions, line, start, &mut steps).unwrap();
+                // Both names of the block are blank, the rest is unchanged.
+                let blank = |name: String| format!("{}(", " ".repeat(name.len()));
+                let want = line
+                    .replacen(&format!("f{i}("), &blank(format!("f{i}")), 1)
+                    .replacen(&format!("g{i}("), &blank(format!("g{i}")), 1);
+                assert_eq!(masked, want);
+                start += line.len();
+            }
+            steps
+        };
+        let (small, large) = (steps(2_000), steps(4_000));
+        assert_eq!(small, 4_000);
+        assert!(large <= 2 * small, "{small} {large}");
+    }
+}

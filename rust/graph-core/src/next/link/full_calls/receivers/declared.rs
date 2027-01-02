@@ -291,3 +291,36 @@ impl<'a> Calls<'a> {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn export_summary_retains_only_referenced_constructors() {
+    let mut source =
+        String::from("import {Worker} from './worker';\nexport const client = new Worker();\n");
+    for i in 0..256 {
+        source.push_str(&format!("import {{unused{i}}} from './lib{i}';\nfunction helper{i}(){{ const local{i} = new Other(); }}\n"));
+    }
+    let inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "api.js".into(),
+            language: "JavaScript".into(),
+            content: source.into_bytes(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut idx = Index::default();
+    let file = &inv.files[0];
+    let summary =
+        crate::syntax::js_scopes::Scan::export_summary(file, None, &mut Vec::new()).unwrap();
+    assert_eq!(
+        summary.instances,
+        [("client".to_owned(), "Worker".to_owned())]
+    );
+    idx.prepare_js_constructors(file, &modules::Modules::new(&inv), summary);
+    let bindings = &idx.declared.js_constructors["api.js"];
+    assert_eq!(bindings.len(), 1);
+    assert!(bindings.contains_key("Worker"));
+    assert!(bindings.capacity() < 8);
+}

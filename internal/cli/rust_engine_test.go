@@ -59,14 +59,16 @@ func runEngineCommand(t *testing.T, repo, engine string, args []string) ([]byte,
 func TestRustEngineRequiresCompanion(t *testing.T) {
 	repo := engineFixtureRepo(t)
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing-companion"))
-	// Only explicit rollback works without the installed companion.
+	// A retired engine setting cannot restore a fallback.
 	out, _, err := runEngineCommand(t, repo, "go", []string{"symbols", "--worktree"})
-	if err != nil || !bytes.Contains(out, []byte("Callee")) {
-		t.Fatalf("Go rollback: %v, output = %q", err, out)
+	if err == nil || !strings.Contains(err.Error(), "missing-companion") || len(out) != 0 {
+		t.Fatalf("retired selector bypassed the missing companion guard: %v, output = %q", err, out)
 	}
 	for _, args := range engineCommands() {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			for _, engine := range []string{"", "rust"} {
+			{
+				const engine = "rust"
+
 				out, _, err := runEngineCommand(t, repo, engine, args)
 				if err == nil || !strings.Contains(err.Error(), "missing-companion") || len(out) != 0 {
 					t.Fatalf("missing Rust companion produced %d bytes, error = %v", len(out), err)

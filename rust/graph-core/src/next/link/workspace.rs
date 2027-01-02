@@ -46,8 +46,6 @@ pub(crate) mod full_go;
 mod haskell;
 #[path = "../lang/scientific/bindings.rs"]
 mod julia;
-#[path = "../../edges/erlang.rs"]
-mod legacy_erlang;
 #[path = "../lang/markup/links.rs"]
 mod markdown;
 #[path = "members.rs"]
@@ -70,6 +68,8 @@ pub(crate) mod signature;
 mod solidity;
 #[path = "specialists.rs"]
 mod specialists;
+#[path = "../lang/data/catalog.rs"]
+mod sql_catalog;
 #[path = "../lang/data/tables_index.rs"]
 mod sql_tables;
 #[path = "../lang/swift/imports.rs"]
@@ -1021,9 +1021,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                     .filter(|(_, end)| **end <= range.end)
                     .map(|(&start, &end)| start - range.start..end - range.start)
                     .collect()
-            } else if rules.java_receivers
-                && crate::next::use_family("Java")
-                && matches!(from.kind.as_str(), "method" | "annotation")
+            } else if rules.java_receivers && matches!(from.kind.as_str(), "method" | "annotation")
             {
                 java_methods::nested(from, &f.symbols[index + 1..], &range)
             } else if static_block || task {
@@ -1067,12 +1065,8 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
                 .and_then(|idx| calls.java_receivers(idx, from, call_block, range.start, emit));
             let call_block = java.as_deref().unwrap_or(call_block);
             if rules.pass == FilePass::Erlang {
-                if crate::next::use_family("Erlang") {
+                {
                     erlang.scan(from, block, range.start, &global, sites, emit);
-                } else {
-                    specialists::scan(f, range.clone(), sites, emit, |emit| {
-                        legacy_erlang::scan(from, block, &global, &erlang.modules, emit)
-                    });
                 }
             } else if let Some(imports) = &haskell_imports {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
@@ -1542,3 +1536,711 @@ struct Calls<'a> {
 #[path = "direct.rs"]
 mod direct;
 pub(crate) use direct::recursion;
+
+/// Exercise the binder in isolation from registration and structural passes.
+#[cfg(test)]
+pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    let modules = modules::Modules::new(inv);
+    bind::resolve(
+        inv,
+        &modules,
+        emit,
+        Default::default(),
+        Default::default(),
+        None,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn file(path: &str, language: &str, content: &str) -> File {
+        File {
+            path: path.into(),
+            language: language.into(),
+            id: format!("file:{path}"),
+            content: content.into(),
+            ..Default::default()
+        }
+    }
+    fn function(f: &mut File, name: &str, line: usize) {
+        f.symbols.push(Symbol {
+            id: format!("{}:{name}", f.path),
+            name: name.into(),
+            qualified_name: name.into(),
+            kind: "function".into(),
+            language: f.language.as_str().into(),
+            file_path: f.path.as_str().into(),
+            start_line: line,
+            end_line: line,
+            ..Default::default()
+        })
+    }
+    #[test]
+    fn direct_recursion_is_one_marked_self_edge() {
+        let sources = [
+            (
+                "a.py",
+                "Python",
+                "def fact(n):\n    return 1 if n < 2 else n * fact(n - 1)\n\ndef plain(n):\n    return n\n\ndef hidden(hidden):\n    return hidden(1)\n",
+            ),
+            (
+                "a.go",
+                "Go",
+                "package a\n\nfunc fib(n int) int {\n\treturn fib(n - 1)\n}\n\nfunc plain(n int) int {\n\treturn n\n}\n",
+            ),
+            (
+                "b.c",
+                "C",
+                "int fact(int n)\n{\n    return fact(n - 1);\n}\n\nint plain(int n)\n{\n    return n;\n}\n",
+            ),
+            (
+                "t.jsx",
+                "JavaScript",
+                "export function Tree({ node }) {\n  return <ul>{node.kids.map((k) => <Tree node={k} />)}</ul>;\n}\n",
+            ),
+        ];
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: sources.iter().map(|&(p, l, c)| file(p, l, c)).collect(),
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = vec![];
+            resolve_masked(
+                &inv,
+                &mut |r| rows.push(r),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+            let mut names: Vec<_> = selves.iter().map(|r| r.to_id.as_str()).collect();
+            names.sort();
+            // C keeps no fast-profile self-edge: its fast scan is not hooked.
+            // A component rendering itself carries the same mark.
+            let mut want = vec![
+                "a.go:function:fib",
+                "t.jsx:function:Tree",
+                "a.py:function:fact",
+            ];
+            if full {
+                want.insert(0, "b.c:function:fact");
+            }
+            assert_eq!(names.len(), want.len(), "full={full}: {names:?}");
+            for (got, want) in names.iter().zip(&want) {
+                assert!(got.ends_with(want), "full={full}: {got} is not {want}");
+            }
+            for r in selves {
+                assert_eq!((r.kind.as_str(), r.resolution.as_str()), ("CALLS", "exact"));
+                assert_eq!(r.evidence[0].kind, RECURSIVE);
+                assert!(recursive(r));
+                if !r.from_id.contains("t.jsx") {
+                    assert_eq!(r.confidence, 0.92);
+                    assert_eq!(r.reason, RECURSIVE_REASON);
+                }
+            }
+        }
+    }
+
+    // A Python module that rebinds the function anywhere, a C header,
+    // where a C++ overload declared without a body can take the call, and a
+    // C function pointer parameter named like the function give no edge.
+    #[test]
+    fn recursion_refuses_a_rebound_name_and_a_header() {
+        let sources = [
+            (
+                "a.py",
+                "Python",
+                "def f(n):\n    return f(n - 1)\n\ndef g(n):\n    return 0\n\nf = g\n",
+            ),
+            (
+                "b.py",
+                "Python",
+                "def h(n):\n    return h(n - 1)\n\nh = wrap(h)\n",
+            ),
+            (
+                "u.h",
+                "C",
+                "int f(int n);\nstatic inline int f2(double x) { return f2(1); }\n",
+            ),
+            ("p.c", "C", "int f(int (*f)(int)) { return f(0); }\n"),
+            // A turbofish that is not followed by a call is a value use.
+            ("v.rs", "Rust", "fn v<T>(n: usize) -> usize {\n    let g = v::<T>;\n    if n > 0 { v::<T>(n - 1) } else { 0 }\n}\n"),
+        ];
+        let mut inv = Inventory {
+            full: true,
+            files: sources.iter().map(|&(p, l, c)| file(p, l, c)).collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut rows = vec![];
+        resolve_masked(
+            &inv,
+            &mut |r| rows.push(r),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+        assert!(selves.is_empty(), "{selves:?}");
+    }
+
+    // A generated body with many self-calls and nested declarations is
+    // decided in time linear in its size.
+    #[test]
+    fn recursion_scales_with_many_self_calls() {
+        let mut body = String::from("def f(n):\n");
+        for i in 0..5_000 {
+            body.push_str("    f(0)\n");
+            if i % 4 == 0 {
+                body.push_str(&format!("    def g{i}():\n        return f(1)\n"));
+            }
+        }
+        let mut inv = Inventory {
+            full: true,
+            files: vec![file("big.py", "Python", &body)],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let started = std::time::Instant::now();
+        let mut rows = vec![];
+        resolve_masked(
+            &inv,
+            &mut |r| rows.push(r),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        let selves = rows
+            .iter()
+            .filter(|r| r.from_id == r.to_id && r.to_id.ends_with("big.py:function:f"))
+            .count();
+        assert_eq!(selves, 1);
+    }
+
+    // A comment or a string naming the function is no use of it: the body
+    // is masked before its uses are counted, whatever block the scan passed.
+    #[test]
+    fn recursion_ignores_the_name_in_comments_and_strings() {
+        let rust = "fn walk(n: u32) -> u32 {\n    // walk again\n    log(\"walk\");\n    if n == 0 { 0 } else { walk(n - 1) }\n}\n\nfn log(_: &str) {}\n\nfn typed<T>(n: usize) {\n    if n > 0 {\n        typed::<Vec<T>>(n - 1);\n    }\n}\n";
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![file("src/lib.rs", "Rust", rust)],
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = vec![];
+            resolve_masked(
+                &inv,
+                &mut |r| rows.push(r),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let mut selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+            selves.sort_by(|a, b| a.to_id.cmp(&b.to_id));
+            // A turbofish self-call `typed::<Vec<T>>(n - 1)` is a call too.
+            assert_eq!(selves.len(), 2, "full={full}: {selves:?}");
+            assert!(selves[0].to_id.ends_with("src/lib.rs:function:typed"));
+            assert!(selves[1].to_id.ends_with("src/lib.rs:function:walk"));
+            assert!(selves.iter().all(|r| recursive(r)));
+        }
+    }
+
+    #[test]
+    fn receiver_scope_timeout_is_reported_once_per_file() {
+        let php = format!(
+            "<?php\n/** @param Worker $item */ function run($item) {{ {} }}",
+            "$item->hit();\n".repeat(2000)
+        );
+        let java = format!(
+            "class Job {{ Worker client; void run() {{ items.forEach(client -> {{ {} }}); }} }}",
+            "client.hit();\n".repeat(2000)
+        );
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file("job.php", "PHP", &php),
+                file("Job.java", "Java", &java),
+            ],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        for file in &mut inv.files {
+            file.facts = None;
+        }
+        let failures = resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new());
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        for path in ["job.php", "Job.java"] {
+            let diagnostic = failures.iter().find(|d| d.file_path == path).unwrap();
+            assert_eq!(diagnostic.code, "E_PARSE_TIMEOUT");
+            assert!(diagnostic.detail.contains("1µs"));
+            assert!(diagnostic
+                .effect_on_semantic_completeness
+                .contains("receiver"));
+        }
+        inv.full = false;
+        assert!(resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn php_trait_scope_timeout_cannot_expose_shadowed_parent_members() {
+        let user = format!(
+            r"<?php namespace App;
+use Good\Actual as Alias;
+class User extends \Other\Base {{
+    use Alias;
+    function own() {{}}
+    function run() {{ $this->hit(); $this->client->work(); $this->own(); }}
+    function bulk() {{ {} }}
+}}",
+            "$x = 1;\n".repeat(2000)
+        );
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file(
+                    "trait.php",
+                    "PHP",
+                    r"<?php namespace Good;
+trait Actual { function hit(){} protected Worker $client; }
+class Worker { function work(){} }",
+                ),
+                file(
+                    "base.php",
+                    "PHP",
+                    r"<?php namespace Other;
+trait Alias { function hit(){} }
+class Wrong { function work(){} }
+class Base { function hit(){} private Wrong $client; }",
+                ),
+                file("user.php", "PHP", &user),
+            ],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty());
+        for timeout in [false, true] {
+            inv.scope_timeout = timeout.then(|| (1, "1µs".into()));
+            let mut edges = Vec::new();
+            let failures = resolve_masked(
+                &inv,
+                &mut |edge| {
+                    if matches!(edge.kind.as_str(), "CALLS" | "INHERITS") {
+                        edges.push((edge.kind, edge.to_id));
+                    }
+                },
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let mut targets: Vec<_> = edges
+                .iter()
+                .map(|(kind, to)| (kind.as_str(), to.rsplit(':').next().unwrap()))
+                .collect();
+            targets.sort_unstable();
+            if timeout {
+                assert_eq!(
+                    targets,
+                    [("CALLS", "App.User.own"), ("INHERITS", "Other.Base")]
+                );
+                assert_eq!(failures.len(), 1);
+                let d = &failures[0];
+                assert_eq!(d.code, "E_PARSE_TIMEOUT");
+                assert_eq!(d.file_path, "user.php");
+                assert_eq!(d.effect_scope, "file");
+                assert!(d.effect_on_semantic_completeness.contains("trait"));
+            } else {
+                assert!(failures.is_empty());
+                assert_eq!(
+                    targets,
+                    [
+                        ("CALLS", "App.User.own"),
+                        ("CALLS", "Good.Actual.hit"),
+                        ("CALLS", "Good.Worker.work"),
+                        ("INHERITS", "Good.Actual"),
+                        ("INHERITS", "Other.Base")
+                    ]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn exporter_timeout_is_not_retried_during_local_resolution() {
+        let source = format!(
+            "import {{Worker}} from './worker';\nexport const client = new Worker();\n{}",
+            "client.run();\n".repeat(2000)
+        );
+        let inv = Inventory {
+            full: true,
+            files: vec![
+                file("api.js", "JavaScript", &source),
+                file("worker.js", "JavaScript", "export class Worker {}"),
+            ],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let mut imports = 0;
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "IMPORTS" {
+                    imports += 1;
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[0].code, "E_PARSE_TIMEOUT");
+        assert_eq!(failures[0].file_path, "api.js");
+        assert_eq!(imports, 1);
+    }
+
+    #[test]
+    fn unparsed_python_star_imports_are_reported_and_not_followed() {
+        let filler = "x = 1\n".repeat(4000);
+        let body = format!("from lib import *\n{filler}def caller():\n    return libFn()\n");
+        let mut caller = file("app.py", "Python", &body);
+        function(&mut caller, "caller", 4002);
+        let mut lib = file("lib.py", "Python", "def libFn():\n    return 1\n");
+        function(&mut lib, "libFn", 1);
+        let inv = Inventory {
+            files: vec![caller, lib],
+            full: true,
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let mut calls = Vec::new();
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r.to_id)
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        // The star import is not followed, and that is reported once.
+        assert!(!calls.iter().any(|to| to.ends_with("libFn")), "{calls:?}");
+        let reported: Vec<_> = failures
+            .iter()
+            .filter(|d| {
+                d.effect_on_semantic_completeness
+                    .contains("star imports of this file are not followed")
+            })
+            .collect();
+        assert_eq!(reported.len(), 1, "{failures:?}");
+        assert_eq!(reported[0].file_path, "app.py");
+        assert_eq!(reported[0].code, "E_PARSE_TIMEOUT");
+    }
+
+    #[test]
+    fn unparsed_script_reports_its_unbound_call_fallback() {
+        let body = format!("function bigHelper() {{}}\n{}", "var x = 1;\n".repeat(4000));
+        let mut target = file("big.js", "JavaScript", &body);
+        function(&mut target, "bigHelper", 1);
+        let mut caller = file("use.js", "JavaScript", "function useBig() { bigHelper(); }");
+        function(&mut caller, "useBig", 1);
+        let inv = Inventory {
+            files: vec![target, caller],
+            full: true,
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let mut calls = Vec::new();
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r.to_id)
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        // The file is treated as a module, and the dropped fallback is reported.
+        assert!(
+            !calls.iter().any(|to| to.ends_with("bigHelper")),
+            "{calls:?}"
+        );
+        let reported: Vec<_> = failures
+            .iter()
+            .filter(|d| {
+                d.file_path == "big.js"
+                    && d.effect_on_semantic_completeness
+                        .contains("treated as a module")
+            })
+            .collect();
+        assert_eq!(reported.len(), 1, "{failures:?}");
+        assert_eq!(reported[0].code, "E_PARSE_TIMEOUT");
+    }
+
+    #[test]
+    fn namespace_with_store_import_reports_one_scope_timeout() {
+        js_calls::FACT_PARSES.with(|p| p.borrow_mut().clear());
+        let mut factory = file(
+            "store.ts",
+            "TypeScript",
+            "export const useCart = defineStore('cart', {})",
+        );
+        function(&mut factory, "useCart", 1);
+        factory.symbols[0].vue = Some(Box::new(VueDeclaration::Factory {
+            pinia: true,
+            members: HashMap::new(),
+        }));
+        let source = format!(
+            "import {{ useCart }} from './store'\nnamespace Tools {{}}\nconst cart = useCart()\n{}",
+            "cart.reset()\n".repeat(2000)
+        );
+        let inv = Inventory {
+            files: vec![factory, file("app.ts", "TypeScript", &source)],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let failures = resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new());
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[0].code, "E_PARSE_TIMEOUT");
+        assert_eq!(failures[0].file_path, "app.ts");
+        assert!(failures[0]
+            .effect_on_semantic_completeness
+            .contains("function value references"));
+        js_calls::FACT_PARSES.with(|p| assert!(!p.borrow().contains_key("app.ts")));
+    }
+
+    #[test]
+    fn resolves_workspace_named_reexport_and_top_level_call() {
+        let mut target = file("pkg/src/lib.ts", "TypeScript", "function run() {}");
+        function(&mut target, "run", 1);
+        let inv = Inventory {
+            files: vec![
+                file(
+                    "app.ts",
+                    "TypeScript",
+                    "import {run} from 'widget';\nrun();",
+                ),
+                file("pkg/package.json", "JSON", r#"{"name":"widget"}"#),
+                file(
+                    "pkg/src/index.ts",
+                    "TypeScript",
+                    "export {run} from './lib';",
+                ),
+                target,
+            ],
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        resolve(&inv, &mut |r| out.push(r));
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[2].kind, "IMPORTS");
+        assert_eq!(out[2].from_id, "file:pkg/src/index.ts");
+        assert_eq!(out[2].to_id, "file:pkg/src/lib.ts");
+        assert_eq!(out[0].to_id, "file:pkg/src/index.ts");
+        assert_eq!(out[1].to_id, "pkg/src/lib.ts:run");
+        assert_eq!(out[1].resolution, "import_resolved");
+        assert_eq!(out[1].confidence, 0.8);
+    }
+
+    #[test]
+    fn go_package_import_prefers_production_file_and_call_resolves_sibling() {
+        let mut main = file(
+            "app/main.go",
+            "Go",
+            "import \"host/lib\"\nfunc main(){ start() }",
+        );
+        function(&mut main, "main", 2);
+        let mut sibling = file("app/other.go", "Go", "func start() {}");
+        function(&mut sibling, "start", 1);
+        let mut inv = Inventory {
+            files: vec![
+                main,
+                sibling,
+                file("lib/a_test.go", "Go", ""),
+                file("lib/z.go", "Go", ""),
+            ],
+            ..Default::default()
+        };
+        inv.manifests
+            .insert("go.mod".into(), b"module host\n".to_vec());
+        let mut out = Vec::new();
+        resolve(&inv, &mut |r| out.push(r));
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].to_id, "file:lib/z.go");
+        assert_eq!(out[1].to_id, "app/other.go:start");
+        assert_eq!(out[1].resolution, "package");
+    }
+
+    #[test]
+    fn route_scan_honors_claimed_routes_and_byte_masks() {
+        let mut f = file(
+            "main.go",
+            "Go",
+            "func init(){ get(\"/one\"); get(\"/two\"); get(\"/three\") }",
+        );
+        function(&mut f, "init", 1);
+        let inv = Inventory {
+            files: vec![f],
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        resolve_masked(
+            &inv,
+            &mut |r| out.push(r),
+            &HashMap::from([("main.go".into(), vec![(13, 25)])]),
+            &HashSet::from(["/three".into()]),
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].to_id, "external:route:/two");
+    }
+
+    #[test]
+    fn dynamic_imports_handle_static_paths_and_ignore_unknowns() {
+        let mut f = file(
+            "app.ts",
+            "TypeScript",
+            r#"
+const base = 'libs';
+import(path.join(base, 'one.js'));
+import('/' + 'app' + '/');
+import(unbound);
+"#,
+        );
+        f.import_sites = crate::parse(&f).import_sites;
+        let mut out = Vec::new();
+        resolve(
+            &Inventory {
+                files: vec![f],
+                ..Default::default()
+            },
+            &mut |r| out.push(r.to_id),
+        );
+        assert_eq!(
+            out,
+            ["external:import:/app/", "external:import:libs/one.js"]
+        );
+    }
+
+    #[test]
+    fn python_dotted_alias_calls_do_not_resolve_examples_or_bare_module_names() {
+        let mut f = file(
+            "main.py",
+            "Python",
+            "import helper as h\ndef main(): h.go(); \"h.example()\" # h.fail()",
+        );
+        function(&mut f, "main", 2);
+        let mut helper = file(
+            "helper.py",
+            "Python",
+            "def go(): pass\ndef example(): pass\ndef fail(): pass",
+        );
+        for (i, name) in ["go", "example", "fail"].iter().enumerate() {
+            function(&mut helper, name, i + 1);
+        }
+        let mut out = Vec::new();
+        resolve(
+            &Inventory {
+                files: vec![f, helper],
+                ..Default::default()
+            },
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    out.push(r.to_id)
+                }
+            },
+        );
+        assert_eq!(out, ["helper.py:go"]);
+    }
+
+    #[test]
+    fn shell_commands_track_substitutions_quotes_and_assignments() {
+        let mut out = std::collections::BTreeMap::new();
+        shell::scan("name=$(get-name)\nif yes; then\n  ENV=x run-task\nfi\nlocal note=\"internal-only\"\n# comment\n",&mut out, None);
+        assert_eq!(
+            out.into_keys().collect::<Vec<_>>(),
+            ["get-name", "run-task", "yes"]
+        );
+    }
+
+    #[test]
+    fn nested_python_import_calls_only_belong_to_inner_function() {
+        let mut f = file(
+            "app.py",
+            "Python",
+            "from lib.py import run\ndef outer():\n  def child():\n    run()\n  child()",
+        );
+        function(&mut f, "outer", 2);
+        f.symbols[0].end_line = 5;
+        function(&mut f, "child", 3);
+        f.symbols[1].end_line = 4;
+        f.symbols[1].container_id = f.symbols[0].id.as_str().into();
+        let mut helper = file("lib/native.c", "C", "void run(void){}");
+        function(&mut helper, "run", 1);
+        let mut out = Vec::new();
+        resolve(
+            &Inventory {
+                files: vec![f, helper],
+                ..Default::default()
+            },
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    out.push(r.from_id)
+                }
+            },
+        );
+        assert_eq!(out, ["app.py:child"]);
+    }
+}
+
+#[cfg(test)]
+#[path = "../../edges/bare_call_tests.rs"]
+mod bare_call_tests;
+
+#[cfg(test)]
+#[path = "../../edges/import_binding_tests.rs"]
+mod import_binding_tests;
+
+#[cfg(test)]
+#[path = "../../edges/import_forms.rs"]
+mod import_forms;
+
+#[cfg(test)]
+#[path = "../../edges/import_languages.rs"]
+mod import_languages;
+
+#[cfg(test)]
+#[path = "../../edges/non_calls.rs"]
+mod non_calls;
+
+#[cfg(test)]
+#[path = "../../edges/top_level_tests.rs"]
+mod top_level_tests;
+
+#[cfg(test)]
+pub(crate) fn resolve_masked(
+    inv: &Inventory,
+    emit: &mut dyn FnMut(Relation),
+    masks: &HashMap<String, Vec<(usize, usize)>>,
+    handled: &HashSet<String>,
+) -> Vec<Diagnostic> {
+    resolve_masked_with_sites(inv, emit, masks, handled, None, Default::default())
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_masked_with_sites(
+    inv: &Inventory,
+    emit: &mut dyn FnMut(Relation),
+    masks: &HashMap<String, Vec<(usize, usize)>>,
+    handled: &HashSet<String>,
+    sites: Option<&scip::Sink<'_>>,
+    rust: rust_world::Parsed,
+) -> Vec<Diagnostic> {
+    let routes = crate::syntax::registrations::Registered {
+        masks: masks.clone(),
+        handled: handled.clone(),
+        ..Default::default()
+    };
+    let modules = modules::Modules::new(inv);
+    bind::resolve(inv, &modules, emit, routes, rust, sites)
+}

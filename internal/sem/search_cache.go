@@ -938,8 +938,8 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if options.IndexTimings != nil {
 		*options.IndexTimings = IndexTimings{}
 	}
-	// Explicit indexes share the extraction protocol. The engine key isolates
-	// each family selection, including its journal and store base.
+	// Explicit indexes share the extraction protocol. The core revision
+	// isolates the pack, its journal and the store base across upgrades.
 	options.extraction = newIndexExtraction(setup, cacheDir, absRepo, repositoryKey, options)
 	pub := newStorePublication(options)
 	if options.IndexStore != nil {

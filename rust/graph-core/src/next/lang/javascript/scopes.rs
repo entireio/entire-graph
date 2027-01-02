@@ -4059,3 +4059,230 @@ fn projected_value_sites_keep_script_offsets_and_omit_overloads() {
     let start = facts.member_values[&at];
     assert!(file.content[start..].starts_with(b"close()"));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exporter_summary_omits_nested_receivers_and_preserves_write_order() {
+        let source = format!("function reset(Worker){{ Worker = Other; }}\nexport const before = new Worker();\nWorker = Other;\nexport const after = new Worker();\n{}", "function helper(){ let local = new Other(); }\n".repeat(500));
+        let file = File {
+            path: "demo.js".into(),
+            language: "JavaScript".into(),
+            content: source.into_bytes(),
+            ..Default::default()
+        };
+        let mut summary = Scan::export_summary(&file, None, &mut vec![]).unwrap();
+        summary.instances.sort();
+        assert_eq!(
+            summary.instances,
+            [
+                ("after".to_owned(), String::new()),
+                ("before".to_owned(), "Worker".to_owned()),
+            ]
+        );
+        assert!(summary.commonjs_object.is_none());
+    }
+
+    #[test]
+    fn class_field_and_static_block_this_owners() {
+        let source = "class Job { static { const that = this; that.hit(); } }";
+        for (language, path) in [("JavaScript", "job.js"), ("TypeScript", "job.ts")] {
+            let file = File {
+                path: path.into(),
+                language: language.into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let scan = Scan::new_with_validation(
+                &file,
+                ScopeRequest {
+                    aliases: true,
+                    ..ScopeRequest::bare(&HashSet::new())
+                },
+                None,
+                &mut vec![],
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(scan.aliases["that"][0].this_owner, source.find("static"));
+            assert!(scan.dynamic_this.is_empty());
+        }
+    }
+
+    #[test]
+    fn non_full_scans_skip_instances_and_receiver_shadows() {
+        let file = File {
+            path: "api.js".into(),
+            id: "api".into(),
+            language: "JavaScript".into(),
+            content: b"export const client = new Worker(); function f(){ let Worker; Worker(); }"
+                .to_vec(),
+            ..Default::default()
+        };
+        assert!(Scan::needs_instances(&file));
+        let collisions = HashSet::from(["Worker"]);
+        let run = |request| {
+            Scan::new_with_validation(
+                &file,
+                request,
+                None,
+                &mut Vec::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let fast = run(ScopeRequest::bare(&collisions));
+        assert!(fast.exports.instances.is_empty() && fast.shadows.is_empty());
+        let full = run(ScopeRequest {
+            collisions: &collisions,
+            aliases: false,
+            receivers: true,
+            instances: true,
+            captures: false,
+        });
+        assert_eq!(
+            full.exports.instances,
+            [("client".to_owned(), "Worker".to_owned())]
+        );
+        assert!(full.shadows.contains_key("Worker"));
+    }
+
+    #[test]
+    fn only_destructured_dynamic_imports_keep_declaration_offsets() {
+        for (language, ext) in [("JavaScript", "mjs"), ("TypeScript", "mts")] {
+            let file = File {
+                path: format!("main.{ext}"),
+                language: language.into(),
+                id: "file".into(),
+                content: br#"const { data } = await useFetch();
+                    const { action } = await import('./impl');
+                    data(); action();"#
+                    .to_vec(),
+                ..Default::default()
+            };
+            let scan = Scan::new_with_validation(
+                &file,
+                ScopeRequest::bare(&HashSet::from(["data", "action"])),
+                None,
+                &mut Vec::new(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+            .unwrap();
+            assert!(scan.bare["file"]["data"].locals.is_empty());
+            assert_eq!(scan.bare["file"]["action"].locals.len(), 1);
+        }
+    }
+
+    #[test]
+    fn module_extensions_use_typescript_for_the_relation_depth_check() {
+        let content = format!(
+            "type Deep = number{};",
+            "[]".repeat(super::super::LIMIT as usize)
+        );
+        for ext in ["ts", "mts", "cts"] {
+            let file = File {
+                path: format!("deep.{ext}"),
+                language: "TypeScript".into(),
+                content: content.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            assert_eq!(scope_truncated(&file), Some(true), "{ext}");
+        }
+    }
+
+    #[test]
+    fn arkts_scope_mask_and_truncation_match_typescript() {
+        let deep = format!("a{}", ".member".repeat(super::super::LIMIT as usize + 4));
+        // The TS recovery mask blanks the multiline generic until the
+        // empty line. Without it the chain exceeds the scope depth limit.
+        let masked = format!(
+            "const n = 1\n<\n{deep}\n\nnamespace Api {{ export function hit() {{}} }}\nApi.hit();"
+        );
+        let js = File {
+            path: "app.js".into(),
+            language: "JavaScript".into(),
+            content: masked.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(scope_truncated(&js), Some(true));
+        for path in ["app.ts", "app.ets", "app.ETS"] {
+            let mut file = File {
+                path: path.into(),
+                language: "TypeScript".into(),
+                id: "file".into(),
+                content: masked.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let tree = Scan::parse_tree(&file, None).unwrap();
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            assert_eq!(root.children()[0].end(), "const n = 1".len(), "{path}");
+            assert_eq!(scope_truncated(&file), Some(false), "{path}");
+            let scan = Scan::new_with_validation(
+                &file,
+                ScopeRequest::bare(&HashSet::new()),
+                None,
+                &mut vec![],
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+            .unwrap();
+            assert!(scan.calls["file"].contains("Api.hit"), "{path}");
+            file.content = deep.as_bytes().to_vec();
+            assert_eq!(scope_truncated(&file), Some(true), "{path}");
+        }
+    }
+
+    #[test]
+    fn lexical_receivers_beat_outer_bindings_and_respect_parameters() {
+        let file = File {
+            path: "src/example.ts".into(),
+            language: "TypeScript".into(),
+            id: "file".into(),
+            content: br#"
+              const Tools = {};
+              namespace App {
+                export namespace Tools { export function run() {} }
+                Tools.run();
+                export function f(Tools: any) { Tools.hidden(); }
+                export function g() { const {Tools} = value; Tools.alsoHidden(); }
+              }
+              declare module "outside" { }
+              outside.helper();
+            "#
+            .to_vec(),
+            ..Default::default()
+        };
+        let scan = Scan::new_with_validation(
+            &file,
+            ScopeRequest::bare(&HashSet::new()),
+            None,
+            &mut Vec::new(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            scan.calls["file"],
+            BTreeSet::from(["App.Tools.run".to_owned()])
+        );
+    }
+}

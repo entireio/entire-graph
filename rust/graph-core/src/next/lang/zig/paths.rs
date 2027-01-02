@@ -885,3 +885,506 @@ fn from_tree(src: &[u8], tree: &Tree) -> Facts {
     }
     facts
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(s: &str) -> Root {
+        Root::Name(s.into())
+    }
+
+    #[test]
+    fn calls_aliases_signatures_and_tests() {
+        let src = r#"const std = @import("std");
+const mem = std.mem;
+const Self = @This();
+var counter = std.mem;
+pub fn run(a: std.mem.Allocator, b: ?*Inner) A.Inner {
+    const local = A.Inner;
+    _ = std.mem.eql(u8, "é", "b");
+    _ = @import("std").debug.print("", .{});
+    _ = foo().Inner.init();
+    _ = items[0].Inner.init();
+    try self.list.append(x);
+    return local.init();
+}
+const A = struct {
+    test "t" { const T = struct {}; _ = T; }
+    pub usingnamespace @import("more.zig");
+};
+"#;
+        let facts = read(src.as_bytes()).unwrap();
+        let call = |member: &str| {
+            let at = src.find(&format!(".{member}(")).unwrap() + 1;
+            facts.calls.get(&at).unwrap().clone()
+        };
+        let members = |p: Option<Path>| p.map(|p| (p.root, p.members));
+        assert_eq!(
+            members(call("eql")),
+            Some((name("std"), vec!["mem".into(), "eql".into()]))
+        );
+        assert_eq!(
+            members(call("print")),
+            Some((
+                Root::Import("std".into()),
+                vec!["debug".into(), "print".into()]
+            ))
+        );
+        assert_eq!(call("init"), None);
+        assert_eq!(
+            members(call("append")),
+            Some((name("self"), vec!["list".into(), "append".into()]))
+        );
+        // `var` declares a value, not an alias.
+        let aliases: Vec<_> = facts
+            .aliases
+            .iter()
+            .map(|a| {
+                (
+                    a.name.as_str(),
+                    a.value.root.clone(),
+                    a.value.members.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            aliases,
+            [
+                ("std", Root::Import("std".into()), vec![]),
+                ("mem", name("std"), vec!["mem".into()]),
+                ("Self", Root::This, vec![]),
+                ("local", name("A"), vec!["Inner".into()]),
+            ]
+        );
+        // `local` is visible only in the body that declares it.
+        let body = src.find("const local").unwrap();
+        let local = facts.aliases.iter().find(|a| a.name == "local").unwrap();
+        assert!(local.scope.contains(&(body + 40)));
+        assert!(!local.scope.contains(&3));
+        let [(span, uses)] = facts.signatures.as_slice() else {
+            panic!("{:?}", facts.signatures)
+        };
+        assert_eq!(span.start, src.find("pub fn run").unwrap());
+        let uses: Vec<_> = uses
+            .iter()
+            .map(|u| (u.path.root.clone(), u.path.members.clone(), u.returned))
+            .collect();
+        assert_eq!(
+            uses,
+            [
+                (name("std"), vec!["mem".into(), "Allocator".into()], false),
+                (name("Inner"), vec![], false),
+                (name("A"), vec!["Inner".into()], true),
+            ]
+        );
+        let test = src.find("test \"t\"").unwrap();
+        let close = src.find("; }\n").unwrap() + 3;
+        assert_eq!(facts.tests, [test..close]);
+        // A's body holds the `usingnamespace`.
+        let body = src.find("struct {\n    test").unwrap();
+        let usings: Vec<_> = facts
+            .usings
+            .iter()
+            .map(|(scope, operand)| (scope.clone(), operand.as_ref().map(|p| p.root.clone())))
+            .collect();
+        assert_eq!(
+            usings,
+            [(body..src.len() - 2, Some(Root::Import("more.zig".into())))]
+        );
+    }
+
+    // The syntax tree reads `?A.Inner` as the member `Inner` of `?A`. The
+    // prefix type operators and parentheses at the root of a path apply to
+    // the whole path, and the error set of an error union is a type of its
+    // own. A chain whose root is not a path has an unknown root.
+    #[test]
+    fn prefix_type_operators_apply_to_the_whole_path() {
+        let path = |root: &str| (name(root), vec!["Inner".to_owned()]);
+        for (ty, want) in [
+            ("?A.Inner", vec![path("A")]),
+            ("!A.Inner", vec![path("A")]),
+            ("E!A.Inner", vec![path("A"), (name("E"), vec![])]),
+            ("*A.Inner", vec![path("A")]),
+            ("*const A.Inner", vec![path("A")]),
+            ("*align(4) volatile allowzero A.Inner", vec![path("A")]),
+            ("*addrspace(.generic) A.Inner", vec![path("A")]),
+            ("[*]A.Inner", vec![path("A")]),
+            ("[*:0]const A.Inner", vec![path("A")]),
+            ("[*c]A.Inner", vec![path("A")]),
+            ("[]A.Inner", vec![path("A")]),
+            ("[:0]align(8) const A.Inner", vec![path("A")]),
+            ("[4]A.Inner", vec![path("A")]),
+            ("?*A.Inner", vec![path("A")]),
+            ("?[]const A.Inner", vec![path("A")]),
+            ("anyerror!?*A.Inner", vec![path("A")]),
+            ("error{X}!A.Inner", vec![path("A")]),
+            ("anyframe->A.Inner", vec![path("A")]),
+            ("?(A.Inner)", vec![path("A")]),
+            ("(A).Inner", vec![path("A")]),
+            ("?(A).Inner", vec![path("A")]),
+            ("((A)).Inner", vec![path("A")]),
+            ("(?A).Inner", vec![path("A")]),
+            (
+                "Gen(u8).Inner",
+                vec![(Root::Unknown, vec!["Inner".into()]), (name("Gen"), vec![])],
+            ),
+            (
+                "?A.Inner.Deep",
+                vec![(name("A"), vec!["Inner".into(), "Deep".into()])],
+            ),
+            (
+                "?@import(\"a.zig\").Inner",
+                vec![(Root::Import("a.zig".into()), vec!["Inner".into()])],
+            ),
+            (
+                "std.ArrayList(Inner).Slice",
+                vec![
+                    (Root::Unknown, vec!["Slice".into()]),
+                    (name("std"), vec!["ArrayList".into()]),
+                    (name("Inner"), vec![]),
+                ],
+            ),
+            (
+                "?*const std.ArrayList(Inner).Slice",
+                vec![
+                    (Root::Unknown, vec!["Slice".into()]),
+                    (name("std"), vec!["ArrayList".into()]),
+                    (name("Inner"), vec![]),
+                ],
+            ),
+        ] {
+            for src in [
+                format!("fn f() {ty} {{}}\n"),
+                format!("fn f(x: {ty}) void {{ _ = x; }}\n"),
+            ] {
+                let facts = read(src.as_bytes()).unwrap();
+                let [(_, uses)] = facts.signatures.as_slice() else {
+                    panic!("{src}")
+                };
+                let uses: Vec<_> = uses
+                    .iter()
+                    .map(|u| (u.path.root.clone(), u.path.members.clone()))
+                    .collect();
+                assert_eq!(uses, want, "{src}");
+            }
+        }
+    }
+
+    // A local constant is visible only after its declaration in its block;
+    // a declaration in a container or at file level is visible throughout.
+    #[test]
+    fn declarations_in_a_block_are_ordered() {
+        let src = "const A = struct { const B = struct {}; };\nfn f() void { const C = struct {}; _ = C; }\n";
+        let facts = read(src.as_bytes()).unwrap();
+        let ordered = |n: &str| {
+            facts.constants[n]
+                .iter()
+                .map(|c| c.ordered)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ordered("A"), [false]);
+        assert_eq!(ordered("B"), [false]);
+        assert_eq!(ordered("C"), [true]);
+        // The names of the declared functions.
+        let names: Vec<_> = facts.functions.iter().map(|r| &src[r.clone()]).collect();
+        assert_eq!(names, ["f"]);
+    }
+
+    // The values a scope declares directly.
+    #[test]
+    fn values_each_scope_declares() {
+        let src = r#"const N = struct {
+    var cache = Cache{};
+    x: u8,
+    const k: u8 = 1;
+};
+pub var registry: Reg = .{};
+pub fn build(b: *B) void {
+    const m = b.addModule("one", .{});
+    _ = m;
+}
+"#;
+        let facts = read(src.as_bytes()).unwrap();
+        let scope = |n: &str| facts.values[n].clone();
+        let body = src.find("struct {").unwrap();
+        let close = src.find("\n};\n").unwrap() + 2;
+        assert_eq!(scope("cache"), [body..close]);
+        assert_eq!(scope("x"), [body..close]);
+        assert_eq!(scope("registry"), [0..src.len()]);
+        // A constant is in `constants`, `_ = m` declares nothing.
+        assert!(!facts.values.contains_key("k"));
+        assert!(!facts.values.contains_key("_"));
+        assert!(!facts.cut);
+        let plain = read(b"const x = struct {};\n").unwrap();
+        assert!(!plain.cut);
+        // Past the walk limit, declarations may be missing.
+        let deep = format!(
+            "{}{}",
+            "const S = struct {\n".repeat(3_000),
+            "};\n".repeat(3_000)
+        );
+        assert!(read(deep.as_bytes()).unwrap().cut);
+    }
+
+    // The receivers, bindings, field types and return types a method call
+    // on a value is resolved through.
+    #[test]
+    fn bindings_receivers_fields_and_returns() {
+        let src = r#"const P = struct {
+    lexer: L.Lexer,
+    next: ?*const Lexer,
+    items: []Lexer,
+    pub fn close(self: *P, comptime T: type, x: anytype) !Self {
+        self.lexer.deinit();
+        self.next.?.*.deinit();
+        var a: *other.Lexer = undefined;
+        var b = try Lexer.init();
+        const c = Lexer{ .pos = 1 };
+        var d = (self.lexer);
+        const e = make() catch unreachable;
+        if (self.next) |n| n.deinit();
+        while (self.next) |*w| w.deinit();
+        for (self.items) |it| it.deinit();
+        _ = .{ a, b, c, d, e, T, x };
+    }
+};
+"#;
+        let facts = read(src.as_bytes()).unwrap();
+        let at = |s: &str| src.find(s).unwrap();
+        let field = |n: &str| Step::Field(n.into());
+        let receiver = |call: &str| {
+            let member = at(call) + call.find(".deinit").unwrap() + 1;
+            let (_, name, r) = facts
+                .receivers
+                .iter()
+                .find(|(at, _, _)| *at == member)
+                .unwrap();
+            assert_eq!(name, "deinit");
+            r.clone()
+        };
+        assert_eq!(
+            receiver("self.lexer.deinit"),
+            Receiver {
+                name: "self".into(),
+                at: at("self.lexer.deinit"),
+                steps: vec![field("lexer")]
+            }
+        );
+        assert_eq!(
+            receiver("self.next.?.*.deinit").steps,
+            [field("next"), Step::Unwrap, Step::Deref]
+        );
+        let path = |root: &str, members: &[&str], at: usize| Path {
+            root: Root::Name(root.into()),
+            members: members.iter().map(|m| m.to_string()).collect(),
+            at,
+        };
+        let typed = |layers: Vec<Layer>, root: &str, members: &[&str], at: usize| ValueType {
+            layers,
+            path: path(root, members, at),
+        };
+        let fields = |n: &str| {
+            facts.fields[n]
+                .iter()
+                .map(|(_, t)| t.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fields("lexer"),
+            [Some(typed(vec![], "L", &["Lexer"], at("L.Lexer")))]
+        );
+        assert_eq!(
+            fields("next"),
+            [Some(typed(
+                vec![Layer::Optional, Layer::Pointer],
+                "Lexer",
+                &[],
+                at("Lexer,\n    items")
+            ))]
+        );
+        // A slice spells no value type.
+        assert_eq!(fields("items"), [None]);
+        let inside = at("self.lexer.deinit");
+        let value = |n: &str| {
+            facts
+                .binding(n, inside + 1)
+                .map(|b| (b.local, b.value.clone()))
+        };
+        assert_eq!(
+            value("self"),
+            Some((
+                true,
+                Value::Typed(typed(vec![Layer::Pointer], "P", &[], at("P, comptime")))
+            ))
+        );
+        assert_eq!(value("T"), Some((true, Value::Unknown)));
+        assert_eq!(value("x"), Some((true, Value::Unknown)));
+        // A block's declarations are visible only after them.
+        assert!(facts.binding("a", inside).is_none());
+        let end = at("_ = .{");
+        let value = |n: &str| facts.binding(n, end).map(|b| (b.local, b.value.clone()));
+        assert_eq!(
+            value("a"),
+            Some((
+                false,
+                Value::Typed(typed(
+                    vec![Layer::Pointer],
+                    "other",
+                    &["Lexer"],
+                    at("other.Lexer")
+                ))
+            ))
+        );
+        let callee = |name: &str, steps: Vec<Step>, at: usize| Receiver {
+            name: name.into(),
+            at,
+            steps,
+        };
+        assert_eq!(
+            value("b"),
+            Some((
+                false,
+                Value::Call {
+                    callee: callee("Lexer", vec![field("init")], at("Lexer.init")),
+                    unwrapped: true
+                }
+            ))
+        );
+        assert_eq!(
+            value("c"),
+            Some((
+                false,
+                Value::Typed(typed(vec![], "Lexer", &[], at("Lexer{")))
+            ))
+        );
+        assert_eq!(
+            value("d"),
+            Some((
+                false,
+                Value::Copy(callee("self", vec![field("lexer")], at("self.lexer);")))
+            ))
+        );
+        assert_eq!(
+            value("e"),
+            Some((
+                false,
+                Value::Call {
+                    callee: callee("make", vec![], at("make()")),
+                    unwrapped: true
+                }
+            ))
+        );
+        // `if` and `while` capture their condition's payload in their body;
+        // `for` binds a value of unknown type.
+        let capture = |n: &str, call: &str| {
+            facts
+                .binding(n, at(call))
+                .map(|b| (b.local, b.value.clone()))
+        };
+        let next = |at: usize| callee("self", vec![field("next")], at);
+        assert_eq!(
+            capture("n", "n.deinit"),
+            Some((
+                true,
+                Value::Capture {
+                    of: next(at("self.next) |n|")),
+                    pointer: false
+                }
+            ))
+        );
+        assert_eq!(
+            capture("w", "w.deinit"),
+            Some((
+                true,
+                Value::Capture {
+                    of: next(at("self.next) |*w|")),
+                    pointer: true
+                }
+            ))
+        );
+        assert_eq!(capture("it", "it.deinit"), Some((true, Value::Unknown)));
+        assert!(facts.binding("n", at("w.deinit")).is_none());
+        // The return type, by the declaration's bytes.
+        let decl = at("pub fn close");
+        assert_eq!(
+            facts.returned(decl..src.len()),
+            Some(&typed(vec![Layer::Error], "Self", &[], at("Self {")))
+        );
+    }
+
+    #[test]
+    fn a_chain_past_the_walk_limit_spells_no_path() {
+        // One chain to a source, so each parse stays well inside its time
+        // budget.
+        let limit = LIMIT as usize;
+        for (members, spelled) in [(limit, true), (limit + 1, false), (100_000, false)] {
+            let chain = format!("a{}", ".b".repeat(members));
+            let read = |src: String| read(src.as_bytes()).unwrap();
+            let facts = read(format!("const c = {chain};\n"));
+            let alias = facts.aliases.iter().find(|a| a.name == "c");
+            assert_eq!(alias.is_some(), spelled, "{members}");
+            if let Some(alias) = alias {
+                assert_eq!(alias.value.members.len(), members);
+            }
+            let facts = read(format!("fn f() void {{ _ = {chain}(); }}\n"));
+            let call = facts.calls.values().next().unwrap();
+            assert_eq!(call.is_some(), spelled, "{members}");
+            // In a type, every name of a chain past the limit has an
+            // unknown root.
+            let facts = read(format!("fn f(x: {chain}) void {{ _ = x; }}\n"));
+            let [(_, uses)] = facts.signatures.as_slice() else {
+                panic!("{members}")
+            };
+            let [u] = uses.as_slice() else {
+                panic!("{members}")
+            };
+            if spelled {
+                assert_eq!((&u.path.root, u.path.members.len()), (&name("a"), members));
+            } else {
+                assert_eq!(
+                    (&u.path.root, &u.path.members),
+                    (&Root::Unknown, &vec!["a".to_owned(), "b".to_owned()])
+                );
+            }
+        }
+    }
+
+    // The signature table looks at each function a bounded number of times,
+    // however many the file holds: twice the functions cost at most twice
+    // the steps. Each declaration, also one nested in another's body, finds
+    // its own signature, and a container finds the first function in it.
+    #[test]
+    fn the_signature_table_is_one_pass_over_the_file() {
+        let steps = |n: usize| {
+            let src: String = (0..n)
+                .map(|i| {
+                    format!("fn f{i}(a: T, b: T) T {{ const S = struct {{ fn g{i}() void {{}} }}; _ = S; return a; }}\n")
+                })
+                .collect();
+            let facts = read(src.as_bytes()).unwrap();
+            assert_eq!(facts.signatures.len(), 2 * n);
+            let ids: Vec<String> = (0..n)
+                .flat_map(|i| [format!("f{i}"), format!("S{i}"), format!("g{i}")])
+                .collect();
+            let mut symbols = vec![];
+            for (i, pair) in facts.signatures.chunks(2).enumerate() {
+                let (outer, inner) = (&pair[0].0, &pair[1].0);
+                let s = src[outer.clone()].find("struct").unwrap() + outer.start;
+                symbols.push((ids[3 * i].as_str(), outer.clone()));
+                symbols.push((ids[3 * i + 1].as_str(), s..inner.end + 2));
+                symbols.push((ids[3 * i + 2].as_str(), inner.clone()));
+            }
+            let mut steps = 0;
+            let table = facts.signature_table(&symbols, &mut steps);
+            for i in 0..n {
+                assert_eq!(table[ids[3 * i].as_str()], 2 * i);
+                assert_eq!(table[ids[3 * i + 1].as_str()], 2 * i + 1);
+                assert_eq!(table[ids[3 * i + 2].as_str()], 2 * i + 1);
+            }
+            steps
+        };
+        let (small, large) = (steps(2_000), steps(4_000));
+        assert!(large <= 2 * small + 2, "{small} {large}");
+    }
+}

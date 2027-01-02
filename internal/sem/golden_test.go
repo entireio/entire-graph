@@ -606,13 +606,13 @@ var goldenFixtures = []string{
 
 func TestProviderGoldenSnapshots(t *testing.T) {
 	// Only Rust defines the reference, including when regenerating with -update.
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+
 	for _, name := range goldenFixtures {
 		t.Run(name, func(t *testing.T) {
 			got := buildFixtureNDJSON(t, name)
 			goldenPath := filepath.Join("testdata", "fixtures", name+".ndjson.golden")
 			if name == "multilang-relations" {
-				checkSessionDeclaration(t, got, true)
+				checkSessionDeclaration(t, got)
 				goldenPath = filepath.Join("testdata", "rust-multilang-relations.ndjson.golden")
 			}
 			if *updateGolden {
@@ -633,7 +633,7 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 }
 
 // Keep the declaration and its false call distinct even during -update.
-func checkSessionDeclaration(t *testing.T, stream string, rust bool) {
+func checkSessionDeclaration(t *testing.T, stream string) {
 	t.Helper()
 	const prefix = "local/multilang-relations:Kotlin:Session.kt:"
 	constructors, calls := 0, 0
@@ -654,27 +654,12 @@ func checkSessionDeclaration(t *testing.T, stream string, rust bool) {
 			calls++
 		}
 	}
-	if rust && (constructors != 1 || calls != 0) || !rust && (constructors != 0 || calls != 1) {
-		t.Fatalf("Rust=%t: got %d Session constructor declarations and %d constructions from Session.token", rust, constructors, calls)
+	if constructors != 1 || calls != 0 {
+		t.Fatalf("got %d Session constructor declarations and %d constructions from Session.token", constructors, calls)
 	}
 }
 
 // The Kotlin primary constructor contributes extra records in Rust.
-// Keep checking the complete frozen Go stream against its own fixture.
-func TestGoMultilangDeclarations(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	const name = "multilang-relations"
-	want, err := os.ReadFile(filepath.Join("testdata", "fixtures", name+".ndjson.golden"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := buildFixtureNDJSON(t, name)
-	checkSessionDeclaration(t, got, false)
-	if goldenSnapshotRecords(t, got, true) != goldenSnapshotRecords(t, string(want), false) {
-		t.Fatalf("Go fallback differs from the multilang declaration fixture:\n%s", got)
-	}
-}
-
 type goldenFixtureCoverage struct {
 	FixtureCount  int            `json:"fixture_count"`
 	FileLanguages map[string]int `json:"file_languages"`

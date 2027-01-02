@@ -53,7 +53,6 @@ func TestSourceLinesQuotesUndecodableTextAsIs(t *testing.T) {
 // Every command that quotes source shows the decoded text the symbols were
 // parsed from, in committed-tree and working-tree mode alike.
 func TestCommandsDisplayDecodedSource(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := encodedDisplayRepo(t)
 	for _, mode := range [][]string{{"--head"}, nil} {
 		name := "worktree"

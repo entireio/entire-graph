@@ -839,3 +839,25 @@ mod tests {
         assert!(read(&file, None).expect("receiver parse").is_none());
     }
 }
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn damaged_tree_keeps_only_intact_fields() {
+        let mut file = File {
+            language: "Swift".into(),
+            ..File::default()
+        };
+        file.content.extend_from_slice(
+            b"struct Caller { let field = Store(); func f() { let x = Store(); x.save() } }\nfunc broken(",
+        );
+        let facts = read(&file, None).expect("receiver parse").expect("UTF-8");
+        assert!(facts.fields_only);
+        assert_eq!(facts.fields.len(), 1);
+        assert!(facts.calls.is_empty() && facts.bindings.is_empty() && facts.parameters.is_empty());
+        file.content.push(0xff);
+        assert!(read(&file, None).expect("receiver parse").is_none());
+    }
+}

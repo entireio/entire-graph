@@ -548,3 +548,576 @@ impl<'a> Calls<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The CALLS edges, as "from -> to confidence reason", by file and
+    /// qualified name.
+    fn calls(sources: &[(&str, &str)]) -> Vec<String> {
+        let files = sources
+            .iter()
+            .map(|&(path, text)| File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "Zig".into(),
+                content: text.into(),
+                ..Default::default()
+            })
+            .collect();
+        let mut inv = Inventory {
+            files,
+            full: true,
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| {
+                (
+                    s.id.clone(),
+                    format!("{} {}", s.file_path, s.qualified_name),
+                )
+            })
+            .collect();
+        let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());
+        let mut out = vec![];
+        crate::edges::resolve(&inv, &mut |r: Relation| {
+            if r.kind == "CALLS" {
+                out.push(format!(
+                    "{} -> {} {} {}",
+                    name(&r.from_id),
+                    name(&r.to_id),
+                    r.confidence,
+                    r.reason
+                ));
+            }
+        });
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    // The `deinit` and `flush` edges of `caller`, whose own calls to
+    // `init` and `open` other passes resolve.
+    fn from<'a>(all: &'a [String], caller: &str) -> Vec<&'a str> {
+        let needle = format!("lexer.zig {caller} -> ");
+        all.iter()
+            .filter(|r| r.starts_with(&needle))
+            .map(|r| &r[needle.len()..])
+            .filter(|r| r.contains(".deinit ") || r.contains(".flush ") || r.contains(" Make "))
+            .collect()
+    }
+
+    const OTHER: &str = r#"pub const Lexer = struct {
+    pub fn deinit(self: *Lexer) void {
+        _ = self;
+    }
+    pub fn flush(self: *Lexer) void {
+        _ = self;
+    }
+};
+"#;
+
+    const TYPES: &str = r#"const std = @import("std");
+const other = @import("other.zig");
+pub const Lexer = struct {
+    pos: usize,
+    const Self = @This();
+    pub fn init() Lexer {
+        return .{ .pos = 0 };
+    }
+    pub fn open() !Lexer {
+        return .{ .pos = 0 };
+    }
+    pub fn clone(self: *const Self) Self {
+        return self.*;
+    }
+    pub fn deinit(self: *Lexer) void {
+        self.pos = 0;
+    }
+    pub fn reset(self: *Lexer) void {
+        self.deinit();
+    }
+};
+pub const Buffer = struct {
+    len: usize,
+    pub fn init() Buffer {
+        return .{ .len = 0 };
+    }
+    pub fn deinit(self: *Buffer) void {
+        self.len = 0;
+    }
+};
+"#;
+
+    fn run(body: &str) -> Vec<String> {
+        calls(&[
+            ("lexer.zig", &format!("{TYPES}{body}")),
+            ("other.zig", OTHER),
+        ])
+    }
+
+    const DEINIT: &str = "lexer.zig Lexer.deinit";
+
+    // The five shapes of a receiver whose declared type names `Lexer`.
+    #[test]
+    fn each_typed_receiver_binds_the_method_of_its_type() {
+        let all = run(r#"const Parser = struct {
+    lexer: Lexer,
+    pub fn close(self: *Parser) void {
+        self.lexer.deinit();
+    }
+};
+fn param(l: *Lexer) void {
+    l.deinit();
+}
+fn declared() void {
+    var l: Lexer = Lexer.init();
+    l.deinit();
+}
+fn initialised() void {
+    var l = Lexer.init();
+    l.deinit();
+}
+fn imported(l: *other.Lexer, k: *const other.Lexer) void {
+    l.deinit();
+    k.deinit();
+}
+"#);
+        let want = |to: &str, why: &str| format!("{to} {why}");
+        assert_eq!(
+            from(&all, "Parser.close"),
+            [want(
+                &format!("{DEINIT} 0.8"),
+                "method call resolved via typed property receiver"
+            )]
+        );
+        assert_eq!(
+            from(&all, "param"),
+            [want(
+                &format!("{DEINIT} 0.83"),
+                "method call resolved via typed parameter receiver"
+            )]
+        );
+        assert_eq!(
+            from(&all, "declared"),
+            [want(
+                &format!("{DEINIT} 0.85"),
+                "method call resolved via inferred receiver type"
+            )]
+        );
+        assert_eq!(
+            from(&all, "initialised"),
+            [want(
+                &format!("{DEINIT} 0.77"),
+                "method call resolved via assigned returned receiver type"
+            )]
+        );
+        assert_eq!(
+            from(&all, "imported"),
+            [want(
+                "other.zig Lexer.deinit 0.83",
+                "method call resolved via typed parameter receiver"
+            )]
+        );
+        // `self.m()` keeps the enclosing type's rule.
+        assert_eq!(
+            from(&all, "Lexer.reset"),
+            [format!(
+                "{DEINIT} 0.9 method call on this/self resolved to the enclosing type"
+            )]
+        );
+    }
+
+    fn targets<'a>(all: &'a [String], caller: &str) -> Vec<&'a str> {
+        from(all, caller)
+            .into_iter()
+            .map(|r| r.split(" 0.").next().unwrap())
+            .collect()
+    }
+
+    // Two types with a method of the same name are told apart by the
+    // receiver's type: `Buffer` from `Lexer`, and the `Lexer` of another
+    // file from this one's.
+    #[test]
+    fn the_receiver_type_tells_namesakes_apart() {
+        let all = run(r#"const Parser = struct {
+    buf: Buffer,
+    far: *other.Lexer,
+    pub fn close(self: *Parser) void {
+        self.buf.deinit();
+    }
+    pub fn drop(self: *Parser) void {
+        self.far.deinit();
+    }
+};
+fn param(b: *Buffer) void {
+    b.deinit();
+}
+fn local() void {
+    var b = Buffer.init();
+    b.deinit();
+}
+const L = other;
+fn aliased(l: L.Lexer) void {
+    l.deinit();
+}
+"#);
+        assert_eq!(targets(&all, "Parser.close"), ["lexer.zig Buffer.deinit"]);
+        assert_eq!(targets(&all, "Parser.drop"), ["other.zig Lexer.deinit"]);
+        assert_eq!(targets(&all, "param"), ["lexer.zig Buffer.deinit"]);
+        assert_eq!(targets(&all, "local"), ["lexer.zig Buffer.deinit"]);
+        assert_eq!(targets(&all, "aliased"), ["other.zig Lexer.deinit"]);
+    }
+
+    // Through pointers and optionals: `.?`, a capture, `.*`, `?*T` fields.
+    #[test]
+    fn pointers_and_optionals_reach_the_type() {
+        let all = run(r#"const Parser = struct {
+    next: ?*Lexer,
+    pub fn close(self: *Parser) void {
+        self.next.?.deinit();
+    }
+};
+fn unwrap(o: ?*Lexer) void {
+    o.?.deinit();
+}
+fn capture(o: ?*Lexer) void {
+    if (o) |x| x.deinit();
+}
+fn loop(o: ?Lexer) void {
+    while (o) |*x| {
+        x.deinit();
+    }
+}
+fn deref(p: *Lexer) void {
+    p.*.deinit();
+}
+fn unwrapped() !void {
+    const t = try Lexer.open();
+    t.deinit();
+}
+fn caught() void {
+    const t = Lexer.open() catch unreachable;
+    t.deinit();
+}
+fn literal() void {
+    const s = Lexer{ .pos = 1 };
+    s.deinit();
+}
+fn copied(l: *Lexer) void {
+    var c = l;
+    c.deinit();
+}
+fn returned(l: *Lexer) void {
+    var c = l.clone();
+    c.deinit();
+}
+"#);
+        for caller in [
+            "Parser.close",
+            "unwrap",
+            "capture",
+            "loop",
+            "deref",
+            "unwrapped",
+            "caught",
+            "literal",
+            "copied",
+            "returned",
+        ] {
+            assert!(
+                targets(&all, caller).contains(&DEINIT),
+                "{caller}: {:?}",
+                from(&all, caller)
+            );
+        }
+    }
+
+    // A type outside the repository, a known type that lacks the method,
+    // or a value whose layers a method call does not reach through: no
+    // edge.
+    #[test]
+    fn an_outside_or_lacking_type_gives_no_edge() {
+        let all = run(r#"fn outside(a: std.mem.Allocator) void {
+    a.deinit();
+}
+fn lacking(l: *Lexer, v: Lexer) void {
+    l.flush();
+    v.flush();
+}
+fn wrapped(o: ?*Lexer) void {
+    o.deinit();
+}
+"#);
+        for caller in ["outside", "lacking", "wrapped"] {
+            assert_eq!(from(&all, caller), Vec::<&str>::new(), "{caller}");
+        }
+    }
+
+    // A receiver whose type the tree cannot read keeps the edges the text
+    // receiver scan gives without this pass: none for most, and the
+    // scan's own edge where it binds one, as for a package's type.
+    #[test]
+    fn an_unknown_type_keeps_the_text_scan_result() {
+        let all = run(r#"const pkg = @import("pkg");
+fn generic(x: anytype, comptime T: type, v: T) void {
+    x.deinit();
+    v.deinit();
+}
+fn slices(items: []Lexer, many: [*]Lexer) void {
+    items[0].deinit();
+    many[0].deinit();
+    for (items) |it| it.deinit();
+}
+fn Make(comptime T: type) T {
+    return undefined;
+}
+fn instance() void {
+    var m = Make(Lexer);
+    m.deinit();
+}
+fn package(l: pkg.Lexer) void {
+    l.deinit();
+}
+"#);
+        for caller in ["generic", "slices"] {
+            assert_eq!(from(&all, caller), Vec::<&str>::new(), "{caller}");
+        }
+        assert_eq!(targets(&all, "instance"), ["lexer.zig Make"]);
+        assert_eq!(
+            from(&all, "package"),
+            [format!(
+                "{DEINIT} 0.83 method call resolved via typed parameter receiver"
+            )]
+        );
+    }
+
+    // A whole file is a type: `@import("Tok.zig")` names one, as does
+    // `@This()` at its file level; its file-level functions are its
+    // methods and its file-level fields its fields. The first edge to a
+    // target is the one kept, so the call binds as a typed receiver, never
+    // as a bare name of a file-level function.
+    #[test]
+    fn a_file_is_a_type() {
+        let tok = r#"const Self = @This();
+const Lexer = @import("lexer.zig").Lexer;
+pos: usize,
+lexer: Lexer,
+pub fn deinit(self: *Self) void {
+    self.pos = 0;
+}
+fn own(o: *Self) void {
+    o.deinit();
+    o.lexer.deinit();
+}
+"#;
+        let user = r#"const Tok = @import("Tok.zig");
+const Lexer = @import("lexer.zig").Lexer;
+fn viaFile(t: *Tok) void {
+    t.deinit();
+}
+fn viaType(l: *Lexer) void {
+    l.deinit();
+}
+fn lacking(t: *Tok) void {
+    t.flush();
+}
+"#;
+        let all = calls(&[("lexer.zig", TYPES), ("Tok.zig", tok), ("user.zig", user)]);
+        // Each target once: the direct call pass binds a file-level name too.
+        let of = |caller: &str| -> Vec<&str> {
+            let mut to: Vec<_> = all
+                .iter()
+                .filter(|r| r.starts_with(caller))
+                .map(|r| r.split(" 0.").next().unwrap())
+                .collect();
+            to.dedup();
+            to
+        };
+        assert!(
+            all.iter().any(|r| r
+                == "user.zig viaFile -> Tok.zig deinit 0.83 method call resolved via typed parameter receiver"),
+            "{all:?}"
+        );
+        assert_eq!(
+            of("user.zig viaFile -> "),
+            ["user.zig viaFile -> Tok.zig deinit"]
+        );
+        assert_eq!(of("user.zig lacking -> "), Vec::<&str>::new());
+        // `self.deinit()` keeps the rule for `self`, and neither it nor a
+        // call on a value of a known type is a call of the file-level
+        // function of the same name.
+        assert_eq!(
+            of("lexer.zig Lexer.reset -> "),
+            ["lexer.zig Lexer.reset -> lexer.zig Lexer.deinit"]
+        );
+        assert!(
+            all.iter().any(|r| r
+                == "lexer.zig Lexer.reset -> lexer.zig Lexer.deinit 0.9 method call on this/self resolved to the enclosing type"),
+            "{all:?}"
+        );
+        assert_eq!(
+            of("user.zig viaType -> "),
+            ["user.zig viaType -> lexer.zig Lexer.deinit"]
+        );
+        assert_eq!(
+            of("Tok.zig own -> "),
+            [
+                "Tok.zig own -> Tok.zig deinit",
+                "Tok.zig own -> lexer.zig Lexer.deinit"
+            ]
+        );
+    }
+
+    // `self.m()` in an enum, whose members are functions the rule for
+    // `self` does not look up, binds as a typed receiver; in a struct the
+    // rule for `self` keeps it.
+    #[test]
+    fn self_in_an_enum_binds_its_member_function() {
+        let all = calls(&[(
+            "lexer.zig",
+            r#"const Color = enum {
+    red,
+    pub fn score(self: Color) i32 {
+        _ = self;
+        return 1;
+    }
+    pub fn reset(self: Color) i32 {
+        return self.score();
+    }
+};
+"#,
+        )]);
+        let reset: Vec<_> = all
+            .iter()
+            .filter(|r| r.contains("reset -> "))
+            .map(|r| r.rsplit(" -> ").next().unwrap())
+            .collect();
+        assert_eq!(
+            reset,
+            ["lexer.zig score 0.83 method call resolved via typed parameter receiver"],
+            "{all:?}"
+        );
+    }
+
+    // A method a `usingnamespace` in the type brings in binds; a call in a
+    // function nested in another is the nested function's own.
+    #[test]
+    fn usingnamespace_methods_and_nested_functions() {
+        let all = calls(&[(
+            "lexer.zig",
+            r#"const Mixin = struct {
+    pub fn deinit(self: *Lexer) void {
+        _ = self;
+    }
+};
+pub const Lexer = struct {
+    pub usingnamespace Mixin;
+};
+pub const Buffer = struct {
+    pub fn deinit(self: *Buffer) void {
+        _ = self;
+    }
+};
+fn outer(l: *Lexer) void {
+    const Inner = struct {
+        fn run(b: *Buffer) void {
+            b.deinit();
+        }
+    };
+    _ = Inner;
+    l.deinit();
+}
+"#,
+        )]);
+        assert_eq!(targets(&all, "outer"), ["lexer.zig Mixin.deinit"]);
+        let run: Vec<_> = all
+            .iter()
+            .filter(|r| r.contains("run -> "))
+            .map(|r| {
+                r.split(" 0.")
+                    .next()
+                    .unwrap()
+                    .rsplit(" -> ")
+                    .next()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(run, ["lexer.zig Buffer.deinit"], "{all:?}");
+    }
+
+    // A method a type declares as an alias of a function binds to that
+    // function, through an alias of an alias too; an alias whose target
+    // the tree cannot decide gives no edge; and two types whose aliases
+    // share a name are told apart by the receiver's type.
+    #[test]
+    fn an_alias_method_binds_to_the_function_it_names() {
+        let all = calls(&[(
+            "lexer.zig",
+            r#"const ext = @import("ext");
+const Impl = struct {
+    pub fn cleanup(self: *Lexer) void {
+        _ = self;
+    }
+    pub fn release(self: *Buffer) void {
+        _ = self;
+    }
+};
+pub const Lexer = struct {
+    pub const deinit = Impl.cleanup;
+    pub const close = deinit;
+    pub const drop = ext.drop;
+    pub const lost = missing.lost;
+    pub const kind = Buffer;
+    pub fn reset(self: *Lexer) void {
+        self.deinit();
+    }
+};
+pub const Buffer = struct {
+    pub const deinit = Impl.release;
+};
+fn drop() void {}
+fn lost() void {}
+fn kind() void {}
+fn viaAlias(l: *Lexer) void {
+    l.deinit();
+}
+fn viaChain(l: *Lexer) void {
+    l.close();
+}
+fn viaPackage(l: *Lexer) void {
+    l.drop();
+}
+fn viaMissing(l: *Lexer) void {
+    l.lost();
+}
+fn viaType(l: *Lexer) void {
+    l.kind();
+}
+fn viaBuffer(b: *Buffer) void {
+    b.deinit();
+}
+"#,
+        )]);
+        let to = |caller: &str| -> Vec<&str> {
+            let needle = format!("lexer.zig {caller} -> ");
+            all.iter()
+                .filter(|r| r.starts_with(&needle))
+                .map(|r| r[needle.len()..].split(" 0.").next().unwrap())
+                .collect()
+        };
+        assert_eq!(to("viaAlias"), ["lexer.zig Impl.cleanup"], "{all:?}");
+        assert_eq!(to("viaChain"), ["lexer.zig Impl.cleanup"], "{all:?}");
+        assert_eq!(to("Lexer.reset"), ["lexer.zig Impl.cleanup"], "{all:?}");
+        assert_eq!(to("viaBuffer"), ["lexer.zig Impl.release"], "{all:?}");
+        for caller in ["viaPackage", "viaMissing", "viaType"] {
+            assert_eq!(to(caller), Vec::<&str>::new(), "{caller}: {all:?}");
+        }
+    }
+}

@@ -1,4 +1,9 @@
-# Incremental comparisons
+# Historical incremental comparisons
+
+The following notes describe the pre-switch development tree. The old
+comparison commands require its separate implementations. Do not use them
+with current binaries. Current checks use the independent public reference
+in [the fixture workflow](../phase1/README.md) and incremental index tests.
 
 ## Gin pilot
 

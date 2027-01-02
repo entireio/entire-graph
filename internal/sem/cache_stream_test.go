@@ -433,9 +433,7 @@ func TestPreindexPersistedEntryEquivalentToLegacyEncoding(t *testing.T) {
 }
 
 func TestRattleSnapshotRelationHeaders(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Rattle uses the Rust companion")
-	}
+
 	repo := aliasGrepFixture(t, map[string]string{"lib.RT": "fn target() {}\n", "other.rs": "fn other() {}\n"})
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {

@@ -16,7 +16,7 @@ fn blank(bytes: &mut [u8]) {
 }
 
 pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
-    parse_views(path, src, crate::next::selected("EJS"))
+    parse_views(path, src, true)
 }
 
 fn parse_views(path: &str, src: &[u8], calls: bool) -> Parsed {

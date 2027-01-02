@@ -497,7 +497,7 @@ fn objc_declarations(
 }
 
 pub(crate) fn parse(file: &File) -> Parsed {
-    parse_view(file, crate::next::selected("Objective-C++"))
+    parse_view(file, true)
 }
 
 fn parse_view(file: &File, recover: bool) -> Parsed {
@@ -637,3 +637,7 @@ fn parse_view(file: &File, recover: bool) -> Parsed {
     }
     parsed
 }
+
+#[cfg(test)]
+#[path = "../../../syntax/c_family/objcpp/tests.rs"]
+mod tests;

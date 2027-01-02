@@ -3832,7 +3832,12 @@ func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, s
 	// slot: truncating first let a lexicographically earlier handler that was
 	// already covered consume the only budget there was, and the handler that
 	// actually needed bridging was never reached.
-	handlers = unplacedRegistrationHandlers(handlers, placedRegistrationHandlers(handlers, selected, source.read))
+	parser, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		return selected
+	}
+	defer parser.abort()
+	handlers = unplacedRegistrationHandlers(handlers, placedRegistrationHandlers(ctx, parser, handlers, selected, source.read))
 	if len(handlers) > budget {
 		handlers = handlers[:budget]
 	}
@@ -3873,7 +3878,7 @@ func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, s
 			continue
 		}
 		parsed++
-		defined := topLevelFunctionNames(filePath, content)
+		defined := topLevelFunctionNames(ctx, parser, filePath, content)
 		for _, handler := range handlers {
 			if placed[handler] || !defined[handler] {
 				continue
@@ -3901,8 +3906,11 @@ func bridgeRegistrationHandlerFiles(ctx context.Context, source sourceContext, s
 // to share the name is a different symbol, and accepting one would mark the
 // handler placed, spend a slot on the wrong file, and hide the real definition
 // that a later path would have supplied.
-func topLevelFunctionNames(path, content string) map[string]bool {
-	entities, _ := (TreeSitterParser{}).Parse(path, content)
+func topLevelFunctionNames(ctx context.Context, parser *changeParser, path, content string) map[string]bool {
+	entities, _, status, err := parser.parse(ctx, path, content)
+	if err != nil || status.Partial {
+		return nil
+	}
 	names := make(map[string]bool, len(entities))
 	for _, entity := range entities {
 		if entity.Kind != "function" || entity.Local {
@@ -3915,7 +3923,7 @@ func topLevelFunctionNames(path, content string) map[string]bool {
 
 // placedRegistrationHandlers reports which handlers the already-selected files
 // define, so the bridge neither re-adds their file nor spends budget on them.
-func placedRegistrationHandlers(handlers, selected []string, read contentReader) map[string]bool {
+func placedRegistrationHandlers(ctx context.Context, parser *changeParser, handlers, selected []string, read contentReader) map[string]bool {
 	route := newLanguageRouter()
 	placed := make(map[string]bool, len(handlers))
 	for _, filePath := range selected {
@@ -3939,7 +3947,7 @@ func placedRegistrationHandlers(handlers, selected []string, read contentReader)
 		if !candidate {
 			continue
 		}
-		defined := topLevelFunctionNames(filePath, content)
+		defined := topLevelFunctionNames(ctx, parser, filePath, content)
 		for _, handler := range handlers {
 			if defined[handler] {
 				placed[handler] = true

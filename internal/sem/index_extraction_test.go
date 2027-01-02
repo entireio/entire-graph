@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/entireio/entire-graph/internal/identity"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -17,7 +18,6 @@ import (
 // Each step starts from the previous step's index. The force build writes to
 // its own directory so it can never repair state needed by the next step.
 func TestIndexExtractionAcrossCommitsAndBranches(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
 	// Exercise both the growing cache and a trim while the previous reader is open.
 	t.Setenv(searchStoreKeepEnv, "2")
@@ -113,10 +113,9 @@ import greet from './lib'
 	}
 }
 
-// A family selection owns its complete index, extraction pack and store.
+// The index profile scopes the extraction pack and store.
 // Editing a callee must relink even a caller restored from a file-local frame.
 func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
 	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
 	write(t, repo, "app.go", "package app\nfunc Caller() { Target() }\n")
@@ -134,7 +133,6 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 	}
 	index := func(route, cache string, force, wantHit bool, wantReuse int) ProviderSnapshot {
 		t.Helper()
-		t.Setenv(nextEnv, route)
 		options := opts
 		options.ForceRebuild = force
 		snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, options, cache)
@@ -143,10 +141,8 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 		}
 		return snap
 	}
-	index("off", dir, false, false, 0)
-	index("go,rust", dir, false, false, 0)
-	index("rust,go", dir, false, true, 3)
-	base := index("go", dir, false, false, 0)
+	base := index("cold", dir, false, false, 0)
+	index("warm", dir, false, true, 3)
 	var target string
 	for _, s := range base.Symbols {
 		if s.Name == "Target" {
@@ -166,7 +162,7 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 	}
 	write(t, repo, "target.go", "package app\nfunc Renamed() {}\n")
 	ancestorTestCommit(t, repo, "rename target")
-	updated := index("go", dir, false, false, 2)
+	updated := index("edit", dir, false, false, 2)
 	if len(misses) != 1 || misses[0].Path != "target.go" || callsTarget(updated) {
 		t.Fatalf("stale call or wrong extraction reused, misses=%v", misses)
 	}
@@ -177,18 +173,16 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 		t.Fatalf("expected reused store rows, got %+v", store)
 	}
 	fresh := t.TempDir()
-	index("go", fresh, true, false, 0)
+	index("fresh", fresh, true, false, 0)
 	compareIndexWithForce(t, dir, fresh)
 	checkRoutedIndexReplay(t, repo, dir, version, updated.Header)
 }
 
 // The reader's source never changes. Only a change to the inferred field
-// type should invalidate its links on the Python family route.
+// type should invalidate its links in Python.
 func TestIndexPythonFieldProviderEdit(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	for _, route := range []string{"off", "python", "all"} {
-		t.Run(route, func(t *testing.T) {
-			t.Setenv(nextEnv, route)
+	{
+		t.Run("python", func(t *testing.T) {
 			repo, dir := cacheTestRepo(t), t.TempDir()
 			// Keep only the two Python files in the index.
 			if err := os.Remove(filepath.Join(repo, "app.go")); err != nil {
@@ -230,7 +224,7 @@ class Box:
 				if len(targets) != 1 || !strings.HasSuffix(targets[0], ":field:"+step.kind+".title") {
 					t.Fatalf("step %d targets=%v", i, targets)
 				}
-				if route != "off" && i > 0 && (stats.ResolutionFallback || stats.FilesResolved != step.resolved) {
+				if i > 0 && (stats.ResolutionFallback || stats.FilesResolved != step.resolved) {
 					t.Fatalf("step %d resolution=%+v", i, stats)
 				}
 				checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
@@ -242,10 +236,8 @@ class Box:
 // A module with no fields can change the receiver in an unchanged reader.
 // Keep both imports and the width of the alias fixed across the edit.
 func TestIndexPythonFieldlessAliasEdit(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	for _, route := range []string{"off", "python", "all"} {
-		t.Run(route, func(t *testing.T) {
-			t.Setenv(nextEnv, route)
+	{
+		t.Run("python", func(t *testing.T) {
 			repo, dir := cacheTestRepo(t), t.TempDir()
 			const version = "python-alias"
 			write(t, repo, "typeset.py", "class Item: title = 1\nclass Peer: title = 2\n")
@@ -298,8 +290,6 @@ func checkRoutedIndexReplay(t *testing.T, repo, dir, version string, header Snap
 }
 
 func TestRoutedIndexResolutionNegativeLookup(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "all")
 	t.Setenv(searchStoreEnv, "1")
 	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
 	// app.go contains a call to Beta. Its unrelated fragment should survive
@@ -348,11 +338,9 @@ func TestRoutedIndexResolutionNegativeLookup(t *testing.T) {
 // The impl and both candidate types stay unchanged. Only the sibling
 // re-export tells us which Calls owns drive and receives self.other().
 func TestIndexRustImplFollowsSiblingReexport(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
-	for _, route := range []string{"off", "rust", "all"} {
-		t.Run(route, func(t *testing.T) {
-			t.Setenv(nextEnv, route)
+	{
+		t.Run("rust", func(t *testing.T) {
 			repo, dir := cacheTestRepo(t), t.TempDir()
 			git(t, repo, "rm", "app.go")
 			write(t, repo, "src/lib.rs", "pub mod a; pub mod b; pub mod export; pub mod actions;\n")
@@ -398,8 +386,6 @@ impl Calls { pub fn drive(&self) { self.other(); } }
 // rustc MIR retains both calls when a sibling function defines its own
 // dbg! macro. A third spelling exercises another previously unseen tree.
 func TestRoutedIndexRustLocalMacroRename(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "rust")
 	t.Setenv(searchStoreEnv, "1")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	git(t, repo, "rm", "app.go")
@@ -442,8 +428,6 @@ pub fn test_it() { dbg!(Cup::make().sip()); }
 // A Bash script lookup depends on the entire path, including punctuation.
 // Deletion invalidates the positive lookup, recreation the negative one.
 func TestRoutedIndexBashPythonScriptReappears(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "all")
 	t.Setenv(searchStoreEnv, "1")
 	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
 	git(t, repo, "rm", "app.go")
@@ -482,8 +466,6 @@ func TestRoutedIndexBashPythonScriptReappears(t *testing.T) {
 }
 
 func TestRoutedIndexResolutionMissingFragment(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "go")
 	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
 	const version = "routed-missing"
 	var resolution IndexResolutionStats
@@ -539,7 +521,6 @@ func TestRoutedIndexResolutionInvalidationKeepsFacts(t *testing.T) {
 }
 
 func TestIndexExtractionCorruptPack(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	var reused int
 	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
@@ -567,7 +548,6 @@ func TestIndexExtractionCorruptPack(t *testing.T) {
 }
 
 func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	var reused int
 	var misses []IndexMiss
@@ -672,7 +652,6 @@ func compareIndexWithForce(t *testing.T, dir, fresh string) string {
 
 // Repeatable random walks with forced builds isolated from the next step.
 func TestIndexResolutionAcrossCommits(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
 	for _, seed := range []uint64{17, 93} {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
@@ -809,7 +788,6 @@ func TestIndexResolutionAcrossCommits(t *testing.T) {
 // GDScript calls without a parsed file changing. Editing it must re-resolve,
 // so the incremental index equals a forced rebuild at every step.
 func TestIndexResolutionFollowsGodotProjectFile(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "game/main.gd", "extends Node\nfunc run():\n\tGameState.save()\n")
@@ -862,7 +840,6 @@ func TestIndexResolutionFollowsGodotProjectFile(t *testing.T) {
 }
 
 func TestIndexResolutionMissingFragment(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	t.Setenv(searchStoreEnv, "1")
 	var stats IndexResolutionStats
@@ -974,7 +951,6 @@ func TestIndexResolutionOverflowExcludesWholeFile(t *testing.T) {
 }
 
 func TestIndexResolutionPackageTarget(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "go.mod", "module example.com/m\n")
@@ -1029,7 +1005,6 @@ func TestIndexResolutionPackageTarget(t *testing.T) {
 // Interrupt before the companion sends its final declaration stream. Only
 // completed, diagnostic-free files may survive the interrupted attempt.
 func TestInterruptedIndexResume(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
 	repo := cacheTestRepo(t)
 	for i := range 15 {
@@ -1261,203 +1236,39 @@ func TestPartialIndexAllowsBoundedSelection(t *testing.T) {
 	}
 }
 
-// Implicit search and focused lookups share the explicit index for their route.
-// The presence of another route's warm index must never count as a hit.
-func TestRoutedLookupCacheIsolation(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+// Both exact and focused lookups must reject a descriptor from before the switch.
+func TestCoreUpgradeStoreIsolation(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
 	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
-	const version = "routed-lookup"
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
-	for _, name := range []string{"BeforeEdit", "AfterEdit"} {
-		write(t, repo, "lookup.go", "package app\nfunc "+name+"() {}\n")
-		ancestorTestCommit(t, repo, name)
-		for _, route := range []string{"off", "go,rust", "go", "all", "rust,go"} {
-			t.Setenv(nextEnv, route)
-			snap, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir)
-			if err != nil || hit != (route == "rust,go") || !hasSymbolNamed(snap.Symbols, name) {
-				t.Fatalf("index %s %q: hit=%v err=%v", route, name, hit, err)
-			}
-			got, err := SearchRepository(ctx, repo, version, name, SearchOptions{
-				Profile: ProfileFull, TopK: 5, CacheDir: dir,
-			})
-			if err != nil || !got.Stats.IndexCacheHit || len(got.Results) == 0 || got.Results[0].SymbolName != name {
-				t.Fatalf("warm search %s %q: hit=%v results=%v err=%v", route, name, got.Stats.IndexCacheHit, got.Results, err)
-			}
-			lookup, hit, err := LoadOrBuildProviderSnapshot(ctx, repo, version, opts, dir, false)
-			if err != nil || !hit || !hasSymbolNamed(lookup.Symbols, name) {
-				t.Fatalf("warm lookup %s %q: hit=%v err=%v", route, name, hit, err)
-			}
+	const version = "upgrade"
+	previous := identity.Current()
+	previous.Core = "97"
+	func() {
+		defer identity.SetForTest(previous)()
+		if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
+			t.Fatalf("seed: hit=%v err=%v", hit, err)
 		}
+	}()
+	if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
+		t.Fatalf("stale store: %v", err)
 	}
-}
-
-func TestRoutedStoreDescriptorIsolation(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(searchStoreEnv, "1")
-	ctx, repo := t.Context(), cacheTestRepo(t)
-	const version = "routed-store"
-	opts := ProviderSnapshotOptions{Profile: ProfileFull}
-	for _, routes := range [][]string{{"off", "go", "all"}, {"go", "all", "off"}} {
-		dir := t.TempDir()
-		var canonical SearchStoreDescriptor
-		paths := make(map[string]string)
-		for _, route := range routes {
-			t.Setenv(nextEnv, route)
-			if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
-				t.Fatalf("unbuilt store %s: %v", route, err)
-			}
-			if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
-				t.Fatalf("unbuilt context %s: %v", route, err)
-			}
-			if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
-				t.Fatalf("cold index %s: hit=%v error=%v", route, hit, err)
-			}
-			got, err := DescribeSearchStore(ctx, repo, version, dir, opts)
-			if err != nil {
-				t.Fatalf("store %s: %v", route, err)
-			}
-			if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); err != nil {
-				t.Fatalf("context %s: %v", route, err)
-			}
-			if previous, ok := paths[got.Path]; ok || got.Path == "" {
-				t.Fatalf("route %s shares path %q with %s", route, got.Path, previous)
-			}
-			paths[got.Path] = route
-			entries, err := os.ReadDir(filepath.Dir(got.Path))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, entry := range entries {
-				if !searchStoreSidecarName(entry.Name()) {
-					continue
-				}
-				if _, ok := paths[filepath.Join(filepath.Dir(got.Path), entry.Name())]; !ok {
-					t.Fatalf("route %s published an extra descriptor: %s", route, entry.Name())
-				}
-			}
-			// The physical store belongs to this route. Equal records must
-			// still describe identical content to external consumers.
-			got.Path = ""
-			if len(paths) == 1 {
-				canonical = got
-			}
-			a, _ := json.Marshal(canonical)
-			b, _ := json.Marshal(got)
-			if !bytes.Equal(a, b) {
-				t.Fatalf("store %s: got %s want %s", route, b, a)
-			}
+	if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
+		t.Fatalf("stale context: %v", err)
+	}
+	for _, warm := range []bool{false, true} {
+		if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit != warm {
+			t.Fatalf("current hit=%v err=%v", hit, err)
 		}
-	}
-}
-
-func TestRoutedStoreProtectsExistingDescriptor(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(searchStoreEnv, "1")
-	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
-	const version = "routed-store-preserve"
-	opts := ProviderSnapshotOptions{Profile: ProfileFull}
-	t.Setenv(nextEnv, "off")
-	if _, _, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil {
-		t.Fatal(err)
-	}
-	ordinary, err := DescribeSearchStore(ctx, repo, version, dir, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Simulate unrelated contents at the public path. A routed command
-	// must neither replace the file nor hand out the unusable path.
-	sentinel := []byte("invalid store")
-	if err := os.WriteFile(ordinary.Path, sentinel, 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(nextEnv, "all")
-	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
-		t.Fatalf("routed hit=%v error=%v", hit, err)
-	}
-	got, err := DescribeSearchStore(ctx, repo, version, dir, opts)
-	if err != nil || got.Path == ordinary.Path || got.EntryDigest != ordinary.EntryDigest {
-		t.Fatalf("routed descriptor %+v error=%v", got, err)
-	}
-	if data, err := os.ReadFile(ordinary.Path); err != nil || !bytes.Equal(data, sentinel) {
-		t.Fatalf("ordinary store changed: %v", err)
-	}
-}
-
-func TestRoutedStoreDoesNotPublishOrdinaryIndex(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(searchStoreEnv, "1")
-	t.Setenv(nextEnv, "all")
-	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
-	const version = "routed-store-disabled"
-	opts := ProviderSnapshotOptions{Profile: ProfileFull}
-	if _, _, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(nextEnv, "off")
-	t.Setenv(searchStoreEnv, "0")
-	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
-		t.Fatalf("ordinary index: hit=%v err=%v", hit, err)
-	}
-	for _, enabled := range []string{"0", "1"} {
-		t.Setenv(searchStoreEnv, enabled)
-		if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
-			t.Fatalf("ordinary store enabled=%s: %v", enabled, err)
-		}
-		if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
-			t.Fatalf("ordinary context enabled=%s: %v", enabled, err)
-		}
-	}
-	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || !hit {
-		t.Fatalf("repair: hit=%v err=%v", hit, err)
 	}
 	if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// An ordinary gzip entry without a store must neither block a routed
-// descriptor nor become readable through the routed store.
-func TestRoutedStoreFollowsDisabledOrdinaryIndex(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	ctx, repo, dir := t.Context(), cacheTestRepo(t), t.TempDir()
-	const version = "routed-store-disabled-first"
-	opts := ProviderSnapshotOptions{Profile: ProfileFull}
-	t.Setenv(nextEnv, "off")
-	t.Setenv(searchStoreEnv, "0")
-	if _, _, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(searchStoreEnv, "1")
-	t.Setenv(nextEnv, "go,python")
-	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || hit {
-		t.Fatalf("routed hit=%v err=%v", hit, err)
-	}
-	got, err := DescribeSearchStore(ctx, repo, version, dir, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(nextEnv, "off")
-	if _, err := DescribeSearchStore(ctx, repo, version, dir, opts); !errors.Is(err, ErrSearchStoreMissing) {
-		t.Fatalf("ordinary store used routed sidecar: %v", err)
-	}
-	if _, err := LoadSearchStoreContext(ctx, repo, version, dir, "store", opts, 3, 3, 3); !errors.Is(err, ErrSearchStoreMissing) {
-		t.Fatalf("ordinary context used routed sidecar: %v", err)
-	}
-	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, opts, dir); err != nil || !hit {
-		t.Fatalf("repair hit=%v err=%v", hit, err)
-	}
-	want, err := DescribeSearchStore(ctx, repo, version, dir, opts)
-	if err != nil || got.Path == want.Path || got.EntryDigest != want.EntryDigest {
-		t.Fatalf("routed %q vs ordinary %q: %v", got.Path, want.Path, err)
-	}
-}
-
 // Exercise the retention pass with two different trees and profiles.
 // Each publication must occupy only one history slot.
 func TestRoutedStoreKeepsAncestor(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "go,python")
 	t.Setenv(searchStoreKeepEnv, "2")
 	repo, dir := ancestorTestRepo(t), t.TempDir()
 	ancestorTestBuildStore(t, repo, dir, ancestorTestVersion, ancestorTestOptions)
@@ -1473,19 +1284,16 @@ func TestRoutedStoreKeepsAncestor(t *testing.T) {
 	if err != nil || got.Stale == nil || got.Stale.AncestorCommit != first {
 		t.Fatalf("stale=%+v err=%v", got.Stale, err)
 	}
-	for _, route := range []string{"off", "go", "all"} {
-		t.Setenv(nextEnv, route)
-		if _, err := query(); !errors.Is(err, ErrSearchStoreMissing) {
-			t.Fatalf("cross-route ancestor %s: %v", route, err)
-		}
+	defer identity.SetForTest(bumped("core"))()
+	if _, err := query(); !errors.Is(err, ErrSearchStoreMissing) {
+		t.Fatalf("cross-revision ancestor %v", err)
 	}
+
 }
 
 // The source count selects the genuine spool branch. A tiny ordinary index
 // would miss the joint extraction, boundary lookup and publication path.
 func TestRoutedSpoolResolution(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "all")
 	t.Setenv(searchStoreEnv, "1")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	for n := 0; n < 175; n++ {
@@ -1522,8 +1330,6 @@ func TestRoutedSpoolResolution(t *testing.T) {
 }
 
 func TestRoutedIndexRustStandaloneAliases(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "rust")
 	t.Setenv(searchStoreEnv, "1")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	git(t, repo, "rm", "app.go")

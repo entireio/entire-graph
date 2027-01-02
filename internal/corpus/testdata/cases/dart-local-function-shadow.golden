@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
 languages Dart=semantic YAML=semantic
 file "lib/shadow.dart" Dart
 file "pubspec.yaml" YAML
@@ -6,6 +6,7 @@ symbol Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a 1-1 "void helpe
 symbol Dart:lib/shadow.dart:function:outer 3-6 "void outer()"
 symbol Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a#2 4-4 "void helper()" in Dart:lib/shadow.dart:function:outer
 symbol Dart:lib/shadow.dart:function:other 8-10 "void other()"
+symbol YAML:pubspec.yaml:section:name 1-2 "section name"
 CALLS Dart:lib/shadow.dart:function:other -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a exact 0.92 file/symbol
 CALLS Dart:lib/shadow.dart:function:outer -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a#2 exact 0.92 file/symbol
 CONTAINS Dart:lib/shadow.dart:function:outer -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a#2 exact 1 file/symbol
@@ -13,4 +14,5 @@ DEFINES file:lib/shadow.dart -> Dart:lib/shadow.dart:function:helper#sig:f6822f6
 DEFINES file:lib/shadow.dart -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a#2 exact 1 file/symbol
 DEFINES file:lib/shadow.dart -> Dart:lib/shadow.dart:function:other exact 1 file/symbol
 DEFINES file:lib/shadow.dart -> Dart:lib/shadow.dart:function:outer exact 1 file/symbol
-records sha256 6cb39283a0c8f949a147ad113381136f0029e1d369a572c760a47e383483ad46
+DEFINES file:pubspec.yaml -> YAML:pubspec.yaml:section:name exact 1 file/symbol
+records sha256 a98f88be0484f59c3333a4f241ef8ca21b1aad9493202351a009288ad72ba52f

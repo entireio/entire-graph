@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=9 relations=19 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=21 partial_failures=0 completeness=ok
 languages Dart=semantic YAML=semantic
 file "lib/lib.dart" Dart
 file "lib/src/part_a.dart" Dart
@@ -12,7 +12,9 @@ symbol Dart:lib/src/part_a.dart:method:Logging.log 6-6 "void log(String m)" qual
 symbol Dart:lib/src/part_a.dart:class:Service 9-16 "class Service with Logging"
 symbol Dart:lib/src/part_a.dart:method:Service.Service 11-11 "Service(this.repo)" qualified "Service.Service" in Dart:lib/src/part_a.dart:class:Service
 symbol Dart:lib/src/part_a.dart:method:Service.run 12-15 "int run()" qualified "Service.run" in Dart:lib/src/part_a.dart:class:Service
+symbol YAML:pubspec.yaml:section:name 1-2 "section name"
 CALLS Dart:lib/lib.dart:method:Repo.load -> Dart:lib/src/part_a.dart:function:helperInPart import_resolved 0.9 module/symbol
+CALLS Dart:lib/src/part_a.dart:method:Service.run -> Dart:lib/lib.dart:method:Repo.load import_resolved 0.9 module/symbol
 CALLS Dart:lib/src/part_a.dart:method:Service.run -> Dart:lib/src/part_a.dart:method:Logging.log exact 0.92 file/symbol
 CONTAINS Dart:lib/lib.dart:class:Repo -> Dart:lib/lib.dart:method:Repo.load exact 1 file/symbol
 CONTAINS Dart:lib/src/part_a.dart:class:Service -> Dart:lib/src/part_a.dart:method:Service.Service exact 1 file/symbol
@@ -27,8 +29,9 @@ DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Logging.log 
 DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Service.Service exact 1 file/symbol
 DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Service.run exact 1 file/symbol
 DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:trait:Logging exact 1 file/symbol
+DEFINES file:pubspec.yaml -> YAML:pubspec.yaml:section:name exact 1 file/symbol
 IMPLEMENTS Dart:lib/src/part_a.dart:class:Service -> Dart:lib/src/part_a.dart:trait:Logging exact 0.9 file/symbol
 IMPORTS file:lib/lib.dart -> file:lib/src/part_a.dart import_resolved 0.9 module/file
 IMPORTS file:lib/src/part_a.dart -> file:lib/lib.dart import_resolved 0.9 module/file
 USES_TYPE Dart:lib/src/part_a.dart:class:Service -> Dart:lib/lib.dart:class:Repo name_only 0.75 module/symbol
-records sha256 f28cafe185ca7e04ad0729a337a7e5774796ac3b93a54b533cef7ab33b0ef611
+records sha256 a599c06114cf0faec0c38861a0f652bb0f1f4cde1b05c11af12d392756e9d727

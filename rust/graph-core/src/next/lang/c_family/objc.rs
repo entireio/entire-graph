@@ -746,3 +746,92 @@ fn objc_allocation_requires_an_unambiguous_unary_message() {
         ]
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn methods(src: &str) -> Vec<(String, String)> {
+        let parsed = crate::syntax::parse("C.m", "Objective-C", src.as_bytes());
+        parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "method")
+            .map(|e| (e.name.clone(), e.signature.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn methods_are_named_by_their_full_selector_and_keep_their_side() {
+        let found = methods(
+            "@implementation Cache\n- (void)refresh { }\n+ (void)refresh { }\n- (void)moveLayout:(int)a intoGroupType:(int)b {}\n- (void)moveLayout:(int)a intoOther:(int)b {}\n- (void)moveLayoutintoGroupType:(int)a {}\n- (void)log:(id)fmt, ... {}\n- (void)a:(int)x :(int)y {}\n@end\n",
+        );
+        let names: Vec<_> = found.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Cache.refresh",
+                "Cache.refresh",
+                "Cache.moveLayout:intoGroupType:",
+                "Cache.moveLayout:intoOther:",
+                "Cache.moveLayoutintoGroupType:",
+                "Cache.log:",
+                "Cache.a::",
+            ]
+        );
+        // The signature records the side: `-` instance, `+` class.
+        assert!(found[0].1.starts_with("- (void)refresh"), "{found:?}");
+        assert!(found[1].1.starts_with("+ (void)refresh"), "{found:?}");
+    }
+
+    #[test]
+    fn a_recovered_header_is_named_by_the_same_selector() {
+        assert_eq!(
+            header_selector(b"- (void)moveLayout:(int)a intoGroupType:(int)b").as_deref(),
+            Some("moveLayout:intoGroupType:")
+        );
+        assert_eq!(
+            header_selector(b"+ (Cache *)shared").as_deref(),
+            Some("shared")
+        );
+        // A header that does not parse on its own keeps the caller's reading.
+        assert_eq!(header_selector(b"- (void)broken:(int"), None);
+    }
+
+    #[test]
+    fn sends_record_receiver_and_full_selector() {
+        let src = "void f(Cache *c, id o) { [Cache refresh]; [c moveLayout:1 intoGroupType:[o size]]; [[Cache alloc] init]; [super go]; }\n";
+        let file = File {
+            path: "f.m".into(),
+            language: "Objective-C".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let facts = facts(&file, src, None).unwrap();
+        let sends: Vec<_> = facts
+            .sends
+            .iter()
+            .map(|s| (&s.receiver, s.selector.as_str(), &src[s.first.clone()]))
+            .collect();
+        assert_eq!(
+            sends,
+            [
+                (&Receiver::Name("Cache".into()), "refresh", "refresh"),
+                (
+                    &Receiver::Name("c".into()),
+                    "moveLayout:intoGroupType:",
+                    "moveLayout"
+                ),
+                (&Receiver::Name("o".into()), "size", "size"),
+                (&Receiver::Name("Cache".into()), "alloc", "alloc"),
+                (&Receiver::Allocated("Cache".into()), "init", "init"),
+                (&Receiver::Super, "go", "go"),
+            ]
+        );
+        let at = src.find("moveLayout").unwrap();
+        assert_eq!(facts.binding("c", at), Some((Some("Cache"), true)));
+        // `id` points to no class; it still hides a class of that name.
+        assert_eq!(facts.binding("o", at), Some((None, true)));
+        assert_eq!(facts.binding("Cache", at), None);
+    }
+}

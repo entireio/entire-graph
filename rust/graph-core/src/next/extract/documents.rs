@@ -231,3 +231,39 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dockerfile_stage_boundaries_and_hash() {
+        let p = parse(
+            "Dockerfile",
+            "Dockerfile",
+            b"FROM image AS build\nRUN echo hi\nFROM runtime\n",
+        );
+        assert_eq!(p.entities.len(), 2);
+        assert_eq!((&*p.entities[0].name, p.entities[0].end_line), ("build", 2));
+        assert_eq!(
+            (&*p.entities[1].name, p.entities[1].end_line),
+            ("stage2", 4)
+        );
+        assert_eq!(
+            p.entities[0].body_hash,
+            hash("FROM image AS build RUN echo hi")
+        );
+    }
+    #[test]
+    fn markdown_slug_preserves_signature_and_duplicate_order() {
+        let p = crate::parse(&crate::model::File {
+            path: "doc.md".into(),
+            language: "Markdown".into(),
+            content: b"# Intro & Usage\n# Intro & Usage\n".to_vec(),
+            ..Default::default()
+        });
+        assert_eq!(p.entities.len(), 2);
+        assert_eq!(p.entities[0].name, "Intro-Usage");
+        assert_eq!(p.entities[1].signature, "markdown heading Intro & Usage");
+        assert_eq!(p.entities[1].start_line, 2);
+    }
+}

@@ -13,9 +13,10 @@ import (
 // This is a deliberate difference between the Rust and Go engines.
 // Exercise the same fixture under both, including file-only .dme imports.
 func TestScriptLanguageEngines(t *testing.T) {
-	for _, engine := range []string{"", "go", "rust"} {
+	{
+		const engine = "rust"
+
 		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			for _, tc := range []struct {
 				dir, inventory string
 				edges          [][3]string
@@ -65,21 +66,7 @@ func TestScriptLanguageEngines(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if engine == "go" {
-							if tc.inventory == "" {
-								if len(snap.Files) != 0 {
-									t.Fatalf("unexpected Robot inventory: %v", snap.Files)
-								}
-							} else if snap.Header.LanguageTiers[tc.inventory] != "inventory-only" || len(snap.Symbols) == 0 {
-								t.Fatalf("lost inventory for %s", tc.inventory)
-							}
-							for _, s := range snap.Symbols {
-								if s.Kind != "document" {
-									t.Errorf("unexpected Go symbol %v", s)
-								}
-							}
-							continue
-						}
+
 						lang := languageMatrixLanguages[tc.dir]
 						if snap.Header.LanguageTiers[lang] != "semantic" || snap.Header.Completeness.Health.Status != "ok" || len(snap.Files) != len(files) || len(snap.Header.PartialFailures) != 0 {
 							t.Fatalf("%s: %v, %v, %v", profile, snap.Header.LanguageTiers, snap.Header.Completeness.Health, snap.Header.PartialFailures)
@@ -123,7 +110,6 @@ func TestScriptLanguageEngines(t *testing.T) {
 }
 
 func TestScriptCapabilitiesDoNotRequireCompanion(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
 	if _, err := rustEnginePath(); err == nil {
 		t.Fatal("missing companion must fail binary resolution")
@@ -167,9 +153,6 @@ func TestSharedScriptClassificationMatchesCompanion(t *testing.T) {
 // Shared extensions are routing candidates, not unconditional claims. Verify
 // both transports and keep a valid script after a declined file in the stream.
 func TestScriptSharedExtensions(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
 	repo := t.TempDir()
 	parser, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
@@ -217,9 +200,6 @@ func TestScriptSharedExtensions(t *testing.T) {
 }
 
 func TestScriptNativePaths(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
 	repo := t.TempDir()
 	writeFile(t, repo, "game.dme", "#include \"code\\helper.dm\"\r\n")
 	writeFile(t, repo, "code/helper.dm", "/proc/helper()\r\n    return 1\r\n")
@@ -251,15 +231,12 @@ func TestScriptEngineSelectionIsScopedToOneScan(t *testing.T) {
 		t.Fatal("Rust did not route the Robot Framework script")
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	if !route.supports("other.robot") || newLanguageRouter().supports("other.robot") {
+	if !route.supports("other.robot") || !newLanguageRouter().supports("other.robot") {
 		t.Fatal("the engine must be selected once per scan")
 	}
 }
 
 func TestScriptOversizeSharedExtensions(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
 	for path, prefix := range map[string]string{
@@ -297,7 +274,7 @@ func TestScriptOversizePrefixReadError(t *testing.T) {
 	}
 	for _, reader := range []prefixReader{nil, func(string, int) (string, bool) { return "(defun foo", false }, func(string, int) (string, bool) { return "", true }} {
 		sc.readPrefix = reader
-		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, "unknown.cl", true)
+		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, "unknown.cl")
 		if got.file != nil || len(got.failures) != 1 || got.failures[0].Code != "E_FILE_READ" || got.failures[0].FilePath != "unknown.cl" {
 			t.Errorf("file=%v failures=%v", got.file, got.failures)
 		}
@@ -316,7 +293,7 @@ func TestScriptOversizeAvailableContent(t *testing.T) {
 		{"other.resource", strings.Repeat("# license\n", 256) + "<resources/>", false},
 	} {
 		sc := sourceContext{read: func(string) (string, bool) { return tc.source, true }}
-		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, tc.path, true)
+		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, tc.path)
 		if tc.keep {
 			if got.file == nil || len(got.failures) != 1 || got.failures[0].Code != "E_FILE_TOO_LARGE" {
 				t.Errorf("%s: file=%v failures=%v", tc.path, got.file, got.failures)

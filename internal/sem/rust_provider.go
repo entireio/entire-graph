@@ -86,7 +86,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	}
 	// Compact rows use the existing index reader even for a fresh routed
 	// snapshot. SCIP interleaves reference frames and stays on JSON.
-	if p.scip == nil && (p.full && p.extraction != nil || nextRequested()) {
+	if p.scip == nil {
 		p.output = out
 	}
 	if err := p.sendRequest(ctx, in, sc, spec, maxBytes, workers); err != nil {
@@ -220,7 +220,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	if err := enc.Encode(header); err != nil {
 		return err
 	}
-	aliases := configuredAliases(RustEngineEnabled)
+	aliases := configuredAliases()
 	// runIndexedPipeline joins all workers on every exit. No reader of the
 	// previous directory can outlive this send.
 	if sc.searchText != nil {
@@ -235,7 +235,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	}
 	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
 		func(c context.Context, index int, path string) providerFileResult {
-			r := readProviderFile(c, sc, spec, maxBytes, index, path, true)
+			r := readProviderFile(c, sc, spec, maxBytes, index, path)
 			if c.Err() == nil {
 				masks.prepare(sc.searchText, &r)
 			}
@@ -256,13 +256,25 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 					j.keys.Store(src.Path, p.extraction.keys[r.path])
 				}
 			}
+			// A body overlay must replay the pinned declarations and their
+			// private facts together. Always resolve against the edited tree.
+			if r.reused && sc.overlay != nil && sc.overlay.frames != nil {
+				pack := sc.overlay.frames
+				pack.mVerdicts = sc.mVerdicts
+				var ok bool
+				frames, ok = pack.lookup(r)
+				if !ok || frames.Language != r.language {
+					return errInvalidOverlay
+				}
+				r.symbols = nil
+			}
 			if r.reused {
 				count := len(r.symbols)
-				if p.extraction != nil {
+				if p.extraction != nil || len(frames.Facts) != 0 {
 					count = bytes.Count(frames.Rows, []byte{'\n'})
 					src.Language = frames.Language
 					src.Facts = frames.Facts
-					if p.full {
+					if p.full && p.extraction != nil {
 						src.ResolutionSize = len(frames.Resolution)
 					}
 				}
@@ -277,7 +289,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 					return err
 				}
 			}
-			if r.reused && p.extraction != nil {
+			if r.reused && (p.extraction != nil || len(frames.Facts) != 0) {
 				if _, err := w.Write(frames.Rows); err != nil {
 					return err
 				}

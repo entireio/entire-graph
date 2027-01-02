@@ -35,7 +35,7 @@ type GraphHealth struct {
 // the parser's resolved language first, including content-routed shell scripts
 // and mixed-language components. Unknown files are not assumed to be source.
 func sourceFileLanguage(path, language string) (string, bool) {
-	return languageRouter(RustEngineEnabled).sourceFileLanguage(path, language)
+	return newLanguageRouter().sourceFileLanguage(path, language)
 }
 
 func (r languageRouter) sourceFileLanguage(path, language string) (string, bool) {

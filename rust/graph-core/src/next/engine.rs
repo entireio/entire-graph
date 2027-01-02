@@ -1,4 +1,4 @@
-// Family engine entry points. The router chooses a backend before reading input.
+// Shared entry points for standalone snapshots and host requests.
 #[path = "emit/boundaries.rs"]
 mod boundaries;
 #[path = "lang/c_family/headers.rs"]
@@ -97,7 +97,9 @@ fn apply_declarations(
         f.facts.get_or_insert_with(Default::default).rattle = Some(facts);
     }
     if !syntax_only && parsed.python_field_stamp.is_some() {
-        f.facts.get_or_insert_with(Default::default).python_field_stamp = parsed.python_field_stamp;
+        f.facts
+            .get_or_insert_with(Default::default)
+            .python_field_stamp = parsed.python_field_stamp;
     }
     if !syntax_only && !parsed.component_calls.is_empty() {
         f.facts.get_or_insert_with(Default::default).component_calls =
@@ -296,10 +298,10 @@ pub enum Profile {
 pub fn run() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (path, profile) = match args.as_slice() {
-        [flag] if flag == "--next-families-v1" => {
+        [flag] if flag == "--core-identity-v1" => {
             return io::stdout()
                 .lock()
-                .write_all(include_bytes!("../../../../internal/identity/families.txt"));
+                .write_all(identity::revision().as_bytes());
         }
         [flag] if flag == "--provider-v2" => return provider::run(),
         [flag] if flag == "--parse-v2" => return raw::run(),

@@ -78,17 +78,17 @@ func (dir DirectoryScope) checkIndex(ctx context.Context, source sourceContext, 
 		return err
 	}
 	defer parser.abort()
-	rust := parser.binary != ""
+
 	spec, limit := resolveProfile(opts.Profile), resolveMaxParseBytes(opts.MaxParseBytes)
 	for i, path := range source.paths {
-		result := readProviderFile(ctx, source, spec, limit, i, path, rust)
+		result := readProviderFile(ctx, source, spec, limit, i, path)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if result.file == nil {
 			continue
 		}
-		if rust && result.mayBeUnclassified() {
+		if result.mayBeUnclassified() {
 			_, language, _, err := parser.parse(ctx, path, result.source)
 			if err != nil {
 				return err

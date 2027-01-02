@@ -18,11 +18,11 @@ func TestRustLanguageRouterDotNetPerScan(t *testing.T) {
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	second := newLanguageRouter()
-	if !first.supports("example.sln") || second.supports("example.sln") || Supported("example.xaml") {
-		t.Fatal("Go selection should affect new scans and standalone lookups only")
+	if !first.supports("example.sln") || !second.supports("example.sln") || !Supported("example.xaml") {
+		t.Fatal("retired engine setting changed source discovery")
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	if second.supports("example.xaml") || !newLanguageRouter().supports("example.sln") || !Supported("example.xaml") {
+	if !second.supports("example.xaml") || !newLanguageRouter().supports("example.sln") || !Supported("example.xaml") {
 		t.Fatal("Rust selection should affect new scans and standalone lookups only")
 	}
 }
@@ -37,7 +37,7 @@ func TestDotNetCapabilitiesFollowSelectedEngine(t *testing.T) {
 		semantic     bool
 	}{
 		{"", binary, true},
-		{"go", binary, false},
+		{"go", binary, true},
 		{"rust", filepath.Join(t.TempDir(), "missing"), true},
 		{"rust", binary, true},
 	} {
@@ -81,9 +81,10 @@ func TestDotNetEngineContracts(t *testing.T) {
 			writeFile(t, repo, entry.Name(), string(content))
 		}
 	}
-	for _, engine := range []string{"", "rust", "go"} {
+	{
+		const engine = "rust"
+
 		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 				snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
 				if err != nil {
@@ -99,14 +100,7 @@ func TestDotNetEngineContracts(t *testing.T) {
 				for _, s := range snapshot.Symbols {
 					names[s.ID] = s.Kind + ":" + s.QualifiedName
 				}
-				if engine == "go" {
-					if len(snapshot.Files) != 5 || len(snapshot.Symbols) != 8 ||
-						snapshot.Header.LanguageTiers["Visual Basic .NET"] != "inventory-only" ||
-						snapshot.Header.LanguageTiers["MSBuild Project"] != "inventory-only" {
-						t.Fatalf("%s Go inventory changed: %v", profile, names)
-					}
-					continue
-				}
+
 				if len(snapshot.Files) != 10 {
 					t.Fatalf("%s got %d files", profile, len(snapshot.Files))
 				}
@@ -190,7 +184,6 @@ func TestDotNetEngineContracts(t *testing.T) {
 }
 
 func TestDotNetAndApexSharedClassExtension(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	repo := t.TempDir()
 	parser, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
@@ -225,7 +218,6 @@ func TestDotNetAndApexSharedClassExtension(t *testing.T) {
 }
 
 func TestDotNetVBSignatureScope(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	repo := t.TempDir()
 	writeFile(t, repo, "Types.vb", `Imports A, B
 Namespace A

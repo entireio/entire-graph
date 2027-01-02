@@ -225,9 +225,6 @@ fn operand_name<'s>(expr: Node, src: &'s [u8]) -> Option<&'s str> {
     // & ('Name') and . ("Name") evaluate a literal string. A bare
     // parenthesized word is instead a command whose output is evaluated.
     let name = if let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-        if !crate::next::use_family("PowerShell") {
-            return None;
-        }
         let inner = inner.trim();
         let q = inner.chars().next().filter(|q| matches!(q, '\'' | '"'))?;
         let value = inner.strip_prefix(q)?.strip_suffix(q)?;

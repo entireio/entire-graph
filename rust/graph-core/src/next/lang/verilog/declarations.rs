@@ -730,3 +730,496 @@ pub(crate) fn parse(file: &File) -> Parsed {
     }
     parsed
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_port_directions_survive_block_local_names() {
+        let file = File {
+            path: "scope.sv".into(),
+            language: "SystemVerilog".into(),
+            content: br#"module Top(p, .Result(q));
+                initial begin : work
+                  typedef logic Local;
+                  Local p;
+                end : work
+                generate
+                  if (1) begin : outer
+                    typedef logic Local;
+                    if (1) begin : inner end : inner
+                    Local q;
+                  end
+                endgenerate
+                input logic p;
+                output wire q;
+            endmodule"#
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty());
+        let ports: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .map(|e| (e.name.as_str(), e.signature.as_str()))
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                ("Top.Result", "output wire .Result(q)"),
+                ("Top.p", "input logic p")
+            ]
+        );
+    }
+
+    #[test]
+    fn ports_keep_direction_and_instances_keep_their_own_names() {
+        let file = File {
+            path: "top.v".into(),
+            language: "Verilog".into(),
+            content: br#"module top #(parameter W = 32)(
+  input [W-1:0] a, b, output [W-1:0] sum);
+  adder32 #(.W(W)) u_add(.a(a), .b(b), .sum(sum)), spare[1:0]();
+  missing black_box();
+  initial report();
+endmodule
+module legacy(x, y, z);
+  input x, y;
+  inout wire z;
+  task report; input other; endtask
+endmodule"#
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let members: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "port" | "instance"))
+            .map(|e| (e.kind.as_str(), e.name.as_str(), e.signature.as_str()))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                ("port", "top.a", "input [W-1:0] a"),
+                ("port", "top.b", "input [W-1:0] b"),
+                ("port", "top.sum", "output [W-1:0] sum"),
+                (
+                    "instance",
+                    "top.u_add",
+                    "adder32 #(.W(W)) u_add(.a(a), .b(b), .sum(sum))"
+                ),
+                ("instance", "top.spare", "adder32 #(.W(W)) spare[1:0]()"),
+                ("instance", "top.black_box", "missing black_box()"),
+                ("port", "legacy.x", "input x"),
+                ("port", "legacy.y", "input y"),
+                ("port", "legacy.z", "inout wire z"),
+            ]
+        );
+    }
+
+    #[test]
+    fn named_ports_keep_external_names_and_body_directions() {
+        let parsed = parse(&File {
+            language: "Verilog".into(),
+            content: b"module named(.A(a), .B(b), .Mirror(a), other);
+                input a; output b; inout other;
+            endmodule
+            module plain(a, b); input a; output b; endmodule"
+                .to_vec(),
+            ..Default::default()
+        });
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let ports: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .map(|e| (e.name.as_str(), e.signature.as_str()))
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                ("named.A", "input .A(a)"),
+                ("named.B", "output .B(b)"),
+                ("named.Mirror", "input .Mirror(a)"),
+                ("named.other", "inout other"),
+                ("plain.a", "input a"),
+                ("plain.b", "output b"),
+            ]
+        );
+    }
+
+    #[test]
+    fn ref_is_a_verilog_name_and_a_systemverilog_direction() {
+        for (language, source, expected) in [
+            (
+                "Verilog",
+                "module pass(input wire x, ref, output y); endmodule
+                 module same(ref, y); input ref; output y; endmodule",
+                vec![
+                    ("pass.x", "input wire x"),
+                    ("pass.ref", "input wire ref"),
+                    ("pass.y", "output y"),
+                    ("same.ref", "input ref"),
+                    ("same.y", "output y"),
+                ],
+            ),
+            (
+                "SystemVerilog",
+                "module pass(ref logic x, y); endmodule
+                 module same(z); ref logic z; endmodule",
+                vec![
+                    ("pass.x", "ref logic x"),
+                    ("pass.y", "ref logic y"),
+                    ("same.z", "ref logic z"),
+                ],
+            ),
+        ] {
+            let parsed = parse(&File {
+                language: language.into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            });
+            assert!(parsed.failures.is_empty(), "{parsed:?}");
+            let ports: Vec<_> = parsed
+                .entities
+                .iter()
+                .filter(|e| e.kind == "port")
+                .map(|e| (e.name.as_str(), e.signature.as_str()))
+                .collect();
+            assert_eq!(ports, expected, "{language}");
+        }
+    }
+
+    #[test]
+    fn selected_named_ports_use_the_single_declared_signal() {
+        let source = "module parts(.P(a[0]), .Q(a[1]), .Low(d[3:0]), .Y(y), .Both({a[0], y}));
+                      output y; input [7:0] d; input [1:0] a; endmodule";
+        let parsed = parse(&File {
+            language: "Verilog".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        });
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let ports: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .map(|e| {
+                (
+                    e.name.as_str(),
+                    e.signature.as_str(),
+                    &source[e.source_start_byte..e.source_end_byte],
+                )
+            })
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                ("parts.P", "input [1:0] .P(a[0])", ".P(a[0])"),
+                ("parts.Q", "input [1:0] .Q(a[1])", ".Q(a[1])"),
+                ("parts.Low", "input [7:0] .Low(d[3:0])", ".Low(d[3:0])"),
+                ("parts.Y", "output .Y(y)", ".Y(y)"),
+            ]
+        );
+    }
+
+    #[test]
+    fn interface_port_metadata_keeps_the_signal_only_for_aliases() {
+        let parsed = parse(&File {
+            language: "SystemVerilog".into(),
+            content: b"module Direct(Bus p); endmodule
+                       module Alias(.P(link)); Bus link; endmodule"
+                .to_vec(),
+            ..Default::default()
+        });
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let types: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .filter_map(|e| e.signature_types.as_deref())
+            .map(|(ty, signal)| (ty.as_str(), signal.as_str()))
+            .collect();
+        assert_eq!(types, [("Bus", ""), ("Bus", "link")]);
+    }
+
+    #[test]
+    fn net_redeclarations_leave_ports_pending_for_their_direction() {
+        let parsed = parse(&File {
+            language: "SystemVerilog".into(),
+            content: b"module Legacy(x, y, z, w, a, b, c, d);
+                tri0 x; input x;
+                wire y; input y;
+                tri1 z; output z;
+                wand w; inout w;
+                int a; input a;
+                byte b; input b;
+                real c; output c;
+                string d; output d;
+            endmodule"
+                .to_vec(),
+            ..Default::default()
+        });
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let ports: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .map(|e| e.signature.as_str())
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                "input x", "input y", "output z", "inout w", "input a", "input b", "output c",
+                "output d"
+            ]
+        );
+    }
+
+    #[test]
+    fn v_programs_keep_inventory() {
+        for source in [
+            "module main\nimport os\nfn main() { println('module chip; endmodule') }",
+            "// module x; endmodule\nmodule main\nfn main() {}",
+            "/* module fake; endmodule */\nconst s = 'module chip; endmodule'",
+        ] {
+            assert!(
+                !crate::inventory::verilog_source(source.as_bytes()),
+                "{source}"
+            );
+        }
+        for source in [
+            "module /* comment */ chip(input clk); endmodule",
+            "module chip import bus::*; (); endmodule",
+            "module chip; assign n = 4'h1; endmodule",
+            "primitive gate1(out,in); endprimitive",
+            "task tick; endtask",
+        ] {
+            assert!(
+                crate::inventory::verilog_source(source.as_bytes()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn parameterized_return_types_are_not_function_names() {
+        let file = File {
+            path: "factory.sv".into(),
+            language: "SystemVerilog".into(),
+            content: b"function Box#(int) make(); return null; endfunction\nfunction pkg::Box#(.T(int)) get(int x); return null; endfunction".to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert_eq!(
+            parsed
+                .entities
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["make", "get"]
+        );
+    }
+
+    #[test]
+    fn method_qualifiers_are_part_of_the_signature_and_source_span() {
+        for (kind, ending) in [("function int f()", "endfunction"), ("task f()", "endtask")] {
+            let mut plain = None;
+            for modifiers in [
+                "",
+                "static ",
+                "virtual ",
+                "local ",
+                "protected ",
+                "protected\n  virtual ",
+            ] {
+                let src = format!("virtual class C;\n  {modifiers}{kind}; {ending}\nendclass");
+                let file = File {
+                    path: "methods.sv".into(),
+                    language: "SystemVerilog".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                };
+                let parsed = parse(&file);
+                assert!(parsed.failures.is_empty(), "{parsed:?}");
+                assert_eq!(parsed.entities[0].signature, "virtual class C");
+                let f = &parsed.entities[1];
+                assert_eq!(f.name, "C.f");
+                assert_eq!(f.start_line, 2);
+                assert_eq!(f.name_line, if modifiers.contains('\n') { 3 } else { 2 });
+                assert_eq!(f.signature, normalize(&format!("{modifiers}{kind}")));
+                assert_eq!(
+                    &src[f.source_start_byte..f.source_end_byte],
+                    format!("{modifiers}{kind}; {ending}")
+                );
+                if let Some((ref body, ref fingerprint)) = plain {
+                    assert_ne!(body, &f.body_hash);
+                    assert_eq!(fingerprint, &f.fingerprint);
+                } else {
+                    plain = Some((f.body_hash.clone(), f.fingerprint.clone()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn qualified_prototypes_leave_class_scope_intact() {
+        let file = File {
+            path: "driver.sv".into(),
+            language: "SystemVerilog".into(),
+            content: br#"virtual class Driver;
+  covergroup cg with function sample(int v); endgroup
+  extern virtual function void build_phase(int phase);
+  extern protected task drive();
+  extern static function int count();
+  extern local static task reset();
+  pure virtual protected task wait_for_data();
+  virtual function int value(); return 1; endfunction
+endclass
+import "DPI-C" c_name = function int get_value();
+module Board; endmodule"#
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let spans: Vec<_> = parsed
+            .entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.start_line, e.end_line))
+            .collect();
+        assert_eq!(
+            spans,
+            [("Driver", 1, 9), ("Driver.value", 8, 8), ("Board", 11, 11)]
+        );
+    }
+
+    #[test]
+    fn extern_forkjoin_task_does_not_open_an_interface_member_scope() {
+        let file = File {
+            path: "bus.sv".into(),
+            language: "SystemVerilog".into(),
+            content: b"interface Bus;
+  extern forkjoin task drive();
+  task sample(); endtask
+endinterface
+module Board; endmodule"
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let spans: Vec<_> = parsed
+            .entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.start_line, e.end_line))
+            .collect();
+        assert_eq!(
+            spans,
+            [("Bus", 1, 4), ("Bus.sample", 3, 3), ("Board", 5, 5)]
+        );
+    }
+
+    #[test]
+    fn unterminated_assertion_stops_at_its_design_unit() {
+        let file = File {
+            path: "broken.sv".into(),
+            language: "SystemVerilog".into(),
+            content: b"module Broken; property p; not valid(); endmodule
+                       module Next; not inv(x, y); endmodule"
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        let instances: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "instance")
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(instances, ["Next.inv"]);
+    }
+
+    #[test]
+    fn alternative_preprocessor_branches_do_not_exhaust_declaration_depth() {
+        let mut file = File {
+            path: "clocks.sv".into(),
+            language: "SystemVerilog".into(),
+            content: (0..80)
+                .map(|i| format!("module clock{i};\n`ifdef A\nalways @(posedge clk) begin\n`else\nalways @(negedge clk) begin\n`endif\nend\nendmodule\n"))
+                .collect::<String>()
+                .into_bytes(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert_eq!(parsed.entities.len(), 80);
+
+        file.content.extend_from_slice(b"module broken; initial ");
+        file.content.extend_from_slice(&b"begin ".repeat(128));
+        let broken = parse(&file);
+        assert_eq!(broken.failures.len(), 1);
+        assert_eq!(broken.failures[0].code, "E_PARSE_ERROR");
+    }
+
+    #[test]
+    fn forward_interface_classes_leave_the_package_scope_intact() {
+        let file = File {
+            path: "types.sv".into(),
+            language: "SystemVerilog".into(),
+            content: b"package p; typedef interface class I; interface class I; endclass endpackage module top; endmodule".to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let names: Vec<_> = parsed.entities.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["p", "p.I", "top"]);
+    }
+
+    #[test]
+    fn nested_declarations_and_recovery() {
+        let mut file = File {
+            path: "chip.sv".into(),
+            language: "SystemVerilog".into(),
+            content: br#"
+`define FAKE module fake; endmodule
+// class Ghost; endclass
+package types;
+  typedef class Forward;
+  class Packet;
+    extern function void reset();
+    function automatic logic [7:0] mask(input int n);
+      $display("endfunction");
+      return byte'(n) | byte'(1);
+    endfunction
+  endclass
+endpackage
+"#
+            .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert_eq!(parsed.entities.len(), 3);
+        let mask = &parsed.entities[2];
+        assert_eq!(mask.name, "types.Packet.mask");
+        assert_eq!((mask.start_line, mask.end_line), (8, 11));
+        assert_eq!(
+            mask.signature,
+            "function automatic logic [7:0] mask(input int n)"
+        );
+        file.content
+            .extend_from_slice(b"\nmodule broken(input clk;\n");
+        let recovered = parse(&file);
+        assert_eq!(recovered.failures[0].code, "E_PARSE_ERROR");
+        assert_eq!(recovered.entities[2].name, mask.name);
+    }
+}

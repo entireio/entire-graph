@@ -25,8 +25,6 @@ const maxRustEngineProbeOutput = 64 << 10
 
 // RustEngineStatus is what ProbeRustEngine found.
 type RustEngineStatus struct {
-	// Engine is the selected engine: "rust", or "go" for the frozen rollback engine, which needs
-	// no companion.
 	Engine string `json:"engine"`
 	// Path is the companion every graph command runs.
 	Path string `json:"path,omitempty"`
@@ -44,9 +42,9 @@ type RustEngineStatus struct {
 // missing, non-executable or foreign binary, one that exits at once, and one that does not speak
 // this protocol all fail here rather than as a broken pipe in the next command.
 func ProbeRustEngine(ctx context.Context) (RustEngineStatus, error) {
-	status := RustEngineStatus{Engine: selectedGraphEngine()}
-	path, err := routedRustEnginePath(ctx)
-	if err != nil || status.Engine == "go" {
+	status := RustEngineStatus{Engine: "rust"}
+	path, err := verifiedCorePath(ctx)
+	if err != nil {
 		return status, err
 	}
 	status.Path = path

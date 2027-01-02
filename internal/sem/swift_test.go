@@ -619,24 +619,21 @@ struct Holder {
 		t.Fatalf("static call on named type not resolved: %#v", calls)
 	}
 	// The element type of ranges distinguishes two identically named methods.
-	if RustEngineEnabled() {
-		const want = "HTTPFields.Range.Value.serialize"
-		const other = "HTTPFields.ContentRange.Value.serialize"
-		for _, name := range []string{want, other} {
-			if _, ok := findSymbolByQualifiedName(snapshot.Symbols, name); !ok {
-				t.Fatalf("missing nested method %s", name)
-			}
+
+	const want = "HTTPFields.Range.Value.serialize"
+	const other = "HTTPFields.ContentRange.Value.serialize"
+	for _, name := range []string{want, other} {
+		if _, ok := findSymbolByQualifiedName(snapshot.Symbols, name); !ok {
+			t.Fatalf("missing nested method %s", name)
 		}
-		if r, ok := calls["FileIO.streamFile->"+want]; !ok || r.Resolution != "type_inferred" || r.Reason != "method call resolved via nested-type property-chain local receiver" {
-			t.Fatalf("nested element method not resolved: %#v", calls)
-		}
-		if _, ok := calls["FileIO.streamFile->"+other]; ok {
-			t.Fatalf("resolved to a different nested Value: %#v", calls)
-		}
-	} else if _, ok := calls["FileIO.streamFile->Value.serialize"]; ok {
-		// The Go rollback engine still has two ambiguous short names.
-		t.Fatalf("ambiguous nested-type method guessed: %#v", calls)
 	}
+	if r, ok := calls["FileIO.streamFile->"+want]; !ok || r.Resolution != "type_inferred" || r.Reason != "method call resolved via nested-type property-chain local receiver" {
+		t.Fatalf("nested element method not resolved: %#v", calls)
+	}
+	if _, ok := calls["FileIO.streamFile->"+other]; ok {
+		t.Fatalf("resolved to a different nested Value: %#v", calls)
+	}
+
 	// A typed base whose type does not declare the property never falls back
 	// to the workspace-unique property name.
 	if _, ok := calls["FileTests.testWrongBase->FileIO.streamFile"]; ok {
@@ -666,10 +663,10 @@ struct Outer {
     func module(_ x: App.Outer.Inner) { x.child.work() }
 }
 `)
-	if RustEngineEnabled() {
-		// Both spellings also exist under a different owner. Only the
-		// maintained engine distinguishes the two sets of type names.
-		writeFile(t, repo, "Other.swift", `struct OtherWorker {
+
+	// Both spellings also exist under a different owner. Only the
+	// maintained engine distinguishes the two sets of type names.
+	writeFile(t, repo, "Other.swift", `struct OtherWorker {
     func work() {}
 }
 struct Other {
@@ -678,22 +675,22 @@ struct Other {
     func run(_ x: Inner) { x.child.work() }
 }
 `)
-		// The SwiftPM module name distinguishes two otherwise identical
-		// owner paths. The annotation must select the correct field.
-		writeFile(t, repo, "Sources/Kit/Model.swift", `struct Model {
+	// The SwiftPM module name distinguishes two otherwise identical
+	// owner paths. The annotation must select the correct field.
+	writeFile(t, repo, "Sources/Kit/Model.swift", `struct Model {
     struct Inner { let child: Worker }
 }
 `)
-		writeFile(t, repo, "Sources/Twin/Model.swift", `struct Model {
+	writeFile(t, repo, "Sources/Twin/Model.swift", `struct Model {
     struct Inner { let child: OtherWorker }
 }
 `)
-		writeFile(t, repo, "Sources/App/Client.swift", `import Kit
+	writeFile(t, repo, "Sources/App/Client.swift", `import Kit
 import Twin
 func kit(_ x: Kit.Model.Inner) { x.child.work() }
 func twin(_ x: Twin.Model.Inner) { x.child.work() }
 `)
-		writeFile(t, repo, "Owners.swift", `struct Inner { let child: Worker }
+	writeFile(t, repo, "Owners.swift", `struct Inner { let child: Worker }
 struct State { let child: Worker }
 struct Store { struct Record {} }
 extension Store.Record {
@@ -708,7 +705,7 @@ protocol Alternate { var child: OtherWorker? { get set } }
 func requiredChild(_ x: Holder) { x.child.work() }
 func optionalChild(_ x: Alternate) { x.child?.work() }
 `)
-	}
+
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
@@ -719,26 +716,23 @@ func optionalChild(_ x: Alternate) { x.child?.work() }
 		"Outer.full":    "Worker.work",
 		"Outer.module":  "Worker.work",
 	}
-	if RustEngineEnabled() {
-		want["Other.run"] = "OtherWorker.work"
-		want["kit"] = "Worker.work"
-		want["twin"] = "OtherWorker.work"
-		want["top"] = "Worker.work"
-		want["extended"] = "OtherWorker.work"
-		want["local"] = "Worker.work"
-		want["unrelated"] = "" // Foo is neither a known target nor an import.
-		want["requiredChild"] = "Worker.work"
-		want["optionalChild"] = "OtherWorker.work"
-	}
+
+	want["Other.run"] = "OtherWorker.work"
+	want["kit"] = "Worker.work"
+	want["twin"] = "OtherWorker.work"
+	want["top"] = "Worker.work"
+	want["extended"] = "OtherWorker.work"
+	want["local"] = "Worker.work"
+	want["unrelated"] = "" // Foo is neither a known target nor an import.
+	want["requiredChild"] = "Worker.work"
+	want["optionalChild"] = "OtherWorker.work"
+
 	for name, target := range want {
 		caller, ok := findSymbolByQualifiedName(snapshot.Symbols, name)
 		if !ok {
 			t.Fatalf("missing caller %s", name)
 		}
 		for _, method := range []string{"Worker.work", "OtherWorker.work"} {
-			if method == "OtherWorker.work" && !RustEngineEnabled() {
-				continue
-			}
 			worker, ok := findSymbolByQualifiedName(snapshot.Symbols, method)
 			if !ok {
 				t.Fatalf("missing method %s", method)

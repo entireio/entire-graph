@@ -2,7 +2,6 @@ package sem
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 )
@@ -335,10 +334,7 @@ sub run {
 	if err != nil {
 		t.Fatal(err)
 	}
-	renderName := "render"
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
-		renderName = "Foo.render"
-	}
+	renderName := "Foo.render"
 	for _, r := range runCallsFrom(nestedSnap, "run") {
 		if r.Resolution == "type_inferred" && lastSegment(r.ToID) == renderName {
 			t.Fatalf("stale $w type fabricated a type_inferred CALLS run -> render: %#v", r)

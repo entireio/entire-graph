@@ -757,6 +757,8 @@ fn parse_masked(
             let started = std::time::Instant::now();
             let tree = parser.parse(&masked);
             let elapsed = started.elapsed().as_micros() as u64;
+            #[cfg(test)]
+            let elapsed = FIRST_PARSE_MICROS.take().unwrap_or(elapsed);
             *remaining = TIMEOUT_MICROS.saturating_sub(elapsed);
             tree
         }) else {
@@ -786,23 +788,17 @@ fn parse_masked(
         let root = unsafe { ts_tree_root_node(tree.0) };
         // Luau's interpolation scan reads the same base grammar and, on
         // success, the same projection. Keep the result, never the tree.
-        let lua_view = pass == 0
-            && lang == Language::Lua
-            && src.contains(&b'`')
-            && crate::next::selected("Lua");
+        let lua_view = pass == 0 && lang == Language::Lua && src.contains(&b'`');
         // An ArkTS relation projection starts on the raw source. Only
         // share it when TypeScript did not mask those bytes beforehand.
-        let ark_view = pass == 0
-            && dialect == Some(dialect::Dialect::ArkTs)
-            && *masked == *src
-            && crate::next::selected("TypeScript");
+        let ark_view = pass == 0 && dialect == Some(dialect::Dialect::ArkTs) && *masked == *src;
         if (lua_view || ark_view) && !root.has_error() {
             let _ = parsed.relation_text.set(None);
         }
         if pass == 0 && root.has_error() {
             // A TypeScript retry can hide imports. When pass zero saw
             // the original bytes its sites already answer the raw query.
-            if stages.original_imports && *masked == *src && crate::next::selected("TypeScript") {
+            if stages.original_imports && *masked == *src {
                 original_imports = Some(import_context::collect(root, src, lang));
             }
             // A dialect may supply a complete alternate tree. Preserve the
@@ -1027,4 +1023,134 @@ fn parse_masked(
 
 pub fn parse_proto(path: &str, src: &[u8]) -> Parsed {
     proto::parse(path, src)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(super) fn lookup<'a>(parsed: &'a Parsed, kind: &str, name: &str) -> &'a Entity {
+        parsed
+            .entities
+            .iter()
+            .find(|e| e.kind == kind && e.name == name)
+            .unwrap_or_else(|| panic!("missing {kind} {name} in {parsed:?}"))
+    }
+
+    #[test]
+    fn go_field_and_method_metadata() {
+        let src = b"package p\ntype T struct { A, B []int }\nfunc (t *T) F(\n x int,\n) {}\n";
+        let parsed = parse("f.go", "Go", src);
+        assert!(parsed.failures.is_empty());
+        let field = lookup(&parsed, "field", "T.B");
+        assert_eq!(field.signature, "B []int");
+        assert_eq!(field.body_hash, hash("[]int"));
+        let method = lookup(&parsed, "method", "T.F");
+        assert_eq!(method.signature, "func (t *T) F( x int, )");
+        assert_eq!((method.start_line, method.end_line), (3, 5));
+        assert_eq!(
+            &src[method.source_start_byte..method.source_end_byte],
+            b"func (t *T) F(\n x int,\n) {}"
+        );
+    }
+
+    #[test]
+    fn javascript_supplement_and_binding_collapse() {
+        let src=b"export const a = () => 1;\nFoo.prototype.run = function() {\n  a();\n};\nexport default value => value;\n";
+        let parsed = parse("runner.test.js", "JavaScript", src);
+        assert_eq!(parsed.entities.iter().filter(|e| e.name == "a").count(), 1);
+        assert_eq!(lookup(&parsed, "function", "a").signature, "a = () =>");
+        assert_eq!(lookup(&parsed, "method", "Foo.prototype.run").end_line, 4);
+        assert_eq!(lookup(&parsed, "function", "runner").start_line, 5);
+    }
+
+    #[test]
+    fn computed_typescript_name_lines() {
+        let src =
+            b"class C {\n [Property.OWNER]?: string;\n [Symbol.iterator]: () => Iterator<T> = getIterator();\n [key]: string;\n}";
+        let parsed = parse("f.ts", "TypeScript", src);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert_eq!(lookup(&parsed, "field", "C.[Property.OWNER]").name_line, 0);
+        assert_eq!(lookup(&parsed, "field", "C.[Symbol.iterator]").name_line, 0);
+        assert_eq!(lookup(&parsed, "field", "C.[key]").name_line, 4);
+    }
+
+    #[test]
+    fn typed_default_export_and_masking_preserve_offsets() {
+        let src=b"export type * from './m';\nexport default function(): { x: number } {\n return {x: 2};\n}\n";
+        let parsed = parse("main.ts", "TypeScript", src);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let e = lookup(&parsed, "function", "main");
+        assert_eq!((e.start_line, e.end_line), (2, 4));
+        assert_eq!(
+            e.body_hash,
+            hash("export default function(): { x: number } { return {x: 2}; }")
+        );
+    }
+
+    #[test]
+    fn python_local_and_overload() {
+        let src=b"class C:\n  @typing.overload\n  def f(self): ...\n  def f(self):\n    def nested(): pass\n";
+        let parsed = parse("m.py", "Python", src);
+        assert_eq!(
+            parsed.entities.iter().filter(|e| e.name == "C.f").count(),
+            1
+        );
+        assert!(lookup(&parsed, "function", "C.f.nested").local);
+    }
+
+    #[test]
+    fn rust_item_wrappers_and_shell_offsets() {
+        let src = b"cfg_unix! { impl Foo { fn run(&self) {} } }\n";
+        let parsed = parse("m.rs", "Rust", src);
+        assert_eq!(
+            lookup(&parsed, "method", "Foo.run").signature,
+            "fn run(&self)"
+        );
+        let src = b"echo \"${arg:$i:1}\"\nf() { echo ok; }\n";
+        let parsed = parse("m.sh", "Bash", src);
+        assert!(parsed.failures.is_empty());
+        assert_eq!(lookup(&parsed, "function", "f").start_line, 2);
+    }
+
+    #[test]
+    fn supplemental_grammars_preserve_scope() {
+        let perl = parse("f.pm", "Perl", b"package P { sub run { return 1; } }\n");
+        assert_eq!(lookup(&perl, "function", "P.run").signature, "sub run");
+        let ruby = parse(
+            "f.rb",
+            "Ruby",
+            b"module M\n  class C\n    def run(x)\n      x\n    end\n  end\nend\n",
+        );
+        assert_eq!(lookup(&ruby, "method", "C.run").start_line, 3);
+        let objc=parse("f.m","Objective-C", b"NS_ASSUME_NONNULL_BEGIN\n@implementation C\n- (int)run { return 1; }\n@end\nNS_ASSUME_NONNULL_END\n");
+        assert!(objc.failures.is_empty(), "{objc:?}");
+        assert_eq!(lookup(&objc, "method", "C.run").start_line, 3);
+    }
+
+    #[test]
+    fn parse_error_includes_visible_source() {
+        let parsed = parse("bad.ts", "TypeScript", b"const x = ;\n");
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        assert!(parsed.failures[0].detail.contains("at line 1 column "));
+    }
+}
+
+#[cfg(test)]
+#[path = "../../syntax/tests.rs"]
+mod regression_tests;
+
+#[cfg(test)]
+thread_local! {
+    // One-shot clock input for the declaration retry budget, isolated to this test thread.
+    pub(super) static FIRST_PARSE_MICROS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn parse_for_sites(f: &File) -> Parsed {
+    parse_mode(&f.path, &f.language, &f.content, ParseMode::Scip)
+}
+#[cfg(test)]
+pub(crate) fn supports(language: &str) -> bool {
+    crate::next::registered(language)
 }

@@ -21,4 +21,4 @@ DEFINES file:sample.ex -> Elixir:sample.ex:method:Sample.validate exact 1 file/s
 DEFINES file:sample.ex -> Elixir:sample.ex:module:Sample exact 1 file/symbol
 IMPORTS file:sample.ex -> external:import:String name_only 0.8 external/external
 IMPORTS file:sample.ex -> file:repo.ex import_resolved 0.9 module/file
-records sha256 8b7a9622c728450fca5286c2926a7fd5db8e179692c9bf494cf86c78ec8af468
+records sha256 6fc5691a70f893ab7087f2c3241a0b0ed2da56d0a016b7fea1e35cfed14691bd

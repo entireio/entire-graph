@@ -38,3 +38,47 @@ pub(super) fn canonical<'a>(local: &Symbol, all: &ByName<'a>) -> Vec<&'a Symbol>
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_keeps_local_and_links_only_canonical_routine() {
+        let mut inv = Inventory {
+            full: true,
+            key: "local/unit".into(),
+            ..Default::default()
+        };
+        for (path, schema) in [
+            ("db/Migrations/V2.sql", "app"),
+            ("ext--1.1.sql", "app"),
+            ("lib.sql", "app"),
+            ("other.sql", "other"),
+        ] {
+            let mut f = File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "SQL".into(),
+                content: format!(
+                    "CREATE PROCEDURE {schema}.run() AS $$\nBEGIN\nEND\n$$ LANGUAGE PLPGSQL;\n\nCREATE PROCEDURE {schema}.job() AS $$\nBEGIN\n CALL {schema}.run();\nEND\n$$ LANGUAGE PLPGSQL;\n"
+                ).into_bytes(),
+                ..Default::default()
+            };
+            f.symbols = crate::symbols::records(&inv.key, &f, crate::parse(&f).entities);
+            inv.files.push(f)
+        }
+        let mut calls = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.from_id.contains("V2.sql") {
+                calls.push(r)
+            }
+        });
+        assert_eq!(calls.len(), 2);
+        assert!(calls[0].to_id.contains("V2.sql"));
+        assert_eq!(calls[0].resolution, "exact");
+        assert!(calls[1].to_id.contains("lib.sql"));
+        assert_eq!(calls[1].confidence, 0.54);
+        assert_eq!(calls[1].resolution, "name_only");
+    }
+}

@@ -2,9 +2,6 @@
 use crate::model::{File, Inventory};
 
 fn check(source: &str, expected: &[(usize, usize)]) {
-    if !crate::next::selected("Ruby") {
-        return;
-    }
     let mut inv = Inventory {
         full: true,
         files: vec![File {

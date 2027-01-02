@@ -1170,10 +1170,6 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                         | b">>"
                 )
             }) {
-                let scalar = crate::next::use_family("Blood");
-                if !scalar && matches!(op.ty(), b"+" | b"-" | b"*" | b"/" | b"%" | b"<<" | b">>") {
-                    return RecvHint::Unknown;
-                }
                 // Named calls may themselves return lanes. The resolver
                 // must verify both element types and widths at the use site.
                 let mut operand = |field: &[u8]| {
@@ -1182,7 +1178,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                         return Some(RecvHint::Call { callee });
                     }
                     let value = unwrap_primary(expr);
-                    if scalar && value.ty() == b"number" {
+                    if value.ty() == b"number" {
                         let text = value.text_str(src);
                         let open = if let Some(hex) = text.strip_prefix("0x") {
                             hex.bytes().all(|b| b.is_ascii_hexdigit() || b == b'_')
@@ -1198,7 +1194,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
                         if unwrap_primary(expr).ty() == b"number" && expr.text_str(src).ends_with(lane.as_str()));
                     (explicit_scalar
                         || matches!(hint, RecvHint::Local(_) | RecvHint::BinaryOp { .. })
-                        || scalar && matches!(hint, RecvHint::Field { .. } | RecvHint::Element(_)))
+                        || matches!(hint, RecvHint::Field { .. } | RecvHint::Element(_)))
                     .then_some(hint)
                 };
                 let (Some(left), Some(right)) = (operand(b"left"), operand(b"right")) else {
@@ -4263,4 +4259,340 @@ fn evidence_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str,
     .into_iter()
     .find(|s| *s == value)
     .ok_or_else(|| serde::de::Error::custom("invalid cached evidence kind"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_all_blood_symbol_kinds_and_raw_idents() {
+        let src = br#"
+namespace app.core
+
+struct User {
+    name: str,
+}
+
+enum Status {
+    Active,
+    Inactive(i32),
+}
+
+trait Greeter {
+    fn greet(self: Self) -> str;
+}
+
+impl Greeter for User {
+    fn greet(self: Self) -> str {
+        self.name
+    }
+}
+
+type UserId = u64
+
+const MAX_USERS: u64 = 10
+
+service Clock {
+    fn now() -> u64;
+}
+
+layer SysClock: Clock {
+    fn now() -> u64 {
+        1
+    }
+}
+
+bundle DefaultEnv = { SysClock }
+
+fn r#match(x: i32) -> i32 {
+    x
+}
+
+fn std.Ordering.then(a: Ordering, b: Ordering) -> Ordering {
+    a
+}
+
+test "raw r#test case" {
+    let _ = r#match(1)
+}
+
+namespace app.extra
+
+fn helper() -> i32 {
+    2
+}
+"#;
+        let parsed = parse("app/core.blood", src);
+        assert!(
+            parsed.failures.is_empty(),
+            "unexpected failures: {:?}",
+            parsed.failures
+        );
+        let kinds: HashSet<&str> = parsed.entities.iter().map(|e| e.kind.as_str()).collect();
+        for want in [
+            "namespace",
+            "struct",
+            "field",
+            "enum",
+            "variant",
+            "trait",
+            "impl",
+            "type",
+            "constant",
+            "service",
+            "layer",
+            "bundle",
+            "function",
+            "method",
+            "test",
+        ] {
+            assert!(kinds.contains(want), "missing kind {want}, got {kinds:?}");
+        }
+
+        // Raw identifier strips `r#` from stored name while preserving signature.
+        let rmatch = parsed
+            .entities
+            .iter()
+            .find(|e| e.kind == "function" && e.name == "app.core.match")
+            .expect("missing stripped raw identifier function `match`");
+        assert!(
+            rmatch.signature.contains("r#match"),
+            "expected signature to preserve r#match, got {}",
+            rmatch.signature
+        );
+        assert_eq!(
+            rmatch.parameter_names.as_deref(),
+            Some(&["x".to_owned()][..])
+        );
+
+        // Absolute dotted companion binds as method with owner_key = std.Ordering.
+        let facts = parsed.blood.as_ref().expect("missing blood facts");
+        let then_decl = facts
+            .decls
+            .iter()
+            .find(|d| d.full_key == "std.Ordering.then")
+            .expect("missing std.Ordering.then decl");
+        assert_eq!(then_decl.kind, DeclKind::Method);
+        assert!(
+            parsed
+                .entities
+                .iter()
+                .any(|e| e.kind == "method" && e.name == "std.Ordering.then"),
+            "expected canonical entity name std.Ordering.then"
+        );
+        assert_eq!(then_decl.owner_key.as_deref(), Some("std.Ordering"));
+
+        // Multi-namespace file switches lexical namespace for `helper`.
+        let helper = facts
+            .decls
+            .iter()
+            .find(|d| d.leaf == "helper")
+            .expect("missing helper decl");
+        assert_eq!(helper.lex_ns, "app.extra");
+    }
+
+    #[test]
+    fn parses_package_and_workspace_manifests() {
+        let pkg_src = br#"
+Package {
+    name: "demo",
+    src: "src",
+    deps: [
+        Dep { name: "core", source: .Path { path: "../core" } },
+        Dep { name: "shared", source: .Workspace },
+    ],
+    test_deps: [
+        Dep { name: "harness", source: .Path { path: "../harness" } },
+    ],
+}
+"#;
+        let parsed = parse("demo/package.blood", pkg_src);
+        assert!(
+            parsed.failures.is_empty(),
+            "pkg failures: {:?}",
+            parsed.failures
+        );
+        let facts = parsed.blood.as_ref().expect("facts");
+        let pkg = facts.package_manifest.as_ref().expect("package_manifest");
+        assert_eq!(pkg.name, "demo");
+        assert_eq!(pkg.deps.len(), 3);
+        let deps: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "dependency")
+            .collect();
+        assert_eq!(deps.len(), 3);
+
+        let ws_src = br#"
+Workspace {
+    members: ["core", "apps/*"],
+}
+"#;
+        let ws_parsed = parse("workspace.blood", ws_src);
+        assert!(
+            ws_parsed.failures.is_empty(),
+            "ws failures: {:?}",
+            ws_parsed.failures
+        );
+        let ws = ws_parsed
+            .blood
+            .as_ref()
+            .expect("facts")
+            .workspace_manifest
+            .as_ref()
+            .expect("workspace_manifest");
+        assert_eq!(ws.members, vec!["core", "apps/*"]);
+    }
+
+    #[test]
+    fn reports_parse_error_and_keeps_valid_decls() {
+        let src = br#"
+fn good() -> i32 {
+    1
+}
+
+fn broken( {
+"#;
+        let parsed = parse("bad.blood", src);
+        assert!(
+            parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "expected E_PARSE_ERROR, got {:?}",
+            parsed.failures
+        );
+        assert!(
+            parsed.entities.iter().any(|e| e.name == "good"),
+            "expected valid decl `good` to survive parse error"
+        );
+    }
+
+    #[test]
+    fn qualified_std_companion_does_not_double_namespace_and_detects_prelude() {
+        let src = br#"
+namespace std
+
+@prelude
+pub struct std.vec.Vec<T> {
+    len: u64,
+}
+
+pub struct std.bytes.Bytes {
+    len: u64,
+}
+
+pub fn std.bytes.Bytes.new() -> std.bytes.Bytes {
+    std.bytes.Bytes { len: 0 }
+}
+"#;
+        let parsed = parse("std/bytes.blood", src);
+        assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+        let facts = parsed.blood.as_ref().expect("facts");
+        let new_decl = facts
+            .decls
+            .iter()
+            .find(|d| d.leaf == "new")
+            .expect("missing Bytes.new");
+        assert_eq!(new_decl.full_key, "std.bytes.Bytes.new");
+        assert_eq!(new_decl.owner_key.as_deref(), Some("std.bytes.Bytes"));
+        let vec_decl = facts
+            .decls
+            .iter()
+            .find(|d| d.leaf == "Vec")
+            .expect("missing Vec");
+        assert!(vec_decl.is_prelude, "expected @prelude on std.vec.Vec");
+        let bytes_decl = facts
+            .decls
+            .iter()
+            .find(|d| d.leaf == "Bytes")
+            .expect("missing Bytes");
+        assert!(!bytes_decl.is_prelude);
+    }
+
+    #[test]
+    fn long_or_pattern_and_else_if_chains_do_not_hit_depth_limit() {
+        let or_arms = (0..150)
+            .map(|i| format!("\"k{i}\""))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let mut else_ifs = String::from("if x == 0 { 0 }");
+        for i in 1..150 {
+            else_ifs.push_str(&format!(" else if x == {i} {{ {i} }}"));
+        }
+        else_ifs.push_str(" else { -1 }");
+        let src = format!(
+            "fn classify(s: str, x: i32) -> i32 {{\n    let _ = match s {{\n        {or_arms} => 1\n        _ => 0\n    }}\n    {else_ifs}\n}}\n"
+        );
+        let parsed = parse("chains.blood", src.as_bytes());
+        assert!(
+            parsed.failures.is_empty(),
+            "unexpected failures on flat chains: {:?}",
+            parsed.failures
+        );
+    }
+
+    #[test]
+    fn multi_namespace_same_name_functions_have_order_independent_ids() {
+        let ab = b"namespace a\nfn run() -> i32 { 1 }\nnamespace b\nfn run() -> i32 { 1 }\n";
+        let ba = b"namespace b\nfn run() -> i32 { 1 }\nnamespace a\nfn run() -> i32 { 1 }\n";
+        let ids_for = |src: &[u8]| -> HashMap<String, String> {
+            let parsed = parse("multi.blood", src);
+            assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+            let file = File {
+                id: "file:multi.blood".into(),
+                path: "multi.blood".into(),
+                language: "Blood".into(),
+                ..Default::default()
+            };
+            crate::symbols::records("repo", &file, parsed.entities)
+                .into_iter()
+                .filter(|s| s.kind == "function")
+                .map(|s| (s.qualified_name, s.id))
+                .collect()
+        };
+        let m1 = ids_for(ab);
+        let m2 = ids_for(ba);
+        assert_eq!(m1.len(), 2, "got {m1:?}");
+        assert!(
+            m1.contains_key("a.run") && m1.contains_key("b.run"),
+            "{m1:?}"
+        );
+        assert_eq!(m1["a.run"], m2["a.run"], "a.run ID changed on reorder");
+        assert_eq!(m1["b.run"], m2["b.run"], "b.run ID changed on reorder");
+        assert!(
+            !m1["a.run"].contains("#sig:"),
+            "unexpected ordinal in {}",
+            m1["a.run"]
+        );
+    }
+
+    #[test]
+    fn nominal_spelling_checks_terminal_owner_segment() {
+        assert!(nominal_spelling("app.State", "Ready"));
+        assert!(nominal_spelling("app.MAX_SIZE", "VALUE"));
+        assert!(!nominal_spelling("app.MAX_SIZE", "get"));
+        assert!(!nominal_spelling("app.state", "Ready"));
+    }
+
+    #[test]
+    fn deeply_dotted_initializer_does_not_stack_overflow() {
+        let mut src = String::from("fn f(a: i32) -> i32 {\n    let x = a");
+        for i in 0..5000 {
+            src.push_str(&format!(".\ns{i}"));
+        }
+        src.push_str("\n    0\n}\n");
+        let parsed = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || parse("deep_path.blood", src.as_bytes()))
+            .expect("spawn parser thread")
+            .join()
+            .expect("deeply dotted initializer must not overflow stack");
+        assert!(
+            parsed
+                .failures
+                .iter()
+                .any(|f| f.code == "E_PARSE_DEPTH_EXCEEDED"),
+            "expected E_PARSE_DEPTH_EXCEEDED, got {:?}",
+            parsed.failures
+        );
+    }
 }

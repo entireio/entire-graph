@@ -347,12 +347,12 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 				Detail: "untracked nested Git repository"})
 		}
 	}
-	rust := func() bool { return RustEngineEnabled() }
+
 	for _, p := range sc.paths {
-		if spec, ok := languageForPathWithEngine(p, rust); ok {
+		if spec, ok := routeLanguage(p); ok {
 			// The companion declines a shared script suffix (.cl, .resource)
 			// whose content is not that language, and indexes nothing for it.
-			if RustEngineEnabled() && sharedScriptExtension(p, spec.language) && !sharedScriptIndexed(sc, p, spec.language) {
+			if sharedScriptExtension(p, spec.language) && !sharedScriptIndexed(sc, p, spec.language) {
 				skipped = append(skipped, SkippedPath{Path: p, Reason: SkipUnrecognizedExtension,
 					Detail: "content is not " + spec.language + ", the parser registered for this suffix"})
 			}

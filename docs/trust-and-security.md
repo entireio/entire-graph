@@ -408,7 +408,7 @@ and arguments that are variables stay as written.
 Decorator arguments in a class, method or function signature follow the same
 rule.
 
-Both engines read the [same credential vocabulary](../internal/redact/credential-names.json).
+The host and companion read the [same credential vocabulary](../internal/redact/credential-names.json).
 It covers English, Spanish, French, German, Portuguese, Italian, Russian,
 Chinese, Japanese and Korean. A credential word can appear at the start,
 middle or end of a name, as in `token_über`, `dbMotDePasseProd` or
@@ -449,14 +449,13 @@ readable unless the value itself has a credential's
 shape or the name includes another credential word. Unlisted metadata
 can still be masked when it contains a credential word. Bare `auth`, `tokens`
 and `keys` also stay readable. Qualified plurals such as `auth_tokens` still
-count as credentials. Both engines also
+count as credentials. The host and companion also
 check the [same name cases](../internal/redact/testdata/credential-name-cases.json)
 and [binding cases](../internal/redact/testdata/secret-cases.json).
 
-The Rust engine uses parsed defaults for signatures. Both engines also
-display source snippets and windows that may lack a surrounding syntax
-tree. The Go host checks these separately, and checks displayed signatures
-in explicit Go rollback mode. This display pass cannot change symbol
+The Rust engine uses parsed defaults for signatures. The host also
+displays source snippets and windows that may lack a surrounding syntax
+tree. The Go host checks these separately. This display pass cannot change symbol
 identities or relations.
 
 A possible JavaScript or TypeScript destructuring assignment triggers a
@@ -469,7 +468,7 @@ initializer conservatively.
 For a multiline header with a line comment the scanner needs the original
 line breaks to see the binding. It uses the parsed header range before
 whitespace folding, then applies the masked display after matching. The
-rollback parser, resolution and symbol identity use the original signature.
+parser, resolution and symbol identity use the original signature.
 The two paths share name and value rules but can differ on syntax that the
 source scanner cannot recognize.
 

@@ -53,7 +53,18 @@ impl Calls<'_> {
         let mut targets = vec![];
         if let Some(sites) = sites {
             self.script_local_calls(from, name, allow_methods, sites, &mut targets);
-            if !sites.imported || self.stores.pinia(name) {
+            if self.stores.pinia(name) {
+                return targets;
+            }
+            if !sites.imported {
+                // A file-level const alias is a local binding without a
+                // function row. Resolve only proven module-level uses.
+                if !allow_methods
+                    && binding.is_none()
+                    && self.alias_edge(from, name, None).is_some()
+                {
+                    targets.extend(self.bound_targets(from, name, allow_methods, None, None));
+                }
                 return targets;
             }
         }
@@ -248,6 +259,7 @@ impl Calls<'_> {
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
         }
         if let Some((to, confidence, reason, scope, resolution)) = local_name
+            .or_else(|| (!allow_methods).then_some(name))
             .filter(|_| binding.is_none())
             .and_then(|name| self.alias_edge(from, name, None))
         {

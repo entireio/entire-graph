@@ -479,3 +479,7 @@ fn raw_open(src: &[u8], i: usize) -> Option<(usize, usize)> {
         .count();
     (src.get(i + hashes) == Some(&b'"')).then_some((hashes, i + hashes))
 }
+
+#[cfg(test)]
+#[path = "../../../edges/rust_tests.rs"]
+mod rust_tests;

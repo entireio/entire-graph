@@ -663,3 +663,822 @@ pub(super) fn emit_specs(
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typescript_instances_use_the_constructor_loader_in_scope() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("widget.ts", b"export class Widget { run() {} }"),
+            ("other.ts", b"export class Widget { run() {} }"),
+            ("main.ts", br#"import { Widget } from './other';
+                export function outer() { const w = new Widget(); w.run(); }
+                export function local() { const { Widget } = require('./widget'); const w = new Widget(); w.run(); }
+                export function renamed() { const { Widget: W } = require('./widget'); const w = new W(); w.run(); }
+                export function changed(other: any) { let { Widget } = require('./widget'); Widget = other; const w = new Widget(); w.run(); }
+                export function hidden(require: any) { const { Widget } = require('./widget'); const w = new Widget(); w.run(); }"#),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with(":method:Widget.run") {
+                assert_eq!(r.resolution, "type_inferred");
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        for (caller, target) in [
+            ("outer", "other"),
+            ("local", "widget"),
+            ("renamed", "widget"),
+        ] {
+            assert!(
+                calls
+                    .iter()
+                    .any(|(from, to)| from.ends_with(&format!(":function:{caller}"))
+                        && to.ends_with(&format!(":{target}.ts:method:Widget.run"))),
+                "{calls:?}"
+            );
+        }
+        assert_eq!(calls.len(), 3, "{calls:?}");
+    }
+
+    #[test]
+    fn typescript_namespace_calls_use_the_visible_loader_declaration() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("lib/package.json", br#"{"name":"lib","exports":{"import":"./esm.mts","require":"./cjs.cts"}}"#),
+            ("lib/esm.mts", b"export function run() {}"),
+            ("lib/cjs.cts", b"export function run() {}"),
+            ("main.mts", br#"import * as api from "lib";
+                export function outer() { api.run(); }
+                export function inner() { const api = require("lib"); api.run(); }
+                export function both() { api.run(); { const api = require("lib"); api.run(); } }
+                export function restored() { { const api = unknown(); api.run(); } api.run(); }
+                export function parameter(api: any) { api.run(); }
+                export function changed(other: any) { let api = require("lib"); api = other; api.run(); }
+                export function missing() { api.run(); const api = require("lib"); }
+                export function localOnly() { const other = require("lib"); other.run(); }
+                export function fulfilled() { return import("lib").then(m => m.run()); }
+                export function annotated() { return import("lib").then((m: any) => m.run()); }
+                export function rejected() { return import("lib").then(undefined, m => m.run()); }
+                export function unrelated() { return import("lib").catch(m => m.run()); }
+                export function sibling() { other.run(); }"#),
+            ("hidden.mts", br#"import * as api from "lib";
+                export function lookalike(require) { const api = require("lib"); api.run(); }"#),
+            ("main.cts", br#"import * as api from "lib";
+                export function common() { api.run(); }
+                export async function dynamic() { const api = await import("lib"); api.run(); }"#),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with(":function:run") {
+                assert_eq!(r.resolution, "import_resolved");
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        for (caller, want) in [
+            ("outer", vec!["esm.mts"]),
+            ("inner", vec!["cjs.cts"]),
+            ("both", vec!["cjs.cts", "esm.mts"]),
+            ("restored", vec!["esm.mts"]),
+            ("lookalike", vec![]),
+            ("parameter", vec![]),
+            ("changed", vec![]),
+            ("missing", vec![]),
+            ("localOnly", vec!["cjs.cts"]),
+            ("fulfilled", vec!["esm.mts"]),
+            ("annotated", vec!["esm.mts"]),
+            ("rejected", vec![]),
+            ("unrelated", vec![]),
+            ("sibling", vec![]),
+            ("common", vec!["cjs.cts"]),
+            ("dynamic", vec!["esm.mts"]),
+        ] {
+            let mut actual: Vec<_> = calls
+                .iter()
+                .filter(|(from, _)| from.ends_with(&format!(":function:{caller}")))
+                .map(|(_, to)| {
+                    to.rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .trim_end_matches(":function:run")
+                })
+                .collect();
+            actual.sort_unstable();
+            assert_eq!(actual, want, "{caller}: {calls:?}");
+        }
+    }
+
+    #[test]
+    fn typescript_loader_entries_only_split_distinct_package_targets() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("main.mts", br#"import same = require("./local");
+                import { run } from "lib";
+                export function show() { const api = require("lib"); api.run(); same.run(); run(); }"#),
+            ("local.ts", b"export function run() {}"),
+            ("lib/package.json", br#"{"name":"lib","exports":{"import":"./shared.ts","require":"./shared.ts"}}"#),
+            ("lib/shared.ts", b"export function run() {}"),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let modules = modules::Modules::new(&inv);
+        let file = inv.files.iter().find(|f| f.path == "main.mts").unwrap();
+        let source = std::str::from_utf8(&file.content).unwrap();
+        let (_, specs) = declarations(file, source, &modules, false);
+        assert!(specs.alternate.is_empty());
+        assert_eq!(
+            specs.names,
+            BTreeSet::from(["./local".into(), "lib".into()])
+        );
+        assert!(specs.deferred.is_empty());
+    }
+
+    #[test]
+    fn typescript_assertions_keep_only_the_runtime_loader_binding() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("lib.ts", b"export function run() {}"),
+            (
+                "main.ts",
+                br#"
+                const api = require("./lib") as typeof import("./lib");
+                const checked = (require("./lib") satisfies typeof import("./lib"))!;
+                const cast = <typeof import("./lib")>require("./lib");
+                const named = (require("./lib") as any).run!;
+                const {run: invoke} = require("./lib") as any;
+                export function asserted() { api.run(); }
+                export function constrained() { checked.run(); }
+                export function angle() { cast.run(); }
+                export function member() { named(); }
+                export function pattern() { invoke(); }
+                export async function awaited() {
+                    const value = (await (import("./lib") as Promise<any>))!;
+                    value.run();
+                }
+                export function shadow(require: any) {
+                    const {run: invoke} = require("./lib") as any;
+                    invoke();
+                }
+                export function unrelated(other: any) {
+                    const fake = other as typeof import("./lib");
+                    const result = require("./lib").factory() as any;
+                    const pending = import("./lib") as any;
+                    fake.run(); result.run(); pending.run();
+                }
+            "#,
+            ),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut callers = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with("lib.ts:function:run") {
+                assert_eq!(r.resolution, "import_resolved");
+                callers.push(r.from_id);
+            }
+        });
+        callers.sort();
+        let names: Vec<_> = callers
+            .iter()
+            .filter_map(|id| id.rsplit(':').next())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "angle",
+                "asserted",
+                "awaited",
+                "constrained",
+                "member",
+                "pattern"
+            ]
+        );
+    }
+
+    #[test]
+    fn typescript_private_package_targets_skip_importer_aliases() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            (
+                "app/tsconfig.json",
+                br##"{"compilerOptions":{
+                "customConditions":["source"],
+                "paths":{"lib":["./shim.ts"],"#override":["./shim.ts"]}
+            }}"##,
+            ),
+            (
+                "import-map.json",
+                br#"{"imports":{"lib/part":"./app/shim.ts"}}"#,
+            ),
+            (
+                "app/package.json",
+                br##"{"imports":{
+                "#via":"lib","#part":"lib/part","#override":"lib"
+            }}"##,
+            ),
+            (
+                "lib/package.json",
+                br#"{"name":"lib","exports":{
+                ".":{"source":"./src.ts","import":"./dist.ts"},
+                "./part":{"source":"./src.ts","import":"./dist.ts"}
+            }}"#,
+            ),
+            ("lib/src.ts", b"export function run() {}"),
+            ("lib/dist.ts", b"export function run() {}"),
+            ("app/shim.ts", b"export function run() {}"),
+            (
+                "app/direct.ts",
+                br#"import {run} from "lib"; export function direct(){ run(); }"#,
+            ),
+            (
+                "app/via.ts",
+                br##"import {run} from "#via"; export function via(){ run(); }"##,
+            ),
+            (
+                "app/map.ts",
+                br#"import {run} from "lib/part"; export function map(){ run(); }"#,
+            ),
+            (
+                "app/part.ts",
+                br##"import {run} from "#part"; export function part(){ run(); }"##,
+            ),
+            (
+                "app/override.ts",
+                br##"import {run} from "#override"; export function override(){ run(); }"##,
+            ),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" || r.kind == "CALLS" {
+                assert_eq!(r.resolution, "import_resolved");
+                edges.push((r.from_id, r.to_id));
+            }
+        });
+        for (name, target) in [
+            ("direct", "app/shim.ts"),
+            ("map", "app/shim.ts"),
+            ("override", "app/shim.ts"),
+            ("via", "lib/src.ts"),
+            ("part", "lib/src.ts"),
+        ] {
+            assert!(
+                edges.contains(&(
+                    format!("{}:file:app/{name}.ts", inv.key),
+                    format!("{}:file:{target}", inv.key),
+                )),
+                "{name}: {edges:?}"
+            );
+            assert!(
+                edges.contains(&(
+                    format!("{}:TypeScript:app/{name}.ts:function:{name}", inv.key),
+                    format!("{}:TypeScript:{target}:function:run", inv.key),
+                )),
+                "{name}: {edges:?}"
+            );
+        }
+        assert_eq!(edges.len(), 10);
+    }
+
+    #[test]
+    fn typescript_omitted_workspace_builds_keep_imports_and_calls() {
+        for (output, source) in [
+            ("lib/index.js", "lib/src/index.ts"),
+            ("build/index.js", "lib/src/index.ts"),
+            ("esm/index.js", "lib/src/index.ts"),
+            ("dist/esm/index.js", "lib/src/index.ts"),
+            ("dist/index.mjs", "lib/src/index.ts"),
+            ("dist/index.js", "lib/src/index.tsx"),
+            ("esm/index.mjs", "lib/src/index.mts"),
+            ("dist/cjs/index.cjs", "lib/src/index.cts"),
+            ("build/index.jsx", "lib/src/index.tsx"),
+            ("dist/index.js", "lib/src/index.ts"),
+            (".build/src/index.js", "lib/src/index.ts"),
+        ] {
+            let manifest = serde_json::json!({
+                "name": "lib", "exports": {".": {"import": format!("./{output}")}}
+            })
+            .to_string();
+            // Test each layout both on its own and with a competing root
+            // entry. Missing outputs must keep ordinary package precedence.
+            for with_root in [false, true] {
+                let mut files: Vec<(&str, &[u8])> = vec![
+                    ("lib/package.json", manifest.as_bytes()),
+                    (source, b"export function run() {}"),
+                    (
+                        "app/tsconfig.json",
+                        br#"{"compilerOptions":{"customConditions":["source"]}}"#,
+                    ),
+                    (
+                        "app/main.ts",
+                        br#"import { run } from "lib";
+                        export function use() { run(); }"#,
+                    ),
+                ];
+                if with_root {
+                    files.push(("lib/index.ts", b"export function run() {}"));
+                }
+                let expected = if with_root { "lib/index.ts" } else { source };
+                let mut inv = crate::inventory::fixture_bytes(&files);
+                crate::populate_with_options(&mut inv, 1, false);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let mut imports = Vec::new();
+                let mut calls = Vec::new();
+                super::super::resolve(&inv, &mut |r| {
+                    if r.kind == "IMPORTS" && r.from_id.ends_with("app/main.ts") {
+                        assert_eq!(r.resolution, "import_resolved", "{output}");
+                        imports.push(r.to_id);
+                    } else if r.kind == "CALLS" && r.from_id.ends_with(":function:use") {
+                        assert_eq!(r.resolution, "import_resolved", "{output}");
+                        calls.push(r.to_id);
+                    }
+                });
+                assert_eq!(
+                    imports,
+                    [format!("{}:file:{expected}", inv.key)],
+                    "{output}, root {with_root}"
+                );
+                assert_eq!(
+                    calls,
+                    [format!("{}:TypeScript:{expected}:function:run", inv.key)],
+                    "{output}, root {with_root}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn typescript_self_targets_end_selection_before_edge_suppression() {
+        let direct = r#"{"source":"./index.ts","import":"./dist.ts"}"#;
+        for (spec, exports, target) in [
+            ("lib", direct, "index"),
+            ("#local", direct, "index"),
+            ("#stem", direct, "index"),
+            ("#via", direct, "index"),
+            ("lib", r#"["./index.ts","./dist.ts"]"#, "index"),
+            (
+                "lib",
+                r#"{"source":"./index.js","import":"./dist.ts"}"#,
+                "index",
+            ),
+            ("#via", r#""./dist/index.js""#, "index"),
+            ("#via", "null", "index"),
+            (
+                "lib",
+                r#"{"source":"./missing.ts","import":"./dist.ts"}"#,
+                "dist",
+            ),
+        ] {
+            let manifest = format!(
+                r##"{{
+                "name":"lib","exports":{exports},
+                "imports":{{
+                    "#local":{direct},
+                    "#stem":{{"source":"./index","import":"./dist.ts"}},
+                    "#via":{{"source":"lib","import":"./dist.ts"}}
+                }}
+            }}"##
+            );
+            let caller = format!(
+                r#"import {{run as selected}} from "{spec}";
+                export function use() {{ selected(); }}"#
+            );
+            let entry = format!("{caller}\nexport function run() {{}}");
+            let mut inv = crate::inventory::fixture_bytes(&[
+                (
+                    "lib/tsconfig.json",
+                    br#"{"compilerOptions":{"customConditions":["source"]}}"#,
+                ),
+                ("lib/package.json", manifest.as_bytes()),
+                ("lib/index.ts", entry.as_bytes()),
+                ("lib/sibling.ts", caller.as_bytes()),
+                ("lib/dist.ts", b"export function run() {}"),
+            ]);
+            crate::populate_with_options(&mut inv, 1, false);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut edges = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if (r.kind == "IMPORTS" || r.kind == "CALLS") && !r.to_id.starts_with("external:") {
+                    assert_eq!(r.resolution, "import_resolved");
+                    edges.push((r.from_id, r.to_id));
+                }
+            });
+            let mut expected = Vec::new();
+            for from in ["index", "sibling"] {
+                if from != target {
+                    expected.push((
+                        format!("{}:file:lib/{from}.ts", inv.key),
+                        format!("{}:file:lib/{target}.ts", inv.key),
+                    ));
+                    expected.push((
+                        format!("{}:TypeScript:lib/{from}.ts:function:use", inv.key),
+                        format!("{}:TypeScript:lib/{target}.ts:function:run", inv.key),
+                    ));
+                }
+            }
+            edges.sort();
+            expected.sort();
+            assert_eq!(edges, expected, "{spec} with exports {exports}");
+        }
+    }
+
+    #[test]
+    fn typescript_missing_active_export_keeps_root_self_reference() {
+        for (config, resolved) in [
+            (None, true),
+            (
+                Some(r#"{"compilerOptions":{"outDir":"dist","rootDir":"."}}"#),
+                true,
+            ),
+            (Some(r#"{"compilerOptions":{"outDir":"dis"}}"#), false),
+            (Some(r#"{"compilerOptions":{"rootDir":"src"}}"#), false),
+            (Some(r#"{"compilerOptions":{"rootDir":".."}}"#), false),
+            (Some(r#"{"compilerOptions":{"outDir":"/dist"}}"#), false),
+        ] {
+            let mut files: Vec<(&str, &[u8])> = vec![
+                (
+                    "package.json",
+                    br#"{"name":"app","exports":"./dist/index.js"}"#,
+                ),
+                ("index.ts", b"export function run() {}"),
+                ("src/index.ts", b"export function run() {}"),
+                (
+                    "main.ts",
+                    br#"import { run } from "app"; export function use() { run(); }"#,
+                ),
+            ];
+            if let Some(project) = config {
+                files.push(("tsconfig.json", project.as_bytes()));
+            }
+            let mut inv = crate::inventory::fixture_bytes(&files);
+            crate::populate_with_options(&mut inv, 1, false);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut edges = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if (r.kind == "IMPORTS" || r.kind == "CALLS") && !r.to_id.starts_with("external:") {
+                    assert_eq!(r.resolution, "import_resolved");
+                    edges.push((r.from_id, r.to_id));
+                }
+            });
+            let expected = if resolved {
+                vec![
+                    (
+                        format!("{}:TypeScript:main.ts:function:use", inv.key),
+                        format!("{}:TypeScript:index.ts:function:run", inv.key),
+                    ),
+                    (
+                        format!("{}:file:main.ts", inv.key),
+                        format!("{}:file:index.ts", inv.key),
+                    ),
+                ]
+            } else {
+                vec![]
+            };
+            edges.sort();
+            assert_eq!(edges, expected, "{config:?}");
+        }
+    }
+
+    #[test]
+    fn typescript_missing_exports_do_not_bind_conventional_files() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("app/tsconfig.json", br#"{"compilerOptions":{"moduleResolution":"bundler","customConditions":["source"]}}"#),
+            ("app/package.json", br##"{"imports":{"#via":"lib"}}"##),
+            ("lib/package.json", br#"{"name":"lib","exports":{
+                ".":{"source":"./missing.ts","import":"./dist.ts"},
+                "./feature":{"source":"./missing.ts","import":"./dist.ts"},
+                "./denied":{"source":null,"import":"./dist.ts"},
+                "./unknown":{"source":"./missing.ts"}
+            }}"#),
+            ("lib/dist.ts", b"export function run() {}"),
+            ("lib/index.ts", b"export function run() {}"),
+            ("lib/feature.ts", b"export function run() {}"),
+            ("lib/denied.ts", b"export function run() {}"),
+            ("lib/unknown.ts", b"export function run() {}"),
+            ("app/main.ts", br##"
+                import {run as direct} from "lib";
+                import {run as forwarded} from "#via";
+                import {run as feature} from "lib/feature";
+                import {run as denied} from "lib/denied";
+                import {run as unknown} from "lib/unknown";
+                export function first() { direct(); }
+                export function second() { forwarded(); }
+                export function third() { feature(); }
+                export function blocked() { denied(); unknown(); }
+            "##),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut callers = Vec::new();
+        let mut imports = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS"
+                && r.from_id.ends_with("app/main.ts")
+                && r.resolution == "import_resolved"
+            {
+                imports.push(r.to_id);
+            } else if r.kind == "CALLS" && r.to_id.ends_with(":function:run") {
+                assert!(
+                    r.to_id.ends_with("lib/dist.ts:function:run"),
+                    "{:?}",
+                    r.to_id
+                );
+                assert_eq!(r.resolution, "import_resolved");
+                callers.push(r.from_id);
+            }
+        });
+        let dist = inv.files.iter().find(|file| file.path == "lib/dist.ts");
+        assert!(
+            dist.is_some_and(|file| {
+                !imports.is_empty() && imports.iter().all(|id| id == &file.id)
+            }),
+            "{imports:?}"
+        );
+        callers.sort();
+        let names: Vec<_> = callers
+            .iter()
+            .filter_map(|id| id.rsplit(':').next())
+            .collect();
+        assert_eq!(names, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn typescript_bindings_follow_their_parsed_loader_and_deferred_site() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            (
+                "lib/package.json",
+                br#"{"name":"lib","exports":{"import":"./esm.mts","require":"./cjs.cts"}}"#,
+            ),
+            ("lib/esm.mts", b"export function run() {}"),
+            ("lib/cjs.cts", b"export function run() {}"),
+            (
+                "main.cts",
+                br#"import { run } from "lib";
+                export function early() { run(); }
+                export async function later() { const { run } = await import("lib"); run(); }"#,
+            ),
+            (
+                "mixed.mts",
+                br#"import { run } from "lib";
+                export function outer() { run(); }
+                export function inner() { const { run } = require("lib"); run(); }"#,
+            ),
+            (
+                "other.ts",
+                br#"const name = "li";
+                const { run: pick } = require(/* loader */ "lib");
+                const { run: computed } = require(name + "b");
+                export function first() { pick(); }
+                export function second() { computed(); }
+                const named = require("lib").run;
+                export function third() { named(); }
+                export async function fourth() { const api = await import(/* loader */ "lib"); api.run(); }
+                const result = require("lib").run();
+                export function chained() { result(); }
+                function shadow(require) { const { run } = require("lib"); run(); }"#,
+            ),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        let mut imports = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.resolution == "import_resolved" {
+                calls.push((r.from_id, r.to_id));
+            } else if r.kind == "IMPORTS" && r.from_id.ends_with("main.cts") {
+                imports.push((
+                    r.to_id,
+                    r.evidence.iter().any(|e| e.kind == "breakable_import"),
+                ));
+            }
+        });
+        assert_eq!(imports.len(), 2, "{imports:?}");
+        assert!(imports
+            .iter()
+            .all(|(id, deferred)| id.ends_with("esm.mts") == *deferred));
+        for (caller, file) in [
+            ("early", "cjs.cts"),
+            ("later", "esm.mts"),
+            ("outer", "esm.mts"),
+            ("inner", "cjs.cts"),
+            ("first", "cjs.cts"),
+            ("second", "cjs.cts"),
+            ("third", "cjs.cts"),
+            ("fourth", "esm.mts"),
+        ] {
+            let targets: Vec<_> = calls
+                .iter()
+                .filter(|(from, _)| from.ends_with(caller))
+                .collect();
+            assert_eq!(targets.len(), 1, "{caller}: {calls:?}");
+            assert!(
+                targets[0].1.ends_with(&format!("{file}:function:run")),
+                "{targets:?}"
+            );
+        }
+        for name in ["shadow", "chained"] {
+            assert!(
+                !calls.iter().any(|(from, _)| from.ends_with(name)),
+                "{calls:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn type_can_be_the_default_import_identifier() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, source) in [
+            ("api.js", "export default class Api { static run() {} }"),
+            (
+                "main.js",
+                "import type from './api';\nexport function start() { type.run(); }",
+            ),
+            ("other.js", "export default class Other { static run() {} }"),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "JavaScript".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.from_id.ends_with("start") {
+                calls.push(r);
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(
+            calls[0].to_id.ends_with("api.js:method:Api.run"),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn mixed_imports_bind_in_scripts_and_report_component_lines() {
+        let inv = Inventory {
+            files: vec![File {
+                path: "lib.ts".into(),
+                language: "TypeScript".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let modules = modules::Modules::new(&inv);
+        for (language, suffix) in [
+            ("JavaScript", "js"),
+            ("TypeScript", "ts"),
+            ("Vue", "vue"),
+            ("Astro", "astro"),
+            ("Svelte", "svelte"),
+        ] {
+            let file = File {
+                path: format!("Page.{suffix}"),
+                language: language.into(),
+                ..Default::default()
+            };
+            if language == "TypeScript" {
+                let typed = scan(
+                    &file,
+                    "import type Panel from './lib'\nimport type { Props } from './lib'",
+                    &modules,
+                    &mut |_| {},
+                );
+                assert!(typed.contains_key("Panel") && typed.contains_key("Props"));
+                assert!(!typed.contains_key("type"));
+            }
+            let mut edges = Vec::new();
+            let bindings = scan(
+                &file,
+                "\nimport Panel, { run as execute } from './lib'",
+                &modules,
+                &mut |r| edges.push(r),
+            );
+            assert_eq!(edges.len(), 1);
+            let component = matches!(language, "Astro" | "Svelte");
+            for (local, member) in [("Panel", "default"), ("execute", "run")] {
+                assert!(bindings[local].resolved.contains("lib.ts"));
+                assert_eq!(bindings[local].js_authored_member.as_deref(), Some(member));
+            }
+            assert_eq!(
+                edges[0].evidence[0].start_line,
+                if component { 2 } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn async_component_bindings_preserve_local_names() {
+        let inv = Inventory {
+            files: vec![
+                File {
+                    path: "jsconfig.json".into(),
+                    content: include_bytes!(
+                        "../../../../../internal/sem/testdata/vue-resolution/jsconfig.json"
+                    )
+                    .to_vec(),
+                    ..Default::default()
+                },
+                File {
+                    path: "src/Dialog.vue".into(),
+                    language: "Vue".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let modules = modules::Modules::new(&inv);
+        for (path, local, source) in [
+            (
+                "src/Pane.vue",
+                "LazyDialog",
+                include_str!("../../../../../internal/sem/testdata/vue-resolution/src/Pane.vue"),
+            ),
+            (
+                "src/Options.vue",
+                "Popup",
+                include_str!("../../../../../internal/sem/testdata/vue-resolution/src/Options.vue"),
+            ),
+        ] {
+            let file = File {
+                path: path.into(),
+                language: "Vue".into(),
+                ..Default::default()
+            };
+            let bindings = scan(&file, source, &modules, &mut |_| {});
+            assert!(bindings[local].resolved.contains("src/Dialog.vue"));
+        }
+    }
+
+    #[test]
+    fn python_runtime_imports_expand_only_known_constants() {
+        let source = r#"
+PREFIX = "acme"
+MODULE = Fr"{PREFIX}.handlers"
+__import__(MODULE)
+__import__(f"{PREFIX}.tasks")
+__import__(rf"{unknown}.other")
+__import__(f"{PREFIX!r}.unknown")
+"#;
+        let mut file = File {
+            path: "loader.py".into(),
+            language: "Python".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        file.import_sites = crate::parse(&file).import_sites;
+        let inv = Inventory::default();
+        let modules = modules::Modules::new(&inv);
+        let mut imports = Vec::new();
+        scan(&file, source, &modules, &mut |r| imports.push(r.to_id));
+        assert_eq!(
+            imports,
+            [
+                "external:import:acme.handlers",
+                "external:import:acme.tasks"
+            ]
+        );
+    }
+
+    #[test]
+    fn kotlin_top_level_function_and_import_aliases() {
+        let file = File {
+            path: "src/p/Main.kt".into(),
+            language: "Kotlin".into(),
+            ..Default::default()
+        };
+        let inv = Inventory::default();
+        let modules = modules::Modules::new(&inv);
+        let bindings = scan(
+            &file,
+            "import org.p.api.flatten\nimport org.p.Type as Name\nimport org.p.wild.*",
+            &modules,
+            &mut |_| {},
+        );
+        assert!(bindings["flatten"].matches(&file.path, "src/org/p/api/Module.kt"));
+        assert!(bindings.contains_key("Name"));
+        assert!(!bindings.contains_key("Type"));
+        assert!(!bindings.contains_key("*"));
+    }
+
+    #[test]
+    fn relative_python_ffi_modules_use_their_own_directory() {
+        let sibling = Binding::python(".", "compute");
+        let parent = Binding::python("..", "compute");
+        let source = "pkg/sub/app.py";
+        assert!(sibling.matches(source, "pkg/sub/compute.c"));
+        assert!(!sibling.matches(source, "pkg/compute.c"));
+        assert!(parent.matches(source, "pkg/compute.c"));
+        assert!(!parent.matches(source, "pkg/sub/compute.c"));
+    }
+}

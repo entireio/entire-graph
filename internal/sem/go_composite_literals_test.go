@@ -7,7 +7,6 @@ import (
 )
 
 func TestGoCompositeLiterals(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	if err := os.CopyFS(repo, os.DirFS("testdata/go-composites")); err != nil {
 		t.Fatal(err)

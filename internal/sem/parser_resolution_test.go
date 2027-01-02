@@ -336,7 +336,7 @@ func TestGoValueReferenceContract(t *testing.T) {
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		// Profile capabilities span all languages. The Rust engine also
 		// supports JavaScript references in fast, while Go remains full-only.
-		wantCapability := profile == ProfileFull || profile == ProfileFast && RustEngineEnabled()
+		wantCapability := profile == ProfileFull || profile == ProfileFast && (Capabilities().Engine == "rust")
 		if slices.Contains(caps.RelationSupportByProfile[string(profile)], relation) != wantCapability {
 			t.Errorf("unexpected %s support in %s", relation, profile)
 		}
@@ -419,17 +419,15 @@ func TestParserResolution(t *testing.T) {
 		"wire/set.go USES_TYPE Config":                         "Config",
 		"wire/set.go USES_TYPE Options":                        "supportlib.Options",
 	}
-	if RustEngineEnabled() {
-		want["outer X-ENTIRE:REFERENCES make"] = "make"
-	}
+
+	want["outer X-ENTIRE:REFERENCES make"] = "make"
+
 	invoked := map[string]bool{"invoke CALLS Handler.Middleware": false, "wire/set.go CALLS NewSet": false, "wire/set.go CALLS Factory": false}
 	// Missing.invoke has no binding for the bare NestedMailer annotation.
-	// Guard its actual method name in both engines so the check cannot
+	// Guard its actual qualified method name so the check cannot
 	// silently stop covering the nested declaration after a rename.
-	nestedSend := "NestedMailer.send"
-	if RustEngineEnabled() {
-		nestedSend = "OuterContainer.NestedMailer.send"
-	}
+	nestedSend := "OuterContainer.NestedMailer.send"
+
 	if _, ok := findSymbolByQualifiedName(snap.Symbols, nestedSend); !ok {
 		t.Errorf("missing nested method %s", nestedSend)
 	}

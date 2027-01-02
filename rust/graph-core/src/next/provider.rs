@@ -296,3 +296,45 @@ pub(crate) fn run() -> io::Result<()> {
     restore.check()?;
     stream.finish(&inv, captured, summary.as_ref())
 }
+
+// The single scheduler completes a batch before cache capture. A parse
+// timeout must never publish a reusable frame for the failed source.
+#[test]
+fn checkpoints_exclude_timeouts_and_keep_valid_siblings() {
+    for (path, language, source) in [
+        ("worker.py", "Python", "def before(): pass\n"),
+        ("worker.rs", "Rust", "fn before() {}"),
+    ] {
+        let mut inv = crate::inventory::fixture_files(&[
+            (path.into(), source.into()),
+            ("worker.go".into(), "package p\nfunc Healthy() {}\n".into()),
+        ]);
+        crate::populate_with_options(&mut inv, 2, false);
+        assert!(inv.failures.is_empty());
+        let file = inv.files.iter().find(|f| f.language == language).unwrap();
+        assert!(!file.symbols.is_empty());
+        inv.failures.push(crate::syntax::diagnostic(
+            path,
+            "E_PARSE_TIMEOUT",
+            "test timeout".into(),
+        ));
+        let mut journal = Vec::new();
+        let frames =
+            cache::capture(&mut inv, true, true, cache::PACK_LIMIT, None, &mut journal).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].0, "worker.go");
+        let headers: Vec<_> = serde_json::Deserializer::from_slice(&journal)
+            .into_iter::<serde_json::Value>()
+            .map(Result::unwrap)
+            .collect();
+        assert!(headers
+            .iter()
+            .any(|row| row["path"] == path && row["count"].is_null()));
+        assert!(headers
+            .iter()
+            .any(|row| row["path"] == "worker.go" && row["count"] == 1));
+    }
+}
+
+#[cfg(test)]
+pub(crate) use cache::round_trip;

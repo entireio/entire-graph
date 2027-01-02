@@ -4,14 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
-
-	"github.com/entireio/entire-graph/internal/sem"
 )
 
 func TestRustApexTriggerHandler(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("Apex requires the Rust companion")
-	}
+
 	repo := t.TempDir()
 	if err := os.CopyFS(repo, os.DirFS("../sem/testdata/langmatrix/apex")); err != nil {
 		t.Fatal(err)

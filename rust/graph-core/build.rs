@@ -137,7 +137,6 @@ fn family_registry(mut dialects: std::collections::BTreeMap<String, String>) {
         target,
         format!(
             "{modules}
-        pub(crate) const FAMILIES: &[&str] = &{names:?};
         pub(crate) fn lookup(language: &str) -> Option<(&'static str, &'static Backend)> {{
             Some(match language {{ {dispatch} _ => return None }})
         }}"

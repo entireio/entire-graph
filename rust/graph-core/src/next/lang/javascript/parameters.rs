@@ -72,3 +72,62 @@ pub(super) fn names(row: &Row, src: &[u8]) -> Vec<String> {
     }
     names
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn formal_parameters_keep_only_bindings_in_source_order() {
+        let source = br#"class Runner {
+ run(this: Runner, value: Map<A, B>, other?: Client): (x: Client) => void {return null as any;}
+ invoke = ({k: first, x = fallback}, [second, ...rest]) => first;
+}
+function noArgs<T extends (helper: string) => void>() {}
+"#;
+        let parsed = parse("src/run.ts", "TypeScript", source);
+        let params = |name: &str| {
+            parsed
+                .entities
+                .iter()
+                .find(|e| e.name == name)
+                .unwrap()
+                .parameter_names
+                .as_deref()
+        };
+        assert_eq!(params("Runner"), None);
+        assert_eq!(params("Runner.run").unwrap(), ["value", "other"]);
+        assert_eq!(
+            params("Runner.invoke").unwrap(),
+            ["first", "x", "second", "rest"]
+        );
+        assert_eq!(params("noArgs").unwrap().len(), 0);
+    }
+    #[test]
+    fn single_arrow_and_generator_parameters() {
+        let p = parse(
+            "app.js",
+            "JavaScript",
+            b"const load = path => read(path);\nconst walk = function* ({root: item}, ...options) {};\n",
+        );
+        assert_eq!(
+            p.entities
+                .iter()
+                .find(|e| e.name == "load")
+                .unwrap()
+                .parameter_names
+                .as_deref()
+                .unwrap(),
+            ["path"]
+        );
+        assert_eq!(
+            p.entities
+                .iter()
+                .find(|e| e.name == "walk")
+                .unwrap()
+                .parameter_names
+                .as_deref()
+                .unwrap(),
+            ["item", "options"]
+        );
+    }
+}

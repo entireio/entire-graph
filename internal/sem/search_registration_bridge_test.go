@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"testing"
+	"time"
 )
 
 // A command verb reaches its implementation only through a registration table
@@ -188,22 +189,28 @@ func TestBridgeRegistrationHandlerFilesPrefersTheDefinition(t *testing.T) {
 // topLevelFunctionNames is what separates a handler's definition from a call
 // site, and from a method or closure that merely shares its name.
 func TestTopLevelFunctionNames(t *testing.T) {
-	defining := topLevelFunctionNames("src/t_string.go", "package src\n\nfunc getrangeCommand() {}\n")
+	ctx := t.Context()
+	parser, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parser.abort()
+	defining := topLevelFunctionNames(ctx, parser, "src/t_string.go", "package src\n\nfunc getrangeCommand() {}\n")
 	if !defining["getrangeCommand"] {
 		t.Fatalf("definition not reported: %v", defining)
 	}
-	calling := topLevelFunctionNames("src/caller.go", "package src\n\nfunc Caller() { getrangeCommand() }\n")
+	calling := topLevelFunctionNames(ctx, parser, "src/caller.go", "package src\n\nfunc Caller() { getrangeCommand() }\n")
 	if calling["getrangeCommand"] {
 		t.Fatalf("call site reported as a definition: %v", calling)
 	}
 	if !calling["Caller"] {
 		t.Fatalf("caller's own definition missing: %v", calling)
 	}
-	method := topLevelFunctionNames("src/store.go", "package src\n\ntype Store struct{}\n\nfunc (s Store) getrangeCommand() {}\n")
+	method := topLevelFunctionNames(ctx, parser, "src/store.go", "package src\n\ntype Store struct{}\n\nfunc (s Store) getrangeCommand() {}\n")
 	if method["getrangeCommand"] {
 		t.Fatalf("method reported as a top-level function: %v", method)
 	}
-	nested := topLevelFunctionNames("src/nested.js", "function outer() {\n  function getrangeCommand() {}\n  return getrangeCommand\n}\n")
+	nested := topLevelFunctionNames(ctx, parser, "src/nested.js", "function outer() {\n  function getrangeCommand() {}\n  return getrangeCommand\n}\n")
 	if nested["getrangeCommand"] {
 		t.Fatalf("nested function reported as top level: %v", nested)
 	}
@@ -323,6 +330,12 @@ func TestBridgeRegistrationHandlerFilesSkipsAlreadyCoveredHandlers(t *testing.T)
 // placedRegistrationHandlers reads only the definitions the selection already
 // carries, not its call sites.
 func TestPlacedRegistrationHandlers(t *testing.T) {
+	ctx := t.Context()
+	parser, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parser.abort()
 	contents := map[string]string{
 		"src/t_append.go": "package src\n\nfunc appendCommand() {}\n",
 		"src/caller.go":   "package src\n\nfunc Caller() {\n\tgetrangeCommand()\n}\n",
@@ -334,7 +347,7 @@ func TestPlacedRegistrationHandlers(t *testing.T) {
 		content, ok := contents[path]
 		return content, ok
 	}
-	placed := placedRegistrationHandlers(
+	placed := placedRegistrationHandlers(ctx, parser,
 		[]string{"appendCommand", "getrangeCommand"},
 		[]string{"docs/notes.md", "src/caller.go", "src/doc.go", "src/t_append.go"},
 		read,

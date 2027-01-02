@@ -438,3 +438,11 @@ mod projection_tests {
         assert!(rehydrate(source(), &legacy).projection().is_none());
     }
 }
+
+#[cfg(test)]
+pub(crate) fn round_trip(file: &mut File) {
+    let bytes = Facts::capture(file, PACK_LIMIT).unwrap();
+    let decoded: Facts = serde_json::from_slice(&bytes).unwrap();
+    decoded.install(file);
+    file.cached = true;
+}

@@ -247,3 +247,31 @@ fn visit(root: Node, policy: Policy, src: &[u8], out: &mut [u8], keep: &mut [boo
 #[path = "../lang/swift/receiver_view.rs"]
 mod swift_receiver_view;
 use self::swift_receiver_view::swift_generic_call;
+
+#[cfg(test)]
+mod tests {
+    // Deeply nested sources must not exhaust a small thread stack (the
+    // Windows default is 1 MiB), as a recursive walk did.
+    #[test]
+    fn deep_nesting_fits_a_small_stack() {
+        let depth = 6000;
+        let src = format!("x = {}1{}\nw.go()\n", "(".repeat(depth), ")".repeat(depth));
+        let ruby = format!("x = {}1{}\nW.go\n", "[".repeat(depth), "]".repeat(depth));
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                for (lang, path, text) in [("Python", "a.py", &src), ("Ruby", "a.rb", &ruby)] {
+                    let out = super::read(&crate::model::File {
+                        path: path.into(),
+                        language: lang.into(),
+                        content: text.as_bytes().to_vec(),
+                        ..Default::default()
+                    });
+                    assert!(out.is_some_and(|o| o.len() == text.len()), "{lang}");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

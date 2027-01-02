@@ -924,7 +924,7 @@ impl Bindings {
 }
 
 pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Declarations>) {
-    collect_view(root, src, crate::next::selected("Scala"))
+    collect_view(root, src, true)
 }
 
 fn collect_view(root: Node, src: &[u8], routed: bool) -> (Exclusions, Box<Declarations>) {

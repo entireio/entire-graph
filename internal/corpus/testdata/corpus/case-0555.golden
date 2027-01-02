@@ -10,8 +10,8 @@ symbol C#:A.cs:method:P.OneArg 6-6 "public void OneArg()" qualified "P.OneArg" i
 symbol C#:A.cs:method:P.TwoArgs 7-7 "public void TwoArgs()" qualified "P.TwoArgs" in C#:A.cs:class:P
 CALLS C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d -> C#:A.cs:method:P.Pad exact 0.92 file/symbol
 CALLS C#:A.cs:method:P.Banner#sig:f5bb8ca8046d0de2 -> C#:A.cs:method:P.Format exact 0.92 file/symbol
-CALLS C#:A.cs:method:P.OneArg -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d name_only 0.62 file/symbol
-CALLS C#:A.cs:method:P.TwoArgs -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d name_only 0.62 file/symbol
+CALLS C#:A.cs:method:P.OneArg -> C#:A.cs:method:P.Banner#sig:f5bb8ca8046d0de2 type_inferred 0.83 file/symbol
+CALLS C#:A.cs:method:P.TwoArgs -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d type_inferred 0.83 file/symbol
 CONTAINS C#:A.cs:class:P -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d exact 1 file/symbol
 CONTAINS C#:A.cs:class:P -> C#:A.cs:method:P.Banner#sig:f5bb8ca8046d0de2 exact 1 file/symbol
 CONTAINS C#:A.cs:class:P -> C#:A.cs:method:P.Format exact 1 file/symbol
@@ -25,4 +25,4 @@ DEFINES file:A.cs -> C#:A.cs:method:P.Format exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:P.OneArg exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:P.Pad exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:P.TwoArgs exact 1 file/symbol
-records sha256 2786696849d0d8cb1f2b995df59edf94eca6cb4efa894792b484ccb55ad8526a
+records sha256 f8bb844f0f655c4b028f2845b27daed5e5be21659f6800c225768f238c145e9f

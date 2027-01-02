@@ -336,3 +336,64 @@ pub(super) fn annotations(
     }
     Some(paths)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    pub(super) fn file(path: &str, lang: &str, content: &str) -> File {
+        let mut f = File {
+            path: path.into(),
+            language: lang.into(),
+            content: content.into(),
+            ..Default::default()
+        };
+        f.symbols = crate::symbols::records("local/unit", &f, crate::parse(&f).entities);
+        f
+    }
+
+    #[test]
+    fn resources_filter_actions_and_compose_nested_paths() {
+        let inv = Inventory {
+            files: vec![
+                file(
+                    "config/routes.rb",
+                    "Ruby",
+                    "resources :categories do\n resources :posts, except: %i[destroy]\nend\n",
+                ),
+                file(
+                    "posts_controller.rb",
+                    "Ruby",
+                    "class PostsController\n def show\n end\n def destroy\n end\nend\n",
+                ),
+            ],
+            ..Default::default()
+        };
+        let rows = rails(&inv);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].to_id,
+            "external:route:/categories/:category_id/posts/:id"
+        );
+    }
+
+    #[test]
+    fn class_and_method_annotations_compose() {
+        for (path,lang,source,want) in [
+            ("Task.cs","C#","[RouteAttribute(\"api/[controller]\")]\nclass TaskController {\n[HttpGetter(\"bad\")]\n[HttpGetAttribute(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
+            ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\n[Route(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
+            ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\n[HttpPost(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task","/api/task/{id}"]),
+            ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet]\npublic void read() {}\n}",vec!["/api/task"]),
+            ("Task.cs","C#","[Route(\"api/[controller]\")]\nclass TaskController {\n[HttpGet(\"{id}\")]\npublic void read() {}\n}",vec!["/api/task/{id}"]),
+            ("Task.java","Java","@RequestMapping(\"/api\")\nclass TaskController {\n@GetMapping({\n\"/v1\",\n\"/v2\"\n})\nvoid read() {}\n}",vec!["/api/v1","/api/v2"]),
+            ("Task.php","PHP","<?php\n#[Route('/api')]\nclass TaskController {\n#[Route('/read')]\npublic function read() {}\n}",vec!["/api/read"]),
+        ] {
+            let f=file(path,lang,source);
+            let mut offsets=vec![0];
+            offsets.extend(source.match_indices('\n').map(|(i,_)|i+1));
+            let method=f.symbols.iter().find(|s|s.name=="read").unwrap();
+            let extract=if lang=="C#" {csharp::annotations} else {annotations};
+            let routes=extract(source,method,&f.symbols,&offsets).unwrap();
+            assert_eq!(routes.iter().map(String::as_str).collect::<Vec<_>>(),want,"{path}");
+        }
+    }
+}

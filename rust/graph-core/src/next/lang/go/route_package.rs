@@ -177,6 +177,8 @@ fn resolve_package(files: &[&File], trees: Option<&[&Tree]>, out: &mut [GoRoutes
         let Ok(src) = std::str::from_utf8(&file.content) else {
             continue;
         };
+        #[cfg(test)]
+        super::tests::ROUTE_PARSES.set(super::tests::ROUTE_PARSES.get() + 1);
 
         let tree = if let Some(&tree) = trees.and_then(|trees| trees.get(slot)) {
             View::Declared(tree)
@@ -275,5 +277,495 @@ mod tests {
             Some("app")
         );
         assert!(projection.take(spans).is_none());
+    }
+}
+
+#[cfg(test)]
+mod package_tests {
+    fn resolve_package(files: &[&File], out: &mut [GoRoutes], limit: Option<usize>) {
+        let prior = TEST_LIMIT.replace(limit);
+        super::resolve_package(files, None, out);
+        TEST_LIMIT.set(prior);
+    }
+
+    use super::*;
+    use sha2::{Digest, Sha256};
+    fn make_file(path: &str, content: &str) -> File {
+        let mut f = File {
+            path: path.into(),
+            language: "Go".into(),
+            content: content.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        f.symbols = crate::symbols::records("local/unit", &f, crate::parse(&f).entities);
+        f
+    }
+    #[test]
+    fn editing_one_file_keeps_other_package_routes() {
+        use crate::incremental;
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            full: true,
+            files: vec![
+                make_file(
+                    "pkg_a/main.go",
+                    "package pkg_a\nimport \"net/http\"\nfunc main() { m := http.NewServeMux(); m.HandleFunc(\"/a\", handlerA); http.ListenAndServe(\":1\", m) }\n",
+                ),
+                make_file(
+                    "pkg_a/handlers.go",
+                    "package pkg_a\nimport \"net/http\"\nfunc handlerA(w http.ResponseWriter, r *http.Request) {}\n",
+                ),
+                make_file(
+                    "pkg_b/main.go",
+                    "package pkg_b\nimport \"net/http\"\nfunc main() { m := http.NewServeMux(); m.HandleFunc(\"/b\", handlerB); http.ListenAndServe(\":2\", m) }\n",
+                ),
+                make_file(
+                    "pkg_b/handlers.go",
+                    "package pkg_b\nimport \"net/http\"\nfunc handlerB(w http.ResponseWriter, r *http.Request) {}\n",
+                ),
+            ],
+            ..Default::default()
+        };
+        incremental::prepare(&inv, Sha256::new()).apply(&mut inv, 1 << 20);
+        let mut rows = Vec::new();
+        let reg = resolve(&inv, &mut |r| rows.push(r));
+        assert!(reg.failures.is_empty());
+        assert!(reg.masks.contains_key("pkg_a/main.go") && reg.masks.contains_key("pkg_b/main.go"));
+
+        let cold_masks = reg.masks;
+        for f in &mut inv.files {
+            f.cached = true;
+        }
+        incremental::prepare(&inv, Sha256::new()).apply(&mut inv, 1 << 20);
+        rows.clear();
+        let reg = resolve(&inv, &mut |r| rows.push(r));
+        assert_eq!(reg.masks, cold_masks);
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id == "external:route:/a"));
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id == "external:route:/b"));
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":function:handlerA")));
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":function:handlerB")));
+
+        let edited = "package pkg_a\nimport \"net/http\"\nfunc main() { m := http.NewServeMux(); m.HandleFunc(\"/a2\", handlerA); http.ListenAndServe(\":1\", m) }\n";
+        inv.files[0].content = edited.as_bytes().to_vec();
+        inv.files[0].symbols = crate::symbols::records(
+            "local/unit",
+            &inv.files[0],
+            crate::parse(&inv.files[0]).entities,
+        );
+        inv.files[0].cached = false;
+        inv.files[0].resolution = None;
+        incremental::prepare(&inv, Sha256::new()).apply(&mut inv, 1 << 20);
+        rows.clear();
+        let reg = resolve(&inv, &mut |r| rows.push(r));
+        assert!(reg.failures.is_empty());
+        assert!(reg.masks.contains_key("pkg_a/main.go") && reg.masks.contains_key("pkg_b/main.go"));
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id == "external:route:/a2"));
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id == "external:route:/b"));
+    }
+    #[test]
+    fn package_name_parser_skips_comments_and_unicode() {
+        assert_eq!(
+            parse_package_name("// hi\n/* block */\npackage café"),
+            Some("café")
+        );
+        assert_eq!(parse_package_name("\u{feff}package app\n"), Some("app"));
+        assert_eq!(
+            parse_package_name("\u{feff}// comment\npackage app\n"),
+            Some("app")
+        );
+        assert_eq!(parse_package_name("package 123"), None);
+        assert_eq!(parse_package_name("package _"), None);
+        assert_eq!(parse_package_name("package"), None);
+    }
+
+    fn resolve_files(files: Vec<(&str, &str)>) -> (Registered, Vec<Relation>) {
+        let inv = Inventory {
+            key: "local/unit".into(),
+            files: files.into_iter().map(|(p, c)| make_file(p, c)).collect(),
+            ..Default::default()
+        };
+        let mut rows = Vec::new();
+        let reg = resolve(&inv, &mut |r| rows.push(r));
+        (reg, rows)
+    }
+
+    #[test]
+    fn malformed_file_without_route_hint_emits_no_route_diagnostic() {
+        let source = "package example\nfunc bad(\n";
+        let (reg, rows) = resolve_files(vec![("broken.go", source)]);
+        assert!(reg.failures.is_empty());
+        assert!(!reg.masks.contains_key("broken.go"));
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn cached_malformed_file_replays_diagnostic_and_mask() {
+        use crate::incremental;
+        let source = "package example\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc reg(m *http.ServeMux) { m.HandleFunc(\"/ok\", h) }\nfunc bad(\n";
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            full: true,
+            files: vec![make_file("broken.go", source)],
+            ..Default::default()
+        };
+        incremental::prepare(&inv, Sha256::new()).apply(&mut inv, 1 << 20);
+        let mut rows = Vec::new();
+        let reg1 = resolve(&inv, &mut |r| rows.push(r));
+        assert_eq!(reg1.failures.len(), 1);
+        assert_eq!(reg1.failures[0].code, "E_PARSE_ERROR");
+        assert_eq!(reg1.masks["broken.go"], [(0, source.len())]);
+
+        inv.files[0].cached = true;
+        incremental::prepare(&inv, Sha256::new()).apply(&mut inv, 1 << 20);
+        rows.clear();
+        let reg2 = resolve(&inv, &mut |r| rows.push(r));
+        assert_eq!(reg1.masks, reg2.masks);
+        assert_eq!(reg2.failures.len(), 1);
+        assert_eq!(reg2.failures[0].code, "E_PARSE_ERROR");
+        assert_eq!(reg2.masks["broken.go"], [(0, source.len())]);
+    }
+
+    #[test]
+    fn per_file_budget_isolation() {
+        let a = make_file(
+            "a.go",
+            "package p\nimport \"net/http\"\nfunc hA(w http.ResponseWriter, r *http.Request) {}\nfunc regA() { m := http.NewServeMux(); m.HandleFunc(\"/a\", hA); http.ListenAndServe(\":1\", m) }\n",
+        );
+        let b = make_file(
+            "b.go",
+            "package p\nimport \"net/http\"\nfunc hB(w http.ResponseWriter, r *http.Request) {}\nfunc regB() { m := http.NewServeMux(); m.HandleFunc(\"/b\", hB); http.ListenAndServe(\":2\", m) }\n",
+        );
+
+        // Force a tiny budget that exhausts during the declaration scan.
+        let mut out = (0..2).map(|_| GoRoutes::default()).collect::<Vec<_>>();
+        resolve_package(&[&a, &b], &mut out, Some(10));
+        assert!(out
+            .iter()
+            .flat_map(|r| &r.failures)
+            .any(|d| d.file_path == "a.go" && d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"));
+        assert!(out
+            .iter()
+            .flat_map(|r| &r.failures)
+            .any(|d| d.file_path == "b.go" && d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"));
+        assert!(out[0].named.is_empty());
+        assert!(out[1].named.is_empty());
+        // Verify a single file exceeding budget does not poison its sibling when
+        // the sibling fits within its own per-file budget.
+        let big = make_file(
+            "big.go",
+            &format!(
+                "package p\nimport \"net/http\"\nfunc regBig() {{\n{}\n}}\n",
+                "m := http.NewServeMux(); _ = m\n".repeat(400)
+            ),
+        );
+
+        let mut out2 = (0..2).map(|_| GoRoutes::default()).collect::<Vec<_>>();
+        resolve_package(&[&big, &b], &mut out2, Some(2500));
+        assert!(out2[0]
+            .failures
+            .iter()
+            .any(|d| d.file_path == "big.go" && d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"));
+        assert!(!out2[1].failures.iter().any(|d| d.file_path == "b.go"));
+        assert!(out2[0].named.is_empty());
+        assert!(out2[1].named.iter().any(|r| r.to_id == "external:route:/b"));
+    }
+
+    #[test]
+    fn walk_budget_isolated_from_healthy_package_registrations() {
+        // The declaration scan is linear. Calls in nested blocks charge for
+        // the active scopes, so it is the later expression walk that stops.
+        let depth = 150;
+        let deep = make_file(
+            "deep.go",
+            &format!(
+                "package p\nimport \"net/http\"\nfunc costly() {{\nhttp.HandleFunc(\"/partial\", health)\n{}{}\n}}",
+                "{ http.HandleFunc(\"/deep\", health)\n".repeat(depth),
+                "}".repeat(depth)
+            ),
+        );
+        let handler = make_file(
+            "handler.go",
+            "package p\nimport \"net/http\"\nfunc health(http.ResponseWriter, *http.Request) {}",
+        );
+        let site = make_file(
+            "site.go",
+            "package p\nimport \"net/http\"\nfunc reg() { http.HandleFunc(\"/health\", health) }",
+        );
+        for files in [[&deep, &handler, &site], [&site, &handler, &deep]] {
+            let mut out = (0..files.len())
+                .map(|_| GoRoutes::default())
+                .collect::<Vec<_>>();
+            resolve_package(&files, &mut out, Some(5000));
+            for (file, routes) in files.iter().zip(out) {
+                if file.path == "deep.go" {
+                    assert_eq!(routes.failures.len(), 1);
+                    let diagnostic = &routes.failures[0];
+                    assert_eq!(diagnostic.code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+                    assert_eq!(diagnostic.file_path, "deep.go");
+                    assert!(diagnostic.detail.contains("walk"), "{diagnostic:?}");
+                    assert_eq!(routes.mask, Some(vec![(0, deep.content.len())]));
+                    assert!(
+                        routes.named.is_empty()
+                            && routes.inline.is_empty()
+                            && routes.calls.is_empty()
+                    );
+                } else {
+                    assert!(routes.failures.is_empty(), "{:?}", routes.failures);
+                    if file.path == "site.go" {
+                        assert_eq!(routes.named.len(), 1);
+                        assert_eq!(routes.named[0].to_id, "external:route:/health");
+                        assert_eq!(routes.calls.len(), 1);
+                        assert_eq!(routes.calls[0].to_id, routes.named[0].from_id);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn failed_walk_cannot_publish_shared_router_or_field_paths() {
+        let router = make_file(
+            "router.go",
+            r#"package p
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+var shared = chi.NewRouter()
+var sharedAlias = shared
+var separate = chi.NewRouter()
+var endpoint = "/old"
+type Server struct { API *chi.Mux }
+func health(http.ResponseWriter, *http.Request) {}
+func register(s *Server) {
+    shared.Get("/shared", health)
+    s.API.Get("/field", health)
+    separate.Get(endpoint, health)
+    separate.Get("/safe", health)
+    http.ListenAndServe(":1", shared)
+}
+"#,
+        );
+        let failed = make_file(
+            "rewrite.go",
+            &format!(
+                r#"package p
+import "net/http"
+func rewrite(s *Server, path string) {{
+    strip := func(next http.Handler) http.Handler {{ return http.StripPrefix("/base", next) }}
+    sharedAlias.Use(strip)
+    s.API.Use(strip)
+    endpoint = path
+    // A mention of separate is not an escape of the package router.
+    separate := "separate"
+    _ = separate
+    {}{}{}
+}}
+"#,
+                "{\n".repeat(150),
+                "_ = len(path)\n".repeat(80),
+                "}\n".repeat(150)
+            ),
+        );
+        let mut out = (0..2).map(|_| GoRoutes::default()).collect::<Vec<_>>();
+        resolve_package(&[&router, &failed], &mut out, Some(8000));
+        assert_eq!(out[1].failures.len(), 1);
+        assert!(
+            out[1].failures[0].detail.contains("walk"),
+            "{:?}",
+            out[1].failures
+        );
+        let paths: Vec<_> = out[0].named.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(paths, ["external:route:/safe"]);
+        assert_eq!(out[0].calls.len(), 1);
+    }
+
+    #[test]
+    fn package_propagation_budget_failure_masks_every_affected_file() {
+        let part = |name: &str, next: &str| {
+            let body = format!(
+                r#"package p
+import "net/http"
+func {name}Handler(http.ResponseWriter, *http.Request) {{}}
+func {name}(m *http.ServeMux) {{
+    m.HandleFunc("/{name}", {name}Handler)
+    {next}(m)
+}}
+"#
+            );
+            make_file(&format!("{name}.go"), &body)
+        };
+        let a = part("one", "two");
+        let b = part("two", "one");
+        // At this limit both walks finish on their own. Their mutual
+        // forwarding edges exhaust the remaining steps in propagation.
+        let budget = Some(90);
+        for file in [&a, &b] {
+            let mut single = vec![GoRoutes::default()];
+            resolve_package(&[file], &mut single, budget);
+            assert!(single[0].failures.is_empty());
+            assert_eq!(single[0].named.len(), 1);
+        }
+        let large = make_file(
+            "large.go",
+            &format!("package p\nfunc large() {{ {} }}", "_ = 1;".repeat(60)),
+        );
+        // Exercise both the original propagation and a retry after a
+        // declaration failure. The latter also checks nonzero output slots.
+        for files in [vec![&a, &b], vec![&large, &b, &a]] {
+            let mut out = (0..files.len())
+                .map(|_| GoRoutes::default())
+                .collect::<Vec<_>>();
+            resolve_package(&files, &mut out, budget);
+            for (file, routes) in files.iter().zip(out) {
+                assert_eq!(routes.failures.len(), 1);
+                let diagnostic = &routes.failures[0];
+                assert_eq!(diagnostic.code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+                assert_eq!(diagnostic.file_path, file.path);
+                let phase = if file.path == "large.go" {
+                    "declaration scan"
+                } else {
+                    "package resolution"
+                };
+                assert!(diagnostic.detail.contains(phase), "{diagnostic:?}");
+                assert_eq!(routes.mask, Some(vec![(0, file.content.len())]));
+                assert!(
+                    routes.named.is_empty() && routes.inline.is_empty() && routes.calls.is_empty()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn budget_exhausted_factory_file_emits_no_partial_routes() {
+        let factory = make_file(
+            "factory.go",
+            &format!(
+                "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc early(w http.ResponseWriter, r *http.Request) {{}}\nfunc newSub() *chi.Mux {{\n\tr := chi.NewRouter()\n\tr.Get(\"/early\", early)\n{}\n\treturn r\n}}\n",
+                "\t_ = 1\n".repeat(500)
+            ),
+        );
+        let main = make_file(
+            "main.go",
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc localH(w http.ResponseWriter, r *http.Request) {}\nfunc main() { root := chi.NewRouter(); root.Mount(\"/api\", newSub()); root.Get(\"/local\", localH); http.ListenAndServe(\":8080\", root) }\n",
+        );
+
+        let mut out = (0..2).map(|_| GoRoutes::default()).collect::<Vec<_>>();
+        resolve_package(&[&factory, &main], &mut out, Some(2500));
+        assert!(out
+            .iter()
+            .flat_map(|r| &r.failures)
+            .any(|d| d.file_path == "factory.go" && d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"));
+        assert!(!out[1]
+            .named
+            .iter()
+            .any(|r| r.to_id == "external:route:/api/early"));
+        assert!(out[1]
+            .named
+            .iter()
+            .any(|r| r.to_id == "external:route:/local"));
+    }
+
+    #[test]
+    fn factory_diamond_expansion_is_capped() {
+        let mut factories = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc leaf(w http.ResponseWriter, r *http.Request) {}\nfunc f16() *chi.Mux { r := chi.NewRouter(); r.Get(\"/end\", leaf); return r }\n",
+        );
+        for i in (0..16).rev() {
+            factories.push_str(&format!(
+                "func f{i}() *chi.Mux {{ r := chi.NewRouter(); r.Mount(\"/a\", f{}()); r.Mount(\"/b\", f{}()); r.Mount(\"/c\", f{}()); r.Mount(\"/d\", f{}()); return r }}\n",
+                i + 1,
+                i + 1,
+                i + 1,
+                i + 1
+            ));
+        }
+        let main = "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc main() { root := chi.NewRouter(); root.Mount(\"/top\", f0()); http.ListenAndServe(\":8080\", root) }\n";
+        let (reg, rows) = resolve_files(vec![("factories.go", &factories), ("main.go", main)]);
+        assert_eq!(reg.failures.len(), 1, "{:?}", reg.failures);
+        assert_eq!(reg.failures[0].code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+        assert_eq!(reg.failures[0].effect_scope, "file");
+        assert_eq!(reg.failures[0].file_path, "main.go");
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id.ends_with("/end")),
+            "truncated diamond mount should not emit partial routes"
+        );
+    }
+
+    #[test]
+    fn multi_mount_factory_budget_emits_caller_file_diagnostic() {
+        use super::super::mounts::MAX_FACTORY_EDGES;
+        // Case 1: Multiple mounts in the same caller file hitting MAX_FACTORY_EXPANSIONS
+        // emit one file-scoped E_GO_ROUTE_BUDGET_EXCEEDED diagnostic on that caller.
+        let mut factories = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc leaf(w http.ResponseWriter, r *http.Request) {}\nfunc f5() *chi.Mux { r := chi.NewRouter(); r.Get(\"/end\", leaf); return r }\n",
+        );
+        for i in (0..5).rev() {
+            factories.push_str(&format!(
+                "func f{i}() *chi.Mux {{ r := chi.NewRouter(); r.Mount(\"/a\", f{}()); r.Mount(\"/b\", f{}()); r.Mount(\"/c\", f{}()); r.Mount(\"/d\", f{}()); return r }}\n",
+                i + 1,
+                i + 1,
+                i + 1,
+                i + 1
+            ));
+        }
+        let main_exp = "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc main() { root := chi.NewRouter(); root.Mount(\"/m1\", f0()); root.Mount(\"/m2\", f0()); http.ListenAndServe(\":8080\", root) }\n";
+        let (reg_exp, _rows_exp) =
+            resolve_files(vec![("factories.go", &factories), ("main.go", main_exp)]);
+        assert_eq!(reg_exp.failures.len(), 1, "{:?}", reg_exp.failures);
+        assert_eq!(reg_exp.failures[0].code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+        assert_eq!(reg_exp.failures[0].effect_scope, "file");
+        assert_eq!(reg_exp.failures[0].file_path, "main.go");
+
+        // Case 2: Oversized mount exceeding MAX_FACTORY_EDGES does not consume total_emitted
+        // for a smaller sibling mount, and reports the diagnostic on the caller file.
+        let mut big = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc small() *chi.Mux { r := chi.NewRouter(); r.Get(\"/ok\", h); return r }\nfunc big() *chi.Mux {\n\tr := chi.NewRouter()\n",
+        );
+        for i in 0..=MAX_FACTORY_EDGES {
+            big.push_str(&format!("\tr.Get(\"/r{i}\", h)\n"));
+        }
+        big.push_str("\treturn r\n}\n");
+        let main_edge = "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc main() { root := chi.NewRouter(); root.Mount(\"/big\", big()); root.Mount(\"/small\", small()); http.ListenAndServe(\":8080\", root) }\n";
+        let (reg_edge, rows_edge) =
+            resolve_files(vec![("factories.go", &big), ("main.go", main_edge)]);
+        assert_eq!(reg_edge.failures.len(), 1, "{:?}", reg_edge.failures);
+        assert_eq!(reg_edge.failures[0].code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+        assert_eq!(reg_edge.failures[0].effect_scope, "file");
+        assert_eq!(reg_edge.failures[0].file_path, "main.go");
+        assert!(rows_edge
+            .iter()
+            .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id == "external:route:/small/ok"));
+        assert!(!rows_edge
+            .iter()
+            .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id.starts_with("external:route:/big/")));
+    }
+
+    #[test]
+    fn bom_prefixed_file_shares_package_router() {
+        let router =
+            "\u{feff}package app\nimport \"github.com/gin-gonic/gin\"\nvar r = gin.New()\n";
+        let routes = "package app\nimport \"github.com/gin-gonic/gin\"\nfunc h(c *gin.Context) {}\nfunc main() { r.GET(\"/x\", h) }\n";
+        let (_reg, rows) = resolve_files(vec![("router.go", router), ("routes.go", routes)]);
+        assert!(
+            rows.iter().any(|r| r.kind == "HANDLES_ROUTE"
+                && r.from_id.ends_with(":h")
+                && r.to_id == "external:route:/x"),
+            "expected BOM-prefixed router.go to share package router r (rows: {rows:?})"
+        );
     }
 }

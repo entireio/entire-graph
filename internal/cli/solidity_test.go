@@ -5,14 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/entireio/entire-graph/internal/sem"
 )
 
 func TestRustSolidityHealth(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("semantic Solidity requires the Rust companion")
-	}
+
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Test")

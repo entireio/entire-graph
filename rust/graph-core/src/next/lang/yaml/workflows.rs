@@ -54,11 +54,7 @@ pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Rel
             for field in &fields {
                 let body = &lines[field.start + 1..field.end];
                 match field.key {
-                    "needs" => collect_needs(
-                        &lines[field.start..field.end],
-                        &mut needs,
-                        crate::next::use_family("YAML"),
-                    ),
+                    "needs" => collect_needs(&lines[field.start..field.end], &mut needs, true),
                     "uses" => {
                         uses.insert(field.value);
                     }
@@ -173,7 +169,6 @@ fn step_actions<'a>(
     uses: &mut BTreeSet<&'a str>,
     steps: &mut Vec<run_scripts::Step>,
 ) {
-    let separate_mapping = crate::next::use_family("YAML");
     let mut level = None;
     let mut key_indent = None;
     // Inside a step's `with:` block.
@@ -183,7 +178,7 @@ fn step_actions<'a>(
         let trimmed = line.trim_start();
         let item = trimmed
             .strip_prefix("- ")
-            .or_else(|| (separate_mapping && trimmed.trim_end() == "-").then_some(""));
+            .or_else(|| (trimmed.trim_end() == "-").then_some(""));
         let text = if let Some(rest) = item {
             if n != *level.get_or_insert(n) {
                 continue;
@@ -192,7 +187,7 @@ fn step_actions<'a>(
             with = false;
             // A dash can stand alone with the step mapping indented on
             // the next content line. Its indentation need not be two.
-            if separate_mapping && (rest.trim().is_empty() || rest.trim_start().starts_with('#')) {
+            if rest.trim().is_empty() || rest.trim_start().starts_with('#') {
                 key_indent = None;
                 continue;
             }

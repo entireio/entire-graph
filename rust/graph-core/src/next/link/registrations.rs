@@ -174,3 +174,73 @@ use self::python_registration::tornado;
 #[path = "../lang/go/registration.rs"]
 mod go_registration;
 use self::go_registration::mux_path;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn per_function_scope_handled_set_and_masks() {
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            ..Default::default()
+        };
+        let mut f = File {
+            path: "a.go".into(),
+            language: "Go".into(),
+            content: br#"package example
+import "net/http"
+func handler(w http.ResponseWriter, r *http.Request) {}
+func first() {
+ mux := http.NewServeMux()
+ mux.HandleFunc("/z",func(){})
+ wrap(mux)
+}
+func second() {
+ mux := http.NewServeMux()
+ mux.HandleFunc("/a",handler)
+ httptest.NewServer(mux)
+}
+"#
+            .to_vec(),
+            ..Default::default()
+        };
+        f.symbols = crate::symbols::records(&inv.key, &f, crate::parse(&f).entities);
+        inv.files.push(f);
+        let mut rows = Vec::new();
+        let reg = resolve(&inv, &mut |r| rows.push(r));
+        let routes: Vec<_> = rows.iter().filter(|r| r.kind == "HANDLES_ROUTE").collect();
+        let calls: Vec<_> = rows.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(routes.len(), 2);
+        assert!(routes[0].from_id.ends_with(":function:handler"));
+        assert!(routes[1].from_id.ends_with(":function:first"));
+        assert_eq!(routes[1].warning_codes, ["ROUTE_PREFIX_UNRESOLVED"]);
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].from_id.ends_with(":function:second"));
+        assert!(calls[0].to_id.ends_with(":function:handler"));
+        assert!(reg.handled.contains("/a"));
+        let spans: Vec<_> = reg.masks["a.go"]
+            .iter()
+            .map(|&(a, b)| &inv.files[0].content[a..b])
+            .collect();
+        assert_eq!(spans, [b"\"/z\"".as_slice(), b"\"/a\"", b"handler"]);
+    }
+
+    #[test]
+    fn serve_mux_patterns_and_placement() {
+        assert_eq!(mux_path("POST example.com/x"), Some("/x"));
+        assert_eq!(mux_path("GET /files/{name...}"), Some("/files/{name...}"));
+        for invalid in ["get /x", "GET /{a...}/b", "GET /a/{$}/b", "GET /{1}"] {
+            assert_eq!(mux_path(invalid), None);
+        }
+        let s = Symbol::default();
+        let rows = prefer_placed(vec![
+            edge(&s, "/a", NAMED, true),
+            edge(&s, "/b", NAMED, true),
+            edge(&s, "/a", NAMED, false),
+        ]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].resolution, "exact");
+        assert!(rows[0].warning_codes.is_empty());
+        assert_eq!(rows[1].warning_codes, vec!["ROUTE_PREFIX_UNRESOLVED"]);
+    }
+}

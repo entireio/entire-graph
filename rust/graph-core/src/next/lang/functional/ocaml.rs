@@ -228,10 +228,11 @@ impl Files<'_> {
                 &view.values
             });
         }
-        let tree = self
-            .trees
-            .get(file)?
-            .get_or_init(|| crate::syntax::ocaml_modules::read(&source.content, self.for_types));
+        let tree = self.trees.get(file)?.get_or_init(|| {
+            #[cfg(test)]
+            READS.with(|r| r.set(r.get() + 1));
+            crate::syntax::ocaml_modules::read(&source.content, self.for_types)
+        });
         tree.as_ref()
     }
 
@@ -513,6 +514,8 @@ impl<'a> Scope<'a> {
             return Lookup::Unknown;
         }
 
+        #[cfg(test)]
+        RESOLVED.with(|r| r.borrow_mut().push((at, path.to_owned())));
         self.files.nesting.set(nesting + 1);
         // Includes bind names in their declaring file. Resolve just this
         // path under the shared cycle and nesting guards, without warming
@@ -1646,4 +1649,17 @@ and odd n = if n = 0 then false else even (n - 1)";
             );
         }
     }
+}
+
+#[cfg(test)]
+#[path = "../../../edges/ocaml_tests.rs"]
+mod ocaml_tests;
+
+#[cfg(test)]
+thread_local! {
+    /// The trees read and the module paths resolved and kept, as (place,
+    /// path).
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RESOLVED: std::cell::RefCell<Vec<(usize, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }

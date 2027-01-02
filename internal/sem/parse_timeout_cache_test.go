@@ -380,7 +380,6 @@ func TestSelectiveQueryReportsRebuiltCompleteEntry(t *testing.T) {
 // A real provider process is necessary here. A synthetic failure frame
 // cannot show that a native assertion leaves its caller and cache intact.
 func TestParserFailureIsFileLocal(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	heredoc := func(n int) string {
 		tag := strings.Repeat("R", n)
 		return "value = <<" + tag + "\ndef hidden; end\n" + tag + "\ndef visible; end\n"
@@ -395,8 +394,7 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 		filler.Write([]byte{0x47, 0x1f, 0xff, 0x10 | byte(i%16)})
 		filler.WriteString(strings.Repeat("\xff", 184))
 	}
-	for _, route := range []string{"", "all"} {
-		t.Setenv("ENTIRE_GRAPH_NEXT", route)
+	{
 		for _, tc := range []struct{ path, body, language, code string }{
 			{"control.rb", heredoc(255), "Ruby", ""},
 			{"edge.rb", heredoc(256), "Ruby", ""},
@@ -414,7 +412,7 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 			{"comment.inc", "{" + strings.Repeat("x", 1024) + "}\nprocedure Entry;\n" + strings.Repeat("\x00", 1500), "Pascal", "E_BINARY"},
 			{"zeros.ts", strings.Repeat("\x00", 900000), "TypeScript", "E_BINARY"},
 		} {
-			t.Run(route+"/"+tc.path, func(t *testing.T) {
+			t.Run(tc.path, func(t *testing.T) {
 				repo, dir := t.TempDir(), t.TempDir()
 				initRepo(t, repo)
 				writeFile(t, repo, "live.py", "def target():\n    return 1\n\ndef caller():\n    return target()\n")
@@ -493,11 +491,9 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 // Replay those two file-local outcomes here without depending on a grammar
 // defect to trigger them on a particular platform.
 func TestParserFaultCacheReplay(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	for _, route := range []string{"", "all"} {
-		t.Setenv("ENTIRE_GRAPH_NEXT", route)
+	{
 		for _, code := range []string{"E_PARSE_CRASH", "E_PARSE_MEMORY"} {
-			t.Run(route+"/"+code, func(t *testing.T) {
+			t.Run(code, func(t *testing.T) {
 				repo, dir := t.TempDir(), t.TempDir()
 				initRepo(t, repo)
 				writeFile(t, repo, "live.py", "def target(): return 1\ndef caller(): return target()\n")

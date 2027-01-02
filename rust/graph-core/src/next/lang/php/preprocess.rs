@@ -302,3 +302,90 @@ pub(super) fn php_enum_const(
         blank(&mut out[value - 1..code.len()]);
     }
 }
+
+#[cfg(test)]
+mod identifier_tests {
+    // A Ruby heredoc body and an OCaml quoted string end at a word, so their
+    // bodies keep their bytes; code outside them is still masked.
+    #[test]
+    fn literal_bodies_are_never_masked() {
+        let ruby = "a = <<Xx\n\u{c9}\nXx\nb = <<~XX\n  \u{c9}\n  XX\nclass \u{c9}cran; end\n";
+        let mut masked = ruby.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Constants);
+        let masked = String::from_utf8(masked).unwrap();
+        assert!(
+            masked.starts_with("a = <<Xx\n\u{c9}\nXx\nb = <<~XX\n  \u{c9}\n  XX\n"),
+            "{masked}"
+        );
+        assert!(masked.ends_with("class Xxcran; end\n"), "{masked}");
+        // A shift is no opener, and an opener that never closes protects
+        // nothing, so the constant after them is still masked.
+        let shifted = "x = (1)<<Shift\ny = <<Never\nclass \u{c9}cran; end\n";
+        let mut masked = shifted.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Constants);
+        assert!(String::from_utf8(masked)
+            .unwrap()
+            .ends_with("class Xxcran; end\n"));
+        let ocaml = "let s = {xx|\u{e9}|xx}\nlet caf\u{e9} = 1\n";
+        let mut masked = ocaml.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Ascii);
+        assert_eq!(
+            String::from_utf8(masked).unwrap(),
+            "let s = {xx|\u{e9}|xx}\nlet cafxx = 1\n"
+        );
+    }
+
+    // Dollar-quoted SQL strings keep their bytes, tags included, so one
+    // string's tag cannot be masked into another's; names around them are.
+    #[test]
+    fn sql_dollar_quotes_are_never_masked() {
+        let sql = "SELECT $\u{e9}$before $\u{436}$ after$\u{e9}$, \u{436}\u{436} FROM t;\n";
+        let mut masked = sql.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Sql);
+        assert_eq!(
+            String::from_utf8(masked).unwrap(),
+            "SELECT $\u{e9}$before $\u{436}$ after$\u{e9}$, \u{e9}\u{e9} FROM t;\n"
+        );
+        // A tag inside a string opens nothing; parameters are no tags.
+        let sql = "SELECT '$unused$', $\u{e9}$before $\u{436}$ \" after$\u{e9}$;\nINSERT INTO t VALUES ($1,$2);\nCREATE TABLE \u{436}\u{436} (id INT);\nINSERT INTO t VALUES ($1,$2);\n";
+        let mut masked = sql.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Sql);
+        let masked = String::from_utf8(masked).unwrap();
+        assert!(
+            masked.contains("$\u{e9}$before $\u{436}$ \" after$\u{e9}$"),
+            "{masked}"
+        );
+        assert!(
+            masked.contains("CREATE TABLE \u{e9}\u{e9} (id INT)"),
+            "{masked}"
+        );
+        // An unmatched opener does not stop later quotes being found.
+        let sql = "SELECT $a$ x; SELECT $b$\u{436}$b$, \u{436};\n";
+        let mut masked = sql.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Sql);
+        assert_eq!(
+            String::from_utf8(masked).unwrap(),
+            "SELECT $a$ x; SELECT $b$\u{436}$b$, \u{e9};\n"
+        );
+    }
+
+    // Layout-sensitive grammars read columns in characters: with `columns`,
+    // every line keeps its byte length and its character count.
+    #[test]
+    fn column_mask_keeps_bytes_and_character_columns() {
+        let src = "run = (\"\u{e9}\", do putStrLn \"a\"\n               putStrLn \"b\")\n\u{5408}\u{8ba1} \u{c9}cran \u{1d41a}x = 1\n";
+        let mut masked = src.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Columns);
+        let masked = String::from_utf8(masked).expect("the mask writes whole characters");
+        assert_ne!(masked, src);
+        for (before, after) in src.lines().zip(masked.lines()) {
+            assert_eq!(before.len(), after.len(), "{after}");
+            assert_eq!(before.chars().count(), after.chars().count(), "{after}");
+        }
+        assert!(masked.contains("\u{c9}cran"), "{masked}");
+        assert!(
+            !masked.contains('\u{5408}') && !masked.contains('\u{1d41a}'),
+            "{masked}"
+        );
+    }
+}

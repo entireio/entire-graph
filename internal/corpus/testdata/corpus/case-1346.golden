@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=12 relations=22 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=12 relations=21 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "src/InJs.js" JavaScript
 file "src/Legacy.jsx" JavaScript
@@ -22,7 +22,6 @@ symbol TypeScript:src/mod.cts:function:fromCts 1-1 "function fromCts()"
 symbol TypeScript:src/mod.mts:function:fromMts 1-1 "function fromMts()"
 CALLS JavaScript:src/Legacy.jsx:function:Legacy -> TypeScript:src/PricingButton.tsx:function:PricingButton import_resolved 0.95 module/symbol
 CALLS TypeScript:src/Page.tsx:function:Page -> TypeScript:src/PricingButton.tsx:function:PricingButton import_resolved 0.95 module/symbol
-CALLS TypeScript:src/PricingButton.tsx:variable:Tabs -> TypeScript:src/PricingButton.tsx:function:Panel exact 0.92 file/symbol
 CALLS TypeScript:src/assert.ts:function:conv -> TypeScript:src/assert.ts:function:helperAfter exact 0.92 file/symbol
 DATA_FLOWS TypeScript:src/assert.ts:function:helperAfter -> TypeScript:src/assert.ts:function:conv exact 0.75 file/symbol
 DEFINES file:src/InJs.js -> JavaScript:src/InJs.js:function:InJs exact 1 file/symbol
@@ -42,4 +41,4 @@ IMPORTS file:src/Legacy.jsx -> file:src/PricingButton.tsx import_resolved 0.95 m
 IMPORTS file:src/Page.tsx -> external:import:framer-motion name_only 0.8 external/external
 IMPORTS file:src/Page.tsx -> file:src/PricingButton.tsx import_resolved 0.95 module/file
 READS_FIELD TypeScript:src/Page.tsx:function:Page -> TypeScript:src/PricingButton.tsx:variable:Tabs import_resolved 0.85 module/symbol
-records sha256 f2ba722660f66f7fbc19afbdae8e4ed013c354c3318702c5142eb526b41bfbc0
+records sha256 2fd201319c587481931f5a0734c3288f337b6e79c4acd8cb2f0f8f1ac1f63295

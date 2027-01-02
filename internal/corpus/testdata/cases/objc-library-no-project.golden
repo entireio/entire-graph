@@ -1,4 +1,4 @@
-stats files=9 parsed=9 symbols=16 relations=31 partial_failures=0 completeness=ok
+stats files=9 parsed=9 symbols=16 relations=32 partial_failures=0 completeness=ok
 languages Objective-C=semantic
 file "Sources/Cache.h" Objective-C
 file "Sources/Cache.m" Objective-C
@@ -26,6 +26,7 @@ symbol Objective-C:Sources/odd.m:field:Node.v 3-3 "v int" qualified "Node.v" in 
 symbol Objective-C:Sources/odd.m:function:odd 5-9 "int odd(Node *n)"
 symbol Objective-C:Sources/private/util.m:function:util 2-4 "static int util(int x)"
 symbol Objective-C:Sources/wrap.m:function:wrap 1-6 "static int wrap(int n)"
+CALLS Objective-C:Sources/Cache.m:method:Cache.refresh -> Objective-C:Sources/Store.m:method:Store.reload type_inferred 0.9 module/symbol
 CALLS Objective-C:Sources/Cache.m:method:Cache.refresh -> Objective-C:Sources/Store.m:method:Store.shared type_inferred 0.82 module/symbol
 CALLS Objective-C:Sources/Store.m:method:Store.reload -> Objective-C:Sources/private/util.m:function:util name_only 0.68 workspace/symbol
 CONTAINS Objective-C:Sources/Cache.h:class:Cache -> Objective-C:Sources/Cache.h:method:Cache.refresh exact 1 file/symbol
@@ -57,4 +58,4 @@ INHERITS Objective-C:Sources/Cache.h:class:Cache -> external:type:NSObject name_
 INHERITS Objective-C:Sources/Store.h:class:Store -> external:type:NSObject name_only 0.8 external/external
 PARAM_TYPE Objective-C:Sources/odd.m:function:odd -> Objective-C:Sources/odd.m:type:Node exact 0.85 file/symbol
 USES_TYPE Objective-C:Sources/odd.m:function:odd -> Objective-C:Sources/odd.m:type:Node exact 0.85 file/symbol
-records sha256 a1203ad4245f206e0719ea9a8800a0b2906bf9cbd3f23f1708992283305bf88f
+records sha256 4593c64d244749042377298eb413f0f0e16413ee770966e9158c42d0d0c1b02f

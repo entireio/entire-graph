@@ -110,7 +110,7 @@ def main():
     pins = json.loads((Path(__file__).resolve().parents[1] / "repos.lock.json").read_text())
     env = dict(HOME=str(root), PATH=os.environ["PATH"], GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_SYSTEM=os.devnull, GIT_ALLOW_PROTOCOL="file", GIT_NO_LAZY_FETCH="1",
-               ENTIRE_GRAPH_ENGINE="rust", ENTIRE_GRAPH_SEARCH_STORE="1", GOMAXPROCS="4", LANG="C", TZ="UTC")
+               ENTIRE_GRAPH_SEARCH_STORE="1", GOMAXPROCS="4", LANG="C", TZ="UTC")
     projects = ["prometheus"] if args.smoke else list(CASES)
     trees = {p: checkout(root / p, env, args.sources / p, pins[CASES[p][0]]) for p in projects}
     (root / "manifest.json").write_text(json.dumps(dict(builds=hashes, trees=trees,

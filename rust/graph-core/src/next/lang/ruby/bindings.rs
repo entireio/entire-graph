@@ -55,3 +55,17 @@ pub(super) fn suffixes<'a>(block: &'a str, names: &mut std::collections::BTreeMa
         names.insert(name, false);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_unqualified_predicates_and_bangs() {
+        let text=super::mask("def ignored?\n  visible?\n  commit!\n  # ignored!\n  @data?\n  value!=0\n  a.run!\n  :label?\n  %i[hidden!]\n  <<~HERE\n  also_hidden?\n  HERE\nend");
+        let mut names = Default::default();
+        super::suffixes(&text, &mut names);
+        assert_eq!(
+            names.into_keys().collect::<Vec<_>>(),
+            ["commit!", "visible?"]
+        );
+    }
+}

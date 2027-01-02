@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=43 relations=85 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=44 relations=87 partial_failures=0 completeness=ok
 languages C#=semantic C++=semantic Go=semantic Java=semantic Kotlin=semantic PHP=semantic Python=semantic Rust=semantic Swift=semantic TypeScript=semantic
 file "F.cs" C#
 file "F.java" Java
@@ -23,6 +23,7 @@ symbol C#:F.cs:field:GHolder.dep 7-7 "dep GDep" qualified "GHolder.dep" in C#:F.
 symbol C#:F.cs:field:GHolder.Prop 8-8 "Prop GDep" qualified "GHolder.Prop" in C#:F.cs:class:GHolder
 symbol C#:F.cs:method:GHolder.Go 9-10 "[GMark] public void Go()" qualified "GHolder.Go" in C#:F.cs:class:GHolder
 symbol Java:F.java:annotation:FMark 3-4 "@Retention(RetentionPolicy.RUNTIME) @interface FMark"
+symbol Java:F.java:method:FMark.value 4-4 "String value() default \"\"" qualified "FMark.value" in Java:F.java:annotation:FMark
 symbol Java:F.java:class:FDep 5-5 "class FDep"
 symbol Java:F.java:class:FHolder 6-11 "class FHolder"
 symbol Java:F.java:field:FHolder.dep 7-7 "dep FDep" qualified "FHolder.dep" in Java:F.java:class:FHolder
@@ -69,6 +70,7 @@ CONTAINS C++:f.cpp:class:QHolder -> C++:f.cpp:field:QHolder.dep exact 1 file/sym
 CONTAINS C++:f.cpp:class:QHolder -> C++:f.cpp:field:QHolder.ptr exact 1 file/symbol
 CONTAINS Go:f.go:type:MHolder -> Go:f.go:field:MHolder.Dep exact 1 file/symbol
 CONTAINS Go:f.go:type:MHolder -> Go:f.go:field:MHolder.Deps exact 1 file/symbol
+CONTAINS Java:F.java:annotation:FMark -> Java:F.java:method:FMark.value exact 1 file/symbol
 CONTAINS Java:F.java:class:FHolder -> Java:F.java:field:FHolder.dep exact 1 file/symbol
 CONTAINS Java:F.java:class:FHolder -> Java:F.java:field:FHolder.deps exact 1 file/symbol
 CONTAINS Java:F.java:class:FHolder -> Java:F.java:method:FHolder.go exact 1 file/symbol
@@ -94,6 +96,7 @@ DEFINES file:F.java -> Java:F.java:class:FHolder exact 1 file/symbol
 DEFINES file:F.java -> Java:F.java:field:FHolder.dep exact 1 file/symbol
 DEFINES file:F.java -> Java:F.java:field:FHolder.deps exact 1 file/symbol
 DEFINES file:F.java -> Java:F.java:method:FHolder.go exact 1 file/symbol
+DEFINES file:F.java -> Java:F.java:method:FMark.value exact 1 file/symbol
 DEFINES file:f.cpp -> C++:f.cpp:class:QDep exact 1 file/symbol
 DEFINES file:f.cpp -> C++:f.cpp:class:QHolder exact 1 file/symbol
 DEFINES file:f.cpp -> C++:f.cpp:field:QHolder.dep exact 1 file/symbol
@@ -144,4 +147,4 @@ USES_TYPE Python:f.py:class:KHolder -> Python:f.py:class:KDep exact 0.85 file/sy
 USES_TYPE Rust:f.rs:struct:LHolder -> Rust:f.rs:struct:LDep exact 0.85 file/symbol
 USES_TYPE Swift:f.swift:class:OHolder -> Swift:f.swift:class:ODep exact 0.85 file/symbol
 USES_TYPE TypeScript:f.ts:class:HHolder -> TypeScript:f.ts:class:HDep exact 0.85 file/symbol
-records sha256 c9d0c984784f9c12e6fe96a217928969013c198fe9154757e7322ca787080ece
+records sha256 73309e5ff7eaecc7dbc8c09d712481343d51ec9c795d566eb0618f9206a03881

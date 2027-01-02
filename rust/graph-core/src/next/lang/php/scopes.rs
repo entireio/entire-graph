@@ -28,9 +28,7 @@ pub(crate) fn needs_scopes(source: &str) -> bool {
     static RE: std::sync::LazyLock<crate::next::pattern::Regex> = std::sync::LazyLock::new(|| {
         crate::next::pattern::Regex::new(r"(?i)\b(?:use\b|new\s+class\b)")
     });
-    source.contains("/**")
-        || RE.is_match(source)
-        || (crate::next::use_family("PHP") && source.contains("{$this->"))
+    source.contains("/**") || RE.is_match(source) || (source.contains("{$this->"))
 }
 
 #[derive(Default)]
@@ -252,7 +250,6 @@ impl Facts {
                             continue;
                         };
                         if decl.ty() == b"method_declaration"
-                            && crate::next::use_family("PHP")
                             && source[body.start()..body.end()].contains("{$this->")
                             && !decl.children().iter().any(|n| n.ty() == b"static_modifier")
                         {

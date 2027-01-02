@@ -2,7 +2,7 @@
 // at dots to avoid treating object methods as free functions. This input
 // already has comment and string ranges excluded by the syntax pass.
 pub(super) fn dotted<'a>(block: &'a str, mut record: impl FnMut(&'a str, usize)) {
-    if !crate::next::use_family("R") || !block.contains('.') {
+    if !block.contains('.') {
         return;
     }
     for site in re!(r"[\w.]+\s*\(").find_iter(block) {

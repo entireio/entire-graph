@@ -398,3 +398,67 @@ fn invocations_from_tree(root: Node, src: &[u8]) -> Vec<(String, usize)> {
 fn line(node: Node) -> usize {
     unsafe { ts_node_start_point(node).row as usize + 1 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, language: &str, content: &str) -> File {
+        File {
+            path: path.into(),
+            language: language.into(),
+            content: content.as_bytes().to_vec(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn reads_commands_and_invokes_from_the_tree() {
+        let rust = file(
+            "src/lib.rs",
+            "Rust",
+            "use tauri::command;\n\
+             #[tauri::command]\nfn greet() {}\n\
+             #[command]\nfn bare() {}\n\
+             #[tauri::command(rename = \"renamed\")]\nfn original() {}\n\
+             #[tauri::command(rename = NAME)]\nfn computed() {}\n\
+             #[other::command]\nfn other() {}\n\
+             fn plain() {}\n",
+        );
+        let names: Vec<_> = rust_commands(&rust)
+            .into_iter()
+            .map(|(c, f, _)| format!("{c}={f}"))
+            .collect();
+        assert_eq!(names, ["greet=greet", "bare=bare", "renamed=original"]);
+
+        let ts = file(
+            "src/app.ts",
+            "TypeScript",
+            "import { invoke } from \"@tauri-apps/api/core\";\n\
+             const name = \"greet\";\n\
+             export function a() { invoke(\"greet\"); invoke(name); invoke(`greet`); invoke(\"gr\\x65et\"); }\n",
+        );
+        let names: Vec<_> = invokes(&ts).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["greet"]);
+
+        let shadowed = file(
+            "src/b.ts",
+            "TypeScript",
+            "import { invoke } from \"@tauri-apps/api/core\";\n\
+             export function b(invoke: any) { invoke(\"greet\"); }\n",
+        );
+        assert!(invokes(&shadowed).is_empty());
+        let foreign = file(
+            "src/c.ts",
+            "TypeScript",
+            "import { invoke } from \"./local\";\nexport function c() { invoke(\"greet\"); }\n",
+        );
+        assert!(invokes(&foreign).is_empty());
+        let aliased = file(
+            "src/d.js",
+            "JavaScript",
+            "import { invoke as call } from \"@tauri-apps/api/core\";\nexport function d() { call(\"greet\"); }\n",
+        );
+        assert_eq!(invokes(&aliased).len(), 1);
+    }
+}

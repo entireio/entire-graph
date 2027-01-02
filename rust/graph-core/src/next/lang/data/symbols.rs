@@ -2,7 +2,7 @@ use super::Rules;
 
 pub(super) fn rules(language: &str) -> Rules {
     Rules {
-        label: (language == "CUE" && crate::next::use_family(language)).then_some(cue_label),
+        label: (language == "CUE" && crate::next::registered(language)).then_some(cue_label),
         ..Rules::default()
     }
 }

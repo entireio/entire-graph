@@ -600,3 +600,28 @@ let (Some(c_whole), Some(c_group1)) = (c.get(0), c.get(1)) else { continue; };
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn graphql_respects_host_language_and_template_tag() {
+        let mut rows = vec![];
+        for language in ["Go", "TypeScript"] {
+            let symbol = Symbol {
+                language: language.into(),
+                ..Default::default()
+            };
+            boundaries(
+                &symbol,
+                "const x = GQL \n `{ viewer { id } }`; const doc = `query Hello { user }`",
+                &mut |r| rows.push(r),
+            );
+            if language == "Go" {
+                assert!(rows.is_empty());
+            }
+        }
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].to_id.ends_with("query viewer"));
+    }
+}

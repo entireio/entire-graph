@@ -123,8 +123,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 		// name of the container it must be linked to.
 		source string
 		want   map[string]string
-		// The frozen Go engine still emits the former short names.
-		wantGo map[string]string
 	}{
 		{
 			name: "java private nested enum, inner class and interface",
@@ -168,12 +166,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Shape":         "Outer",
 				"Outer.Shape.area":    "Outer.Shape",
 			},
-			wantGo: map[string]string{
-				"Ops":        "Outer",
-				"Helper":     "Outer",
-				"Shape":      "Outer",
-				"Ops.lookup": "Ops",
-			},
 		},
 		{
 			name: "c# nested enum, class and struct",
@@ -211,13 +203,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Pair":          "Outer",
 				"Outer.Pair.A":        "Outer.Pair",
 			},
-			wantGo: map[string]string{
-				"Ops":           "Outer",
-				"Helper":        "Outer",
-				"Helper.Assist": "Helper",
-				"Pair":          "Outer",
-				"Pair.A":        "Pair",
-			},
 		},
 		{
 			name: "kotlin nested enum class and inner class",
@@ -240,11 +225,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Helper":        "Outer",
 				"Outer.Helper.assist": "Outer.Helper",
 			},
-			wantGo: map[string]string{
-				"Ops":           "Outer",
-				"Helper":        "Outer",
-				"Helper.assist": "Helper",
-			},
 		},
 		{
 			name: "python inner classes at two levels",
@@ -266,12 +246,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Inner.assist":      "Outer.Inner",
 				"Outer.Inner.Deepest":     "Outer.Inner",
 				"Outer.Inner.Deepest.dig": "Outer.Inner.Deepest",
-			},
-			wantGo: map[string]string{
-				"Inner":        "Outer",
-				"Inner.assist": "Inner",
-				"Deepest":      "Inner",
-				"Deepest.dig":  "Deepest",
 			},
 		},
 		{
@@ -402,9 +376,6 @@ export const handlers = {
 				byID[symbol.ID] = symbol
 			}
 			want := testCase.want
-			if testCase.wantGo != nil && !RustEngineEnabled() {
-				want = testCase.wantGo
-			}
 			for qualified, wantContainer := range want {
 				symbol, ok := findSymbolByQualifiedName(snapshot.Symbols, qualified)
 				if !ok {

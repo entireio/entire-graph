@@ -66,7 +66,7 @@ func TestEmptyUnknownFilesNeedNoReads(t *testing.T) {
 			}
 			for i, path := range sc.paths {
 				reads, probes = 0, 0
-				got := readProviderFile(t.Context(), sc, profileSpec{}, 1024, i, path, true)
+				got := readProviderFile(t.Context(), sc, profileSpec{}, 1024, i, path)
 				switch path {
 				case "empty.py", "main.py", tc.scriptPath:
 					if got.file == nil || got.language != "Python" || reads != 1 || len(got.failures) != 0 {

@@ -201,9 +201,7 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
                     "flet" | "labels" | "cl:flet" | "cl:labels"
                 ) =>
             {
-                if let Some(names) = definition_group(&t, i + 2, pos - 1)
-                    .filter(|_| crate::next::use_family("Common Lisp"))
-                {
+                if let Some(names) = definition_group(&t, i + 2, pos - 1) {
                     group = (pos, names);
                     pos = t[i + 2].next;
                     continue;
@@ -339,7 +337,7 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         } else if executable {
             let shadowed: &[String] = if i < group.0 { &group.1 } else { &[] };
             calls(&t, body, pos - 1, caller, out, shadowed);
-            if free && i >= group.0 && crate::next::use_family("Common Lisp") {
+            if free && i >= group.0 {
                 templates.observe(&t, i, body, caller, out);
             }
         }
@@ -495,8 +493,7 @@ fn calls(
                 // first position. It is a possible call even when the
                 // sequence is empty or evaluation may short circuit.
                 if matches!(special, "funcall" | "apply")
-                    || (matches!(special, "every" | "some" | "notany" | "notevery")
-                        && crate::next::use_family("Common Lisp"))
+                    || (matches!(special, "every" | "some" | "notany" | "notevery"))
                 {
                     // File-scope #' symbols already produce references above.
                     if let Some(name) = designator(&t[arg..close]).filter(|name| {

@@ -10,6 +10,7 @@ from unittest import TestCase, main, mock
 import compare
 
 from gate import (
+    REFERENCE_COMMIT,
     check_profile,
     check_repositories,
     load_ledger,
@@ -52,15 +53,17 @@ class ReplayParts(TestCase):
             caller = Path(directory).resolve()
             worker = caller / "worker"
             worker.touch()
+            (caller / "replay").touch()
+            (caller / "standalone-graph").touch()
             previous = Path.cwd()
             try:
                 os.chdir(caller)
-                with mock.patch.object(sys, "argv", ["compare", "--worker", "worker", "--core", "worker",
+                with mock.patch.object(sys, "argv", ["compare", "--reference", ".", "--worker", "worker", "--core", "worker",
                                                     "--output", "out", "--input", "corpus"]), \
                      mock.patch.object(compare, "corpus", return_value=[{"id": "one"}]), \
                      mock.patch.object(compare.subprocess, "run") as run:
                     compare.main()
-                self.assertEqual([call.args[0] for call in run.call_args_list], [[worker]])
+                self.assertEqual([call.args[0] for call in run.call_args_list], [[worker, caller / "replay", caller / "standalone-graph"]])
                 self.assertTrue((caller / "out/complete").exists())
             finally:
                 os.chdir(previous)
@@ -135,6 +138,18 @@ class Ledger(TestCase):
         entry["Cached"]["all-edit"] = entry["Runs"]["fresh"]
         with self.assertRaisesRegex(ValueError, "cache differ"):
             check_profile(entry, {"python"}, reviewed)
+
+    def test_independent_reference_keeps_reviewed_events(self):
+        entry = sample()
+        expected = review(entry)
+        entry["Reference"] = REFERENCE_COMMIT
+        with self.assertRaisesRegex(ValueError, "invalid reference"):
+            check_profile(entry, {"python"}, expected)
+        del entry["Selectors"]
+        check_profile(entry, {"python"}, expected)
+        entry["Reference"] = "candidate"
+        with self.assertRaisesRegex(ValueError, "invalid reference"):
+            check_profile(entry, {"python"}, expected)
 
     def test_stale_selectors(self):
         entry = sample()

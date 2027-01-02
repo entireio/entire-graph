@@ -277,3 +277,234 @@ pub(in crate::syntax) fn signature(
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::syntax::parse;
+
+    fn assert_same_declarations(plain: &str, annotated: &str, names: &[&str]) {
+        let collect = |src: &str| {
+            let parsed = parse("Thing.h", "Objective-C", src.as_bytes());
+            assert!(parsed.failures.is_empty(), "{parsed:?}");
+            parsed
+                .entities
+                .into_iter()
+                .map(|e| (e.kind, e.name, e.signature))
+                .collect::<Vec<_>>()
+        };
+        let expected = collect(plain);
+        assert_eq!(
+            expected
+                .iter()
+                .map(|(_, name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            names
+        );
+        assert_eq!(collect(annotated), expected);
+    }
+
+    #[test]
+    fn commented_region_markers_preserve_declarations() {
+        let plain = "@interface Example\n- (int)amount;\n@end\n";
+        for (open, close) in [
+            ("scope_open // scope", "scope_close // end"),
+            (
+                "scope_open /* scope */",
+                "/* comment */ scope_close /* end */",
+            ),
+        ] {
+            let annotated =
+                format!("{open}\n@interface Example\n- (int)amount META(tag);\n@end\n{close}\n");
+            assert_same_declarations(plain, &annotated, &["Example", "Example.amount"]);
+        }
+
+        // A comment does not make other code on the marker line disappear.
+        for (open, close) in [
+            ("int x; /* comment */ scope_open", "scope_close"),
+            ("scope_open", "scope_close /* comment */ int x;"),
+        ] {
+            let src = format!("{open}\n{plain}{close}\n");
+            let parsed = parse("Thing.h", "Objective-C", src.as_bytes());
+            assert!(!parsed.failures.is_empty(), "{src}: {parsed:?}");
+        }
+    }
+
+    #[test]
+    fn annotations_preserve_block_properties_and_variadic_methods() {
+        for (declaration, name) in [
+            ("@property (copy) void (^handler)(int)", "Action.handler"),
+            ("- (void)log:(id)format, ...", "Action.log:"),
+        ] {
+            let plain = format!("@interface Action\n{declaration};\n@end\n");
+            let annotated = format!("@interface Action\n{declaration} META(tag);\n@end\n");
+            assert_same_declarations(&plain, &annotated, &["Action", name]);
+        }
+    }
+
+    #[test]
+    fn annotations_preserve_the_member_and_its_selector() {
+        let plain = "@protocol Reader\n@required\n- (int)read:(int)x to:(int)y;\n@end\n@interface Thing\n@property (copy) NSString *title;\n- (int)value;\n@end\n";
+        let annotated = "begin_region\nexpose(Reader)\n@protocol Reader\n@required\n- (int)read:(int)x to:(int)y rename(read(_:to:));\n@end\nNS_SWIFT_NAME(Thing)\n@interface Thing\n@property (copy) NSString *title renamed(display);\n- (int)value NS_SWIFT_NAME(value());\n@end\nend_region\n";
+        assert_same_declarations(
+            plain,
+            annotated,
+            &[
+                "Reader",
+                "Reader.read:to:",
+                "Thing",
+                "Thing.title",
+                "Thing.value",
+            ],
+        );
+
+        let exact = parse("Thing.h", "Objective-C", b"NS_ASSUME_NONNULL_BEGIN\nNS_SWIFT_NAME(Thing)\n@interface Thing\n- (int)value NS_SWIFT_NAME(value());\n@end\nNS_ASSUME_NONNULL_END\n");
+        assert!(exact.failures.is_empty(), "{exact:?}");
+        assert_eq!(exact.entities.len(), 2);
+        assert_eq!(exact.entities[1].name, "Thing.value");
+        assert_eq!(exact.entities[1].start_line, 4);
+    }
+
+    #[test]
+    fn conditional_members_keep_their_owner_and_directives() {
+        let src = b"@interface Thing
+#if TARGET_OS_IOS
+- (void)bar;
+#elif FEATURE
+- (int)more;
+#else
+@property int count;
+#endif
+@end
+@protocol Reader
+@required
+#ifdef FEATURE
+- (int)read NS_SWIFT_NAME(read());
+#else
+@property int fallback;
+#endif
+@end
+";
+        let parsed = parse("Thing.h", "Objective-C", src);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let names: Vec<_> = parsed.entities.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Thing",
+                "Thing.bar",
+                "Thing.more",
+                "Thing.count",
+                "Reader",
+                "Reader.read",
+                "Reader.fallback"
+            ]
+        );
+        assert!(parsed.entities[4]
+            .signature
+            .contains("#ifdef FEATURE - (int)read;"));
+    }
+
+    #[test]
+    fn annotation_cleanup_preserves_other_semicolons() {
+        for owner in ["@interface", "@protocol"] {
+            let src = format!(
+                "{owner} Thing\n- (void)untouched ;\n- (int)value renamed(value());\n@end\n"
+            );
+            let parsed = parse("Thing.h", "Objective-C", src.as_bytes());
+            assert!(parsed.failures.is_empty(), "{parsed:?}");
+            assert_eq!(
+                parsed.entities[0].signature,
+                format!("{owner} Thing - (void)untouched ; - (int)value; @end")
+            );
+        }
+    }
+
+    #[test]
+    fn region_markers_span_interfaces_without_opening_a_forward_protocol() {
+        let parsed = parse("Thing.h", "Objective-C", b"begin_scope\n@interface One\n- (int)first;\n@end\n@interface Two\n- (int)second;\n@end\nend_scope\n");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let names: Vec<_> = parsed.entities.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["One", "One.first", "Two", "Two.second"]);
+
+        // The C initializer is malformed. Treating it as a method would
+        // silently hide the trailing call and make it look valid.
+        let forward = parse(
+            "Thing.h",
+            "Objective-C",
+            b"@protocol Reader;\nint x = -foo ATTR(value);\n",
+        );
+        assert!(!forward.failures.is_empty(), "{forward:?}");
+        let lone = parse(
+            "Thing.h",
+            "Objective-C",
+            b"@interface Thing\n@end\nunpaired\n",
+        );
+        assert!(!lone.failures.is_empty(), "{lone:?}");
+    }
+
+    #[test]
+    fn unnamed_property_on_a_clean_tree_reports_the_member_failure() {
+        // The grammar accepts an unnamed bitfield as a struct declarator.
+        let parsed = parse(
+            "Thing.h",
+            "Objective-C",
+            b"@interface Thing\n@property int : 3;\n@end\n",
+        );
+        assert_eq!(parsed.failures.len(), 1, "{parsed:?}");
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        assert_eq!(
+            parsed.failures[0].detail,
+            "unreadable Objective-C member declaration"
+        );
+        assert_eq!(parsed.entities.len(), 1);
+        assert_eq!(parsed.entities[0].name, "Thing");
+    }
+
+    #[test]
+    fn broken_members_are_partial_and_macro_arguments_are_not_declarations() {
+        for bad in [
+            "- (int)broken:(int);",
+            "@property int;",
+            "- (int)broken ALIAS(unclosed(;",
+        ] {
+            let src = format!("@interface Thing\n{bad}\n@end\n");
+            let parsed = parse("Thing.h", "Objective-C", src.as_bytes());
+            assert!(!parsed.failures.is_empty(), "{src}: {parsed:?}");
+            assert!(
+                !parsed
+                    .entities
+                    .iter()
+                    .any(|e| matches!(e.kind.as_str(), "method" | "field")),
+                "{parsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn declarations_keep_distinct_sides_and_leave_bodies_and_literals_alone() {
+        let parsed = parse(
+            "Thing.m",
+            "Objective-C",
+            br#"@interface Thing
++ (int)value;
+- (int)value;
+@property (copy) void (^block)(int);
+@end
+@implementation Thing
+- (int)value { log("@interface Fake"); return other(1); }
+@end
+"#,
+        );
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert_eq!(
+            parsed
+                .entities
+                .iter()
+                .filter(|e| e.name == "Thing.value")
+                .count(),
+            2
+        );
+        assert!(parsed.entities.iter().any(|e| e.name == "Thing.block"));
+        assert!(!parsed.entities.iter().any(|e| e.name == "Fake"));
+    }
+}

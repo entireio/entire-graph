@@ -75,7 +75,7 @@ func ResolveSearchReplayPolicy(ctx context.Context, repo string, options SearchO
 	}
 	effectiveMaxFiles := resolveMaxSourceFiles(0)
 	policyParts := []string{"max-files=" + strconv.Itoa(effectiveMaxFiles)}
-	aliases := configuredAliases(RustEngineEnabled)
+	aliases := configuredAliases()
 	if aliases.err != nil {
 		return SearchReplayPolicy{}, aliases.err
 	}

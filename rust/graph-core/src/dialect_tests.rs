@@ -263,7 +263,7 @@ fn lua_alias_members_can_sort_before_their_table() {
             "local z{ty} = {{}}; local a{ty} = z; function a.ping() end; \
              local function helper() end; a['read'] = function() end; return z"
         );
-        let mut inv = inventory(&[("Lua", path, &source)]);
+        let inv = inventory(&[("Lua", path, &source)]);
         assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
         assert_eq!(
             symbols(&inv, path),
@@ -277,7 +277,7 @@ fn lua_alias_members_can_sort_before_their_table() {
         let rows = &inv.files[0].symbols;
         assert!(rows[2].container_id.is_empty());
         let mut contains = Vec::new();
-        crate::symbols::structural(&mut inv, &mut |r| {
+        crate::symbols::syntax_only(&inv, &mut |r| {
             if r.kind == "CONTAINS" {
                 contains.push((r.from_id, r.to_id));
             }
@@ -422,14 +422,14 @@ fn lua_same_line_members_keep_their_own_table_binding() {
 #[test]
 fn lua_table_does_not_contain_a_sibling_on_its_closing_line() {
     let src = "local M = {\n  x=1\n} local function helper() end\nfunction M.run() end\nreturn M";
-    let mut inv = inventory(&[("Lua", "sibling.lua", src)]);
+    let inv = inventory(&[("Lua", "sibling.lua", src)]);
     assert_eq!(
         symbols(&inv, "sibling.lua"),
         ["module M", "function helper", "function M.run"]
     );
     assert!(inv.files[0].symbols[1].container_id.is_empty());
     let mut contains = Vec::new();
-    crate::symbols::structural(&mut inv, &mut |r| {
+    crate::symbols::syntax_only(&inv, &mut |r| {
         if r.kind == "CONTAINS" {
             contains.push((r.from_id, r.to_id))
         }
@@ -442,14 +442,14 @@ fn lua_table_does_not_contain_a_sibling_on_its_closing_line() {
 fn lua_function_field_ends_before_a_same_line_helper() {
     for path in ["sibling.lua", "sibling.luau"] {
         let src = "local M = { run = function()\nend }; local function helper() end";
-        let mut inv = inventory(&[("Lua", path, src)]);
+        let inv = inventory(&[("Lua", path, src)]);
         assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
         assert_eq!(
             symbols(&inv, path),
             ["module M", "function M.run", "function helper"]
         );
         let mut contains = Vec::new();
-        crate::symbols::structural(&mut inv, &mut |r| {
+        crate::symbols::syntax_only(&inv, &mut |r| {
             if r.kind == "CONTAINS" {
                 contains.push((r.from_id, r.to_id))
             }
@@ -471,7 +471,7 @@ fn lua_function_field_ends_before_a_same_line_helper() {
 fn lua_function_ownership_uses_both_byte_bounds_in_source_order() {
     for path in ["scope.lua", "scope.luau"] {
         let check = |src: &str, expected: &[(&str, &str)]| {
-            let mut inv = inventory(&[("Lua", path, src)]);
+            let inv = inventory(&[("Lua", path, src)]);
             assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
             let rows = &inv.files[0].symbols;
             assert_eq!(rows.len(), expected.len(), "{path}: {src}");
@@ -487,7 +487,7 @@ fn lua_function_ownership_uses_both_byte_bounds_in_source_order() {
                 }
             }
             let mut contains = Vec::new();
-            crate::symbols::structural(&mut inv, &mut |r| {
+            crate::symbols::syntax_only(&inv, &mut |r| {
                 if r.kind == "CONTAINS" {
                     contains.push((r.from_id, r.to_id));
                 }

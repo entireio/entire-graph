@@ -115,7 +115,10 @@ struct Token {
 // Tests count the tokens made and read, to show that reading a line makes
 // and reads tokens in proportion to its length.
 
-fn step() {}
+fn step() {
+    #[cfg(test)]
+    STEPS.with(|s| s.set(s.get() + 1));
+}
 
 fn tokens(code: &str, from: usize) -> Vec<Token> {
     let bytes = code.as_bytes();
@@ -1230,7 +1233,7 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
     // The string argument must occupy the whole first argument expression.
     let dispatch = match names.as_slice() {
         ["call"] | ["self", "call"] => Some("call"),
-        ["callv"] | ["self", "callv"] if crate::next::use_family("GDScript") => Some("callv"),
+        ["callv"] | ["self", "callv"] => Some("callv"),
         _ => None,
     };
     if let Some(dispatch) =
@@ -1989,12 +1992,12 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         if let Some((col, caller)) = function {
             if col < indent {
                 out.defs[caller].end = line;
-                if crate::next::use_family("DreamMaker") {
-                    if let Some(target) = dreammaker_dispatch::dispatch(previous, masked, raw) {
-                        out.call(caller, &target, line);
-                    }
-                    previous = masked;
+
+                if let Some(target) = dreammaker_dispatch::dispatch(previous, masked, raw) {
+                    out.call(caller, &target, line);
                 }
+                previous = masked;
+
                 calls(s, caller, line, out);
                 continue;
             }
@@ -2132,4 +2135,9 @@ class Wrapper:
             ]
         );
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

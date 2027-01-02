@@ -15,7 +15,17 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Literal(usize, usize);
 
+#[cfg(test)]
+impl From<&str> for Literal {
+    fn from(value: &str) -> Self {
+        let at = Self::SOURCE.find(value).unwrap();
+        Self(at, at + value.len())
+    }
+}
 impl Literal {
+    #[cfg(test)]
+    pub(crate) const SOURCE: &str = "/api https://h/api /b /users/ ?x=1 /u/x //h/u";
+
     fn new(src: &[u8], start: usize, end: usize) -> Option<Self> {
         let span = Self(start, end);
         span.read(src)?;
@@ -106,7 +116,7 @@ pub(crate) fn cached(file: &File) -> Option<Box<serde_json::value::RawValue>> {
 
 pub(crate) fn restore(file: &mut File, raw: &serde_json::value::RawValue) {
     if !matches!(file.language.as_str(), "JavaScript" | "TypeScript")
-        || !crate::next::use_family(&file.language)
+        || !crate::next::registered(&file.language)
     {
         return;
     }

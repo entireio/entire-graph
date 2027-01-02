@@ -301,3 +301,66 @@ mod projection_tests {
         assert!(edges(&inv).is_empty());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(facts: &Facts, url: Vec<Part>) -> Option<Vec<Segment>> {
+        call_segments(
+            facts,
+            &url,
+            crate::syntax::http_routes::Literal::SOURCE.as_bytes(),
+        )
+    }
+
+    #[test]
+    fn frontend_call_matches_one_parameter_segment_and_only_literal_bases() {
+        let any = Segment::Any;
+        let text = |s: &str| Segment::Text(s.into());
+        for path in ["/u/:id", "/u/{id}", "/u/<id>", "/u/<int:id>"] {
+            assert_eq!(route_segments(path), Some(vec![text("u"), any.clone()]));
+        }
+        for path in ["/u/:id?", "/u/*", "u/x", "/u//x"] {
+            assert_eq!(route_segments(path), None, "{path}");
+        }
+        let mut facts = Facts::default();
+        facts.constants.insert("API".into(), ("/api".into(), false));
+        facts
+            .constants
+            .insert("HOST".into(), ("https://h/api".into(), false));
+        facts.constants.insert("TWICE".into(), ("/b".into(), false));
+        facts
+            .declared
+            .extend([("API".into(), 1), ("HOST".into(), 1), ("TWICE".into(), 2)]);
+        let name = |n: &str| Part::Name(n.into());
+        let lit = |t: &str| Part::Text(t.into());
+        let users = call(
+            &facts,
+            vec![name("API"), lit("/users/"), Part::Value, lit("?x=1")],
+        );
+        assert_eq!(users, Some(vec![text("api"), text("users"), any.clone()]));
+        let route = route_segments("/api/users/:id").unwrap();
+        assert!(serves(&route, users.as_ref().unwrap()));
+        // An interpolated segment may name a literal route segment too, so
+        // `/api/users/me` is a second route that may serve the call.
+        assert!(may_serve(
+            &route_segments("/api/users/me").unwrap(),
+            users.as_ref().unwrap()
+        ));
+        assert!(!serves(
+            &route_segments("/api/users/me").unwrap(),
+            users.as_ref().unwrap()
+        ));
+        // Another host, a base declared twice, two computed segments, a
+        // segment mixing text and a value.
+        assert_eq!(call(&facts, vec![name("HOST"), lit("/users")]), None);
+        assert_eq!(call(&facts, vec![name("TWICE"), lit("/users")]), None);
+        assert_eq!(
+            call(&facts, vec![lit("/u/"), Part::Value, lit("/"), Part::Value]),
+            None
+        );
+        assert_eq!(call(&facts, vec![lit("/u/x"), Part::Value]), None);
+        assert_eq!(call(&facts, vec![lit("//h/u")]), None);
+    }
+}

@@ -228,7 +228,7 @@ pub(super) fn scan<'a>(
         if callable.contains(word)
             && !before.ends_with(['.', '?', '`', '#', '\'', '%'])
             && (piped(before)
-                || crate::next::use_family("F#") && callback(before, after)
+                || callback(before, after)
                 || head(before) && argument(&src[..m.end()], after))
         {
             pending.insert(word);
@@ -243,7 +243,7 @@ pub(super) fn scan<'a>(
             names.insert(candidate, false);
         }
     }
-    if crate::next::use_family("F#") && src.contains("::") && src.contains("->") {
+    if src.contains("::") && src.contains("->") {
         drop_pattern_values(src, names);
     }
     // The parenthesized and pipeline scanners may see this spelling too.
@@ -344,4 +344,62 @@ fn fsharp_union_pattern_only_shadows_within_its_arm() {
     names.insert("name", false);
     drop_pattern_values(&format!("{block}\nname ()"), &mut names);
     assert!(names.contains_key("name"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn measured_application_keeps_bindings_and_byte_offsets() {
+        let src = "let f helper x =\r\n    helper x\r\n    add x\r\n    x |> add";
+        let mut tokens = scip::Tokens::default();
+        let mut names = BTreeMap::new();
+        let bound = scan(
+            src,
+            &HashSet::from(["add", "helper"]),
+            &mut names,
+            Some(&mut tokens),
+        )
+        .unwrap();
+        assert!(bound.contains("helper"));
+        assert!(!bound.contains("add"));
+        assert_eq!(names.into_keys().collect::<Vec<_>>(), ["add"]);
+        assert_eq!(
+            tokens.offsets("add"),
+            &[src.find("add").unwrap(), src.rfind("add").unwrap()]
+        );
+    }
+
+    #[test]
+    fn application_is_bounded_by_bindings_and_head_position() {
+        let known = HashSet::from(["add", "scale", "helper"]);
+        for (src, want) in [
+            ("let f x = add x 1", vec!["add"]),
+            ("let f x = add { Total = 0 } x", vec!["add"]),
+            ("let f x = add (scale 2 x)", vec!["add", "scale"]),
+            ("let f xs = xs |> add", vec!["add"]),
+            ("let f x = add <| x", vec!["add"]),
+            ("let add x y = x + y", vec![]),
+            ("let rec f x = g x\nand add y = y", vec![]),
+            ("let f add = add", vec![]),
+            ("let f = fun add -> add", vec![]),
+            ("let f xs = List.map helper add", vec![]),
+            ("let f = add", vec![]),
+            ("let f = add = scale", vec![]),
+            ("let f x = x.add y", vec![]),
+            ("let f = { add = 1 }", vec![]),
+            ("let f x = unknown x 1", vec![]),
+            ("let f = \"add x 1\"", vec![]),
+            ("let f = 1 // add x 1", vec![]),
+            ("let f x =\n    add\n        x", vec!["add"]),
+            ("let f x =\n    add\n    x", vec![]),
+            ("let f x =\n    xs $|> add", vec![]),
+            ("let f add = add 2", vec![]),
+        ] {
+            let text = crate::syntax::fsharp_direct(src);
+            let mut names = BTreeMap::new();
+            assert!(scan(&text, &known, &mut names, None).is_none());
+            assert_eq!(names.into_keys().collect::<Vec<_>>(), want, "{src}");
+        }
+    }
 }

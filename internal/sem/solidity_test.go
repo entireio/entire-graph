@@ -16,12 +16,13 @@ func TestSolidityEngineProfiles(t *testing.T) {
 		}
 		writeFile(t, repo, file, string(data))
 	}
-	for _, engine := range []string{"", "go", "rust"} {
+	{
+		const engine = "rust"
+
 		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 			tier := "inventory-only"
 			wantRelations := []string{"CONTAINS", "DEFINES"}
-			if engine != "go" {
+			{
 				tier = "semantic"
 				wantRelations = []string{"CALLS", "CONTAINS", "DEFINES", "EMITS", "IMPORTS", "INHERITS", "USES_TYPE"}
 			}
@@ -36,17 +37,7 @@ func TestSolidityEngineProfiles(t *testing.T) {
 				if snap.Header.LanguageTiers["Solidity"] != tier {
 					t.Fatalf("%s: tiers %v", profile, snap.Header.LanguageTiers)
 				}
-				if engine == "go" {
-					if len(snap.Symbols) != 4 {
-						t.Fatalf("%s: expected four Solidity documents, got %v", profile, snap.Symbols)
-					}
-					for _, symbol := range snap.Symbols {
-						if symbol.Kind != "document" {
-							t.Fatalf("%s: Go emitted %v", profile, symbol)
-						}
-					}
-					continue
-				}
+
 				names := map[string]string{}
 				for _, file := range snap.Files {
 					names[file.ID] = file.Path
@@ -88,9 +79,6 @@ func TestSolidityEngineProfiles(t *testing.T) {
 }
 
 func TestSolidityCachedCaller(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("semantic Solidity requires the Rust companion")
-	}
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "Caller.sol", "import {Target as T} from './Target.sol'; contract Caller { function run(T t) external { t.save(); } }\n")
 	write(t, repo, "Target.sol", "contract Target { function save() external { } }\n")
@@ -110,7 +98,6 @@ func TestSolidityCachedCaller(t *testing.T) {
 }
 
 func TestSolidityCapabilitiesDoNotRequireRustCompanion(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
 	caps := Capabilities()
 	if !slices.Contains(caps.SemanticLanguages, "Solidity") || slices.Contains(caps.InventoryOnlyLanguages, "Solidity") || !slices.Contains(caps.RelationSupportByLanguage["Solidity"], "CALLS") {
@@ -121,24 +108,17 @@ func TestSolidityCapabilitiesDoNotRequireRustCompanion(t *testing.T) {
 	}
 }
 
-func TestSolidityEvidenceFollowsEngine(t *testing.T) {
-	for _, tc := range []struct {
-		writer, reader string
-		want           EvidenceState
-	}{
-		{"rust", "go", EvidenceConfirmed},
-		{"go", "rust", EvidenceRequiresVerification},
-	} {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", tc.writer)
-		var empty SnapshotHeader
-		if got := empty.LanguageEvidenceState("Solidity"); got != tc.want {
-			t.Errorf("%s Solidity evidence without tiers = %q, want %q", tc.writer, got, tc.want)
-		}
-
-		header := SnapshotHeader{LanguageTiers: languageTiers(map[string]struct{}{"Solidity": {}})}
-		t.Setenv("ENTIRE_GRAPH_ENGINE", tc.reader)
-		if got := header.LanguageEvidenceState("Solidity"); got != tc.want {
-			t.Errorf("%s snapshot read with %s: Solidity evidence = %q, want %q", tc.writer, tc.reader, got, tc.want)
-		}
+func TestSolidityEvidenceFollowsSnapshot(t *testing.T) {
+	var empty SnapshotHeader
+	if got := empty.LanguageEvidenceState("Solidity"); got != EvidenceConfirmed {
+		t.Fatalf("default Solidity evidence = %q", got)
+	}
+	header := SnapshotHeader{LanguageTiers: languageTiers(map[string]struct{}{"Solidity": {}})}
+	if got := header.LanguageEvidenceState("Solidity"); got != EvidenceConfirmed {
+		t.Fatalf("current Solidity evidence = %q", got)
+	}
+	header.LanguageTiers["Solidity"] = "inventory-only"
+	if got := header.LanguageEvidenceState("Solidity"); got != EvidenceRequiresVerification {
+		t.Fatalf("historical Solidity evidence = %q", got)
 	}
 }

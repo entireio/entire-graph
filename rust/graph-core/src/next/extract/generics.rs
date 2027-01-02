@@ -454,3 +454,73 @@ use self::jvm_type_parameters::kotlin_masked;
 #[path = "../lang/python/type_parameters.rs"]
 mod python_type_parameters;
 use self::python_type_parameters::{python_locals, python_members, python_type_vars};
+
+#[cfg(test)]
+mod tests {
+    use super::candidates;
+
+    fn has(language: &str, src: &str, want: &[&str]) {
+        let found = candidates(language, src.as_bytes()).unwrap_or_default();
+        for name in want {
+            assert!(found.contains(name.as_bytes()), "{name} in {src}");
+        }
+    }
+
+    #[test]
+    fn cuda_template_scope_ends_before_launch() {
+        let src = "template<class T> __global__ void __launch_bounds__(128) sum(T x) {}\nvoid run() { sum<float><<<1,2>>>(0); }";
+        let scopes = super::scopes("sum.cu", "C++", src.as_bytes()).unwrap();
+        let bound = |at| super::binds(&scopes, super::At::Byte(at), "T", false);
+        assert!(bound(src.find("T x").unwrap()));
+        assert!(!bound(src.find("sum<float>").unwrap()));
+    }
+
+    #[test]
+    fn candidates_come_from_type_parameter_positions_only() {
+        // Parameter lists, comparisons and plain declarations never trigger a parse.
+        assert!(candidates("Java", b"class A { void f(B b, C c) { if (x < y) g(); } }").is_none());
+        has(
+            "Java",
+            "class Box<T> { <K, V extends Base> V f(K k) {} }",
+            &["T", "K", "V"],
+        );
+        has("C++", "template <typename T, class U> T f();", &["T", "U"]);
+        has("Go", "func (q *Queue[K, V]) Push(k K, v V) {}", &["K", "V"]);
+        has("Kotlin", "class Box<out T>(val x: T)", &["T"]);
+        has("Scala", "trait Repo[+T, -U]", &["T", "U"]);
+        assert!(candidates("Python", b"def f(x: int) -> int: ...").is_none());
+        // Lists and subscripts bind nothing.
+        assert!(candidates(
+            "Python",
+            b"xs = [1]\ndef f(m: dict[str, int]): return m['k']"
+        )
+        .is_none());
+        for src in [
+            "def f[T](x: T): ...",
+            "class Box [T]: ...",
+            "type Pair[T] = tuple[T, T]",
+        ] {
+            assert_eq!(
+                candidates("Python", src.as_bytes()),
+                Some(Default::default()),
+                "{src}"
+            );
+        }
+        // Spaced and multi-line lists still yield their names.
+        has(
+            "TypeScript",
+            "function f<\n  T extends X,\n  U,\n>(t: T) {}",
+            &["T", "U"],
+        );
+        has("Java", "class Box< T > {}", &["T"]);
+        has(
+            "C++",
+            "template < class T, typename U > T f();",
+            &["T", "U"],
+        );
+        assert_eq!(
+            candidates("Python", b"T = TypeVar('T')"),
+            Some(Default::default())
+        );
+    }
+}

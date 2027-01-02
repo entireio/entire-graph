@@ -120,6 +120,9 @@ impl Modules<'_> {
             return &[];
         };
         slot.get_or_init(|| {
+            #[cfg(test)]
+            self.shell_evaluations
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let sites = shell(f).map_or(0, |s| s.sites.len());
             (0..sites)
                 .map(|site| self.holds(f, site, false, &mut Seen::new(), 0))

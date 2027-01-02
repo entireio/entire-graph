@@ -695,9 +695,11 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 	targets := append(slices.Clone(definitions), controlSettings...)
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-qm", "multilingual bindings")
-	for _, engine := range []string{"rust", "go"} {
+	{
+		const engine = "rust"
+
 		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+
 			t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
 			cache := t.TempDir()
 			check := func(label, text string) {

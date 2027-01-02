@@ -142,11 +142,7 @@ impl<'a> Index<'a> {
             .facts
             .as_ref()
             .and_then(|facts| facts.values.get())
-            .filter(|values| {
-                sites.is_some()
-                    && crate::next::selected("Go")
-                    && values.iter().all(|site| site.byte_end.is_some())
-            })
+            .filter(|values| sites.is_some() && values.iter().all(|site| site.byte_end.is_some()))
         {
             for site in values {
                 resolve(site, site.byte_end.map(|n| n.get() as usize));

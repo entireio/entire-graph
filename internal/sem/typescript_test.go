@@ -3,7 +3,6 @@ package sem
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -58,12 +57,9 @@ class Child extends Base {
 	}
 	// Rust follows the lexical alias "const option = this" to Child and
 	// then to its base. Go keeps the original unique-name fallback.
-	wantResolution := "name_only"
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
-		wantResolution = "type_inferred"
-		if hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", "name_only") {
-			t.Fatal("unexpected name-only fallback for a typed alias of this")
-		}
+	wantResolution := "type_inferred"
+	if hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", "name_only") {
+		t.Fatal("unexpected name-only fallback for a typed alias of this")
 	}
 	if !hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", wantResolution) {
 		t.Fatalf("expected inherited call resolved via %s: %#v", wantResolution, relationsOfType(snapshot.Relations, "CALLS"))

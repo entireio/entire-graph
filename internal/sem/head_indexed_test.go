@@ -146,7 +146,7 @@ func TestHeadKeyWithoutGitFollowsPackedRefs(t *testing.T) {
 func TestHeadKeyWithoutGitUsesCompanionMetadata(t *testing.T) {
 	repo := headKeyRepo(t, nil)
 	path := filepath.Join(t.TempDir(), "engine")
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", path)
 	key := func() string {
 		t.Helper()

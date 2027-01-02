@@ -174,23 +174,6 @@ func TestSlug(t *testing.T) {
 	}
 }
 
-func TestFamilyRoute(t *testing.T) {
-	for raw, want := range map[string]string{
-		"": "", "  \t": "", " off ": "", "all\n": "all",
-		" go ": "go", "python, go,python ,c_family": "c_family,go,python",
-		"go,go": "go", "python,go": "go,python",
-	} {
-		if got, err := FamilyRoute(raw); err != nil || got != want {
-			t.Errorf("FamilyRoute(%q) = %q, %v, want %q", raw, got, err, want)
-		}
-	}
-	for _, raw := range []string{"go,", ",go", "go, ,rust", "all,go", "go,off", "Rust", "unknown"} {
-		if got, err := FamilyRoute(raw); err == nil || got != "" {
-			t.Errorf("FamilyRoute(%q) = %q, %v, want no route and an error", raw, got, err)
-		}
-	}
-}
-
 func TestFamilyManifestValidation(t *testing.T) {
 	before := Current().Derive()
 	if _, err := registeredFamilies(); err != nil {

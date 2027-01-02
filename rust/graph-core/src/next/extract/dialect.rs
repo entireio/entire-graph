@@ -35,6 +35,10 @@ type Edits = Vec<(Range<usize>, Fill)>;
 
 impl Dialect {
     pub(super) fn of(lang: Language, path: &str) -> Option<Self> {
+        #[cfg(test)]
+        if WITHOUT_DIALECTS.get() {
+            return None;
+        }
         match lang {
             Language::Rust if rattle::stem(path).is_some() => Some(Self::Rattle),
             // Luau files keep the .lua extension as often as .luau.
@@ -82,6 +86,8 @@ impl Dialect {
     /// `out` untouched; otherwise whether anything was rewritten.
     pub(crate) fn project(self, src: &[u8], out: &mut [u8]) -> Option<bool> {
         debug_assert_eq!(src.len(), out.len());
+        #[cfg(test)]
+        DIALECT_PARSES.lock().unwrap().push(src.to_vec());
 
         let tree = Parser::new(self.grammar()).parse(src)?;
         let root = unsafe { ts_tree_root_node(tree.0) };
@@ -432,4 +438,128 @@ fn luau_retry_treats_emmy_annotations_as_comments_only() {
     let mut copy = broken.to_vec();
     assert_eq!(Dialect::Luau.project(broken, &mut copy), None);
     assert_eq!(copy, broken);
+}
+
+// Every source the dialect grammars parsed, so tests can prove that files
+// the base grammar accepts never reach them.
+#[cfg(test)]
+thread_local! {
+    // Parses on this thread take the path main took: no dialect at all.
+    pub(crate) static WITHOUT_DIALECTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) static DIALECT_PARSES: std::sync::Mutex<Vec<Vec<u8>>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn projected(dialect: Dialect, src: &str) -> String {
+        let mut out = src.as_bytes().to_vec();
+        assert_eq!(dialect.project(src.as_bytes(), &mut out), Some(true));
+        let lines = |text: &[u8]| -> Vec<usize> {
+            text.iter()
+                .enumerate()
+                .filter(|(_, b)| matches!(b, b'\n' | b'\r'))
+                .map(|(i, _)| i)
+                .collect()
+        };
+        assert_eq!(lines(&out), lines(src.as_bytes()), "line breaks moved");
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn luau_projects_onto_lua_of_the_same_length() {
+        let src = "export type P<T> = { x: T }
+local function f<T>(a: T, ...: number): (T, number)
+  local n: number, s: string = a :: number, `{a} \\{x} {g(a)}`
+  n //= 2; s ..= ``
+  for k: string, v in pairs(a) do if k then continue end end
+  return if n then a elseif s then 1 else 2, function<U>(u: U): U return u end
+end
+function M:m(x: number?): () end
+";
+        let want = "                          \x20
+local function f   (a   , ...        )            \x20
+  local n        , s         = a          , { a,       g(a),}
+  n   = 2; s   = {}
+  for k        , v in pairs(a) do if k then do end   end end
+  return    n and  a or     s and  1 or   2, function   (u   )    return u end
+end
+function M:m(x         )     end
+";
+        assert_eq!(projected(Dialect::Luau, src), want);
+    }
+
+    #[test]
+    fn arkts_projects_onto_typescript_of_the_same_length() {
+        let src = "import lazy { A } from './a'
+@Component
+export struct C<T> {
+  @Styles s() { .width(1).height() }
+  build() {
+    Column({ space: 1 }) { Text('a').fontSize(2) }
+    .padding(3)
+  }
+}
+@Builder function b() { Row() {} }
+@interface Note { level: number = 1 }
+";
+        let want = "import      { A } from './a'
+@Component
+export class  C<T> {
+  @Styles s() {       (1);      0  }
+  build() {
+    Column({ space: 1 });{ Text('a').fontSize(2) }
+    ;       (3)
+  }
+}
+         function b() { Row();{} }
+ interface Note { level: number     }
+";
+        assert_eq!(projected(Dialect::ArkTs, src), want);
+    }
+
+    #[test]
+    fn a_children_block_on_its_own_line_keeps_the_line_break() {
+        let src = "struct A {\n  build() {\n    Column()\n    {\n      Text('a')\n    }\n    Row()\r\n{ Text('b') }\n  }\n}\n";
+        let want = "class  A {\n  build() {\n    Column()\n    {\n      Text('a')\n    }\n    Row()\r\n{ Text('b') }\n  }\n}\n";
+        assert_eq!(projected(Dialect::ArkTs, src), want);
+    }
+
+    #[test]
+    fn rattle_requires_the_rust_base_and_an_exact_extension() {
+        assert_eq!(
+            Dialect::of(Language::Rust, "src/spec.RT"),
+            Some(Dialect::Rattle)
+        );
+        for path in ["rt", "a.rs", "a.rt.rs", "a.rt/mod.rs", "a.rtt"] {
+            assert_eq!(Dialect::of(Language::Rust, path), None, "{path}");
+        }
+        assert_eq!(Dialect::of(Language::TypeScript, "a.rt"), None);
+    }
+
+    #[test]
+    fn only_lua_and_ets_files_are_dialects() {
+        assert_eq!(Dialect::of(Language::Lua, "a.lua"), Some(Dialect::Luau));
+        assert_eq!(Dialect::of(Language::Lua, "a.luau"), Some(Dialect::Luau));
+        assert_eq!(
+            Dialect::of(Language::TypeScript, "pages/A.ETS"),
+            Some(Dialect::ArkTs)
+        );
+        for path in ["a.ts", "a.mts", "ets", "a.ets.ts"] {
+            assert_eq!(Dialect::of(Language::TypeScript, path), None, "{path}");
+        }
+        assert_eq!(Dialect::of(Language::JavaScript, "a.ets"), None);
+    }
+
+    #[test]
+    fn rejected_source_is_left_alone() {
+        let src = b"local function f(: end\n";
+        let mut out = src.to_vec();
+        assert_eq!(Dialect::Luau.project(src, &mut out), None);
+        assert_eq!(out, src);
+    }
 }

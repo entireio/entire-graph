@@ -86,7 +86,6 @@ func bumped(names ...string) identity.Revisions {
 // the same repository are reused, and a repository without that language
 // keeps its snapshot (and serves it under the new identity revision).
 func TestLanguageRevisionBumpKeepsOtherLanguagesCaches(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	cacheDir := t.TempDir()
 	mixed := identityTestRepo(t, map[string]string{"app.go": identityTestGo, "app.py": identityTestPython})
 	goOnly := identityTestRepo(t, map[string]string{"app.go": identityTestGo, "README.md": "# Notes\n"})
@@ -159,11 +158,10 @@ func TestLanguageRevisionBumpKeepsOtherLanguagesCaches(t *testing.T) {
 // TestIdentityRevisionChangeNeverServesAnotherBuildsCache upgrades a
 // populated cache directory: an entry written under one set of revisions is
 // never served to a build with another (a core bump, a language bump, a
-// rollback to the earlier build) or to the frozen Go engine, nor the reverse.
+// rollback to the earlier build).
 // It also places the directories the build before per-language revisions
 // wrote (one global revision, 60) and proves they are not read.
 func TestIdentityRevisionChangeNeverServesAnotherBuildsCache(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	cacheDir := t.TempDir()
 	repo := identityTestRepo(t, map[string]string{"app.go": identityTestGo, "app.py": identityTestPython})
 	if run := identityIndex(t, repo, cacheDir); run.hit {
@@ -245,36 +243,6 @@ func TestIdentityRevisionChangeNeverServesAnotherBuildsCache(t *testing.T) {
 		})
 	}
 
-	// The frozen Go engine never reads what the Rust engine wrote, nor the reverse.
-	write(t, repo, "engine.go", "package app\n\nfunc Delta() int { return 4 }\n")
-	ancestorTestCommit(t, repo, "engine switch")
-	if run := identityIndex(t, repo, cacheDir); run.hit {
-		t.Fatal("Rust engine: unexpected hit on a new commit")
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	run := identityIndex(t, repo, cacheDir)
-	if run.hit {
-		t.Fatal("rollback to the Go engine was served the Rust engine's snapshot")
-	}
-	reasons := map[string]bool{}
-	for _, reason := range run.misses {
-		reasons[reason] = true
-	}
-	if len(reasons) != 1 || !reasons["rollback engine"] {
-		t.Fatalf("Go engine misses %v, want only rollback engine", run.misses)
-	}
-	if run := identityIndex(t, repo, cacheDir); !run.hit {
-		t.Fatal("control: the Go engine missed its own snapshot")
-	}
-	write(t, repo, "engine2.go", "package app\n\nfunc Epsilon() int { return 5 }\n")
-	ancestorTestCommit(t, repo, "engine switch back")
-	if run := identityIndex(t, repo, cacheDir); run.hit {
-		t.Fatal("Go engine: unexpected hit on a new commit")
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	if run := identityIndex(t, repo, cacheDir); run.hit {
-		t.Fatal("the Rust engine was served the Go engine's snapshot")
-	}
 }
 
 // TestTreeKeyLanguagesCoverEverySnapshotLanguage checks the key's language
@@ -282,7 +250,6 @@ func TestIdentityRevisionChangeNeverServesAnotherBuildsCache(t *testing.T) {
 // extensionless files: a C header read as C++ or Objective-C, a shebang
 // script, a Rakefile.
 func TestTreeKeyLanguagesCoverEverySnapshotLanguage(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := identityTestRepo(t, map[string]string{
 		"cpp.h":    "namespace n { class Box { public: int v; }; }\n",
 		"objc.h":   "@interface Box : NSObject\n@end\n",
@@ -327,7 +294,6 @@ func TestTreeKeyLanguagesCoverEverySnapshotLanguage(t *testing.T) {
 // that holds them, although the tree has no file of that language. A Go file
 // is the control that keeps its frames.
 func TestEmbeddedLanguageBumpMovesHostFiles(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := identityTestRepo(t, map[string]string{
 		"App.vue":           "<template><p>{{ total() }}</p></template>\n<script lang=\"ts\">\nexport function total(): number { return 1 }\n</script>\n",
 		"Views/Home.cshtml": "@{ var title = Title(); }\n<h1>@title</h1>\n@functions { string Title() { return \"x\"; } }\n",
@@ -691,7 +657,6 @@ func TestOverlayReusesAMFileOnlyUnderTheSameVerdict(t *testing.T) {
 // whole listing, so a snapshot restricted to one file reads it as the full
 // one does.
 func TestSelectiveAndFullSnapshotsReadAMFileAlike(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := identityTestRepo(t, map[string]string{"data.mat": "x", "calls.m": "X(red)\n", "f.m": "function y = f(x)\ny = x;\nend\n"})
 	language := func(only []string) string {
 		got := ""

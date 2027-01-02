@@ -357,3 +357,207 @@ fn path_segments(n: Node, src: &str, out: &mut Vec<String>) -> Option<bool> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::lexical::scopes;
+    use super::*;
+
+    fn chains(src: &str) -> Vec<(String, String)> {
+        let file = File {
+            path: "a.cs".into(),
+            language: "C#".into(),
+            ..Default::default()
+        };
+        let s = scopes(&file, src, None).unwrap();
+        let mut found: Vec<_> = (0..src.len())
+            .filter_map(|at| {
+                let chain = &s.receiver_chain(at)?.spelling;
+                let end = src[at..]
+                    .find(['.', ' ', '/'])
+                    .map_or(src.len(), |e| at + e);
+                Some((src[at..end].to_owned(), chain.to_owned()))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn receiver_chains_of_identifiers_only() {
+        let src = "class C { void M() { Foo.Inner.Ping(); A.B.C.D.Go(); global::N.T.Run(); \
+                   Foo /* c */ . Inner.Ping(); Top.Go(); global::T.Go(); x?.Inner.Ping(); \
+                   this.Inner.Ping(); G<int>.Inner.Ping(); Foo.G<int>.Ping(); a[0].Inner.Ping(); \
+                   F().Inner.Ping(); alias::N.T.Run(); Foo.Inner.Ping; } }";
+        assert_eq!(
+            chains(src),
+            [
+                ("D".to_owned(), "A.B.C.D".to_owned()),
+                ("Inner".to_owned(), "Foo.Inner".to_owned()),
+                ("Inner".to_owned(), "Foo.Inner".to_owned()),
+                ("T".to_owned(), "global::N.T".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn verbatim_twins_of_keywords_are_names_in_chains() {
+        // `@global::` qualifies by a using alias named global, not by the
+        // global namespace; `@this`, `@base` and `@value` are variables;
+        // `var` and `@var` both spell the name var in an expression.
+        let src = "using @global = Other; class C { void M() { global::N.T.Run(); \
+                   @global::N.T.Run(); @this.Inner.Ping(); this.Inner.Ping(); \
+                   @base.Inner.Ping(); base.Inner.Ping(); @value.Inner.Ping(); \
+                   var.Inner.Ping(); @var.Inner.Ping(); @Foo.@Inner.Ping(); } }";
+        // By the last segment: `Inner` four times, then `T`.
+        let found: Vec<_> = chains(src).into_iter().map(|(_, chain)| chain).collect();
+        assert_eq!(
+            found,
+            [
+                "Foo.Inner",
+                "base.Inner",
+                "this.Inner",
+                "value.Inner",
+                "var.Inner",
+                "var.Inner",
+                "global::N.T",
+            ]
+        );
+    }
+
+    // Every identifier and accessor keyword in `src`, with the keyword
+    // `csharp_keyword` reads and the name `csharp_name` reads.
+    fn words(src: &str) -> Vec<(String, Option<&'static str>, String)> {
+        let file = File {
+            path: "a.cs".into(),
+            language: "C#".into(),
+            ..Default::default()
+        };
+        let tree = receiver_tree(&file, src, None).unwrap();
+        let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
+        let mut found = Vec::new();
+        while let Some(n) = pending.pop() {
+            if matches!(
+                n.ty(),
+                b"identifier" | b"set" | b"init" | b"add" | b"remove"
+            ) {
+                found.push((
+                    src[n.start()..n.end()].to_owned(),
+                    csharp_keyword(n),
+                    csharp_name(n, src).unwrap_or_default().to_owned(),
+                ));
+            }
+            if n.ty() != b"identifier" {
+                pending.extend(n.all_children().into_iter().rev());
+            }
+        }
+        found
+    }
+
+    // Each level's namespace and directives, as read from the tree: the
+    // kind with the alias name, the target, and `global`, `global::` and
+    // verbatim marks; then whether the level holds a verbatim namespace
+    // name and whether it cannot be read whole.
+    fn levels(src: &str) -> Vec<(String, Vec<String>, bool, bool)> {
+        let file = File {
+            path: "a.cs".into(),
+            language: "C#".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        lexical::scopes(&file, src, None)
+            .unwrap()
+            .usings()
+            .iter()
+            .map(|level| {
+                let directives = level
+                    .directives
+                    .iter()
+                    .map(|d| {
+                        let kind = match &d.kind {
+                            UsingKind::Open => "open".to_owned(),
+                            UsingKind::Static => "static".to_owned(),
+                            UsingKind::Alias(alias) => format!("alias {alias}"),
+                        };
+                        let target = d.target.as_deref().unwrap_or("?");
+                        let marks = [
+                            (d.global, " global"),
+                            (d.absolute, " ::"),
+                            (d.verbatim, " @"),
+                        ];
+                        let marks: String = marks.iter().filter(|m| m.0).map(|m| m.1).collect();
+                        format!("{kind} {target}{marks}")
+                    })
+                    .collect();
+                (
+                    level.namespace.clone(),
+                    directives,
+                    level.verbatim_namespace,
+                    level.unreadable,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn using_directives_and_namespaces_from_the_tree() {
+        let src = "global using G;\nglobal using static @App.S;\nusing @Foo = Other.@Foo;\n\
+                   using static global::A.B;\nusing L = List<int>;\n\
+                   namespace @A.B { using C.D; namespace E { using X = Y; } }\n\
+                   namespace F;\nusing H;\nclass K {}";
+        let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            levels(src),
+            [
+                (
+                    String::new(),
+                    strings(&[
+                        "open G global",
+                        "static App.S global @",
+                        "alias Foo Other.Foo @",
+                        "static A.B ::",
+                        "alias L ?",
+                    ]),
+                    false,
+                    false,
+                ),
+                ("A.B".into(), strings(&["open C.D"]), true, false),
+                ("A.B.E".into(), strings(&["alias X Y"]), true, false),
+                ("F".into(), strings(&["open H"]), false, false),
+            ]
+        );
+        // A directive under `#if`, or a syntax error, leaves its level
+        // unreadable.
+        let src = "#if DEBUG\nusing Lib;\n#endif\nnamespace N { using ; class C {} }";
+        let found = levels(src);
+        assert!(found[0].3, "{found:?}");
+        assert!(found[1].3, "{found:?}");
+    }
+
+    #[test]
+    fn a_keyword_and_its_verbatim_twin_differ() {
+        let src = "using @global = Other;\n\
+                   class C { P Q { set { value.X(); @value.X(); } } P R { init {} } \
+                   event E F { add {} remove {} } \
+                   void M() { global::N.T.Run(); @global::N.T.Run(); @this.X(); } }";
+        let found = words(src);
+        let pick = |word: &str| {
+            found
+                .iter()
+                .filter(|(w, _, _)| w == word)
+                .map(|(_, k, n)| (*k, n.as_str()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pick("global"), [(Some("global"), "global")]);
+        assert_eq!(pick("@global"), [(None, "global"), (None, "global")]);
+        for accessor in ["set", "init", "add", "remove"] {
+            assert_eq!(pick(accessor), [(Some(accessor), accessor)]);
+        }
+        // Names outside the table are never keywords; a verbatim name
+        // spells the name without its `@`.
+        assert_eq!(pick("value"), [(None, "value")]);
+        assert_eq!(pick("@value"), [(None, "value")]);
+        assert_eq!(pick("@this"), [(None, "this")]);
+        assert_eq!(pick("Other"), [(None, "Other")]);
+    }
+}

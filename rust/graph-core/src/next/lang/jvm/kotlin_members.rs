@@ -749,7 +749,7 @@ pub(super) fn project(file: &mut File, tree: &Tree) {
     }
 }
 
-fn read(path: &str, src: &[u8]) -> Option<Facts> {
+pub(crate) fn read(path: &str, src: &[u8]) -> Option<Facts> {
     let mut masked = mask::kotlin(src, path.ends_with(".kts"));
     let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
     let tree = parser.parse(&masked)?;
@@ -770,13 +770,12 @@ fn collect(tree: &Tree, original: &[u8], src: &[u8]) -> Option<Facts> {
     let mut classes = Vec::new();
     let mut collapsed = Vec::new();
     let mut casts = Vec::new();
-    let enabled = crate::next::use_family("Kotlin");
     let mut stack = vec![(root, 0usize, None::<(usize, String)>)];
     while let Some((n, depth, enclosing)) = stack.pop() {
         if depth > 64 {
             continue;
         }
-        if enabled && n.ty() == b"call_expression" {
+        if n.ty() == b"call_expression" {
             if let Some(site) = cast_call(n, src) {
                 casts.push(site);
             }
@@ -1172,4 +1171,243 @@ fun <Other> generic(value: Any) {
     assert_eq!(cast.ty, "Example");
     assert_eq!(cast.method, "runNow");
     assert!(src[cast.at..].starts_with(b"runNow("));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The bytes of the first occurrence of `needle` in `src`.
+    fn span(src: &[u8], needle: &str) -> (usize, usize) {
+        let start = src
+            .windows(needle.len())
+            .position(|w| w == needle.as_bytes())
+            .unwrap_or_else(|| panic!("{needle}"));
+        (start, start + needle.len())
+    }
+
+    #[test]
+    fn members_modifiers_types_and_initializers() {
+        let src = b"open class Base(\n    private\n    val Hidden: Other,\n    protected val Fallback: Other,\n    Plain: Fallback\n) {\n    @Volatile private\n    var Body: Other = Other()\n    val Alias = Plain\n    val Obj = ui.Fallback\n    val Lazy by lazy { Other() }\n    val Getter get() = Other()\n    val Called = make()\n}\n";
+        let members = read("A.kt", src).unwrap().members;
+        let none = |_: Option<&str>, _: &str| String::new();
+        let get = |name: &str| members.iter().find(|m| m.name == name).unwrap();
+        assert!(get("Hidden").private && get("Hidden").property);
+        assert!(!get("Fallback").private);
+        assert!(!get("Plain").property);
+        assert!(get("Body").private, "modifiers on the line before the name");
+        assert_eq!(
+            get("Body").range,
+            (span(src, "@Volatile").0, span(src, "Other()").1)
+        );
+        assert_eq!(resolved_type(&members, get("Body"), &none), "Other");
+        // A bare name is the constructor parameter of that name first.
+        assert_eq!(resolved_type(&members, get("Alias"), &none), "Fallback");
+        // A qualified reference keeps its path, resolved to one declaration later.
+        assert_eq!(resolved_type(&members, get("Obj"), &none), "ui.Fallback");
+        for unknown in ["Lazy", "Getter", "Called"] {
+            assert_eq!(
+                resolved_type(&members, get(unknown), &none),
+                "",
+                "{unknown}"
+            );
+        }
+        let found =
+            |owner: &str, name: &str, needle| find(&members, owner, name, span(src, needle));
+        assert_eq!(
+            found("Base", "Body", "var Body").map(|m| &m.name[..]),
+            Some("Body")
+        );
+        assert_eq!(
+            found("Base", "Hidden", "open class Base(\n    private").map(|m| &m.name[..]),
+            Some("Hidden")
+        );
+        assert!(
+            found("Other", "Body", "var Body").is_none(),
+            "another owner"
+        );
+        assert!(
+            found("Base", "Plain", "Plain: Fallback").is_none(),
+            "not a property"
+        );
+    }
+
+    #[test]
+    fn one_line_classes_and_enum_bodies_keep_their_owner() {
+        let src = b"class A(val Fallback: Other); class B(val Fallback: Third) {\n    fun f() = 1\n}\nenum class E { ONE; val Fallback: Other = Other() }\n";
+        let members = read("A.kt", src).unwrap().members;
+        let none = |_: Option<&str>, _: &str| String::new();
+        let b = find(&members, "B", "Fallback", span(src, "val Fallback: Third")).unwrap();
+        assert_eq!(resolved_type(&members, b, &none), "Third");
+        let e = find(
+            &members,
+            "E",
+            "Fallback",
+            span(src, "val Fallback: Other ="),
+        )
+        .unwrap();
+        assert_eq!(resolved_type(&members, e, &none), "Other");
+    }
+
+    #[test]
+    fn members_that_call_through_each_other_end_unknown() {
+        let src = b"class C { val A = B.f(); val B = A.g(); val D = D.h(); fun m() = A.g() }\nclass E { val X = a.b.make(); val Y = Outer.Inner.make() }\n";
+        let members = read("A.kt", src).unwrap().members;
+        let typed = |_: Option<&str>, n: &str| format!("T{n}");
+        let get = |name: &str| members.iter().find(|m| m.name == name).unwrap();
+        // The cycle is cut by the budget instead of overflowing the stack.
+        assert_eq!(resolved_type(&members, get("A"), &typed), "");
+        assert_eq!(resolved_type(&members, get("D"), &typed), "Th");
+        assert_eq!(get("X").init, Init::Unknown);
+        assert_eq!(
+            get("Y").init,
+            Init::Call {
+                receiver: Some("Inner".into()),
+                name: "make".into()
+            }
+        );
+    }
+
+    #[test]
+    fn class_type_parameters_and_their_bounds_come_from_the_tree() {
+        let src = b"class Box<in A : Other, B, C>(val x: Int) where C : Third {\n    val A = 1\n}\nclass Shelf<Fallback> { fun take(): Fallback = error(\"\") }\n";
+        let members = read("A.kt", src).unwrap().members;
+        let boxed = type_parameters_at(&members, span(src, "Box").0);
+        assert_eq!(boxed.get("A").map(String::as_str), Some("Other"));
+        assert_eq!(boxed.get("B").map(String::as_str), Some(""));
+        assert_eq!(
+            boxed.get("C").map(String::as_str),
+            Some("Third"),
+            "where clause"
+        );
+        let shelf = type_parameters_at(&members, span(src, "Shelf").0);
+        assert_eq!(shelf.get("Fallback").map(String::as_str), Some(""));
+        assert!(!shelf.contains_key("A"), "another class's");
+        // A property named like a type parameter is still the property.
+        let none = |_: Option<&str>, _: &str| String::new();
+        let a = find(&members, "Box", "A", span(src, "val A = 1")).unwrap();
+        assert_eq!(resolved_type(&members, a, &none), "");
+    }
+
+    fn layouts(multi: &str) -> [String; 2] {
+        [multi.to_owned(), one_line(multi)]
+    }
+
+    #[test]
+    fn scope_comes_from_the_enclosing_declarations_in_either_layout() {
+        let multi = "class Outer<A : Other, B> {\n    inner class In {\n        fun <B : Third> f() = 1\n    }\n    class Nested {\n        fun g() = 1\n    }\n    object Obj {\n        fun o() = 1\n    }\n}\nfun <T : Other> top() {\n    class Local {\n        fun l() = 1\n    }\n}\n";
+        for src in layouts(multi) {
+            let src = src.as_bytes();
+            let members = read("A.kt", src).unwrap().members;
+            let at = |needle: &str| type_parameters_at(&members, span(src, needle).0);
+            let inner = at("f()");
+            assert_eq!(
+                inner.get("A").map(String::as_str),
+                Some("Other"),
+                "outer's, seen by inner"
+            );
+            assert_eq!(
+                inner.get("B").map(String::as_str),
+                Some("Third"),
+                "the function's first"
+            );
+            assert!(
+                at("g()").is_empty(),
+                "a nested class does not see the outer's"
+            );
+            assert!(at("o()").is_empty(), "nor does an object");
+            assert_eq!(
+                at("l()").get("T").map(String::as_str),
+                Some("Other"),
+                "a local class sees its function's"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nested_body_closed_on_the_line_of_its_enclosing_body_parses() {
+        let src = b"class A<F : Other> { inner class B { fun s(F: F) = F.icon() } }\n";
+        let members = read("A.kt", src).unwrap().members;
+        for name in ["A", "B"] {
+            assert!(
+                members.iter().any(|m| m.class_decl && m.name == name),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            type_parameters_at(&members, span(src, "s(").0)
+                .get("F")
+                .map(String::as_str),
+            Some("Other")
+        );
+    }
+
+    #[test]
+    fn bindings_are_visible_where_the_tree_scopes_them() {
+        let multi = "fun f(A: Other) {\n    val B = Third()\n    val (C, D: Third) = pair\n    for (E in xs) {\n        E.icon()\n    }\n    try {\n    } catch (G: Ex) {\n        G.icon()\n    }\n    when (val H = make()) {\n        else -> H.icon()\n    }\n    xs.forEach { K: Other ->\n        K.icon()\n    }\n    xs.map {\n        it.icon()\n    }\n    fun top(): Third {\n        return Third()\n    }\n    fun <G> gen(): G = error()\n    fun bare() = Third()\n}\n";
+        for src in layouts(multi) {
+            let bytes = src.as_bytes();
+            let facts = read("A.kt", bytes).unwrap();
+            let get = |name: &str| {
+                facts
+                    .bindings
+                    .iter()
+                    .find(|b| b.name == name)
+                    .unwrap_or_else(|| panic!("{name} in {src}"))
+            };
+            let covers = |name: &str, needle: &str| {
+                let at = span(bytes, needle).0;
+                let b = get(name);
+                b.scope.0 <= at && at < b.scope.1
+            };
+            assert_eq!(get("A").kind, Kind::Parameter);
+            assert_eq!(get("A").ty.as_deref(), Some("Other"));
+            assert_eq!(get("B").init, Init::Constructor("Third".into()));
+            assert!(
+                !covers("B", "Third()"),
+                "its initializer reads the outer name"
+            );
+            assert!(covers("B", "pair"));
+            assert_eq!(get("D").kind, Kind::Destructured);
+            assert_eq!(get("D").ty.as_deref(), Some("Third"));
+            assert!(covers("E", "E.icon") && !covers("E", "try"));
+            assert!(covers("G", "G.icon") && !covers("G", "when"));
+            assert!(covers("H", "H.icon") && !covers("H", "make"));
+            assert!(covers("K", "K.icon") && !covers("K", "it.icon"));
+            assert!(covers("it", "it.icon"));
+            assert_eq!(get("top").kind, Kind::LocalFunction);
+            assert_eq!(get("top").ty.as_deref(), Some("Third"));
+            assert!(
+                !covers("top", "return Third"),
+                "visible after its declaration"
+            );
+            assert!(covers("top", "fun <G>"));
+            assert_eq!(get("gen").ty, None, "its own type parameter is no type");
+            assert_eq!(get("bare").ty, None, "no declared return type");
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn one_line(multi: &str) -> String {
+    let mut out = String::new();
+    let mut one = String::new();
+    for line in multi.lines().filter(|l| !l.trim().is_empty()) {
+        // An unindented line other than a closing brace starts a declaration.
+        if !line.starts_with([' ', '\t', '}']) && !one.is_empty() {
+            out.push_str(one.trim());
+            out.push('\n');
+            one.clear();
+        }
+        let line = line.trim();
+        let joined = one.trim_end();
+        let separate = !(joined.is_empty()
+            || joined.ends_with(['{', '(', ','])
+            || joined.ends_with("->")
+            || line.starts_with(['}', ')']));
+        one = format!("{joined}{} {line}", if separate { ";" } else { "" });
+    }
+    out.push_str(one.trim());
+    out.push('\n');
+    out
 }

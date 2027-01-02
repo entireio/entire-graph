@@ -135,3 +135,73 @@ pub(super) fn filter(
             })
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn multiple_targets_omit_each_measured_head_once() {
+        // Exercise the multi-target join independently of which overloads
+        // the native resolver currently collapses to a single hint.
+        let source = "run(x) = target(x) + target(x,x) # target(x)";
+        let mut file = File {
+            path: "main.jl".into(),
+            language: "Julia".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        file.call_exclusions = crate::syntax::parse_for_sites(&file).call_exclusions;
+        let output = scip::Sites::new(&file, source, &[0]);
+        let targets = ["first", "second"].map(|to| Relation {
+            kind: "CALLS".into(),
+            from_id: "run".into(),
+            to_id: to.into(),
+            ..Default::default()
+        });
+        record(&file, &output, &targets, "target", 0, source);
+        let omitted = std::cell::Cell::new(0);
+        output.flush(&|frame| {
+            assert!(frame.sites.is_empty());
+            omitted.set(omitted.get() + frame.sites_omitted);
+        });
+        assert_eq!(omitted.get(), 2);
+    }
+
+    #[test]
+    fn module_methods_respect_local_bindings_and_ambiguous_overloads() {
+        let method = |id: &str| Symbol {
+            id: id.into(),
+            kind: "method".into(),
+            container_id: "module".into(),
+            ..Default::default()
+        };
+        let caller = method("caller");
+        let target = method("target");
+        let overload = method("overload");
+        let block = "function caller(x)\nlet target = x\n target()\nend\nend";
+        let scope = Scope::new(Some(&caller), block, &mask(block), &[]).unwrap();
+        assert!(matches!(
+            scope.resolution("target", &[&target]),
+            Resolution::Generic
+        ));
+        let block = "caller() = target()";
+        let scope = Scope::new(Some(&caller), block, &mask(block), &[]).unwrap();
+        assert!(matches!(
+            scope.resolution("target", &[&target]),
+            Resolution::Method(_)
+        ));
+        assert!(matches!(
+            scope.resolution("target", &[&target, &overload]),
+            Resolution::Blocked
+        ));
+        let ty = Symbol {
+            kind: "struct".into(),
+            container_id: "module".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            scope.resolution("target", &[&target, &ty]),
+            Resolution::Generic
+        ));
+    }
+}

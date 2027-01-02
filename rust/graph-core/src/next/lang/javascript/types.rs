@@ -110,10 +110,7 @@ fn type_tree(file: &File, timeout_us: Option<u64>) -> Option<Tree> {
         let retry = mask::typescript(src, false);
         // Generic-header recovery may leave the input byte-for-byte
         // unchanged. Keep the error tree to drive the dialect/JSX pass.
-        if timeout_us.is_none_or(|v| v == super::TIMEOUT_MICROS)
-            && retry == masked
-            && crate::next::selected("TypeScript")
-        {
+        if timeout_us.is_none_or(|v| v == super::TIMEOUT_MICROS) && retry == masked {
             first = Some(tree);
         }
         masked = retry;

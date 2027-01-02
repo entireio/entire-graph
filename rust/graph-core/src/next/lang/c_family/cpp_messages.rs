@@ -69,10 +69,7 @@ impl Calls<'_> {
             }
         })?;
         let local = native.filter(|s| scope(s) == owner);
-        if prototype.is_none()
-            && local.clone().nth(1).is_some()
-            && crate::next::selected("Objective-C++")
-        {
+        if prototype.is_none() && local.clone().nth(1).is_some() {
             if let Some(target) = from.and_then(|from| {
                 forwarded_lvalue(&self.source.content, from, site.at, name, local.clone())
             }) {
@@ -318,4 +315,42 @@ fn objcpp_reference_overloads_require_an_unshadowed_forwarded_value() {
         &[&scalar, &point]
     )
     .is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn measured_calls_point_to_the_original_selector_and_member_tokens() {
+    use crate::model::{File, Inventory};
+    use std::cell::RefCell;
+
+    let source = r#"class Ink { public: static int color() { return 1; } };
+@implementation View
+- (int)draw:(int)c { return c; }
+- (int)paint { return [self draw:Ink::color()]; }
+@end
+"#;
+    let mut inv = Inventory {
+        key: "local/unit".into(),
+        full: true,
+        files: vec![File {
+            id: "file:Ink.mm".into(),
+            path: "Ink.mm".into(),
+            language: "Objective-C++".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate_for_provider(&mut inv, 1, false, true);
+    let sites = RefCell::new(Vec::new());
+    let sink = |frame: crate::edges::scip::Frame<'_>| {
+        if frame.kind == "CALLS" {
+            sites.borrow_mut().extend(frame.sites);
+        }
+    };
+    crate::resolve_with_sites(&mut inv, |_| {}, Some(&sink));
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut sites = sites.into_inner();
+    sites.sort_unstable();
+    assert_eq!(sites, [[3, 28, 3, 32], [3, 38, 3, 43]]);
 }

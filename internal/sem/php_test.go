@@ -510,7 +510,7 @@ function pick() { return Role::Viewer; }
 	}
 	caps := Capabilities()
 	listed := slices.Contains(caps.EnumMemberReadLanguages, "PHP")
-	if reads != listed || reads != RustEngineEnabled() || reads && !uses {
+	if reads != listed || reads != (Capabilities().Engine == "rust") || reads && !uses {
 		t.Fatalf("PHP enum reads listed=%t observed=%t uses enum=%t", listed, reads, uses)
 	}
 }

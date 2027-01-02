@@ -17,12 +17,8 @@ fn scan(files: &[(String, &str, String)], check: impl Fn(&[Value], &[Value])) {
         input.extend_from_slice(text.as_bytes());
     }
     input.extend_from_slice(b"null\n");
-    for next in [false, true] {
+    {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_standalone-graph"));
-        cmd.env_remove("ENTIRE_GRAPH_NEXT");
-        if next {
-            cmd.env("ENTIRE_GRAPH_NEXT", "all");
-        }
         let mut child = cmd
             .arg("--provider-v2")
             .stdin(Stdio::piped())
@@ -35,7 +31,7 @@ fn scan(files: &[(String, &str, String)], check: impl Fn(&[Value], &[Value])) {
             scope.spawn(move || stdin.write_all(bytes).unwrap());
             child.wait_with_output().unwrap()
         });
-        assert!(out.status.success(), "next={next}: {}", out.status);
+        assert!(out.status.success(), "{}", out.status);
         let rows: Vec<Value> = serde_json::Deserializer::from_slice(&out.stdout)
             .into_iter()
             .map(Result::unwrap)

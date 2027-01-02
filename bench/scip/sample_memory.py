@@ -71,7 +71,7 @@ def main():
     root = args.medium_run.resolve()
     repo = root / "fixture"
     env = dict(HOME=str(root / "home"), PATH=os.environ["PATH"], GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_CONFIG_SYSTEM=os.devnull, GIT_NO_LAZY_FETCH="1", ENTIRE_GRAPH_ENGINE="rust",
+               GIT_CONFIG_SYSTEM=os.devnull, GIT_NO_LAZY_FETCH="1",
                ENTIRE_GRAPH_SEARCH_STORE="1", GOMAXPROCS="4", LANG="C", TZ="UTC")
     builds = dict(before=args.before.resolve(), after=args.after.resolve())
     manifest = json.loads((root / "manifest.json").read_text())

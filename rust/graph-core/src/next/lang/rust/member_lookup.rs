@@ -589,41 +589,40 @@ impl<'a> Calls<'a> {
         let Some(facts) = self.rust_facts(&self.source.path) else {
             return;
         };
-        let selected = self.source.use_rust_resolver();
+
         let mut path_sites = None;
         let mut send = |to: &Symbol, site: (&str, usize), detail: &str| {
-            let covered = selected
-                && detail.strip_suffix(site.0).is_some_and(|prefix| {
-                    if !prefix.trim_end().ends_with("::")
-                        || prefix.starts_with("::")
-                        || prefix.contains(['#', '<', '>'])
-                    {
+            let covered = detail.strip_suffix(site.0).is_some_and(|prefix| {
+                if !prefix.trim_end().ends_with("::")
+                    || prefix.starts_with("::")
+                    || prefix.contains(['#', '<', '>'])
+                {
+                    return false;
+                }
+                let Some(start) = site.1.checked_sub(prefix.len()) else {
+                    return false;
+                };
+                // The path scanner consumes the opening parenthesis of
+                // Outer::new(Inner::new()). Its second match needs a
+                // leading delimiter, so the nested call can be absent.
+                // Keep the receiver result unless this site was scanned.
+                if block[..start].ends_with('(') {
+                    let scanned = path_sites.get_or_insert_with(|| {
+                        Self::rust_path_pattern()
+                            .captures_iter(&crate::edges::resolver::masked(block))
+                            .filter_map(|c| c.get(1).map(|m| m.start()))
+                            .collect::<Vec<_>>()
+                    });
+                    if scanned.binary_search(&start).is_err() {
                         return false;
                     }
-                    let Some(start) = site.1.checked_sub(prefix.len()) else {
-                        return false;
-                    };
-                    // The path scanner consumes the opening parenthesis of
-                    // Outer::new(Inner::new()). Its second match needs a
-                    // leading delimiter, so the nested call can be absent.
-                    // Keep the receiver result unless this site was scanned.
-                    if block[..start].ends_with('(') {
-                        let scanned = path_sites.get_or_insert_with(|| {
-                            Self::rust_path_pattern()
-                                .captures_iter(&crate::edges::resolver::masked(block))
-                                .filter_map(|c| c.get(1).map(|m| m.start()))
-                                .collect::<Vec<_>>()
-                        });
-                        if scanned.binary_search(&start).is_err() {
-                            return false;
-                        }
-                    }
-                    let tail = &block[site.1 + site.0.len()..];
-                    tail.trim_start().starts_with('(')
-                        && self
-                            .rust_module_call(from, prefix, site.0, offset + start)
-                            .is_some_and(|(selected, _)| selected.id == to.id)
-                });
+                }
+                let tail = &block[site.1 + site.0.len()..];
+                tail.trim_start().starts_with('(')
+                    && self
+                        .rust_module_call(from, prefix, site.0, offset + start)
+                        .is_some_and(|(selected, _)| selected.id == to.id)
+            });
             if !covered {
                 send(to, site, detail);
             }
@@ -631,7 +630,7 @@ impl<'a> Calls<'a> {
         let chains = &facts.chains;
         let content = &self.source.content;
         let text = |r: &std::ops::Range<usize>| std::str::from_utf8(content.get(r.clone())?).ok();
-        if selected {
+        {
             self.rust_additional_calls(&facts, from, block, offset, &mut send);
         }
         let first = chains.partition_point(|c| c.method.start < offset);
@@ -664,7 +663,7 @@ impl<'a> Calls<'a> {
             }
             // A macro's unparsed argument contains both the factory and
             // the method on its result. Their owners can differ.
-            if let Some(site) = c.factory.as_ref().filter(|_| selected) {
+            if let Some(site) = c.factory.as_ref() {
                 if let (Some(pos), Some(factory), Some(evidence), Some(to)) = (
                     site.start.checked_sub(offset),
                     text(site),

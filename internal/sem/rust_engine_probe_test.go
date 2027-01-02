@@ -48,12 +48,10 @@ func TestProbeRustEngineAcceptsAnOverrideInAReleaseBuild(t *testing.T) {
 }
 
 // Even if inventory succeeds first, no header or file may escape before
-// an incompatible companion has been rejected. The registry error also
+// an incompatible companion has been rejected. The identity error also
 // takes precedence when inventory itself fails.
-func TestRoutedSnapshotRejectsIncompatibleRegistry(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "verilog")
-	// The Go test executable rejects the companion's registry flag.
+func TestRoutedSnapshotRejectsIncompatibleIdentity(t *testing.T) {
+	// The Go test executable rejects the companion's identity flag.
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -67,8 +65,8 @@ func TestRoutedSnapshotRejectsIncompatibleRegistry(t *testing.T) {
 			emitted = true
 			return nil
 		})
-		if emitted || err == nil || !strings.Contains(err.Error(), "family registry") {
-			t.Fatalf("revision %q emitted=%t, want registry error, got %v", revision, emitted, err)
+		if emitted || err == nil || !strings.Contains(err.Error(), "core identity") {
+			t.Fatalf("revision %q emitted=%t, want identity error, got %v", revision, emitted, err)
 		}
 	}
 }

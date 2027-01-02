@@ -105,7 +105,7 @@ func (s *indexSpool) start(files int) {
 	if s.counts != nil {
 		*s.counts = IndexSymbolCounts{}
 	}
-	// Source count is available before either engine starts parsing. Use
+	// Source count is available before the core starts parsing. Use
 	// a conservative estimate for retained rows, strings and slice growth,
 	// leaving room for the resolver, sidecar and other processes. Never cap
 	// the input, even if a single repository exceeds the estimated budget.

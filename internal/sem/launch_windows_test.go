@@ -63,8 +63,7 @@ func TestWindowsParserWorkerConsole(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, route := range []string{"", "all"} {
-			t.Setenv("ENTIRE_GRAPH_NEXT", route)
+		{
 			for _, mode := range []string{"detached", "windowless", "inherited"} {
 				cmd := exec.CommandContext(t.Context(), self, "-test.run=^TestWindowsParserWorkerConsole$")
 				cmd.Env = append(os.Environ(), marker+"="+mode)
@@ -75,14 +74,13 @@ func TestWindowsParserWorkerConsole(t *testing.T) {
 				}
 				cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
 				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Errorf("route=%q mode=%s: %v: %s", route, mode, err, out)
+					t.Errorf("mode=%s: %v: %s", mode, err, out)
 				}
 			}
 		}
 		return
 	}
 
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	binary, err := rustEnginePath()
 	if err != nil {
 		t.Fatal(err)

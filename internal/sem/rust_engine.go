@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"sync"
+
 	"time"
 
 	"github.com/entireio/entire-graph/internal/commandlimit"
@@ -40,10 +40,7 @@ var releaseDigest []byte
 // still uses its actual contents and file identity.
 func pinnedCompanionDigest() []byte {
 	if releaseDigest != nil && os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		switch os.Getenv("ENTIRE_GRAPH_ENGINE") {
-		case "", "rust":
-			return releaseDigest
-		}
+		return releaseDigest
 	}
 	return nil
 }
@@ -65,28 +62,13 @@ func companionSibling() (string, error) {
 	return filepath.Join(filepath.Dir(self), name), nil
 }
 
-// Keep filename routing and capabilities independent of locating or
-// extracting a binary. Only execution needs to resolve the companion.
-func selectedGraphEngine() string {
-	if engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine != "" {
-		return engine
-	}
-	return "rust"
-}
+// Language discovery is independent of locating the companion.
+type languageRouter struct{}
 
-// RustEngineEnabled reports the selected engine for routing and capabilities.
-// Binary validation belongs to execution and cache identity checks.
-func RustEngineEnabled() bool {
-	return selectedGraphEngine() == "rust"
-}
-
-// Each scan reuses the selected engine for all routing decisions.
-type languageRouter func() bool
-
-func newLanguageRouter() languageRouter { return sync.OnceValue(RustEngineEnabled) }
+func newLanguageRouter() languageRouter { return languageRouter{} }
 
 func (r languageRouter) supports(path string) bool {
-	_, ok := languageForPathWithEngine(path, r)
+	_, ok := routeLanguage(path)
 	return ok
 }
 
@@ -161,16 +143,9 @@ func scriptPrefixMatches(path, language, prefix string, size int64) bool {
 	return true
 }
 
-// rustEnginePath is the single engine selector for snapshots, caches and diffs.
+// rustEnginePath resolves the required companion for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {
-	switch engine := selectedGraphEngine(); engine {
-	case "go":
-		return "", nil
-	case "rust":
-	default:
-		return "", fmt.Errorf("unknown ENTIRE_GRAPH_ENGINE %q (want go or rust)", engine)
-	}
 	path := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
 	if path == "" {
 		var err error
@@ -212,11 +187,6 @@ func rustCommand(ctx context.Context, binary, mode string) *membudget.Command {
 	commandlimit.Guard(ctx, cmd)
 	gitutil.HideConsoleWindow(cmd)
 	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
-	if route, err := nextRoute(); err != nil {
-		cmd.Err = err
-	} else if route != "" {
-		cmd.Env = append(cmd.Env, nextEnv+"="+route)
-	}
 	c := membudget.NewCommand(ctx, cmd)
 	c.Stop = stop
 	return c

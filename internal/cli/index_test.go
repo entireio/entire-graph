@@ -534,9 +534,11 @@ type aliasImport struct{ from, imported, called string }
 
 func checkAliasImports(t *testing.T, repo string, cases []aliasImport) {
 	t.Helper()
-	for _, engine := range []string{"rust", "go"} {
+	{
+		const engine = "rust"
+
 		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+
 			out, err := runCLIInRepo(t, repo, "edges", "--profile", "full", "--relation", "IMPORTS,CALLS",
 				"--format", "ndjson", "--cache-dir", t.TempDir())
 			if err != nil {

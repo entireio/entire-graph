@@ -21,22 +21,22 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
     static QUOTED_ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bas\s+('\s*')"));
     static NOCOUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bset\s+nocount\s+on\s*;"));
     let code = scan(masked, Mask::Literals);
-    if crate::next::use_family("SQL") {
-        sqlite_columns(src, &code, masked, result);
-        let (mut cursor, mut line) = (0, 1);
-        sqlite_schema(&code, masked, |start, end, name, _| {
-            line += src[cursor..start].iter().filter(|b| **b == b'\n').count();
-            cursor = start;
-            result.push(entity_at(
-                src,
-                start,
-                end,
-                line,
-                "trigger",
-                String::from_utf8_lossy(name).into_owned(),
-            ));
-        });
-    }
+
+    sqlite_columns(src, &code, masked, result);
+    let (mut cursor, mut line) = (0, 1);
+    sqlite_schema(&code, masked, |start, end, name, _| {
+        line += src[cursor..start].iter().filter(|b| **b == b'\n').count();
+        cursor = start;
+        result.push(entity_at(
+            src,
+            start,
+            end,
+            line,
+            "trigger",
+            String::from_utf8_lossy(name).into_owned(),
+        ));
+    });
+
     if code.contains(&b'[') {
         for m in BRACKET.find_iter(&code) {
             // Only reached during error recovery. Keep unambiguous
@@ -579,4 +579,37 @@ fn sqlite_trigger_owns_header_table_and_replace_body() {
     assert_eq!(tables, [br#""orders""#.as_slice()]);
     assert!(String::from_utf8_lossy(&masked).contains("insert  INTO events"));
     assert!(clean_tree(&masked).is_some());
+}
+
+#[test]
+fn bracket_projection_respects_expression_positions() {
+    for sql in [
+        "EXEC [dbo].[p]",
+        "ALTER TABLE t ADD [c] INT",
+        "CASE WHEN [x] = 1 THEN [y] ELSE [z] END",
+        "NOT [x]",
+        "INSERT [t]",
+        "SELECT TOP (10) [Name]",
+        "SELECT TOP 10 [x]",
+        "COUNT(*) [Total]",
+        "WITH [cte] AS",
+        "DELETE [t]",
+        "x BETWEEN [a] AND [b]",
+        "CROSS APPLY [f]",
+        "IF [x]",
+    ] {
+        let mut masked = sql.as_bytes().to_vec();
+        prepare(sql.as_bytes(), &mut masked, &mut Vec::new());
+        assert!(!masked.contains(&b'['), "{sql}");
+    }
+    for sql in [
+        "SELECT ARRAY [foo]",
+        "SELECT items[idx]",
+        "SELECT (items)[idx]",
+        "SELECT items[foo][idx]",
+    ] {
+        let mut masked = sql.as_bytes().to_vec();
+        prepare(sql.as_bytes(), &mut masked, &mut Vec::new());
+        assert_eq!(masked, sql.as_bytes(), "{sql}");
+    }
 }

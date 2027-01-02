@@ -21,11 +21,12 @@ var shebangInterpreterExtensions = map[string]string{
 	"bash": ".sh",
 	"zsh":  ".zsh",
 
-	"python": ".py",
-	"perl":   ".pl",
-	"ruby":   ".rb",
-	"node":   ".js",
-	"nodejs": ".js",
+	"python":  ".py",
+	"perl":    ".pl",
+	"ruby":    ".rb",
+	"node":    ".js",
+	"nodejs":  ".js",
+	"rscript": ".r",
 }
 
 // languageForShebang routes a file with no extension (or no recognized
@@ -33,16 +34,6 @@ var shebangInterpreterExtensions = map[string]string{
 // is examined; a null byte in that prefix marks the file as binary and
 // disqualifies it.
 func languageForShebang(content string) (languageSpec, bool) {
-	return languageForShebangWithEngine(content, RustEngineEnabled())
-}
-
-// rustShebangInterpreterExtensions are interpreters only the Rust engine
-// routes; the frozen Go engine keeps its own table.
-var rustShebangInterpreterExtensions = map[string]string{
-	"rscript": ".r",
-}
-
-func languageForShebangWithEngine(content string, rust bool) (languageSpec, bool) {
 	chunk := content
 	if len(chunk) > shebangSniffLimit {
 		chunk = chunk[:shebangSniffLimit]
@@ -62,9 +53,7 @@ func languageForShebangWithEngine(content string, rust bool) (languageSpec, bool
 		return languageSpec{}, false
 	}
 	ext, ok := shebangInterpreterExtensions[interpreter]
-	if !ok && rust {
-		ext, ok = rustShebangInterpreterExtensions[interpreter]
-	}
+
 	if !ok {
 		return languageSpec{}, false
 	}
@@ -116,15 +105,15 @@ func shebangRoutable(readPrefix prefixReader, path string) bool {
 // path alone cannot classify (extensionless executables such as pyenv's
 // libexec/* scripts).
 func languageForContent(filePath, content string) (languageSpec, bool) {
-	return languageRouter(RustEngineEnabled).forContent(filePath, content)
+	return newLanguageRouter().forContent(filePath, content)
 }
 
 func (r languageRouter) forContent(filePath, content string) (languageSpec, bool) {
-	if spec, ok := languageForPathWithEngine(filePath, r); ok {
+	if spec, ok := routeLanguage(filePath); ok {
 		if !scriptContentMatches(filePath, spec.language, content) {
 			return languageSpec{}, false
 		}
 		return spec, true
 	}
-	return languageForShebangWithEngine(content, r())
+	return languageForShebang(content)
 }

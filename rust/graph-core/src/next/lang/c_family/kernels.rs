@@ -220,3 +220,102 @@ fn launches(code: &[u8], out: &mut [u8]) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_is_local_to_gpu_syntax() {
+        let source = b"__global__ void f() {}\nvoid run(){ f<<<1,2>>>(); }";
+        for path in ["x.cpp", "x.h", "x.ino", "x.metal"] {
+            assert!(project(path, source).is_none());
+            assert!(!entry_point(path, "__global__ void f()"));
+        }
+        assert!(entry_point("x.CUH", "extern \"C\" __global__ void f()"));
+        assert!(!has_launch_bounds(
+            "x.cpp",
+            b"void __launch_bounds__(int) {}"
+        ));
+        assert!(!has_launch_bounds("x.cu", b"// __launch_bounds__(64)"));
+        assert!(!has_launch_bounds(
+            "x.cu",
+            br#"auto s = "__launch_bounds__(64)";"#
+        ));
+        assert!(!entry_point("x.cu", "__device__ void helper()"));
+        assert!(!entry_point("x.cu", "/* __global__ */ void helper()"));
+        assert!(!entry_point("x.metal", "void kernel(device int *p)"));
+        assert!(entry_point(
+            "x.METAL",
+            "kernel void f(device int *p [[buffer(0)]])"
+        ));
+        assert!(project(
+            "x.cu",
+            b"// __global__ void k()\nconst char *s = \"k<<<1,2>>>()\";"
+        )
+        .is_none());
+        assert!(project("x.metal", b"// kernel void f()\nvoid device() {}").is_none());
+    }
+
+    #[test]
+    fn launch_bounds_accept_expressions_and_preserve_offsets() {
+        for args in [
+            "BLOCK * 2",
+            "Policy::kThreads",
+            "int(N)",
+            "max(32, threads[0]),\n int(N), 1",
+        ] {
+            let source = format!("__launch_bounds__({args}) update(int *out)");
+            assert!(has_launch_bounds("x.cu", source.as_bytes()));
+            let projected = project("x.cu", source.as_bytes()).unwrap();
+            assert_eq!(source.len(), projected.len());
+            assert_eq!(projected.trim_ascii_start(), b"update(int *out)");
+            assert_eq!(
+                source.find('\n'),
+                projected.iter().position(|b| *b == b'\n')
+            );
+        }
+        for bad in [
+            "()",
+            "(int(N)",
+            "(N,)",
+            "(,N)",
+            "(a,b,c,d)",
+            "(x[1))",
+            "(n; f())",
+        ] {
+            let source = format!("__launch_bounds__{bad}");
+            assert!(!has_launch_bounds("x.cu", source.as_bytes()), "{bad}");
+            assert!(project("x.cu", source.as_bytes()).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn launch_preserves_positions_and_rejects_incomplete_configs() {
+        let src = b"launch<<<dim3(1, 2),\n blocks[0], 0, stream>>>(arg());";
+        let projected = project("x.cu", src).unwrap();
+        assert_eq!(src.len(), projected.len());
+        assert_eq!(
+            src.iter().position(|b| *b == b'\n'),
+            projected.iter().position(|b| *b == b'\n')
+        );
+        assert_eq!(
+            projected,
+            b"launch(( dim3(1, 2),\n blocks[0], 0, stream)) (arg());"
+        );
+        assert!(projected.ends_with(b" (arg());"));
+        for bad in [
+            "k<<<1>>>();",
+            "k<<<1,>>>();",
+            "k<<<,2>>>();",
+            "k<<<1,2>>();",
+            "k<<<1,2>>>;",
+            "k<<<1,f(2>>>();",
+            "k<<<1,2,3,4,5>>>();",
+            "k<<<dim3{1,2], 3>>>();",
+            "k<<<dim3{1,2,3}, >>>();",
+        ] {
+            assert!(project("x.cu", bad.as_bytes()).is_none(), "{bad}");
+        }
+    }
+}

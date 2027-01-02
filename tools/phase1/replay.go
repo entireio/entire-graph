@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
-// Command replay runs isolated public CLI comparisons. Each worker handles
-// fixtures serially because ENTIRE_GRAPH_NEXT is a process-wide setting.
+// Replay the public CLI against a separately built pre-switch reference.
+// Only the reference process ever loads historical code.
 package main
 
 import (
@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,17 +21,16 @@ import (
 	"github.com/entireio/entire-graph/internal/cli"
 	"github.com/entireio/entire-graph/internal/corpus"
 	"github.com/entireio/entire-graph/internal/gitutil"
-	"github.com/entireio/entire-graph/internal/identity"
+
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 type input struct {
-	ID        string
-	Family    string
-	Source    string
-	Files     map[string]string
-	Selectors bool
+	ID     string
+	Family string
+	Source string
+	Files  map[string]string
 }
 type stream struct {
 	Exit          int
@@ -50,7 +50,7 @@ type result struct {
 	Failures                    []json.RawMessage `json:",omitempty"`
 	Runs                        map[string]observation
 	Cached                      map[string]observation
-	Selectors                   map[string]map[string]any `json:",omitempty"`
+	Reference                   string
 }
 
 func check(err error) {
@@ -113,12 +113,11 @@ func inspect(s stream) summary {
 	return end
 }
 
-// Keep the reviewed selector and cache keys stable. The reference runs with
-// ENTIRE_GRAPH_NEXT=off even when the default selects the new core.
+// Retain stable ledger labels for the historical and current streams.
 const referenceLabel = "unset"
+const referenceCommit = "e21ebc2a567b5bdbf66ff766fa90372972312d44"
 
-func run(dir, profile, label, selection string) (stream, stream) {
-	check(os.Setenv("ENTIRE_GRAPH_NEXT", selection))
+func run(dir, profile, label string) (stream, stream) {
 	opts := []string{"--profile", profile, "--cache-dir", filepath.Join(filepath.Dir(dir), label, profile)}
 	snapshot := func(flag string) stream {
 		return command(dir, append([]string{"snapshot", "--format", "ndjson", flag}, opts...)...)
@@ -172,86 +171,68 @@ func filesFor(in input) []corpus.File {
 	return files
 }
 
-// Selector results are relative to the two streams already observed. Only
-// mixed-family fixtures can require a third, separately pinned stream.
-func selectorResult(a, b, selected stream) any {
-	got, off, all := digest(selected), digest(a), digest(b)
-	switch {
-	case got == off && got == all:
-		return "same"
-	case got == off:
-		return referenceLabel
-	case got == all:
-		return "all"
-	default:
-		return compare(a, selected)
-	}
+type request struct{ Dir, Profile string }
+type answer struct {
+	Fresh, Cached stream
+	Identity      string
 }
 
-func familyRoutes(languages []string) []string {
-	var routes []string
-	for line := range strings.Lines(identity.FamilyManifest()) {
-		family, names, ok := strings.Cut(strings.TrimSpace(line), "|")
-		if !ok {
-			continue
-		}
-		for lang := range strings.SplitSeq(names, ",") {
-			if slices.Contains(languages, lang) {
-				routes = append(routes, family)
-				break
-			}
-		}
+// The old host must reject invalid selectors. This also fails closed if a
+// current executable is supplied as its own reference.
+func serveReference(root string) {
+	check(os.Setenv("ENTIRE_GRAPH_NEXT", "invalid-route"))
+	guard := command(root, "snapshot", "--format", "ndjson", "--worktree", "--no-cache")
+	if guard.Exit == 0 || !strings.Contains(guard.Error, `ENTIRE_GRAPH_NEXT: unknown graph family "invalid-route"`) {
+		panic("not the pinned reference host")
 	}
-	return routes
-}
-
-// A route with no matching input must retain production behavior. Add one
-// unrelated declaration to also exercise the mixed link transaction. Run
-// both controls on fixtures that distinguish the engines, so a selector
-// silently switching all families on cannot pass as a positive control.
-func checkUnselected(dir, profile string, routes []string, old stream) {
-	for _, probe := range []struct{ route, path, code string }{
-		{"python", "route_selected.py", "def unique_probe(): pass"},
-		{"go", "route_selected.go", "package probe\nfunc unique_probe() {}"},
-		{"rust", "route_selected.rs", "fn unique_probe() {}"},
-		{"zig", "route_selected.zig", "fn unique_probe() void {}"},
-	} {
-		if slices.Contains(routes, probe.route) {
-			continue
+	check(os.Setenv("ENTIRE_GRAPH_NEXT", "off"))
+	decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	for {
+		var req request
+		err := decoder.Decode(&req)
+		if err == io.EOF {
+			return
 		}
-		snapshot := func(flag string) stream {
-			args := []string{"snapshot", "--format", "ndjson", "--profile", profile, "--no-cache"}
-			if flag != "" {
-				args = append(args, flag)
-			}
-			return command(dir, args...)
-		}
-		check(os.Setenv("ENTIRE_GRAPH_NEXT", probe.route))
-		if digest(snapshot("")) != digest(old) {
-			panic(fmt.Sprintf("%s: %s changed unselected families %v", profile, probe.route, routes))
-		}
-		path := filepath.Join(dir, probe.path)
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 		check(err)
-		_, err = f.WriteString(probe.code)
-		check(err)
-		check(f.Close())
-		selected := snapshot("--worktree")
-		check(os.Setenv("ENTIRE_GRAPH_NEXT", "off"))
-		baseline := snapshot("--worktree")
-		check(os.Remove(path))
-		if !slices.Contains(familyRoutes(inspect(baseline).Languages), probe.route) {
-			panic(fmt.Sprintf("%s: missing marker %s", profile, probe.path))
-		}
-		if digest(selected) != digest(baseline) {
-			panic(fmt.Sprintf("%s: mixed %s changed unselected families %v", profile, probe.route, routes))
-		}
-		return
+		a, b := run(req.Dir, req.Profile, referenceLabel)
+		check(encoder.Encode(answer{a, b, sem.IdentityRevision()}))
 	}
-	panic("no independent selector available")
 }
 
-func replay(in input, enc *json.Encoder) {
+// Normalize only the verified revision field on the first wire record.
+// The cache replay of each build is still checked at its native identity.
+func normalize(s stream, revision string) stream {
+	if s.Exit != 0 {
+		return s
+	}
+	first, rest, ok := bytes.Cut(s.Output, []byte("\n"))
+	field := func(id string) []byte { return []byte(`"identity_revision":"` + id + `"`) }
+	if !ok || bytes.Count(first, field(revision)) != 1 {
+		panic("unexpected identity in reference header")
+	}
+	s.Output = append(append(bytes.Replace(first, field(revision), field(sem.IdentityRevision()), 1), '\n'), rest...)
+	return s
+}
+
+type reference struct {
+	send    *json.Encoder
+	receive *json.Decoder
+}
+
+func (r reference) read(dir, profile string) (stream, stream) {
+	check(r.send.Encode(request{dir, profile}))
+	var a answer
+	check(r.receive.Decode(&a))
+	if a.Identity != "97-af4f5f72a1669219" || a.Identity == sem.IdentityRevision() {
+		panic("reference identity is not independent")
+	}
+	if digest(a.Fresh) != digest(a.Cached) {
+		panic("reference cache mismatch")
+	}
+	return normalize(a.Fresh, a.Identity), normalize(a.Cached, a.Identity)
+}
+
+func replay(in input, enc *json.Encoder, ref reference) {
 	defer func() {
 		if err := recover(); err != nil {
 			panic(fmt.Sprintf("%s: %v", in.ID, err))
@@ -268,7 +249,7 @@ func replay(in input, enc *json.Encoder) {
 	profiles := []string{"full", "fast", "syntax-only"}
 	results := map[string]*result{}
 	var edit string
-	var routes []string
+
 	for _, edited := range []bool{false, true} {
 		if edited {
 			if edit == "" {
@@ -296,11 +277,11 @@ func replay(in input, enc *json.Encoder) {
 		for _, profile := range profiles {
 			entry := results[profile]
 			if entry == nil {
-				entry = &result{ID: in.ID, Family: in.Family, Profile: profile, Runs: map[string]observation{}, Cached: map[string]observation{}}
+				entry = &result{Reference: referenceCommit, ID: in.ID, Family: in.Family, Profile: profile, Runs: map[string]observation{}, Cached: map[string]observation{}}
 				results[profile] = entry
 			}
-			a, b := run(dir, profile, referenceLabel, "off")
-			c, d := run(dir, profile, "all", "all")
+			a, b := ref.read(dir, profile)
+			c, d := run(dir, profile, "all")
 			fresh, warm := "fresh", "warm"
 			if edited {
 				fresh, warm = "edit_fresh", "edit"
@@ -325,25 +306,6 @@ func replay(in input, enc *json.Encoder) {
 							break
 						}
 					}
-				}
-			}
-			if in.Selectors {
-				if !edited && profile == "full" {
-					routes = familyRoutes(entry.Languages)
-				}
-				if digest(a) != digest(c) {
-					checkUnselected(dir, profile, routes, a)
-				}
-				if entry.Selectors == nil {
-					entry.Selectors = make(map[string]map[string]any)
-				}
-				entry.Selectors[fresh] = map[string]any{}
-				for _, route := range routes {
-					selected, cached := run(dir, profile, route, route)
-					if digest(selected) != digest(cached) {
-						panic(fmt.Sprintf("%s %s %s selector differs from cache replay", route, profile, fresh))
-					}
-					entry.Selectors[fresh][route] = selectorResult(a, c, selected)
 				}
 			}
 			entry.Runs[fresh] = compare(a, c)
@@ -373,13 +335,24 @@ func main() {
 		check(err)
 		defer os.RemoveAll(root)
 		check(os.Setenv("ENTIRE_PLUGIN_DATA_DIR", root))
-		check(os.Setenv("ENTIRE_GRAPH_ENGINE", "rust"))
 		check(os.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "0"))
-		check(os.Setenv("ENTIRE_GRAPH_NEXT", "invalid-route"))
-		guard := command(root, "snapshot", "--format", "ndjson", "--worktree", "--no-cache")
-		if guard.Exit == 0 || !strings.Contains(guard.Error, `ENTIRE_GRAPH_NEXT: unknown graph family "invalid-route"`) {
-			panic("inactive route selection: " + guard.Error)
+		if len(os.Args) == 2 && os.Args[1] == "--reference" {
+			serveReference(root)
+			return 0
 		}
+		if len(os.Args) != 3 {
+			panic("provide pinned reference worker and companion")
+		}
+		cmd := exec.Command(os.Args[1], "--reference")
+		cmd.Env = append(os.Environ(), "ENTIRE_GRAPH_RUST_BINARY="+os.Args[2])
+		cmd.Stderr = os.Stderr
+		stdin, err := cmd.StdinPipe()
+		check(err)
+		stdout, err := cmd.StdoutPipe()
+		check(err)
+		check(cmd.Start())
+		defer func() { check(stdin.Close()); check(cmd.Wait()) }()
+		ref := reference{json.NewEncoder(stdin), json.NewDecoder(stdout)}
 		decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 		for {
 			var in input
@@ -388,7 +361,7 @@ func main() {
 				break
 			}
 			check(err)
-			replay(in, encoder)
+			replay(in, encoder, ref)
 		}
 		return 0
 	}, true))

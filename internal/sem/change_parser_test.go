@@ -44,7 +44,6 @@ func TestChangeParseProtocol(t *testing.T) {
 // A header Go sends as C moves to Objective-C when the companion's C grammar
 // rejects it and the Objective-C grammar reads an @ literal in it.
 func TestRustChangeParserObjectiveCHeader(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	ctx := context.Background()
 	p, err := newChangeParser(ctx, time.Time{})
 	if err != nil {
@@ -68,7 +67,6 @@ func TestRustChangeParserObjectiveCHeader(t *testing.T) {
 }
 
 func TestRustChangeParserHeaderDialect(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	ctx := context.Background()
 	p, err := newChangeParser(ctx, time.Time{})
 	if err != nil {
@@ -95,7 +93,6 @@ func TestRustChangeParserHeaderDialect(t *testing.T) {
 }
 
 func TestRustChangeParserGolden(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	ctx := context.Background()
 	p, err := newChangeParser(ctx, time.Time{})
 	if err != nil {
@@ -167,7 +164,6 @@ func TestRustChangeParserGolden(t *testing.T) {
 }
 
 func TestRustChangeParserVerilog(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	p, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +184,6 @@ func TestRustChangeParserVerilog(t *testing.T) {
 }
 
 func TestRustChangeParserSharedExtensions(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	p, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +235,6 @@ func TestRustRefinedLanguageIsBoundToExtension(t *testing.T) {
 // the language a snapshot of the same tree reads it, each side by the
 // verdict of its own tree.
 func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	matlabLike := "function y = f(x)\ny = x;\nend\n"
 	language := func(files []FileRecord, path string) string {
 		for _, f := range files {
@@ -327,7 +321,6 @@ func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
 // TestDiffVerdictAppliesTheIndexPolicy: a path the index policy drops gives
 // no evidence to the diff, as to a snapshot.
 func TestDiffVerdictAppliesTheIndexPolicy(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	engine, err := rustEnginePath()
 	if err != nil {
 		t.Fatal(err)

@@ -682,7 +682,7 @@ pattern!(
 );
 
 fn cpp_calls(line: &mut [u8]) {
-    if line.trim_ascii_start().starts_with(b"FMT_") && crate::next::use_family("C++") {
+    if line.trim_ascii_start().starts_with(b"FMT_") {
         if let Some(span) = FMT_DIAGNOSTIC_PREFIX.find(line).map(|m| m.range()) {
             line[span].fill(b' ');
         }
@@ -1127,5 +1127,17 @@ FMT_MSC_WARNING(suppress : 4566) int answer() { return 42; }
         let mut line = text.as_bytes().to_vec();
         cpp_calls(&mut line);
         assert_eq!(line, text.as_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn comment_close_does_not_resume_a_directive() {
+        let input = b"#define M \\\n /* comment\n */ \\\nint x;\n";
+        let masked = mask(input, false);
+        assert!(masked.ends_with(b"\nint x;\n"));
+        assert!(!masked.contains(&b'/'));
     }
 }

@@ -1,4 +1,4 @@
-stats files=13 parsed=13 symbols=41 relations=81 partial_failures=0 completeness=ok
+stats files=13 parsed=13 symbols=41 relations=82 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/app/inner.rs" Rust
@@ -71,6 +71,7 @@ CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/app/mo
 CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/jobs.rs:function:enqueue import_resolved 0.84 module/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/provider/mod.rs:method:Provider.new import_resolved 0.86 module/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.spawn_call -> Rust:src/worker.rs:function:run import_resolved 0.84 module/symbol
+CALLS Rust:src/wrap.rs:function:use_wrap -> Rust:src/wrap.rs:method:Wrapper.make type_inferred 0.81 file/symbol
 CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/jobs.rs:function:enqueue import_resolved 0.86 module/symbol
 CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:dependencies -> external:config:toml/dependencies pattern 0.7 external/config
@@ -142,4 +143,4 @@ SIMILAR_TO Rust:src/money.rs:function:round_cents -> Rust:src/other.rs:function:
 SIMILAR_TO Rust:src/provider/billing.rs:method:Provider.checkout_owner -> Rust:tests/mock.rs:method:Provider.checkout_owner pattern 1 workspace/symbol
 TESTS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/jobs.rs:function:enqueue import_resolved 0.8 module/symbol
 TESTS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.8 module/symbol
-records sha256 678f7973c159d7f362889dd7120a362cd8346b5fb9b4b9f26b66a9ffaeb9f8b0
+records sha256 fd69ae026af761299c004bf415a92af6b0364c3e83612aceb6e5f5f431998fb4

@@ -87,6 +87,8 @@ fn parse(
     ended: &mut bool,
     failed: &mut std::collections::HashSet<usize>,
 ) -> Option<usize> {
+    #[cfg(test)]
+    PARSES.with(|p| p.set(p.get() + 1));
     let mut j = i + 1;
     if b.get(j) == Some(&b'>') {
         j += 1;
@@ -185,4 +187,44 @@ fn code(
     }
     *ended = true;
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PARSES;
+
+    // Each element start is parsed a bounded number of times, however its
+    // nested elements fail.
+    fn parses(text: &str) -> usize {
+        PARSES.with(|p| p.set(0));
+        super::mask_text(&mut text.as_bytes().to_vec());
+        PARSES.with(|p| p.get())
+    }
+
+    #[test]
+    fn failed_nested_elements_are_parsed_a_bounded_number_of_times() {
+        for n in [100, 400] {
+            let starts = 2 * n + 2;
+            let mut doubling = String::from("=");
+            doubling.push_str(&"<a>{".repeat(n));
+            doubling.push_str(&"}".repeat(n));
+            doubling.push_str("<b <");
+            let mut walking = String::from("=<a>{(");
+            walking.push_str(&"<b x={".repeat(n));
+            walking.push_str(&"}>}".repeat(n));
+            walking.push_str("<c <");
+            for text in [doubling, walking] {
+                assert!(
+                    parses(&text) <= 2 * starts,
+                    "{} parses for {starts} starts",
+                    parses(&text)
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

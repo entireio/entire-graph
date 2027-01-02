@@ -241,9 +241,8 @@ impl Calls<'_> {
         typed: &HashSet<usize>,
         emit: &mut dyn FnMut(Relation),
     ) {
-        if crate::next::selected("Swift") {
-            self.swift_static_self(from, block, calls, emit);
-        }
+        self.swift_static_self(from, block, calls, emit);
+
         let types: HashMap<&str, &str> = vars
             .methods
             .iter()

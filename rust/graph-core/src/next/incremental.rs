@@ -1460,3 +1460,211 @@ mod capture_tests {
         assert_eq!(serde_json::to_string(&state.passes[1]).unwrap(), "[]");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Symbol;
+
+    fn fixture() -> Inventory {
+        let mut inv = Inventory::default();
+        inv.files.push(File {
+            path: "app.go".into(),
+            language: "Go".into(),
+            content: b"package app\n".to_vec(),
+            ..Default::default()
+        });
+        prepare(&inv, Sha256::new()).apply(&mut inv, 1 << 20);
+        inv.files[0].cached = true;
+        inv
+    }
+
+    #[test]
+    fn decomposed_lookup_tracks_added_and_removed_nfc_candidate() {
+        let mut inv = Inventory::default();
+        inv.files.push(File {
+            path: "caller.go".into(),
+            language: "Go".into(),
+            content: "package app\nfunc Use(){ Cafe\u{301}() }\n"
+                .as_bytes()
+                .to_vec(),
+            ..Default::default()
+        });
+        let refresh = |inv: &mut Inventory| {
+            prepare(inv, Sha256::new()).apply(inv, 1 << 20);
+            reused(&inv.files[0])
+        };
+        assert!(!refresh(&mut inv));
+        inv.files[0].cached = true;
+        assert!(refresh(&mut inv));
+        inv.files.push(File {
+            path: "defs.go".into(),
+            language: "Go".into(),
+            symbols: vec![Symbol {
+                kind: "function".into(),
+                name: "Café".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        assert!(!refresh(&mut inv));
+        assert!(refresh(&mut inv));
+        inv.files.pop();
+        assert!(!refresh(&mut inv));
+    }
+
+    #[test]
+    fn changed_route_masks_discard_all_replay_passes() {
+        let mut inv = fixture();
+        let registration = std::collections::HashSet::from(["GET /items".to_owned()]);
+        let empty = HashMap::new();
+        check_routes(&mut inv, &registration, &empty, &Default::default());
+        *inv.files[0]
+            .resolution
+            .as_ref()
+            .unwrap()
+            .route_reads
+            .lock()
+            .unwrap() = Some(Box::new(BTreeMap::from([("GET /items".into(), true)])));
+        for pass in 0..4 {
+            capture(
+                &mut rows(&inv.files[0], pass),
+                &mut |_| {},
+                Relation::default(),
+            );
+        }
+        prepare(&inv, Sha256::new()).apply(&mut inv, 1 << 20);
+        check_routes(&mut inv, &registration, &empty, &Default::default());
+        assert!(reused(&inv.files[0]));
+        check_routes(&mut inv, &Default::default(), &empty, &Default::default());
+        assert!(!reused(&inv.files[0]));
+        for pass in 0..4 {
+            assert!(rows(&inv.files[0], pass).unwrap().pass.records.is_empty());
+        }
+    }
+
+    #[test]
+    fn shared_receiver_inputs_ignore_positions_but_include_embedding_and_methods() {
+        let digest = |source: &str, method: &str, line: usize| {
+            let file = File {
+                path: "types.go".into(),
+                language: "Go".into(),
+                content: source.as_bytes().to_vec(),
+                symbols: vec![
+                    Symbol {
+                        kind: "type".into(),
+                        name: "Client".into(),
+                        source_end_byte: source.len(),
+                        start_line: line,
+                        ..Default::default()
+                    },
+                    Symbol {
+                        kind: "method".into(),
+                        name: "Run".into(),
+                        signature: method.into(),
+                        start_line: line + 1,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            };
+            let mut env = Environment {
+                named_readers: true,
+                ..Default::default()
+            };
+            env.declare(&file, &None);
+            env.shared.finalize()
+        };
+        let base = digest("type Client struct{ A }", "Run()", 1);
+        assert_eq!(base, digest("type Client struct{ A }", "Run()", 2));
+        assert_ne!(base, digest("type Client struct{ B }", "Run()", 1));
+        assert_ne!(base, digest("type Client struct{ A }", "Run(int)", 1));
+    }
+
+    #[test]
+    fn exhausted_capture_keeps_streaming_but_never_publishes_a_prefix() {
+        let inv = fixture();
+        let f = &inv.files[0];
+        let state = f.resolution.as_ref().unwrap();
+        let mut output = Vec::new();
+        let mut slot = rows(f, 0);
+        capture(&mut slot, &mut |r| output.push(r), Relation::default());
+        state.remaining.store(0, Relaxed);
+        capture(&mut slot, &mut |r| output.push(r), Relation::default());
+        assert_eq!(output.len(), 2);
+        assert_eq!(slot.unwrap().pass.records.len(), 1);
+        assert!(state.overflowed());
+    }
+
+    #[test]
+    fn rejected_fragments_force_resolution() {
+        let mut inv = fixture();
+        let file = &mut inv.files[0];
+        let size = file.content.len();
+        let state = file.resolution.as_mut().unwrap();
+        let encode = |s: &Resolution| serde_json::to_vec(s).unwrap();
+        assert!(decode(&encode(state), size).is_some());
+        state.version += 1;
+        assert!(decode(&encode(state), size).is_none());
+        state.version -= 1;
+        state.sketches.items.push(("id".into(), vec![0; 63]));
+        file.resolution = decode(&encode(state), size);
+        assert!(
+            prepare(&inv, Sha256::new())
+                .apply(&mut inv, 1 << 20)
+                .resolution_fallback
+        );
+        assert!(!reused(&inv.files[0]));
+    }
+
+    #[test]
+    fn check_routes_resets_only_dirty_file_when_handled_digest_unchanged() {
+        let mut inv = Inventory::default();
+        for name in ["dirty.go", "sibling.go"] {
+            inv.files.push(File {
+                path: name.into(),
+                language: "Go".into(),
+                content: b"package app\n".to_vec(),
+                ..Default::default()
+            });
+        }
+        prepare(&inv, Sha256::new()).apply(&mut inv, 1 << 20);
+        for f in &mut inv.files {
+            f.cached = true;
+            if let Some(state) = &mut f.resolution {
+                state.reused = true;
+                state.passes[0]
+                    .lock()
+                    .unwrap()
+                    .push(&mut Default::default(), &Relation::default());
+                *state.dispatch.lock().unwrap() = Some(Default::default());
+            }
+        }
+        let handled = std::collections::HashSet::new();
+        // Prime handled_routes digest on both files first.
+        check_routes(&mut inv, &handled, &HashMap::new(), &Default::default());
+        for f in &mut inv.files {
+            let state = f.resolution.as_mut().unwrap();
+            state.reused = true;
+            state.passes[0]
+                .lock()
+                .unwrap()
+                .push(&mut Default::default(), &Relation::default());
+            *state.dispatch.lock().unwrap() = Some(Default::default());
+        }
+
+        let mut changed_masks = HashMap::new();
+        changed_masks.insert("dirty.go".to_owned(), vec![(0, 3)]);
+        check_routes(&mut inv, &handled, &changed_masks, &Default::default());
+
+        let dirty = inv.files[0].resolution.as_ref().unwrap();
+        assert!(!dirty.reused);
+        assert!(dirty.passes[0].lock().unwrap().records.is_empty());
+        assert!(dirty.dispatch.lock().unwrap().is_none());
+
+        let sibling = inv.files[1].resolution.as_ref().unwrap();
+        assert!(sibling.reused);
+        assert!(!sibling.passes[0].lock().unwrap().records.is_empty());
+        assert!(sibling.dispatch.lock().unwrap().is_some());
+    }
+}

@@ -9,9 +9,7 @@ import (
 )
 
 func TestImpactBloodService(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("semantic Blood requires the Rust companion")
-	}
+
 	repo := t.TempDir()
 	cacheDir := t.TempDir()
 	git(t, repo, "init")
@@ -109,9 +107,7 @@ test "covers direct_needer" {
 }
 
 func TestImpactServiceAndDependencyScoping(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("semantic Blood requires the Rust companion")
-	}
+
 	// Protobuf service must not render Blood Needers/Providers sections.
 	repo := t.TempDir()
 	cacheDir := t.TempDir()

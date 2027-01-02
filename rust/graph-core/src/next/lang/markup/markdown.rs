@@ -141,3 +141,75 @@ pub(crate) fn extract(text: &str, out: &mut Vec<Entity>) {
         finish(&mut out[index], end);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_sections_include_their_bodies_and_exclude_non_headings() {
+        let text = "---\r\n# yaml\r\n---\r\n# Résumé 日本語\r\n<!--\r\n## comment\r\n-->\r\n\
+                    ## Child\r\n````md\r\n```\r\n# fenced\r\n````\r\n### Detail\r\ntext\r\n\
+                    ## Peer\r\nend\r\n# Next\r\nlast\r\n";
+        let mut entities = Vec::new();
+        extract(text, &mut entities);
+        assert_eq!(
+            entities
+                .iter()
+                .map(|e| (e.name.as_str(), e.start_line, e.end_line))
+                .collect::<Vec<_>>(),
+            [
+                ("Résumé-日本語", 4, 16),
+                ("Child", 8, 14),
+                ("code_fence_1_md", 9, 9),
+                ("Detail", 13, 14),
+                ("Peer", 15, 16),
+                ("Next", 17, 18)
+            ]
+        );
+        assert_eq!(entities[3].body_hash, hash("### Detail text"));
+    }
+
+    #[test]
+    fn inline_comment_cannot_reopen_a_section_and_literal_comments_do_not_hide_headings() {
+        let mut entities = Vec::new();
+        extract(
+            "# First\nprose <!--\n# Hidden\n-->\n`<!--`\n## Next\n~~~\n<!--\n~~~\n# End",
+            &mut entities,
+        );
+        assert_eq!(
+            entities.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["First", "Next", "code_fence_1_text", "End"]
+        );
+    }
+
+    #[test]
+    fn comment_scan_leaves_unclosed_inline_text_and_skips_repeated_openers() {
+        let mut entities = Vec::new();
+        extract(
+            "# Start\nUse <!-- to begin a comment.\n# Next\ntext",
+            &mut entities,
+        );
+        assert_eq!(entities[0].end_line, 2);
+        assert_eq!(entities[1].name, "Next");
+
+        let mut line = "<!--".repeat(100_000);
+        assert_eq!(visible(&line), line);
+        line.push_str(" -->");
+        assert_eq!(visible(&line), line);
+        line.push_str(" text <!--\n# Hidden\n-->\n# End");
+        let masked = visible(&line);
+        assert!(masked.starts_with(&line[..400_000]));
+        assert!(masked.ends_with("# End"));
+        assert!(!masked.contains("Hidden"));
+    }
+
+    #[test]
+    fn setext_and_indented_headings_count_real_eof_lines() {
+        let mut entities = Vec::new();
+        extract("Title\n=====\nbody\n  ## Child\nlast", &mut entities);
+        assert_eq!(entities.len(), 2);
+        assert_eq!((entities[0].start_line, entities[0].end_line), (1, 5));
+        assert_eq!((entities[1].start_line, entities[1].end_line), (4, 5));
+    }
+}

@@ -4,14 +4,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/entireio/entire-graph/internal/sem"
 )
 
 func TestRustMarkdownReferencesAndSectionDefinition(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("Markdown references require the Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "ledger.go", "package ledger\nfunc LedgerAdd() {}\n")
 	write(t, repo, "guide.md", "# Start\nIntro\n## Usage\nSee `LedgerAdd` and [details](docs/ref.mdx#débits).\n# Next\n")

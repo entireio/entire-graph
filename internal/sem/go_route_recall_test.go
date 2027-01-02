@@ -32,7 +32,7 @@ func runGoRouteDetailCases(t *testing.T, cases []goRouteAccuracyCase) {
 	t.Helper()
 	for _, tc := range cases {
 		if goWant, ok := goRouteGoEngineWant[tc.name]; ok {
-			// A listed difference: the Go engine keeps its own expectation.
+			// A listed difference: the direct Go helper has its own expectation.
 			tc.want = goWant
 		} else if _, differs := goRouteEngineDifferences[tc.name]; differs {
 			t.Fatalf("%s is a listed difference without a Go-engine expectation", tc.name)
@@ -214,7 +214,7 @@ var goRouteEngineDifferences = map[string]string{
 	"Group callback Use with a later write":                                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"variadic parameter writing its own name keeps a package variable":                      "kept as on main: the Go engine counts the parameter's write as the package variable's and loses a correct route",
 	// Intent (b): a router behind http.StripPrefix through a same-file helper
-	// gets no route; the Go engine does not see the helper used as a
+	// gets no route; the Go helper does not see the function used as a
 	// middleware value.
 	"captured variable written in an if branch":                          "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"captured variable written in a loop body":                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -232,7 +232,7 @@ var goRouteEngineDifferences = map[string]string{
 	"middleware argument: With of a named stripping function":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 }
 
-// goRouteGoEngineWant pins the Go engine's expected routes for the detail
+// goRouteGoEngineWant pins the Go helper's expected routes for the detail
 // runner and for snapshot cases with explicit per-engine controls.
 var goRouteGoEngineWant = map[string][]string{
 	"cross-file handler registrations": {
@@ -275,35 +275,19 @@ var goRouteGoEngineWant = map[string][]string{
 	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": nil,
 }
 
-// goRouteKnownRecallLosses names the cases where the Go engine keeps a route
-// the Rust engine loses: a known gap, not intended, tracked by a follow-up.
-var goRouteKnownRecallLosses = map[string]string{
-	"package middleware variable written after its use in the same function":         "a package variable ever assigned a stripping helper gives no route",
-	"package middleware variable from a same-file call result beside stripping code": "a middleware written from a same-file call result in a file that contains stripping code gives no route",
-	"StripPrefix called beside an untracked field write":                             "a field written from an untracked value in a file that contains stripping code gives no route",
-	"field written from a non-stripping parameter in a file with stripping code":     "a field written from an untracked value in a file that contains stripping code gives no route",
-	"field overwritten with a pass-through before use":                               "a field ever assigned a stripping helper gives no route",
-	"With closure called before the write":                                           "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
-	"Use closure called before the write":                                            "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
-	"With inside a closure called before the reassignment":                           "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
-}
-
-// runGoRouteSnapshotCases checks each case in both engines. Only listed
-// differences and known recall losses may produce different results.
+// Check the public route stream against each reviewed case.
 func runGoRouteSnapshotCases(t *testing.T, cases []goRouteAccuracyCase, stubs map[string]string) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			checkGoRouteEngines(t, tc.name, tc.want, func(t *testing.T) []string {
+			checkGoRouteSnapshot(t, tc.name, tc.want, func(t *testing.T) []string {
 				return goRouteSnapshotDetailSet(t, tc.content, stubs[tc.name])
 			})
 		})
 	}
 }
 
-// Keep the two assertions independently selectable. The rollback check also
-// needs the Rust result for the comparison when it runs on its own.
-func checkGoRouteEngines(t *testing.T, name string, want []string, snapshot func(*testing.T) []string) {
+func checkGoRouteSnapshot(t *testing.T, name string, want []string, snapshot func(*testing.T) []string) {
 	t.Helper()
 	check := func(t *testing.T, engine string, got, expected []string) {
 		t.Helper()
@@ -313,22 +297,10 @@ func checkGoRouteEngines(t *testing.T, name string, want []string, snapshot func
 			t.Errorf("%s snapshot routes:\n  got  %q\n  want %q", engine, got, sorted)
 		}
 	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+
 	got := snapshot(t)
 	t.Run("rust", func(t *testing.T) {
 		check(t, "rust", got, want)
-	})
-	t.Run("go", func(t *testing.T) {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-		goGot := snapshot(t)
-		if goWant, ok := goRouteGoEngineWant[name]; ok {
-			check(t, "go", goGot, goWant)
-		}
-		_, differs := goRouteEngineDifferences[name]
-		_, lost := goRouteKnownRecallLosses[name]
-		if same := strings.Join(goGot, "\n") == strings.Join(got, "\n"); same == (differs || lost) {
-			t.Errorf("engine parity (intended difference: %v):\n  rust %q\n  go   %q", differs || lost, got, goGot)
-		}
 	})
 }
 
@@ -4929,7 +4901,7 @@ func checkGoRouteOwners(t *testing.T, name, source, peer string, want []string) 
 	if peer != "" {
 		writeFile(t, repo, "catalog.go", peer)
 	}
-	checkGoRouteEngines(t, name, want, func(t *testing.T) []string {
+	checkGoRouteSnapshot(t, name, want, func(t *testing.T) []string {
 		return goRouteSnapshotSet(t, repo, true)
 	})
 }
@@ -4946,7 +4918,7 @@ import "net/http"
 func xH(w http.ResponseWriter, r *http.Request) {}
 func routes() { api.Get("/remote", xH) }
 `)
-		t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+
 		if got := goRouteSnapshotSet(t, repo, false); strings.Join(got, "\n") != "/remote -> xH" {
 			t.Fatalf("sibling router registration = %q, want /remote -> xH", got)
 		}
@@ -5069,7 +5041,6 @@ func install(conf *Rules, a, b, c, d *chi.Mux) {
 
 // Adjacent mux arguments distinguish a receiver offset from a missing handler.
 func TestGoRouteMethodArguments(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	const source = `package pages
 import "net/http"
 func page(http.ResponseWriter, *http.Request) {}
@@ -5586,22 +5557,7 @@ app.get("/onlyjs", h);
 	if warm := routes(t); strings.Join(warm, "\n") != strings.Join(got, "\n") {
 		t.Fatalf("warm run differs:\n  cold %q\n  warm %q", got, warm)
 	}
-	// The non-Go output is the same on both engines.
-	jsOnly := func(all []string) []string {
-		var out []string
-		for _, l := range all {
-			if strings.HasPrefix(l, "js ") {
-				out = append(out, l)
-			}
-		}
-		return out
-	}
-	t.Run("go", func(t *testing.T) {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-		if goJS := jsOnly(routes(t)); strings.Join(goJS, "\n") != strings.Join(jsOnly(got), "\n") {
-			t.Fatalf("non-Go routes differ between engines:\n  rust %q\n  go   %q", jsOnly(got), goJS)
-		}
-	})
+	// Keep script routes when another language contributes routes.
 	t.Run("rust", func(t *testing.T) {
 		// The values main gives for these files.
 		want := []string{

@@ -11,7 +11,7 @@ symbol Python:pyscript:function:pyfn 2-3 "def pyfn()"
 symbol R:rscript:function:script_fn 2-4 "script_fn <- function(x) { x }"
 symbol Bash:shscript:function:shfn 2-2 "shfn()"
 CALLS R:n.r:function:inner_fn -> R:n.r:function:leaf exact 0.92 file/symbol
-CALLS R:n.r:function:outer_fn -> R:n.r:function:leaf exact 0.92 file/symbol
+CALLS R:n.r:function:outer_fn -> R:n.r:function:inner_fn exact 0.92 file/symbol
 CALLS file:n.r -> R:n.r:function:leaf exact 0.8 file/symbol
 CALLS file:shscript -> Bash:shscript:function:shfn exact 0.92 file/symbol
 CONTAINS R:n.r:function:outer_fn -> R:n.r:function:inner_fn exact 1 file/symbol
@@ -21,4 +21,4 @@ DEFINES file:n.r -> R:n.r:function:outer_fn exact 1 file/symbol
 DEFINES file:pyscript -> Python:pyscript:function:pyfn exact 1 file/symbol
 DEFINES file:rscript -> R:rscript:function:script_fn exact 1 file/symbol
 DEFINES file:shscript -> Bash:shscript:function:shfn exact 1 file/symbol
-records sha256 0a447d14550204eca8495265e93103fb2cf1fdb3d183491a4fb2492059270f14
+records sha256 07d1d97bdac063d893ba15095b48175aeab99140929bfff26bec1dbd09dc6f67

@@ -46,3 +46,28 @@ impl Packages {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_jvm_class_before_member_and_no_ambiguous_php() {
+        let mut inv = Inventory::default();
+        for (path, language, text) in [
+            ("src/Util.kt", "Kotlin", "package example\nclass Util {}"),
+            ("A.php", "PHP", "<?php\nnamespace Domain;\nclass Widget {}"),
+            ("B.php", "PHP", "<?php\nnamespace Domain;\nclass Widget {}"),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                language: language.into(),
+                content: text.as_bytes().into(),
+                ..Default::default()
+            });
+        }
+        let packages = Packages::new(&inv, &type_imports::Index::new(&inv));
+        assert_eq!(packages.resolve("kt", "example.Util.run").unwrap().0, 0);
+        assert_eq!(packages.resolve("kt", "example.Util.*"), None);
+        assert_eq!(packages.resolve("php", r"Domain\Widget"), None);
+    }
+}
