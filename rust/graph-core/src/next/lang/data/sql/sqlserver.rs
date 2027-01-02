@@ -1283,3 +1283,36 @@ fn a_certain_statement_ends_a_view_that_breaks_off() {
         assert_eq!(outline(&sql).0, ["dbo.v 1-1", "dbo.T 2-2"], "{sql}");
     }
 }
+
+#[test]
+fn a_damaged_statement_after_a_view_belongs_to_the_file() {
+    for (next, edge) in [
+        ("EXEC dbo.q 1,, 2", "CALLS a.sql dbo.q"),
+        ("EXEC dbo.q, 1", "CALLS a.sql dbo.q"),
+        ("UPDATE dbo.L SET id = , 1", "USES a.sql dbo.L"),
+        ("UPDATE l SET id = 1, FROM dbo.L l", "USES a.sql dbo.L"),
+        ("INSERT dbo.L SELECT FROM dbo.L", "USES a.sql dbo.L"),
+        ("DELETE FROM dbo.L WHERE id = , 1", "USES a.sql dbo.L"),
+        ("SELECT id INTO dbo.L FROM dbo.L", "USES a.sql dbo.L"),
+        (
+            "WITH c AS (SELECT 1 a) DELETE FROM dbo.L",
+            "USES a.sql dbo.L",
+        ),
+    ] {
+        for query in ["SELECT id FROM dbo.O", "SELECT id,, FROM dbo.O"] {
+            let sql = format!("CREATE VIEW dbo.v AS {query}\n{next}");
+            let (symbols, found, errors) = outline(&sql);
+            assert_eq!(symbols, ["dbo.v 1-1"], "{sql}");
+            assert_eq!(found, [edge, "USES dbo.v dbo.O"], "{sql}");
+            assert!(!errors.is_empty(), "{sql}");
+        }
+    }
+    let sql = "CREATE VIEW dbo.v AS SELECT id FROM dbo.O\n\
+         CREATE UNIQUE INDEX ix ON dbo.O(id) WITH (X = , )";
+    assert_eq!(outline(sql).0, ["dbo.v 1-1", "ix 2-2"]);
+    // A column with the name of a keyword is no call and no write.
+    for column in ["exec q", "update l", "insert"] {
+        let sql = format!("CREATE VIEW dbo.v AS SELECT id, {column} FROM dbo.O");
+        assert_eq!(outline(&sql).1, ["USES dbo.v dbo.O"], "{sql}");
+    }
+}

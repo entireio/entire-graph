@@ -841,11 +841,71 @@ impl<'a> Script<'a> {
         if body.single && body.finished && self.punct(i - 1, b';') {
             return true;
         }
-        let other = match body.single {
-            true => !self.any(i, &["select", "with", "return"]),
-            false => self.any(i, NOT_IN_FUNCTION),
-        };
-        other && (i == body.start || !self.column(i, body)) && self.begins(i, end)
+        if body.single && self.any(i, &["select", "with", "return"]) {
+            return body.finished && self.writes(i, end);
+        }
+        if !body.single && !self.any(i, NOT_IN_FUNCTION) {
+            return false;
+        }
+        if i == body.start {
+            return self.begins(i, end);
+        }
+        // Where a query could end, a keyword begins a statement unless the query
+        // goes on after it. Elsewhere it has to be certain.
+        !self.column(i, body)
+            && (self.begins(i, end)
+                || !body.list && !self.awaits_value(i) && !self.goes_on(i + 1, end))
+    }
+
+    /// Whether the SELECT or WITH at `i` writes a table. No view does, so this
+    /// is no second query of one.
+    fn writes(&self, i: usize, end: usize) -> bool {
+        if self.is(i, "with") {
+            let verb = self.verb(i, end);
+            return self.any(verb, &["insert", "update", "delete", "merge"]);
+        }
+        let mut at = self.step(i);
+        while at < end && !self.any(at, &["from", "into"]) && !self.starts(at) {
+            #[cfg(test)]
+            WORK.with(|work| work.set(work.get() + 1));
+            at = self.step(at);
+        }
+        at < end && self.is(at, "into")
+    }
+
+    /// Whether a query goes on at `i`, after a word that it uses as a name.
+    fn goes_on(&self, i: usize, end: usize) -> bool {
+        i >= end
+            || self.kind(i) == Some(Kind::Punct) && !matches!(self.text(i), b"(" | b":" | b"{")
+            || self.any(
+                i,
+                &[
+                    "as",
+                    "join",
+                    "inner",
+                    "full",
+                    "cross",
+                    "outer",
+                    "on",
+                    "where",
+                    "group",
+                    "order",
+                    "having",
+                    "union",
+                    "except",
+                    "intersect",
+                    "and",
+                    "or",
+                    "is",
+                    "in",
+                    "like",
+                    "between",
+                    "asc",
+                    "desc",
+                ],
+            )
+            || self.any(i, &["left", "right", "with"])
+                && self.punct(i + 1, b'(') == self.is(i, "with")
     }
 
     /// Follow the select list of the body up to token `to`. All calls together
@@ -897,13 +957,42 @@ impl<'a> Script<'a> {
     fn begins(&self, i: usize, end: usize) -> bool {
         self.any(i, &["create", "alter", "drop", "truncate"]) && self.any(i + 1, OBJECTS)
             || self.created_table(i).is_some()
-            || self.is(i, "insert") && self.is(i + 1, "into")
+            || self.is(i, "create") && self.index(i, end).is_some()
+            || self.names_target(i, end)
             || self.opens_block(i) && (self.any(i + 1, &["try", "atomic"]) || self.starts(i + 1))
             || self
                 .matches("statement", i, end, |stop| {
                     stop >= end || self.punct(stop, b';') || self.query(stop) || self.starts(stop)
                 })
                 .is_ok()
+    }
+
+    /// Whether a data change or EXEC begins at `i` and names what it is for. It
+    /// may have a mistake after that.
+    fn names_target(&self, i: usize, end: usize) -> bool {
+        if self.any(i, &["exec", "execute"]) {
+            let result = self.kind(i + 1) == Some(Kind::Var) && self.punct(i + 2, b'=');
+            return self
+                .name(i + 1 + 2 * usize::from(result))
+                .is_some_and(|(_, next)| !self.goes_on(next, end) || next >= end);
+        }
+        let Some((_, next)) = self.target(i, end).and_then(|at| self.name(at)) else {
+            return false;
+        };
+        match () {
+            _ if self.is(i, "insert") => {
+                self.is(i + 1, "into")
+                    || self.punct(next, b'(')
+                    || self.any(
+                        next,
+                        &[
+                            "values", "select", "with", "exec", "execute", "default", "output",
+                        ],
+                    )
+            }
+            _ if self.is(i, "update") => self.is(next, "set"),
+            _ => self.is(i, "delete") && self.is(i + 1, "from"),
+        }
     }
 
     /// The token after the last END of the function whose body begins at
@@ -1522,13 +1611,18 @@ impl<'a> Script<'a> {
             .iter()
             .filter(|s| !s.in_module && self.is(s.range.start, "create"))
             .filter_map(|s| {
-                let index = (s.range.start + 1..s.range.end.min(s.range.start + 6))
-                    .take_while(|&i| self.kind(i) == Some(Kind::Word))
-                    .find(|&i| self.is(i, "index"))?;
+                let index = self.index(s.range.start, s.range.end)?;
                 let name = self.part(index + 1).filter(|n| !n.starts_with(PARAMETER))?;
                 Some((vec![name], self.bytes(&s.range)))
             })
             .collect()
+    }
+
+    /// The word INDEX in the `CREATE INDEX` at `start`.
+    fn index(&self, start: usize, end: usize) -> Option<usize> {
+        (start + 1..end.min(start + 6))
+            .take_while(|&i| self.kind(i) == Some(Kind::Word))
+            .find(|&i| self.is(i, "index"))
     }
 
     fn bytes(&self, range: &Range<usize>) -> Range<usize> {
@@ -1693,7 +1787,7 @@ impl<'a> Script<'a> {
                 if let Some(top) = from.last_mut() {
                     *top = false;
                 }
-            } else if self.is(i, "into") && target != Some(i + 1) {
+            } else if self.is(i, "into") && target != Some(i + 1) && !s.rest {
                 if let Some((name, next)) = self.name(i + 1) {
                     sites.extend(resolve(&name).map(|table| TableSite {
                         offset: self.toks[i + 1].start,
@@ -1854,7 +1948,8 @@ impl<'a> Script<'a> {
                         && self.kind(start + 1) == Some(Kind::Var));
             let mut i = start;
             while i < end {
-                if self.any(i, &["exec", "execute"]) && !self.is(i + 1, "as") {
+                // A query calls functions, but no procedure.
+                if !s.rest && self.any(i, &["exec", "execute"]) && !self.is(i + 1, "as") {
                     let mut at = i + 1;
                     if self.kind(at) == Some(Kind::Var) && self.punct(at + 1, b'=') {
                         at += 2;
