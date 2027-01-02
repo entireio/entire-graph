@@ -15,3 +15,6 @@ The [build script](../../../build.rs) discovers optional stage files in each
 family folder. It generates dispatch for call sites, binding, members, type
 signatures and symbol rules. Keep defaults in the consuming stage and
 overrides under the family that owns them.
+
+The [SQL dialect baseline](sql-dialects-baseline.md) records what both routes
+report for each dialect before the family gains dialect support.

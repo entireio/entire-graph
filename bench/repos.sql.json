@@ -1,0 +1,10 @@
+{
+  "_comment": "SQL dialect cohort: three SQL-heavy public repositories per major dialect plus one dbt project. The groups are dialects, not analyzer languages. Pins live in repos.sql.lock.json, separate from the shared lock. See the SQL dialect section of README.md.",
+  "languages": {
+    "MySQL": ["mysql/mysql-sys", "shlomi-noach/common_schema", "datacharmer/test_db"],
+    "Oracle": ["utPLSQL/utPLSQL", "mortenbra/alexandria-plsql-utils", "OraOpenSource/Logger"],
+    "PostgreSQL": ["pgpartman/pg_partman", "theory/pgtap", "citusdata/citus"],
+    "SQL Server": ["BrentOzarULTD/SQL-Server-First-Responder-Kit", "olahallengren/sql-server-maintenance-solution", "tSQLt-org/tSQLt"],
+    "dbt": ["cal-itp/data-infra"]
+  }
+}

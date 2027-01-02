@@ -1,0 +1,15 @@
+{
+  "BrentOzarULTD/SQL-Server-First-Responder-Kit": "b5f430994bba25c2c5c4fcf86386f81a818841a8",
+  "OraOpenSource/Logger": "600f0c44cd0cc7f064776d31de50e9006d3476c4",
+  "cal-itp/data-infra": "1a088c4e1ae92054d66100333b8965727f82a64c",
+  "citusdata/citus": "0f57d478336d83463f3a4312b31a1a9624df0988",
+  "datacharmer/test_db": "56a76a99ec409d70764319a97fa426f7ecaa1ffe",
+  "mortenbra/alexandria-plsql-utils": "ada48755255df1be0bde6708adf243747c0000bd",
+  "mysql/mysql-sys": "a1374ea7cf341b71fd1060136533ce01fe0bd57b",
+  "olahallengren/sql-server-maintenance-solution": "5cdb6971fe0eb67519289a7cbacc42f60967b6cf",
+  "pgpartman/pg_partman": "e0a6c384a6c77846d2560f9251089339c9637814",
+  "shlomi-noach/common_schema": "72512b3280450cf976742c836ae3290467f6fe27",
+  "tSQLt-org/tSQLt": "4a921d0dacfb1d66b3db124c58158c80e5e910e6",
+  "theory/pgtap": "8b2e4800f68b8902612a3976f76851a7967b1295",
+  "utPLSQL/utPLSQL": "b8ed5824475c0bc2425ebaf7e82fab677503d3dd"
+}

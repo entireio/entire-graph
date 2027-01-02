@@ -1,0 +1,1 @@
+CREATE FUNCTION hr.fn() RETURNS integer LANGUAGE sql AS $$ SELECT 1; $$;
