@@ -153,3 +153,33 @@ class Alias:
         self = None
         return self.work
 
+file "owner.py" 602
+class Unrelated:
+    pass
+
+class Keep:
+    def work(self): return 4
+    def change(self):
+        self = Unrelated()
+        self.work = 0
+    def get(self): return self.work
+
+class Before:
+    def work(self): return 5
+    def change(self):
+        self.work = 0
+        self = Unrelated()
+    def get(self): return self.work
+
+class Methods:
+    @classmethod
+    def work(cls): return 6
+    @classmethod
+    def choose(cls): return cls.work
+    @classmethod
+    def replaced(cls): return 7
+    @classmethod
+    def change(cls): (cls).replaced = 0
+    @classmethod
+    def get(cls): return cls.replaced
+

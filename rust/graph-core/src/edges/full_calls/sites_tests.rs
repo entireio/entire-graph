@@ -406,6 +406,66 @@ fn python_receiver_attributes_follow_the_first_parameter() {
 }
 
 #[test]
+fn python_receiver_mutation_in_source_order() {
+    values(
+        "Python",
+        &[(
+            "use.py",
+            r#"class Other: pass
+class A:
+    def work(self): pass
+    def change(self):
+        before = self.@work
+        self = Other()
+        self.work = 0
+        return self.work
+    def nested(obj):
+        obj = Other()
+        def replace(): obj.work = 0
+        replace()
+    def get(self): return self.@work
+"#,
+        )],
+        "use.py",
+        "A.work",
+    );
+    values(
+        "Python",
+        &[(
+            "use.py",
+            r#"class Other: pass
+class A:
+    def work(self): pass
+    def change(self):
+        self.work = 0
+        self = Other()
+    def get(self): return self.work
+"#,
+        )],
+        "use.py",
+        "A.work",
+    );
+}
+
+#[test]
+fn python_class_method_receiver() {
+    let code = r#"class A:
+    @classmethod
+    def work(cls): pass
+    @classmethod
+    def changed(cls): pass
+    @classmethod
+    def replace(cls): (cls).changed = 0
+    @classmethod
+    def choose(cls): return (cls.work, cls.changed)
+"#;
+    assert_eq!(
+        value_edges("Python", &sources(&[("use.py", code)])),
+        [("A.choose".to_owned(), "A.work".to_owned(), 1.0)]
+    );
+}
+
+#[test]
 fn python_receiver_rebound_to_import() {
     values(
         "Python",

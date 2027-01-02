@@ -387,7 +387,19 @@ fn python_function_value_receiver_writes() {
         return self.work
 class B:
     def work(self): pass
+    def change(obj):
+        obj = A()
+        obj.work = 0
     def get(obj): return (obj).work
+class C:
+    @classmethod
+    def work(cls): pass
+    @classmethod
+    def hidden(cls): pass
+    @classmethod
+    def change(cls): cls.hidden = 0
+    @classmethod
+    def get(cls): return (cls.work, cls.hidden)
 "#,
             ),
         ],
@@ -400,7 +412,10 @@ class B:
             (parts[1], parts[2])
         })
         .collect();
-    assert_eq!(pairs, [("A.pick", "work"), ("B.get", "B.work")]);
+    assert_eq!(
+        pairs,
+        [("A.pick", "work"), ("B.get", "B.work"), ("C.get", "C.work")]
+    );
 }
 
 #[test]

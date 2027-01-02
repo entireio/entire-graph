@@ -1681,7 +1681,7 @@ impl<'a> Walker<'a> {
     /// parameter named self can refer to a different object.
     fn written_fields(
         &self,
-        mut receiver_for: impl FnMut(usize, &'a str) -> Option<(usize, MethodReceiver<'a>)>,
+        mut receiver_for: impl FnMut(usize, Node) -> Option<(usize, MethodReceiver<'a>)>,
     ) -> HashSet<(&'a str, &'a str)> {
         let mut fields = HashSet::new();
         for frame in &self.frames {
@@ -1692,7 +1692,7 @@ impl<'a> Walker<'a> {
                     _ => node.field(b"left"),
                 };
                 if let Some((object, field)) = target.and_then(Self::value_attribute) {
-                    if let Some((_, receiver)) = receiver_for(scope, self.text(object)) {
+                    if let Some((_, receiver)) = receiver_for(scope, object) {
                         fields.insert((receiver.owner, self.text(field)));
                     }
                 }
@@ -1729,8 +1729,14 @@ impl<'a> Walker<'a> {
         }
         let written = std::cell::OnceCell::new();
         let mut receivers = HashMap::new();
-        let mut receiver_for = |scope, name: &'a str| {
+        let mut receiver_for = |scope, object: Node| {
+            let name = self.text(object);
             let binding = self.receiver_binding(scope, name)?;
+            // Parameters bind at zero. Resolve the object at this use so
+            // rebinding it affects later reads and writes, not earlier ones.
+            if self.loader_binding(scope, object).0 != Some((0, Binding::Other)) {
+                return None;
+            }
             let receiver = (*receivers
                 .entry(binding)
                 .or_insert_with(|| self.method_receiver(binding)))?;
@@ -1744,13 +1750,8 @@ impl<'a> Walker<'a> {
                     let name = self.text(object);
                     // A rebound name no longer proves a receiver, but may
                     // still resolve to an imported module at this site.
-                    let own = receiver_for(scope, name).filter(|(id, _)| {
-                        self.frames[*id]
-                            .bindings
-                            .get(name)
-                            .is_some_and(|sites| sites.len() == 1)
-                            && !captured_writes.contains(&(*id, name))
-                    });
+                    let own = receiver_for(scope, object)
+                        .filter(|(id, _)| !captured_writes.contains(&(*id, name)));
                     if let Some((_, receiver)) = own {
                         let field_name = self.text(field);
                         let method = self.own_method(

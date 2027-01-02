@@ -805,8 +805,10 @@ A static method has no receiver. Only an unambiguous method defined in
 that class qualifies. Properties, inherited methods and methods replaced
 by instance writes are excluded.
 
-A local or captured assignment to the receiver prevents a bound method
-link. If the name now refers to an imported module, the lookup can still
+A class method can refer to another method through its class parameter.
+Writing to `cls.method` can replace that method. After the parameter is
+reassigned, a write through its new binding no longer hides the original
+method. If the name now refers to an imported module, the lookup can still
 link to a function in that module.
 
 ## Python object fields

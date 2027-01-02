@@ -1,7 +1,8 @@
-stats files=5 parsed=5 symbols=75 relations=161 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=90 relations=194 partial_failures=0 completeness=ok
 languages Python=semantic
 file "callbacks.py" Python
 file "helpers.py" Python
+file "owner.py" Python
 file "receivers.py" Python
 file "scopes.py" Python
 file "use.py" Python
@@ -12,6 +13,21 @@ external external:import:outside import "outside"
 external external:import:outside.external import "outside.external"
 symbol Python:callbacks.py:function:work 1-1 "def work()"
 symbol Python:helpers.py:function:imported 1-1 "def imported()"
+symbol Python:owner.py:class:Unrelated 1-2 "class Unrelated"
+symbol Python:owner.py:class:Keep 4-9 "class Keep"
+symbol Python:owner.py:method:Keep.work 5-5 "def work(self)" qualified "Keep.work" in Python:owner.py:class:Keep
+symbol Python:owner.py:method:Keep.change 6-8 "def change(self)" qualified "Keep.change" in Python:owner.py:class:Keep
+symbol Python:owner.py:method:Keep.get 9-9 "def get(self)" qualified "Keep.get" in Python:owner.py:class:Keep
+symbol Python:owner.py:class:Before 11-16 "class Before"
+symbol Python:owner.py:method:Before.work 12-12 "def work(self)" qualified "Before.work" in Python:owner.py:class:Before
+symbol Python:owner.py:method:Before.change 13-15 "def change(self)" qualified "Before.change" in Python:owner.py:class:Before
+symbol Python:owner.py:method:Before.get 16-16 "def get(self)" qualified "Before.get" in Python:owner.py:class:Before
+symbol Python:owner.py:class:Methods 18-28 "class Methods"
+symbol Python:owner.py:method:Methods.work 19-20 "def work(cls)" qualified "Methods.work" in Python:owner.py:class:Methods
+symbol Python:owner.py:method:Methods.choose 21-22 "def choose(cls)" qualified "Methods.choose" in Python:owner.py:class:Methods
+symbol Python:owner.py:method:Methods.replaced 23-24 "def replaced(cls)" qualified "Methods.replaced" in Python:owner.py:class:Methods
+symbol Python:owner.py:method:Methods.change 25-26 "def change(cls)" qualified "Methods.change" in Python:owner.py:class:Methods
+symbol Python:owner.py:method:Methods.get 27-28 "def get(cls)" qualified "Methods.get" in Python:owner.py:class:Methods
 symbol Python:receivers.py:class:Select 1-4 "class Select"
 symbol Python:receivers.py:method:Select.__init__ 2-2 "def __init__(self)" qualified "Select.__init__" in Python:receivers.py:class:Select
 symbol Python:receivers.py:method:Select.select 3-3 "def select(self)" qualified "Select.select" in Python:receivers.py:class:Select
@@ -87,6 +103,19 @@ symbol Python:use.py:method:Worker.closure 30-30 "def closure(self)" qualified "
 symbol Python:use.py:method:Worker.none 31-31 "def none(self)" qualified "Worker.none" in Python:use.py:class:Worker
 CALLS Python:use.py:function:called -> Python:use.py:function:default exact 0.92 file/symbol
 CALLS Python:use.py:method:Worker.none -> Python:use.py:method:Worker.step type_inferred 0.9 file/symbol
+CONSTRUCTS Python:owner.py:method:Before.change -> Python:owner.py:class:Unrelated exact 0.92 file/symbol
+CONSTRUCTS Python:owner.py:method:Keep.change -> Python:owner.py:class:Unrelated exact 0.92 file/symbol
+CONTAINS Python:owner.py:class:Before -> Python:owner.py:method:Before.change exact 1 file/symbol
+CONTAINS Python:owner.py:class:Before -> Python:owner.py:method:Before.get exact 1 file/symbol
+CONTAINS Python:owner.py:class:Before -> Python:owner.py:method:Before.work exact 1 file/symbol
+CONTAINS Python:owner.py:class:Keep -> Python:owner.py:method:Keep.change exact 1 file/symbol
+CONTAINS Python:owner.py:class:Keep -> Python:owner.py:method:Keep.get exact 1 file/symbol
+CONTAINS Python:owner.py:class:Keep -> Python:owner.py:method:Keep.work exact 1 file/symbol
+CONTAINS Python:owner.py:class:Methods -> Python:owner.py:method:Methods.change exact 1 file/symbol
+CONTAINS Python:owner.py:class:Methods -> Python:owner.py:method:Methods.choose exact 1 file/symbol
+CONTAINS Python:owner.py:class:Methods -> Python:owner.py:method:Methods.get exact 1 file/symbol
+CONTAINS Python:owner.py:class:Methods -> Python:owner.py:method:Methods.replaced exact 1 file/symbol
+CONTAINS Python:owner.py:class:Methods -> Python:owner.py:method:Methods.work exact 1 file/symbol
 CONTAINS Python:receivers.py:class:Alias -> Python:receivers.py:method:Alias.hidden exact 1 file/symbol
 CONTAINS Python:receivers.py:class:Alias -> Python:receivers.py:method:Alias.pick exact 1 file/symbol
 CONTAINS Python:receivers.py:class:Alias -> Python:receivers.py:method:Alias.work exact 1 file/symbol
@@ -143,6 +172,21 @@ DATA_FLOWS Python:receivers.py:method:Factory.shadow -> Python:receivers.py:func
 DATA_FLOWS Python:scopes.py:method:A.keep -> Python:scopes.py:function:A.keep.nested exact 0.7 file/symbol
 DEFINES file:callbacks.py -> Python:callbacks.py:function:work exact 1 file/symbol
 DEFINES file:helpers.py -> Python:helpers.py:function:imported exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:class:Before exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:class:Keep exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:class:Methods exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:class:Unrelated exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Before.change exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Before.get exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Before.work exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Keep.change exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Keep.get exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Keep.work exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Methods.change exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Methods.choose exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Methods.get exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Methods.replaced exact 1 file/symbol
+DEFINES file:owner.py -> Python:owner.py:method:Methods.work exact 1 file/symbol
 DEFINES file:receivers.py -> Python:receivers.py:class:Alias exact 1 file/symbol
 DEFINES file:receivers.py -> Python:receivers.py:class:Build exact 1 file/symbol
 DEFINES file:receivers.py -> Python:receivers.py:class:Capture exact 1 file/symbol
@@ -224,8 +268,13 @@ IMPORTS file:use.py -> external:import:outside name_only 0.8 external/external
 IMPORTS file:use.py -> external:import:outside.external name_only 0.8 external/external
 IMPORTS file:use.py -> file:helpers.py import_resolved 0.88 module/file
 PARAM_TYPE Python:receivers.py:method:Factory.choose -> Python:receivers.py:class:Factory exact 0.85 file/symbol
+SIMILAR_TO Python:owner.py:method:Before.get -> Python:owner.py:method:Keep.get pattern 1 workspace/symbol
+SIMILAR_TO Python:owner.py:method:Before.get -> Python:receivers.py:method:Build.get pattern 0.89 workspace/symbol
+SIMILAR_TO Python:owner.py:method:Keep.get -> Python:receivers.py:method:Build.get pattern 0.89 workspace/symbol
 SIMILAR_TO Python:scopes.py:function:A.change.assign -> Python:scopes.py:function:A.keep.nested.assign pattern 1 workspace/symbol
 USES_TYPE Python:receivers.py:method:Factory.choose -> Python:receivers.py:class:Factory exact 0.85 file/symbol
+X-ENTIRE:REFERENCES Python:owner.py:method:Keep.get -> Python:owner.py:method:Keep.work exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:owner.py:method:Methods.choose -> Python:owner.py:method:Methods.work exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:receivers.py:method:Alias.pick -> Python:callbacks.py:function:work import_resolved 0.86 module/symbol
 X-ENTIRE:REFERENCES Python:receivers.py:method:Factory.capture -> Python:receivers.py:method:Factory.build exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:receivers.py:method:Factory.choose -> Python:receivers.py:method:Factory.build exact 1 file/symbol
@@ -246,4 +295,4 @@ X-ENTIRE:REFERENCES Python:use.py:function:right -> Python:use.py:function:other
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.closure -> Python:use.py:method:Worker.step exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.start -> Python:use.py:method:Worker.fixed exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.start -> Python:use.py:method:Worker.step exact 1 file/symbol
-records sha256 306647ed6093dc8a7ba8f11585fa9c5fd4d96038ba728baa0eb3b9128619308d
+records sha256 6eb767a1716a4657e5109f468dbc24a18abb24216c27b06d264ed01f839fe43a
