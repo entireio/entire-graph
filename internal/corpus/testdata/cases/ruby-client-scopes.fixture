@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 2232
+file "api.rb" 2402
 class Api
   BASE = "/api"
   def request
@@ -80,6 +80,16 @@ class Api
 end
 module Boot
   HTTP.get("/start")
+end
+
+class LateRequests
+  def load
+    HTTP.get(ENDPOINT)
+    HTTP.get(DYNAMIC)
+    HTTP.get(ENDPOINT + "/items")
+  end
+  ENDPOINT = "/directory"
+  DYNAMIC = choose_path
 end
 
 file "tasks.rake" 82

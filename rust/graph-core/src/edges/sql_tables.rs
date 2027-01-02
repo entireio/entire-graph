@@ -580,6 +580,149 @@ end"#,
     }
 
     #[test]
+    fn ruby_constant_defaults_and_sessions_share_method_scope() {
+        let rows = links(
+            true,
+            &[(
+                "feed.rb",
+                r#"module Library
+  PATH = "/outer"
+  class Defaults
+    def read(client: CLIENT, path: PATH)
+      client.get(path)
+      TRANSPORT.start("internal") { |conn| conn.fetch(PATH + "/session") }
+    end
+    PATH = "/defaults"
+    CLIENT = HTTP.persistent("https://internal")
+    TRANSPORT = Net::HTTP
+  end
+  class Nested
+    def show
+      HTTP.get(PATH)
+    end
+    module PATH
+    end
+  end
+  class Changed
+    def load
+      HTTP.get(PATH)
+    end
+    PATH = "/original"
+  end
+  Changed::PATH = choose
+end
+class Other
+  def load
+    HTTP.get(PATH)
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/defaults",
+                "external:route:/defaults/session"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_method_constants_respect_lexical_owners_and_execution_order() {
+        let rows = links(
+            true,
+            &[(
+                "feed.rb",
+                r#"ROOT = "/root"
+module Service
+  PATH = "/outer"
+  class Feed
+    def load
+      HTTP.get(PATH)
+      HTTP.post(URI.parse(PATH + "/send"), "")
+      HTTP.get([PATH, "item"].join(SEP))
+      TRANSPORT.get(host, PATH + "/host")
+      agent = CLIENT
+      agent.fetch(PATH + "/alias")
+      HTTP.get(::ROOT)
+      HTTP.get(Service::PATH)
+    end
+    PATH = "/inner".freeze
+    SEP = "/"
+    TRANSPORT = Net::HTTP
+    CLIENT = HTTP.persistent("https://internal")
+  end
+  class Other
+    def self.list
+      HTTP.get(PATH)
+    end
+  end
+  class Hidden
+    def load
+      HTTP.get(PATH)
+      HTTP.get(PATH + "/invalid")
+    end
+    PATH = lookup
+  end
+  class Conditional
+    def load
+      HTTP.get(PATH)
+    end
+    PATH = "/conditional" if enabled
+  end
+end
+class Reopened
+  def load
+    HTTP.get(LINK)
+  end
+end
+class Reopened
+  LINK = "/reopened"
+end
+class Reassigned
+  LINK = "/first"
+  def load
+    HTTP.get(LINK)
+  end
+  LINK = "/last"
+end
+class HiddenClient
+  def load
+    HTTP.get("/not-a-client")
+  end
+  HTTP = {}
+end
+module Immediate
+  HTTP.get(LATER)
+  LATER = "/later"
+  HTTP.get(LATER)
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/inner",
+                "external:route:/inner/alias",
+                "external:route:/inner/host",
+                "external:route:/inner/item",
+                "external:route:/inner/send",
+                "external:route:/later",
+                "external:route:/outer",
+                "external:route:/outer",
+                "external:route:/reopened",
+                "external:route:/root",
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_required_keywords_follow_method_receiver_rules() {
         let rows = links(
             true,

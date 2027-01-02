@@ -89,7 +89,7 @@ pub(crate) fn resolve(
     let mut created = Vec::new();
     let sql = catalog.is_some_and(|index| !index.reads().is_empty());
     let mut requests = Vec::new();
-    let mut clients = http::Bindings::default();
+    let mut clients = http::Bindings::for_file(root, src);
     let mut stack = vec![(root, literals::Use::Unknown)];
     let mut openings = std::collections::VecDeque::new();
     while let Some((node, used)) = stack.pop() {

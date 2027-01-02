@@ -2,6 +2,8 @@ cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:Api.hosts -> Rub
 cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:Api.hosts -> Ruby:api.rb:method:Api.verbs # header value matched a false handler
 cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:Api.joined -> Ruby:api.rb:class:Api # path borrowed from another method matched a false handler
 cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:Api.joined -> Ruby:api.rb:method:Api.verbs # path borrowed from another method matched a false handler
+cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:LateRequests.load -> Ruby:api.rb:class:Api # the suffix of /directory/items matched a false handler
+cases/ruby-client-scopes full relation CALLS Ruby:api.rb:method:LateRequests.load -> Ruby:api.rb:method:Api.verbs # the suffix of /directory/items matched a false handler
 cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/add # outbound client call mistaken for a local route registration
 cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/body # outbound client call mistaken for a local route registration
 cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Api -> external:route:/configured # outbound client call mistaken for a local route registration
@@ -42,6 +44,7 @@ cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined 
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.joined -> external:route:/unknown # incomplete joined path with a dynamic array item
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:#{host}/ready" # dynamic host excluded from the path, preserving /ready
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:/live?key=#{id}" # interpolated query excluded from the path, preserving /live
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/items # /items is only the suffix of the request to /directory/items
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.both -> "external:route:/api/fetch/items/\" + ENV.fetch(\"X" # the route ends before the concatenated lookup and remains as /api/fetch/items/
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached # cache lookup

@@ -70,3 +70,6 @@ Requests follow the active binding and belong to the method, module, task or tes
 - Ruby:api.rb:method:Api.joined -> Ruby:api.rb:method:Api.verbs
 + HTTP_CALLS Ruby:api.rb:method:Api.required -> external:route:/keyword-read
 + HTTP_CALLS Ruby:api.rb:method:Api.required -> external:route:/keyword-fetch
++ HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/directory
++ HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/directory/items
+- HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/items

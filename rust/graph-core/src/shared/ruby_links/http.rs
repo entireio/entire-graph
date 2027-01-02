@@ -5,6 +5,7 @@ use super::{literals::plain, HashMap, Node};
 #[derive(Default)]
 pub(super) struct Bindings {
     scopes: Vec<Scope>,
+    namespaces: Vec<Namespace>,
     // Visit the entire right side with the incoming bindings.
     pending: Vec<Assignment>,
     sessions: std::collections::HashSet<usize>,
@@ -15,7 +16,17 @@ struct Assignment {
     targets: Vec<(String, Value)>,
 }
 
+// Reopened classes share their declarations. The active lexical stack,
+// rather than the qualified class name, determines the enclosing scopes.
+#[derive(Default)]
+struct Namespace {
+    children: HashMap<String, usize>,
+    constants: HashMap<String, Value>,
+}
+
 struct Scope {
+    namespace: Option<usize>,
+    method: bool,
     end: usize,
     block: bool,
     values: HashMap<String, Value>,
@@ -54,18 +65,105 @@ fn client_name(name: &str) -> bool {
         || name.ends_with("ApiClient")
 }
 
-fn session(n: Node, src: &[u8]) -> bool {
-    n.field(b"method").is_some_and(|m| m.text(src) == b"start")
-        && n.field(b"receiver")
-            .is_some_and(|r| matches!(r.text(src), b"Net::HTTP" | b"::Net::HTTP"))
-}
-
 pub(super) struct Target {
     first: Node,
     host_path: Option<Node>,
 }
 
+// Components are stored leaf first. A leading :: starts at the file root.
+fn constant_path(mut node: Node) -> Option<(bool, Vec<Node>)> {
+    let mut names = Vec::new();
+    while node.ty() == b"scope_resolution" {
+        names.push(node.field(b"name")?);
+        let Some(parent) = node.field(b"scope") else {
+            return Some((true, names));
+        };
+        node = parent;
+    }
+    if node.ty() != b"constant" {
+        return None;
+    }
+    names.push(node);
+    Some((false, names))
+}
+
 impl Bindings {
+    // Methods read constants when invoked. Collect declarations once from
+    // the existing tree, skipping method bodies. Initializers themselves
+    // still see only earlier bindings, just like immediate calls.
+    pub(super) fn for_file(root: Node, src: &[u8]) -> Self {
+        let mut scan = Self::default();
+        scan.namespaces.push(Namespace::default());
+        if src.contains(&b'=') {
+            let mut stack = vec![(root, true)];
+            while let Some((node, direct)) = stack.pop() {
+                if matches!(node.ty(), b"method" | b"singleton_method") {
+                    continue;
+                }
+                scan.visit(node, src, Some(direct));
+                let direct = direct
+                    && matches!(
+                        node.ty(),
+                        b"program" | b"body_statement" | b"class" | b"module"
+                    );
+                for child in node.children().into_iter().rev() {
+                    stack.push((child, direct));
+                }
+            }
+        }
+        Self {
+            namespaces: scan.namespaces,
+            ..Self::default()
+        }
+    }
+
+    fn owner(&self) -> usize {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.namespace)
+            .unwrap_or(0)
+    }
+
+    fn child(&mut self, parent: usize, key: String) -> usize {
+        let id = self.namespaces.len();
+        let scope = *self.namespaces[parent].children.entry(key).or_insert(id);
+        if scope == id {
+            self.namespaces.push(Namespace::default());
+        }
+        scope
+    }
+
+    fn namespace(&mut self, node: Node, src: &[u8]) -> Option<usize> {
+        match node.ty() {
+            b"program" => Some(0),
+            b"class" | b"module" => self.namespace_path(node.field(b"name")?, src),
+            b"singleton_class" => Some(self.child(self.owner(), format!("#{}", node.start()))),
+            _ => None,
+        }
+    }
+
+    fn namespace_path(&mut self, node: Node, src: &[u8]) -> Option<usize> {
+        let (absolute, mut names) = constant_path(node)?;
+        let mut owner = if absolute { 0 } else { self.owner() };
+        while let Some(name) = names.pop() {
+            owner = self.child(owner, name.text_str(src).to_owned());
+        }
+        Some(owner)
+    }
+
+    fn declare(&mut self, owner: usize, name: &str, value: Value) {
+        self.namespaces[owner]
+            .constants
+            .entry(name.to_owned())
+            .and_modify(|old| {
+                if *old != value {
+                    *old = Value::Unknown;
+                }
+            })
+            .or_insert(value);
+    }
+
     fn expire(&mut self, at: usize) {
         while self.scopes.last().is_some_and(|s| s.end <= at) {
             self.scopes.pop();
@@ -95,6 +193,10 @@ impl Bindings {
     }
 
     pub(super) fn enter(&mut self, n: Node, src: &[u8]) {
+        self.visit(n, src, None);
+    }
+
+    fn visit(&mut self, n: Node, src: &[u8], declaration: Option<bool>) {
         while self.pending.last().is_some_and(|a| a.end <= n.start()) {
             if let Some(assignment) = self.pending.pop() {
                 self.expire(assignment.end.saturating_sub(1));
@@ -105,15 +207,24 @@ impl Bindings {
         }
         self.expire(n.start());
         match n.ty() {
-            b"call" if session(n, src) => {
+            b"call" if self.session(n, src) => {
                 if let Some(block) = n.field(b"block") {
                     self.sessions.insert(block.start());
                 }
             }
-            b"method" | b"singleton_method" | b"class" | b"module" | b"program" | b"block"
-            | b"do_block" | b"lambda" => {
+            b"method" | b"singleton_method" | b"singleton_class" | b"class" | b"module"
+            | b"program" | b"block" | b"do_block" | b"lambda" => {
                 let block = matches!(n.ty(), b"block" | b"do_block" | b"lambda");
                 let yields_client = self.sessions.remove(&n.start());
+                // Parameter defaults execute inside the method's lexical scope.
+                let namespace = self.namespace(n, src);
+                self.scopes.push(Scope {
+                    namespace,
+                    method: matches!(n.ty(), b"method" | b"singleton_method" | b"lambda"),
+                    end: n.end(),
+                    block,
+                    values: HashMap::new(),
+                });
                 let mut values = HashMap::new();
                 if let Some(params) = n.field(b"parameters") {
                     for (i, p) in params.children().into_iter().enumerate() {
@@ -148,11 +259,9 @@ impl Bindings {
                         }
                     }
                 }
-                self.scopes.push(Scope {
-                    end: n.end(),
-                    block,
-                    values,
-                });
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.values = values;
+                }
             }
             b"assignment" | b"operator_assignment" => {
                 let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) else {
@@ -178,26 +287,43 @@ impl Bindings {
                             && lhs.len() == rhs.len());
                 let mut targets = Vec::new();
                 for (i, l) in lhs.into_iter().enumerate() {
+                    if l.ty() == b"scope_resolution" && declaration.is_some() {
+                        // A qualified write can invalidate an earlier declaration.
+                        let owner = match l.field(b"scope") {
+                            Some(scope) => self.namespace_path(scope, src),
+                            None => Some(0),
+                        };
+                        if let (Some(owner), Some(name)) = (owner, l.field(b"name")) {
+                            self.declare(owner, name.text_str(src), Value::Unknown);
+                        }
+                    }
                     if matches!(l.ty(), b"identifier" | b"constant" | b"instance_variable") {
-                        targets.push((
-                            l.text_str(src).to_owned(),
-                            if initialize {
-                                // A known prior non-client cannot become a client
-                                // just because a fallback constructor is present.
-                                match self.lookup(l, src) {
-                                    Some(Value::Client) => Value::Client,
-                                    Some(Value::NetHttpClass) => Value::NetHttpClass,
-                                    Some(_) => Value::Unknown,
-                                    None if self.net_http_class(right, src) => Value::NetHttpClass,
-                                    None if self.client(right, src) => Value::Client,
-                                    None => Value::Unknown,
+                        let mut value = if initialize {
+                            // A known prior non-client cannot become a client
+                            // just because a fallback constructor is present.
+                            match self.lookup(l, src) {
+                                Some(Value::Client) => Value::Client,
+                                Some(Value::NetHttpClass) => Value::NetHttpClass,
+                                Some(_) => Value::Unknown,
+                                None if self.net_http_class(right, src) => Value::NetHttpClass,
+                                None if self.client(right, src) => Value::Client,
+                                None => Value::Unknown,
+                            }
+                        } else if exact {
+                            self.value(rhs[i], src)
+                        } else {
+                            Value::Unknown
+                        };
+                        let name = l.text_str(src);
+                        if l.ty() == b"constant" {
+                            if let Some(direct) = declaration {
+                                if !direct || n.has_error() || n.ty() != b"assignment" {
+                                    value = Value::Unknown;
                                 }
-                            } else if exact {
-                                self.value(rhs[i], src)
-                            } else {
-                                Value::Unknown
-                            },
-                        ));
+                                self.declare(self.owner(), name, value.clone());
+                            }
+                        }
+                        targets.push((name.to_owned(), value));
                     }
                 }
                 if !targets.is_empty() {
@@ -213,6 +339,46 @@ impl Bindings {
 
     fn lookup(&self, n: Node, src: &[u8]) -> Option<&Value> {
         let name = n.text_str(src);
+        if matches!(n.ty(), b"constant" | b"scope_resolution")
+            && self.scopes.iter().rev().any(|scope| scope.method)
+        {
+            let mut owners = self.scopes.iter().rev().filter_map(|s| s.namespace);
+            if n.ty() == b"constant" {
+                for id in owners {
+                    let ns = &self.namespaces[id];
+                    if let Some(value) = ns.constants.get(name) {
+                        return Some(value);
+                    }
+                    // A nested class or module also binds its name. Never
+                    // inherit an unrelated string from an outer scope.
+                    if ns.children.contains_key(name) {
+                        break;
+                    }
+                }
+                return None;
+            }
+            let (absolute, mut path) = constant_path(n)?;
+            let leaf = path.remove(0);
+            let mut owner = if absolute {
+                0
+            } else {
+                let first = path.pop()?.text_str(src);
+                let parent = owners.find(|&id| {
+                    let ns = &self.namespaces[id];
+                    ns.constants.contains_key(first) || ns.children.contains_key(first)
+                })?;
+                if self.namespaces[parent].constants.contains_key(first) {
+                    return Some(&Value::Unknown);
+                }
+                *self.namespaces[parent].children.get(first)?
+            };
+            while let Some(component) = path.pop() {
+                owner = *self.namespaces[owner]
+                    .children
+                    .get(component.text_str(src))?;
+            }
+            return self.namespaces[owner].constants.get(leaf.text_str(src));
+        }
         for scope in self.scopes.iter().rev() {
             if let Some(value) = scope.values.get(name) {
                 return Some(value);
@@ -224,9 +390,18 @@ impl Bindings {
         None
     }
 
+    fn session(&self, n: Node, src: &[u8]) -> bool {
+        n.field(b"method").is_some_and(|m| m.text(src) == b"start")
+            && n.field(b"receiver")
+                .is_some_and(|r| self.net_http_class(r, src))
+    }
+
     fn net_http_class(&self, n: Node, src: &[u8]) -> bool {
         match n.ty() {
-            b"scope_resolution" => matches!(n.text(src), b"Net::HTTP" | b"::Net::HTTP"),
+            b"scope_resolution" => self.lookup(n, src).map_or_else(
+                || matches!(n.text(src), b"Net::HTTP" | b"::Net::HTTP"),
+                |v| matches!(v, Value::NetHttpClass),
+            ),
             b"identifier" | b"constant" | b"instance_variable" => {
                 matches!(self.lookup(n, src), Some(Value::NetHttpClass))
             }
@@ -248,7 +423,7 @@ impl Bindings {
 
     fn client(&self, mut n: Node, src: &[u8]) -> bool {
         while n.ty() == b"call" {
-            if session(n, src) {
+            if self.session(n, src) {
                 return n.field(b"block").is_none();
             }
             let (Some(method), Some(receiver)) = (n.field(b"method"), n.field(b"receiver")) else {
@@ -365,7 +540,7 @@ impl Bindings {
                     let method = part.field(b"method")?.text(src);
                     let receiver = part.field(b"receiver");
                     if method == b"join" && receiver.is_some_and(|r| r.ty() == b"array") {
-                        join_array(part, receiver?, src, &mut path)?;
+                        join_array(self, part, receiver?, src, &mut path)?;
                         continue;
                     }
                     if method == b"freeze" && part.field(b"arguments").is_none() {
@@ -382,10 +557,13 @@ impl Bindings {
                         continue;
                     }
                 }
-                b"identifier" | b"instance_variable" | b"constant" => {
+                b"identifier" | b"instance_variable" | b"constant" | b"scope_resolution" => {
                     if let Some(Value::Text(value)) = self.lookup(part, src) {
                         path.push_str(value);
                         continue;
+                    }
+                    if matches!(part.ty(), b"constant" | b"scope_resolution") {
+                        return None;
                     }
                 }
                 b"string" => {
@@ -446,7 +624,23 @@ fn uri_call(call: Node, src: &[u8]) -> bool {
 
 // Accept only a literal array and an optional literal separator. A
 // dynamic item cannot be dropped without inventing a different URL.
-fn join_array(call: Node, array: Node, src: &[u8], path: &mut String) -> Option<()> {
+fn join_array(
+    bindings: &Bindings,
+    call: Node,
+    array: Node,
+    src: &[u8],
+    path: &mut String,
+) -> Option<()> {
+    let literal = |node: Node| {
+        if matches!(node.ty(), b"constant" | b"scope_resolution") {
+            match bindings.lookup(node, src) {
+                Some(Value::Text(value)) => Some(std::borrow::Cow::Borrowed(value.as_str())),
+                _ => None,
+            }
+        } else {
+            plain(node, src)
+        }
+    };
     if call.field(b"block").is_some() {
         return None;
     }
@@ -456,7 +650,7 @@ fn join_array(call: Node, array: Node, src: &[u8], path: &mut String) -> Option<
         .flat_map(|n| n.children())
         .filter(|c| c.ty() != b"comment");
     let separator = match args.next() {
-        Some(arg) => plain(arg, src)?,
+        Some(arg) => literal(arg)?,
         None => "".into(),
     };
     if args.next().is_some() {
@@ -468,7 +662,7 @@ fn join_array(call: Node, array: Node, src: &[u8], path: &mut String) -> Option<
         .filter(|c| c.ty() != b"comment")
         .enumerate()
     {
-        let value = plain(item, src)?;
+        let value = literal(item)?;
         let sep = if i == 0 { "" } else { separator.as_ref() };
         if path.len() + sep.len() + value.len() > 8192 {
             return None;
