@@ -1388,3 +1388,19 @@ fn a_stray_end_does_not_open_a_closed_function_again() {
         assert_eq!(outline(&sql).1, ["USES a.sql dbo.O"], "{sql}");
     }
 }
+
+/// Both uses of `awaits_value`: a comma keeps the list going on the next line,
+/// and JOIN needs a table, even one with the name of a keyword.
+#[test]
+fn a_keyword_that_the_query_waits_for_stays_in_the_view() {
+    for query in [
+        "SELECT o.id,\ndelete\nFROM dbo.O o JOIN dbo.L l ON 1=1",
+        "SELECT o.id FROM dbo.O o JOIN open x ON 1=1 JOIN dbo.L l ON 1=1",
+        "SELECT o.id FROM dbo.O o WHERE NOT close x AND o.id IN (SELECT id FROM dbo.L)",
+    ] {
+        let sql = format!("CREATE VIEW dbo.v AS {query}");
+        let (_, found, errors) = outline(&sql);
+        assert_eq!(found, ["USES dbo.v dbo.L", "USES dbo.v dbo.O"], "{sql}");
+        assert!(!errors.is_empty(), "{sql}");
+    }
+}
