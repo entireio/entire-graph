@@ -420,6 +420,8 @@ fn query(doc: &mut Doc, a: usize, b: usize) {
 // WITH expression AS name has no counterpart in the grammar. Neither has a
 // WHERE after PREWHERE, which the projection already turned into the first one.
 fn scalars(doc: &mut Doc, a: usize, b: usize) {
+    // Many clauses can wait for a query that never comes.
+    let mut queries = None;
     for i in a..b {
         if doc.is(i, &["prewhere"]) {
             if let Some(next) = doc.eat(i + 1, "~ &WHERE") {
@@ -430,7 +432,8 @@ fn scalars(doc: &mut Doc, a: usize, b: usize) {
             continue;
         }
         let first = doc.eat(i, "WITH ?RECURSIVE").unwrap_or(i + 1);
-        let Some(end) = doc.find(first, b, &["select", "insert"]) else {
+        let queries = queries.get_or_insert_with(|| doc.finds(a, b, &["select", "insert"]));
+        let Some(end) = queries.get(first - a).copied().flatten() else {
             continue;
         };
         let (mut at, mut kept, mut last) = (first, None, first);
