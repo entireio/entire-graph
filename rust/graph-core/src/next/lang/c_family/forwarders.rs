@@ -377,32 +377,57 @@ impl<'a> Forwarders<'a> {
         }))
     }
 
-    // A static definition contributes to another translation unit only
-    // if that unit includes it. Ordinary external functions remain visible.
-    pub(super) fn function_visible(&self, from: &Symbol, to: &Symbol) -> bool {
-        let internal = self
+    fn internal_line(&self, path: &str, name: &str) -> Option<usize> {
+        let names = self
             .units
-            .get(to.file_path.as_str())
-            .and_then(|unit| unit.file.facts.as_deref())
-            .and_then(|facts| facts.c_internal.as_deref())
-            .is_some_and(|names| names.binary_search(&to.name).is_ok());
-        if !internal {
-            return true;
-        }
-
-        // Function linkage and macro expansion have different visibility
-        // rules. Follow literal includes transitively, even through guarded
-        // headers. Visit each file once, including in cycles.
-        // A source file may also include a macro and define its own
-        // helper. Its replacement list runs in that translation unit.
-        self.includes(&from.file_path, &to.file_path, from.start_line)
-            || from.kind == "macro" && self.includes(&to.file_path, &from.file_path, usize::MAX)
+            .get(path)?
+            .file
+            .facts
+            .as_deref()?
+            .c_internal
+            .as_deref()?;
+        let i = names.binary_search_by(|(n, _)| n.as_str().cmp(name)).ok()?;
+        Some(names[i].1)
     }
 
-    fn includes(&self, source: &str, target: &str, before: usize) -> bool {
+    pub(super) fn function_visible(&self, from: &Symbol, to: &Symbol) -> bool {
+        if self.internal_line(&to.file_path, &to.name).is_none() {
+            return true;
+        }
+        // A macro's replacement list runs in the including translation unit.
+        if from.kind == "macro"
+            && self.reaches(&to.file_path, usize::MAX, |path, _| path == from.file_path)
+        {
+            return true;
+        }
+        // A declaration must be in scope at the call. A preceding static
+        // prototype (possibly in a header) lets the definition come later,
+        // but it still has to belong to this translation unit.
+        let mut declared = false;
+        let included = self.reaches(&from.file_path, from.start_line, |path, before| {
+            declared |= self
+                .internal_line(path, &to.name)
+                .is_some_and(|line| line < before);
+            path == to.file_path
+        });
+        included
+            || declared && self.reaches(&from.file_path, usize::MAX, |path, _| path == to.file_path)
+    }
+
+    // Enter only headers seen before the caller. Once inside a header
+    // the whole file is visible. Visit each file at most once, even in cycles.
+    fn reaches(
+        &self,
+        source: &str,
+        before: usize,
+        mut found: impl FnMut(&str, usize) -> bool,
+    ) -> bool {
         let mut seen = std::collections::HashSet::from([source]);
         let mut pending = vec![(source, before)];
         while let Some((path, before)) = pending.pop() {
+            if found(path, before) {
+                return true;
+            }
             let Some(unit) = self.units.get(path) else {
                 continue;
             };
@@ -422,9 +447,6 @@ impl<'a> Forwarders<'a> {
                 let header = header.as_ref();
                 if *line >= before {
                     break;
-                }
-                if header == target {
-                    return true;
                 }
                 if seen.insert(header) {
                     pending.push((header, usize::MAX));

@@ -184,7 +184,7 @@ fn literal_includes(view: &View, src: &[u8]) -> Vec<(usize, String)> {
 // A static prototype also gives a later definition internal linkage.
 // Visit file-scope declarations inside conditional branches, never the
 // bodies of functions or the parameters of their declarators.
-fn internal_functions(root: Node, src: &[u8]) -> Vec<String> {
+fn internal_functions(root: Node, src: &[u8]) -> Vec<(String, usize)> {
     let mut names = Vec::new();
     let mut stack = root.children();
     while let Some(node) = stack.pop() {
@@ -201,7 +201,7 @@ fn internal_functions(root: Node, src: &[u8]) -> Vec<String> {
                     if let Some((name, true)) =
                         binding(decl, src, node.ty() == b"function_definition")
                     {
-                        names.push(name);
+                        names.push((name, line(decl)));
                     }
                 }
             }
@@ -209,14 +209,13 @@ fn internal_functions(root: Node, src: &[u8]) -> Vec<String> {
         }
     }
     names.sort_unstable();
-    names.dedup();
+    names.dedup_by(|a, b| a.0 == b.0);
     names
 }
 
 // A parameter or local object can hide a file function. Exclude only the
 // callee token, so arguments and calls outside its scope remain visible.
 pub(super) fn shadowed_calls(root: Node, src: &[u8]) -> Vec<std::ops::Range<usize>> {
-    use crate::edges::resolver::formerly_filtered;
     let mut excluded = Vec::new();
     let mut pending = root.children();
     while let Some(function) = pending.pop() {
@@ -241,18 +240,16 @@ pub(super) fn shadowed_calls(root: Node, src: &[u8]) -> Vec<std::ops::Range<usiz
                 {
                     for d in declarators(p) {
                         if let Some((name, callable)) = binding(d, src, false) {
-                            if formerly_filtered(&name) {
-                                // A function parameter written without an explicit
-                                // pointer is adjusted to one. Its declarator is
-                                // not an invocation either.
-                                if callable {
-                                    excluded.push(d.start()..d.end());
-                                }
-                                hidden
-                                    .entry(name)
-                                    .or_default()
-                                    .push(body.start()..body.end());
+                            // A function parameter written without an explicit
+                            // pointer is adjusted to one. Its declarator is
+                            // not an invocation either.
+                            if callable {
+                                excluded.push(d.start()..d.end());
                             }
+                            hidden
+                                .entry(name)
+                                .or_default()
+                                .push(body.start()..body.end());
                         }
                     }
                 }
@@ -267,16 +264,14 @@ pub(super) fn shadowed_calls(root: Node, src: &[u8]) -> Vec<std::ops::Range<usiz
                 b"declaration" => {
                     for decl in declarators(node) {
                         if let Some((name, false)) = binding(decl, src, false) {
-                            if formerly_filtered(&name) {
-                                // Earlier initializers in this declaration still
-                                // see the outer function.
-                                let start = if decl.ty() == b"init_declarator" {
-                                    decl.field(b"declarator").unwrap_or(decl).end()
-                                } else {
-                                    decl.end()
-                                };
-                                hidden.entry(name).or_default().push(start..end);
-                            }
+                            // Earlier initializers in this declaration still
+                            // see the outer function.
+                            let start = if decl.ty() == b"init_declarator" {
+                                decl.field(b"declarator").unwrap_or(decl).end()
+                            } else {
+                                decl.end()
+                            };
+                            hidden.entry(name).or_default().push(start..end);
                         }
                     }
                     end

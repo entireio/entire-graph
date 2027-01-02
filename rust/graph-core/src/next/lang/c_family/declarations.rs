@@ -1206,10 +1206,7 @@ fn scan(file: &File, views: &Views) -> Parsed {
     // shallow declaration scan and consult syntax for possible collisions.
     if file.language == "C"
         && crate::next::use_family("C")
-        && parsed
-            .entities
-            .iter()
-            .any(|e| e.kind == "function" && crate::edges::resolver::formerly_filtered(&e.name))
+        && parsed.entities.iter().any(|e| e.kind == "function")
     {
         if let Some(tree) = views.tree(file, false) {
             let root = unsafe { ts_tree_root_node(tree.0) };

@@ -3,6 +3,15 @@ use crate::model::{File, Inventory};
 use std::collections::BTreeSet;
 
 fn calls(language: &str, full: bool, sources: &[(&str, &str)]) -> BTreeSet<String> {
+    calls_with_targets(language, full, sources, false)
+}
+
+fn calls_with_targets(
+    language: &str,
+    full: bool,
+    sources: &[(&str, &str)],
+    include_paths: bool,
+) -> BTreeSet<String> {
     let mut inv = Inventory {
         full,
         files: sources
@@ -20,15 +29,19 @@ fn calls(language: &str, full: bool, sources: &[(&str, &str)]) -> BTreeSet<Strin
     crate::populate(&mut inv);
     // Overload IDs end in a disambiguator. Assert the declaration that
     // actually won lookup instead of depending on the hash spelling.
-    let overloads: std::collections::HashMap<_, _> = inv
+    let targets: std::collections::HashMap<_, _> = inv
         .files
         .iter()
         .flat_map(|file| &file.symbols)
-        .filter(|s| s.language == "C#" && s.kind == "method")
+        .filter(|s| include_paths || s.language == "C#" && s.kind == "method")
         .map(|s| {
             (
                 s.id.clone(),
-                format!("{}@{}", s.qualified_name, s.start_line),
+                if include_paths {
+                    format!("{}@{}", s.qualified_name, s.file_path)
+                } else {
+                    format!("{}@{}", s.qualified_name, s.start_line)
+                },
             )
         })
         .collect();
@@ -52,7 +65,7 @@ fn calls(language: &str, full: bool, sources: &[(&str, &str)]) -> BTreeSet<Strin
                     "{} {} {}",
                     short(&r.from_id),
                     r.kind,
-                    overloads
+                    targets
                         .get(&r.to_id)
                         .cloned()
                         .unwrap_or_else(|| short(&r.to_id))
@@ -410,6 +423,10 @@ fn builtin_c_function_pointers_hide_only_their_own_calls() {
         r#"void copy(void) {}
 void close(void) {}
 void make(void) {}
+void shut(void) {}
+void ordinary(void (*shut)(void)) { shut(); copy(); }
+void object(void (*p)(void)) { void (*shut)(void) = p; shut(); }
+void visible(void) { shut(); }
 void run(void (*copy)(void)) { copy(); close(); }
 void local(void (*p)(void)) { void (*close)(void) = p; close(); copy(); }
 void scoped(void (*p)(void)) { { void (*make)(void) = p; make(); } make(); }
@@ -427,6 +444,8 @@ int param(int append(void)) { return append(); }
         assert!(
             !found.contains("run CALLS copy")
                 && !found.contains("local CALLS close")
+                && !found.contains("ordinary CALLS shut")
+                && !found.contains("object CALLS shut")
                 && !found.contains("param CALLS append"),
             "{found:?}"
         );
@@ -436,6 +455,8 @@ int param(int append(void)) { return append(); }
                 [
                     "run CALLS close",
                     "local CALLS copy",
+                    "ordinary CALLS copy",
+                    "visible CALLS shut",
                     "scoped CALLS make",
                     "valid CALLS copy",
                     "valid CALLS close",
@@ -454,8 +475,42 @@ fn builtin_c_macro_uses_the_expanding_translation_unit() {
     let files = [
         ("wrapper.h", "#define WRAP(x) helper(x)\n"),
         ("use.c", "#include \"wrapper.h\"\nstatic int helper(int n) { return n; }\nint run(int n) { return WRAP(n); }\n"),
+        ("other.c", "static int helper(int n) { return n; }\n"),
     ];
-    assert!(calls("C", true, &files).contains("WRAP CALLS helper"));
+    assert_eq!(
+        calls_with_targets("C", true, &files, true),
+        ["WRAP CALLS helper@use.c".into()].into()
+    );
+}
+
+#[test]
+fn builtin_c_late_definition_requires_visible_prototype_and_include() {
+    let files = [
+        ("api.h", "static void close(void);\n"),
+        (
+            "impl.h",
+            "static void shut(void) {}\nstatic void close(void) {}\nstatic void late(void) {}\n",
+        ),
+        ("elsewhere.c", "static void absent(void) {}\n"),
+        (
+            "use.c",
+            r#"#include "api.h"
+static void shut(void);
+static void absent(void);
+void run(void) { shut(); close(); absent(); late(); }
+static void late(void);
+#include "impl.h"
+"#,
+        ),
+    ];
+    for full in [false, true] {
+        let expected = if full {
+            ["run CALLS close".into(), "run CALLS shut".into()].into()
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(calls("C", full, &files), expected, "full={full}");
+    }
 }
 
 #[test]
