@@ -216,6 +216,10 @@ that is linear in its size, also when each of its tags is broken:
   calls they are not read. If such a call is `ref`, `source`, `function`,
   `config` or `adapter.dispatch`, the file reports it.
 
+A call finds the macros of its name by package and does not look through all of
+them. A dispatch has an edge to each implementation, from each macro that makes
+it, so there the number of edges can be quadratic.
+
 `hostile_templates_take_linear_steps` counts the steps at two sizes. A new scan
 that can start over for each tag has to call `work` and needs a case there.
 
