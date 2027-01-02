@@ -15,7 +15,7 @@ use self::candidates::{Candidates, Query};
 mod families;
 #[cfg(test)]
 pub(crate) use self::candidates::{EVERY, READS};
-use self::families::{lists_all, supplied, Home, Supplied};
+use self::families::{lists_all, lists_most, supplied, Home, Supplied};
 
 /// Whether a script repeats what others define, as a migration does.
 pub(crate) fn derived(path: &str) -> bool {
@@ -2950,7 +2950,8 @@ impl<'a> Index<'a> {
         if home == Home::Path {
             let hits = scopes.iter().skip(packages).map(|scope| within(scope));
             if let Some(hits) = hits.into_iter().find(|hits| !hits.is_empty()) {
-                return done(hits, last_resort);
+                let sure = certain && lists_most(rules.dialect, &rules.fold(last));
+                return done(hits, sure);
             }
         }
         if rules.strict && !scopes.is_empty() || at.owner.is_none() && selected.is_some() {

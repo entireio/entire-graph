@@ -301,9 +301,10 @@ fn the_callers_schema_counts_only_where_the_dialect_searches_it() {
             expected.ends_with('?'),
             "{dialect:?}"
         );
-        // The only one of its name is certain where the names of the system are
+        // The only one of its name is certain where most names of the system are
         // known, or the caller's schema comes first.
-        let known = matches!(dialect, PostgreSql | Generic) || !expected.ends_with('?');
+        let known = matches!(dialect, PostgreSql | CockroachDb | Redshift | Generic)
+            || !expected.ends_with('?');
         let only = if known { "hr.fn" } else { "hr.fn?" };
         assert_eq!(resolve(dialect, &[&near], "fn"), [only], "{dialect:?}");
         // So is one in another schema, but only in PostgreSQL.

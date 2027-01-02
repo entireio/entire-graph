@@ -118,9 +118,9 @@ file: nothing says that both files run with the same path. Within one file a cal
 - in a dialect with a search path, the default schema has it (step 7), and
   everything of this name in all files of that system is one object. `public.fn` and
   a plain `fn` are one object, `hr.fn` and a plain `fn` are two
-- in PostgreSQL the same holds for steps 9 and 10. Every other dialect keeps these
-  `name_only`: the repository has no full list of what the system defines there, so a
-  unique name can still be a function of the system
+- in PostgreSQL the same holds for steps 9 and 10, in CockroachDB and Redshift for
+  step 9, unless their own documentation lists the name. Every other dialect keeps both steps `name_only`: a unique name
+  can still be a function of the system there
 - in an undetermined file it holds for steps 5 and 7, and not for step 10
 
 BigQuery has one more limit. A routine or a view has to write the dataset of a
@@ -170,7 +170,8 @@ keeps its edge in all lookup steps.
 |---|---|
 | PostgreSQL | `sql/postgresql_names.txt`: what new databases of 13.2 and 18.4 hold in `pg_catalog`, and the keywords that cannot name a function, such as `trim`. It keeps the names that only one of them has apart. The versions between were not read |
 | MySQL, MariaDB | `@native` and `@function` in `sql/mysql.rules`. No tables. A function of the system wins even over one in the routine's own database (mysql `sql_yacc.yy`, at `is_native_function`). But the list joins both servers and all versions, and `nvl` is only in MariaDB. So a name on it is never `exact`. It keeps its edge to a routine of the caller's own database, of a selected one, or without a database, and has none to any other |
-| CockroachDB, Redshift, undetermined | none of their own. A name in the lists above is never `exact`, but keeps its edge |
+| CockroachDB, Redshift | `sql/cockroachdb_names.txt` from `docs/generated/sql`, and `sql/redshift_names.txt` from the guide's "SQL functions reference". They count in step 9 only. Everywhere else a name in the list of PostgreSQL is never `exact`, but keeps its edge |
+| undetermined | none of its own. A name in the lists of PostgreSQL and MySQL is never `exact`, but keeps its edge |
 | all others | none in the repository, so a function of the system can look like one of the repository. That edge is `name_only` in the last two steps, and can be `exact` in the earlier ones. In Transact-SQL a scalar function needs its schema, and the reader leaves out the others |
 
 ## Sources

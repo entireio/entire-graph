@@ -44,6 +44,27 @@ pub(super) fn lists_all(dialect: SqlDialect) -> bool {
     dialect == SqlDialect::PostgreSql
 }
 
+/// Whether one candidate in the caller's own schema is enough to be certain. It is
+/// not if the system defines the name too.
+pub(super) fn lists_most(dialect: SqlDialect, name: &str) -> bool {
+    let own = match dialect {
+        SqlDialect::CockroachDb => &COCKROACHDB,
+        SqlDialect::Redshift => &REDSHIFT,
+        _ => return lists_all(dialect),
+    };
+    !own.contains(name)
+}
+
+static COCKROACHDB: LazyLock<HashSet<&'static str>> =
+    LazyLock::new(|| words(include_str!("cockroachdb_names.txt")));
+static REDSHIFT: LazyLock<HashSet<&'static str>> =
+    LazyLock::new(|| words(include_str!("redshift_names.txt")));
+
+fn words(text: &'static str) -> HashSet<&'static str> {
+    let lines = text.lines().filter(|line| !line.starts_with('#'));
+    lines.flat_map(str::split_whitespace).collect()
+}
+
 /// `name` is folded as the dialect does. Calls and tables have separate lists.
 pub(super) fn supplied(dialect: SqlDialect, name: &str, call: bool) -> Supplied {
     use SqlDialect::*;

@@ -941,3 +941,48 @@ fn a_mysql_function_of_the_system_is_never_one_of_another_database() {
         assert_eq!(rows, ["CALLS run app.length name_only"], "{dialect}");
     }
 }
+
+#[test]
+fn the_only_one_in_the_callers_schema_is_certain_where_a_list_helps() {
+    for (dialect, certain) in [
+        ("redshift", true),
+        ("cockroachdb", true),
+        ("postgresql", true),
+        ("db2", false),
+        ("bigquery", false),
+        ("trino", false),
+        ("databricks", false),
+        ("hive", false),
+    ] {
+        let edge = |before: &str, call: &str, to: &str| {
+            let sql = before.to_owned() + &function("hr.run", call);
+            let rows = bind(&[(&format!("{dialect}/a.sql"), &sql)], true).0;
+            let calls: Vec<_> = rows
+                .into_iter()
+                .filter(|r| r.starts_with("CALLS"))
+                .collect();
+            assert_eq!(calls.len(), 1, "{dialect} {calls:?}");
+            let row = calls[0].strip_prefix(&format!("CALLS hr.run {to} "));
+            row.expect("the edge").to_owned() == "exact"
+        };
+        let own = function("hr.fn", "1");
+        assert_eq!(edge(&own, "fn()", "hr.fn"), certain, "{dialect}");
+        // Another candidate makes it a guess, and so does another schema.
+        let two = own + &function("x.fn", "1");
+        assert!(!edge(&two, "fn()", "hr.fn"), "{dialect}");
+        if dialect != "postgresql" {
+            assert!(!edge(&function("x.fn", "1"), "fn()", "x.fn"), "{dialect}");
+            let listed = function("hr.length", "1");
+            assert!(!edge(&listed, "length()", "hr.length"), "{dialect}");
+            // PostgreSQL has none of these. Redshift defines one, CockroachDB the other.
+            for (name, system) in [
+                ("nvl", "redshift"),
+                ("experimental_strftime", "cockroachdb"),
+            ] {
+                let to = format!("hr.{name}");
+                let sure = edge(&function(&to, "1"), &format!("{name}()"), &to);
+                assert_eq!(sure, certain && dialect != system, "{dialect} {name}");
+            }
+        }
+    }
+}
