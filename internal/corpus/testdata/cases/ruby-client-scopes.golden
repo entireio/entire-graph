@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=41 relations=137 partial_failures=1 completeness=degraded
+stats files=5 parsed=5 symbols=44 relations=144 partial_failures=1 completeness=degraded
 languages Ruby=semantic SQL=semantic
 failure E_PARSE_ERROR "partial.rb"  "tree-sitter syntax error nodes present: error ERROR at line 7 column 8 near \"= )\""
 file "api.rb" Ruby
@@ -102,6 +102,9 @@ symbol Ruby:api.rb:class:ReceiverEvidence 199-212 "class ReceiverEvidence"
 symbol Ruby:api.rb:method:ReceiverEvidence.load 200-211 "def load(client)" qualified "ReceiverEvidence.load" in Ruby:api.rb:class:ReceiverEvidence
 symbol Ruby:api.rb:class:FrozenLiterals 213-224 "class FrozenLiterals"
 symbol Ruby:api.rb:method:FrozenLiterals.load 214-223 "def load(db, arg)" qualified "FrozenLiterals.load" in Ruby:api.rb:class:FrozenLiterals
+symbol Ruby:api.rb:class:QueryCleanup 225-238 "class QueryCleanup"
+symbol Ruby:api.rb:method:QueryCleanup.read 226-231 "def read(db)" qualified "QueryCleanup.read" in Ruby:api.rb:class:QueryCleanup
+symbol Ruby:api.rb:method:QueryCleanup.list 232-237 "def list(db)" qualified "QueryCleanup.list" in Ruby:api.rb:class:QueryCleanup
 symbol Ruby:api_test.rb:class:RequestTest 1-7 "class RequestTest"
 symbol Ruby:api_test.rb:test:reads 2-6 "test \"reads\"" in Ruby:api_test.rb:class:RequestTest
 symbol Ruby:partial.rb:class:Valid 1-6 "class Valid"
@@ -126,6 +129,8 @@ CONTAINS Ruby:api.rb:class:FrozenLiterals -> Ruby:api.rb:method:FrozenLiterals.l
 CONTAINS Ruby:api.rb:class:Iterations -> Ruby:api.rb:method:Iterations.request exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:LateRequests -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:PartialRequests -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:QueryCleanup -> Ruby:api.rb:method:QueryCleanup.list exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:QueryCleanup -> Ruby:api.rb:method:QueryCleanup.read exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:ReceiverEvidence -> Ruby:api.rb:method:ReceiverEvidence.load exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.capture exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.check exact 1 file/symbol
@@ -141,6 +146,7 @@ DEFINES file:api.rb -> Ruby:api.rb:class:FrozenLiterals exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:Iterations exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:LateRequests exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:PartialRequests exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:QueryCleanup exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:ReceiverEvidence exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:RequestPaths exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:SharedRequests exact 1 file/symbol
@@ -161,6 +167,8 @@ DEFINES file:api.rb -> Ruby:api.rb:method:FrozenLiterals.load exact 1 file/symbo
 DEFINES file:api.rb -> Ruby:api.rb:method:Iterations.request exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:QueryCleanup.list exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:QueryCleanup.read exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:ReceiverEvidence.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.capture exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.check exact 1 file/symbol
@@ -243,7 +251,9 @@ HTTP_CALLS Ruby:partial.rb:method:Valid.clean -> external:route:/clean pattern 0
 HTTP_CALLS Ruby:tasks.rake:task:download -> external:route:/download pattern 0.7 external/route
 USES_TYPE Ruby:api.rb:method:FrozenLiterals.load -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:api.rb:method:Iterations.request -> SQL:schema.sql:table:books name_only 0.8 module/symbol
+USES_TYPE Ruby:api.rb:method:QueryCleanup.list -> SQL:schema.sql:table:notes name_only 0.8 module/symbol
+USES_TYPE Ruby:api.rb:method:QueryCleanup.read -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:partial.rb:method:Valid.clean -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:tasks.rake:task:download -> SQL:schema.sql:table:books name_only 0.8 module/symbol
-records sha256 426d18d8db1dbcd2623be25a83a84d0d34269e11c9bfcad9e8e60dd57f99ddf3
+records sha256 6260b98106102f1db4e942fe4b39baca05e44fbd6874afaa6636264477acb762

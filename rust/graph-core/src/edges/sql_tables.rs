@@ -346,6 +346,39 @@ end"#,
     }
 
     #[test]
+    fn ruby_sql_cleanup_keeps_statements_without_promoting_replacements() {
+        let schema = "CREATE TABLE books(id int); CREATE TABLE notes(id int);";
+        for expression in [
+            r#"db.execute(<<-SQL.strip_heredoc)
+      SELECT * FROM books
+    SQL"#,
+            r#"find_by_sql(<<~SQL.gsub(/\s+/, " "))
+      SELECT * FROM books
+    SQL"#,
+            r#"db.execute("SELECT * FROM books".lstrip().rstrip.chomp)"#,
+            r#"db.execute("SELECT * FROM books".tr("\n", " "))"#,
+            r#"run_query(db, "SELECT * FROM books".dup, "SELECT * FROM notes")"#,
+        ] {
+            let src = format!("class Reader\n  def read(db)\n    {expression}\n  end\nend");
+            let rows = dependencies(true, &[("schema.sql", schema), ("reader.rb", &src)]);
+            assert_eq!(rows.len(), 1, "{expression}");
+            assert!(rows[0].to_id.ends_with(":table:books"), "{expression}");
+        }
+        let src = r#"class Reader
+  def read(db, key)
+    db.execute("SELECT * FROM books".gsub("books", "notes"))
+    db.execute("SELECT * FROM books".tr("b", "c"))
+    db.execute("SELECT * FROM books".gsub(/\S+/, " "))
+    db.execute("SELECT * FROM books".gsub(/\s+/, ""))
+    db.execute("SELECT * FROM books".strip_heredoc(key))
+    db.execute("SELECT * FROM books".chomp { key })
+    db.execute(key, "SELECT * FROM notes".dup)
+  end
+end"#;
+        assert!(dependencies(true, &[("schema.sql", schema), ("reader.rb", src)]).is_empty());
+    }
+
+    #[test]
     fn ruby_freeze_preserves_only_an_unmodified_receiver() {
         let sources = [
             ("schema.sql", "CREATE TABLE users(id int); CREATE TABLE books(id int); CREATE TABLE payload(id int);"),

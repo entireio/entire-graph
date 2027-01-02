@@ -118,3 +118,7 @@ Requests follow the active binding and belong to the method, module, task or tes
 - HTTP_CALLS Ruby:api.rb:method:FrozenLiterals.load -> external:route:/transformed
 + USES_TYPE Ruby:api.rb:method:FrozenLiterals.load -> SQL:schema.sql:table:books
 - USES_TYPE Ruby:api.rb:method:FrozenLiterals.load -> SQL:schema.sql:table:notes
++ USES_TYPE Ruby:api.rb:method:QueryCleanup.read -> SQL:schema.sql:table:books
+- USES_TYPE Ruby:api.rb:method:QueryCleanup.read -> SQL:schema.sql:table:notes
+- USES_TYPE Ruby:api.rb:method:QueryCleanup.list -> SQL:schema.sql:table:books
++ USES_TYPE Ruby:api.rb:method:QueryCleanup.list -> SQL:schema.sql:table:notes

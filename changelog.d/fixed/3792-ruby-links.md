@@ -22,4 +22,6 @@ paths, explicit verbs and multiple targets without including headers,
 bodies or lookup defaults. A client name alone no longer turns a key
 into a relative request. Multi-target writes keep each destination.
 Frozen request paths and SQL literals keep their links with or without
-empty parentheses. Ruby revision 20 refreshes cached dependencies.
+empty parentheses. Queries also retain links after
+heredoc indentation cleanup and whitespace normalization. Ruby revision
+21 refreshes cached dependencies.

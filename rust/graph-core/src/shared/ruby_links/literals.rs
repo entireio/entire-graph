@@ -361,11 +361,12 @@ fn called(name: &str, outer: Use) -> Use {
         | "send_query_prepared" => return Use::Data,
         // These hand the text on to whatever takes their result.
         "format" | "sprintf" | "join" | "concat" | "replace" => return outer,
-        // A no-argument string wrapper can pass on its receiver, never its arguments.
-        "freeze" | "strip" | "squish" | "to_s" => return Use::Data,
-        "_" | "t" | "tr" | "gettext" | "translate" | "describe" | "it" | "test" | "context"
-        | "puts" | "p" | "pp" | "fail" | "equal" | "require" | "skip" | "abort" | "raise"
-        | "deprecated" => return Use::Prose,
+        // String cleanup can pass on its receiver, never the arguments.
+        _ if statement_wrapper(name.as_bytes()) => return Use::Data,
+        "_" | "t" | "gettext" | "translate" | "describe" | "it" | "test" | "context" | "puts"
+        | "p" | "pp" | "fail" | "equal" | "require" | "skip" | "abort" | "raise" | "deprecated" => {
+            return Use::Prose
+        }
         _ => {}
     }
     if name.ends_with("error") || name.ends_with("exception") {
@@ -448,7 +449,56 @@ fn statement_keyword(n: Node, src: &[u8]) -> bool {
 }
 
 fn statement_wrapper(method: &[u8]) -> bool {
-    matches!(method, b"freeze" | b"strip" | b"squish" | b"to_s")
+    matches!(
+        method,
+        b"freeze"
+            | b"strip"
+            | b"squish"
+            | b"to_s"
+            | b"strip_heredoc"
+            | b"chomp"
+            | b"lstrip"
+            | b"rstrip"
+            | b"dup"
+            | b"clone"
+            | b"gsub"
+            | b"sub"
+            | b"tr"
+    )
+}
+
+// A substitution can change the table itself. Only follow it when
+// both sides denote nonempty whitespace, preserving SQL token boundaries.
+fn preserves_statement(call: Node, method: &[u8], src: &[u8]) -> bool {
+    if !matches!(method, b"gsub" | b"sub" | b"tr") {
+        return empty_call(call);
+    }
+    let Some(args) = call.field(b"arguments") else {
+        return false;
+    };
+    if call.has_error() || call.field(b"block").is_some() {
+        return false;
+    }
+    let mut args = args.children().into_iter().filter(|n| !comment(*n));
+    let (Some(pattern), Some(replacement), None) = (args.next(), args.next(), args.next()) else {
+        return false;
+    };
+    let whitespace = |n| {
+        plain(n, src).is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_whitespace()))
+    };
+    if !whitespace(replacement) {
+        return false;
+    }
+    if pattern.ty() != b"regex" || method == b"tr" {
+        return whitespace(pattern);
+    }
+    let mut parts = pattern.children().into_iter();
+    parts.next().is_some_and(|p| {
+        p.ty() == b"escape_sequence" && matches!(p.text(src), br"\s" | br"\t" | br"\n" | br"\r")
+    }) && parts
+        .next()
+        .is_none_or(|p| p.ty() == b"string_content" && p.text(src) == b"+")
+        && parts.next().is_none()
 }
 
 // Only known string wrappers preserve the statement in a query position.
@@ -459,7 +509,7 @@ pub(super) fn receiver_context(call: Node, src: &[u8], outer: Use) -> Use {
     };
     let name = method.text(src);
     if statement_wrapper(name) {
-        if empty_call(call) {
+        if preserves_statement(call, name, src) {
             outer
         } else {
             Use::Data
@@ -496,9 +546,9 @@ fn wrapper_statement(mut n: Node, src: &[u8]) -> bool {
                 n = left;
             }
             b"call"
-                if n.field(b"method")
-                    .is_some_and(|m| statement_wrapper(m.text(src)))
-                    && empty_call(n) =>
+                if n.field(b"method").is_some_and(|m| {
+                    statement_wrapper(m.text(src)) && preserves_statement(n, m.text(src), src)
+                }) =>
             {
                 let Some(receiver) = n.field(b"receiver") else {
                     return false;

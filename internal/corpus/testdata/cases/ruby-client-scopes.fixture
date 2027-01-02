@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 5584
+file "api.rb" 5908
 class Api
   BASE = "/api"
   def request
@@ -222,6 +222,20 @@ class FrozenLiterals
     db.execute("SELECT * FROM notes".freeze(arg))
     db.execute("SELECT * FROM notes".freeze { arg })
     db.execute("SELECT * FROM notes".reverse())
+  end
+end
+class QueryCleanup
+  def read(db)
+    db.execute(<<-SQL.strip_heredoc)
+      SELECT * FROM books
+    SQL
+    db.execute("SELECT * FROM notes".gsub("notes", "books"))
+  end
+  def list(db)
+    find_by_sql(<<~SQL.gsub(/\s+/, " "))
+      SELECT * FROM notes
+    SQL
+    db.execute("SELECT * FROM books".chomp { nil })
   end
 end
 
