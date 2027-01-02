@@ -992,7 +992,9 @@ impl<'a> Script<'a> {
         self.any(i, &["create", "alter", "drop", "truncate"]) && self.any(i + 1, OBJECTS)
             || self.created_table(i).is_some()
             || self.is(i, "create") && self.index(i, end).is_some()
-            || self.any(i, &["insert", "update", "delete"]) && self.names_target(i, end)
+            || (self.any(i, &["insert", "update"])
+                || self.is(i, "delete") && self.is(i + 1, "from"))
+                && self.names_target(i, end)
     }
 
     /// Whether a data change or EXEC begins at `i` and names what it is for. It

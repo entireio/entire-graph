@@ -1410,6 +1410,7 @@ fn a_keyword_in_the_line_of_a_query_does_not_end_it() {
     for query in [
         "SELECT o.id FROM dbo.O o JOIN dbo.L update l ON l.id = o.id",
         "SELECT o.id FROM dbo.L JOIN delete dbo.L JOIN dbo.O o ON 1=1",
+        "SELECT id FROM delete dbo.O\nWHERE id IN (SELECT id FROM dbo.L)",
     ] {
         let sql = format!("CREATE VIEW dbo.v AS {query}");
         let (_, found, errors) = outline(&sql);
