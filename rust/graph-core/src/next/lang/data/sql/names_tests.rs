@@ -196,12 +196,14 @@ fn bare_names_follow_the_search_order() {
     let all = ["hr.fn", "other.fn", "dbo.fn"].map(function).concat();
     let other = function("other.fn");
     for (dialect, sql, expected) in [
-        // The caller's own schema, then the default one.
+        // The caller's own schema, then the default one. Without a dialect
+        // nobody knows whether the caller's schema counts.
         (
-            Generic,
+            SqlServer,
             format!("{all}{}", function("hr.run")),
             &["hr.fn"][..],
         ),
+        (Generic, format!("{all}{}", function("hr.run")), &["hr.fn?"]),
         (
             SqlServer,
             format!("{all}{}", function("x.run")),
@@ -211,7 +213,7 @@ fn bare_names_follow_the_search_order() {
         (
             PostgreSql,
             format!("{other}{}", function("hr.run")),
-            &["other.fn?"],
+            &["other.fn"],
         ),
         (SqlServer, format!("{other}{}", function("hr.run")), &[]),
         (MySql, format!("{other}{}", function("hr.run")), &[]),
@@ -259,6 +261,48 @@ fn bare_names_follow_the_search_order() {
             expected,
             "{dialect:?} {sql}"
         );
+    }
+}
+
+#[test]
+fn the_callers_schema_counts_only_where_the_dialect_searches_it() {
+    let defs = function("hr.fn") + &function("public.fn") + &function("other.fn");
+    for (dialect, expected) in [
+        (Oracle, "hr.fn"),
+        (SqlServer, "hr.fn"),
+        (MySql, "hr.fn"),
+        (MariaDb, "hr.fn"),
+        (Snowflake, "hr.fn"),
+        // `public` is on the path unless someone takes it off.
+        (PostgreSql, "public.fn?"),
+        (Redshift, "public.fn?"),
+        // These have another default schema or none.
+        (DuckDb, "hr.fn?"),
+        (Sqlite, "hr.fn?"),
+        (Trino, "hr.fn?"),
+        (Databricks, "hr.fn?"),
+        (ClickHouse, "hr.fn?"),
+        (BigQuery, "hr.fn?"),
+        (Db2, "hr.fn?"),
+        (Generic, "hr.fn?"),
+    ] {
+        let run = function("hr.run");
+        assert_eq!(
+            resolve(dialect, &[&format!("{defs}{run}")], "fn"),
+            [expected],
+            "{dialect:?}"
+        );
+        // One in another file counts as well.
+        let (near, far) = (function("hr.fn") + &run, function("other.fn"));
+        let found = resolve(dialect, &[&near, &far], "fn");
+        assert_eq!(found[0].trim_end_matches('?'), "hr.fn", "{dialect:?}");
+        assert_eq!(
+            found[0].ends_with('?'),
+            expected.ends_with('?'),
+            "{dialect:?}"
+        );
+        // The only one of its name is certain.
+        assert_eq!(resolve(dialect, &[&near], "fn"), ["hr.fn"], "{dialect:?}");
     }
 }
 
