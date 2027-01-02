@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions.
+leaving 245 active decisions. The SQL dialects added 4, which makes 249.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -16,7 +16,7 @@ Agreement alone does not establish correctness.
 | [beam](#family-beam) | 7 | 0 | 0 | 0 |
 | [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
-| [data](#family-data) | 7 | 0 | 0 | 0 |
+| [data](#family-data) | 9 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 16 | 0 | 2 | 0 |
@@ -32,15 +32,15 @@ Agreement alone does not establish correctness.
 | [rust](#family-rust) | 25 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 18 | 6 | 3 | 0 |
+| [shared](#family-shared) | 20 | 6 | 3 | 0 |
 | [swift](#family-swift) | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 239 | 6 | 26 | 10 |
+| **Total** | 243 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 239 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 243 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -585,6 +585,20 @@ A literal struct scopes its nested declarations.
 - **Decision** Keep the enclosing field path on the symbol and all its references. A signature suffix cannot substitute for a field path.
 - **Test** `lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths`
 
+### data-sql-dialect
+
+**New core right** · 840 events
+
+A SQL file shows its dialect.
+
+**Fixture** `langmatrix/sql, corpus/case-0432, corpus/case-0438 and 30 more`
+
+- **Old** File record without a dialect.
+- **New** The same record with the optional field dialect: postgresql, sqlserver or oracle from the text.
+- **Reference** The grammars listed in sql-dialect-detection.md, which were read for each phrase.
+- **Decision** The field is additive and optional. A file that leaves its dialect open has none.
+- **Test** `lang/data/sql/detect_tests.rs::every_dialect_by_content`
+
 ### data-sql-effects
 
 **New core right** · 8 events
@@ -612,6 +626,20 @@ A table follows the end of the trigger.
 - **Reference**  SQLite 3.51.0 sqlite_schema includes after_t after executing the entire script.
 - **Decision** The parser must resume at the next statement.
 - **Test** `lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement`
+
+### data-sql-oracle-suffix
+
+**New core right** · 204 events
+
+Oracle's script suffixes are read as SQL.
+
+**Fixture** `corpus/case-0074, emp_body.pkb, emp_spec.pks and util.pls`
+
+- **Old** .pks and .pkb are PLSQL inventory. .pls has no file record.
+- **New** Three SQL files of the dialect oracle with their tables, functions, DEFINES and the SIMILAR_TO edges between equal functions.
+- **Reference** Linguist gives these suffixes to PL/SQL. sql-dialect-detection.md lists the suffixes and the check of the first 1,024 bytes.
+- **Decision** The statements are in the files. The fixture holds PostgreSQL text under Oracle names.
+- **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
 
 ### data-sql-trigger
 
@@ -4048,6 +4076,34 @@ External call target when a file-root module supplies a function under an alias.
 - **Reference** rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir. run invokes dep::leaf().
 - **Decision** The linked [rust-local-alias](#rust-local-alias) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
 - **Test** `lang/rust/path_calls.rs::rustc_module_alias_and_parameter_choose_different_leaves`
+
+### shared-sql-inventory
+
+**New core right** · 96 events
+
+PLSQL inventory records give way to SQL records.
+
+**Fixture** `corpus/case-0074, emp_body.pkb and emp_spec.pks`
+
+- **Old** PLSQL file records, a document symbol for each file and its DEFINES.
+- **New** None of them. See [data-sql-oracle-suffix](#data-sql-oracle-suffix).
+- **Reference** As for data-sql-oracle-suffix.
+- **Decision** A file has one language. The document held no facts of the file.
+- **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
+
+### shared-sql-unsupported
+
+**New core right** · 396 events
+
+A file is in a dialect that has a name here and no reader yet.
+
+**Fixture** `corpus/case-0431, 0432, 0438, 0440, 1120, 1121, 1127, 1128, 1130, 1261 and 1302`
+
+- **Old** E_PARSE_ERROR, which counts the file as flagged.
+- **New** E_UNSUPPORTED_DIALECT, an intentional skip that names the dialect. The symbols and relations are those of the shared rules.
+- **Reference** docs/diagnostics.md, E_UNSUPPORTED_DIALECT, and the grammars listed in sql-dialect-detection.md.
+- **Decision** The shared grammar does not know the dialect, so its errors cannot tell a wrong file from a valid one. The reader of the dialect replaces this entry.
+- **Test** `internal/cli/sql_dialect_test.go::TestHealthNamesADialectWithoutAReader`
 
 ### shared-stderr-degraded
 
