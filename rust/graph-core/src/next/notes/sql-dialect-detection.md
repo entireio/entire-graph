@@ -206,7 +206,8 @@ of more than 64 bytes is no delimiter. Tests count the bytes that a scan looks a
 (`visited` and `assert_linear` in `shared.rs`) and hold them to a fixed number for
 each byte of the text. A new scan has to call `visited` to be counted.
 The search for marks of an edit in `damage.rs` and the one for the end of each
-`CHECK (` and identity clause in `shared.rs` are held to the same.
+`CHECK (` and identity clause in `shared.rs` are held to the same. In `damage.rs`
+the tokens read the text through `Ahead`, which counts for them.
 
 ### What is recorded
 
