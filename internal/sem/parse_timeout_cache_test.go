@@ -383,7 +383,7 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	heredoc := func(n int) string {
 		tag := strings.Repeat("R", n)
-		return "value = <<" + tag + "\nbody\n" + tag + "\n"
+		return "value = <<" + tag + "\ndef hidden; end\n" + tag + "\ndef visible; end\n"
 	}
 	packet := make([]byte, 188)
 	for i := 1; i < 187; i++ {
@@ -399,9 +399,9 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 		t.Setenv("ENTIRE_GRAPH_NEXT", route)
 		for _, tc := range []struct{ path, body, language, code string }{
 			{"control.rb", heredoc(255), "Ruby", ""},
-			{"edge.rb", heredoc(256), "Ruby", "E_PARSE_CRASH"},
-			{"long.rb", heredoc(300), "Ruby", "E_PARSE_CRASH"},
-			{"budget.ts", strings.Repeat("x=/[;\n", 8192), "TypeScript", "E_PARSE_MEMORY"},
+			{"edge.rb", heredoc(256), "Ruby", ""},
+			{"long.rb", heredoc(300), "Ruby", ""},
+			{"budget.ts", strings.Repeat("x=/[;\n", 8192) + "function visible() {}\n", "TypeScript", "E_PARSE_ERROR"},
 			{"short.ts", filler.String()[:7*188], "TypeScript", "E_BINARY"},
 			{"filler.ts", filler.String(), "TypeScript", "E_BINARY"},
 			{"bad.ts", "\x00\xff\x01\x02", "TypeScript", "E_BINARY"},
@@ -433,14 +433,20 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 					if len(snap.Files) != 3 || hasCode(snap.Header.Warnings, UndecodedSourceCode) {
 						t.Fatalf("unexpected inventory or text warning: %+v %+v", snap.Files, snap.Header.Warnings)
 					}
-					found := false
+					found, visible := false, false
 					for _, symbol := range snap.Symbols {
 						if symbol.FilePath == "real.ts" && symbol.Name == "real" {
 							found = true
 						}
+						if symbol.FilePath == tc.path {
+							if symbol.Name == "hidden" {
+								t.Fatal("heredoc content became code")
+							}
+							visible = visible || symbol.Name == "visible"
+						}
 					}
-					if !found {
-						t.Fatal("ordinary TypeScript lost")
+					if !found || (tc.code != "E_BINARY" && !visible) {
+						t.Fatalf("missing declarations: real=%v visible=%v", found, visible)
 					}
 					failures := snap.Header.PartialFailures
 					if tc.code == "" {
@@ -449,7 +455,12 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 						}
 						continue
 					}
-					if len(failures) != 1 || failures[0].Code != tc.code || failures[0].FilePath != tc.path || failures[0].Language != tc.language || failures[0].EffectScope != EffectScopeFile || failures[0].Detail == "" {
+					language := tc.language
+					if tc.code == "E_PARSE_ERROR" {
+						// Syntax errors take their language from the file record.
+						language = ""
+					}
+					if len(failures) != 1 || failures[0].Code != tc.code || failures[0].FilePath != tc.path || failures[0].Language != language || failures[0].EffectScope != EffectScopeFile || failures[0].Detail == "" {
 						t.Fatalf("expected one file diagnostic, got %+v", failures)
 					}
 					health := snap.Header.Completeness.Health
@@ -461,8 +472,8 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 						if counts.IntentionalSkippedFiles != 1 || counts.FlaggedFiles != 0 || snap.Header.Stats.ParsedFiles != 2 {
 							t.Fatalf("binary reached parser: %+v", snap.Header)
 						}
-					} else if counts.FlaggedFiles != 1 || counts.Status != "degraded" || health.Status == "ok" {
-						t.Fatalf("missing language degradation: %+v", health)
+					} else if counts.FlaggedFiles != 1 || counts.SourceFiles != 2 || counts.IntentionalSkippedFiles != 0 || health.Status != "unsafe" || snap.Header.Stats.ParsedFiles != 3 {
+						t.Fatalf("expected one flagged syntax error in parsed TypeScript: %+v", health)
 					}
 				}
 				if tc.code != "" {
@@ -472,6 +483,65 @@ func TestParserFailureIsFileLocal(t *testing.T) {
 					if err != nil || hit || len(clean.Header.PartialFailures) != 0 || !hasRelationBySymbolName(clean, "CALLS", "caller", "target") {
 						t.Fatalf("edited tree: hit=%v err=%v header=%+v", hit, err, clean.Header)
 					}
+				}
+			})
+		}
+	}
+}
+
+// The native worker test injects a real abort and a rejected allocation.
+// Replay those two file-local outcomes here without depending on a grammar
+// defect to trigger them on a particular platform.
+func TestParserFaultCacheReplay(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, route := range []string{"", "all"} {
+		t.Setenv("ENTIRE_GRAPH_NEXT", route)
+		for _, code := range []string{"E_PARSE_CRASH", "E_PARSE_MEMORY"} {
+			t.Run(route+"/"+code, func(t *testing.T) {
+				repo, dir := t.TempDir(), t.TempDir()
+				initRepo(t, repo)
+				writeFile(t, repo, "live.py", "def target(): return 1\ndef caller(): return target()\n")
+				writeFile(t, repo, "fault.rb", "# no declarations\n")
+				git(t, repo, "add", ".")
+				git(t, repo, "commit", "-m", "mixed source")
+				opts := ProviderSnapshotOptions{Profile: ProfileFull}
+				var entry cacheEntry
+				snap, hit, err := preindexProviderSnapshotWithPersistenceVerifier(t.Context(), repo, "v", opts, dir, func(e cacheEntry) (cacheDigest, error) {
+					entry = e
+					return e.digest()
+				})
+				if err != nil || hit || len(snap.Header.PartialFailures) != 0 {
+					t.Fatalf("initial snapshot: hit=%v err=%v header=%+v", hit, err, snap.Header)
+				}
+				failures := []PartialFailure{{Code: code, Severity: "warning", FilePath: "fault.rb", Language: "Ruby", EffectScope: EffectScopeFile, Detail: "isolated worker stopped"}}
+				snap.Header.PartialFailures = failures
+				snap.Header.Stats.PartialFailures = 1
+				snap.Header.Stats.ParsedFiles = 1
+				snap.Header.Completeness.Health = calculateGraphHealth(snap.Files, failures, snap.Header.Stats)
+				// Preserve the provider's exact cache key, metadata and healthy records.
+				cached, err := readSearchSnapshot(entry)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cached.Snapshot.Header = snap.Header
+				if err := writeSearchSnapshot(entry, cached); err != nil {
+					t.Fatal(err)
+				}
+				restored, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts, dir)
+				if err != nil || !hit {
+					t.Fatalf("expected cached failure: hit=%v err=%v", hit, err)
+				}
+				for _, result := range []ProviderSnapshot{snap, restored} {
+					h := result.Header.Completeness.Health
+					if !reflect.DeepEqual(result.Header.PartialFailures, failures) || h.Status == "ok" || h.Languages["Ruby"].FlaggedFiles != 1 || h.Languages["Ruby"].Status != "degraded" || h.Languages["Python"].FlaggedFiles != 0 || !hasRelationBySymbolName(result, "CALLS", "caller", "target") {
+						t.Fatalf("lost isolated failure or healthy call: %+v", result.Header)
+					}
+				}
+				writeFile(t, repo, "fault.rb", "def repaired; end\n")
+				git(t, repo, "commit", "-am", "repair file")
+				clean, hit, err := PreindexProviderSnapshot(t.Context(), repo, "v", opts, dir)
+				if err != nil || hit || clean.Header.Tree == restored.Header.Tree || len(clean.Header.PartialFailures) != 0 || !hasRelationBySymbolName(clean, "CALLS", "caller", "target") {
+					t.Fatalf("repair: hit=%v err=%v header=%+v", hit, err, clean.Header)
 				}
 			})
 		}

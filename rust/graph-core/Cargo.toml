@@ -28,6 +28,7 @@ tree-sitter-arkts = "=0.3.0"
 tree-sitter-luau = "=1.2.0"
 
 [build-dependencies]
+sha2 = "0.11"
 cc = "1"
 
 [features]

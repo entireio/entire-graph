@@ -181,6 +181,19 @@ index 6d53d68..e6ee57d 100644
 -    '?', ':', '{', '&', '|', '^', '<', '>'
 +    '?', ':', '{', '&', '|', '^', '<', '>', '*', '%'
  };
+@@ -319,8 +320,8 @@
+     uint32_t hash_count = (
+-                              (((uint32_t) buffer[0]) << 24) |
+-                              (((uint32_t) buffer[1]) << 16) |
+-                              (((uint32_t) buffer[2]) << 8) |
+-                              (((uint32_t) buffer[3]))
++                              (((uint32_t)(uint8_t)buffer[0]) << 24) |
++                              (((uint32_t)(uint8_t)buffer[1]) << 16) |
++                              (((uint32_t)(uint8_t)buffer[2]) << 8) |
++                              (((uint32_t)(uint8_t)buffer[3]))
+                           );
+     struct ScannerState *state = (struct ScannerState *)payload;
+     state->ongoing_raw_str_hash_count = hash_count;
 @@ -807,14 +808,17 @@ static enum ParseDirective eat_whitespace(
                  // This is a multiline comment. This scanner should be parsing those, so we might want to bail out and
                  // emit it instead. However, we only want to do that if we haven't advanced through a _single_ line
