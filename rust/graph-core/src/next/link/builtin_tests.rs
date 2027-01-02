@@ -349,21 +349,63 @@ fn builtin_unrelated_declarations_do_not_shadow_runtime_calls() {
 #[test]
 fn builtin_c_external_and_internal_linkage() {
     let files = [
-        ("defs.c", "void close(int n) {}\nvoid shut(int n) {}\nstatic void hide(int n) {}\nstatic void copy(int);\nvoid copy(int n) {}\n"),
-        ("use.c", "void run(int n) { close(n); shut(n); hide(n); copy(n); }\n"),
+        ("defs.c", "void close(int n) {}\nvoid shut(int n) {}\n#ifdef X\nstatic void hide(int);\n#endif\nvoid hide(int n) {}\nstatic void copy(int);\nvoid copy(int n) {}\nstatic void local(int n) {}\n"),
+        ("use.c", "void run(int n) { close(n); shut(n); hide(n); copy(n); local(n); }\n"),
     ];
-    assert_eq!(
-        calls("C", true, &files),
-        ["run CALLS close".into(), "run CALLS shut".into()].into()
-    );
-    let header = [
-        ("defs.h", "static inline void close(int n) {}\n"),
+    for full in [false, true] {
+        let expected = if full {
+            ["run CALLS close".into(), "run CALLS shut".into()].into()
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(calls("C", full, &files), expected, "full={full}");
+    }
+}
+
+#[test]
+fn builtin_c_header_linkage_follows_literal_include_paths() {
+    let files = [
+        ("include/helpers.h", "static inline void shut(void) {}\n"),
+        ("src/head.h", "#include \"middle.h\"\n"),
+        ("src/middle.h", "#include \"head.h\"\n#include \"leaf.h\"\n"),
+        ("src/leaf.h", "static inline void close(void) {}\n"),
         (
-            "use.c",
-            "#include \"defs.h\"\nvoid run(int n) { close(n); }\n",
+            "custom/detail/extra.h",
+            "static inline void extra(void) {}\n",
+        ),
+        ("src/off.h", "static inline void off(void) {}\n"),
+        ("src/late.h", "static inline void late(void) {}\n"),
+        ("one/other.h", "static inline void other(void) {}\n"),
+        ("two/other.h", "static inline void unrelated(void) {}\n"),
+        (
+            "src/use.c",
+            r#"#include "../include/./helpers.h"
+#ifdef X
+#include "head.h"
+#endif
+#include <detail/extra.h>
+#include <other.h>
+#if 0
+#include "off.h"
+#endif
+void run(void) { shut(); close(); extra(); off(); other(); late(); }
+#include "late.h"
+"#,
         ),
     ];
-    assert_eq!(calls("C", true, &header), ["run CALLS close".into()].into());
+    for full in [false, true] {
+        let expected = if full {
+            [
+                "run CALLS shut".into(),
+                "run CALLS close".into(),
+                "run CALLS extra".into(),
+            ]
+            .into()
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(calls("C", full, &files), expected, "full={full}");
+    }
 }
 
 #[test]

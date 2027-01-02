@@ -55,7 +55,11 @@ In `next/link/full_calls/direct.rs`, Kotlin checks package and import
 visibility for `print` and `println`. Lua's `print` also requires a visible
 declaration. For C, `next/lang/c_family/views.rs` records internal linkage
 from static declarations. Cross-file calls can reach external definitions
-and included static functions. C# uses
+and static functions through transitive literal includes in full mode.
+Quoted paths resolve relative to the including file first. The resolver
+then checks the conventional include directory and unique paths under
+other roots. Conditional includes are possible paths unless a literal
+condition disables them. C# uses
 the same member lookup for `Map` as for other method names.
 For Rust and projected Rattle files, parsed names and associated paths
 supplement the compatibility scan. Local value bindings hide module

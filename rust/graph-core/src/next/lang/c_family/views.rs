@@ -65,6 +65,11 @@ impl Views {
         if self.project && file.language == "C" {
             let root = unsafe { ts_tree_root_node(view.tree.0) };
             let names = internal_functions(root, &file.content);
+            let includes = literal_includes(&view, &file.content);
+            if !includes.is_empty() {
+                file.facts.get_or_insert_with(Default::default).c_includes =
+                    Some(includes.into_boxed_slice());
+            }
             if !names.is_empty() {
                 file.facts.get_or_insert_with(Default::default).c_internal =
                     Some(names.into_boxed_slice());
@@ -129,6 +134,56 @@ pub(super) fn read(src: &[u8], cpp: bool, project: Option<&[u8]>, raw: bool) -> 
         original,
         directives: source_tree.filter(|_| raw),
     })
+}
+
+// The declaration view masks directives. Reuse the original grammar tree
+// when available. Keep unknown configurations as possible paths, but skip
+// disabled literal branches. Never expand computed include names.
+fn literal_includes(view: &View, src: &[u8]) -> Vec<(usize, String)> {
+    if !src.contains(&b'#') {
+        return Vec::new();
+    }
+    let parsed;
+    let tree = if view.original {
+        &view.tree
+    } else if let Some(tree) = &view.directives {
+        tree
+    } else {
+        let Some(tree) = Parser::new(unsafe { tree_sitter_c() }).parse(src) else {
+            return Vec::new();
+        };
+        parsed = tree;
+        &parsed
+    };
+    let mut stack = unsafe { ts_tree_root_node(tree.0) }.children();
+    let mut includes = Vec::new();
+    while let Some(node) = stack.pop() {
+        match node.ty() {
+            b"preproc_include" if !node.has_error() => {
+                if let Some(path) = node
+                    .field(b"path")
+                    .filter(|p| matches!(p.ty(), b"string_literal" | b"system_lib_string"))
+                {
+                    includes.push((line(node), text(path, src).to_owned()));
+                }
+            }
+            b"preproc_if" | b"preproc_elif" => {
+                let condition = node.field(b"condition").map(|n| n.text(src));
+                if condition == Some(b"0") {
+                    stack.extend(node.field(b"alternative"));
+                } else {
+                    stack.extend(node.children().into_iter().filter(|n| {
+                        condition != Some(b"1")
+                            || !matches!(n.ty(), b"preproc_else" | b"preproc_elif")
+                    }));
+                }
+            }
+            b"preproc_ifdef" | b"preproc_else" => stack.extend(node.children()),
+            _ => {}
+        }
+    }
+    includes.reverse();
+    includes
 }
 
 // A static prototype also gives a later definition internal linkage.

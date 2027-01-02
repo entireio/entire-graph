@@ -166,7 +166,7 @@ impl<'a> Index<'a> {
                 aliases::Aliases::default()
             },
             forwarders: if inv.full && crate::next::use_family("C") {
-                forwarders::Forwarders::new(&inv.files)
+                forwarders::Forwarders::new(&inv.files, crate::next::selected("C"))
             } else {
                 forwarders::Forwarders::default()
             },

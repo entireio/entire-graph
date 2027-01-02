@@ -15,11 +15,13 @@ pub(super) struct Forwarders<'a> {
     // lookup rather than choosing a macro according to repository order.
     definitions: HashMap<&'a str, Option<&'a Symbol>>,
     units: HashMap<&'a str, Unit<'a>>,
+    include_names: HashMap<&'a str, Vec<&'a str>>,
 }
 
 struct Unit<'a> {
     file: &'a File,
     facts: OnceLock<Box<Directives>>,
+    includes: OnceLock<Vec<(usize, Box<str>)>>,
 }
 
 #[derive(Default)]
@@ -179,16 +181,22 @@ fn directive(line: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 impl<'a> Forwarders<'a> {
-    pub(super) fn new(files: &'a [File]) -> Self {
+    pub(super) fn new(files: &'a [File], macros: bool) -> Self {
         let mut result = Self::default();
+        // Direct family tests use the linkage index even with routing off.
+        // Macro expansion, like alias lookup, requires an explicit selection.
         for file in files.iter().filter(|f| f.language == "C") {
             result.units.insert(
                 &file.path,
                 Unit {
                     file,
                     facts: OnceLock::new(),
+                    includes: OnceLock::new(),
                 },
             );
+            if !macros {
+                continue;
+            }
             for s in file.symbols.iter().filter(|s| {
                 s.kind == "macro"
                     && s.signature
@@ -200,6 +208,17 @@ impl<'a> Forwarders<'a> {
                     .entry(&s.name)
                     .and_modify(|v| *v = None)
                     .or_insert(Some(s));
+            }
+        }
+        if result.units.values().any(|unit| {
+            unit.file
+                .facts
+                .as_deref()
+                .is_some_and(|f| f.c_includes.is_some())
+        }) {
+            for &path in result.units.keys() {
+                let name = path.rsplit_once('/').map_or(path, |(_, file)| file);
+                result.include_names.entry(name).or_default().push(path);
             }
         }
         // An object-like definition sharing a function macro name can also
@@ -367,7 +386,78 @@ impl<'a> Forwarders<'a> {
             .and_then(|unit| unit.file.facts.as_deref())
             .and_then(|facts| facts.c_internal.as_deref())
             .is_some_and(|names| names.binary_search(&to.name).is_ok());
-        !internal || self.visible(from, to)
+        if !internal {
+            return true;
+        }
+
+        // Function linkage and macro expansion have different visibility
+        // rules. Follow literal includes transitively, even through guarded
+        // headers. Visit each file once, including in cycles.
+        let mut seen = std::collections::HashSet::from([from.file_path.as_str()]);
+        let mut pending = vec![(from.file_path.as_str(), from.start_line)];
+        while let Some((path, before)) = pending.pop() {
+            let Some(unit) = self.units.get(path) else {
+                continue;
+            };
+            let includes = unit.includes.get_or_init(|| {
+                unit.file
+                    .facts
+                    .as_deref()
+                    .and_then(|f| f.c_includes.as_deref())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|(line, raw)| {
+                        Some((*line, self.function_header(path, raw)?.into()))
+                    })
+                    .collect()
+            });
+            for (line, header) in includes {
+                let header = header.as_ref();
+                if *line >= before {
+                    break;
+                }
+                if header == to.file_path {
+                    return true;
+                }
+                if seen.insert(header) {
+                    pending.push((header, usize::MAX));
+                }
+            }
+        }
+        false
+    }
+
+    fn function_header(&self, path: &str, raw: &str) -> Option<&'a str> {
+        use super::super::clean_path;
+        let name = raw.get(1..raw.len().checked_sub(1)?)?;
+        if name.is_empty() || name.starts_with('/') {
+            return None;
+        }
+        if raw.starts_with('"') {
+            let parent = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            let local = clean_path(parent, name);
+            if let Some((&path, _)) = self.units.get_key_value(local.as_str()) {
+                return Some(path);
+            }
+        }
+        let conventional = clean_path("include", name);
+        if let Some((&path, _)) = self.units.get_key_value(conventional.as_str()) {
+            return Some(path);
+        }
+        // Without a configured search path, require a unique match for
+        // the complete include spelling under an indexed directory.
+        let name = clean_path("", name);
+        let mut matches = self
+            .include_names
+            .get(name.rsplit('/').next()?)?
+            .iter()
+            .copied()
+            .filter(|path| {
+                path.strip_suffix(name.as_str())
+                    .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'))
+            });
+        let found = matches.next()?;
+        matches.next().is_none().then_some(found)
     }
 
     // Direct include or one facade. Never fall back to a basename match.
@@ -594,7 +684,7 @@ int after(void) { return REQUEST(5); }
         crate::populate(&mut inv);
         let modules = Modules::new(&inv);
         let mut index = Index::new(&inv, &modules.type_imports.cpp);
-        index.forwarders = Forwarders::new(&inv.files);
+        index.forwarders = Forwarders::new(&inv.files, true);
         let resolver = Resolver {
             index: &index,
             supers: &Default::default(),
