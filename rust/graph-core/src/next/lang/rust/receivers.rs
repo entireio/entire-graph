@@ -883,6 +883,7 @@ struct Syntax {
     bound: Vec<(usize, usize, Vec<String>, Built)>,
     unread: Vec<Range<usize>>,
     macros: Vec<String>,
+    local_macros: Vec<String>,
     shadowable: Vec<(Range<usize>, String)>,
 }
 
@@ -1250,6 +1251,11 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
 
     let macros = standard.defined;
     Syntax {
+        local_macros: standard
+            .local
+            .into_iter()
+            .map(|(_, name, _)| name)
+            .collect(),
         places,
         associated,
         nonlocal_calls,
@@ -1269,6 +1275,46 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
         macros,
         shadowable,
     }
+}
+
+/// The same walk supplies both the shadow check and its cache dependencies.
+/// Keep block definitions too. A change in export visibility can promote a
+/// name without changing its spelling. Count each file once per name.
+pub(crate) fn macro_definitions(
+    file: &File,
+    budget: Option<&(u64, String)>,
+) -> Option<Vec<(String, bool)>> {
+    fn names(sites: &Syntax) -> Vec<(String, bool)> {
+        let mut names = std::collections::BTreeMap::new();
+        for name in &sites.local_macros {
+            names.insert(name, false);
+        }
+        for name in &sites.macros {
+            names.insert(name, true);
+        }
+        names
+            .into_iter()
+            .map(|(n, visible)| (n.clone(), visible))
+            .collect()
+    }
+    if let Some(slot) = file.facts.as_ref().and_then(|facts| facts.rust.as_ref()) {
+        let guard = slot
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(sites) = guard.as_ref() {
+            return Some(names(sites));
+        }
+    }
+    // A restored declaration can lack its resolution fragment. Some
+    // receiver projections also require workspace information at link time.
+    let source = String::from_utf8_lossy(&file.content);
+    let tree = receiver_tree(file, &source, budget).ok()?;
+    Some(names(&read(
+        unsafe { ts_tree_root_node(tree.0) },
+        &source,
+        file,
+    )))
 }
 
 /// The facts of one Rust file. `module` is the file's module path from its
@@ -1319,6 +1365,7 @@ pub(crate) fn facts(
         bound,
         mut unread,
         macros,
+        local_macros: _,
         mut shadowable,
     } = sites;
     let scopes = Scopes {
