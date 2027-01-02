@@ -826,13 +826,19 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
         let edge = "CALLS hr.run length name_only".to_owned();
         assert!(rows.contains(&edge), "{path} {rows:?}");
         // Another file can run with the same schema selected.
-        if dialect == "postgresql" {
-            let rows = bind(&[(path, &own), (&other, &run)], true).0;
-            assert!(rows.contains(&edge), "{path} {rows:?}");
-        }
+        let rows = bind(&[(path, &own), (&other, &run)], true).0;
+        assert!(rows.contains(&edge), "{path} {rows:?}");
     }
     let sql = "CREATE TABLE hr.pg_class (id int);\nCREATE VIEW hr.v AS SELECT id FROM pg_class;";
     assert!(edges(&[("postgresql/a.sql", sql)], true).is_empty());
+    // Only MariaDB has this one, so MySQL runs the function of the repository.
+    let (own, run) = (
+        routine("mysql", "nvl", "1"),
+        routine("mysql", "run", "nvl()"),
+    );
+    let rows = bind(&[("mysql/a.sql", &own), ("mysql/b.sql", &run)], true).0;
+    let calls = ["CALLS run nvl name_only", "DATA_FLOWS nvl run name_only"];
+    assert_eq!(rows, calls);
     // The list for MySQL covers all its versions, and not every one has all.
     let sql = routine("mysql", "hr.length", "1") + &routine("mysql", "hr.run", "length()");
     let rows = bind(&[("mysql/a.sql", &sql)], true).0;
