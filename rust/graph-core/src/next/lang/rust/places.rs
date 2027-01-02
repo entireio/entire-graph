@@ -272,7 +272,7 @@ impl Index {
                         _ => Self::Unknown,
                     };
                     return match (root, v.steps.as_slice()) {
-                        (v, []) => v,
+                        (v, steps) if only_borrows(steps) => v,
                         (Self::Range, [Step::Element]) => Self::Position,
                         (Self::Sequence, [Step::Call(name, _)]) if name == "len" => Self::Position,
                         _ => Self::place(Root::Local(i)),
@@ -329,6 +329,10 @@ pub(crate) enum Step {
         mutable: bool,
     },
     Deref,
+}
+
+fn only_borrows(steps: &[Step]) -> bool {
+    steps.iter().all(|s| matches!(s, Step::Borrow { .. }))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1509,7 +1513,10 @@ impl Places {
                             });
                             callee.field(b"value")?
                         }
-                        b"identifier" if steps.is_empty() => {
+                        // Borrows wrap the result without changing which
+                        // function the bare name resolves to.
+                        b"identifier" if only_borrows(&steps) => {
+                            steps.reverse();
                             let root = Root::Factory(text(callee, src)?, callee.start(), cx.scope);
                             return Some(Value { root, steps });
                         }
@@ -1531,7 +1538,7 @@ impl Places {
                         b"identifier" => Root::Name(text(n, src)?, n.start(), cx.scope),
                         b"self" => Root::Type(cx.around.own?),
                         b"integer_literal" | b"range_expression" | b"binary_expression"
-                            if steps.is_empty() =>
+                            if only_borrows(&steps) =>
                         {
                             Root::Index(Index::read(n, src, cx, 0))
                         }

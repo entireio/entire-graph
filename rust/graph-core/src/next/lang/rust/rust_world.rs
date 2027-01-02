@@ -326,6 +326,15 @@ impl Val {
         self
     }
 
+    fn collection(&self) -> Option<&'static str> {
+        match self {
+            Self::Held(Holder::Many(name), _)
+            | Self::Composite(Shape::Wrapper(Holder::Many(name)), _) => Some(name),
+            Self::Composite(Shape::Array | Shape::Slice, _) => Some("[]"),
+            _ => None,
+        }
+    }
+
     fn borrowed(self, mutable: bool) -> Self {
         Self::Composite(Shape::Reference { mutable }, vec![self].into())
     }
@@ -2774,13 +2783,19 @@ impl<'r> Resolver<'r> {
         }
         let (mut ty, mut through) = match facts.places.origin(value)? {
             Origin::Returned(index) => {
-                // Only concrete results need the type arguments for default
-                // selection. Keep trait objects on their existing chain path.
+                // Keep declared collection results for element projection.
+                // The chain pass handles direct concrete calls, but does
+                // not follow a borrow around the returned value.
                 let result = self.value(file, facts, index);
-                if !matches!(&*result, Val::Type(..)) {
+                if !matches!(&*result, Val::Type(..)) && result.collection().is_none() {
                     return None;
                 }
-                ((*result).clone(), Through::Result)
+                let through = if matches!(value.steps.first(), Some(Step::Borrow { .. })) {
+                    Through::Local
+                } else {
+                    Through::Result
+                };
+                ((*result).clone(), through)
             }
             Origin::Type(index) => ((*self.value(file, facts, index)).clone(), Through::Local),
             Origin::Value(value) => self.receiver_value(file, facts, value, depth + 1)?,
@@ -2984,14 +2999,13 @@ impl<'r> Resolver<'r> {
         // A trait method can win before the standard iterator (including
         // before autoderef to a slice). Compare the whole collection type,
         // with its arguments, before projecting it to its element.
-        if matches!(
-            ty,
-            Val::Held(Holder::Many(_), _)
-                | Val::Composite(
-                    Shape::Array | Shape::Slice | Shape::Wrapper(Holder::Many(_)),
-                    _
-                )
-        ) {
+        if let Some(collection) = ty.collection() {
+            // A set or heap cannot expose mutable keys. Any iter_mut
+            // on those types comes from elsewhere.
+            if name == "iter_mut" && !matches!(collection, "[]" | "Vec" | "VecDeque" | "LinkedList")
+            {
+                return None;
+            }
             if let Some((patterns, visible, receiver)) = competitors {
                 let candidates = receiver.iterator_candidates(&ty, name);
                 let mut budget = MAX_TRAITS;

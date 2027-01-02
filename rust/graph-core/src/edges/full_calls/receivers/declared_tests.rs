@@ -6758,6 +6758,82 @@ impl<T> Iter for Vec<T> { fn iter(self) -> std::option::IntoIter<()> { None.into
 }
 
 #[test]
+fn rust_loop_borrows_preserve_factory_results_and_shadowing() {
+    let lib = b"
+struct Item;
+impl Item { fn run(&self) {} }
+trait Save { fn save(&self) {} }
+impl Save for Item {}
+struct Other;
+impl Other { fn save(&self) {} fn run(&self) {} }
+fn make() -> Item { Item }
+fn items() -> Vec<Item> { vec![Item] }
+fn borrowed() { let v = &make(); v.run(); v.save(); }
+fn nested() { let v = &(&mut make()); v.save(); }
+fn shared() { for v in &items() { v.run(); } }
+fn mutable() { for v in &mut items() { v.run(); } }
+fn alias() { let xs = &items(); for v in xs { v.run(); } }
+fn position(xs: Vec<Item>) { let n = &0usize; xs[*n].run(); }
+fn shadow(make: fn() -> Other) { let v = &make(); v.save(); }
+fn hidden(items: fn() -> Vec<Other>) { for v in &items() { v.run(); } }
+";
+    let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib)];
+    for caller in ["borrowed", "shared", "mutable", "alias", "position"] {
+        assert_eq!(
+            rust_targets(sources, caller, "run"),
+            ["Item.run"],
+            "{caller}"
+        );
+    }
+    for caller in ["borrowed", "nested"] {
+        assert_eq!(
+            rust_targets(sources, caller, "save"),
+            ["Save.save"],
+            "{caller}"
+        );
+    }
+    assert!(rust_targets(sources, "shadow", "save").is_empty());
+    assert!(rust_targets(sources, "hidden", "run").is_empty());
+}
+
+#[test]
+fn rust_loop_mutable_iteration_requires_a_standard_mutable_iterator() {
+    for collection in [
+        "HashSet",
+        "BTreeSet",
+        "BinaryHeap",
+        "VecDeque",
+        "LinkedList",
+    ] {
+        let lib = format!(
+            "
+use std::collections::{collection};
+struct Item;
+impl Item {{ fn ping(&self) {{}} }}
+trait Iter {{ fn iter_mut(&mut self) -> std::option::IntoIter<()>; }}
+impl<T> Iter for {collection}<T> {{
+    fn iter_mut(&mut self) -> std::option::IntoIter<()> {{ None.into_iter() }}
+}}
+fn read(xs: {collection}<Item>) {{ for x in xs.iter() {{ x.ping(); }} }}
+fn write(mut xs: {collection}<Item>) {{ for x in xs.iter_mut() {{ x.ping(); }} }}
+"
+        );
+        let sources: &[(&str, &[u8])] = &[("src/lib.rs", lib.as_bytes())];
+        assert_eq!(
+            rust_targets(sources, "read", "ping"),
+            ["Item.ping"],
+            "{collection}"
+        );
+        let calls = rust_targets(sources, "write", "ping");
+        if matches!(collection, "VecDeque" | "LinkedList") {
+            assert_eq!(calls, ["Item.ping"], "{collection}");
+        } else {
+            assert!(calls.is_empty(), "{collection}");
+        }
+    }
+}
+
+#[test]
 fn rust_loop_standard_iterator_follows_receiver_order() {
     for (collection, target, method, receiver, standard) in [
         ("VecDeque", "", "iter", "&self", true),
