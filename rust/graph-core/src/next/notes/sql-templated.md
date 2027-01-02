@@ -195,6 +195,26 @@ Damage that stays undetected, because the result is a valid template:
 - a misspelled variable, macro name or Jinja test
 - `as` misspelled before a `{{ }}`
 
+**Go templates.** `{{ .Schema }}`, `{{ if .Extra }}` and `{{ $id }}` are tags of
+Go's `text/template`, which SQL files outside dbt often hold. They are no Jinja,
+so the file reports `E_PARSE_ERROR`, and the SQL around the tags is still read.
+Such a file is no dbt model, even in a folder `models`, unless it lies in a dbt
+project or also calls `ref`, `source`, `function` or `config`.
+
+## Time
+
+Every scan over a file takes a number of steps that is linear in its size, also
+when each of its tags is broken. Two limits make that so, and only damaged
+templates reach them:
+
+- A string may reach over the tags after it. `tag_end` has eight steps for each
+  byte of the text. After that a tag ends at the next one at the latest and is
+  reported as not closed.
+- The arguments of a call are read for 4096 bytes, strings included.
+
+`hostile_templates_take_linear_steps` counts the steps at two sizes. A new scan
+that can start over for each tag has to call `work` and needs a case there.
+
 `jinja.rs` avoids `matches!(self.peek(), Token::Name(_))` in `name`. With rustc
 1.91.1 it was false for a name from `-C opt-level=2` on, and right below that.
 

@@ -42,8 +42,26 @@ pub(super) fn word(text: &[u8]) -> &[u8] {
     &text[..size]
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The bytes and items that the scans of this module and its parent visit.
+    pub(super) static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count the steps of a scan, so that a test can bound them.
+pub(super) fn work(_steps: usize) {
+    #[cfg(test)]
+    WORK.with(|w| w.set(w.get() + _steps));
+}
+
 /// The end of a Jinja string that starts at `i`.
 pub(super) fn string_end(src: &[u8], i: usize) -> Option<usize> {
+    let end = string_close(src, i);
+    work(end.unwrap_or(src.len()).saturating_sub(i));
+    end
+}
+
+fn string_close(src: &[u8], i: usize) -> Option<usize> {
     let mut j = i + 1;
     while j < src.len() {
         match src[j] {
@@ -63,21 +81,45 @@ fn opens(src: &[u8], i: usize) -> bool {
 /// Where the content ends, where the tag ends, and whether its strings and
 /// brackets were complete. A delimiter inside them belongs to the content.
 /// None when nothing closes the tag before the next one.
-pub(super) fn tag_end(src: &[u8], open: usize, close: &[u8]) -> Option<(usize, usize, bool)> {
+///
+/// A string can reach over the tags after it, and each of those is then read
+/// again: with `{{ a \'` on every line, every string runs to the end of the
+/// file. So the callers share `steps` between the tags of a text. Once they are
+/// used up, no tag reaches over the next one.
+pub(super) fn tag_end(
+    src: &[u8],
+    open: usize,
+    close: &[u8],
+    steps: &mut usize,
+) -> Option<(usize, usize, bool)> {
+    let src = if *steps == 0 {
+        let next = (open..src.len()).find(|i| opens(src, *i));
+        &src[..next.unwrap_or(src.len())]
+    } else {
+        src
+    };
     let content = |i: usize| i - usize::from(i > open && matches!(src[i - 1], b'-' | b'+'));
     let mut brackets = Vec::new();
     let mut i = open;
+    let mut spend = |bytes: usize| {
+        work(bytes);
+        *steps = steps.saturating_sub(bytes);
+    };
     while i < src.len() {
         if brackets.is_empty() && src[i..].starts_with(close) {
+            spend(i - open);
             return Some((content(i), i + close.len(), true));
         }
         match src[i] {
-            b'\'' | b'"' => match string_end(src, i) {
+            b'\'' | b'"' => match string_close(src, i) {
                 Some(end) => {
                     i = end;
                     continue;
                 }
-                None => break,
+                None => {
+                    spend(src.len() - i);
+                    break;
+                }
             },
             b'{' if opens(src, i) => break,
             b'(' => brackets.push(b')'),
@@ -88,6 +130,7 @@ pub(super) fn tag_end(src: &[u8], open: usize, close: &[u8]) -> Option<(usize, u
         }
         i += 1;
     }
+    spend(i - open);
     // Something is missing. Take the next delimiter as the end.
     (open..src.len())
         .take_while(|i| !opens(src, *i))
@@ -171,8 +214,6 @@ fn block(keyword: &[u8]) -> bool {
     )
 }
 
-/// The tags of a text, and what is wrong with them. A text without a single
-/// whole tag is no template unless something in it can only be one.
 /// Whether Oracle's `MLE LANGUAGE JAVASCRIPT [PURE]` ends the text. The braces
 /// after it hold the source of a routine, and no template. Every tag asks, so
 /// look back a fixed distance only.
@@ -187,13 +228,25 @@ fn introduces_source(text: &[u8]) -> bool {
     next(b"language") && next(b"mle")
 }
 
+/// How many steps `tag_end` has for a text. Without a backslash before a quote
+/// no more than three tags read the same byte, so only damage of that kind
+/// uses them up.
+pub(super) fn steps(text: &[u8]) -> usize {
+    8 * text.len()
+}
+
+/// The tags of a text, and what is wrong with them. A text without a single
+/// whole tag is no template unless something in it can only be one.
 pub(super) fn read(src: &str) -> Template {
     let bytes = src.as_bytes();
+    let mut steps = steps(bytes);
     let mut out = Template::default();
     let (mut i, mut raw) = (0, None);
     let mut comments = true;
     // Whether anything but a broken tag in quotes was found.
     let mut certain = false;
+    // Whether any `}}` may still follow.
+    let mut closes = true;
     while i + 1 < bytes.len() {
         if !opens(bytes, i) {
             i += 1;
@@ -202,7 +255,10 @@ pub(super) fn read(src: &str) -> Template {
         let start = i;
         if bytes[i + 1] == b'{' && introduces_source(&bytes[..start]) {
             // The first closing braces end it, whatever its quotes say.
-            i = src[start..].find("}}").map_or(start + 2, |n| start + n + 2);
+            let end = closes.then(|| src[start..].find("}}")).flatten();
+            work(end.unwrap_or(if closes { src.len() - start } else { 0 }));
+            closes = end.is_some();
+            i = end.map_or(start + 2, |n| start + n + 2);
             continue;
         }
         let (mut kind, close) = match bytes[i + 1] {
@@ -216,7 +272,7 @@ pub(super) fn read(src: &str) -> Template {
             from += 1;
         }
         let end = if kind != TagKind::Comment {
-            tag_end(bytes, from, close)
+            tag_end(bytes, from, close, &mut steps)
         } else if raw.is_some() || !comments {
             continue;
         } else {
@@ -322,6 +378,9 @@ pub(super) fn blocks(
 ) -> std::collections::HashMap<usize, Block> {
     let mut out = std::collections::HashMap::new();
     let mut open: Vec<(usize, &str)> = Vec::new();
+    // How many blocks of a kind are open. An end that fits none of them must
+    // not look through all.
+    let mut kinds: std::collections::HashMap<&str, usize> = Default::default();
     for (i, tag) in tags.iter().enumerate() {
         if tag.kind != TagKind::Statement {
             continue;
@@ -330,11 +389,21 @@ pub(super) fn blocks(
         let keyword = &text[..word(text.as_bytes()).len()];
         let top = open.last().copied();
         if let Some(name) = keyword.strip_prefix("end").filter(|n| block(n.as_bytes())) {
-            let Some(at) = open.iter().rposition(|(_, k)| *k == name) else {
+            let some = kinds.get(name).is_some_and(|n| *n > 0);
+            let at = some.then(|| {
+                open.iter().rposition(|(_, k)| {
+                    work(1);
+                    *k == name
+                })
+            });
+            let Some(at) = at.flatten() else {
                 damage.push((tag.span.start, format!("{keyword} without {name}")));
                 continue;
             };
             for (n, (start, keyword)) in open.drain(at..).enumerate() {
+                if let Some(n) = kinds.get_mut(keyword) {
+                    *n -= 1;
+                }
                 if n > 0 {
                     let problem = format!("{keyword} without end{keyword}");
                     damage.push((tags[start].span.start, problem));
@@ -353,6 +422,7 @@ pub(super) fn blocks(
             }
         } else if block(keyword.as_bytes()) && !(keyword == "set" && assigns(text)) {
             open.push((i, keyword));
+            *kinds.entry(keyword).or_default() += 1;
             out.insert(
                 i,
                 Block {
