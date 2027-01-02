@@ -301,8 +301,16 @@ fn the_callers_schema_counts_only_where_the_dialect_searches_it() {
             expected.ends_with('?'),
             "{dialect:?}"
         );
-        // The only one of its name is certain.
-        assert_eq!(resolve(dialect, &[&near], "fn"), ["hr.fn"], "{dialect:?}");
+        // The only one of its name is certain where the names of the system are
+        // known, or the caller's schema comes first.
+        let known = matches!(dialect, PostgreSql | Generic) || !expected.ends_with('?');
+        let only = if known { "hr.fn" } else { "hr.fn?" };
+        assert_eq!(resolve(dialect, &[&near], "fn"), [only], "{dialect:?}");
+        // So is one in another schema, but only in PostgreSQL.
+        let elsewhere = function("hr.fn") + &function("x.run");
+        for hit in resolve(dialect, &[&elsewhere], "fn") {
+            assert_eq!(hit == "hr.fn", dialect == PostgreSql, "{dialect:?} {hit}");
+        }
     }
 }
 
@@ -677,7 +685,9 @@ fn many_definitions_of_one_name_stay_cheap() {
 fn names_on_one_line_take_work_that_grows_with_it() {
     for dialect in [Generic, SqlServer] {
         let rules = Rules::of(dialect);
-        for piece in ["a @ ", "a, ", "go ", "go 5 ", "a go\n", "go\na ", "1 a ", "é "] {
+        for piece in [
+            "a @ ", "a, ", "go ", "go 5 ", "a go\n", "go\na ", "1 a ", "é ",
+        ] {
             assert_linear(piece, 4, |text| {
                 sites(&format!("SELECT {text}"), &rules);
             });
@@ -716,7 +726,13 @@ fn only_a_line_with_go_alone_ends_a_batch() {
     let called = |sql: &str| {
         let calls = sites(sql, &Rules::of(SqlServer)).into_iter();
         calls
-            .map(|p| p.parts.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("."))
+            .map(|p| {
+                p.parts
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(".")
+            })
             .collect::<Vec<_>>()
     };
     for sql in ["SELECT 1\nGO\nhr.p @x", "SELECT 1\n go 5 \n\n hr.p @x"] {

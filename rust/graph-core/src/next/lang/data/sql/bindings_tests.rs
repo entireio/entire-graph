@@ -811,3 +811,60 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
         );
     }
 }
+
+#[test]
+fn a_name_alone_is_never_certain_without_the_names_of_the_system() {
+    let sql = function("hr.length", "1")
+        + &function("hr.fn", "2")
+        + &function("other.run", "length(1)")
+        + &function("other.run2", "fn()");
+    for dialect in [
+        "bigquery",
+        "duckdb",
+        "trino",
+        "databricks",
+        "db2",
+        "hive",
+        "redshift",
+        "cockroachdb",
+    ] {
+        // DuckDB has macros, and a view that calls them.
+        let macros = "CREATE MACRO hr.length(a) AS 1;\nCREATE MACRO hr.fn() AS 2;\n\
+            CREATE VIEW other.run AS SELECT length(1);\nCREATE VIEW other.run2 AS SELECT fn();";
+        let sql = if dialect == "duckdb" { macros } else { &sql };
+        let rows = bind(&[(&format!("{dialect}/a.sql"), sql)], true).0;
+        assert!(
+            rows.iter().all(|r| !r.ends_with(" exact")),
+            "{dialect} {rows:?}"
+        );
+        // The calls are still there.
+        let found = |to: &str| rows.contains(&format!("CALLS {to} name_only"));
+        assert!(
+            found("other.run hr.length") && found("other.run2 hr.fn"),
+            "{dialect} {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn bigquery_wants_the_dataset_of_a_function() {
+    let (fns, set) = (function("hr.fn", "1"), "SET @@dataset_id = 'hr';\n");
+    for (before, caller, expected) in [
+        ("", "other.run", "name_only"),
+        (set, "other.run", "name_only"),
+        (set, "hr.run", "exact"),
+        // This one is created in the dataset that the statement selects.
+        (set, "run", "exact"),
+    ] {
+        let sql = format!("{fns}{before}{}", function(caller, "fn()"));
+        let rows = bind(&[("bigquery/a.sql", &sql)], true).0;
+        let edge = format!("CALLS {caller} hr.fn {expected}");
+        assert!(rows.contains(&edge), "{before} {caller} {rows:?}");
+    }
+    let sql = fns + &function("other.run", "hr.fn()");
+    let rows = bind(&[("bigquery/a.sql", &sql)], true).0;
+    assert!(
+        rows.contains(&"CALLS other.run hr.fn exact".into()),
+        "{rows:?}"
+    );
+}
