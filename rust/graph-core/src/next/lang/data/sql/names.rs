@@ -1680,6 +1680,13 @@ impl<'a> Facts<'a> {
         self.selected[..i].last()?.1.as_ref()
     }
 
+    /// Whether CALL stands before `at`. It runs a procedure, and the lists of what
+    /// the system defines hold functions.
+    fn runs(&self, at: usize) -> bool {
+        let before = self.file.content.get(..at).unwrap_or_default();
+        last_word(before).1.eq_ignore_ascii_case(b"call")
+    }
+
     /// The database in force, if the text selects one.
     fn database(&self, at: usize) -> Option<&Segment> {
         let i = self.databases.partition_point(|(from, _)| *from <= at);
@@ -2947,6 +2954,13 @@ impl<'a> Index<'a> {
             }
         }
         if rules.strict && !scopes.is_empty() || at.owner.is_none() && selected.is_some() {
+            return found;
+        }
+        // MySQL has no path, so a name that it defines never means a routine of
+        // another database.
+        let mysql = matches!(rules.dialect, SqlDialect::MySql | SqlDialect::MariaDb);
+        let runs = facts.is_some_and(|f| f.runs(at.at));
+        if mysql && supplied != Supplied::No && !runs {
             return found;
         }
         // A role or database setting can put any schema on the search path.

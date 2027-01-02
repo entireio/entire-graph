@@ -915,3 +915,29 @@ fn bigquery_wants_the_dataset_of_a_function() {
         "{rows:?}"
     );
 }
+
+#[test]
+fn a_mysql_function_of_the_system_is_never_one_of_another_database() {
+    for dialect in ["mysql", "mariadb"] {
+        let (a, b) = (format!("{dialect}/a.sql"), format!("{dialect}/b.sql"));
+        let edges = |to: &str, call: &str| {
+            let (own, run) = (routine("mysql", to, "1"), routine("mysql", "run", call));
+            let one = bind(&[(&a, &(own.clone() + &run))], true).0;
+            let two = bind(&[(&a, &own), (&b, &run)], true).0;
+            assert_eq!(one, two, "{dialect} {to}");
+            one
+        };
+        for name in ["length", "upper", "LENGTH"] {
+            assert!(edges(&format!("app.{name}"), &format!("{name}()")).is_empty());
+        }
+        // Without a database it can be the one that the caller is created in.
+        assert!(edges("nvl", "nvl()").contains(&"CALLS run nvl name_only".into()));
+        // No system function has this name.
+        assert!(edges("app.fn", "fn()").contains(&"CALLS run app.fn name_only".into()));
+        // CALL never means a function.
+        let procedure = |name: &str, body: &str| format!("CREATE PROCEDURE {name}() {body};\n");
+        let sql = procedure("app.length", "SELECT 1") + &procedure("run", "CALL length()");
+        let rows = bind(&[(&a, &sql)], true).0;
+        assert_eq!(rows, ["CALLS run app.length name_only"], "{dialect}");
+    }
+}
