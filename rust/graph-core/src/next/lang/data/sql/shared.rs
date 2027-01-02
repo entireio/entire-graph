@@ -35,6 +35,24 @@ pub(super) fn assert_linear(piece: &str, limit: usize, run: impl Fn(&str)) {
     }
 }
 
+/// Every text of up to `len` of these pieces, to compare a fast scan with a
+/// plain one.
+#[cfg(test)]
+pub(super) fn texts(pieces: &[&str], len: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..len {
+        let last = all.len();
+        for i in from..last {
+            for piece in pieces {
+                all.push(format!("{}{piece}", all[i]));
+            }
+        }
+        from = last;
+    }
+    all
+}
+
 pub(super) fn blank(bytes: &mut [u8]) {
     for c in bytes {
         if *c != b'\n' && *c != b'\r' {

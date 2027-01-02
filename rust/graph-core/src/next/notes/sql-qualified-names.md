@@ -276,6 +276,13 @@ A search of 15 grammars finds 971 rules that hold a qualified name. Most are
 nothing of their own here: a definition is found by its symbol, and the other
 statements are no dependencies.
 
+## Time
+
+A file can be one line with any number of names, and a list can open any number
+of brackets that nothing closes. So no name reads more than the two words before
+it to find a `GO`, and a bracket without an end answers for those behind it.
+The tests count steps at two sizes and do not measure time.
+
 ## Hooks for a dialect
 
 All of this runs on the data route only. `RULES` is the dialect's `SqlRules`, and
