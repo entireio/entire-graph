@@ -816,7 +816,7 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
         );
     }
     // An overload without a schema is in the first one that its session searches.
-    for dialect in ["postgresql"] {
+    for dialect in ["postgresql", "mysql"] {
         let (own, run) = (
             routine(dialect, "length", "1"),
             routine(dialect, "hr.run", "length()"),
@@ -833,6 +833,15 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
     }
     let sql = "CREATE TABLE hr.pg_class (id int);\nCREATE VIEW hr.v AS SELECT id FROM pg_class;";
     assert!(edges(&[("postgresql/a.sql", sql)], true).is_empty());
+    // The list for MySQL covers all its versions, and not every one has all.
+    let sql = routine("mysql", "hr.length", "1") + &routine("mysql", "hr.run", "length()");
+    let rows = bind(&[("mysql/a.sql", &sql)], true).0;
+    assert!(
+        rows.contains(&"CALLS hr.run hr.length name_only".into()),
+        "{rows:?}"
+    );
+    let sql = routine("mysql", "app.length", "1") + &routine("mysql", "hr.run", "length()");
+    assert!(bind(&[("mysql/a.sql", &sql)], true).0.is_empty());
     // These have no list of their own, so the name alone decides nothing.
     let sql = function("hr.length", "1") + &function("hr.run", "length()");
     for path in ["redshift/a.sql", "generic/a.sql"] {

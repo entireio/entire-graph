@@ -1,7 +1,7 @@
 //! Where each dialect looks for a bare name, and the names it defines itself.
 //! The sources are in `notes/sql-qualified-names.md`.
 use super::SqlDialect;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// What the schema of the calling object means for a bare name.
@@ -59,10 +59,12 @@ pub(super) fn supplied(dialect: SqlDialect, name: &str, call: bool) -> Supplied 
             None => Supplied::No,
         }
     };
+    let mysql = || call && MYSQL.contains(name.to_ascii_uppercase().as_str());
     let (found, if_found) = match dialect {
         PostgreSql => return postgresql(),
+        MySql | MariaDb => (mysql(), Supplied::Yes),
         CockroachDb | Redshift => (postgresql() != Supplied::No, Supplied::Perhaps),
-        Generic => (postgresql() != Supplied::No, Supplied::Perhaps),
+        Generic => (postgresql() != Supplied::No || mysql(), Supplied::Perhaps),
         _ => (false, Supplied::No),
     };
     if found {
@@ -96,6 +98,19 @@ static POSTGRESQL: LazyLock<Names> = LazyLock::new(|| {
     }
 });
 
+/// The functions of MySQL and MariaDB, of any version, from the reader's rules.
+static MYSQL: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    let lines = include_str!("mysql.rules").lines();
+    let names = |line: &'static str| {
+        line.strip_prefix("@native ")
+            .or_else(|| line.strip_prefix("@function "))
+    };
+    lines
+        .filter_map(names)
+        .flat_map(str::split_whitespace)
+        .collect()
+});
+
 #[test]
 fn the_lists_hold_functions_and_relations() {
     use Supplied::*;
@@ -109,6 +124,8 @@ fn the_lists_hold_functions_and_relations() {
         // Version 18 is the first, and version 14 the last.
         (SqlDialect::PostgreSql, "uuidv7", true, Perhaps),
         (SqlDialect::PostgreSql, "pg_start_backup", true, Perhaps),
+        (SqlDialect::MariaDb, "length", true, Yes),
+        (SqlDialect::MySql, "Now", true, Yes),
         (SqlDialect::Redshift, "now", true, Perhaps),
         (SqlDialect::Generic, "now", true, Perhaps),
         (SqlDialect::Oracle, "now", true, No),
