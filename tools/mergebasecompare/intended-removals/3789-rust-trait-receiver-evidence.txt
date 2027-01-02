@@ -1,0 +1,1 @@
+cases/rust-trait-receiver-evidence full relation CALLS Rust:src/lib.rs:function:invalid -> Rust:src/lib.rs:method:Item.other # Item.other has no self parameter. Only the path call names this function.

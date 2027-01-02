@@ -1,0 +1,28 @@
+fixture-archive v1
+file "src/lib.rs" 1130
+pub struct Slots<const N: usize, T = u8, U = u16>(pub [T; N], pub U);
+impl Slots<3, u8, u16> { pub fn pick(&self) -> u8 { 3 } }
+impl Slots<4, u8, u16> { pub fn pick(&self) -> u8 { 4 } }
+pub fn three(x: &Slots<3>) -> u8 { x.pick() }
+pub fn four(x: &Slots<4, u8>) -> u8 { x.pick() }
+
+pub trait Read { fn read(&self) -> u8; }
+impl Read for u8 { fn read(&self) -> u8 { 8 } }
+impl Read for u16 { fn read(&self) -> u8 { 16 } }
+pub struct Field<T: Read = u8> { pub value: T }
+impl<T: Read> Field<T> { pub fn get(&self) -> &T { &self.value } }
+pub fn field(x: &Field) -> u8 { x.value.read() }
+pub fn result(x: &Field<u16>) -> u8 { x.get().read() }
+
+pub struct Wrap<T: ?Sized>(pub Box<T>);
+impl<T: ?Sized> Wrap<T> { pub fn hit(&self) -> u8 { 7 } }
+pub fn wrapped(x: &Wrap<dyn Read>) -> u8 { x.hit() }
+
+pub struct Store<T>(pub T);
+pub trait Load { fn load(&self) -> u8; }
+impl Load for Store<u8> { fn load(&self) -> u8 { 1 } }
+impl Load for Store<u16> { fn load(&self) -> u8 { 2 } }
+pub trait Allowed {}
+impl Allowed for Store<u16> {}
+pub fn selected<T: Load + Allowed>(x: T) -> u8 { x.load() }
+pub fn both<T: Load>(x: T) -> u8 { x.load() }

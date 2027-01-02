@@ -1,3 +1,4 @@
+mod scanners;
 use std::{env, fs, path::PathBuf};
 // The identity revisions are files in internal/identity/revisions, shared with
 // the Go host, which embeds the same files. Generate them as constants.
@@ -147,6 +148,7 @@ fn family_registry(mut dialects: std::collections::BTreeMap<String, String>) {
 
 fn main() {
     identity_revisions();
+    println!("cargo:rerun-if-changed=scanners");
     println!("cargo:rerun-if-env-changed=TREE_SITTER_DIR");
     let path = PathBuf::from(
         env::var_os("TREE_SITTER_DIR")
@@ -180,7 +182,7 @@ fn main() {
         .warnings(false)
         .flag_if_supported("-std=gnu11")
         .opt_level(2);
-    for dir in [
+    for grammar in [
         "",
         "c",
         "cpp",
@@ -203,14 +205,17 @@ fn main() {
         "php",
         "scala",
     ] {
-        let dir = path.join(dir);
+        let dir = path.join(grammar);
+        let overlay = scanners::compile(&dir, grammar);
         println!("cargo:rerun-if-changed={}", dir.display());
         for entry in fs::read_dir(dir).unwrap() {
             let p = entry.unwrap().path();
             if p.extension().and_then(|v| v.to_str()) == Some("c")
                 && p.file_name().unwrap() != "bindings.c"
             {
-                native.file(p);
+                if !overlay || p.file_name().is_some_and(|name| name != "scanner.c") {
+                    native.file(p);
+                }
             }
         }
     }

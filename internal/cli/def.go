@@ -134,19 +134,20 @@ type defResponse struct {
 	// FuzzyMatchKind names the rung of the fuzzy ladder these declarations came from, empty on an
 	// exact match. See resolveFocusSymbolsOrFuzzy: `def` answers a misspelled name rather than
 	// returning nothing.
-	FuzzyMatchKind   string                 `json:"fuzzy_match_kind,omitempty"`
-	Declarations     []defDeclaration       `json:"declarations"`
-	DeclarationTotal int                    `json:"declarations_total"`
-	Truncated        bool                   `json:"truncated"`
-	BudgetOmitted    *defBudgetOmission     `json:"budget_omitted,omitempty"`
-	Warnings         []sem.ProviderWarning  `json:"warnings"`
-	PartialFailures  []sem.PartialFailure   `json:"partial_failures"`
-	Completeness     sem.CompletenessReport `json:"completeness"`
-	Overlay          *sem.OverlayStats      `json:"worktree_overlay,omitempty"`
-	IndexCacheHit    bool                   `json:"index_cache_hit"`
-	IndexLatencyMS   int64                  `json:"index_latency_ms"`
-	QueryLatencyMS   int64                  `json:"query_latency_ms"`
-	TotalLatencyMS   int64                  `json:"total_latency_ms"`
+	FuzzyMatchKind   string           `json:"fuzzy_match_kind,omitempty"`
+	Declarations     []defDeclaration `json:"declarations"`
+	DeclarationTotal int              `json:"declarations_total"`
+	fieldsLeftAside
+	Truncated       bool                   `json:"truncated"`
+	BudgetOmitted   *defBudgetOmission     `json:"budget_omitted,omitempty"`
+	Warnings        []sem.ProviderWarning  `json:"warnings"`
+	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
+	Completeness    sem.CompletenessReport `json:"completeness"`
+	Overlay         *sem.OverlayStats      `json:"worktree_overlay,omitempty"`
+	IndexCacheHit   bool                   `json:"index_cache_hit"`
+	IndexLatencyMS  int64                  `json:"index_latency_ms"`
+	QueryLatencyMS  int64                  `json:"query_latency_ms"`
+	TotalLatencyMS  int64                  `json:"total_latency_ms"`
 	// SkippedMentions names skipped files that contain the asked-for name
 	// when no declaration matched; see sem.SkippedNameMentions.
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
@@ -503,6 +504,7 @@ type defBudgetOmission struct {
 	// SignaturesClipped counts signatures shortened to the card's own signature width.
 	SignaturesClipped int `json:"signatures_clipped,omitempty"`
 	Members           int `json:"members,omitempty"`
+	OtherFields       int `json:"other_fields,omitempty"`
 	Declarations      int `json:"declarations,omitempty"`
 	Warnings          int `json:"warnings,omitempty"`
 	PartialFailures   int `json:"partial_failures,omitempty"`
@@ -534,9 +536,15 @@ func fitDefJSON(response defResponse, budget, flagBudget int) ([]byte, error) {
 	// The hints are the first thing a tight budget gives up: the answer itself
 	// matters more than what to ask next.
 	fitted.NextSteps = nil
+	if len(fitted.OtherFields) > 0 && len(response.NextSteps) > 0 {
+		// When only the hints overflow, no declaration data was omitted.
+		if out, err := encodeDefJSON(fitted); err != nil || len(out) <= budget {
+			return out, err
+		}
+	}
 	omission := defBudgetOmission{}
 	attempt := func() ([]byte, bool, error) {
-		total := omission.Members + omission.Declarations + omission.Warnings + omission.PartialFailures
+		total := omission.Members + omission.OtherFields + omission.Declarations + omission.Warnings + omission.PartialFailures
 		omission.Note = fmt.Sprintf("%d more omitted and %d signatures clipped to fit --max-context-bytes %d; narrow with --file, --line or --kind, or raise the budget",
 			total, omission.SignaturesClipped, flagBudget)
 		snapshot := omission
@@ -551,7 +559,21 @@ func fitDefJSON(response defResponse, budget, flagBudget int) ([]byte, error) {
 		clipped[index] = defClipDeclarationSignatures(declaration, &omission.SignaturesClipped)
 	}
 	fitted.Declarations = clipped
-	if out, ok, err := attempt(); err != nil || ok {
+	// Keep the longest prefix of same-name fields that fits beside the
+	// declaration. A smaller member list can make room for them again.
+	fitFields := func() ([]byte, bool, error) {
+		fitted.OtherFields = response.OtherFields
+		omission.OtherFields = 0
+		for {
+			out, ok, err := attempt()
+			if err != nil || ok || len(fitted.OtherFields) == 0 {
+				return out, ok, err
+			}
+			fitted.OtherFields = fitted.OtherFields[:len(fitted.OtherFields)-1]
+			omission.OtherFields++
+		}
+	}
+	if out, ok, err := fitFields(); err != nil || ok {
 		return out, err
 	}
 	for _, limit := range []int{8, 5, 3, 1, 0} {
@@ -562,7 +584,7 @@ func fitDefJSON(response defResponse, budget, flagBudget int) ([]byte, error) {
 			fitted.Declarations[index], dropped = defTrimDeclaration(declaration, limit)
 			omission.Members += dropped
 		}
-		if out, ok, err := attempt(); err != nil || ok {
+		if out, ok, err := fitFields(); err != nil || ok {
 			return out, err
 		}
 	}
@@ -572,11 +594,11 @@ func fitDefJSON(response defResponse, budget, flagBudget int) ([]byte, error) {
 	kept := explainWarnings(fitted.Warnings)
 	omission.Warnings, omission.PartialFailures = len(fitted.Warnings)-len(kept), len(fitted.PartialFailures)
 	fitted.Warnings, fitted.PartialFailures = append([]sem.ProviderWarning{}, kept...), []sem.PartialFailure{}
-	if out, ok, err := attempt(); err != nil || ok {
+	if out, ok, err := fitFields(); err != nil || ok {
 		return out, err
 	}
 	fitted.Completeness, omission.Completeness = sem.CompletenessReport{}, true
-	out, ok, err := attempt()
+	out, ok, err := fitFields()
 	for err == nil && !ok && len(fitted.Declarations) > 0 {
 		fitted.Declarations = fitted.Declarations[:len(fitted.Declarations)-1]
 		omission.Declarations++
@@ -786,6 +808,12 @@ func buildDefResponse(snapshot sem.ProviderSnapshot, flags defFlags) defResponse
 	index := newDefIndex(snapshot)
 	matches := index.resolve(flags)
 	response.FuzzyMatchKind = index.fuzzyKind
+	for _, form := range defQualifiedNameForms(strings.TrimSpace(flags.Symbol)) {
+		ref := parseSymbolRef(form, flags.File, flags.Line, flags.Kind, index.repoRoot, index.filePaths)
+		if response.fieldsLeftAside = fieldsAside(index.symbols, ref, matches); response.OtherFieldsTotal > 0 {
+			break
+		}
+	}
 	groups := index.groupPartials(matches)
 	response.DeclarationTotal = len(groups)
 	if len(groups) > defDeclarationLimit {
@@ -1334,6 +1362,9 @@ func renderDefText(response defResponse, limit int) []byte {
 	if omitted := response.DeclarationTotal - len(response.Declarations); omitted > 0 {
 		fmt.Fprintf(&buffer, "(+%d more declaration%s named %s; narrow with --file, --line or --kind)\n",
 			omitted, pluralSuffix(omitted), response.Query)
+	}
+	if note := response.note(); note != "" {
+		fmt.Fprintln(&buffer, note)
 	}
 	return []byte(buffer.String())
 }

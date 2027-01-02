@@ -89,8 +89,8 @@ func TestGraphIgnoreEscapesAndClasses(t *testing.T) {
 		{"[broken", "[broken", "b"},
 		{"[z-a]", "[z-a]", "a"},
 	} {
-		rule, ok := parseIgnoreRule(tc.pattern, false, graphIgnoreOrigin())
-		if !ok || !rule.matchesCandidate(tc.match) || rule.matchesCandidate(tc.miss) {
+		rule, err := parseIgnoreRule(tc.pattern, false, graphIgnoreOrigin())
+		if err != nil || rule.expression == nil || !rule.matchesCandidate(tc.match) || rule.matchesCandidate(tc.miss) {
 			t.Errorf("pattern %q should match %q and exclude %q", tc.pattern, tc.match, tc.miss)
 		}
 	}
@@ -143,8 +143,8 @@ func TestNestedGraphIgnorePolicy(t *testing.T) {
 
 func TestIgnoreEscapedDescendant(t *testing.T) {
 	for pattern, dir := range map[string]string{`foo\[bar\]`: "foo[bar]", `a\*b\?`: "a*b?", `a\\b`: `a\b`} {
-		rule, ok := parseIgnoreRule("!"+pattern+"/keep.go", false, graphIgnoreOrigin())
-		if !ok || !rule.mayMatchDescendant(dir) {
+		rule, err := parseIgnoreRule("!"+pattern+"/keep.go", false, graphIgnoreOrigin())
+		if err != nil || rule.expression == nil || !rule.mayMatchDescendant(dir) {
 			t.Errorf("failed to reopen %q", dir)
 		}
 		if got, ok := negationPathScope(rule, "pkg"); !ok || got != "pkg/"+dir+"/keep.go" {

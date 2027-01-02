@@ -8,6 +8,7 @@ generated at ABI 14 with tree-sitter-cli **0.24.7** after applying
 
 The patch preserves syntax that regressed in the grammar upgrade:
 
+- Interpolated raw strings restore the hash count from unsigned bytes.
 - Empty tuple expressions such as `Result.success(())` parse as values.
 - Local declarations accept `nonisolated(unsafe)`.
 - A leading `*` or `%` can continue an expression across a newline.

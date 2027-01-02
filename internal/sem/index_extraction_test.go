@@ -182,6 +182,98 @@ func TestRoutedIndexExtractionRelinksUnchangedCaller(t *testing.T) {
 	checkRoutedIndexReplay(t, repo, dir, version, updated.Header)
 }
 
+// The reader's source never changes. Only a change to the inferred field
+// type should invalidate its links on the Python family route.
+func TestIndexPythonFieldProviderEdit(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, route := range []string{"off", "python", "all"} {
+		t.Run(route, func(t *testing.T) {
+			t.Setenv(nextEnv, route)
+			repo, dir := cacheTestRepo(t), t.TempDir()
+			// Keep only the two Python files in the index.
+			if err := os.Remove(filepath.Join(repo, "app.go")); err != nil {
+				t.Fatal(err)
+			}
+			const version = "python-fields"
+			write(t, repo, "reader.py", "from model import Box\n\ndef read(box: Box): return box.item.title\n")
+			for i, step := range []struct {
+				kind, result string
+				resolved     int
+			}{
+				{"Item", "1", 2}, {"Other", "1", 2}, {"Other", "2", 1},
+			} {
+				write(t, repo, "model.py", fmt.Sprintf(`class Item:
+    title = 1
+class Other:
+    title = 2
+class Box:
+    def __init__(self):
+        self.item = %s()
+    def count(self):
+        return %s
+`, step.kind, step.result))
+				ancestorTestCommit(t, repo, step.kind+step.result)
+				var reused int
+				var stats IndexResolutionStats
+				snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, ProviderSnapshotOptions{
+					Profile: ProfileFull, IndexFilesReused: &reused, IndexResolution: &stats,
+				}, dir)
+				if err != nil || hit || i > 0 && reused != 1 {
+					t.Fatalf("step %d hit=%v reused=%d err=%v", i, hit, reused, err)
+				}
+				var targets []string
+				for _, r := range snap.Relations {
+					if r.Type == "READS_FIELD" && strings.HasSuffix(r.FromID, ":read") && strings.HasSuffix(r.ToID, ".title") {
+						targets = append(targets, r.ToID)
+					}
+				}
+				if len(targets) != 1 || !strings.HasSuffix(targets[0], ":field:"+step.kind+".title") {
+					t.Fatalf("step %d targets=%v", i, targets)
+				}
+				if route != "off" && i > 0 && (stats.ResolutionFallback || stats.FilesResolved != step.resolved) {
+					t.Fatalf("step %d resolution=%+v", i, stats)
+				}
+				checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+			}
+		})
+	}
+}
+
+// A module with no fields can change the receiver in an unchanged reader.
+// Keep both imports and the width of the alias fixed across the edit.
+func TestIndexPythonFieldlessAliasEdit(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, route := range []string{"off", "python", "all"} {
+		t.Run(route, func(t *testing.T) {
+			t.Setenv(nextEnv, route)
+			repo, dir := cacheTestRepo(t), t.TempDir()
+			const version = "python-alias"
+			write(t, repo, "typeset.py", "class Item: title = 1\nclass Peer: title = 2\n")
+			write(t, repo, "reader.py", "from factory import Current\ndef see(): return Current.title\n")
+			for _, name := range []string{"Item", "Peer"} {
+				write(t, repo, "factory.py", "from typeset import Item, Peer\nCurrent = "+name+"\n")
+				ancestorTestCommit(t, repo, name)
+				snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, ProviderSnapshotOptions{
+					Profile: ProfileFull,
+				}, dir)
+				if err != nil || hit {
+					t.Fatalf("alias %s hit=%v err=%v", name, hit, err)
+				}
+				var targets []string
+				for _, r := range snap.Relations {
+					if r.Type == "READS_FIELD" && strings.HasSuffix(r.FromID, ":see") {
+						targets = append(targets, r.ToID)
+					}
+				}
+				if len(targets) != 1 || !strings.HasSuffix(targets[0], ":field:"+name+".title") {
+					t.Fatalf("alias %s targets=%v", name, targets)
+				}
+				checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+			}
+		})
+	}
+}
+
 // The search index sorts relations. Replay restores the original provider
 // order and interleaves each file with its symbols before writing edges.
 func checkRoutedIndexReplay(t *testing.T, repo, dir, version string, header SnapshotHeader) {
@@ -253,47 +345,201 @@ func TestRoutedIndexResolutionNegativeLookup(t *testing.T) {
 	checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
 }
 
-// rustc MIR retains both calls when a sibling function defines its own
-// dbg! macro. A third spelling exercises another previously unseen tree.
+// The impl and both candidate types stay unchanged. Only the sibling
+// re-export tells us which Calls owns drive and receives self.other().
+func TestIndexRustImplFollowsSiblingReexport(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	for _, route := range []string{"off", "rust", "all"} {
+		t.Run(route, func(t *testing.T) {
+			t.Setenv(nextEnv, route)
+			repo, dir := cacheTestRepo(t), t.TempDir()
+			git(t, repo, "rm", "app.go")
+			write(t, repo, "src/lib.rs", "pub mod a; pub mod b; pub mod export; pub mod actions;\n")
+			for _, module := range []string{"a", "b"} {
+				write(t, repo, "src/"+module+".rs", `pub struct Calls;
+impl Calls { pub fn other(&self) {} }
+`)
+			}
+			write(t, repo, "src/actions.rs", `use crate::export::Calls;
+impl Calls { pub fn drive(&self) { self.other(); } }
+`)
+			const version = "rust-impl-reexport"
+			var reused int
+			opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
+			for i, module := range []string{"a", "b"} {
+				write(t, repo, "src/export.rs", "pub use crate::"+module+"::Calls;\n")
+				ancestorTestCommit(t, repo, "export "+module)
+				snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
+				if err != nil || hit || (i > 0 && reused != 4) {
+					t.Fatalf("export=%s hit=%v reused=%d err=%v", module, hit, reused, err)
+				}
+				const drive = ":src/actions.rs:method:Calls.drive"
+				var owners, calls []string
+				for _, edge := range snap.Relations {
+					if edge.Type == "CONTAINS" && strings.HasSuffix(edge.ToID, drive) {
+						owners = append(owners, edge.FromID)
+					}
+					if edge.Type == "CALLS" && strings.HasSuffix(edge.FromID, drive) {
+						calls = append(calls, edge.ToID)
+					}
+				}
+				target := ":src/" + module + ".rs:"
+				if len(owners) != 1 || !strings.HasSuffix(owners[0], target+"struct:Calls") ||
+					len(calls) != 1 || !strings.HasSuffix(calls[0], target+"method:Calls.other") {
+					t.Fatalf("export=%s drive owners=%v calls=%v", module, owners, calls)
+				}
+				checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+			}
+		})
+	}
+}
+
+// The caller, the macro producer and the method owner must be separate:
+// an edit always relinks its own file. Only a reader of the changed spelling
+// should relink with it. The declaration can also survive in a second file.
 func TestRoutedIndexRustLocalMacroRename(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv(nextEnv, "rust")
 	t.Setenv(searchStoreEnv, "1")
-	repo, dir := cacheTestRepo(t), t.TempDir()
-	git(t, repo, "rm", "app.go")
-	write(t, repo, "src/lib.rs", `pub struct Cup {}
+	for _, workers := range []int{1, 8} {
+		t.Run(fmt.Sprintf("workers-%d", workers), func(t *testing.T) {
+			t.Setenv(nextEnv, "rust")
+			repo, dir := cacheTestRepo(t), t.TempDir()
+			git(t, repo, "rm", "app.go")
+			write(t, repo, "src/lib.rs", `pub struct Cup {}
 impl Cup { pub fn make() -> Cup { Cup {} } pub fn sip(&self) {} }
 pub mod client;
 pub mod extra;
 `)
-	write(t, repo, "src/client.rs", `use crate::Cup;
+			write(t, repo, "src/client.rs", `use crate::Cup;
 pub fn test_it() { dbg!(Cup::make().sip()); }
 `)
-	const version = "routed-rust-macro"
-	var reused int
-	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
-	for i, name := range []string{"xyz", "dbg", "xyy"} {
-		write(t, repo, "src/extra.rs", "pub fn spare() { macro_rules! "+name+" { () => {} } }\n")
-		ancestorTestCommit(t, repo, name)
-		snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
-		if err != nil || hit || (i > 0 && reused != 2) {
-			t.Fatalf("macro=%s hit=%v reused=%d err=%v", name, hit, reused, err)
-		}
-		var sipCalls, makeCalls int
-		for _, edge := range snap.Relations {
-			if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":src/client.rs:") &&
-				strings.Contains(edge.FromID, "test_it") && strings.Contains(edge.ToID, ":src/lib.rs:") &&
-				strings.Contains(edge.ToID, "sip") {
-				sipCalls++
+			const version = "routed-rust-macro"
+			const local = "pub fn spare() { macro_rules! dbg { () => {} } }\n"
+			for i, step := range []struct {
+				label, path, source string
+				resolved            int
+			}{
+				{"baseline", "extra", "pub fn spare() { macro_rules! xyz { () => {} } }\n", 3},
+				{"rename to dbg", "extra", local, 2},
+				{"same name new body", "extra", "pub fn spare() { macro_rules! dbg { () => {} } let _ = 1; }\n", 1},
+				{"rename from dbg", "extra", "pub fn spare() { macro_rules! xyz { () => {} } let _ = 1; }\n", 2},
+				{"remove unrelated macro", "extra", "pub fn spare() { let _ = 1; }\n", 1},
+				{"plain body edit", "extra", "pub fn spare() { let _ = 2; }\n", 1},
+				{"second file", "other", "fn other() { macro_rules! dbg { () => {} } }\n", 4},
+				// The other definition also contains the spelling dbg.
+				{"two definitions", "extra", local, 3},
+				{"delete first", "extra", "", 3},
+				{"delete last", "other", "", 2},
+			} {
+				path := "src/" + step.path + ".rs"
+				if step.source == "" {
+					git(t, repo, "rm", path)
+				} else {
+					write(t, repo, path, step.source)
+				}
+				ancestorTestCommit(t, repo, step.label)
+				var stats IndexResolutionStats
+				opts := ProviderSnapshotOptions{Profile: ProfileFull, Workers: workers, IndexResolution: &stats}
+				snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
+				if err != nil || hit || stats.ResolutionFallback != (i == 0) || stats.FilesResolved != step.resolved {
+					t.Fatalf("%s hit=%v resolution=%+v err=%v", step.label, hit, stats, err)
+				}
+				// A sibling's block-local macro cannot shadow the prelude.
+				calls := map[string]int{}
+				for _, edge := range snap.Relations {
+					if edge.Type == "CALLS" && strings.HasSuffix(edge.FromID, ":src/client.rs:function:test_it") {
+						calls[edge.ToID[strings.LastIndexByte(edge.ToID, ':')+1:]]++
+					}
+				}
+				if calls["Cup.make"] != 1 || calls["Cup.sip"] != 1 {
+					t.Fatalf("%s calls=%v", step.label, calls)
+				}
+				fresh := t.TempDir()
+				opts.ForceRebuild = true
+				if _, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, fresh); err != nil || hit {
+					t.Fatalf("%s fresh hit=%v err=%v", step.label, hit, err)
+				}
+				compareIndexWithForce(t, dir, fresh)
+				checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
 			}
-			if edge.Type == "CALLS" && strings.Contains(edge.FromID, ":src/client.rs:") && strings.Contains(edge.ToID, ":src/lib.rs:") && strings.Contains(edge.ToID, "make") {
-				makeCalls++
+		})
+	}
+}
+
+// Each edit changes an answer consumed outside the edited file. Compare the
+// replayed bytes with a new walk and require the named answer to actually
+// change, so a pair of empty results cannot pass the audit.
+func TestRoutedIndexRepositoryReads(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(nextEnv, "all")
+	t.Setenv(searchStoreEnv, "1")
+	const version = "repository-reads"
+	for _, tc := range []struct {
+		name, reader, source, producer, before, after, relation string
+		support                                                 map[string]string
+	}{
+		{"go test subject", "read_test.go", "package p\nfunc TestPour() {}", "def.go",
+			"package p\nfunc Empty() {}", "package p\nfunc Pour() {}", "TESTS", nil},
+		{"rust negative lookup", "src/lib.rs", "mod item; use item::pour; pub fn read() { pour(); }", "src/item.rs",
+			"pub fn empty() {}", "pub fn pour() {}", "CALLS", nil},
+		{"go signature", "read.go", "package p\nfunc Read(c Cup) Cup { return c }", "def.go",
+			"package p\ntype Mug struct{}", "package p\ntype Cup struct{}", "PARAM_TYPE", nil},
+		{"rust result", "src/lib.rs", "mod item; use item::Cup; pub fn read() -> Cup { loop {} }", "src/item.rs",
+			"pub struct Mug;", "pub struct Cup;", "RETURNS_TYPE", nil},
+		{"go package initializer", "read.go", "package p\nfunc Read() { client.Run() }", "make.go",
+			"package p\nfunc Make() *A { return &A{} }", "package p\nfunc Make() *B { return &B{} }", "CALLS",
+			map[string]string{"types.go": "package p\ntype A struct{}\ntype B struct{}\nfunc (*A) Run() {}\nfunc (*B) Run() {}\nvar client = Make()"}},
+		{"go method set", "read.go", "package p\nfunc Read(c Cup) { c.Pour() }", "def.go",
+			"package p\ntype Cup struct{}", "package p\ntype Cup struct{}\nfunc (Cup) Pour() {}", "CALLS", nil},
+		{"go package constant", "read_test.go", "package p\nfunc Read() int { return Size }", "def_test.go",
+			"package p_test\nconst Size = 1", "package p\nconst Size = 1", "READS_FIELD", nil},
+		{"rust field", "src/lib.rs", "mod item; use item::Cup; pub fn read(c: Cup) -> i32 { c.size }", "src/item.rs",
+			"pub struct Cup { pub width: i32 }", "pub struct Cup { pub size: i32 }", "READS_FIELD", nil},
+		{"go field", "read.go", "package p\nfunc Read(c Cup) int { return c.Size }", "def.go",
+			"package p\ntype Cup struct{ Width int }", "package p\ntype Cup struct{ Size int }", "READS_FIELD", nil},
+		{"go module root", "read.go", "package p\nimport _ \"local/app/cups\"", "go.mod",
+			"module local/app", "module local/other", "IMPORTS", map[string]string{"cups/def.go": "package cups"}},
+		{"go registration", "read.go", "package p\nimport \"net/http\"\nfunc serve(http.ResponseWriter, *http.Request) {}", "register.go",
+			"package p\nimport \"net/http\"\nfunc Register() { http.HandleFunc(\"/tea\", serve) }",
+			"package p\nimport \"net/http\"\nfunc Register() { http.HandleFunc(\"/water\", serve) }", "HANDLES_ROUTE", nil},
+		{"go handled literal", "read.go", "package p\nfunc Read() { get(\"/tea\") }", "register.go",
+			"package p\nimport \"net/http\"\nfunc serve(http.ResponseWriter, *http.Request) {}\nfunc Register() { http.HandleFunc(\"/tea\", serve) }",
+			"package p\nimport \"net/http\"\nfunc serve(http.ResponseWriter, *http.Request) {}\nfunc Register() { http.HandleFunc(\"/water\", serve) }", "HANDLES_ROUTE", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, dir := cacheTestRepo(t), t.TempDir()
+			git(t, repo, "rm", "app.go")
+			write(t, repo, tc.reader, tc.source+"\n")
+			for path, body := range tc.support {
+				write(t, repo, path, body+"\n")
 			}
-		}
-		if sipCalls != 1 || makeCalls != 1 {
-			t.Fatalf("macro=%s calls to make=%d sip=%d, want one each", name, makeCalls, sipCalls)
-		}
-		checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+			var previous string
+			for i, body := range []string{tc.before, tc.after} {
+				write(t, repo, tc.producer, body+"\n")
+				ancestorTestCommit(t, repo, fmt.Sprintf("step %d", i))
+				var reused int
+				opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}
+				snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
+				if err != nil || hit || i > 0 && reused == 0 {
+					t.Fatalf("step=%d hit=%v reused=%d err=%v", i, hit, reused, err)
+				}
+				var targets []string
+				for _, r := range snap.Relations {
+					if r.Type == tc.relation && strings.Contains(r.FromID+":", ":"+tc.reader+":") {
+						targets = append(targets, r.ToID)
+					}
+				}
+				current := strings.Join(targets, "\n")
+				if i > 0 {
+					checkRoutedIndexReplay(t, repo, dir, version, snap.Header)
+					if current == previous {
+						t.Fatalf("unchanged %s targets %q", tc.relation, targets)
+					}
+				}
+				previous = current
+			}
+		})
 	}
 }
 
@@ -477,7 +723,7 @@ func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
 	if MeasureCache(dir).Families["extraction"] == 0 {
 		t.Fatal("pack not measured")
 	}
-	if _, err := PruneCache(dir, CachePruneOptions{Now: time.Now().Add(48 * time.Hour), OlderThan: 24 * time.Hour}); err != nil {
+	if _, err := PruneCache(t.Context(), dir, CachePruneOptions{Now: time.Now().Add(48 * time.Hour), OlderThan: 24 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	if f, err := c.entry.open(); err == nil {

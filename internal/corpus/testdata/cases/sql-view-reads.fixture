@@ -1,0 +1,19 @@
+fixture-archive v1
+file "db/constraints.sql" 53
+CREATE TABLE details (id int REFERENCES active(id));
+
+file "db/report.sql" 164
+CREATE VIEW report AS SELECT * FROM active;
+SELECT * FROM app.audit AS app;
+SELECT * FROM dup;
+WITH orders AS (SELECT 1) SELECT * FROM orders;
+SELECT 'FROM users';
+
+file "db/schema.sql" 205
+CREATE TABLE users (id int, email text);
+CREATE TABLE orders (id int);
+CREATE TABLE app.audit (id int);
+CREATE TABLE a.dup (id int);
+CREATE TABLE b.dup (id int);
+CREATE VIEW active AS SELECT * FROM users;
+

@@ -21,6 +21,9 @@ func openTextInput(path string, stdin io.Reader) (io.ReadCloser, error) {
 	if stdin == nil {
 		return nil, errors.New("stdin is unavailable")
 	}
+	if isTerminalReader(stdin) {
+		return nil, errors.New("pipe text to stdin or supply a file path")
+	}
 	return io.NopCloser(stdin), nil
 }
 
@@ -110,16 +113,17 @@ func (opts Options) readTaskInput(ctx context.Context, path string) (string, err
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if path == "-" && stdin != nil && ctx.Done() != nil {
-		stdin = taskStdin{ctx, stdin}
-	}
 	input, err := openTextInput(path, stdin)
 	if err != nil {
 		return "", err
 	}
 	defer input.Close()
 	// A UTF-16 task may shrink or grow when converted to UTF-8. Bound both.
-	raw := &io.LimitedReader{R: opts.recorder.Input(input), N: maxTaskInputBytes + 1}
+	var source io.Reader = input
+	if path == "-" && ctx.Done() != nil {
+		source = taskStdin{ctx, stdin}
+	}
+	raw := &io.LimitedReader{R: opts.recorder.Input(source), N: maxTaskInputBytes + 1}
 	data, err := io.ReadAll(io.LimitReader(decodeTextInput(raw), maxTaskInputBytes+1))
 	if err != nil {
 		return "", err

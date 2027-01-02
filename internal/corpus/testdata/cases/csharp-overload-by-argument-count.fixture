@@ -1,0 +1,27 @@
+fixture-archive v1
+file "S.cs" 682
+namespace Shop;
+interface IStore { void Put(int a); void Put(int a, int b); }
+class Shelf : IStore
+{
+    public void Put(int a) {}
+    public void Put(int a, int b) {}
+}
+class Basket
+{
+    public void Add() {}
+    public void Add(string name, int count = 1) {}
+    public void Add(string name, int count, (int, int) size) {}
+    public void Move(int a) {}
+    public void Move(string a) {}
+}
+class Use
+{
+    void None(Basket b) { b.Add(); }
+    void One(Basket b) { b.Add("a, b"); }
+    void Three(Basket b) { b.Add("a", 1, (1, 2)); }
+    void Both(Basket b) { b.Add(); b.Add("a", 1, (1, 2)); }
+    void Same(Basket b) { b.Move("a"); }
+    void Through(IStore s) { s.Put(1, 2); }
+}
+

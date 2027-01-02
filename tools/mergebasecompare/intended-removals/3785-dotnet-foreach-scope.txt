@@ -1,0 +1,6 @@
+cases/csharp-foreach-scope full relation CALLS "C#:Loop.cs:method:Use.BeforeAfter" -> "C#:Loop.cs:method:Source.After" # Inside the loop item is the Order iteration variable. Calls outside the loop still use the field.
+cases/csharp-foreach-scope full relation CALLS "C#:Loop.cs:method:Use.Braces" -> "C#:Loop.cs:method:Source.Run" # The body calls Order.Run on the iteration variable, which hides the Source field.
+cases/csharp-foreach-scope full relation CALLS "C#:Loop.cs:method:Use.For" -> "C#:Loop.cs:method:Order.After" # The Order declared in the initializer goes out of scope before the call to After on the Source field.
+cases/csharp-foreach-scope full relation CALLS "C#:Loop.cs:method:Use.Implicit" -> "C#:Loop.cs:method:Source.Run" # The iteration variable hides the Source field. The collection expression supplies no proven element type.
+cases/csharp-foreach-scope full relation CALLS "C#:Loop.cs:method:Use.Nested" -> "C#:Loop.cs:method:Source.Run" # In the inner body item is an Order. The Source field supplies the collection and becomes visible again after the loop.
+cases/csharp-foreach-scope full relation CALLS "C#:Loop.cs:method:Use.Tuple" -> "C#:Loop.cs:method:Source.Run" # The tuple element hides the Source field. An inferred element of unknown type supplies no target.

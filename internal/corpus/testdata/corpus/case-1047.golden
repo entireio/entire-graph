@@ -1,13 +1,21 @@
-stats files=1 parsed=1 symbols=4 relations=5 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=10 partial_failures=0 completeness=ok
 languages Rust=semantic
 file "src/lib.rs" Rust
 symbol Rust:src/lib.rs:struct:Limit 1-1 "pub struct Limit"
 symbol Rust:src/lib.rs:struct:Graph 2-2 "pub struct Graph"
 symbol Rust:src/lib.rs:function:uses 7-7 "pub fn uses() -> u32"
+symbol Rust:src/lib.rs:type:IntOrFloat 9-9 "pub union IntOrFloat"
+symbol Rust:src/lib.rs:field:IntOrFloat.f 9-9 "f f32" qualified "IntOrFloat.f" in Rust:src/lib.rs:type:IntOrFloat
+symbol Rust:src/lib.rs:field:IntOrFloat.i 9-9 "i u32" qualified "IntOrFloat.i" in Rust:src/lib.rs:type:IntOrFloat
 symbol Rust:src/lib.rs:function:parse 10-10 "pub fn parse() -> Res<u8>"
 CONSTRUCTS file:src/lib.rs -> Rust:src/lib.rs:struct:Limit exact 0.8 file/symbol
+CONTAINS Rust:src/lib.rs:type:IntOrFloat -> Rust:src/lib.rs:field:IntOrFloat.f exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:type:IntOrFloat -> Rust:src/lib.rs:field:IntOrFloat.i exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:IntOrFloat.f exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:IntOrFloat.i exact 1 file/symbol
 DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:parse exact 1 file/symbol
 DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:uses exact 1 file/symbol
 DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Graph exact 1 file/symbol
 DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Limit exact 1 file/symbol
-records sha256 d502f94689890510f379668f26e20b698fe229ef4fc3977b1097a60af86153ff
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:type:IntOrFloat exact 1 file/symbol
+records sha256 47fc0edccffd93fd1b949e79108ed79f7f48ded2b40cac35cb456ece80240609

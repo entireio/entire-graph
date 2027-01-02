@@ -1,0 +1,196 @@
+stats files=1 parsed=1 symbols=38 relations=154 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Order.cs" C#
+symbol C#:Order.cs:class:Parent 2-2 "class Parent"
+symbol C#:Order.cs:method:Parent.Run 2-2 "public virtual int Run()" qualified "Parent.Run" in C#:Order.cs:class:Parent
+symbol C#:Order.cs:class:Child 3-3 "class Child : Parent"
+symbol C#:Order.cs:method:Child.Run 3-3 "public override int Run()" qualified "Child.Run" in C#:Order.cs:class:Child
+symbol C#:Order.cs:interface:IWork 4-4 "interface IWork"
+symbol C#:Order.cs:method:IWork.Send 4-4 "void Send()" qualified "IWork.Send" in C#:Order.cs:interface:IWork
+symbol C#:Order.cs:class:First 5-5 "class First : IWork"
+symbol C#:Order.cs:method:First.Send 5-5 "public void Send()" qualified "First.Send" in C#:Order.cs:class:First
+symbol C#:Order.cs:class:Second 6-6 "class Second : IWork"
+symbol C#:Order.cs:method:Second.Send 6-6 "public void Send()" qualified "Second.Send" in C#:Order.cs:class:Second
+symbol C#:Order.cs:class:Work 7-39 "class Work"
+symbol C#:Order.cs:method:Work.Copy 9-9 "static int Copy(int n)" qualified "Work.Copy" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Replace 10-10 "static int Replace(ref Parent x, int n)" qualified "Work.Replace" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Reset 11-11 "static void Reset(out Parent x, int n)" qualified "Work.Reset" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Ref 13-13 "void Ref()" qualified "Work.Ref" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Nested 14-14 "void Nested()" qualified "Work.Nested" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Out 15-15 "void Out()" qualified "Work.Out" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.After 16-16 "void After()" qualified "Work.After" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Tuple 17-17 "void Tuple()" qualified "Work.Tuple" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.create 19-19 "Child create()" qualified "Work.create" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.build#sig:8f147143ac1ae460 20-20 "Child build()" qualified "Work.build" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.build#sig:e4cc3257553c405b 21-21 "Parent build(string s)" qualified "Work.build" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.build#sig:43ca696a86fe829f 22-22 "Parent build(int n)" qualified "Work.build" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.choose#sig:d06b5a6a64cbb39a 23-23 "Parent choose(int n)" qualified "Work.choose" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.choose#sig:b3e36e08f620b9fc 24-24 "Child choose(string s)" qualified "Work.choose" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Factory 25-25 "void Factory()" qualified "Work.Factory" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Arity 26-26 "void Arity(int n)" qualified "Work.Arity" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Changed 27-27 "void Changed(int n)" qualified "Work.Changed" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Ambiguous 28-28 "void Ambiguous(dynamic arg)" qualified "Work.Ambiguous" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Shadow 29-29 "void Shadow(dynamic create)" qualified "Work.Shadow" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Before 31-31 "void Before(int n)" qualified "Work.Before" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.While 32-32 "void While(int n)" qualified "Work.While" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Condition 33-33 "void Condition()" qualified "Work.Condition" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.For 34-34 "void For()" qualified "Work.For" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Do 35-35 "void Do(int n)" qualified "Work.Do" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Each 36-36 "void Each(int[] ns)" qualified "Work.Each" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Fresh 37-37 "void Fresh(int n)" qualified "Work.Fresh" in C#:Order.cs:class:Work
+symbol C#:Order.cs:method:Work.Same 38-38 "void Same(int n)" qualified "Work.Same" in C#:Order.cs:class:Work
+CALLS C#:Order.cs:method:Work.After -> C#:Order.cs:method:Parent.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.After -> C#:Order.cs:method:Work.Copy exact 0.92 file/symbol
+CALLS C#:Order.cs:method:Work.After -> C#:Order.cs:method:Work.Replace exact 0.92 file/symbol
+CALLS C#:Order.cs:method:Work.Ambiguous -> C#:Order.cs:method:Work.choose#sig:b3e36e08f620b9fc name_only 0.62 file/symbol
+CALLS C#:Order.cs:method:Work.Arity -> C#:Order.cs:method:Parent.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Arity -> C#:Order.cs:method:Work.build#sig:43ca696a86fe829f name_only 0.62 file/symbol
+CALLS C#:Order.cs:method:Work.Before -> C#:Order.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Changed -> C#:Order.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Changed -> C#:Order.cs:method:Work.build#sig:43ca696a86fe829f name_only 0.62 file/symbol
+CALLS C#:Order.cs:method:Work.Condition -> C#:Order.cs:method:Parent.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Do -> C#:Order.cs:method:First.Send type_inferred 0.7 file/symbol
+CALLS C#:Order.cs:method:Work.Do -> C#:Order.cs:method:IWork.Send type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Do -> C#:Order.cs:method:Second.Send type_inferred 0.7 file/symbol
+CALLS C#:Order.cs:method:Work.Each -> C#:Order.cs:method:Parent.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Factory -> C#:Order.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Factory -> C#:Order.cs:method:Work.create exact 0.92 file/symbol
+CALLS C#:Order.cs:method:Work.For -> C#:Order.cs:method:First.Send type_inferred 0.7 file/symbol
+CALLS C#:Order.cs:method:Work.For -> C#:Order.cs:method:IWork.Send type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.For -> C#:Order.cs:method:Second.Send type_inferred 0.7 file/symbol
+CALLS C#:Order.cs:method:Work.Fresh -> C#:Order.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Nested -> C#:Order.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Nested -> C#:Order.cs:method:Work.Copy exact 0.92 file/symbol
+CALLS C#:Order.cs:method:Work.Nested -> C#:Order.cs:method:Work.Replace exact 0.92 file/symbol
+CALLS C#:Order.cs:method:Work.Out -> C#:Order.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Out -> C#:Order.cs:method:Work.Reset exact 0.92 file/symbol
+CALLS C#:Order.cs:method:Work.Ref -> C#:Order.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Ref -> C#:Order.cs:method:Work.Replace exact 0.92 file/symbol
+CALLS C#:Order.cs:method:Work.Same -> C#:Order.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.Shadow -> C#:Order.cs:method:Work.create exact 0.92 file/symbol
+CALLS C#:Order.cs:method:Work.Tuple -> C#:Order.cs:method:Child.Run type_inferred 0.85 file/symbol
+CALLS C#:Order.cs:method:Work.While -> C#:Order.cs:method:Parent.Run type_inferred 0.85 file/symbol
+CONSTRUCTS C#:Order.cs:method:Work.After -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Before -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Before -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Changed -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Condition -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Condition -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Do -> C#:Order.cs:class:First import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Do -> C#:Order.cs:class:Second import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Each -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Each -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.For -> C#:Order.cs:class:First import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.For -> C#:Order.cs:class:Second import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Fresh -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Fresh -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Nested -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Out -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Ref -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Replace -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Reset -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Same -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Tuple -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.Tuple -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.While -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.While -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.build#sig:43ca696a86fe829f -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.build#sig:8f147143ac1ae460 -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.build#sig:e4cc3257553c405b -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.choose#sig:b3e36e08f620b9fc -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.choose#sig:d06b5a6a64cbb39a -> C#:Order.cs:class:Parent import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Order.cs:method:Work.create -> C#:Order.cs:class:Child import_resolved 0.86 module/symbol
+CONTAINS C#:Order.cs:class:Child -> C#:Order.cs:method:Child.Run exact 1 file/symbol
+CONTAINS C#:Order.cs:class:First -> C#:Order.cs:method:First.Send exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Parent -> C#:Order.cs:method:Parent.Run exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Second -> C#:Order.cs:method:Second.Send exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.After exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Ambiguous exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Arity exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Before exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Changed exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Condition exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Copy exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Do exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Each exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Factory exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.For exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Fresh exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Nested exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Out exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Ref exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Replace exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Reset exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Same exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Shadow exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.Tuple exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.While exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.build#sig:43ca696a86fe829f exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.build#sig:8f147143ac1ae460 exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.build#sig:e4cc3257553c405b exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.choose#sig:b3e36e08f620b9fc exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.choose#sig:d06b5a6a64cbb39a exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Work -> C#:Order.cs:method:Work.create exact 1 file/symbol
+CONTAINS C#:Order.cs:interface:IWork -> C#:Order.cs:method:IWork.Send exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:class:Child exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:class:First exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:class:Parent exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:class:Second exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:class:Work exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:interface:IWork exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Child.Run exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:First.Send exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:IWork.Send exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Parent.Run exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Second.Send exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.After exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Ambiguous exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Arity exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Before exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Changed exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Condition exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Copy exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Do exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Each exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Factory exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.For exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Fresh exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Nested exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Out exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Ref exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Replace exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Reset exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Same exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Shadow exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.Tuple exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.While exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.build#sig:43ca696a86fe829f exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.build#sig:8f147143ac1ae460 exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.build#sig:e4cc3257553c405b exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.choose#sig:b3e36e08f620b9fc exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.choose#sig:d06b5a6a64cbb39a exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Work.create exact 1 file/symbol
+EXTENDS C#:Order.cs:class:Child -> C#:Order.cs:class:Parent exact 0.7 file/symbol
+IMPLEMENTS C#:Order.cs:class:First -> C#:Order.cs:interface:IWork exact 0.7 file/symbol
+IMPLEMENTS C#:Order.cs:class:Second -> C#:Order.cs:interface:IWork exact 0.7 file/symbol
+INHERITS C#:Order.cs:class:Child -> C#:Order.cs:class:Parent exact 0.7 file/symbol
+OVERRIDES C#:Order.cs:method:Child.Run -> C#:Order.cs:method:Parent.Run exact 0.85 module/symbol
+OVERRIDES C#:Order.cs:method:First.Send -> C#:Order.cs:method:IWork.Send exact 0.85 module/symbol
+OVERRIDES C#:Order.cs:method:Second.Send -> C#:Order.cs:method:IWork.Send exact 0.85 module/symbol
+PARAM_TYPE C#:Order.cs:method:Work.Replace -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+PARAM_TYPE C#:Order.cs:method:Work.Reset -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Order.cs:method:Work.build#sig:43ca696a86fe829f -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Order.cs:method:Work.build#sig:8f147143ac1ae460 -> C#:Order.cs:class:Child import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Order.cs:method:Work.build#sig:e4cc3257553c405b -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Order.cs:method:Work.choose#sig:b3e36e08f620b9fc -> C#:Order.cs:class:Child import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Order.cs:method:Work.choose#sig:d06b5a6a64cbb39a -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Order.cs:method:Work.create -> C#:Order.cs:class:Child import_resolved 0.85 module/symbol
+USES_TYPE C#:Order.cs:method:Work.Replace -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+USES_TYPE C#:Order.cs:method:Work.Reset -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+USES_TYPE C#:Order.cs:method:Work.build#sig:43ca696a86fe829f -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+USES_TYPE C#:Order.cs:method:Work.build#sig:8f147143ac1ae460 -> C#:Order.cs:class:Child import_resolved 0.85 module/symbol
+USES_TYPE C#:Order.cs:method:Work.build#sig:e4cc3257553c405b -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+USES_TYPE C#:Order.cs:method:Work.choose#sig:b3e36e08f620b9fc -> C#:Order.cs:class:Child import_resolved 0.85 module/symbol
+USES_TYPE C#:Order.cs:method:Work.choose#sig:d06b5a6a64cbb39a -> C#:Order.cs:class:Parent import_resolved 0.85 module/symbol
+USES_TYPE C#:Order.cs:method:Work.create -> C#:Order.cs:class:Child import_resolved 0.85 module/symbol
+records sha256 9f6e5226deeafb6c8680c9a147051c7760632ad062d871ea7797098ea0f724ef

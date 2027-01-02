@@ -259,6 +259,50 @@ to see those uses separately from callers. A direct `fn()` still produces
 `CALLS`. Recognized Go route registrations retain their own handler call
 edges and route evidence.
 
+## Java method references
+
+In the full profile, `Tool::clean` and `this::clean` link to a single declared
+method through `X-ENTIRE:REFERENCES`. A direct call still produces `CALLS`.
+The lookup follows imports, packages and nested types. A member type in
+the nearest enclosing class takes precedence over a top-level type with the
+same name. A field or variable hiding the receiver name prevents the link,
+as does a known overload in the type or one of its bases.
+
+If a surrounding class extends or implements a type the repository cannot
+resolve, an inherited field or nested type could hide `Tool`. The lookup
+then omits `Tool::clean` even in the full profile. A missing link does not
+establish that the method is unused. A reference through `this` to a method
+declared in the class can still link, with confidence at most 0.75 because
+the unresolved base may supply an overload.
+
+Constructors, `super::method`, variable receivers and methods declared only
+in a base type are outside this lookup.
+
+## Functions used as values in JavaScript and TypeScript
+
+A function that is passed, stored or returned without being called gets an
+`X-ENTIRE:REFERENCES` edge from the function or component that uses it, or
+from the file for a use outside any function, such as a field or `static`
+initializer. A call of the same function
+stays a `CALLS` edge, and `run(fn())` is a call, not a value. JavaScript and
+TypeScript references, including Vue and Svelte components, are recorded in
+the fast and full profiles.
+
+| Language | Recorded |
+| --- | --- |
+| JavaScript, TypeScript | arguments, object and array members, assignments, defaults such as `{fn = work}`, returns, JSX attributes (`onClick={save}`), the branches of `a ? f : g`, both sides of `\|\|` and `??`, the right side of `&&`, `this.method` |
+| Vue | `:format="money"` and `v-bind:format="money"` for a method or setup function, also under another name from `setup() { return { handle: save } }`, and `@blur="onSave"` for a function imported by `<script setup>` |
+| Svelte | `on:click={save}`, `onclick={save}` and the shorthand `{save}` |
+
+A name must mean exactly one function of the repository. There is no edge for
+a name that a parameter, a local or a loop hides, for a variable that is
+assigned again, for a property or accessor, for a method a class overloads,
+inherits or replaces, or for a function of an external package.
+
+`entire graph neighbors` lists such uses with
+`--relation X-ENTIRE:REFERENCES`. Its default caller answer counts them below
+the callers, and `entire graph impact` lists them under `References`.
+
 ## C# calls through nested types
 
 Nested types and their members carry the full type path, such as
@@ -746,6 +790,74 @@ type system. An unresolved tie produces no inferred target. Receiver matches hav
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
 
+## Python object fields
+
+A Python class has a `field` symbol for each of these names, one per class
+and name:
+
+- a name its body assigns or annotates, at any `if` or `try` depth. This
+  covers dataclass, `NamedTuple`, attrs, pydantic and Django fields and enum
+  members;
+- a name in a literal `__slots__`;
+- an attribute that a method gives its own object: `self.x = ...` in
+  `__init__`, `__new__` or `__post_init__`, or in another method when those
+  do not declare it. Tuple targets, `for`, `with` and annotated attributes
+  count. The first parameter is the object, whatever its name.
+
+A method, property or nested class is not a field, nor is a name bound to one
+(`alias = method`, `size = property(...)`), a name imported or looped over in
+the class body, or an attribute given to another object. The signature is the
+name followed by the annotation, if there is one. When a base class in the
+same file already declares the name, `self.x = ...` in a subclass is a write
+of the base's field; a class body or an annotation declares it again. A
+private name (`self.__key`) always belongs to the class whose code it is in, so
+a base and a subclass each have their own.
+
+In the full profile, a function or method that reads a field has a
+`READS_FIELD` edge to it, and one that assigns, augments (`+=`) or deletes it
+has a `WRITES_FIELD` edge. A call on the field's value, as in
+`self.items.append(x)`, and an item assignment, as in `self.items[k] = v`,
+read the field, as in the other languages. The receiver can be:
+
+- `self`, or `cls` in a class method;
+- a class of the repository, imported or not (`Color.RED`);
+- a parameter or variable annotated with a class, also as `Account | None`,
+  `Optional[Account]` or a quoted name;
+- a variable assigned `Account(...)`, or the result of a call whose declared
+  return type is a class;
+- another field whose class is known, as in `order.account.balance`;
+- a name checked with the built-in `isinstance(name, Account)`, provided it
+  stays bound to the checked value through the rest of the condition and use;
+- the result of `typing.cast(Account, value)` when an import identifies the
+  cast, including an alias.
+
+Fields of base classes are found in Python's method resolution order. A
+receiver that could have two classes, is given a value of unknown type or has
+no known class gives no edge. If the number of assignments exceeds the
+inference limit, an unannotated field has no inferred class. A class-level
+value whose class is a descriptor
+(it defines `__get__`, or an unannotated one `__set_name__` or `bind`) is not
+followed through an instance: `book.author` links to the field, while
+`book.author.name` says nothing about the class `author` was built from. The
+same holds for the value of an enum member, for an attribute that the same
+function assigns on another object, and for a type parameter (`def f[T](x:
+T)`). These are not followed either: elements of a list or
+other container, results of functions without a return annotation, constructor
+keywords (`Account(balance=1)`), `getattr` and `setattr`, and code at module
+level outside a function. When a base class in another file already has the
+name, as a field or a property, the attribute that `self.x = ...` declares in
+the subclass keeps its own symbol, while accesses lead to the base's field,
+or nowhere for a property.
+
+`query` does not rank Python fields. It finds and orders the code around them
+as it would without them, so that one-line attributes do not take the place of
+the functions that use them. `def`, `neighbors` and `impact` answer for a field
+by name, and `diff` and `commit` list it: a changed value in a class body is a
+change of the field, not of the class.
+
+`neighbors` follows calls by default. Pass `--relation
+READS_FIELD,WRITES_FIELD` to list the code that reads or changes a field.
+
 ## Rattle contracts and proofs
 
 The Rust engine parses `.rt` with an extension of its pinned Rust grammar.
@@ -797,8 +909,8 @@ path into another package). A name brought in by a glob
 import from another file must be declared at that module. Beside glob imports
 of crates no package of the repository is, as in a test module with
 `use super::*;` and another crate's prelude, the one glob import of the
-repository that supplies the name names the type; two glob imports of the
-repository that may both supply it give no edge. A type from a crate
+repository that supplies the name names the type; of several glob imports of
+the repository, the one whose module declares or re-exports the name does. A type from a crate
 no package of the repository is, or one that two packages are named, a
 prelude name such as `Vec`, a name no declaration or import in scope
 provides, a type parameter, a type alias or a name declared twice (as under
@@ -830,8 +942,9 @@ for `Output`. A declared `Result<T, E>` or `Option<T>`, as the prelude's or
 under a path or alias of that name in another crate such as `io::Result<T>`,
 has the type `T` once `?`, `.unwrap()`
 or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
-`let x = Foo::open().unwrap();`). The answer is Unknown for `impl Trait`,
-`dyn Trait`, a type alias, any other generic type of another crate such as
+`let x = Foo::open().unwrap();`). `impl Trait` and `dyn Trait` are the trait,
+as described [below](#rust-calls-through-traits). The answer is Unknown for a
+type alias, any other generic type of another crate such as
 `Vec<Self>` or `Cow<Foo>` (it may dereference to a repository type), a
 `Result`, `Option`, `Box`, `Rc`, `Arc` or `Pin` that the scope may resolve to
 a type or alias of the repository rather than the prelude or another crate
@@ -846,8 +959,8 @@ A method a `Box`, `Rc`, `Arc` or `Pin` answers itself, such as `clone` on a
 function returning `Arc<Self>`, is Unknown, in the chained form and on a value
 bound with `let` alike, and is resolved as before; other methods on that
 value stay Known, whether it is bound directly (`let x = Held::shared();`) or
-through `&` or parentheses (`let x = &Held::shared();`). `Self` in a
-trait or in a function item nested in a body names nothing. A call inside a nested function
+through `&` or parentheses (`let x = &Held::shared();`). `Self` in a trait is
+the type that implements it, and in a function item nested in a body names nothing. A call inside a nested function
 item is attributed to that item only, not to the function around it.
 
 Inside a macro invocation, the tree reads call chains only in the arguments
@@ -868,6 +981,89 @@ attributes give no call-chain edge. The tokens of any other macro, a
 repository defines nowhere, are not known to be expressions: calls in them are
 resolved as before the tree read them. Call chains outside every macro are
 read as before.
+
+## Rust calls through traits
+
+In the full profile, a Rust method call on a value known only by a trait of
+the repository links to the trait's method and to the methods that implement
+it. The value can be a `&dyn Tr`, `Box<dyn Tr>`, `Arc<dyn Tr + Send>` or `impl
+Tr`, or have a type parameter bounded by `T: Tr` or in a `where` clause. It
+can be a parameter, `self` inside the trait, a `let` with a written type, a
+field, an element of a `Vec` or slice, an unwrapped `Option`, or the result of
+a call whose return type is written. `T::make()` and `Tr::load(x)` link the
+same way. The latter links only to the implementation of `x` when its type is
+known and the function takes `Self` first. Written `Tr::<A>::load(x)`, it links
+only to those for `A`.
+`Tr::load` and `Type::load` name their target, so that relation is `exact` or
+`import_resolved` and a test that makes the call gets a `TESTS` relation.
+The trait's method keeps the confidence of the receiver (0.77 to 0.9); each
+implementation has 0.7. As for interfaces of other languages, a method with
+more than eight implementations links to the trait's method alone, and
+`impact` on an implementation still reports those callers as `through base`.
+
+A call on a known type links to one method: its inherent method, else the one
+of the trait it implements, else the trait's default method, marked
+`(inherited from a base type)`. When several traits, or one generic trait
+implemented for several arguments, give the type a method of that name, the
+call is resolved as before. So is one where Rust tries the trait's method
+first, such as its `&self` before the type's own `&mut self`. An associated
+function without `self` is no method and does not hide the trait's. When a
+type declares one method for several type arguments, as in `impl Store<u8>` and
+`impl Store<u16>`, the arguments of the value pick it, and a value whose
+arguments are not told gives no edge.
+
+With several bounds, exactly one local trait among them and their supertraits
+must declare the method. For `x.f()`, only methods with a receiver qualify.
+If a required local trait has no implementations, the call can still reach
+the declaration. Only types that implement every bound qualify. When both
+type arguments are plain names, `&dyn Handler<A>` excludes
+`impl Handler<B> for Y`. If a bound requires both specializations and the
+method takes the trait parameter directly after `self`, a first argument
+with a known type can select one. The receiver must still implement both.
+For `trait Child<T>: Handler<T>`, a `dyn Child<A>` uses
+`Handler<A>`. An inherent method on `dyn Tr + Send` belongs only to objects
+with that set of bounds.
+
+A bound or supertrait of another crate may supply the method instead. The
+common standard traits block only the names they supply, such as `clone` beside
+`Clone` and `fmt` beside `Debug`. Any other trait blocks the names of common
+standard methods, such as `next` or `len`. Neither blocks a call on `self` in
+the trait that declares the method. A bound on a trait of another crate alone
+gives no edge.
+
+`Box`, `Rc`, `Arc` and `Pin` are read through to the type they hold, unless an
+`impl` for the pointer, such as `impl Tr for Arc<Foo>` or `impl<T: Tr> Tr for
+Arc<T>`, gives the method. Rust takes that one first, also where a trait bound
+or `dyn` is all that is known of the value: `impl<T: Tr> Tr for Arc<T>` leaves
+out `Arc<dyn Tr>`, and one with `T: Tr + ?Sized` takes it. Only a bound on
+the wrapped parameter counts, whether inline or in a `where` clause.
+Graph treats references like the values they point to. With such an `impl`,
+an explicit dereference like `(*x).go()` gives no edge for a struct or an
+enum and the edges of the bound otherwise.
+
+An `impl` belongs to the type its path names, through `use`, glob imports and
+re-exports of types and modules, so a type of the same name elsewhere neither
+takes its methods nor hides its calls on `self`. A glob import does not follow
+another module's private `use`.
+
+A function links to each block-local function it calls or passes as an
+argument, including siblings in the same block. Calls in a nested function
+belong to that function alone. A variable, parameter, pattern, constant or
+`use` that hides the inner function at the call site prevents a link to it.
+Outside the block, the name can refer to an enclosing declaration. Graph
+cannot tell when a glob import in a block hides a function.
+
+Graph does not read associated types (`T::Item`), traits and implementations
+that a macro writes, or a blanket `impl<T: X> Tr for T` as an implementation of
+`Tr` for a particular type. A method in an `impl` or `impl` body that an item
+macro wraps, such as `cfg_x! { impl Foo { .. } }`, is found by its type.
+Closure parameters count only with a written type. A name that the tokens of a
+macro such as `assert!` bind anywhere gives no edge in that macro. A macro that
+rebinds a name given to it, such as `rebind!(x)`, is not seen.
+
+Three limits keep the work bounded, and a call past one of them gives no edge
+and no warning: 256 traits followed from the bounds of one call, 64 modules
+followed for one name, and 256 parts in one type with its arguments.
 
 ## Elixir local calls and recursion
 
@@ -918,6 +1114,79 @@ declared on `*Item` therefore works directly on a `*Item` element. For an
 When a method returns a collection of a receiver type parameter, the
 resolver uses the explicit argument on the root receiver when known.
 An unknown argument supplies no target.
+
+## C# calls on locals and loop variables
+
+In the full profile, an explicit `foreach` type supplies the receiver type.
+Iteration variables are in scope only in the loop body. For example, in
+`foreach (Order item in item.Load()) item.Run();`, the collection reads
+the enclosing `item` and the body calls `Order.Run`. The same scope applies
+to each variable in a deconstruction. An element with an unknown type
+hides a field of the same name without supplying a call target.
+
+For `var`, the graph reads the element type of an array or a known generic
+collection such as `List<Order>`. A repository declaration of `List<T>`
+blocks that inference because its enumerator can yield a different type.
+
+A straight-line assignment in the declaring block takes effect after its
+right-hand side. For example, after `Base x = new Base(); x = new Fast();`,
+`x.Run()` uses `Fast`. Earlier calls keep their earlier receiver. Conflicting
+conditional writes fall back to the declared type. Inside a loop this
+includes values from earlier iterations, except for locals declared anew
+on each pass. Tuple writes take effect after the right-hand side and
+`ref` or `out` writes after all arguments have been evaluated.
+
+Declaring a lambda, anonymous method or local function, or copying it
+to another local, leaves the outer receiver unchanged. Calls through
+either local apply captured writes after argument evaluation. A callback
+stored in a field, property, event or collection may run at any later
+point. If a captured value can change before or between calls, the
+receiver falls back to its declared type. A nested callback sees the
+receiver at each invocation, including assignments in its caller. A
+straight-line assignment replaces the earlier value, but a stored writer
+can still change it. Delegate copies can reach the next loop iteration
+unless replaced or declared anew. A jump can skip a replacement. Testing
+a delegate for equality or null leaves the receiver unchanged. When a
+standalone call has one known target and that callback writes the local
+on every return path, the caller sees the new value. For an unawaited
+call, only writes before the first possible suspension are guaranteed.
+A known completed task can continue immediately. `CompletedTask` and
+`FromResult` provide that guarantee only when their owner resolves to
+`System.Threading.Tasks.Task` or `System.Threading.Tasks.ValueTask`.
+Local and global aliases participate in that lookup. An unknown task can
+either complete immediately or resume later, including after a reassignment.
+A direct await includes the callback's completion through `ConfigureAwait`
+and `AsTask`. Parentheses and postfix `!` preserve a constructed receiver.
+Calling an iterator and discarding the result leaves the receiver unchanged.
+Locals created inside a callback start fresh on each call.
+
+For `var x = (Job)value;`, the cast supplies the local's static type,
+`Job`. Parentheses and postfix `!` preserve that type. In a nested cast
+the outer cast determines the type. An explicit declaration such as
+`Job x = (Special)value;` keeps its declared type. A cast alone does
+not establish which override runs at runtime. The graph uses the static
+type for member lookup and leaves the call unlinked when the type cannot
+be resolved, even if a field has the same name as the local. For an
+interface cast, the interface method is the primary target. Implementing
+methods can also appear as lower-confidence candidates.
+
+For `var r = create();`, methods on the enclosing type in the same file
+that accept the argument count must agree on the return type. A local
+that hides the method blocks this inference. An unknown local still
+hides a field of the same name.
+Top-level locals stay within the file's top-level statements.
+
+For `var b = new Builder().Step.Add(1);`, the graph follows the field and
+method on their respective owners. It keeps `Builder` only if the chain
+returns that type. An unrelated `Add` cannot supply the return type.
+
+Lookup distinguishes `Policy` from `Policy<T>`, including inherited members.
+When only one overload accepts the number of arguments at a call site, the
+graph selects it. Optional parameters and `params` arrays count toward the
+accepted range. For interface dispatch the implementation must match
+the selected declaration's parameter count, including omitted arguments
+with defaults. Ties fall back to the first overload. This rule does not
+compare argument types.
 
 ## C# calls without a receiver
 

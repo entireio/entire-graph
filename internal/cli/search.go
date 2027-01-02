@@ -2152,7 +2152,7 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 		// called a repository of minified JSON degraded while the roomy form of
 		// the same response said notice.
 		marker := "!N"
-		if agentFailuresDegradeCoverage(response.PartialFailures) {
+		if agentDiagnosticsDegradeCoverage(response.Warnings, response.PartialFailures) {
 			marker = "!D"
 		}
 		// The exclusion count degrades WITH the marker rather than being dropped
@@ -2301,7 +2301,7 @@ func agentSearchDiagnostics(response sem.SearchResponse) ([]byte, []byte) {
 	}
 	languages, files := searchCompletenessCounts(response.Completeness)
 	level := "notice"
-	if agentFailuresDegradeCoverage(response.PartialFailures) {
+	if agentDiagnosticsDegradeCoverage(response.Warnings, response.PartialFailures) {
 		level = "degraded"
 	}
 	var full bytes.Buffer
@@ -2332,7 +2332,11 @@ func agentSearchDiagnostics(response sem.SearchResponse) ([]byte, []byte) {
 		len(warnings), len(failures), repoIgnoreShortfallCount(failures), maxAgentDiagnostics,
 	)
 	for _, warning := range warnings[:warningsVisible] {
-		fmt.Fprintf(&full, "- warning %s%s\n", warning.Code, agentDiagnosticPath(warning.FilePath))
+		detail := ""
+		if sem.IsWalkInputWarning(warning.Code) {
+			detail = " " + termsafe.Line(warning.Detail)
+		}
+		fmt.Fprintf(&full, "- warning %s%s%s\n", warning.Code, agentDiagnosticPath(warning.FilePath), detail)
 	}
 	for _, failure := range failures[:failuresVisible] {
 		fmt.Fprintf(&full, "- partial %s%s\n", failure.Code, agentDiagnosticPath(failure.FilePath))
@@ -2357,14 +2361,19 @@ func agentSearchDiagnostics(response sem.SearchResponse) ([]byte, []byte) {
 	return full.Bytes(), compact
 }
 
-// agentFailuresDegradeCoverage decides the coverage line's level. "degraded"
+// agentDiagnosticsDegradeCoverage decides the coverage line's level. "degraded"
 // claims that a fact the answer could have used may be missing, so it fires only
 // for a failure that can remove a code fact: one not confined to a single file
 // (a narrowed corpus, a spent budget), or one confined to a source file. A
 // minified JSON fixture or an oversized data file holds no code facts, so a
 // repository full of them stays at "notice". Every failure is still counted on
 // the line and listed exactly as before; only the level depends on this.
-func agentFailuresDegradeCoverage(failures []sem.PartialFailure) bool {
+func agentDiagnosticsDegradeCoverage(warnings []sem.ProviderWarning, failures []sem.PartialFailure) bool {
+	for _, w := range warnings {
+		if sem.IsWalkInputWarning(w.Code) {
+			return true
+		}
+	}
 	for _, failure := range failures {
 		if sem.PartialFailureAffectsCode(failure) {
 			return true

@@ -105,6 +105,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) python_field_stamp: Option<Box<[u8; 32]>>,
     pub(crate) proto: Option<Box<crate::syntax::references::Facts>>,
     pub(crate) relation_text: std::sync::OnceLock<Option<String>>,
     // Unambiguous component-local calls: caller and target declaration byte
@@ -147,6 +148,8 @@ pub(crate) struct LocalFacts {
     pub(crate) javascript: Option<Box<crate::syntax::js_scopes::Projection>>,
     #[serde(skip)]
     pub(crate) python: Option<Box<crate::syntax::python_scopes::Projection>>,
+    #[serde(skip)]
+    pub(crate) python_field_stamp: Option<Box<[u8; 32]>>,
     pub(crate) receivers: Option<crate::syntax::receiver_code::Mask>,
     #[serde(skip)]
     pub(crate) projection: Option<Box<crate::next::Projection>>,
@@ -243,6 +246,9 @@ pub struct File {
     pub svelte_module: Option<std::ops::Range<usize>>,
     #[serde(skip)]
     pub template_tags: Vec<(usize, usize, String)>,
+    /// Bare names a Svelte attribute takes as its value, with their offsets.
+    #[serde(skip)]
+    pub template_values: Vec<(usize, String)>,
     #[serde(skip)]
     pub vue_template: Vec<u8>,
     #[serde(skip)]
@@ -257,6 +263,9 @@ pub struct File {
     pub(crate) resolution: Option<Box<crate::incremental::Resolution>>,
     #[serde(skip)]
     pub symbols: Vec<Symbol>,
+    /// Python fields and their original ordinals during binding.
+    #[serde(skip)]
+    pub(crate) python_fields: Vec<(usize, Symbol)>,
     /// Temporary declaration and test ordinals, dropped with link inputs.
     #[serde(skip)]
     pub(crate) signature_jobs: Option<Box<[crate::edges::signature::Jobs]>>,

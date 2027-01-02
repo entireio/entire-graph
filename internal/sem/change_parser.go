@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/entireio/entire-graph/internal/commandlimit"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/membudget"
 )
@@ -174,13 +175,16 @@ func startParsePipe(ctx context.Context, binary, headerMacros string) (*parsePip
 	}
 	in, err := cmd.Raw.StdinPipe()
 	if err != nil {
+		cmd.Stop()
 		return nil, err
 	}
 	out, err := cmd.Raw.StdoutPipe()
 	if err != nil {
 		_ = in.Close()
+		cmd.Stop()
 		return nil, err
 	}
+	commandlimit.CloseOnCancel(cmd.Raw, in, out)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

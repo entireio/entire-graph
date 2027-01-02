@@ -77,6 +77,11 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		return nil
 	}
 	ignores.nested = vendor.byDir
+	// Equal path lists cannot establish that the same ignore patterns
+	// failed in both views. Keep each view's policy evidence local.
+	if vendor.base.badPatterns != nil || ignores.hasBadPatterns() {
+		return nil
+	}
 	headLedger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
 	paths = filterIgnoredPaths(filterVendoredPaths(paths, anyReincludes{vendor, ignores}), ignores, headLedger)
 	// A committed symlink can resolve an import (see resolveTreeLinks), so a
@@ -105,7 +110,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 			})
 		// Staging a gitlink alone changes the disabled checkout list,
 		// even when every regular file still matches the committed tree.
-		return err == nil && gitListed && len(warnings) == 0 && len(mounts) == 0 &&
+		return err == nil && gitListed && !wt.hasBadPatterns() && len(warnings) == 0 && len(mounts) == 0 &&
 			slices.Equal(info.gitlinks, gitlinks) && slices.Equal(listed, paths) &&
 			reflect.DeepEqual(ledger.report(), headLedger.report())
 	}

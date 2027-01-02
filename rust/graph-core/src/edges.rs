@@ -33,13 +33,17 @@ mod haskell;
 mod julia;
 mod markdown;
 mod members;
+mod method_values;
 mod ocaml;
 mod powershell;
 pub(crate) mod rust_tests;
+#[path = "next/lang/rust/rust_world.rs"]
+pub(crate) mod rust_world;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod solidity;
 mod specialists;
+pub mod sql_catalog;
 mod sql_tables;
 mod swift_exposure;
 mod templates;
@@ -91,6 +95,11 @@ mod modules;
 pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
+// Compile the Python family rules against this engine’s own types.
+#[path = "next/lang/python/field_links.rs"]
+pub(crate) mod python_fields;
+#[cfg(test)]
+use crate::resolve_with_sites as resolve_field_fixture;
 mod python_modules;
 mod reach;
 mod references;
@@ -257,7 +266,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
-    resolve_masked_with_sites(inv, emit, masks, handled, None)
+    resolve_masked_with_sites(inv, emit, masks, handled, None, Default::default())
 }
 
 pub(crate) fn resolve_masked_with_sites(
@@ -266,6 +275,7 @@ pub(crate) fn resolve_masked_with_sites(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
     site_sink: Option<&scip::Sink<'_>>,
+    rust: rust_world::Parsed,
 ) -> Vec<Diagnostic> {
     crate::gradle::resolve(inv, emit);
     crate::legacy::resolve(inv, emit);
@@ -445,7 +455,7 @@ pub(crate) fn resolve_masked_with_sites(
     }
 
     // Files whose module facts could not be parsed, reported in path order.
-    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let scope_failures = std::cell::RefCell::new(rust.failures);
     // Each JavaScript or TypeScript file's module facts, among them where
     // it declares global names, parsed once for the hierarchy and calls.
     let js_scripts = std::cell::RefCell::new(HashMap::new());
@@ -521,9 +531,12 @@ pub(crate) fn resolve_masked_with_sites(
     let reach = reach::Index::new(inv, type_imports);
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
-    let rust_facts = std::cell::RefCell::new(HashMap::new());
+    let rust_facts = std::cell::RefCell::new(rust.facts);
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
+    // Which declarations Rust paths and trait bounds name.
+    let rust_world = rust_world::World::default();
+    let java_declarations = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -533,6 +546,7 @@ pub(crate) fn resolve_masked_with_sites(
             .chain(split.then_some(false))
             .map(move |module| (i, file, module))
     });
+    let python_fields = python_fields::Fields::new(inv, &modules, &mut failures);
     let mut module_sites = None;
     let mut script_imports = imports::ImportSpecs::default();
     let mut module_bindings: Option<imports::Bindings<'_>> = None;
@@ -769,6 +783,7 @@ pub(crate) fn resolve_masked_with_sites(
             alias_gate: Default::default(),
             rust_facts: &rust_facts,
             rust_macros: &rust_macros,
+            rust_world: &rust_world,
             dart_locals: Default::default(),
             py_values: Default::default(),
             php_included: if f.language == "PHP" {
@@ -801,10 +816,22 @@ pub(crate) fn resolve_masked_with_sites(
             .find(|s| s.kind == "component" && js(&f.language));
         if js(&f.language) && !scope_failed {
             // Top-level references have the same owner as top-level calls.
-            calls.value_references(component.map_or(&f.id, |s| &s.id), emit);
+            let owner = component.map_or(&f.id, |s| &s.id);
+            calls.value_references(owner, &vue_renders.values, emit);
         }
         if inv.full && f.language == "Python" {
             calls.python_value_references(emit);
+            if let Some(fields) = &python_fields {
+                fields.resolve(index_file, offsets, sites, emit);
+            }
+        }
+        if inv.full && f.language == "Java" {
+            let declared = || {
+                java_declarations.get_or_init(|| {
+                    method_values::Declared::new(&global, type_imports, extra.as_ref())
+                })
+            };
+            calls.method_values(&source, &declared, emit);
         }
         if f.language == "Objective-C++" {
             calls.objcpp_calls(extra.as_ref(), emit);
@@ -1453,6 +1480,8 @@ struct Calls<'a> {
     // The names the repository's `macro_rules!` macros declare, read from
     // every Rust file's facts on first use.
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
+    // Rust types and traits matched across files, built on first use.
+    rust_world: &'a rust_world::World,
     // Call sites of this Dart source's local functions, collected on first use.
     dart_locals: std::cell::OnceCell<dart::LocalSites>,
     // Python names the file uses other than as a callee, once per file.

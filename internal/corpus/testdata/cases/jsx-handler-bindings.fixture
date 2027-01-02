@@ -1,0 +1,27 @@
+fixture-archive v1
+file "Menu.tsx" 172
+class Menu {
+  open(x: string): void;
+  open(x: number): void;
+  open(x: string | number) {}
+  close() {}
+  draw() { return <Item show={this.open} hide={this.close}/>; }
+}
+
+file "Panel.jsx" 352
+function publish() {}
+function pause() {}
+function Panel({action = publish, enabled}) {
+  return <button onClick={enabled ? action || publish : enabled && pause} />;
+}
+function Direct() { return <button onClick={publish()} />; }
+function Shadow(publish) { return <button onClick={publish} />; }
+function Bare() { return <button onClick={publish} />; }
+
+file "Price.vue" 155
+<template><Line v-bind:format="display" :value="amount" /></template>
+<script setup>
+const amount = 3;
+function display(value) { return value; }
+</script>
+

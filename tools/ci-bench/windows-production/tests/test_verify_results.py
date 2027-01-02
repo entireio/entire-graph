@@ -149,7 +149,7 @@ class VerifyResultsTests(unittest.TestCase):
                     {"phase": "go-environment", "exitCode": 0},
                     {"phase": "go-list-all", "exitCode": 0},
                     {"phase": "go-list-package", "package": "example/heavy", "exitCode": 0},
-                    {"phase": "testmain-inventory", "package": "example/heavy", "exitCode": 0},
+                    {"phase": "source-inventory", "exitCode": 0},
                     {"phase": "compile", "package": "example/heavy", "exitCode": 0},
                     {"phase": "list", "package": "example/heavy", "exitCode": 0},
                     {"phase": "worktree-clean-after", "exitCode": 0},

@@ -10,6 +10,13 @@ extern "C" {
     fn tree_sitter_c() -> *const c_void;
     fn tree_sitter_cpp() -> *const c_void;
     fn tree_sitter_antt() -> *const c_void;
+    fn graph_ruby_start(
+        data: *mut c_void,
+        shift: Option<unsafe extern "C" fn(*mut c_void, u32) -> bool>,
+        content: Option<unsafe extern "C" fn(*mut c_void, u32, u32)>,
+    );
+    #[cfg(test)]
+    static ts_current_malloc: unsafe extern "C" fn(usize) -> *mut c_void;
     fn graph_worker_init();
     fn graph_worker_begin(bytes: usize);
     fn graph_worker_check();
@@ -404,6 +411,257 @@ fn worker_process() {
     }
 }
 
+// The shift-only tree can treat the contents of a literal as executable
+// code, even pairing a real "def" with a literal "end". Keep scope entry,
+// exit and declaration positions independent until the scanner reaches them.
+#[derive(Clone, Copy)]
+enum Operand<'a> {
+    Command,
+    Value,
+    Name(&'a [u8]),
+}
+
+enum Binding<'a> {
+    Enter { inherits: bool },
+    Nest,
+    Leave,
+    Declare(&'a [u8]),
+}
+
+#[derive(Default)]
+struct RubyScope<'a> {
+    inherits: bool,
+    locals: std::collections::HashSet<&'a [u8]>,
+    // A conditional or loop consumes an end but shares the local scope.
+    nested: usize,
+}
+
+#[derive(Default)]
+struct RubyBindings<'a> {
+    quotes: std::collections::HashMap<u32, Operand<'a>>,
+    events: std::collections::VecDeque<(u32, Binding<'a>)>,
+    scopes: Vec<RubyScope<'a>>,
+    rediscover_from: Option<u32>,
+}
+
+impl RubyBindings<'_> {
+    // The worker owns this context throughout synchronous parsing.
+    // No callback outlives the parse or runs on the watchdog thread.
+    unsafe extern "C" fn discover(data: *mut c_void, pos: u32) -> bool {
+        let bindings = &mut *data.cast::<Self>();
+        bindings.quotes.insert(pos, Operand::Command);
+        true
+    }
+
+    fn advance(&mut self, until: u32) {
+        while self.events.front().is_some_and(|(p, _)| *p < until) {
+            let Some((_, event)) = self.events.pop_front() else {
+                break;
+            };
+            let Some(scope) = self.scopes.last_mut() else {
+                break;
+            };
+            match event {
+                Binding::Enter { inherits } => self.scopes.push(RubyScope {
+                    inherits,
+                    ..Default::default()
+                }),
+                Binding::Nest => scope.nested += 1,
+                Binding::Leave if scope.nested > 0 => scope.nested -= 1,
+                Binding::Leave => {
+                    if self.scopes.len() > 1 {
+                        self.scopes.pop();
+                    }
+                }
+                Binding::Declare(name) => {
+                    scope.locals.insert(name);
+                }
+            }
+        }
+    }
+
+    unsafe extern "C" fn content(data: *mut c_void, start: u32, end: u32) {
+        let bindings = &mut *data.cast::<Self>();
+        bindings.advance(start);
+        // Discard events only in scanned literal tokens. Interpolations
+        // are executable and can contain their own blocks and heredocs.
+        while bindings.events.front().is_some_and(|(p, _)| *p < end) {
+            bindings.events.pop_front();
+        }
+    }
+
+    fn shift(&mut self, pos: u32) -> bool {
+        self.advance(pos);
+        let Some(op) = self.quotes.get_mut(&pos) else {
+            return false;
+        };
+        let Operand::Name(name) = *op else {
+            return matches!(op, Operand::Value);
+        };
+        for scope in self.scopes.iter().rev() {
+            if scope.locals.contains(name) {
+                *op = Operand::Value;
+                return true;
+            }
+            if !scope.inherits {
+                break;
+            }
+        }
+        *op = Operand::Command;
+        false
+    }
+
+    // A quote inside literal text can hide real source in a provisional
+    // string. At the first newly visible operand, discover the entire
+    // remaining suffix as shifts. Its assignments may have been hidden too.
+    unsafe extern "C" fn replay(data: *mut c_void, pos: u32) -> bool {
+        let bindings = &mut *data.cast::<Self>();
+        if bindings.rediscover_from.is_some_and(|start| pos >= start)
+            || !bindings.quotes.contains_key(&pos)
+        {
+            bindings.rediscover_from = Some(bindings.rediscover_from.map_or(pos, |p| p.min(pos)));
+            bindings.quotes.insert(pos, Operand::Command);
+            return true;
+        }
+        bindings.shift(pos)
+    }
+
+    unsafe extern "C" fn is_shift(data: *mut c_void, pos: u32) -> bool {
+        (&mut *data.cast::<Self>()).shift(pos)
+    }
+}
+
+// An unmatched opener in provisional text can leave a real opener as
+// an anonymous keyword directly under ERROR instead of a complete node.
+fn ruby_recovered_keywords<'a>(
+    node: Node,
+    events: &mut std::collections::VecDeque<(u32, Binding<'a>)>,
+) {
+    unsafe {
+        let mut cursor = ts_tree_cursor_new(node);
+        if ts_tree_cursor_goto_first_child(&mut cursor) {
+            loop {
+                let child = ts_tree_cursor_current_node(&cursor);
+                if !ts_node_is_named(child) {
+                    let event = match child.ty() {
+                        b"def" | b"class" | b"module" => Some(Binding::Enter { inherits: false }),
+                        b"do" => Some(Binding::Enter { inherits: true }),
+                        b"if" | b"unless" | b"case" | b"begin" | b"for" | b"while" | b"until" => {
+                            Some(Binding::Nest)
+                        }
+                        b"end" => Some(Binding::Leave),
+                        _ => None,
+                    };
+                    if let Some(event) = event {
+                        events.push_back((ts_node_start_byte(child), event));
+                    }
+                }
+                if !ts_tree_cursor_goto_next_sibling(&mut cursor) {
+                    break;
+                }
+            }
+        }
+        ts_tree_cursor_delete(&mut cursor);
+    }
+}
+
+fn ruby_needs_replay<'a>(root: Node, src: &'a [u8], bindings: &mut RubyBindings<'a>) -> bool {
+    let mut todo = vec![root];
+    let events = &mut bindings.events;
+    while let Some(node) = todo.pop() {
+        let children = node.children();
+        let start = unsafe { ts_node_start_byte(node) };
+        let last = unsafe { ts_node_end_byte(node) }.saturating_sub(1);
+        if matches!(
+            node.ty(),
+            b"if" | b"unless" | b"case" | b"case_match" | b"begin" | b"for" | b"while" | b"until"
+        ) {
+            events.push_back((start, Binding::Nest));
+            events.push_back((last, Binding::Leave));
+        }
+        let mut declare = |n: Node| {
+            events.push_back((
+                unsafe { ts_node_start_byte(n) },
+                Binding::Declare(n.text(src)),
+            ));
+        };
+        match node.ty() {
+            b"method" | b"singleton_method" | b"class" | b"module" | b"singleton_class"
+            | b"block" | b"do_block" | b"lambda" => {
+                let inherits = matches!(node.ty(), b"block" | b"do_block" | b"lambda");
+                events.push_back((start, Binding::Enter { inherits }));
+                events.push_back((last, Binding::Leave));
+            }
+            b"ERROR" => ruby_recovered_keywords(node, events),
+            b"program" | b"body_statement" => {
+                // After a literal end paired with a real opener, the
+                // grammar can recover the actual closing keyword as a
+                // standalone identifier. Never inspect call names here.
+                for child in &children {
+                    if child.ty() == b"identifier" && child.text(src) == b"end" {
+                        events.push_back((unsafe { ts_node_start_byte(*child) }, Binding::Leave));
+                    }
+                }
+            }
+            b"assignment" | b"operator_assignment" | b"for" => {
+                if let Some(left) = node.field(b"left").or_else(|| node.field(b"pattern")) {
+                    if left.ty() == b"identifier" {
+                        declare(left);
+                    }
+                }
+            }
+            b"method_parameters"
+            | b"block_parameters"
+            | b"lambda_parameters"
+            | b"left_assignment_list"
+            | b"destructured_parameter" => {
+                for child in &children {
+                    if child.ty() == b"identifier" {
+                        declare(*child);
+                    } else if let Some(name) = child.field(b"name") {
+                        declare(name);
+                    }
+                }
+            }
+            b"binary" => {
+                if let (Some(left), Some(op)) = (node.field(b"left"), node.field(b"operator")) {
+                    // A receiver-qualified command can also take a heredoc.
+                    // With an explicit argument list the call is already complete.
+                    if op.ty() == b"<<" {
+                        if let Some(decision) =
+                            bindings.quotes.get_mut(&unsafe { ts_node_end_byte(op) })
+                        {
+                            *decision = match left.ty() {
+                                b"identifier" => Operand::Name(left.text(src)),
+                                b"call"
+                                    if left.field(b"arguments").is_none()
+                                        && left.field(b"block").is_none() =>
+                                {
+                                    Operand::Command
+                                }
+                                _ => Operand::Value,
+                            };
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        todo.extend(children.into_iter().rev());
+    }
+    events.make_contiguous().sort_by_key(|(pos, _)| *pos);
+    bindings.scopes.push(RubyScope::default());
+    // Decide only through the first command. Beyond it only replay knows
+    // which events belong to code. Cache each decision for parser backtracking.
+    let mut positions: Vec<_> = bindings.quotes.keys().copied().collect();
+    positions.sort_unstable();
+    positions.into_iter().any(|pos| !bindings.shift(pos))
+}
+
+fn ruby_remaining(micros: u64, elapsed: u64) -> u64 {
+    micros.saturating_sub(elapsed)
+}
+
 pub fn serve() -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     static DEADLINE: AtomicU64 = AtomicU64::new(0);
@@ -450,10 +708,10 @@ pub fn serve() -> io::Result<()> {
         }
         src.resize(size, 0);
         input.read_exact(&mut src)?;
-        DEADLINE.store(
-            origin.elapsed().as_micros() as u64 + budget.min(TIMEOUT_MICROS),
-            Relaxed,
-        );
+        let started = origin.elapsed().as_micros() as u64;
+        let budget = budget.min(TIMEOUT_MICROS);
+        DEADLINE.store(started + budget, Relaxed);
+
         // Only this thread touches the parser, allocator and scanner globals.
         unsafe {
             graph_worker_begin(size);
@@ -470,18 +728,72 @@ pub fn serve() -> io::Result<()> {
             if !ts_parser_set_language(parser, grammar) {
                 std::process::exit(83);
             }
-            ts_parser_set_timeout_micros(parser, micros.max(1));
             #[cfg(test)]
             if grammar == tree_sitter_python() {
                 match id[1] {
                     1 => std::process::abort(),
                     4 => graph_worker_timeout(),
+                    5 => {
+                        // The allocator must reject this before requesting memory.
+                        ts_current_malloc(usize::MAX);
+                    }
                     2 => std::thread::sleep(std::time::Duration::from_secs(30)),
                     _ => {}
                 }
             }
-            let tree =
-                ts_parser_parse_string(parser, std::ptr::null(), src.as_ptr().cast(), size as u32);
+            let parse = |limit| {
+                // A zero native timeout would disable the limit.
+                if limit == 0 {
+                    return std::ptr::null_mut();
+                }
+                ts_parser_set_timeout_micros(parser, limit);
+                ts_parser_parse_string(parser, std::ptr::null(), src.as_ptr().cast(), size as u32)
+            };
+            let tree = if grammar == tree_sitter_ruby() {
+                let mut bindings = RubyBindings::default();
+                let micros = micros.min(budget);
+                let elapsed = || origin.elapsed().as_micros() as u64 - started;
+                graph_ruby_start(
+                    std::ptr::addr_of_mut!(bindings).cast(),
+                    Some(RubyBindings::discover),
+                    None,
+                );
+                let mut tree = parse(ruby_remaining(micros, elapsed()));
+                // One normal replay and at most one correction for a
+                // newly visible suffix. Never restart per operand.
+                for pass in 0..2 {
+                    if tree.is_null()
+                        || bindings.quotes.is_empty()
+                        || !ruby_needs_replay(ts_tree_root_node(tree), &src, &mut bindings)
+                    {
+                        break;
+                    }
+                    ts_tree_delete(tree);
+                    graph_ruby_start(
+                        std::ptr::addr_of_mut!(bindings).cast(),
+                        Some(if pass == 0 {
+                            RubyBindings::replay
+                        } else {
+                            RubyBindings::is_shift
+                        }),
+                        Some(RubyBindings::content),
+                    );
+                    let spent = elapsed();
+                    #[cfg(test)]
+                    let spent = if id[1] == 6 + pass { micros } else { spent };
+                    tree = parse(ruby_remaining(micros, spent));
+                    if bindings.rediscover_from.is_none() {
+                        break;
+                    }
+                    bindings.events.clear();
+                    bindings.scopes.clear();
+                    bindings.rediscover_from = None;
+                }
+                graph_ruby_start(std::ptr::null_mut(), None, None);
+                tree
+            } else {
+                parse(micros.max(1))
+            };
             ts_parser_delete(parser);
             let len = if tree.is_null() {
                 0
@@ -519,33 +831,65 @@ pub fn serve() -> io::Result<()> {
 }
 
 #[test]
+fn ruby_replay_shares_timeout() {
+    assert_eq!(ruby_remaining(100, 73), 27);
+    assert_eq!(ruby_remaining(100, 101), 0);
+    // Exhaust the budget at replay without depending on machine speed.
+    // Ordinary appends must complete in one pass. A command needs replay
+    // and must return a native timeout without losing the worker.
+    let mut worker = Worker::start().unwrap();
+    let mut parse = |src: &[u8]| {
+        worker
+            .exchange(unsafe { tree_sitter_ruby() }, TIMEOUT_MICROS, src)
+            .unwrap()
+    };
+    let appends = format!("items = []\n{}", "items <<'end'\n".repeat(256));
+    INJECT.set(6);
+    assert!(parse(appends.as_bytes()).is_some());
+    let command = b"puts <<'A'\nhello\nA\n";
+    INJECT.set(6);
+    assert!(parse(command).is_none());
+    assert!(parse(command).is_some());
+    // Ordinary commands need no correction. A newly visible append
+    // gets only the remaining time, even when discovery missed it.
+    INJECT.set(7);
+    assert!(parse(command).is_some());
+    let hidden = b"puts <<'A'\ndon't\nA\nout = []\nout <<'x'\n";
+    INJECT.set(7);
+    assert!(parse(hidden).is_none());
+    assert!(parse(hidden).is_some());
+}
+
+#[test]
 fn python_fault_is_confined_to_the_active_file() {
-    let mut file = File {
-        path: "fault.py".into(),
-        language: "Python".into(),
-        content: b"def answer(): return 42\n".to_vec(),
-        ..Default::default()
-    };
-    let parse = |f: &mut File| {
-        Parser::new(unsafe { tree_sitter_python() })
-            .parse(&f.content)
-            .is_some()
-    };
-    assert!(crate::process_guarded(&mut file, parse));
-    INJECT.set(1);
-    assert!(!crate::process_guarded(&mut file, parse));
-    assert!(file.skip);
-    assert_eq!(file.failures.len(), 1);
-    assert_eq!(file.failures[0].code, "E_PARSE_CRASH");
-    assert_eq!(file.failures[0].file_path, "fault.py");
-    let mut other = File {
-        path: "healthy.py".into(),
-        language: "Python".into(),
-        content: b"def other(): return 1\n".to_vec(),
-        ..Default::default()
-    };
-    assert!(crate::process_guarded(&mut other, parse));
-    assert!(other.failures.is_empty());
+    for (fault, code) in [(1, "E_PARSE_CRASH"), (5, "E_PARSE_MEMORY")] {
+        let mut file = File {
+            path: "fault.py".into(),
+            language: "Python".into(),
+            content: b"def answer(): return 42\n".to_vec(),
+            ..Default::default()
+        };
+        let parse = |f: &mut File| {
+            Parser::new(unsafe { tree_sitter_python() })
+                .parse(&f.content)
+                .is_some()
+        };
+        assert!(crate::process_guarded(&mut file, parse));
+        INJECT.set(fault);
+        assert!(!crate::process_guarded(&mut file, parse));
+        assert!(file.skip);
+        assert_eq!(file.failures.len(), 1);
+        assert_eq!(file.failures[0].code, code);
+        assert_eq!(file.failures[0].file_path, "fault.py");
+        let mut other = File {
+            path: "healthy.py".into(),
+            language: "Python".into(),
+            content: b"def other(): return 1\n".to_vec(),
+            ..Default::default()
+        };
+        assert!(crate::process_guarded(&mut other, parse));
+        assert!(other.failures.is_empty());
+    }
 }
 
 #[test]
@@ -661,4 +1005,80 @@ fn receiver_worker_failure_uses_the_inventory_language() {
     assert_eq!(d.file_path, "scan");
     assert_eq!(d.language, "Ruby");
     assert_eq!(d.effect_scope, "file");
+}
+
+// Count lexer advances and parser actions independently. This catches both
+// repeated suffix scans and an expanding recovery stack without depending
+// on machine speed. Keep the native allocator and parser in a child.
+#[test]
+fn regex_recovery_work_is_linear() {
+    const CHILD: &str = "GRAPH_TEST_REGEX_WORK";
+    if std::env::var_os(CHILD).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "syntax::isolation::regex_recovery_work_is_linear",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    #[repr(C)]
+    struct Logger {
+        payload: *mut [u64; 2],
+        log: unsafe extern "C" fn(*mut [u64; 2], i32, *const c_char),
+    }
+    unsafe extern "C" fn count(payload: *mut [u64; 2], kind: i32, _: *const c_char) {
+        (*payload)[usize::from(kind != 0)] += 1;
+    }
+    extern "C" {
+        fn ts_parser_set_logger(parser: *mut c_void, logger: Logger);
+    }
+    unsafe {
+        graph_worker_init();
+        for grammar in [
+            tree_sitter_javascript(),
+            tree_sitter_typescript(),
+            tree_sitter_tsx(),
+        ] {
+            for unit in ["x=/[;", "x=/[;\n", "x=/a[;", "x=/\\d[;\n"] {
+                let work = |n| {
+                    let src = unit.repeat(n);
+                    graph_worker_begin(src.len());
+                    let parser = ts_parser_new();
+                    assert!(ts_parser_set_language(parser, grammar));
+                    ts_parser_set_timeout_micros(parser, TIMEOUT_MICROS);
+                    let mut totals = [0; 2];
+                    ts_parser_set_logger(
+                        parser,
+                        Logger {
+                            payload: &mut totals,
+                            log: count,
+                        },
+                    );
+                    let tree = ts_parser_parse_string(
+                        parser,
+                        std::ptr::null(),
+                        src.as_ptr().cast(),
+                        src.len() as u32,
+                    );
+                    assert!(!tree.is_null() && ts_node_has_error(ts_tree_root_node(tree)));
+                    ts_tree_delete(tree);
+                    ts_parser_delete(parser);
+                    totals
+                };
+                let small = work(64);
+                let large = work(256);
+                for (a, b) in small.into_iter().zip(large) {
+                    assert!(
+                        a > 0 && b > a && b <= 5 * a,
+                        "{unit:?}: {small:?} -> {large:?}"
+                    );
+                }
+            }
+        }
+    }
 }

@@ -1,0 +1,6 @@
+An array keeps its element type after reassignment and a custom collection can yield another type
++ C#:Batch.cs:method:Batch.Replaced -> C#:Batch.cs:method:Job.Run#sig:97202f69776ebeea
+- C#:Batch.cs:method:Batch.Replaced -> C#:Batch.cs:method:Job.Run#sig:c1844f144adfbb0a
+- C#:Batch.cs:method:Batch.Custom -> C#:Batch.cs:method:Job.Run#sig:c1844f144adfbb0a
+- C#:Batch.cs:method:Batch.Unknown -> C#:Batch.cs:method:Job.Run#sig:c1844f144adfbb0a
+- C#:Batch.cs:method:Batch.Unknown -> C#:Batch.cs:method:Other.Run

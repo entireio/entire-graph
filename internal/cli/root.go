@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-graph/internal/agentsetup"
+	"github.com/entireio/entire-graph/internal/commandlimit"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/invocationlog"
 	"github.com/entireio/entire-graph/internal/membudget"
@@ -169,10 +170,6 @@ func executeRecorded(version string, args []string, cfg invocationlog.Config, re
 		}
 	}
 	return runUnderSignals(func(ctx context.Context) error {
-		var stdin io.Reader = os.Stdin
-		if len(args) > 0 && (args[0] == "hook" || args[0] == "statusline") {
-			stdin = rec.Input(stdin)
-		}
 		return Run(ctx, Options{
 			Version:           version,
 			Env:               EnvFromOS(),
@@ -180,7 +177,7 @@ func executeRecorded(version string, args []string, cfg invocationlog.Config, re
 			recorder:          rec,
 			Stdout:            rec.Writer("stdout", os.Stdout),
 			Stderr:            rec.Writer("stderr", os.Stderr),
-			Stdin:             stdin,
+			Stdin:             os.Stdin,
 			startMemoryBudget: membudget.Start,
 		}, args)
 	})
@@ -403,7 +400,7 @@ func Run(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 	args = append([]string{args[0]}, normalized...)
-	return dispatch(ctx, opts, args)
+	return commandlimit.Run(ctx, func(ctx context.Context) error { return dispatch(ctx, opts, args) })
 }
 
 // dispatch runs one command with arguments already normalized by Run.
@@ -470,6 +467,8 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runPath
 	case "entry-points":
 		budgeted = runEntryPoints
+	case "unused":
+		budgeted = runUnused
 	case "cycles":
 		budgeted = runCycles
 	case "check-imports":

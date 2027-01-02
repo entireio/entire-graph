@@ -52,12 +52,16 @@ mod legacy_erlang;
 mod markdown;
 #[path = "members.rs"]
 mod members;
+#[path = "../lang/jvm/method_values.rs"]
+mod method_values;
 #[path = "../lang/functional/ocaml.rs"]
 mod ocaml;
 #[path = "../lang/shell/ps_bindings.rs"]
 mod powershell;
 #[path = "../lang/rust/test_scopes.rs"]
 pub(crate) mod rust_tests;
+#[path = "../lang/rust/rust_world.rs"]
+pub(crate) mod rust_world;
 #[path = "services.rs"]
 pub(crate) mod services;
 #[path = "signature.rs"]
@@ -145,6 +149,10 @@ pub(crate) fn resolution_candidate(f: &File) -> bool {
 
 #[path = "../lang/python/bindings.rs"]
 mod python;
+#[path = "../lang/python/field_links.rs"]
+pub(crate) mod python_fields;
+#[cfg(test)]
+use crate::next::link::resolve_with_sites as resolve_field_fixture;
 #[path = "../lang/python/imports.rs"]
 mod python_modules;
 #[path = "reach.rs"]
@@ -315,6 +323,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
     site_sink: Option<&scip::Sink<'_>>,
+    rust: rust_world::Parsed,
     scope: &'scope std::thread::Scope<'scope, 'env>,
 ) -> Vec<Diagnostic> {
     let type_imports = &modules.type_imports;
@@ -334,6 +343,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
         });
     let c = inv.full.then(|| full_c::Index::new(inv, &type_imports.cpp));
     let mut failures = modules.js_maps.failures.clone();
+    let python_fields = python_fields::Fields::new(inv, modules, &mut failures);
     if inv.full {
         let tables = sql_tables::Tables::new(inv);
         for f in inv
@@ -505,7 +515,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     });
 
     // Files whose module facts could not be parsed, reported in path order.
-    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let scope_failures = std::cell::RefCell::new(rust.failures);
     // Each JavaScript or TypeScript file's module facts, among them where
     // it declares global names, parsed once for the hierarchy and calls.
     let js_scripts = std::cell::RefCell::new(HashMap::new());
@@ -574,9 +584,11 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
     let reach = reach::Index::new(inv, type_imports);
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
-    let rust_facts = std::cell::RefCell::new(HashMap::new());
+    let rust_facts = std::cell::RefCell::new(rust.facts);
+    let rust_world = rust_world::World::default();
     // The names the repository's `macro_rules!` macros declare.
     let rust_macros = std::cell::OnceCell::new();
+    let java_declarations = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     let reader = reader_calls::Index::default();
     // Resolve each Svelte script independently. Keep a single file ordinal
@@ -840,6 +852,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             zig_sites: Default::default(),
             alias_gate: Default::default(),
             rust_facts: &rust_facts,
+            rust_world: &rust_world,
             rust_macros: &rust_macros,
             dart_locals: Default::default(),
             py_values: Default::default(),
@@ -869,10 +882,22 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             .find(|s| s.kind == "component" && rules.script != Script::None);
         if rules.script != Script::None && !scope_failed {
             // Top-level references have the same owner as top-level calls.
-            calls.value_references(component.map_or(&f.id, |s| &s.id), emit);
+            let owner = component.map_or(&f.id, |s| &s.id);
+            calls.value_references(owner, &vue_renders.values, emit);
         }
         if inv.full && rules.names == Names::Python {
             calls.python_value_references(emit);
+            if let Some(fields) = &python_fields {
+                fields.resolve(index_file, offsets, sites, emit);
+            }
+        }
+        if inv.full && f.language == "Java" {
+            let declared = || {
+                java_declarations.get_or_init(|| {
+                    method_values::Declared::new(&global, type_imports, extra.as_ref())
+                })
+            };
+            calls.method_values(&source, &declared, emit);
         }
         if rules.pass == FilePass::ObjCpp {
             calls.objcpp_calls(extra.as_ref(), emit);
@@ -1504,6 +1529,7 @@ struct Calls<'a> {
     rust_facts: &'a std::cell::RefCell<
         HashMap<String, Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>>>,
     >,
+    rust_world: &'a rust_world::World,
     // The names the repository's `macro_rules!` macros declare, read from
     // every Rust file's facts on first use.
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,

@@ -1,0 +1,61 @@
+fixture-archive v1
+file "Flow.cs" 2213
+namespace Routes;
+class Parent { public virtual void Run() {} }
+sealed class Child : Parent { public override void Run() {} }
+class Route { public void Trace() {} }
+class Other { public void Trace() {} }
+class Link
+{
+    public Other Finish() => new Other();
+    public Chain Again(int n) => new Chain();
+}
+class Chain { public Link Step = new Link(); public void Trace() {} }
+class Unrelated { public Chain Finish() => new Chain(); }
+class Maker { public Maker Again() => this; public virtual void Start() {} }
+class Replacement : Maker { public override void Start() {} }
+interface ITask { void Send(int count = 1); }
+class Task : ITask
+{
+    public void Send(int count) {}
+    public void Send() {}
+}
+class Use
+{
+    Route Route = new Route();
+    Route item = new Route();
+    void FieldName(Route value) { Route r = value; r.Trace(); }
+    void Named() { Route Route = new Route(); Route.Trace(); }
+    void Unknown(dynamic value) { var item = value; item.Trace(); }
+    void Separate(dynamic value) {
+        { var local = new Route(); }
+        { var local = value; local.Trace(); }
+    }
+    void Overwrite() { Parent x = new Parent(); x = new Child(); x.Run(); }
+    void Initial(Parent p) { Parent x = p; x = new Child(); x.Run(); }
+    void Before() { Parent x = new Child(); x.Run(); x = new Parent(); }
+    void Conditional(bool b) { Parent x = new Parent(); if (b) x = new Child(); if (b) return; x.Run(); }
+    void ChainResult() { var x = new Chain().Step.Finish(); x.Trace(); }
+    void FieldChain() { var x = new Chain().Step.Again(1); x.Trace(); }
+    void Kept() { var x = new Maker().Again(); x.Start(); }
+    void Changed() { var x = new Maker().Again(); x = new Replacement(); x.Start(); }
+    static void Replace(out Maker value) { value = new Replacement(); }
+    void Written() { var x = new Maker().Again(); Replace(out x); x.Start(); }
+    static void Change(ref Maker value) { value = new Replacement(); }
+    void ByRef() { var x = new Maker().Again(); Change(ref x); x.Start(); }
+    void Tuple() { var x = new Maker().Again(); (x, _) = (new Replacement(), 1); x.Start(); }
+    void Built() { ITask task = new Task(); task.Send(); }
+    void Optional(ITask task) { task.Send(); }
+}
+
+file "Program.cs" 218
+var service = new Local();
+service.Save();
+class Local { public void Save() {} }
+class Stored { public void Save() {} }
+class Handler
+{
+    Stored service = new Stored();
+    public void Invoke() { service.Save(); }
+}
+

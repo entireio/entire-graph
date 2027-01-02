@@ -1,0 +1,335 @@
+fixture-archive v1
+file "Cargo.toml" 60
+[package]
+name = "forms"
+version = "0.1.0"
+edition = "2021"
+
+file "src/args.rs" 757
+pub struct A;
+pub struct B;
+
+pub trait Handler<T> {
+    fn handle(&self, t: T);
+}
+
+pub struct ForA;
+
+impl Handler<A> for ForA {
+    fn handle(&self, _t: A) {}
+}
+
+pub struct ForB;
+
+impl Handler<B> for ForB {
+    fn handle(&self, _t: B) {}
+}
+
+pub struct ForAll;
+
+impl<T> Handler<T> for ForAll {
+    fn handle(&self, _t: T) {}
+}
+
+pub struct ForNumber;
+
+impl Handler<u8> for ForNumber {
+    fn handle(&self, _t: u8) {}
+}
+
+pub fn dynamic(h: &dyn Handler<A>) {
+    h.handle(A);
+}
+
+pub fn parameter<A, T: Handler<A>>(h: T, a: A) {
+    h.handle(a);
+}
+
+pub fn both<T: Handler<A> + Handler<B>>(h: T) {
+    h.handle(A);
+}
+
+pub fn number(h: &dyn Handler<u8>) {
+    h.handle(1);
+}
+
+pub trait Narrow: Handler<B> {}
+
+pub fn supertrait(h: &dyn Narrow) {
+    h.handle(B);
+}
+
+file "src/inner.rs" 1370
+pub trait Store {
+    fn load(&self) -> bool;
+}
+
+pub struct Mem;
+
+impl Store for Mem {
+    fn load(&self) -> bool {
+        true
+    }
+}
+
+pub struct Item;
+
+impl Item {
+    pub fn load(&self) -> bool {
+        true
+    }
+}
+
+pub fn closure(x: &dyn Store, v: Vec<Item>) {
+    assert!(x.load());
+    assert!(v.iter().any(|x| x.load()));
+}
+
+pub fn only_closure(x: &dyn Store, v: Vec<Item>) {
+    assert!(v.iter().any(|x| x.load()));
+}
+
+pub fn only_match(x: &dyn Store, v: Option<Item>) {
+    assert!(match v {
+        Some(x) => x.load(),
+        None => false,
+    });
+}
+
+pub fn only_matches(x: &dyn Store, v: Option<Item>) {
+    assert!(matches!(v, Some(x) if x.load()));
+}
+
+pub fn only_let(x: &dyn Store, v: Vec<Item>) {
+    println!("{}", {
+        let x = &v[0];
+        x.load()
+    });
+}
+
+pub fn only_for(x: &dyn Store, v: Vec<Item>) {
+    println!("{}", {
+        for x in &v {
+            x.load();
+        }
+        1
+    });
+}
+
+pub fn not_bound(x: &dyn Store, v: u8) {
+    assert!(match v {
+        1 | 2 => x.load(),
+        y if x.load() => y == 3,
+        _ => false,
+    });
+}
+
+pub fn outer(x: &Mem) -> bool {
+    fn helper(x: &Mem) -> bool {
+        x.load()
+    }
+    helper(x)
+}
+
+pub fn passes_on(v: Vec<Mem>) -> Vec<bool> {
+    fn each(x: Mem) -> bool {
+        x.load()
+    }
+    v.into_iter().map(each).collect()
+}
+
+pub fn unused() {
+    fn quiet() {}
+}
+
+file "src/lib.rs" 952
+pub mod args;
+pub mod inner;
+pub mod macros;
+pub mod own;
+pub mod pointers;
+pub mod reexport;
+pub mod through;
+
+use std::fmt::Debug;
+
+pub trait Shape: Debug {
+    fn len(&self) -> usize;
+
+    fn fmt(&self) -> usize;
+
+    fn is_empty(&self) -> bool {
+        self.fmt();
+        self.len() == 0
+    }
+
+    fn open(n: usize) -> usize {
+        n
+    }
+}
+
+pub struct Line;
+
+impl Shape for Line {
+    fn len(&self) -> usize {
+        1
+    }
+
+    fn fmt(&self) -> usize {
+        1
+    }
+}
+
+pub fn known_outside<T: Shape + Clone>(s: T) -> usize {
+    s.len()
+}
+
+pub fn supplied_outside(s: &dyn Shape) -> usize {
+    s.fmt()
+}
+
+pub fn unknown_outside<T: Shape + outside::Sized2>(s: T) -> usize {
+    s.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn by_type() {
+        assert_eq!(Line::open(1), 1);
+    }
+
+    #[test]
+    fn by_trait() {
+        let line = Line;
+        let n = Shape::len(&line);
+        assert_eq!(n, 1);
+    }
+}
+
+file "src/macros.rs" 359
+macro_rules! cfg_enabled {
+    ($($i:item)*) => { $( $i )* };
+}
+
+pub struct Builder;
+
+impl Builder {
+    cfg_enabled! {
+        fn inside(&self) {}
+    }
+
+    pub fn all(&self) {
+        self.inside();
+        self.timed();
+    }
+}
+
+cfg_enabled! {
+    impl Builder {
+        pub fn timed(&self) {}
+    }
+}
+
+pub fn by_parameter(b: &Builder) {
+    b.timed();
+}
+
+file "src/own.rs" 109
+pub trait Hidden {
+    fn show(&self);
+}
+
+pub struct Shown;
+
+impl Hidden for Shown {
+    fn show(&self) {}
+}
+
+file "src/pointers.rs" 685
+use std::rc::Rc;
+use std::sync::Arc;
+
+pub trait Run {
+    fn go(&self);
+}
+
+pub struct Foo;
+
+impl Foo {
+    pub fn go(&self) {}
+}
+
+impl Run for Arc<Foo> {
+    fn go(&self) {}
+}
+
+pub fn of_pointer(x: Arc<Foo>) {
+    x.go();
+}
+
+pub fn of_other_pointer(x: Box<Foo>) {
+    x.go();
+}
+
+pub trait Forward {
+    fn forward(&self);
+}
+
+impl<T: Forward + ?Sized> Forward for Rc<T> {
+    fn forward(&self) {
+        (**self).forward()
+    }
+}
+
+pub struct Bar;
+
+impl Forward for Bar {
+    fn forward(&self) {}
+}
+
+pub struct Plain;
+
+impl Plain {
+    pub fn forward(&self) {}
+}
+
+pub fn blanket_applies(x: Rc<Bar>) {
+    x.forward();
+}
+
+pub fn blanket_does_not_apply(x: Rc<Plain>) {
+    x.forward();
+}
+
+file "src/reexport.rs" 133
+use crate::own::Hidden;
+
+pub fn private_import(h: &dyn Hidden) {
+    h.show();
+}
+
+pub mod public {
+    pub use crate::own::Hidden;
+}
+
+file "src/through.rs" 286
+pub mod private_glob {
+    use crate::reexport::*;
+    use outside::prelude::*;
+
+    pub fn not_the_private_import(h: &dyn Hidden) {
+        h.show();
+    }
+}
+
+pub mod public_glob {
+    use crate::reexport::public::*;
+
+    pub fn re_exported(h: &dyn Hidden) {
+        h.show();
+    }
+}
+

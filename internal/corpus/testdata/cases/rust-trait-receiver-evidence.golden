@@ -1,0 +1,45 @@
+stats files=1 parsed=1 symbols=12 relations=29 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Item 2-2 "struct Item"
+symbol Rust:src/lib.rs:trait:Hit 3-3 "trait Hit"
+symbol Rust:src/lib.rs:method:Hit.go 3-3 "fn go(&self) -> u8" qualified "Hit.go" in Rust:src/lib.rs:trait:Hit
+symbol Rust:src/lib.rs:method:Item.go#sig:414c65911c31d8ae 4-4 "fn go(&self) -> u8" qualified "Item.go" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Item.go#sig:b947e782bbf864d1 7-7 "fn go() -> u8" qualified "Item.go" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Item.other 8-8 "fn other() -> u8" qualified "Item.other" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:method:Item.real 9-9 "fn real(&self) -> u8" qualified "Item.real" in Rust:src/lib.rs:struct:Item
+symbol Rust:src/lib.rs:function:dot 12-12 "fn dot(x: Item) -> u8"
+symbol Rust:src/lib.rs:function:direct 13-13 "fn direct() -> u8"
+symbol Rust:src/lib.rs:function:plain 14-14 "fn plain() -> u8"
+symbol Rust:src/lib.rs:function:positive 15-15 "fn positive(x: Item) -> u8"
+symbol Rust:src/lib.rs:function:invalid 16-16 "fn invalid(x: Item) -> u8"
+CALLS Rust:src/lib.rs:function:direct -> Rust:src/lib.rs:method:Item.go#sig:b947e782bbf864d1 name_only 0.62 file/symbol
+CALLS Rust:src/lib.rs:function:dot -> Rust:src/lib.rs:method:Item.go#sig:414c65911c31d8ae type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:plain -> Rust:src/lib.rs:method:Item.other exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:positive -> Rust:src/lib.rs:method:Item.real type_inferred 0.83 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.go#sig:414c65911c31d8ae exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.go#sig:b947e782bbf864d1 exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.other exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:method:Item.real exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Hit -> Rust:src/lib.rs:method:Hit.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:direct exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:dot exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:invalid exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:plain exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:positive exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Hit.go exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.go#sig:414c65911c31d8ae exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.go#sig:b947e782bbf864d1 exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Item.real exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Item exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Hit exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Item -> Rust:src/lib.rs:trait:Hit exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Item.go#sig:414c65911c31d8ae -> Rust:src/lib.rs:method:Hit.go exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:dot -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:invalid -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:positive -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:dot -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:invalid -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:positive -> Rust:src/lib.rs:struct:Item exact 0.85 file/symbol
+records sha256 90edba5a0fa3a764ebca65d5d3b65de624e052d9f5ed963b15d270cbe4cbe063

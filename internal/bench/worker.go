@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"time"
 
+	"github.com/entireio/entire-graph/internal/commandlimit"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/sem"
 )
@@ -85,13 +87,17 @@ func measureRepoIsolatedWithCommand(ctx context.Context, name, language, dir, pr
 	if err := json.NewEncoder(&input).Encode(request); err != nil {
 		return measureWorkerResponse{}, err
 	}
+	ctx, stop := commandlimit.Bound(ctx, command[0], 30*time.Minute)
+	defer stop()
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
+	commandlimit.Guard(ctx, cmd)
 	gitutil.HideConsoleWindow(cmd)
 	cmd.Stdin = &input
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return measureWorkerResponse{}, err
 	}
+	commandlimit.CloseOnCancel(cmd, stdout)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if environment != nil {
@@ -113,6 +119,9 @@ func measureRepoIsolatedWithCommand(ctx context.Context, name, language, dir, pr
 			}
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
+			if ctx.Err() != nil {
+				return measureWorkerResponse{}, context.Cause(ctx)
+			}
 			return measureWorkerResponse{}, fmt.Errorf("decode isolated measurement response: %w", err)
 		}
 		if message.Progress != nil {
@@ -129,6 +138,9 @@ func measureRepoIsolatedWithCommand(ctx context.Context, name, language, dir, pr
 		}
 	}
 	if err := cmd.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return measureWorkerResponse{}, context.Cause(ctx)
+		}
 		return measureWorkerResponse{}, fmt.Errorf("isolated measurement worker: %w: %s", err, stderr.String())
 	}
 	if !seenResult {

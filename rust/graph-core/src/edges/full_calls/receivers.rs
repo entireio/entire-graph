@@ -6,7 +6,10 @@ mod declared;
 #[cfg(test)]
 mod js_property_tests;
 mod positions;
+#[path = "../../next/lang/rust/rust_dispatch.rs"]
+mod rust_dispatch;
 pub(super) mod scala;
+pub(in crate::edges) use declared::pointer_method as rust_pointer_method;
 pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
@@ -23,6 +26,8 @@ pub(in crate::edges) use zig::ZigSites;
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
 const INTERFACE_IMPL: &str = "interface-typed receiver call carried to an implementing method";
+/// Ends the reason of a call to a method the receiver's type inherits.
+const INHERITED: &str = " (inherited from a base type)";
 // Both scans operate on byte-preserving masked text. A dot before a
 // receiver selects a property (including optional access), except for spread.
 fn selector_prefix(prefix: &str) -> bool {
@@ -361,13 +366,27 @@ impl<'a> Calls<'a> {
         type_imports::Choice<'a>,
         impl Iterator<Item = &'a Symbol> + Clone + 's,
     ) {
+        // A C# type can be spelled with its number of type arguments, as in
+        // ``Policy`1``; a type that declares another number is not it. An
+        // alias hides the number its target has.
+        let (name, arity) = match name.split_once('`') {
+            Some((name, arity)) if source.language == "C#" => (name, arity.parse().ok()),
+            _ => (name, None),
+        };
+        let lookup = self.type_imports.lookup_name(source, Some(from), name);
+        let arity: Option<usize> = arity.filter(|_| lookup == name);
         let candidates = self
-            .named(hierarchy::last_segment(self.type_imports.lookup_name(
-                source,
-                Some(from),
-                name,
-            )))
-            .filter(|s| is_type(s));
+            .named(hierarchy::last_segment(lookup))
+            .filter(|s| is_type(s))
+            .filter(move |s| {
+                arity.filter(|_| s.language == "C#").is_none_or(|arity| {
+                    self.lexical(&s.file_path).is_none_or(|scopes| {
+                        scopes
+                            .container(&s.name, s.source_start_byte)
+                            .is_none_or(|c| c.arity == arity)
+                    })
+                })
+            });
         // A C# type the caller cannot access takes no part in the lookup.
         let caller = (csharp_access && source.language == "C#")
             .then(|| {
@@ -804,9 +823,23 @@ impl<'a> Calls<'a> {
         if from.language == "Swift" {
             swift::variables(from, &stripped, idx, &mut vars);
         }
+        let csharp = (from.language == "C#")
+            .then(|| self.lexical(&from.file_path))
+            .flatten();
+        let local_types = csharp.as_deref().and_then(|s| self.csharp_local_types(s));
+        if let Some(locals) = local_types {
+            self.csharp_locals(
+                idx,
+                from,
+                locals,
+                offset..offset + stripped.len(),
+                &mut vars,
+            );
+        }
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
+        let argument_count = |open: usize| csharp.as_ref()?.argument_count(offset + open);
         // After typed_members, which types trailing lambda parameters from
         // their callback.
         if from.language == "Kotlin" {
@@ -914,7 +947,24 @@ impl<'a> Calls<'a> {
                 }
             }
         }
-        self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
+        // The Rust calls declared types decide, and for a call read by name
+        // that reaches a trait's method, its implementations.
+        let rust_typed = if from.language == "Rust" {
+            self.rust_typed_calls(from, &stripped, offset, emit)
+        } else {
+            HashSet::new()
+        };
+        let mut rust_emit;
+        let emit = if from.language == "Rust" {
+            rust_emit = |r: Relation| {
+                self.rust_implementations(&r, emit);
+                emit(r);
+            };
+            &mut rust_emit as &mut dyn FnMut(Relation)
+        } else {
+            emit
+        };
+        self.declared_calls(idx, from, &stripped, offset, &mut vars, &rust_typed, emit);
         let swift_typed = if from.language == "Swift" {
             self.swift_typed_calls(idx, from, block, offset, &vars, emit)
         } else {
@@ -943,9 +993,6 @@ impl<'a> Calls<'a> {
                 .get(&(offset + open))
                 .map(String::as_str)
         };
-        // The C# file's lexical scopes, held here so a receiver chain can
-        // borrow from them; `lexical` parses the file once per source file.
-        let csharp_scopes = std::cell::OnceCell::new();
         let mut calls = Vec::new();
         // The argument list of each Zig call `T.m()` whose path is a
         // `Member`, the only receivers whose type Zig chooses by scope.
@@ -1071,6 +1118,7 @@ impl<'a> Calls<'a> {
         };
         for c in pattern.captures_iter(&stripped) {
             if !swift_typed.is_empty() && c.get(2).is_some_and(|m| swift_typed.contains(&m.start()))
+                || c.get(2).is_some_and(|m| rust_typed.contains(&m.start()))
             {
                 continue;
             }
@@ -1187,22 +1235,25 @@ impl<'a> Calls<'a> {
                 if before.ends_with('.') {
                     // After a dot only a type path, as in `Outer.Inner.Ping()`,
                     // is a receiver this pass can type. Its last segment is
-                    // a declared type; only then is the file's tree read.
+                    // a declared type.
                     if self.csharp_types(raw.as_str()).next().is_none() {
                         continue;
                     }
-                    let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
                     let at = offset + raw.start();
-                    match self.csharp_type_receiver(idx, from, scopes.as_deref(), at) {
+                    match self.csharp_type_receiver(idx, from, csharp.as_deref(), at) {
                         Some(path) => path,
                         None => continue,
                     }
-                } else if before.ends_with(['?', ')', ']']) {
+                } else if before.ends_with(['?', ']'])
+                    || before.ends_with(')')
+                        && !csharp
+                            .as_ref()
+                            .is_some_and(|scopes| scopes.foreach_statement_at(offset + raw.start()))
+                {
                     continue;
                 } else {
                     // A nested type `using static` imports is hidden by any
                     // value of its name, as an event is in `Foo.Invoke()`.
-                    // The tree is read only where such a directive applies.
                     let at = offset + raw.start();
                     if self
                         .type_imports
@@ -1210,9 +1261,8 @@ impl<'a> Calls<'a> {
                         .next()
                         .is_some()
                     {
-                        let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
                         nested =
-                            self.csharp_static_nested(from, scopes.as_deref(), raw.as_str(), at);
+                            self.csharp_static_nested(from, csharp.as_deref(), raw.as_str(), at);
                     }
                     self.qualified_receiver(&stripped, raw)
                 }
@@ -1354,6 +1404,7 @@ impl<'a> Calls<'a> {
                     // Each such C# site keeps its own lookup: a local of
                     // one call site does not hide the type at another.
                     || csharp_static_nested.contains_key(&open)
+                    || argument_count(open).is_some()
                     || first((receiver, method, capture(open)), &c))
             {
                 calls.push(Site {
@@ -1791,6 +1842,27 @@ impl<'a> Calls<'a> {
                     reason = "method call resolved via PHP trait used by the receiver";
                 }
                 target
+            } else if from.language == "C#" {
+                self.csharp_method(idx, container, call.method)
+                    .map(|(method, up)| {
+                        let count = call.arg_open.and_then(argument_count);
+                        // Even with a known concrete receiver the call binds
+                        // to the declared signature before virtual dispatch.
+                        let declaration = call
+                            .arg_open
+                            .filter(|p| !this_dotted.contains(p) && !dotted.contains(p))
+                            .and_then(|p| local_types?.declared_receiver(name, offset + p))
+                            .and_then(|ty| self.receiver_owner(idx, from, ty, Some(call.method)))
+                            .and_then(|owner| self.csharp_method(idx, &owner.id, call.method));
+                        let target = match declaration {
+                            Some((declared, _)) => self.csharp_implementation(
+                                method,
+                                self.csharp_overload(declared, count),
+                            ),
+                            None => self.csharp_overload(method, count),
+                        };
+                        (target, up)
+                    })
             } else {
                 idx.lookup(container, call.method)
             };
@@ -1872,6 +1944,11 @@ impl<'a> Calls<'a> {
                     reason = "method call resolved to an interface default method";
                 }
             }
+            if resolved.is_none() {
+                resolved = self
+                    .rust_default_method(from, container, call.method)
+                    .map(|m| (m, true));
+            }
             let Some((method, inherited)) = resolved else {
                 continue;
             };
@@ -1885,7 +1962,7 @@ impl<'a> Calls<'a> {
             let inherited_reason;
             if inherited {
                 confidence = confidence.min(0.82);
-                inherited_reason = format!("{reason} (inherited from a base type)");
+                inherited_reason = format!("{reason}{INHERITED}");
                 reason = &inherited_reason;
             }
             send(
@@ -1899,7 +1976,13 @@ impl<'a> Calls<'a> {
             ) && idx.interfaces.contains(container)
             {
                 for to in idx.implementations(container, call.method, Some(method)) {
-                    if to.id != from.id {
+                    let other = from.language == "C#" && !self.csharp_implements(to, container);
+                    let to = if from.language == "C#" {
+                        self.csharp_implementation(to, method)
+                    } else {
+                        to
+                    };
+                    if to.id != from.id && !other {
                         send(
                             call,
                             call.call(
@@ -2005,7 +2088,16 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, offset, &vars, &scala_factories, emit);
+        self.chains(
+            idx,
+            from,
+            &stripped,
+            offset,
+            &vars,
+            &scala_factories,
+            &rust_typed,
+            emit,
+        );
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -2276,6 +2368,7 @@ impl<'a> Calls<'a> {
         offset: usize,
         vars: &Variables,
         scala_factories: &HashMap<usize, &Symbol>,
+        decided: &HashSet<usize>,
         emit: &mut dyn FnMut(Relation),
     ) {
         if !block.contains(')') {
@@ -2344,11 +2437,14 @@ impl<'a> Calls<'a> {
                 // associated call's result whose type it decides, Known or
                 // Outside; a call it cannot decide, and the later hops of a
                 // longer chain, stay here. Tokens a macro does not evaluate
-                // hold no call.
+                // hold no call. One that declared types decide is emitted.
                 if from.language == "Rust"
-                    && (depth == 0
-                        && c.get(2)
-                            .is_some_and(|m| self.rust_chain_at(idx, offset + m.start()))
+                    && (c
+                        .get(depth + 2)
+                        .is_some_and(|m| decided.contains(&m.start()))
+                        || depth == 0
+                            && c.get(2)
+                                .is_some_and(|m| self.rust_chain_at(idx, offset + m.start()))
                         || [c.get(0), c.get(depth + 2)].into_iter().flatten().any(|m| {
                             first_tree.is_some_and(|t| t < m.start())
                                 && self.rust_unread_at(offset + m.start())
@@ -2633,3 +2729,6 @@ mod declared_tests;
 mod dispatch_tests;
 #[cfg(test)]
 mod kotlin_tests;
+
+#[cfg(test)]
+mod csharp_local_tests;

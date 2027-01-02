@@ -1,0 +1,19 @@
+Local bindings shadow views, fixture constraints stay with fixture owners, and production statements still link to production tables.
+- USES_TYPE file:read.sql -> SQL:schema.sql:view:ready
+- USES_TYPE file:select.sql -> SQL:schema.sql:view:ready
++ USES_TYPE file:ordinary.sql -> SQL:schema.sql:view:ready
++ USES_TYPE file:ordinary.sql -> SQL:schema.sql:table:parent
+- USES_TYPE file:db/read.sql -> SQL:db/accounts_test.sql:table:expected
+- USES_TYPE file:db/read.sql -> SQL:db/accounts_test.sql:view:listed
++ USES_TYPE file:db/list_test.sql -> SQL:db/accounts_test.sql:view:listed
++ USES_TYPE SQL:db/accounts_test.sql:view:listed -> SQL:db/accounts_test.sql:table:expected
+- USES_TYPE SQL:schema.sql:table:parent -> SQL:schema.sql:table:logs
+- USES_TYPE SQL:fixtures/demo.sql:table:parent -> SQL:schema.sql:table:logs
++ USES_TYPE SQL:fixtures/demo.sql:table:parent -> SQL:fixtures/demo.sql:table:logs
++ USES_TYPE SQL:fixtures/demo.sql:table:inline_child -> SQL:fixtures/demo.sql:table:logs
+- USES_TYPE SQL:fixtures/demo.sql:table:inline_child -> SQL:schema.sql:table:logs
++ USES_TYPE SQL:schema.sql:table:inline_child -> SQL:schema.sql:table:logs
+- USES_TYPE SQL:schema.sql:table:inline_child -> SQL:fixtures/demo.sql:table:logs
++ USES_TYPE file:fixtures/demo.sql -> SQL:schema.sql:table:logs
+- USES_TYPE file:fixtures/demo.sql -> SQL:fixtures/demo.sql:table:logs
++ USES_TYPE SQL:schema.sql:table:history -> SQL:schema.sql:table:logs

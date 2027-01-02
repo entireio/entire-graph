@@ -279,3 +279,56 @@ fn dependency_lookup_change_retains_only_unchanged_file_sketches() {
     let state = inv.files[0].resolution.as_ref().unwrap();
     assert!(state.sketches.read().unwrap().is_empty());
 }
+
+#[test]
+fn rust_macro_buckets_follow_defining_files_and_only_their_readers() {
+    fn producer(path: &str, body: &str) -> File {
+        let mut f = file(path, "Rust", &format!("fn spare() {{ {body} }}"));
+        f.symbols.push(crate::model::Symbol {
+            name: "spare".into(),
+            kind: "function".into(),
+            source_end_byte: f.content.len(),
+            ..Default::default()
+        });
+        f
+    }
+    let mut inv = Inventory {
+        files: vec![
+            file("reader.rs", "Rust", "fn read() { dbg!(1); }"),
+            file("other.rs", "Rust", "fn other() { print!(\"hello\"); }"),
+            file("other.go", "Go", "package p\nfunc dbg() {}"),
+            producer("first.rs", "macro_rules! xyz { () => {} }"),
+            producer("second.rs", ""),
+        ],
+        ..Inventory::default()
+    };
+    let routes = HashSet::new();
+    prepare_walk(&mut inv, &routes);
+    for (index, body, changed) in [
+        (3, "macro_rules! dbg { () => {} }", true),
+        (3, "macro_rules! dbg { () => { 2 } } let x = 1;", false),
+        (3, "#[macro_export] macro_rules! dbg { () => {} }", true),
+        (4, "{ macro_rules! r#dbg { () => {} } }", true),
+        (3, "/* macro_rules! dbg { () => {} } */", true),
+        (4, "let x = \"macro_rules! dbg\";", true),
+        (4, "let x = 3;", false),
+    ] {
+        warm(&mut inv);
+        inv.files[index] = producer(&inv.files[index].path, body);
+        prepare_walk(&mut inv, &routes);
+        assert_eq!(reused(&inv.files[0]), !changed, "{body}");
+        assert!(reused(&inv.files[1]) && reused(&inv.files[2]), "{body}");
+    }
+}
+
+#[test]
+fn pre_macro_resolution_fragments_are_rejected() {
+    let mut inv = Inventory {
+        files: vec![file("caller.rs", "Rust", "fn caller() { dbg!(1); }")],
+        ..Inventory::default()
+    };
+    prepare_walk(&mut inv, &HashSet::new());
+    let mut frame = serde_json::to_value(&inv.files[0].resolution).unwrap();
+    frame["version"] = 2.into();
+    assert!(decode(&serde_json::to_vec(&frame).unwrap(), 0).is_none());
+}

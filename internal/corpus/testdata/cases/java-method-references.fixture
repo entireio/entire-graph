@@ -1,0 +1,68 @@
+fixture-archive v1
+file "app/Peer.java" 67
+package app;
+class Peer {
+    static int go(int x) { return x; }
+}
+
+file "app/Shadow.java" 442
+package app;
+import java.util.function.IntUnaryOperator;
+class Shadow {
+    int go(int x) { return x; }
+    Shadow Peer;
+    IntUnaryOperator field = Peer::go;
+    IntUnaryOperator hidden(Shadow Peer) {
+        Peer = this;
+        return Peer::go;
+    }
+}
+class Loop {
+    IntUnaryOperator after(Shadow[] items) {
+        for (Shadow Peer : items) {
+            IntUnaryOperator hidden = Peer::go;
+        }
+        return Peer::go;
+    }
+}
+
+file "app/Use.java" 980
+package app;
+import java.util.List;
+import java.util.function.*;
+import lib.Tool;
+
+class Use extends Base {
+    static int twice(int x) { return x * 2; }
+    static int over(int x) { return x; }
+    static int over(String x) { return 1; }
+    int own(int x) { return x; }
+    Runnable field = Use::stat;
+    static void stat() {}
+    Consumer<Tool> unbound() { return Tool::flush; }
+    void refs(List<Integer> l) {
+        l.stream().map(Use::twice).map(this::own).map(Tool::clean)
+            .map(Peer::go).map(Use.Inner::in);
+    }
+    void none(List<Integer> l) {
+        l.stream().map(Use::over).map(this::inherited).map(l::get);
+        IntUnaryOperator parent = super::inherited;
+        Supplier<Tool> ctor = Tool::new;
+        Function<Integer, String> external = String::valueOf;
+    }
+    int called(int y) { return twice(y) + own(y); }
+    static class Inner {
+        static int in(int x) { return x; }
+    }
+}
+class Base {
+    int inherited(int x) { return x; }
+}
+
+file "lib/Tool.java" 111
+package lib;
+public class Tool {
+    public static int clean(int x) { return x; }
+    public void flush() {}
+}
+

@@ -242,6 +242,9 @@ pub struct File {
     pub svelte_module: Option<std::ops::Range<usize>>,
     #[serde(skip)]
     pub template_tags: Vec<(usize, usize, String)>,
+    /// Bare names a Svelte attribute takes as its value, with their offsets.
+    #[serde(skip)]
+    pub template_values: Vec<(usize, String)>,
     #[serde(skip)]
     pub vue_template: Vec<u8>,
     #[serde(skip)]
@@ -254,6 +257,10 @@ pub struct File {
     pub cached: bool,
     #[serde(skip)]
     pub symbols: Vec<Symbol>,
+    /// The attributes of Python classes, each with its place in `symbols`,
+    /// which holds them except while relations are resolved.
+    #[serde(skip)]
+    pub(crate) python_fields: Vec<(usize, Symbol)>,
     #[serde(skip)]
     pub failures: Vec<Diagnostic>,
 }

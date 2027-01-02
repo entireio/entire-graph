@@ -16,6 +16,9 @@ mod replay_store;
 pub(crate) use replay_store::{Frame as FactFrame, ReplayStore};
 
 type Fingerprint = [u8; 32];
+const RESOLUTION_VERSION: u8 = 3;
+type MacroDefinitions = Box<[(String, bool)]>;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Resolution {
     version: u8,
@@ -27,6 +30,8 @@ pub(crate) struct Resolution {
     // Spelling set includes misses. A lookup can succeed for the first
     // time without the caller or any of its old targets having changed.
     words: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rust_macros: Option<MacroDefinitions>,
     // The extraction tree is absent on a warm read. Keep only the digest
     // of facts other files consume from that tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,7 +57,9 @@ pub(crate) struct Resolution {
 
 pub(crate) fn decode(bytes: &[u8], _len: usize) -> Option<Box<Resolution>> {
     let state: Box<Resolution> = serde_json::from_slice(bytes).ok()?;
-    if state.version != 2 || state.sketches.items.iter().any(|(_, v)| v.len() != 64) {
+    if state.version != RESOLUTION_VERSION
+        || state.sketches.items.iter().any(|(_, v)| v.len() != 64)
+    {
         return None;
     }
     Some(state)
@@ -641,6 +648,7 @@ struct Inputs {
     declarations: Fingerprint,
     lookups: Fingerprint,
     words: Vec<String>,
+    rust_macros: Option<MacroDefinitions>,
     projected: Option<Box<Fingerprint>>,
 }
 
@@ -708,6 +716,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
     let mut declarations = Vec::new();
     let rattle = inv.files.iter().any(|f| f.language == "Rattle");
     let mut macro_sources = Sha256::new();
+    let mut macro_files = HashMap::<String, Sha256>::new();
     let mut partitions = HashMap::<&str, Sha256>::new();
     let mut modules = HashMap::<&str, Sha256>::new();
     for f in inv.files.iter().filter(|f| !f.language.is_empty()) {
@@ -741,13 +750,37 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         if !replayable(f) {
             continue;
         }
-        // Local macro definitions can shadow a built-in invocation in
-        // another file. Cover the full defining source, including definitions
-        // inside function bodies that have no declaration of their own.
-        if f.language == "Rust" && String::from_utf8_lossy(&f.content).contains("macro_rules") {
-            raw_input(&mut macro_sources, &f.path, &f.content);
-        }
         let declarations_here = env.declare(f, &demand);
+        // Only the selected Rust family can use its receiver projection.
+        // The marker is a cheap negative filter, never a source of names.
+        let mut rust_macros = None;
+        if f.language == "Rust" && String::from_utf8_lossy(&f.content).contains("macro_rules") {
+            if f.use_rust_resolver() {
+                rust_macros = f
+                    .resolution
+                    .as_ref()
+                    .filter(|old| f.cached && old.declarations == declarations_here)
+                    .and_then(|old| old.rust_macros.clone())
+                    .or_else(|| {
+                        crate::syntax::rust_receivers::macro_definitions(
+                            f,
+                            inv.scope_timeout.as_ref(),
+                        )
+                        .map(Vec::into_boxed_slice)
+                    });
+            }
+            if let Some(definitions) = &rust_macros {
+                for (name, visible) in definitions.iter() {
+                    let bucket = macro_files.entry(name.clone()).or_default();
+                    field(bucket, f.path.as_bytes());
+                    bucket.update([*visible as u8]);
+                }
+            } else {
+                // Unselected family or incomplete parse: retain the prior
+                // conservative source dependency for all Rust readers.
+                raw_input(&mut macro_sources, &f.path, &f.content);
+            }
+        }
         // Preserve source inputs for readers which still inspect a sibling
         // dialect's bytes (e.g. C# reachability reads XAML and project files).
         let mut projected = None;
@@ -799,7 +832,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
                 modules.entry("jvm").or_default().update(declarations_here);
             }
         }
-        declarations.push((declarations_here, projected));
+        declarations.push((declarations_here, projected, rust_macros));
     }
     // A package can change its canonical file without gaining or losing a
     // declaration. Index that choice under the last identifier of the import
@@ -860,6 +893,10 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         .map(|(k, h)| (k, h.finalize()))
         .collect();
     let macro_sources = macro_sources.finalize();
+    let macro_files: HashMap<_, _> = macro_files
+        .into_iter()
+        .map(|(name, hash)| (name, hash.finalize()))
+        .collect();
     let rust_registry = inv
         .files
         .iter()
@@ -868,7 +905,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         .flatten();
     let mut readers = readers.into_iter();
     let mut inputs = Vec::with_capacity(declarations.len());
-    for (f, (declarations, projected)) in
+    for (f, (declarations, projected, rust_macros)) in
         inv.files.iter().filter(|f| replayable(f)).zip(declarations)
     {
         // Over-approximate candidates with the scanner's identifier alphabet.
@@ -913,9 +950,14 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
                 h
             }
         };
+        let rust_buckets = (f.language == "Rust").then_some(&macro_files);
         for word in words.iter() {
             field(&mut h, word.as_bytes());
             field(&mut h, names.get(word.as_str()).map_or(&[][..], |d| &d[..]));
+            if let Some(digest) = rust_buckets.and_then(|buckets| buckets.get(word)) {
+                field(&mut h, b"macro");
+                h.update(digest);
+            }
             if f.language == "Go" {
                 field(
                     &mut h,
@@ -934,6 +976,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
             declarations,
             lookups,
             words: words.into_owned(),
+            rust_macros,
             projected,
         }));
     }
@@ -969,6 +1012,7 @@ impl Plan {
                 words,
                 declarations,
                 lookups,
+                rust_macros,
                 projected,
             }) = input
             else {
@@ -997,8 +1041,9 @@ impl Plan {
                 .unwrap_or_default();
             let mut state = Box::new(Resolution {
                 structural,
-                version: 2,
+                version: RESOLUTION_VERSION,
                 words,
+                rust_macros,
                 projected,
                 route_reads: Default::default(),
                 late: Default::default(),

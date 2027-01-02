@@ -80,6 +80,9 @@ class FakePrepareCommands:
         self.listing = "TestA\nExampleB\nFuzzC\nBenchmarkD\n"
         self.listing_stderr = ""
         self.test_mains = []
+        self.heavy_files = ["a_test.go"]
+        self.source_calls = 0
+        self.other_roots = {"example/other": ["TestNative"]}
         self.environment = workspace.go_environment()
         self.packages = ["example/heavy", "example/other"]
 
@@ -106,9 +109,18 @@ class FakePrepareCommands:
             ]
             return done("\n".join(json.dumps(row) for row in rows))
         if arguments[1:3] == ["list", "-json"]:
-            return done(json.dumps({"ImportPath": "example/heavy", "Dir": str(self.w.repository / "heavy")}))
+            return done(json.dumps({"ImportPath": "example/heavy", "Dir": str(self.w.repository / "heavy"),
+                                    "TestGoFiles": self.heavy_files}))
         if arguments[1] == "run":
-            return done(json.dumps({"schema": prepare.TESTMAIN_SCHEMA, "declarations": self.test_mains}))
+            self.source_calls += 1
+            data = json.loads(stdin_text)
+            if self.source_calls != 1 or set(data["HeavyPackages"]) != {"example/heavy"}:
+                raise AssertionError("expected one source inventory for all packages")
+            if data["OtherPackages"]["example/other"]["TestGoFiles"] != ["a_test.go"]:
+                raise AssertionError("non-heavy input differs from go list")
+            return done(json.dumps({"schema": prepare.SOURCE_SCHEMA,
+                                    "declarations": {"example/heavy": self.test_mains},
+                                    "platformRoots": {}, "otherRoots": self.other_roots}))
         if arguments[1] == "test" and "-c" in arguments:
             Path(arguments[arguments.index("-o") + 1]).write_bytes(b"compiled test binary")
             return done()
@@ -172,7 +184,8 @@ class PrepareGuaranteeTests(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        prepare.prepare(arguments)
+        with mock.patch.object(prepare.native, "LINUX_ONLY", ()):
+            prepare.prepare(arguments)
         return w
 
     def for_targets(self):
@@ -185,6 +198,8 @@ class PrepareGuaranteeTests(unittest.TestCase):
             with self.subTest(target=target.name):
                 w = self.run_prepare(target)
                 plan = json.loads((w.root / "bundle" / "plan.json").read_text(encoding="utf-8"))
+                packages = json.loads((w.root / "bundle" / "package-inventory.json").read_text())
+                self.assertEqual(packages["otherRoots"], {"example/other": ["TestNative"]})
                 self.assertEqual(plan["rootCount"], 3)
                 self.assertEqual(plan["repositorySha"], SHA)
                 inventory = json.loads(
@@ -196,6 +211,12 @@ class PrepareGuaranteeTests(unittest.TestCase):
         for target in TARGETS:
             with self.subTest(target=target.name), self.assertRaisesRegex(error, pattern):
                 self.run_prepare(target, **keywords)
+
+    def test_per_package_test_files_must_match_the_source_inventory(self):
+        self.refused(ValueError, "target test files differ", adjust=lambda fake: setattr(fake, "heavy_files", []))
+
+    def test_missing_non_heavy_package_is_refused(self):
+        self.refused(ValueError, "source inventory differs", adjust=lambda fake: setattr(fake, "other_roots", {}))
 
     def test_checkout_at_another_commit_is_refused(self):
         self.refused(RuntimeError, "does not match expected", expected_sha=OTHER_SHA)
@@ -439,6 +460,7 @@ class NonHeavyGuaranteeTests(unittest.TestCase):
         }
         inventory = {
             "schema": run_other.PACKAGE_SCHEMA,
+            "otherRoots": {"example/other": ["TestPortable"], "example/third": ["TestPortableNew"]},
             "repositorySha": SHA,
             "goVersion": go_version(target),
             "goos": target.goos,
@@ -464,6 +486,17 @@ class NonHeavyGuaranteeTests(unittest.TestCase):
         metadata = {}
         code = run_other.run(arguments, metadata)
         return code, metadata, fake
+
+    def test_filtered_launch_runs_once_and_preserves_test_failures(self):
+        policy = (set(), {("example/other", "TestPortable")})
+        with mock.patch.object(run_other.native, "MODULE", "example/"), mock.patch.object(
+                run_other.other_selection, "reviewed", return_value=(policy[1], policy[0])):
+            for target in (targets.WINDOWS_AMD64, targets.DARWIN_ARM64):
+                code, metadata, fake = self.run_other(target, adjust=lambda f: setattr(f, "test_code", 7))
+                self.assertEqual(code, 7)
+                self.assertEqual(metadata["testExitCode"], 7)
+                (call,) = fake.test_calls
+                self.assertIn("-run=^(TestPortable)$", call)
 
     def test_every_non_heavy_package_is_launched_once_with_go_test_semantics(self):
         for target in TARGETS:

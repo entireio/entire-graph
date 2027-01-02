@@ -142,14 +142,15 @@ type impactResponse struct {
 	DisambiguationRequired bool               `json:"disambiguation_required"`
 	Definitions            []neighborEndpoint `json:"definitions,omitempty"`
 	Focus                  *neighborEndpoint  `json:"focus,omitempty"`
-	Container              *neighborEndpoint  `json:"container,omitempty"`
-	References             *impactSection     `json:"references,omitempty"`
-	Callers                impactSection      `json:"callers"`
-	Callees                impactSection      `json:"callees"`
-	TypeConsumers          impactSection      `json:"type_consumers"`
-	Contracts              *impactSection     `json:"contracts,omitempty"`
-	Proofs                 *impactSection     `json:"proofs,omitempty"`
-	GhostUses              *impactSection     `json:"ghost_uses,omitempty"`
+	fieldsLeftAside
+	Container     *neighborEndpoint `json:"container,omitempty"`
+	References    *impactSection    `json:"references,omitempty"`
+	Callers       impactSection     `json:"callers"`
+	Callees       impactSection     `json:"callees"`
+	TypeConsumers impactSection     `json:"type_consumers"`
+	Contracts     *impactSection    `json:"contracts,omitempty"`
+	Proofs        *impactSection    `json:"proofs,omitempty"`
+	GhostUses     *impactSection    `json:"ghost_uses,omitempty"`
 	// Readers lists the code that reads the focus as a value, such as a
 	// constant. It is present only when there is one.
 	Readers *impactSection `json:"readers,omitempty"`
@@ -553,9 +554,11 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	focus := focuses[0]
 	focusEndpoint := endpointForSymbol(focus)
 	response.Focus = &focusEndpoint
+	response.fieldsLeftAside = fieldsAside(snapshot.Symbols, ref, focuses)
 	// Callers come from CALLS edges only; disclose the value references they cannot
 	// include. See value_refs.go.
 	response.Warnings = withValueReferenceDisclosure(response.Warnings, focusEndpoint)
+	response.Warnings = withValueReferenceProfileWarning(response.Warnings, response.Profile, focusEndpoint)
 	// Nor can they include callers in files the graph does not parse. See inventory_mentions.go.
 	response.Warnings = withInventoryMentionDisclosure(response.Warnings, snapshot, focusEndpoint, readSource)
 	if focus.ContainerID != "" {
@@ -839,7 +842,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		response.Readers = &readers
 	}
 	response.CoChanges = impactSectionOf(cochangeEntries, limit)
-	response.Siblings = impactSectionOf(siblings, limit)
+	response.Siblings = impactSectionOrdered(siblings, limit, true)
 	// What imports the focus, such as the files that import the package a
 	// manifest's dependency record declares. Absent when nothing does.
 	if len(importEntries) > 0 {
@@ -907,6 +910,14 @@ func formatImpactEntryLocation(entry impactEntry) string {
 // records the pre-cap totals and direction breakdowns, and applies the
 // per-section entry cap.
 func impactSectionOf(entries []impactEntry, limit int) impactSection {
+	return impactSectionOrdered(entries, limit, false)
+}
+
+// impactSectionOrdered is impactSectionOf, which with fieldsLast puts Python
+// fields behind the entries that rank with them. The siblings ask for that:
+// the cap would spend its slots on the attributes at the top of a class and
+// leave its methods out.
+func impactSectionOrdered(entries []impactEntry, limit int, fieldsLast bool) impactSection {
 	sort.Slice(entries, func(left, right int) bool {
 		// Documented mentions sort behind every resolved entry, ahead of every other
 		// key: the per-section cap must spend its slots on entries that can break.
@@ -926,6 +937,13 @@ func impactSectionOf(entries []impactEntry, limit int) impactSection {
 		}
 		if leftRank, rightRank := evidenceOrder(entries[left].EvidenceState), evidenceOrder(entries[right].EvidenceState); leftRank != rightRank {
 			return leftRank < rightRank
+		}
+		if fieldsLast {
+			leftField := pythonField(entries[left].Endpoint.Kind, entries[left].Endpoint.Language)
+			rightField := pythonField(entries[right].Endpoint.Kind, entries[right].Endpoint.Language)
+			if leftField != rightField {
+				return rightField
+			}
 		}
 		if entries[left].Endpoint.FilePath != entries[right].Endpoint.FilePath {
 			return entries[left].Endpoint.FilePath < entries[right].Endpoint.FilePath
@@ -1087,6 +1105,11 @@ func writeImpactText(out io.Writer, response impactResponse) {
 		writeDisambiguationListing(out, response.Query, response.FocusMatchesTotal, response.Definitions,
 			response.MatchBodies)
 		return
+	}
+
+	if note := response.note(); note != "" {
+		fmt.Fprintln(out, note)
+		fmt.Fprintln(out)
 	}
 
 	if response.Traversal != nil {
@@ -1326,6 +1349,9 @@ func writeImpactDegenerate(out io.Writer, response impactResponse, reason string
 	// marker line itself is unchanged: consumers match on its prefix.
 	if response.Focus != nil {
 		if note := valueReferenceNote(response.Warnings, response.Focus.Name); note != "" {
+			fmt.Fprintln(out, note)
+		}
+		if note := valueReferenceProfileNote(response.Warnings); note != "" {
 			fmt.Fprintln(out, note)
 		}
 		if note := inventoryMentionNote(response.Warnings); note != "" {

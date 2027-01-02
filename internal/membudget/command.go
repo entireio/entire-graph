@@ -16,12 +16,16 @@ type Command struct {
 	// Name the field so Output and CombinedOutput cannot bypass Start and Wait
 	// through method promotion. Use Raw only to configure or inspect the child.
 	Raw     *exec.Cmd
+	Stop    context.CancelFunc
 	ctx     context.Context
 	untrack func()
 }
 
 func (c *Command) Start() error {
 	if err := c.Raw.Start(); err != nil {
+		if c.Stop != nil {
+			c.Stop()
+		}
 		return err
 	}
 	c.untrack = Track(c.ctx, c.Raw.Process.Pid)
@@ -30,6 +34,9 @@ func (c *Command) Start() error {
 
 func (c *Command) Wait() error {
 	err := c.Raw.Wait()
+	if c.Stop != nil {
+		c.Stop()
+	}
 	if c.untrack != nil {
 		c.untrack()
 		c.untrack = nil

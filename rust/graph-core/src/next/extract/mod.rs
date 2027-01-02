@@ -86,6 +86,8 @@ pub(crate) mod module_sites;
 pub(crate) mod namespaces;
 #[path = "../lang/c_family/objc.rs"]
 pub(crate) mod objc;
+#[path = "../lang/jvm/reference_sites.rs"]
+pub(crate) mod reference_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 #[path = "../lang/php/laravel.rs"]
 pub(crate) mod laravel;
@@ -95,6 +97,8 @@ pub(crate) mod php_scopes;
 pub(crate) mod powershell;
 #[path = "../lang/data/proto.rs"]
 mod proto;
+#[path = "../lang/python/fields.rs"]
+pub(crate) mod python_fields;
 #[path = "../lang/python/scopes.rs"]
 pub(crate) mod python_scopes;
 #[path = "../lang/qml/declarations.rs"]
@@ -949,6 +953,10 @@ fn parse_masked(
             }
         }
         blocks::entities(root, src, lang, &mut parsed.entities);
+        if lang == Language::Python {
+            let fields = python_fields::entities(root, src, &out, &mut parsed.entities);
+            parsed.python_field_stamp = python_scopes::field_stamp(&fields).map(Box::new);
+        }
         if let Some(adapter) = alternate.filter(|_| pass == 0) {
             (adapter.declarations)(root, src, path, &mut parsed);
         }

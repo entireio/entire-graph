@@ -322,7 +322,12 @@ pub(super) fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, sourc
         declare(block.clone(), Some(name));
     }
     if ty == b"foreach_statement" {
-        declare(span.clone(), n.field(b"left"));
+        if let Some(body) = n.field(b"body") {
+            declare(
+                body.start()..body.end(),
+                n.field(b"left").filter(|l| l.ty() == b"identifier"),
+            );
+        }
     }
     out.verbatim.extend(verbatim);
     // A `set`, `init`, `add` or `remove` accessor, of a property, an

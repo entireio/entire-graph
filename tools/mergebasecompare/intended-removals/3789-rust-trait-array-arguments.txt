@@ -1,0 +1,2 @@
+cases/rust-trait-array-arguments full relation CALLS Rust:src/lib.rs:function:five -> "Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3" # Store<[u8; 5]> selects its fixed-length array implementation. The slice implementation requires Store<[u8]>.
+cases/rust-trait-array-arguments full relation CALLS Rust:src/lib.rs:function:four -> "Rust:src/lib.rs:method:Store.load#sig:ab600f49478a7204#3" # Store<[u8; 4]> selects its fixed-length array implementation. The slice implementation requires Store<[u8]>.

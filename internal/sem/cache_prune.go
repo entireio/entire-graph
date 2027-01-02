@@ -93,15 +93,14 @@ func noteCacheVersionUse(cacheDir, family, version string) {
 
 // noteIndexCacheVersionUse is noteCacheVersionUse for `index`, which sweeps
 // stale staging files every time, whatever the use marker says: `index` is the
-// explicit maintenance-time write that promises a clean cache, and it pays a
-// full build anyway, so the walk is not a hit-path cost.
-func noteIndexCacheVersionUse(cacheDir, family, version string) {
-	noteCacheVersionUseSweeping(cacheDir, family, version, true)
+// explicit maintenance command. Its warm path uses the same limits.
+func noteIndexCacheVersionUse(cacheDir, family, version string) *indexReclaim {
+	return noteCacheVersionUseSweeping(cacheDir, family, version, true)
 }
 
-func noteCacheVersionUseSweeping(cacheDir, family, version string, alwaysSweep bool) {
+func noteCacheVersionUseSweeping(cacheDir, family, version string, alwaysSweep bool) *indexReclaim {
 	if cacheDir == "" {
-		return
+		return nil
 	}
 	now := time.Now()
 	refreshed := noteCacheVersionReadAt(cacheDir, family, version, now)
@@ -109,8 +108,17 @@ func noteCacheVersionUseSweeping(cacheDir, family, version string, alwaysSweep b
 		PruneStaleCacheVersions(cacheDir)
 	}
 	if refreshed || alwaysSweep {
-		sweepStaleCacheStaging(cacheDir, now)
+		if !alwaysSweep {
+			sweepStaleCacheStaging(cacheDir, now)
+			return nil
+		}
+		// Reserve half the files and at least a fifth of the time for worktree checks.
+		start := time.Now()
+		staging := reclaimBudget{left: reclaimFiles / 2, until: start.Add(reclaimTime * 4 / 5)}
+		staging.sweep(cacheDir, now)
+		return &indexReclaim{files: reclaimFiles/2 + staging.left, remaining: reclaimTime - time.Since(start)}
 	}
+	return nil
 }
 
 // markCacheVersionUsed touches the use marker in an existing version directory,

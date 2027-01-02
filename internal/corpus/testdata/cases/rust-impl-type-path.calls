@@ -1,0 +1,11 @@
+A Rust impl belongs to the type its path names, by use or glob import, so an unrelated type of the same name in another file neither takes its methods nor hides its self calls
++ Rust:src/b.rs:method:Calls.go -> Rust:src/b.rs:method:Calls.other type_inferred
++ Rust:src/b.rs:function:parameter -> Rust:src/b.rs:method:Calls.go type_inferred
++ Rust:src/glob.rs:method:Calls.wide -> Rust:src/b.rs:method:Calls.go type_inferred
++ Rust:src/c.rs:method:Calls.go -> Rust:src/c.rs:method:Calls.other type_inferred
+- Rust:src/b.rs:method:Calls.go -> Rust:src/c.rs:method:Calls.other
+- Rust:src/b.rs:function:parameter -> Rust:src/c.rs:method:Calls.go
+- Rust:src/glob.rs:method:Calls.wide -> Rust:src/c.rs:method:Calls.go
+- Rust:src/c.rs:method:Calls.go -> Rust:src/b.rs:method:Calls.other
++ CONTAINS Rust:src/a.rs:struct:Calls -> Rust:src/b.rs:method:Calls.go
+- CONTAINS Rust:src/c.rs:struct:Calls -> Rust:src/b.rs:method:Calls.go

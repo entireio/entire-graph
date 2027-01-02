@@ -97,3 +97,46 @@ func TestSearchStoreReadersRejectFIFO(t *testing.T) {
 		})
 	}
 }
+
+// A process-group-local probe misses a writer in a different job. Run
+// both cleaners in an independent group while the parent retains the file.
+func TestSearchStoreRetentionSeparateJob(t *testing.T) {
+	const helper = "GRAPH_RETENTION_CLEANER"
+	if cache := os.Getenv(helper); cache != "" {
+		retentionIndex(t, os.Getenv("GRAPH_RETENTION_ROOT"), cache, true)
+		for _, dry := range []bool{true, false} {
+			report, err := PruneCache(t.Context(), cache, CachePruneOptions{DryRun: dry, OlderThan: 30 * 24 * time.Hour})
+			if err != nil || report.ReclaimableFiles != 0 || report.RemovedFiles != 0 {
+				t.Fatalf("prune: %+v, %v", report, err)
+			}
+		}
+		return
+	}
+	t.Setenv(searchStoreEnv, "1")
+	t.Setenv(searchStoreKeepEnv, "3")
+	repo, cache := retentionRepo(t), t.TempDir()
+	retentionCommit(t, repo, 0)
+	retentionIndex(t, repo, cache, false)
+	version := filepath.Join(cache, "search", searchSnapshotCacheVersion())
+	name := plantCacheFile(t, version, testStagingName, 48*time.Hour)
+	file, err := os.OpenFile(name, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSearchStoreRetentionSeparateJob$")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = append(os.Environ(), helper+"="+cache, "GRAPH_RETENTION_ROOT="+repo)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cleaner: %s %v", out, err)
+	}
+	if _, err := file.WriteString("done"); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(name, name+".done"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -8,6 +8,9 @@ mod declaration_tests;
 mod dialect_tests;
 mod dotnet;
 mod edges;
+// The binary has its own symbol and relation types. Share only the SQL name index.
+#[doc(hidden)]
+pub use edges::sql_catalog;
 mod encoding;
 mod fallback;
 mod gradle;
@@ -33,6 +36,8 @@ mod syntax;
 #[doc(hidden)]
 pub use syntax::isolation::serve as serve_parser_worker;
 pub use syntax::isolation::PARSER_EXECUTABLE;
+#[doc(hidden)]
+pub use syntax::sql_tables::project_values as project_sql_values;
 mod unicode;
 mod yaml;
 use model::*;
@@ -752,7 +757,9 @@ fn resolve_runtime(
         dependencies.observe(&r);
         emit(r)
     };
-    symbols::structural(inv, &mut observe);
+    let rust = symbols::structural(inv, &mut observe);
+    let mut detached = edges::python_fields::Detached::new(inv);
+    let inv = &mut *detached;
     let mut routes = registrations(inv, &mut observe);
     if !routes.failures.is_empty() {
         for failure in routes.failures.drain(..) {
@@ -789,8 +796,14 @@ fn resolve_runtime(
             .map(|s| s.name.clone()),
     );
     incremental::check_routes(inv, &routes.handled, &routes.changed_masks);
-    let mut failures =
-        edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
+    let mut failures = edges::resolve_masked_with_sites(
+        inv,
+        &mut observe,
+        &routes.masks,
+        &routes.handled,
+        sites,
+        rust,
+    );
     drop(routes);
     syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
     if !failures.is_empty() {

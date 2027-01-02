@@ -1,0 +1,42 @@
+fixture-archive v1
+file "Order.cs" 2139
+namespace Order;
+class Parent { public virtual int Run() => 1; }
+class Child : Parent { public override int Run() => 2; }
+interface IWork { void Send(); }
+class First : IWork { public void Send() {} }
+class Second : IWork { public void Send() {} }
+class Work
+{
+    static int Copy(int n) => n;
+    static int Replace(ref Parent x, int n) { x = new Parent(); return n; }
+    static void Reset(out Parent x, int n) { x = new Parent(); }
+
+    void Ref() { Parent x = new Child(); Replace(ref x, x.Run()); }
+    void Nested() { Parent x = new Child(); Replace(ref x, Copy(x.Run())); }
+    void Out() { Parent x = new Child(); Reset(out x, x.Run()); }
+    void After() { Parent x = new Child(); Copy(Replace(ref x, 1) + x.Run()); }
+    void Tuple() { Parent x = new Child(); (x, _) = (new Parent(), x.Run()); }
+
+    Child create() => new Child();
+    Child build() => new Child();
+    Parent build(string s) => new Parent();
+    Parent build(int n) => new Parent();
+    Parent choose(int n) => new Parent();
+    Child choose(string s) => new Child();
+    void Factory() { var r = create(); r.Run(); }
+    void Arity(int n) { var r = build(n); r.Run(); }
+    void Changed(int n) { var r = build(n); r = new Child(); r.Run(); }
+    void Ambiguous(dynamic arg) { var r = choose(arg); r.Run(); }
+    void Shadow(dynamic create) { var r = create(); r.Run(); }
+
+    void Before(int n) { Parent x = new Child(); x.Run(); while (n-- > 0) x = new Parent(); }
+    void While(int n) { Parent x = new Child(); while (n-- > 0) { x.Run(); x = new Parent(); } }
+    void Condition() { Parent x = new Child(); while (x.Run() > 1) x = new Parent(); }
+    void For() { IWork x = new First(); for (int i = 0; i < 2; i++) { x.Send(); x = new Second(); } }
+    void Do(int n) { IWork x = new First(); do { x.Send(); if (n > 1) x = new Second(); } while (--n > 0); }
+    void Each(int[] ns) { Parent x = new Child(); foreach (int n in ns) { x.Run(); x = new Parent(); } }
+    void Fresh(int n) { while (n-- > 0) { Parent x = new Child(); x.Run(); x = new Parent(); } }
+    void Same(int n) { Parent x = new Child(); while (n-- > 0) { x.Run(); x = new Child(); } }
+}
+

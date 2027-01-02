@@ -1,0 +1,113 @@
+stats files=1 parsed=1 symbols=23 relations=86 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Wrap 1-1 "pub struct Wrap<T = u8>"
+symbol Rust:src/lib.rs:trait:Read 2-2 "pub trait Read<T>"
+symbol Rust:src/lib.rs:method:Read.read 2-2 "fn read(&self) -> u8" qualified "Read.read" in Rust:src/lib.rs:trait:Read
+symbol Rust:src/lib.rs:struct:A 3-3 "pub struct A"
+symbol Rust:src/lib.rs:struct:B 4-4 "pub struct B"
+symbol Rust:src/lib.rs:struct:C 5-5 "pub struct C"
+symbol Rust:src/lib.rs:method:A.read 6-6 "fn read(&self) -> u8" qualified "A.read" in Rust:src/lib.rs:struct:A
+symbol Rust:src/lib.rs:method:B.read 7-7 "fn read(&self) -> u8" qualified "B.read" in Rust:src/lib.rs:struct:B
+symbol Rust:src/lib.rs:method:C.read 8-8 "fn read(&self) -> u8" qualified "C.read" in Rust:src/lib.rs:struct:C
+symbol Rust:src/lib.rs:function:implicit 9-9 "pub fn implicit(x: &dyn Read<Wrap>) -> u8"
+symbol Rust:src/lib.rs:function:explicit 10-10 "pub fn explicit(x: &dyn Read<Wrap<u8>>) -> u8"
+symbol Rust:src/lib.rs:function:wide 11-11 "pub fn wide(x: &dyn Read<Wrap<u16>>) -> u8"
+symbol Rust:src/lib.rs:trait:Merge 13-13 "pub trait Merge<Rhs = Self>"
+symbol Rust:src/lib.rs:method:Merge.merge 13-13 "fn merge(&self, rhs: &Rhs) -> u8" qualified "Merge.merge" in Rust:src/lib.rs:trait:Merge
+symbol Rust:src/lib.rs:method:A.merge 14-14 "fn merge(&self, _: &Self) -> u8" qualified "A.merge" in Rust:src/lib.rs:struct:A
+symbol Rust:src/lib.rs:method:B.merge 15-15 "fn merge(&self, _: &B) -> u8" qualified "B.merge" in Rust:src/lib.rs:struct:B
+symbol Rust:src/lib.rs:method:C.merge 16-16 "fn merge(&self, _: &A) -> u8" qualified "C.merge" in Rust:src/lib.rs:struct:C
+symbol Rust:src/lib.rs:function:same 17-17 "pub fn same<T: Merge>(x: &T) -> u8"
+symbol Rust:src/lib.rs:function:named 18-18 "pub fn named(x: &A) -> u8"
+symbol Rust:src/lib.rs:function:specific 19-19 "pub fn specific(x: &dyn Merge<A>, a: &A) -> u8"
+symbol Rust:src/lib.rs:struct:Holder 20-20 "pub struct Holder<T>"
+symbol Rust:src/lib.rs:method:Holder.run 21-21 "pub fn run(&self) -> u8" qualified "Holder.run" in Rust:src/lib.rs:struct:Holder
+symbol Rust:src/lib.rs:function:bounded 22-22 "pub fn bounded<T: Merge>(x: &Holder<T>) -> u8"
+CALLS Rust:src/lib.rs:function:bounded -> Rust:src/lib.rs:method:Holder.run type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:method:A.read type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:method:B.read type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:method:Read.read type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:implicit -> Rust:src/lib.rs:method:A.read type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:implicit -> Rust:src/lib.rs:method:B.read type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:implicit -> Rust:src/lib.rs:method:Read.read type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:named -> Rust:src/lib.rs:method:A.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:named -> Rust:src/lib.rs:method:Merge.merge exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:same -> Rust:src/lib.rs:method:A.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:same -> Rust:src/lib.rs:method:B.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:same -> Rust:src/lib.rs:method:Merge.merge type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:specific -> Rust:src/lib.rs:method:A.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:specific -> Rust:src/lib.rs:method:C.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:specific -> Rust:src/lib.rs:method:Merge.merge type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:C.read type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:method:Read.read type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:method:Holder.run -> Rust:src/lib.rs:method:A.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Holder.run -> Rust:src/lib.rs:method:B.merge type_inferred 0.7 file/symbol
+CALLS Rust:src/lib.rs:method:Holder.run -> Rust:src/lib.rs:method:Merge.merge type_inferred 0.81 file/symbol
+CONTAINS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:method:A.merge exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:method:A.read exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:B -> Rust:src/lib.rs:method:B.merge exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:B -> Rust:src/lib.rs:method:B.read exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:C -> Rust:src/lib.rs:method:C.merge exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:C -> Rust:src/lib.rs:method:C.read exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Holder -> Rust:src/lib.rs:method:Holder.run exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Merge -> Rust:src/lib.rs:method:Merge.merge exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Read -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:bounded exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:explicit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:implicit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:named exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:same exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:specific exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:wide exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:A.merge exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:A.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:B.merge exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:B.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:C.merge exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:C.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Holder.run exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Merge.merge exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Read.read exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:A exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:B exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:C exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Holder exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Wrap exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Merge exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Read exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:trait:Merge exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:trait:Read exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:B -> Rust:src/lib.rs:trait:Merge exact 0.9 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:C -> Rust:src/lib.rs:trait:Merge exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:A.merge -> Rust:src/lib.rs:method:Merge.merge exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:A.read -> Rust:src/lib.rs:method:Read.read exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:B.merge -> Rust:src/lib.rs:method:Merge.merge exact 0.85 module/symbol
+OVERRIDES Rust:src/lib.rs:method:C.merge -> Rust:src/lib.rs:method:Merge.merge exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:function:bounded -> Rust:src/lib.rs:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:implicit -> Rust:src/lib.rs:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:implicit -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:named -> Rust:src/lib.rs:struct:A exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:specific -> Rust:src/lib.rs:struct:A exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:specific -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:method:B.merge -> Rust:src/lib.rs:struct:B exact 0.85 file/symbol
+PARAM_TYPE Rust:src/lib.rs:method:C.merge -> Rust:src/lib.rs:struct:A exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:bounded -> Rust:src/lib.rs:struct:Holder exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:bounded -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:explicit -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:implicit -> Rust:src/lib.rs:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:implicit -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:named -> Rust:src/lib.rs:struct:A exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:same -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:specific -> Rust:src/lib.rs:struct:A exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:specific -> Rust:src/lib.rs:trait:Merge exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:wide -> Rust:src/lib.rs:trait:Read exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:B.merge -> Rust:src/lib.rs:struct:B exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:C.merge -> Rust:src/lib.rs:struct:A exact 0.85 file/symbol
+records sha256 b8f560f4b7d5def59af828adeb9b9f1d419db3ed56a52b0e1d375e496ec9f811
