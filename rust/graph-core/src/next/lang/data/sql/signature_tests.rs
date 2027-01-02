@@ -163,3 +163,57 @@ fn an_index_is_signed_with_all_its_lines() {
         assert_eq!(found, ["CREATE INDEX i ON t (a, b)"], "{directory}");
     }
 }
+
+/// `a` is a column. The call binds, but nothing is handed on from a parameter.
+#[test]
+fn a_view_and_a_table_have_no_parameters_to_forward() {
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    for (path, sql) in [
+        (
+            "mysql/a.sql",
+            "CREATE FUNCTION f(a INT) RETURNS INT RETURN a;\nCREATE VIEW v\nAS\nSELECT f(a)\nFROM t;\n",
+        ),
+        (
+            "postgresql/a.sql",
+            "CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql AS 'SELECT a';\nCREATE VIEW v\nAS\nSELECT f(a)\nFROM t;\n",
+        ),
+        (
+            "duckdb/a.sql",
+            "CREATE MACRO f(a) AS a + 1;\nCREATE VIEW v\nAS\nSELECT f(a)\nFROM t;\n",
+        ),
+        (
+            "postgresql/a.sql",
+            "CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql AS 'SELECT a';\nCREATE TABLE v (\n  a int CHECK (f(a))\n);\n",
+        ),
+    ] {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "SQL".into(),
+                content: sql.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{sql}: {:?}", inv.failures);
+        let mut found = Vec::new();
+        let keep = |r: &crate::model::Relation| matches!(r.kind.as_ref(), "CALLS" | "DATA_FLOWS");
+        crate::next::link::resolve_with_sites(
+            &mut inv,
+            |r| {
+                if keep(&r) {
+                    found.push(format!("{} {} {}", r.kind, r.to_id, r.resolution));
+                }
+            },
+            None,
+        );
+        assert_eq!(found.len(), 1, "{sql}: {found:?}");
+        assert!(found[0].starts_with("CALLS ") && found[0].contains(":f "), "{found:?}");
+        assert!(found[0].ends_with(" exact"), "{found:?}");
+    }
+}
