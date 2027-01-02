@@ -1,0 +1,42 @@
+# Symbols and dependencies from the PostgreSQL 18.4 catalog (pg_class, pg_proc, pg_trigger, pg_policy, pg_depend, pg_inherits) of a throwaway database. PL/pgSQL and string bodies are not in pg_depend, so their edges are read from the source.
+# Names are spelled as in the script. `file` is an edge of the script itself. DATA_FLOWS and DEFINES are not listed.
+# The temporary view recent is gone when the session ends, so it is read from the source. CREATE RULE has no symbol; its use belongs to the file.
+
+table accounts
+table history
+table regions
+function allowed
+function track
+function on_ddl
+view open_accounts
+view recent
+view tree
+view totals
+index totals_id
+trigger accounts_track
+trigger accounts_late
+trigger view_insert
+trigger ddl_watch
+policy own_rows
+table last_table
+
+CALLS open_accounts -> allowed
+CALLS accounts_track -> track
+CALLS accounts_late -> track
+CALLS view_insert -> track
+CALLS ddl_watch -> on_ddl
+CALLS own_rows -> allowed
+USES_TYPE file -> history
+USES_TYPE open_accounts -> accounts
+USES_TYPE recent -> history
+USES_TYPE recent -> regions
+USES_TYPE tree -> accounts
+USES_TYPE totals -> accounts
+USES_TYPE totals -> regions
+USES_TYPE accounts_track -> accounts
+USES_TYPE accounts_late -> accounts
+USES_TYPE accounts_late -> regions
+USES_TYPE view_insert -> open_accounts
+USES_TYPE track -> history
+USES_TYPE own_rows -> accounts
+USES_TYPE totals_id -> totals

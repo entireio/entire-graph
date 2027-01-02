@@ -224,6 +224,12 @@ fn a_dollar_quote_inside_of_something_else_has_no_end() {
 fn every_dialect_reads_its_own_spellings() {
     for (dialect, def, used, expected) in [
         ("mysql", "shop.t", ".`t`", None),
+        (
+            "postgresql",
+            "app.\"a\"\"b\"",
+            "app.\"a\"\"b\"",
+            Some("exact"),
+        ),
         // Python fills in the schema, and nobody knows which.
         ("postgresql", "t", "{schema}.t", Some("name_only")),
         ("postgresql", "{schema}.t", "{schema}.t", Some("exact")),

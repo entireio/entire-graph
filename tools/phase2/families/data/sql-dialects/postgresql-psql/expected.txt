@@ -1,0 +1,15 @@
+# Symbols and dependencies from the PostgreSQL 18.4 catalog (pg_class, pg_proc, pg_trigger, pg_policy, pg_depend, pg_inherits) of a throwaway database. PL/pgSQL and string bodies are not in pg_depend, so their edges are read from the source.
+# Names are spelled as in the script. `file` is an edge of the script itself. DATA_FLOWS and DEFINES are not listed.
+# Not listed, because only a run decides them: table measured (its name is a variable) and gen_1 to gen_3 (from \gexec).
+# The catalog calls :schema_name.sites lab.sites.
+
+table places
+table :schema_name.sites
+view few
+function size_of
+table after_all
+
+CALLS file -> size_of
+USES_TYPE file -> places
+USES_TYPE few -> places
+USES_TYPE size_of -> places
