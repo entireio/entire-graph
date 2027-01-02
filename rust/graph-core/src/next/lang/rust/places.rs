@@ -111,6 +111,14 @@ pub(crate) enum Integer {
 }
 
 impl Integer {
+    // An unsuffixed integer can take the type of another operand or arm.
+    pub(crate) fn common(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Inferred, ty) | (ty, Self::Inferred) => Some(ty),
+            _ => (self == other).then_some(self),
+        }
+    }
+
     pub(crate) fn primitive(name: &str) -> Option<Self> {
         [
             "usize", "u8", "u16", "u32", "u64", "u128", "isize", "i8", "i16", "i32", "i64", "i128",
@@ -126,6 +134,9 @@ impl Integer {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Index {
     Integer(Integer),
+    Block(usize),
+    Results(Vec<Index>),
+    Diverges,
     Range,
     Name(String, usize, usize),
     Call(String, usize, usize),
@@ -166,9 +177,37 @@ impl Index {
         let scope = cx.scope;
         let mut child = |node| Self::read(places, node, src, cx, depth + 1);
         match n.ty() {
-            b"parenthesized_expression" => {
-                n.children().into_iter().next().map_or(Self::Unknown, child)
+            b"block" => {
+                // This expression is read before the walk enters its blocks.
+                // Read each tail in the scope that actually binds its names.
+                places.tails.entry(n.start()).or_insert(Self::Unknown);
+                Self::Block(n.start())
             }
+            b"parenthesized_expression" | b"else_clause" | b"const_block" | b"unsafe_block" => {
+                Self::last_child(n).map_or(Self::Unknown, child)
+            }
+            b"if_expression" => match (n.field(b"consequence"), n.field(b"alternative")) {
+                (Some(yes), Some(no)) => Self::Results(vec![child(yes), child(no)]),
+                _ => Self::Unknown,
+            },
+            b"match_expression" => {
+                let Some(body) = n.field(b"body") else {
+                    return Self::Unknown;
+                };
+                let mut results = Vec::new();
+                for arm in body
+                    .children()
+                    .into_iter()
+                    .filter(|a| a.ty() == b"match_arm")
+                {
+                    if results.len() >= 4 * MAX_STEPS {
+                        return Self::Unknown;
+                    }
+                    results.push(arm.field(b"value").map_or(Self::Unknown, &mut child));
+                }
+                Self::Results(results)
+            }
+            b"return_expression" | b"continue_expression" | b"break_expression" => Self::Diverges,
             b"reference_expression" => n.field(b"value").map_or(Self::Unknown, |base| {
                 let mutable = n.children().iter().any(|c| c.ty() == b"mutable_specifier");
                 Self::Project(Box::new(child(base)), Step::Borrow { mutable })
@@ -292,11 +331,56 @@ impl Index {
         }
     }
 
+    fn last_child(n: Node) -> Option<Node> {
+        n.children()
+            .into_iter()
+            .rev()
+            .find(|c| !matches!(c.ty(), b"line_comment" | b"block_comment"))
+    }
+
+    fn tail(n: Node) -> Option<Node> {
+        // A labelled block may also yield a value through a labelled break.
+        if n.children().iter().any(|c| c.ty() == b"label") {
+            return None;
+        }
+        let tail = Self::last_child(n)?;
+        if tail.ty() != b"expression_statement" {
+            return Some(tail);
+        }
+        // The grammar also wraps a trailing if or match in a statement.
+        let value = Self::last_child(tail)?;
+        (value.end() == tail.end()
+            || matches!(
+                value.ty(),
+                b"return_expression" | b"continue_expression" | b"break_expression"
+            ))
+        .then_some(value)
+    }
+
     fn place(root: Root) -> Self {
         Self::Place(Box::new(Value {
             root,
             steps: Vec::new(),
         }))
+    }
+
+    // Apply a projection to every possible result before asking for an
+    // integer. In particular, a reference or a field can span a branch.
+    fn project(self, projection: &Step) -> Self {
+        match self {
+            Self::Results(values) => {
+                Self::Results(values.into_iter().map(|v| v.project(projection)).collect())
+            }
+            Self::Place(v) => {
+                step(*v, projection.clone()).map_or(Self::Unknown, |v| Self::Place(Box::new(v)))
+            }
+            Self::Integer(_) | Self::Arithmetic { .. } | Self::Unary { .. }
+                if matches!(projection, Step::Borrow { .. } | Step::Deref) =>
+            {
+                self
+            }
+            _ => Self::Unknown,
+        }
     }
 
     // A local keeps its type through assignments. Whether a position
@@ -314,21 +398,28 @@ impl Index {
         *budget -= 1;
         let follow = |i: &Index, left: &mut usize| i.resolve(places, find, left);
         match self {
-            Self::Project(base, projection) => {
-                let v = match follow(base, budget) {
-                    Self::Place(v) => v,
-                    // Inferred integers and their borrows have no stored
-                    // place. A borrow or dereference preserves the scalar.
-                    Self::Integer(ty)
-                        if matches!(projection, Step::Borrow { .. } | Step::Deref) =>
-                    {
-                        return Self::Integer(ty);
+            Self::Block(start) => places
+                .tails
+                .get(start)
+                .map_or(Self::Unknown, |v| follow(v, budget)),
+            Self::Results(arms) => {
+                let mut values = Vec::new();
+                for arm in arms {
+                    match follow(arm, budget) {
+                        Self::Diverges => continue,
+                        Self::Unknown => return Self::Unknown,
+                        value => values.push(value),
                     }
-                    _ => return Self::Unknown,
-                };
-                step(*v, projection.clone())
-                    .map_or(Self::Unknown, |value| Self::Place(Box::new(value)))
+                }
+                if values.is_empty() {
+                    Self::Diverges
+                } else if values.iter().all(|v| matches!(v, Self::Range)) {
+                    Self::Range
+                } else {
+                    Self::Results(values)
+                }
             }
+            Self::Project(base, projection) => follow(base, budget).project(projection),
             Self::Unary { negate, operand } => Self::Unary {
                 negate: *negate,
                 operand: Box::new(follow(operand, budget)),
@@ -346,7 +437,13 @@ impl Index {
                     };
                     let root = match &v.root {
                         Root::Type(_) | Root::Qualified(_) => Self::place(Root::Local(i)),
-                        Root::Index(index) => follow(index, budget),
+                        Root::Index(index) => {
+                            let result = follow(index, budget);
+                            if !matches!(result, Self::Range) {
+                                return v.steps.iter().fold(result, Self::project);
+                            }
+                            result
+                        }
                         Root::Name(n, at, scope) => {
                             follow(&Self::Name(n.clone(), *at, *scope), budget)
                         }
@@ -631,6 +728,7 @@ pub(crate) struct Places {
     locals: Vec<Local>,
     /// Subscripts and their enclosing function until name resolution.
     indices: Vec<(Index, Option<usize>)>,
+    tails: HashMap<usize, Index>,
     value_items: HashMap<usize, HashMap<String, ValueItem>>,
     variant_values: HashMap<usize, HashMap<String, Binding>>,
     pub(crate) iterator_scopes: HashMap<usize, IteratorScope>,
@@ -1196,6 +1294,12 @@ impl Places {
         }
         let rest = n.end()..cx.around.block.end;
         match n.ty() {
+            b"block" if self.tails.contains_key(&n.start()) => {
+                if let Some(tail) = Index::tail(n) {
+                    let value = Index::read(self, tail, src, cx, 0);
+                    self.tails.insert(n.start(), value);
+                }
+            }
             b"let_declaration" => {
                 let written = n.field(b"type").map(|t| self.read_type(t, src, cx, 0));
                 let value = match written {
@@ -1713,7 +1817,8 @@ impl Places {
                         b"identifier" => Root::Name(text(n, src)?, n.start(), cx.scope),
                         b"self" => Root::Type(cx.around.own?),
                         b"integer_literal" | b"range_expression" | b"binary_expression"
-                        | b"unary_expression"
+                        | b"unary_expression" | b"if_expression" | b"match_expression"
+                        | b"block" | b"const_block" | b"unsafe_block"
                             if only_borrows(&steps) =>
                         {
                             Root::Index(Index::read(self, n, src, cx, 0))
@@ -2197,6 +2302,7 @@ impl Places {
             );
         }
         self.indices = indices;
+        self.tails = HashMap::new();
         let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {
             Root::Name(name, at, scope) => match find(name, *at, *scope, function)? {

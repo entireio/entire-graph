@@ -2991,6 +2991,13 @@ impl<'r> Resolver<'r> {
     ) -> Option<Integer> {
         match index {
             Index::Integer(ty) => Some(*ty),
+            Index::Results(arms) => {
+                let mut result = Integer::Inferred;
+                for arm in arms {
+                    result = result.common(self.integer(file, facts, arm, depth, budget)?)?;
+                }
+                Some(result)
+            }
             Index::Place(value) => {
                 let (ty, _) = self.receiver_value(file, facts, value, depth + 1, budget, true)?;
                 let Val::Primitive(name, _) = ty.unborrow() else {
@@ -3011,12 +3018,10 @@ impl<'r> Resolver<'r> {
                 // An overloaded operator can return an unrelated type.
                 let left = self.integer(file, facts, &operands[0], depth, budget)?;
                 let right = self.integer(file, facts, &operands[1], depth, budget)?;
-                if *shift || left == right || right == Integer::Inferred {
+                if *shift {
                     Some(left)
-                } else if left == Integer::Inferred {
-                    Some(right)
                 } else {
-                    None
+                    left.common(right)
                 }
             }
             _ => None,

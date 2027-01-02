@@ -7489,3 +7489,71 @@ fn indexed() { factory::items()[factory::slot()].run(); }
         );
     }
 }
+
+#[test]
+fn rust_loop_index_results_share_one_integer_type() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+mod pos { pub fn slot() -> usize { 1 } }
+struct Spot { i: usize }
+fn conditional(xs: &[Box<dyn Tick>], flag: bool) {
+    xs[if flag { 0usize } else { 1usize }].tick();
+}
+fn saved(xs: &[Box<dyn Tick>], flag: bool, i: usize) {
+    let n = { if flag { i } else if i > 2 { pos::slot() } else { 0 } };
+    xs.get(n).unwrap().tick();
+}
+fn arms(xs: &mut [Box<dyn Tick>], i: usize) {
+    xs.get_mut(match i { 0 => return, n if n > 3 => n, _ => { 2 } }).unwrap().tick();
+}
+fn projected(xs: &[Box<dyn Tick>], flag: bool, a: Spot, b: Spot) {
+    xs[(if flag { a } else { b }).i].tick();
+}
+fn borrowed(xs: &[Box<dyn Tick>], flag: bool, i: usize) {
+    let k = if flag { &i } else { &0 };
+    xs[*k].tick();
+}
+fn shifted(xs: &[Box<dyn Tick>], flag: bool, i: usize) {
+    xs[i >> (if flag { 1u32 } else { 0 })].tick();
+}
+fn local(xs: &[Box<dyn Tick>], i: std::ops::RangeFull) {
+    xs[{ let i = pos::slot(); i }].tick();
+}
+fn ranged(xs: &[Box<dyn Tick>], flag: bool) {
+    xs[if flag { 0..1 } else { 1..2 }].tick();
+}
+fn shadow(xs: &[Box<dyn Tick>], i: usize) {
+    xs[{ const i: std::ops::RangeFull = ..; i }].tick();
+}
+fn opaque(xs: &[Box<dyn Tick>], flag: bool) {
+    xs[match flag { true => 0, false => missing() }].tick();
+}
+fn conflicting(xs: &[Box<dyn Tick>], flag: bool) {
+    xs[if flag { 0usize } else { 1u32 }].tick();
+}
+fn mixed(xs: &[Box<dyn Tick>], flag: bool) {
+    xs[if flag { 0usize } else { .. }].tick();
+}
+fn terminated(xs: &[Box<dyn Tick>]) { xs[{ 0usize; }].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "arms",
+            "borrowed",
+            "conditional",
+            "local",
+            "projected",
+            "saved",
+            "shifted"
+        ]
+    );
+}
