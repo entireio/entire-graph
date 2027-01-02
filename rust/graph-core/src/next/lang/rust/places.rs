@@ -138,10 +138,18 @@ pub(crate) enum Index {
     Block(usize),
     Results(Vec<Index>),
     Diverges,
-    EmptyOption,
+    // A known variant carries a success value only on the matching arm.
+    Variant(&'static str, Option<Box<Index>>),
     Range,
     Name(String, usize, usize),
     Call(String, usize, usize),
+    Constructor {
+        name: String,
+        at: usize,
+        scope: usize,
+        owner: Option<usize>,
+        payload: Option<Box<Index>>,
+    },
     Unary {
         negate: bool,
         operand: Box<Index>,
@@ -178,6 +186,9 @@ impl Index {
         }
         if let Some((base, step)) = places.projection(n, src, cx, depth + 1) {
             return Self::Project(Box::new(Self::read(places, base, src, cx, depth + 1)), step);
+        }
+        if let Some(variant) = Self::constructor(places, n, src, cx, depth) {
+            return variant;
         }
         let scope = cx.scope;
         let mut child = |node| Self::read(places, node, src, cx, depth + 1);
@@ -250,12 +261,10 @@ impl Index {
             b"identifier" => {
                 text(n, src).map_or(Self::Unknown, |name| Self::Name(name, n.start(), scope))
             }
-            b"type_cast_expression" => n
-                .field(b"type")
-                .filter(|t| t.ty() == b"primitive_type")
-                .and_then(|t| text(t, src))
-                .and_then(|name| Integer::primitive(&name))
-                .map_or(Self::Unknown, Self::Integer),
+            b"type_cast_expression" => n.field(b"type").map_or(Self::Unknown, |t| {
+                let ty = places.read_type(t, src, cx, 0);
+                Self::Place(Box::new(places.declared(ty)))
+            }),
             b"binary_expression" => {
                 let (Some(l), Some(r)) = (n.field(b"left"), n.field(b"right")) else {
                     return Self::Unknown;
@@ -283,6 +292,51 @@ impl Index {
             },
             _ => Self::Unknown,
         }
+    }
+
+    // Keep the payload expression until the value or type namespace
+    // establishes whether this really is a standard variant.
+    fn constructor(
+        places: &mut Places,
+        n: Node,
+        src: &[u8],
+        cx: &Context,
+        depth: u32,
+    ) -> Option<Self> {
+        let f = match n.ty() {
+            b"call_expression" => Places::callee(n)?,
+            b"scoped_identifier" => n,
+            _ => return None,
+        };
+        let name = match f.ty() {
+            b"identifier" => text(f, src)?,
+            b"scoped_identifier" => text(f.field(b"name")?, src)?,
+            _ => return None,
+        };
+        let holder = match name.as_str() {
+            "None" if n.ty() == b"scoped_identifier" => "Option",
+            "Some" => "Option",
+            "Ok" | "Err" => "Result",
+            _ => return None,
+        };
+        let owner = match f.field(b"path") {
+            Some(p) => Some(places.standard_path(p, holder, src, cx)?),
+            None => None,
+        };
+        let payload = if name == "None" {
+            None
+        } else {
+            let args = n.field(b"arguments")?.children();
+            let [arg] = args.as_slice() else { return None };
+            (name != "Err").then(|| Box::new(Self::read(places, *arg, src, cx, depth + 1)))
+        };
+        Some(Self::Constructor {
+            name,
+            at: f.start(),
+            scope: cx.scope,
+            owner,
+            payload,
+        })
     }
 
     fn last_child(n: Node) -> Option<Node> {
@@ -343,14 +397,32 @@ impl Index {
             Self::Results(values) => {
                 Self::results(values.into_iter().map(|v| v.project(projection)))
             }
-            // A failed ? exits instead of supplying an index.
-            Self::EmptyOption if *projection == Step::Unwrap => Self::Diverges,
+            // None and Err cannot reach a successful binding, ? or unwrap.
+            Self::Variant(holder, payload) if projection.selects_payload(holder) => {
+                payload.map_or(Self::Diverges, |i| *i)
+            }
+            Self::Borrowed(inner)
+                if matches!(projection, Step::Binding { .. } | Step::Call(..)) =>
+            {
+                let value = inner.project(projection);
+                if value == Self::Diverges
+                    || !matches!(projection, Step::Binding { implicit: true, .. })
+                {
+                    value
+                } else {
+                    value.project(&Step::Borrow { mutable: false })
+                }
+            }
             Self::Range if matches!(projection, Step::Element) => Self::Integer(Integer::Inferred),
             Self::Place(v) => {
                 step(*v, projection.clone()).map_or(Self::Unknown, |v| Self::Place(Box::new(v)))
             }
             Self::Borrowed(inner) if *projection == Step::Deref => *inner,
-            Self::Integer(_) | Self::Arithmetic { .. } | Self::Unary { .. } | Self::Borrowed(_)
+            Self::Integer(_)
+            | Self::Arithmetic { .. }
+            | Self::Unary { .. }
+            | Self::Borrowed(_)
+            | Self::Variant(..)
                 if matches!(projection, Step::Borrow { .. }) =>
             {
                 Self::Borrowed(Box::new(self))
@@ -388,6 +460,30 @@ impl Index {
                 shift: *shift,
                 operands: Box::new([follow(&operands[0], budget), follow(&operands[1], budget)]),
             },
+            Self::Constructor {
+                name,
+                at,
+                scope,
+                owner,
+                payload,
+            } => {
+                if let Some(slot) = owner {
+                    if !places.is_standard(*slot) {
+                        return Self::Unknown;
+                    }
+                } else if find(name, *at, *scope).is_some() {
+                    return follow(&Self::Call(name.clone(), *at, *scope), budget);
+                }
+                let holder = if matches!(name.as_str(), "Some" | "None") {
+                    "Option"
+                } else {
+                    "Result"
+                };
+                Self::Variant(
+                    holder,
+                    payload.as_ref().map(|i| Box::new(follow(i, budget))),
+                )
+            }
             Self::Name(name, at, scope) | Self::Call(name, at, scope) => {
                 let call = matches!(self, Self::Call(..));
                 let binding = find(name, *at, *scope);
@@ -409,18 +505,14 @@ impl Index {
                     };
                     return v.steps.iter().fold(root, Self::project);
                 }
-                let ty = match (call, binding) {
-                    (false, None) if name == "None" => return Self::EmptyOption,
-                    (false, Some(Binding::Declared(ty))) => Some(ty),
-                    (true, Some(Binding::Function(end))) => places.returned(end),
-                    _ => None,
-                };
-                ty.map_or(Self::Unknown, |ty| match places.ty(ty) {
-                    Ty::Primitive(name) => {
-                        Integer::primitive(name).map_or(Self::Unknown, Self::Integer)
-                    }
-                    _ => Self::place(Root::Type(ty)),
-                })
+                match (call, binding) {
+                    (false, None) if name == "None" => Self::Variant("Option", None),
+                    (false, Some(Binding::Declared(ty))) => Self::place(Root::Type(ty)),
+                    (true, Some(Binding::Function(end))) => places
+                        .returned(end)
+                        .map_or(Self::Unknown, |ty| Self::place(Root::Returned(ty))),
+                    _ => Self::Unknown,
+                }
             }
             _ => self.clone(),
         }
@@ -444,6 +536,8 @@ pub(crate) enum Step {
     Constant(String),
     /// One round of a loop, including non-indexable collections.
     Element,
+    /// Explicit IntoIterator::into_iter, checked against the file's imports.
+    IntoIter(usize),
     Index(usize),
     /// Success value of `?`.
     Unwrap,
@@ -457,6 +551,20 @@ pub(crate) enum Step {
         mutable: bool,
     },
     Deref,
+}
+
+impl Step {
+    fn selects_payload(&self, holder: &str) -> bool {
+        match self {
+            Self::Unwrap => true,
+            Self::Binding {
+                part: Part::Payload(expected),
+                ..
+            } => *expected == holder,
+            Self::Call(name, _) => matches!(name.as_str(), "unwrap" | "expect"),
+            _ => false,
+        }
+    }
 }
 
 fn only_borrows(steps: &[Step]) -> bool {
@@ -712,6 +820,7 @@ struct Qualified {
 #[derive(Debug, Default)]
 pub(crate) struct Places {
     qualified: Vec<Qualified>,
+    standard_paths: Vec<(usize, Vec<String>)>,
     aliases: HashMap<usize, usize>,
     /// Ordered by the method name's offset.
     pub sites: Vec<Site>,
@@ -1233,7 +1342,7 @@ impl Places {
                         && c.all_children().iter().any(|m| m.ty() == b"async")
                 });
                 if let Some(ty) = n.field(b"return_type").filter(|_| !asynchronous) {
-                    let ty = self.read(ty, src, cx, 0);
+                    let ty = self.read_type(ty, src, cx, 0);
                     if ty != Ty::Unknown {
                         let ty = self.add(ty);
                         self.returns.push((n.end(), ty));
@@ -1817,7 +1926,21 @@ impl Places {
                 Some((*base, Step::Index(subscript(self, *index))))
             }
             b"call_expression" => {
-                let f = Self::callee(n).filter(|f| f.ty() == b"field_expression")?;
+                let f = Self::callee(n)?;
+                if f.ty() == b"scoped_identifier"
+                    && f.field(b"name").and_then(|id| text(id, src)).as_deref() == Some("into_iter")
+                {
+                    let mut owner = f.field(b"path")?;
+                    if owner.ty() == b"bracketed_type" {
+                        owner = owner.children().into_iter().next()?.field(b"alias")?;
+                    }
+                    let i = self.standard_path(owner, "IntoIterator", src, cx)?;
+                    let args = n.field(b"arguments")?.children();
+                    let [arg] = args.as_slice() else {
+                        return None;
+                    };
+                    return Some((*arg, Step::IntoIter(i)));
+                }
                 let base = f.field(b"value")?;
                 let name = raw_text(f.field(b"field")?, src)?;
                 let args = n.field(b"arguments")?.children();
@@ -1834,6 +1957,29 @@ impl Places {
             }
             _ => None,
         }
+    }
+
+    fn standard_path(
+        &mut self,
+        owner: Node,
+        expected: &str,
+        src: &[u8],
+        cx: &Context,
+    ) -> Option<usize> {
+        let path = segments(owner, src)?;
+        if path.last()? != expected
+            || !plain_path(&path)
+            || cx.around.generics.iter().any(|g| g.name == path[0])
+        {
+            return None;
+        }
+        let i = self.standard_paths.len();
+        self.standard_paths.push((cx.scope, path));
+        Some(i)
+    }
+
+    pub(crate) fn is_standard(&self, i: usize) -> bool {
+        !self.standard_paths[i].1.is_empty()
     }
 
     fn save_index(&mut self, index: Index, cx: &Context) -> usize {
@@ -1891,6 +2037,13 @@ impl Places {
                 n = base;
                 continue;
             }
+            if let Some(variant) = Index::constructor(self, n, src, cx, 0) {
+                steps.reverse();
+                return Some(Value {
+                    root: Root::Index(variant),
+                    steps,
+                });
+            }
             n = match n.ty() {
                 b"parenthesized_expression" => Index::last_child(n)?,
                 b"call_expression" => {
@@ -1928,7 +2081,7 @@ impl Places {
                             Root::Index(Index::read(self, n, src, cx, 0))
                         }
                         b"type_cast_expression" => {
-                            let ty = self.read(n.field(b"type")?, src, cx, 0);
+                            let ty = self.read_type(n.field(b"type")?, src, cx, 0);
                             Root::Type(self.add(ty))
                         }
                         _ => return None,
@@ -2331,6 +2484,21 @@ impl Places {
         for i in &mut self.impls {
             i.of.iter_mut().for_each(|t| t.resolve(scopes));
         }
+        for (scope, path) in &mut self.standard_paths {
+            let standard = scopes.standard(*scope, path)
+                && match scopes.type_at(*scope, path) {
+                    Some(TypeRef::Elsewhere {
+                        name,
+                        module: (super::Root::Crate(root), _),
+                        ..
+                    }) => path.last() == Some(&name) && STANDARD_CRATES.contains(&root.as_str()),
+                    None => path.len() == 1,
+                    _ => false,
+                };
+            if !standard {
+                path.clear();
+            }
+        }
         self.declarations.sort_by_key(|s| s.end);
         self.returns.sort_unstable();
         let mut qualified = std::mem::take(&mut self.qualified);
@@ -2417,7 +2585,7 @@ impl Places {
                 }
                 let block = &scopes.scopes[at];
                 // An unresolved glob can hide a prelude variant.
-                if name == "None" && !block.globs.is_empty() {
+                if matches!(name, "None" | "Some" | "Ok" | "Err") && !block.globs.is_empty() {
                     return Some(Binding::Other);
                 }
                 if at == block.module {

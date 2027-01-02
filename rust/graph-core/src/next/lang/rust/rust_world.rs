@@ -410,7 +410,12 @@ impl Val {
     // Rust tries each dereference, then shared and mutable borrows of it.
     // Stop before an inherent method's receiver: it wins a tie. IntoIterator
     // is itself a trait, so another method at that receiver can conflict.
-    fn collection_candidates(&self, collection: &Self, name: &str) -> Vec<Self> {
+    fn collection_candidates(
+        &self,
+        collection: &Self,
+        name: &str,
+        legacy_array: bool,
+    ) -> Vec<Self> {
         let Some((takes, owners)) = collection_method(name) else {
             return Vec::new();
         };
@@ -444,7 +449,9 @@ impl Val {
                 current.clone().borrowed(true),
             ] {
                 if name == "into_iter" {
-                    if candidate.into_iter_receiver(collection) {
+                    if candidate.into_iter_receiver(collection)
+                        && !(legacy_array && candidate == *collection)
+                    {
                         candidates.push(candidate);
                         return candidates;
                     }
@@ -1051,10 +1058,87 @@ enum Access {
     Dot(Option<Key>),
 }
 
+// Cargo defaults an omitted package edition to 2015. Only explicit
+// inheritance consults the nearest workspace. Conflicting package names
+// and unrecognized edition values cannot prove an array receiver.
+fn array_editions(inv: &Inventory) -> HashMap<String, Option<bool>> {
+    use toml::de::{DeTable, DeValue};
+    fn child<'a, 'b>(t: &'a DeTable<'b>, key: &str) -> Option<&'a DeTable<'b>> {
+        match t.get(key)?.get_ref() {
+            DeValue::Table(t) => Some(t),
+            _ => None,
+        }
+    }
+    fn legacy(t: &DeTable<'_>) -> Option<bool> {
+        let DeValue::String(ed) = t.get("edition")?.get_ref() else {
+            return None;
+        };
+        match ed.as_ref() {
+            "2015" | "2018" => Some(true),
+            "2021" | "2024" => Some(false),
+            _ => None,
+        }
+    }
+    let mut workspaces = HashMap::new();
+    let mut packages = Vec::new();
+    for (path, bytes) in modules::manifest_sources(inv) {
+        if !(path == "Cargo.toml" || path.ends_with("/Cargo.toml")) {
+            continue;
+        }
+        let Ok(content) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        let Ok(parsed) = DeTable::parse(content) else {
+            continue;
+        };
+        let t = parsed.get_ref();
+        let dir = directory(path);
+        if let Some(ws) = child(t, "workspace") {
+            workspaces.insert(dir, child(ws, "package").and_then(legacy));
+        }
+        let Some(p) = child(t, "package") else {
+            continue;
+        };
+        let Some(DeValue::String(name)) = p.get("name").map(toml::Spanned::get_ref) else {
+            continue;
+        };
+        let inherit = child(p, "edition")
+            .and_then(|ed| ed.get("workspace"))
+            .is_some_and(|v| matches!(v.get_ref(), DeValue::Boolean(true)));
+        let default = if p.contains_key("edition") {
+            legacy(p)
+        } else {
+            Some(true)
+        };
+        packages.push((dir, name.to_lowercase().replace('-', "_"), inherit, default));
+    }
+    let mut by_crate = HashMap::new();
+    for (mut dir, name, inherit, mut edition) in packages {
+        if inherit {
+            loop {
+                if let Some(found) = workspaces.get(dir) {
+                    edition = *found;
+                    break;
+                }
+                if dir.is_empty() {
+                    break;
+                }
+                dir = directory(dir);
+            }
+        }
+        by_crate
+            .entry(name)
+            .and_modify(|v| *v = None)
+            .or_insert(edition);
+    }
+    by_crate
+}
+
 /// One run's answers.
 #[derive(Default)]
 pub(super) struct World {
     files: OnceCell<Files>,
+    array_borrows: OnceCell<HashMap<String, Option<bool>>>,
     included: OnceCell<Included>,
     types: RefCell<HashMap<(u32, TypeRef), Option<At>>>,
     values: RefCell<HashMap<(u32, usize), Rc<Val>>>,
@@ -1079,6 +1163,15 @@ type Found = Result<Option<At>, ()>;
 impl<'r> Resolver<'r> {
     pub(super) fn symbol(&self, at: At) -> &'r Symbol {
         &self.inv.files[at.0 as usize].symbols[at.1 as usize]
+    }
+
+    fn array_borrows(&self, file: u32) -> Option<bool> {
+        let editions = self
+            .world
+            .array_borrows
+            .get_or_init(|| array_editions(self.inv));
+        let (krate, _) = self.registry.place(self.path(file))?;
+        editions.get(krate.split('#').next()?).copied().flatten()
     }
 
     fn path(&self, file: u32) -> &'r str {
@@ -2899,9 +2992,11 @@ impl<'r> Resolver<'r> {
                 // Primitive returns can prove an index without becoming
                 // declared method receivers.
                 let result = self.value(file, facts, index);
-                if !as_index && !matches!(&*result, Val::Type(..)) && result.collection().is_none()
-                {
-                    return None;
+                if !as_index {
+                    let base = (*result).clone().unborrow();
+                    if !matches!(base, Val::Type(..)) && base.collection().is_none() {
+                        return None;
+                    }
                 }
                 // The chain pass loses borrows and may pick a namesake
                 // outside the selected module. Keep the resolved factory.
@@ -2945,7 +3040,11 @@ impl<'r> Resolver<'r> {
             }
             if !matches!(
                 step,
-                Step::Call(..) | Step::Get(..) | Step::Element | Step::Binding { .. }
+                Step::Call(..)
+                    | Step::Get(..)
+                    | Step::Element
+                    | Step::IntoIter(_)
+                    | Step::Binding { .. }
             ) {
                 ty = ty.unborrow();
             }
@@ -3121,8 +3220,15 @@ impl<'r> Resolver<'r> {
         while let Val::Held(Holder::Pointer { .. }, held) = ty {
             ty = held.unborrow();
         }
-        if *step == Step::Element {
-            return Some((ty.iteration_item(borrow)?, true));
+        if matches!(step, Step::Element | Step::IntoIter(_)) {
+            let item = ty.iteration_item(borrow)?;
+            if let Step::IntoIter(i) = step {
+                return facts
+                    .places
+                    .is_standard(*i)
+                    .then(|| (Val::Iterator(Box::new(item)), true));
+            }
+            return Some((item, true));
         }
         if let Step::Binding { part, implicit } = step {
             let value = match (part, ty.projection()) {
@@ -3213,6 +3319,11 @@ impl<'r> Resolver<'r> {
         // A trait method can win before the standard iterator (including
         // before autoderef to a slice). Compare the whole collection type,
         // with its arguments, before projecting it to its element.
+        // Only dot syntax on an owned array skips the by-value impl before 2021.
+        let legacy_array = name == "into_iter"
+            && borrow.is_none()
+            && matches!(ty, Val::Composite(Shape::Array, _))
+            && self.array_borrows(file)?;
         if let (Some(kind), Some((_, owners))) = (ty.collection(), collection_method(name)) {
             if !owners.is_empty()
                 && !owners.contains(&kind)
@@ -3221,7 +3332,7 @@ impl<'r> Resolver<'r> {
                 return None;
             }
             if let Some((patterns, visible, receiver)) = competitors {
-                let candidates = receiver.collection_candidates(&ty, name);
+                let candidates = receiver.collection_candidates(&ty, name, legacy_array);
                 let mut budget = MAX_TRAITS;
                 for (id, pattern) in patterns {
                     let available = |ty: &TypeRef| {
@@ -3260,6 +3371,7 @@ impl<'r> Resolver<'r> {
             let mode = match name {
                 "iter" => Some(false),
                 "iter_mut" => Some(true),
+                "into_iter" if legacy_array => Some(false),
                 "into_iter" => borrow,
                 _ => None,
             };

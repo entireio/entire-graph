@@ -7830,3 +7830,138 @@ fn own(xs: VecDeque<Item>) { xs.get(0).unwrap().ping(); }
         .collect();
     assert_eq!(found, ["hash", "heap", "inherent", "own"]);
 }
+
+fn rust_loop_index_targets(sources: &[(&str, &[u8])]) -> Vec<String> {
+    rust_calls(sources)
+        .into_iter()
+        .filter_map(|(from, to)| to.starts_with("Tick.tick@").then_some(from))
+        .collect()
+}
+
+#[test]
+fn rust_loop_signature_references_survive_until_the_index_consumes_them() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+fn index() -> &'static usize { &0 }
+fn twice() -> &'static &'static usize { &&0 }
+fn pass<'a>(i: &'a usize) -> &'a usize { i }
+struct Pos(usize);
+impl Pos { fn slot(&self) -> &usize { &self.0 } }
+fn direct(xs: &[Box<dyn Tick>]) { xs[*index()].tick(); }
+fn saved(xs: &[Box<dyn Tick>]) { let i = self::index(); xs.get(*i).unwrap().tick(); }
+fn layered(xs: &[Box<dyn Tick>]) { xs[**twice()].tick(); }
+fn returned(xs: &[Box<dyn Tick>], i: &usize) { xs[*pass(i)].tick(); }
+fn method(xs: &[Box<dyn Tick>], i: Pos) { xs[*i.slot()].tick(); }
+fn cast(xs: &[Box<dyn Tick>], i: &usize) { xs[*(i as &usize)].tick(); }
+fn missing(xs: &[Box<dyn Tick>]) { xs[index()].tick(); }
+fn extra(xs: &[Box<dyn Tick>]) { xs[**index()].tick(); }
+fn short(xs: &[Box<dyn Tick>]) { xs[*twice()].tick(); }
+fn span() -> &'static std::ops::RangeFull { &.. }
+fn slice(xs: &[Box<dyn Tick>]) { xs[*span()].tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        ["cast", "direct", "layered", "method", "returned", "saved"]
+    );
+}
+
+#[test]
+fn rust_loop_only_matching_index_payloads_reach_the_call() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+struct Pos { cursor: Option<usize> }
+impl Pos {
+    fn field(&self, c: bool, xs: &[Box<dyn Tick>]) {
+        let o = if c { self.cursor } else { None };
+        if let Some(i) = o { xs[i].tick(); }
+    }
+}
+fn borrowed(xs: &[Box<dyn Tick>], c: bool, v: Result<usize, ()>) {
+    let o = match c { true => Err(()), false => v };
+    if let Ok(i) = &o { xs[*i].tick(); }
+}
+fn literal(xs: &[Box<dyn Tick>], c: bool) {
+    let o = if c { Some(0usize) } else { None };
+    if let Some(i) = o { xs[i].tick(); }
+}
+fn fallible(xs: &[Box<dyn Tick>], c: bool, v: Result<usize, ()>) -> Result<(), ()> {
+    xs[(if c { v } else { Err(()) })?].tick(); Ok(())
+}
+fn qualified(xs: &[Box<dyn Tick>], c: bool, v: Result<&usize, ()>) {
+    let o = if c { v } else { std::result::Result::Err(()) };
+    if let Ok(i) = o { xs[*i].tick(); }
+}
+fn mixed(xs: &[Box<dyn Tick>], c: bool, v: &[usize]) {
+    let o = if c { v.iter().next() } else { Option::None };
+    if let Some(i) = o { xs[*i].tick(); }
+}
+fn range(xs: &[Box<dyn Tick>], c: bool, v: Option<std::ops::RangeFull>) {
+    let o = if c { None } else { v };
+    if let Some(i) = o { xs[i].tick(); }
+}
+fn hidden(xs: &[Box<dyn Tick>], c: bool, v: Result<usize, ()>, Err: Unknown) {
+    let o = if c { v } else { Err(()) };
+    if let Ok(i) = o { xs[i].tick(); }
+}
+fn unknown(xs: &[Box<dyn Tick>], c: bool, v: Option<usize>) {
+    let o = if c { v } else { mystery() };
+    if let Some(i) = o { xs[i].tick(); }
+}
+";
+    let mut found = rust_loop_index_targets(&[("src/lib.rs", lib)])
+        .into_iter()
+        .map(|n| n.rsplit('.').next().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "borrowed",
+            "fallible",
+            "field",
+            "literal",
+            "mixed",
+            "qualified"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_array_edition_changes_only_dot_into_iter() {
+    let lib=b"
+trait Tick { fn tick(&self); }
+fn legacy(xs: &[Box<dyn Tick>], ids: [usize; 2]) { xs[*ids.into_iter().next().unwrap()].tick(); }
+fn modern(xs: &[Box<dyn Tick>], ids: [usize; 2]) { xs[ids.into_iter().next().unwrap()].tick(); }
+fn plain(xs: &[Box<dyn Tick>], ids: [usize; 2]) { for i in ids { xs[i].tick(); } }
+fn borrowed(xs: &[Box<dyn Tick>], ids: [usize; 2]) { for i in &ids { xs[*i].tick(); } }
+fn explicit(xs: &[Box<dyn Tick>], ids: [usize; 2]) { for i in IntoIterator::into_iter(ids) { xs[i].tick(); } }
+fn qualified(xs: &[Box<dyn Tick>], ids: [usize; 2]) { xs[<[usize; 2] as IntoIterator>::into_iter(ids).next().unwrap()].tick(); }
+fn shadow(xs: &[Box<dyn Tick>], ids: [usize; 2]) {
+    struct IntoIterator;
+    for i in IntoIterator::into_iter(ids) { xs[i].tick(); }
+}
+";
+    for (edition, expected) in [
+        ("", "legacy"),
+        ("edition='2015'", "legacy"),
+        ("edition='2018'", "legacy"),
+        ("edition='2021'", "modern"),
+        ("edition='2024'", "modern"),
+        ("edition.workspace=true", "modern"),
+    ] {
+        let package = format!("[package]\nname='example'\n{edition}\n");
+        let calls = rust_loop_index_targets(&[
+            (
+                "Cargo.toml",
+                b"[workspace]\nmembers=['member']\n[workspace.package]\nedition='2021'\n",
+            ),
+            ("member/Cargo.toml", package.as_bytes()),
+            ("member/src/lib.rs", lib),
+        ]);
+        assert_eq!(
+            calls,
+            ["borrowed", "explicit", expected, "plain", "qualified"],
+            "{edition}"
+        );
+    }
+}
