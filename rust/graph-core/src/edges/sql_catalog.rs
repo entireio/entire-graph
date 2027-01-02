@@ -72,7 +72,7 @@ pub struct Index<'a> {
 }
 
 /// Whether a file belongs to tests or to the data they load.
-pub fn test_file(path: &str) -> bool {
+fn test_file(path: &str) -> bool {
     let mut directories = path.split('/').rev().skip(1);
     let base = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
     base.ends_with("_test.sql")

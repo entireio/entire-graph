@@ -2,9 +2,9 @@
 //! Use the full profile's existing type-dependency family so impact follows it.
 //! File endpoints own standalone statements, as for package initializers.
 use super::*;
-use crate::syntax::sql_names::{self as names, Path, Rules, Use};
+use crate::syntax::sql_names::{self as names, test_file, Path, Rules, Use};
 use full_calls::sql::Names;
-use graph_core::sql_catalog::{test_file, Catalog, Declaration, Target};
+use graph_core::sql_catalog::{Catalog, Declaration, Target};
 
 fn declaration<'a>(table: &'a Symbol, file: &'a File) -> Declaration<'a> {
     Declaration {
