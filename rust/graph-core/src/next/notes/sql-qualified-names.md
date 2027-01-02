@@ -115,11 +115,17 @@ file: nothing says that both files run with the same path. Within one file a cal
 - a statement or a clause selects the schema (steps 1, 2, 3 and 6)
 - the caller's own package or routine holds it (step 4)
 - the dialect searches the caller's schema first (steps 5 and 7)
-- in a dialect with a search path, everything of this name in all files of that
-  system is one object (steps 7, 9 and 10). `public.fn` and a plain `fn` are one
-  object, `hr.fn` and a plain `fn` are two.
-- in an undetermined file the same holds for steps 5 and 7. Step 10 stays
-  `name_only` there, because some dialects never look that far.
+- in a dialect with a search path, the default schema has it (step 7), and
+  everything of this name in all files of that system is one object. `public.fn` and
+  a plain `fn` are one object, `hr.fn` and a plain `fn` are two
+- in PostgreSQL the same holds for steps 9 and 10. Every other dialect keeps these
+  `name_only`: the repository has no full list of what the system defines there, so a
+  unique name can still be a function of the system
+- in an undetermined file it holds for steps 5 and 7, and not for step 10
+
+BigQuery has one more limit. A routine or a view has to write the dataset of a
+persistent function, so a bare call to one in another dataset is never `exact`, not
+even if the file selects that dataset.
 
 So in PostgreSQL `fn()` in `hr.caller` means `public.fn` before `hr.fn`, as
 `name_only` if both exist.
@@ -139,7 +145,7 @@ So in PostgreSQL `fn()` in `hr.caller` means `public.fn` before `hr.fn`, as
 | Trino | a guess | trino `set-path.md` |
 | DuckDB | a guess | duck `catalog_search_path.cpp` |
 | ClickHouse | a guess | ch `use.mdx`: the current database |
-| BigQuery | a guess | "System variables": `@@dataset_id` is the default dataset. "User-defined functions" names no other rule |
+| BigQuery | a guess | "System variables": `@@dataset_id` is the default dataset. "User-defined functions": "When referencing a persistent UDF from another persistent UDF or a logical view, you must qualify the name with the dataset" |
 | SQLite | a guess | sqlite `build.c` `sqlite3FindTable` |
 | Hive, Db2, Teradata | a guess | not confirmed: no page says that the caller's schema comes first. Db2 has `SET PATH` |
 | Undetermined | preferred, but `exact` only if the name is unique | our choice |
@@ -158,7 +164,7 @@ overload with other argument types can be meant:
 |---|---|
 | PostgreSQL | `sql/postgresql_names.txt`: the 2,787 function names and 144 tables and views in `pg_catalog` of a new 18.4 database. Older versions have fewer |
 | CockroachDB, Redshift, undetermined | none of their own. A name in the lists above is never `exact`, but keeps its edge |
-| all others | none in the repository, so the rule does not apply. In Transact-SQL a scalar function needs its schema, and the reader leaves out the others |
+| all others | none in the repository, so a function of the system can look like one of the repository. That edge is `name_only` in the last two steps, and can be `exact` in the earlier ones. In Transact-SQL a scalar function needs its schema, and the reader leaves out the others |
 
 ## Sources
 

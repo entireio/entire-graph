@@ -37,6 +37,12 @@ pub(super) enum Supplied {
     Yes,
 }
 
+/// Whether the lists hold every name that the dialect itself defines. Without
+/// that, a name that the search path does not explain can be one of them.
+pub(super) fn lists_all(dialect: SqlDialect) -> bool {
+    dialect == SqlDialect::PostgreSql
+}
+
 /// `name` is folded as the dialect does. Calls and tables have separate lists.
 pub(super) fn supplied(dialect: SqlDialect, name: &str, call: bool) -> Supplied {
     use SqlDialect::*;

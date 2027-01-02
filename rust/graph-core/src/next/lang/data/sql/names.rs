@@ -15,7 +15,7 @@ use self::candidates::{Candidates, Query};
 mod families;
 #[cfg(test)]
 pub(crate) use self::candidates::{EVERY, READS};
-use self::families::{supplied, Home, Supplied};
+use self::families::{lists_all, supplied, Home, Supplied};
 
 /// Whether a script repeats what others define, as a migration does.
 pub(crate) fn derived(path: &str) -> bool {
@@ -2767,6 +2767,14 @@ impl<'a> Index<'a> {
         let free: Vec<_> = all.iter().copied().filter(|d| !d.member).collect();
         let only = free.windows(2).all(|d| same_object(d[0], d[1], rules));
         let certain = plain && (home == Home::First || only);
+        // The last places to look are off the path, unless someone changed it.
+        // A name that only they have can be the system's own just as well.
+        let last_resort = certain && lists_all(rules.dialect);
+        // BigQuery: a routine or a view has to write the dataset of a function.
+        let reached = |hits: &[&Def<'_>]| {
+            let near = |d: &&Def<'_>| scopes.iter().any(|s| d.within(s, rules));
+            !rules.bigquery || scopes.is_empty() || hits.iter().all(near)
+        };
         let here = |d: &&Def<'_>| d.symbol.file_path == at.file;
         let mut other = Vec::new();
         for (i, scope) in scopes.iter().enumerate() {
@@ -2796,7 +2804,8 @@ impl<'a> Index<'a> {
             }
         }
         if let Some(hits) = selected.and_then(|list| first(list)) {
-            return done(hits, other.is_empty() && plain);
+            let sure = other.is_empty() && plain && reached(&hits);
+            return done(hits, sure);
         }
         if supplied == Supplied::Yes {
             // The file created this one where its own session looks first.
@@ -2809,7 +2818,8 @@ impl<'a> Index<'a> {
         };
         let hits = narrow(all.iter().copied().filter(standard).collect(), last, rules);
         if !hits.is_empty() {
-            return done(hits, other.is_empty() && certain);
+            let sure = other.is_empty() && certain && reached(&hits);
+            return done(hits, sure);
         }
         let found = synonym();
         if !found.defs.is_empty() {
@@ -2821,7 +2831,7 @@ impl<'a> Index<'a> {
         if home == Home::Path {
             let hits = scopes.iter().skip(packages).map(|scope| within(scope));
             if let Some(hits) = hits.into_iter().find(|hits| !hits.is_empty()) {
-                return done(hits, certain);
+                return done(hits, last_resort);
             }
         }
         if rules.strict && !scopes.is_empty() || at.owner.is_none() && selected.is_some() {
@@ -2829,10 +2839,7 @@ impl<'a> Index<'a> {
         }
         // A role or database setting can put any schema on the search path.
         // A package member needs its package in every dialect.
-        done(
-            narrow(free, last, rules),
-            home == Home::Path && !rules.strict && certain,
-        )
+        done(narrow(free, last, rules), last_resort)
     }
 
     /// The type that the method `s` belongs to, after it those that it is
