@@ -311,6 +311,8 @@ enum Val {
         allows_unsized: bool,
     },
     Held(Holder, Box<Val>),
+    /// The exact item of an iterator, including any borrow of the element.
+    Iterator(Box<Val>),
     /// Scalar identity selects a specialization. Bounds supply methods on
     /// the scalar itself after a field or return type is instantiated.
     Primitive(String, Vec<Bound>),
@@ -319,11 +321,30 @@ enum Val {
 }
 
 impl Val {
-    fn unborrow(mut self) -> Self {
-        while let Self::Composite(Shape::Reference { .. }, items) = self {
+    fn unborrow(self) -> Self {
+        self.receiver().0
+    }
+
+    // Method lookup may dereference several layers before selecting the
+    // collection. The nearest reference determines its IntoIterator item.
+    fn receiver(mut self) -> (Self, Option<bool>) {
+        let mut borrow = None;
+        while let Self::Composite(Shape::Reference { mutable }, items) = self {
+            borrow = Some(mutable);
             self = items.first().cloned().unwrap_or(Self::Unknown);
         }
-        self
+        (self, borrow)
+    }
+
+    fn iteration_item(self, borrow: Option<bool>) -> Option<Self> {
+        match self.projection() {
+            Self::Iterator(item) => Some(*item),
+            Self::Held(Holder::Many(_), item) => Some(match borrow {
+                Some(mutable) => item.borrowed(mutable),
+                None => *item,
+            }),
+            _ => None,
+        }
     }
 
     fn deref_index(self) -> Option<Self> {
@@ -525,7 +546,7 @@ impl Val {
             Val::Composite(_, items) | Val::Type(_, items) | Val::Foreign(_, items) => {
                 items.iter().any(Val::has_unknown)
             }
-            Val::Held(_, held) => held.has_unknown(),
+            Val::Held(_, held) | Val::Iterator(held) => held.has_unknown(),
             _ => false,
         }
     }
@@ -542,7 +563,7 @@ impl Val {
                     .fold(1, |n, a| if n > limit { n } else { n + a.parts(limit - n) })
             }
             Val::Bounds { traits, .. } => 1 + traits.len(),
-            Val::Held(_, held) => 1 + held.parts(limit - 1),
+            Val::Held(_, held) | Val::Iterator(held) => 1 + held.parts(limit - 1),
             Val::Primitive(_, bounds) => 1 + bounds.len(),
             Val::Literal(_) | Val::Unknown => 1,
         }
@@ -2878,7 +2899,7 @@ impl<'r> Resolver<'r> {
                 self.receiver_value(file, facts, value, depth + 1, budget, as_index)?
             }
         };
-        for (pos, step) in value.steps.iter().enumerate() {
+        for step in &value.steps {
             if let Step::Borrow { mutable } = step {
                 ty = ty.borrowed(*mutable);
                 continue;
@@ -2901,7 +2922,7 @@ impl<'r> Resolver<'r> {
                 }
                 continue;
             }
-            if !matches!(step, Step::Call(..)) {
+            if !matches!(step, Step::Call(..) | Step::Element | Step::TupleBinding(_)) {
                 ty = ty.unborrow();
             }
             // Deques implement Index only for usize. A slice or vector
@@ -2920,24 +2941,6 @@ impl<'r> Resolver<'r> {
                     Index::Range => continue,
                     idx if deque || self.position(file, facts, idx, depth, budget) => (),
                     _ => return None,
-                }
-            }
-            if let Step::Call(name, _) = step {
-                if name == "enumerate"
-                    && matches!(value.steps[..pos].last(),
-                    Some(Step::Call(iter, _)) if matches!(iter.as_str(), "iter" | "iter_mut" | "into_iter"))
-                {
-                    let Val::Held(holder @ Holder::Many(_), item) = ty.projection() else {
-                        return None;
-                    };
-                    ty = Val::Held(
-                        holder,
-                        Box::new(Val::Composite(
-                            Shape::Tuple,
-                            vec![Val::Primitive("usize".into(), Vec::new()), *item].into(),
-                        )),
-                    );
-                    continue;
                 }
             }
             // Indexing and for bindings give the element itself. Unlike
@@ -2969,7 +2972,7 @@ impl<'r> Resolver<'r> {
         budget: &mut usize,
     ) -> bool {
         matches!(
-            self.integer(file, facts, index, depth, budget),
+            self.integer(file, facts, index, depth, budget, false),
             Some(Integer::Inferred | Integer::Typed("usize"))
         )
     }
@@ -2981,19 +2984,26 @@ impl<'r> Resolver<'r> {
         index: &Index,
         depth: u32,
         budget: &mut usize,
+        operand: bool,
     ) -> Option<Integer> {
         match index {
             Index::Integer(ty) => Some(*ty),
+            // Integer operators also accept borrowed operands. A subscript
+            // itself needs a value, so only an explicit * removes a borrow.
+            Index::Borrowed(inner) if operand => {
+                self.integer(file, facts, inner, depth, budget, false)
+            }
             Index::Results(arms) => {
                 let mut result = Integer::Inferred;
                 for arm in arms {
-                    result = result.common(self.integer(file, facts, arm, depth, budget)?)?;
+                    result =
+                        result.common(self.integer(file, facts, arm, depth, budget, operand)?)?;
                 }
                 Some(result)
             }
             Index::Place(value) => {
                 let (ty, _) = self.receiver_value(file, facts, value, depth + 1, budget, true)?;
-                let Val::Primitive(name, _) = ty.unborrow() else {
+                let Val::Primitive(name, _) = (if operand { ty.unborrow() } else { ty }) else {
                     return None;
                 };
                 Integer::primitive(&name)
@@ -3001,7 +3011,7 @@ impl<'r> Resolver<'r> {
             Index::Unary { negate, operand } => {
                 // Built-in ! preserves any integer type. Unary minus
                 // requires a signed integer, for example a shift count.
-                let ty = self.integer(file, facts, operand, depth, budget)?;
+                let ty = self.integer(file, facts, operand, depth, budget, true)?;
                 (!negate || matches!(ty, Integer::Typed(name) if name.starts_with('i')))
                     .then_some(ty)
             }
@@ -3009,8 +3019,8 @@ impl<'r> Resolver<'r> {
                 // Primitive shifts accept any integer count and keep the
                 // left type. Other built-in operators need matching types.
                 // An overloaded operator can return an unrelated type.
-                let left = self.integer(file, facts, &operands[0], depth, budget)?;
-                let right = self.integer(file, facts, &operands[1], depth, budget)?;
+                let left = self.integer(file, facts, &operands[0], depth, budget, true)?;
+                let right = self.integer(file, facts, &operands[1], depth, budget, true)?;
                 if *shift {
                     Some(left)
                 } else {
@@ -3069,10 +3079,25 @@ impl<'r> Resolver<'r> {
             }
             return Some((self.returned(file, ty, name, false, None, as_index)?, true));
         }
+        let (base, borrow) = ty.receiver();
+        ty = base;
         while let Val::Held(Holder::Pointer { .. }, held) = ty {
             ty = held.unborrow();
         }
+        if *step == Step::Element {
+            return Some((ty.iteration_item(borrow)?, true));
+        }
         match (step, ty.projection()) {
+            (Step::TupleBinding(index), Val::Composite(Shape::Tuple, fields)) => {
+                let field = fields.get(*index)?.clone();
+                Some((
+                    match borrow {
+                        Some(mutable) => field.borrowed(mutable),
+                        None => field,
+                    },
+                    false,
+                ))
+            }
             (Step::Field(name), Val::Composite(Shape::Tuple, fields)) => {
                 Some((fields.get(name.parse::<usize>().ok()?)?.clone(), false))
             }
@@ -3086,7 +3111,6 @@ impl<'r> Resolver<'r> {
                 Some((substitute(&field, &given).within_limit(), false))
             }
             (Step::Index(_), Val::Held(Holder::Many("[]" | "Vec" | "VecDeque"), held))
-            | (Step::Element, Val::Held(Holder::Many(_), held))
             | (Step::Unwrap, Val::Held(Holder::Maybe(_), held)) => Some((*held, true)),
             _ => None,
         }
@@ -3118,7 +3142,8 @@ impl<'r> Resolver<'r> {
             .get(name)
             .zip(visible)
             .map(|(patterns, scope)| (patterns, scope, ty.clone()));
-        ty = ty.unborrow();
+        let (base, borrow) = ty.receiver();
+        ty = base;
         let mut dereferenced = false;
         while let Val::Held(holder @ Holder::Pointer { name: pointer, .. }, held) = ty {
             if SAME.contains(&name) {
@@ -3184,8 +3209,39 @@ impl<'r> Resolver<'r> {
         if matches!(&ty, Val::Primitive(kind, _) if kind == "str") && name == "len" {
             return Some(Val::Primitive("usize".into(), Vec::new()));
         }
+        // Only project after checking for higher-priority trait methods.
+        // A for binding and next() consume the same iterator item.
+        if ty.collection().is_some() && matches!(name, "iter" | "iter_mut" | "into_iter" | "drain")
+        {
+            let mode = match name {
+                "iter" => Some(false),
+                "iter_mut" => Some(true),
+                "into_iter" => borrow,
+                _ => None,
+            };
+            return Some(Val::Iterator(Box::new(ty.iteration_item(mode)?)));
+        }
         let ty = ty.projection();
         let (method, given) = match &ty {
+            Val::Iterator(item) => {
+                return match name {
+                    "next" | "last" => Some(Val::Held(Holder::Maybe("Option"), item.clone())),
+                    "enumerate" => Some(Val::Iterator(Box::new(Val::Composite(
+                        Shape::Tuple,
+                        vec![Val::Primitive("usize".into(), Vec::new()), (**item).clone()].into(),
+                    )))),
+                    "copied" | "cloned" => {
+                        let Val::Composite(Shape::Reference { mutable: false }, items) = &**item
+                        else {
+                            return None;
+                        };
+                        Some(Val::Iterator(Box::new(items.first()?.clone())))
+                    }
+                    "len" => Some(Val::Primitive("usize".into(), Vec::new())),
+                    "rev" | "into_iter" | "by_ref" | "clone" | "take" => Some(ty),
+                    _ => None,
+                };
+            }
             Val::Held(holder, held) => {
                 let held = || (**held).clone();
                 let some = |v| Some(Val::Held(Holder::Maybe("Option"), Box::new(v)));
@@ -3212,13 +3268,10 @@ impl<'r> Resolver<'r> {
                     }
                     (Holder::Maybe(_), "ok" | "ok_or" | "ok_or_else") => Some(ty),
                     (Holder::Many(_), "len") => Some(Val::Primitive("usize".into(), Vec::new())),
-                    (Holder::Many(_), "drain" | "into_iter" | "iter" | "iter_mut" | "rev") => {
-                        Some(ty)
-                    }
                     (
                         Holder::Many(_),
-                        "first" | "first_mut" | "get" | "get_mut" | "last" | "last_mut" | "next"
-                        | "pop" | "pop_back" | "pop_front",
+                        "first" | "first_mut" | "get" | "get_mut" | "last" | "last_mut" | "pop"
+                        | "pop_back" | "pop_front",
                     ) => some(held()),
                     (Holder::Many(_), "remove" | "swap_remove") => Some(held()),
                     (Holder::Cell, "borrow" | "borrow_mut" | "get_mut" | "into_inner") => {

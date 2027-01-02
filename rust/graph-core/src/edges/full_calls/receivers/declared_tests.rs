@@ -7627,3 +7627,82 @@ fn missing(xs: &[Box<dyn Tick>], i: Unknown<usize>) -> Option<()> {
         ]
     );
 }
+
+#[test]
+fn rust_loop_const_parameters_are_scoped_value_bindings() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+fn at<const I: usize>(xs: &[Box<dyn Tick>]) { xs[I].tick(); }
+fn local<const I: usize>(xs: &[Box<dyn Tick>]) { let j = I; xs.get(j).unwrap().tick(); }
+struct Group<const I: usize>;
+impl<const I: usize> Group<I> {
+    fn member(&self, xs: &[Box<dyn Tick>]) { xs[I].tick(); }
+    fn mixed<const J: usize>(xs: &[Box<dyn Tick>]) { xs[I + J].tick(); }
+}
+trait Shelf<const I: usize> {
+    fn defaulted(xs: &[Box<dyn Tick>]) { xs[I].tick(); }
+}
+fn shadow<const I: usize>(xs: &[Box<dyn Tick>]) {
+    { const I: std::ops::RangeFull = ..; xs[I].tick(); }
+}
+fn restored<const I: usize>(xs: &[Box<dyn Tick>]) {
+    { const I: std::ops::RangeFull = ..; let _ = I; }
+    xs[I].tick();
+}
+fn wrong<const I: u32>(xs: &[Box<dyn Tick>]) { xs[I].tick(); }
+fn unknown(xs: &[Box<dyn Tick>]) { xs[I].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let mut found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.rsplit('.').next().unwrap_or_default())
+        .collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        ["at", "defaulted", "local", "member", "mixed", "restored"]
+    );
+}
+
+#[test]
+fn rust_loop_for_and_next_consume_the_same_item_type() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+fn direct(xs: &[Box<dyn Tick>], ids: Vec<usize>) { for i in &ids { xs[*i].tick(); } }
+fn shared(xs: &[Box<dyn Tick>], ids: &[usize]) { for i in ids.iter() { xs[*i].tick(); } }
+fn mutable(xs: &[Box<dyn Tick>], ids: &mut [usize]) { for i in ids.iter_mut() { xs[*i].tick(); } }
+fn owned(xs: &[Box<dyn Tick>], ids: Vec<usize>) { for i in ids.into_iter() { xs[i].tick(); } }
+fn borrowed(xs: &[Box<dyn Tick>], ids: Vec<usize>) { for i in (&ids).into_iter() { xs[*i].tick(); } }
+fn pattern(xs: &[Box<dyn Tick>], ids: &[usize]) { for &i in ids { xs[i].tick(); } }
+fn pairs(xs: &[Box<dyn Tick>], ids: &[(usize,)]) { for (i,) in ids { xs[*i].tick(); } }
+fn layers(xs: &[Box<dyn Tick>], ids: &[&usize]) { for i in ids.iter() { xs[**i].tick(); } }
+fn next(xs: &[Box<dyn Tick>], ids: &[usize]) -> Option<()> { xs[*ids.iter().next()?].tick(); Some(()) }
+fn cloned(xs: &[Box<dyn Tick>], ids: &[usize]) -> Option<()> { xs[ids.iter().next().cloned()?].tick(); Some(()) }
+fn copied(xs: &[Box<dyn Tick>], ids: &[usize]) -> Option<()> { xs[ids.iter().copied().next()?].tick(); Some(()) }
+fn saved(xs: &[Box<dyn Tick>], ids: &[usize]) { let it = ids.iter(); for (_, i) in it.enumerate() { xs[*i].tick(); } }
+fn span(xs: &[Box<dyn Tick>], ids: &[std::ops::RangeFull]) { for i in ids { xs[*i].tick(); } }
+fn wrong(xs: &[Box<dyn Tick>], ids: Vec<usize>) { for i in ids { xs[*i].tick(); } }
+fn extra(xs: &[Box<dyn Tick>], ids: &[usize]) { for i in ids { xs[**i].tick(); } }
+fn unconsumed(xs: &[Box<dyn Tick>], ids: &[usize]) { for i in ids { xs[i].tick(); } }
+fn invalid(xs: &[Box<dyn Tick>], ids: Vec<usize>) { xs[ids.into_iter().next().copied().unwrap()].tick(); }
+fn invalid_copy(xs: &[Box<dyn Tick>], ids: Vec<usize>) { for i in ids.into_iter().copied() { xs[i].tick(); } }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "borrowed", "cloned", "copied", "direct", "layers", "mutable", "next", "owned",
+            "pairs", "pattern", "saved", "shared"
+        ]
+    );
+}

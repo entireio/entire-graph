@@ -134,6 +134,7 @@ impl Integer {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Index {
     Integer(Integer),
+    Borrowed(Box<Index>),
     Block(usize),
     Results(Vec<Index>),
     Diverges,
@@ -348,10 +349,11 @@ impl Index {
             Self::Place(v) => {
                 step(*v, projection.clone()).map_or(Self::Unknown, |v| Self::Place(Box::new(v)))
             }
-            Self::Integer(_) | Self::Arithmetic { .. } | Self::Unary { .. }
-                if matches!(projection, Step::Borrow { .. } | Step::Deref) =>
+            Self::Borrowed(inner) if *projection == Step::Deref => *inner,
+            Self::Integer(_) | Self::Arithmetic { .. } | Self::Unary { .. } | Self::Borrowed(_)
+                if matches!(projection, Step::Borrow { .. }) =>
             {
-                self
+                Self::Borrowed(Box::new(self))
             }
             _ => Self::Unknown,
         }
@@ -428,6 +430,7 @@ impl Index {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
     Field(String),
+    TupleBinding(usize),
     /// One round of a loop, including non-indexable collections.
     Element,
     Index(usize),
@@ -699,6 +702,8 @@ pub(crate) struct Places {
 #[derive(Clone, Debug)]
 struct Generic {
     name: String,
+    // Name offset and declared type for a const parameter in this slot.
+    constant: Option<(usize, usize)>,
     traits: Vec<Name>,
     allows_unsized: bool,
 }
@@ -963,7 +968,7 @@ impl Places {
                 // An impl predicate such as T: Tr<Self> already refers to
                 // the enclosing type, even before the type has been read.
                 cx.around.argument_scope = ArgumentScope::Owner(n.end());
-                cx.around.generics = generics(n, src, cx, &[]).into();
+                cx.around.generics = read_generics(self, n, src, cx, &[], |_, _| {}).into();
                 cx.around.argument_scope = ArgumentScope::Unknown;
                 if let Some(owner) = n.field(b"type").and_then(|t| trait_argument(t, src, cx, 0)) {
                     self.owners.insert(n.end(), owner);
@@ -995,7 +1000,7 @@ impl Places {
             b"trait_item" => {
                 cx.around.argument_scope = ArgumentScope::Unknown;
                 let mut slots = Vec::new();
-                cx.around.generics = read_generics(n, src, cx, &[], |_, parameter| {
+                cx.around.generics = read_generics(self, n, src, cx, &[], |_, parameter| {
                     slots.push(
                         parameter
                             .field(b"default_type")
@@ -1054,13 +1059,14 @@ impl Places {
                 inner.around.own = None;
                 inner.around.argument_scope = ArgumentScope::Owner(n.end());
                 let mut slots = Vec::new();
-                inner.around.generics = read_generics(n, src, &inner, &[], |name, parameter| {
-                    let default = parameter
-                        .field(b"default_type")
-                        .or_else(|| parameter.field(b"value"));
-                    slots.push((name.to_owned(), default));
-                })
-                .into();
+                inner.around.generics =
+                    read_generics(self, n, src, &inner, &[], |name, parameter| {
+                        let default = parameter
+                            .field(b"default_type")
+                            .or_else(|| parameter.field(b"value"));
+                        slots.push((name.to_owned(), default));
+                    })
+                    .into();
                 // A field may itself hold a trait object parameterized by Self.
                 if let Some(mut owner @ Argument::Named(_)) = n
                     .field(b"name")
@@ -1151,7 +1157,7 @@ impl Places {
                 }
                 cx.around.closure = None;
                 let outer = cx.around.generics.clone();
-                cx.around.generics = generics(n, src, cx, &outer).into();
+                cx.around.generics = read_generics(self, n, src, cx, &outer, |_, _| {}).into();
                 let asynchronous = n.children().into_iter().any(|c| {
                     c.ty() == b"function_modifiers"
                         && c.all_children().iter().any(|m| m.ty() == b"async")
@@ -1239,6 +1245,27 @@ impl Places {
                         binding: item,
                         visibility,
                     });
+            }
+        }
+        // The generic environment already includes the enclosing impl or
+        // trait and resets at nested functions. Bind its values in the
+        // same lexical scope as this function's ordinary parameters.
+        if n.ty() == b"function_item" {
+            for generic in cx.around.generics.iter() {
+                if let Some((at, ty)) = generic.constant {
+                    self.locals.push(Local {
+                        scope: cx.scope,
+                        function: Some(n.start()),
+                        span: n.start()..n.end(),
+                        name: generic.name.clone(),
+                        at,
+                        value: Some(Value {
+                            root: Root::Type(ty),
+                            steps: Vec::new(),
+                        }),
+                        parameter: true,
+                    });
+                }
             }
         }
         let rest = n.end()..cx.around.block.end;
@@ -1457,9 +1484,21 @@ impl Places {
         for _ in 0..TYPE_DEPTH {
             let children = pattern.children();
             let inner = match pattern.ty() {
-                b"mut_pattern" | b"ref_pattern" | b"reference_pattern" => children
-                    .into_iter()
-                    .rfind(|c| c.ty() != b"mutable_specifier"),
+                b"mut_pattern" | b"ref_pattern" | b"reference_pattern" => {
+                    match pattern.ty() {
+                        b"reference_pattern" => value = value.and_then(|v| step(v, Step::Deref)),
+                        b"ref_pattern" => {
+                            let mutable = children
+                                .iter()
+                                .any(|c| matches!(c.ty(), b"mut_pattern" | b"mutable_specifier"));
+                            value = value.and_then(|v| step(v, Step::Borrow { mutable }));
+                        }
+                        _ => {}
+                    }
+                    children
+                        .into_iter()
+                        .rfind(|c| c.ty() != b"mutable_specifier")
+                }
                 b"tuple_struct_pattern" => {
                     let some = pattern
                         .field(b"type")
@@ -1490,7 +1529,7 @@ impl Places {
                 let part = value
                     .as_ref()
                     .filter(|_| from_start)
-                    .and_then(|v| step(v.clone(), Step::Field(position.to_string())));
+                    .and_then(|v| step(v.clone(), Step::TupleBinding(position)));
                 self.bind(item, src, cx, span, part, parameter);
                 position += 1;
             }
@@ -2918,6 +2957,7 @@ fn generic(name: String, list: Option<Node>, src: &[u8], cx: &Context) -> Generi
     });
     Generic {
         name,
+        constant: None,
         traits,
         allows_unsized,
     }
@@ -2947,14 +2987,10 @@ fn generic_name(p: Node) -> Option<Node> {
     }
 }
 
-// The type parameters a declaration adds to `outer`, with their bounds.
-fn generics(n: Node, src: &[u8], cx: &Context, outer: &[Generic]) -> Vec<Generic> {
-    read_generics(n, src, cx, outer, |_, _| {})
-}
-
 // Report declaration slots before adding where predicates, which can
 // mention a parameter repeatedly without introducing a new position.
 fn read_generics(
+    places: &mut Places,
     n: Node,
     src: &[u8],
     cx: &Context,
@@ -2981,7 +3017,17 @@ fn read_generics(
             p
         };
         declared.push(bounded.field(b"bounds"));
-        all.push(generic(name, None, src, cx));
+        let mut slot = generic(name, None, src, cx);
+        if p.ty() == b"const_parameter" {
+            let ty = p
+                .field(b"type")
+                .map_or(Ty::Unknown, |t| places.read_type(t, src, cx, 0));
+            slot.constant = Some((
+                p.field(b"name").map_or(p.start(), Node::start),
+                places.add(ty),
+            ));
+        }
+        all.push(slot);
     }
     inner.around.generics = all.clone().into();
     for (g, list) in all[outer.len()..].iter_mut().zip(declared) {
