@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions. Call and constructor coverage brings the total to 261.
+leaving 245 active decisions. Call and constructor coverage brings the total to 262.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -29,18 +29,18 @@ Agreement alone does not establish correctness.
 | [qml](#family-qml) | 1 | 0 | 0 | 0 |
 | [rattle](#family-rattle) | 2 | 0 | 0 | 0 |
 | [ruby](#family-ruby) | 10 | 0 | 0 | 0 |
-| [rust](#family-rust) | 28 | 0 | 7 | 1 |
+| [rust](#family-rust) | 29 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
 | [shared](#family-shared) | 19 | 6 | 3 | 0 |
 | [swift](#family-swift) | 12 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 255 | 6 | 26 | 10 |
+| **Total** | 256 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 255 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 256 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -3301,6 +3301,23 @@ An unqualified call has its own binding even beside an associated function.
 - **Reference** The compiler MIR for make() and B::make() contains two separate targets. A scoped use of model::make selects that item.
 - **Decision** An unqualified call has its own binding even beside an associated function.
 - **Test** `link/builtin_tests.rs::builtin_generic_calls_use_the_parsed_function`
+
+### rust-generic-module-call
+
+**New core right** · 8 events
+
+A qualified generic call selects the function declared in its module.
+
+**Fixture** `corpus/case-1619` in full
+
+- **Old** `turbo` calls `gen` by name alone at 0.68.
+- **New** The same edge records `worker::gen` with import resolution at 0.86.
+- **Reference** In a compiled control, `worker::gen::<u32>()` returned the
+  module function's default value of zero even with a local `gen<T>()`
+  that panics when called.
+- **Decision** The declared module and its generic function identify the
+  target. Keep that evidence and the identifier range at the call site.
+- **Test** `link/builtin_tests.rs::builtin_rust_qualified_generics_keep_targets_and_identifier_ranges`
 
 ### rust-associated-fast
 
