@@ -197,6 +197,15 @@ spellings for a name. If a quoted name has capitals they can differ in what else
 refers to it, so nothing is chosen. The exception is a name such as `"A.b"`, which
 needs its quotes, when PostgreSQL is among them: it accepts only that spelling.
 
+### Work on long lines
+
+A whole file can be one line, so no check may read a line or the rest of the text
+for each token. `@` and `\` look only as far as the first byte that decides. What
+may fail to find its end is searched for eight times in a file, and a `DELIMITER`
+of more than 64 bytes is no delimiter. Tests count the bytes that a scan looks at
+(`visited` and `assert_linear` in `shared.rs`) and hold them to a fixed number for
+each byte of the text. A new scan has to call `visited` to be counted.
+
 ### What is recorded
 
 The optional field `dialect` of the file record, which is a string without a
