@@ -1437,3 +1437,23 @@ fn a_keyword_in_the_line_of_a_query_does_not_end_it() {
     let sql = "CREATE VIEW dbo.v AS SELECT id FROM dbo.O\nINSERT ) INTO dbo.L (id) VALUES (1)";
     assert_eq!(outline(sql).1, ["USES a.sql dbo.L", "USES dbo.v dbo.O"]);
 }
+
+#[test]
+fn a_function_that_closes_without_return_goes_on_to_its_last_end() {
+    for body in [
+        // An END too many.
+        "BEGIN INSERT @r SELECT id FROM dbo.O END\nWHILE 1=1 BEGIN BREAK END",
+        // The only BEGIN is the one of an inner block.
+        "INSERT @r SELECT id FROM dbo.O\nWHILE 1=1 BEGIN BREAK END",
+    ] {
+        let sql = format!(
+            "CREATE FUNCTION dbo.f() RETURNS @r TABLE (id int) AS {body}\n\
+             CREATE TABLE #t (id int)\nINSERT #t SELECT id FROM dbo.L\nRETURN\nEND\n\
+             DELETE dbo.L"
+        );
+        let (symbols, found, _) = outline(&sql);
+        assert_eq!(symbols, ["dbo.f 1-6"], "{sql}");
+        let expected = ["USES a.sql dbo.L", "USES dbo.f dbo.L", "USES dbo.f dbo.O"];
+        assert_eq!(found, expected, "{sql}");
+    }
+}

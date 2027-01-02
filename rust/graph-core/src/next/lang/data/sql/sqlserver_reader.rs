@@ -1030,9 +1030,9 @@ impl<'a> Script<'a> {
     /// Where a BEGIN is missing, the body seems to close too early. SQL Server
     /// wants RETURN as the last statement of a function. So another END closes
     /// the body instead if RETURN precedes it outside of any block. A body that
-    /// has closed opens again only if RETURN is the last statement before that
-    /// END and a function can hold all in between: a script can have a RETURN and
-    /// a stray END as well. The scan stops at the next module, so that all scans
+    /// has closed after a RETURN is complete. It opens again only if RETURN is
+    /// the last statement before that END and a function can hold all in between:
+    /// a script can have a RETURN and a stray END as well. The scan stops at the next module, so that all scans
     /// together read each token once.
     fn blocks(&self, start: usize, end: usize) -> (Vec<Range<usize>>, Option<usize>) {
         // The first tokens of the open blocks, or `None` for CASE.
@@ -1040,13 +1040,20 @@ impl<'a> Script<'a> {
         let mut closed = Vec::new();
         let mut over = None;
         let mut returned = false;
+        // Whether RETURN is the last statement so far, outside of inner blocks.
+        let mut ending = false;
+        // Whether the body has closed after a RETURN.
+        let mut complete = false;
         // Whether a function can hold all that follows its END so far.
         let mut held = true;
         let mut i = start;
         while i < end && !self.module_starts(i) {
             #[cfg(test)]
             WORK.with(|work| work.set(work.get() + 1));
-            if let Some(over) = over.filter(|_| self.starts(i)) {
+            if self.starts(i) && !self.is(i, "end") {
+                ending = open.len() == 1 && self.is(i, "return");
+            }
+            if let Some(over) = over.filter(|_| complete && self.starts(i)) {
                 held &= !self.outside_functions(i, end, over);
                 returned &= self.is(i, "end");
             }
@@ -1075,6 +1082,7 @@ impl<'a> Script<'a> {
                         closed.push(begin..next);
                         if open.is_empty() && over.is_none() && self.is(start, "begin") {
                             over = Some(next);
+                            complete = ending;
                         }
                     }
                     None if returned && held => {
@@ -1082,6 +1090,7 @@ impl<'a> Script<'a> {
                         closed.push(start..next);
                         over = Some(next);
                         returned = false;
+                        complete = true;
                     }
                     None => {}
                 }
