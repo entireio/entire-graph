@@ -206,14 +206,15 @@ project or also calls `ref`, `source`, `function` or `config`.
 
 ## Time
 
-Every scan over a file takes a number of steps that is linear in its size, also
-when each of its tags is broken. Two limits make that so, and only damaged
-templates reach them:
+The scans of `templated.rs` and `jinja.rs` over one file take a number of steps
+that is linear in its size, also when each of its tags is broken:
 
 - A string may reach over the tags after it, and each of them is then read on
   its own. `jinja::Endings` keeps what follows each closed string and bracket,
   so this has no limit, and damage does not change how a later tag is read.
-- The arguments of a call are read for 4096 bytes, strings included.
+- Each call reads its own arguments, whatever their length. Inside 64 other
+  calls they are not read. If such a call is `ref`, `source`, `function`,
+  `config` or `adapter.dispatch`, the file reports it.
 
 `hostile_templates_take_linear_steps` counts the steps at two sizes. A new scan
 that can start over for each tag has to call `work` and needs a case there.

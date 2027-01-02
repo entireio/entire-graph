@@ -36,8 +36,9 @@ pub(super) const RULES: TemplateRules = TemplateRules {
 
 /// Blocks nested deeper than this are read as if their tags were absent.
 const DEPTH: usize = 32;
-/// Arguments longer than this are not read. The call itself still counts.
-const ARGUMENTS: usize = 4096;
+/// The arguments of a call inside more calls than this are not read. The call
+/// itself still counts, and `wrong_calls` reports it if they matter.
+const CALLS: usize = 64;
 /// How often one file is read to see each of its branches.
 const READINGS: usize = 12;
 
@@ -148,9 +149,7 @@ struct Argument<'a> {
 
 /// The arguments of a call whose parenthesis opens at `open`, and its end.
 fn arguments(src: &str, open: usize) -> Option<(Vec<Argument<'_>>, usize)> {
-    // A string must not run past the limit either: `f(f(f('...` reads it once
-    // for each call.
-    let bytes = &src.as_bytes()[..src.len().min(open + ARGUMENTS)];
+    let bytes = src.as_bytes();
     let (mut i, mut depth, mut start) = (open + 1, 0usize, open + 1);
     let mut parts = Vec::new();
     let end = loop {
@@ -228,6 +227,8 @@ struct Call<'a> {
     path: &'a str,
     arguments: Vec<Argument<'a>>,
     end: usize,
+    /// Whether the arguments were left out for their depth.
+    unread: bool,
 }
 
 /// Calls by name in the content of a tag. Filters and tests are not calls.
@@ -235,6 +236,9 @@ fn calls_in(src: &str) -> Vec<Call<'_>> {
     let bytes = src.as_bytes();
     let mut out = Vec::new();
     let (mut i, mut before) = (0, b"".as_slice());
+    // Where the calls around a place end. Each reads its own arguments, so
+    // their number bounds how often a byte is read.
+    let mut around: Vec<usize> = Vec::new();
     while i < bytes.len() {
         let c = bytes[i];
         if matches!(c, b'\'' | b'"') {
@@ -255,12 +259,21 @@ fn calls_in(src: &str) -> Vec<Call<'_>> {
             let filter = matches!(before, b"|" | b"." | b"is");
             before = path.as_bytes();
             if !filter && !c.is_ascii_digit() && bytes.get(i + gap) == Some(&b'(') {
-                let (arguments, end) = arguments(src, i + gap).unwrap_or((Vec::new(), src.len()));
+                while around.last().is_some_and(|end| *end <= start) {
+                    around.pop();
+                }
+                let unread = around.len() >= CALLS;
+                let read = (!unread).then(|| arguments(src, i + gap)).flatten();
+                let (arguments, end) = read.unwrap_or((Vec::new(), src.len()));
+                if !unread {
+                    around.push(end);
+                }
                 out.push(Call {
                     at: start,
                     path,
                     arguments,
                     end,
+                    unread,
                 });
             }
         } else {
@@ -2009,8 +2022,14 @@ fn wrong_calls(src: &str, tags: &[Tag]) -> Vec<jinja::Damage> {
             let least = match call.path.strip_prefix("builtins.").unwrap_or(call.path) {
                 "ref" | "function" => 1,
                 "source" => 2,
+                "config" | "adapter.dispatch" if call.unread => 0,
                 _ => continue,
             };
+            if call.unread {
+                let problem = format!("arguments of {} nested too deep", call.path);
+                out.push((tag.span.start, problem));
+                continue;
+            }
             let plain = call.arguments.iter().filter(|a| a.key.is_none());
             let names: Vec<_> = plain.map(|a| a.text).collect();
             // `ref(*args)`, and `ref('a' 'b')`, which Jinja joins.
@@ -3308,6 +3327,10 @@ fn hostile(n: usize) -> Vec<(&'static str, String)> {
             "nested calls around a string",
             format!("{{{{ {}'{}' }}}}", "f(".repeat(n), "a\n".repeat(20 * n)),
         ),
+        (
+            "nested calls that never end",
+            format!("{{{{ {} }}}}", "f(\n".repeat(n)),
+        ),
         ("open brackets", "{{(".repeat(n)),
         ("open lists", "{{1,".repeat(n)),
         ("whole tags", "{{ a }} ".repeat(n)),
@@ -3373,6 +3396,42 @@ fn a_missing_package_is_looked_up_once() {
     };
     let (small, large) = (steps(200), steps(400));
     assert!(large <= 2 * small + 1000, "{small} then {large}");
+}
+
+// Length is no reason to leave out what a call says, and depth is reported.
+#[test]
+fn the_arguments_of_a_call_are_read_or_reported() {
+    let columns = "    'a_rather_long_column_name',\n".repeat(400);
+    let model = format!(
+        "{{{{ config(materialized='table', cluster_by=[\n{columns}], alias='orders') }}}}\nselect * from {{{{ ref('a') }}}}"
+    );
+    let p = projected("models/m.sql", &model);
+    assert_eq!(
+        p.entities[0].signature,
+        "dbt model m materialized=table alias=orders"
+    );
+    assert!(p.problems.is_empty());
+    let found = graph(&[
+        ("models/m.sql", &model),
+        ("models/a.sql", "select {{ b }} as b"),
+        ("v.sql", "create view v as select * from orders"),
+    ]);
+    for row in ["m > a", "v > m"] {
+        assert!(found.contains(&row.to_owned()), "{row}: {found:?}");
+    }
+    let nested = |depth: usize| {
+        let calls = "f(".repeat(depth) + "ref('a')" + &")".repeat(depth);
+        projected("m.sql", &format!("select {{{{ {calls} }}}}"))
+    };
+    let named = |p: &Projection| {
+        let mut sites = p.sites.iter();
+        sites.any(|s| matches!(s.target, Target::Ref { .. }))
+    };
+    let (near, deep) = (nested(CALLS - 1), nested(CALLS));
+    assert!(named(&near) && near.problems.is_empty());
+    assert!(!named(&deep));
+    let problem = "arguments of ref nested too deep";
+    assert!(deep.problems.iter().any(|p| p.1 == problem));
 }
 
 // Damage must not use up what is needed to read the tags after it.
