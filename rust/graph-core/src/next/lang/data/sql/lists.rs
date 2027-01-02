@@ -17,9 +17,14 @@ fn tokens(src: &[u8]) -> Tokens<'_> {
     let word = |c: u8| keyword_char(c) && c != b'$' || matches!(c, b'#' | b'@');
     let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
     let mut at = 0;
+    // Up to here no `]` closes a bracket.
+    let mut unclosed = 0;
     while at < src.len() {
         let rest = &src[at..];
-        let run = |ok: &dyn Fn(u8) -> bool| rest.iter().take_while(|&&c| ok(c)).count();
+        let run = |ok: &dyn Fn(u8) -> bool| {
+            let bytes = rest.iter().inspect(|_| visited(1));
+            bytes.take_while(|&&c| ok(c)).count()
+        };
         let len = match rest[0] {
             c if c.is_ascii_whitespace() => {
                 at += 1;
@@ -31,7 +36,9 @@ fn tokens(src: &[u8]) -> Tokens<'_> {
             }
             b'/' if rest.starts_with(b"/*") => {
                 let end = rest.windows(2).skip(2).position(|w| w == b"*/");
-                at += end.map_or(rest.len(), |i| i + 4);
+                let len = end.map_or(rest.len(), |i| i + 4);
+                visited(len);
+                at += len;
                 continue;
             }
             b'$' => {
@@ -43,16 +50,27 @@ fn tokens(src: &[u8]) -> Tokens<'_> {
                 }
             }
             quote @ (b'"' | b'`') => {
-                let end = rest[1..].iter().position(|&c| c == quote || c == b'\n');
-                end.filter(|i| rest[i + 1] == quote).map_or(1, |i| i + 2)
+                let rest = &rest[1..];
+                let end = rest.iter().position(|&c| c == quote || c == b'\n');
+                visited(end.unwrap_or(rest.len()) + 1);
+                end.filter(|i| rest[*i] == quote).map_or(1, |i| i + 2)
             }
             // `a[1]` is an element, and `[a]` a name.
             b'[' if spans
                 .last()
                 .is_none_or(|s| s.end < at || src[s.end - 1] == b'.') =>
             {
-                let end = rest.iter().position(|&c| matches!(c, b']' | b'\n'));
-                end.filter(|&i| rest[i] == b']').map_or(1, |i| i + 1)
+                let inner = if at < unclosed {
+                    0
+                } else {
+                    run(&|c| !matches!(c, b']' | b'\n'))
+                };
+                if rest.get(inner) == Some(&b']') {
+                    inner + 1
+                } else {
+                    unclosed = unclosed.max(at + inner);
+                    1
+                }
             }
             c if word(c) => run(&word),
             _ => 1,
@@ -206,7 +224,7 @@ pub(super) fn drop_lists(code: &mut [u8], src: &[u8], dialect: SqlDialect) {
         let listed = || {
             // DROP FUNCTION f (int), g (int)
             let close = earlier.and_then(|e| t.pair[e]);
-            t.is(prev, &[","]) && close.is_some_and(|o| dropped.contains(&o))
+            t.is(prev, &[","]) && close.is_some_and(|o| dropped.binary_search(&o).is_ok())
         };
         let ddl = match statement {
             Statement::Signature => {

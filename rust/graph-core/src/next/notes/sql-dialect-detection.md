@@ -196,6 +196,26 @@ spellings for a name. If a quoted name has capitals they can differ in what else
 refers to it, so nothing is chosen. The exception is a name such as `"A.b"`, which
 needs its quotes, when PostgreSQL is among them: it accepts only that spelling.
 
+### Work on long lines
+
+A whole file can be one line, so no check may read a line or the rest of the text
+for each token. `@` and `\` look only as far as the first byte that decides. What
+may fail to find its end is searched for eight times in a file, and a `DELIMITER`
+of more than 64 bytes is no delimiter. Tests count the bytes that a scan looks at
+(`visited` and `assert_linear` in `shared.rs`) and hold them to a fixed number for
+each byte of the text. A new scan has to call `visited` to be counted.
+The search for marks of an edit in `damage.rs` and the one for the end of each
+`CHECK (` and identity clause in `shared.rs` are held to the same. In `damage.rs`
+the tokens read the text through `Ahead`, which counts for them.
+
+So are PostgreSQL's script reader (`statements.rs`) and the lists of columns
+(`lists.rs`). A psql command ends where its own text does, not after a look at the
+whole line. Operators without a gap, an unclosed `[` and the missing end of the
+rows of a `COPY` are each searched for once. A `CREATE SCHEMA` can go on with more
+`CREATE` lines, and each check at such a line reads it from its start, so after 200
+of them it is only checked at its end. A mistake behind the 200th no longer starts a
+new statement at the next `CREATE`, but is still reported.
+
 ### Statements that a reader passes over
 
 Some readers accept a statement because they know all of its words, or up to the
@@ -318,6 +338,14 @@ SQLite's trigger headers) do not run, so `rest` must be text the grammar can rea
 
 `sql-qualified-names.md` has the signatures and defaults of the hooks for names
 and for the linker. Where the two notes differ, that one is newer.
+
+`shared::entity_at` builds a declaration. A table, a view and an index get their
+whole text as signature, as where the grammar reads them, so that a new column is a
+changed signature. Everything else gets its first line, because the text goes on
+with a body. A reader that knows where a routine's header ends has to set the
+signature itself.
+These three have no parameters, and the helper says so. The linker would otherwise
+take the `a` of `CREATE VIEW v AS SELECT f(a)` for one and report a flow into `f`.
 
 ### What each reader sets
 

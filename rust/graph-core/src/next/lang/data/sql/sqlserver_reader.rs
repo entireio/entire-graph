@@ -153,6 +153,35 @@ const START: &[&str] = &[
     "setuser",
 ];
 
+// Statements that define or administer objects. SQL Server parses them in the
+// body of a function, but allows none there.
+const NOT_IN_FUNCTION: &[&str] = &[
+    "create",
+    "alter",
+    "drop",
+    "truncate",
+    "add",
+    "enable",
+    "disable",
+    "rename",
+    "grant",
+    "revoke",
+    "deny",
+    "use",
+    "backup",
+    "restore",
+    "dump",
+    "load",
+    "bulk",
+    "copy",
+    "dbcc",
+    "kill",
+    "checkpoint",
+    "reconfigure",
+    "shutdown",
+    "setuser",
+];
+
 // What can follow common table expressions.
 const MAIN: &[&str] = &["select", "insert", "update", "delete", "merge", "from"];
 
@@ -752,6 +781,18 @@ impl<'a> Script<'a> {
             && !self.punct(i + 2, b':')
     }
 
+    /// Whether the statement at `i` cannot be a part of the view or function
+    /// before it. A view is one query, so a second query may be a damaged part
+    /// of it, but no other statement is.
+    fn leaves_module(&self, i: usize, view: bool) -> bool {
+        self.starts(i)
+            && if view {
+                !self.any(i, &["select", "with", "else", "end"]) && !self.label(i)
+            } else {
+                self.any(i, NOT_IN_FUNCTION) && !self.label(i)
+            }
+    }
+
     /// Read `CREATE|ALTER PROCEDURE|FUNCTION|TRIGGER|VIEW`. Returns the module
     /// and the first token of its body, or `None` if this begins another
     /// statement. The span is complete once the body has been read.
@@ -894,6 +935,9 @@ impl<'a> Script<'a> {
                 let external = body > 0 && self.is(body - 1, "as");
                 let external = !external && (i..body).any(|k| self.is(k, "external"));
                 if external {
+                    // The module has no body that could hold what follows.
+                    self.close(body.min(end));
+                    (view, in_module, in_function) = (false, false, false);
                     finished = true;
                 } else if body >= end {
                     self.error(end, end);
@@ -903,6 +947,15 @@ impl<'a> Script<'a> {
                 }
                 i = body;
                 continue;
+            }
+            // Without GO, a statement that the view or function cannot hold ends
+            // it. SQL Server rejects that, but a table stays a table.
+            if (view || in_function) && self.leaves_module(i, view) {
+                self.errors.push(self.toks[i].start);
+                self.unfinished(&mut flow);
+                self.close(i);
+                (view, in_module, in_function) = (false, false, false);
+                finished = false;
             }
             // Nothing follows the body of a function or view.
             if finished {
@@ -1347,8 +1400,10 @@ impl<'a> Script<'a> {
         ) {
             return;
         }
-        // Names of common table expressions hide tables of the same name.
+        // Names of common table expressions hide tables of the same name. Only
+        // those before the statement itself can stand for the table it writes.
         let mut ctes = Vec::new();
+        let mut leading = 0;
         for i in (start..end).filter(|&i| self.is(i, "with") && self.cte(i)) {
             let mut at = self.with_list(i);
             while let Some(name) = self.part(at) {
@@ -1366,16 +1421,25 @@ impl<'a> Script<'a> {
                 }
                 at += 1;
             }
+            if i == start {
+                leading = ctes.len();
+            }
         }
-        let resolve = |parts: &[String]| {
+        let visible = |parts: &[String], ctes: &[String]| {
             let table = self.table(parts)?;
             let hidden = |n: &String| ctes.contains(n) || n == "inserted" || n == "deleted";
             (table.len() > 1 || !hidden(&table[0])).then_some(table)
         };
+        let resolve = |parts: &[String]| visible(parts, &ctes);
         let target = self.target(start, end);
+        // The aliases in the FROM clause of the statement itself. Those of a
+        // query in parentheses mean nothing outside it.
         let mut aliases: Vec<(String, Option<Vec<String>>)> = Vec::new();
         // Whether a comma at each depth separates tables of a FROM clause.
         let mut from = vec![false];
+        // How many of the outer depths belong to that FROM clause: the statement
+        // and the parentheses around its joins.
+        let mut own = 1;
         // The depths at which FROM belongs to TRIM(' ' FROM a).
         let mut trimmed = Vec::new();
         let mut i = start;
@@ -1384,6 +1448,7 @@ impl<'a> Script<'a> {
             if self.punct(i, b'(') {
                 // FROM (a JOIN b ON ...) begins with a table.
                 let listed = self.source_list(i, *from.last().unwrap_or(&false));
+                own += usize::from(listed && own == from.len());
                 from.push(listed);
                 source = listed;
                 if self.is(i.wrapping_sub(1), "trim") {
@@ -1394,9 +1459,13 @@ impl<'a> Script<'a> {
                 if from.len() > 1 {
                     from.pop();
                 }
-                // A derived table can have an alias as well.
-                let alias = self.alias(i + 1).map(|a| a.to_lowercase());
-                aliases.extend(alias.map(|a| (a, None)));
+                own = own.min(from.len());
+                // A derived table can have an alias as well. `UPDATE TOP (1) t`
+                // has none.
+                if own == from.len() && from.last() == Some(&true) {
+                    let alias = self.alias(i + 1).map(|a| a.to_lowercase());
+                    aliases.extend(alias.map(|a| (a, None)));
+                }
             } else if self.punct(i, b',') {
                 source = *from.last().unwrap_or(&false);
             } else if self.any(i, &["from", "join", "apply", "using"]) {
@@ -1445,7 +1514,7 @@ impl<'a> Script<'a> {
             }
             let Some((name, next)) = self.name(i) else {
                 // A table variable can have an alias that hides a table.
-                if self.kind(i) == Some(Kind::Var) {
+                if self.kind(i) == Some(Kind::Var) && own == from.len() {
                     let alias = self.alias(i + 1).map(|a| a.to_lowercase());
                     aliases.extend(alias.map(|a| (a, None)));
                 }
@@ -1460,8 +1529,10 @@ impl<'a> Script<'a> {
                 continue;
             }
             let table = resolve(&name);
-            if let Some(alias) = self.alias(if hint { self.step(next) } else { next }) {
-                aliases.push((alias.to_lowercase(), table.clone()));
+            if own == from.len() {
+                if let Some(alias) = self.alias(if hint { self.step(next) } else { next }) {
+                    aliases.push((alias.to_lowercase(), table.clone()));
+                }
             }
             sites.extend(table.map(|table| TableSite {
                 offset: self.toks[i].start,
@@ -1474,13 +1545,15 @@ impl<'a> Script<'a> {
         let Some((at, (name, _))) = target.and_then(|t| Some((t, self.name(t)?))) else {
             return;
         };
-        // UPDATE and DELETE can name an alias from their FROM clause.
-        let alias = (name.len() == 1)
+        // UPDATE and DELETE can name an alias from their FROM clause. The target
+        // of the other statements is always a table.
+        let changes = self.any(self.verb(start, end), &["update", "delete"]);
+        let alias = (changes && name.len() == 1)
             .then(|| name[0].to_lowercase())
             .and_then(|n| aliases.into_iter().find(|(a, _)| *a == n));
         let table = match alias {
             Some((_, table)) => table,
-            None => resolve(&name),
+            None => visible(&name, &ctes[..leading]),
         };
         sites.extend(table.map(|table| TableSite {
             offset: self.toks[at].start,
@@ -1515,14 +1588,20 @@ impl<'a> Script<'a> {
         self.part(i + usize::from(self.is(i, "as")))
     }
 
-    /// The first token of the table that a data change writes.
-    fn target(&self, start: usize, end: usize) -> Option<usize> {
+    /// The keyword of a statement, after its common table expressions.
+    fn verb(&self, start: usize, end: usize) -> usize {
         let mut verb = start;
         if self.is(start, "with") {
             while verb < end && !self.any(verb, MAIN) {
                 verb = self.step(verb);
             }
         }
+        verb
+    }
+
+    /// The first token of the table that a data change writes.
+    fn target(&self, start: usize, end: usize) -> Option<usize> {
+        let verb = self.verb(start, end);
         let mut i = verb + 1;
         // INSERT BULK is what bulk copy clients send.
         i += usize::from(self.is(verb, "insert") && self.is(i, "bulk"));
