@@ -56,11 +56,16 @@ a visible declaration or import. This compatibility set deliberately
 leaves lookup for other names such as `Integer` and `Thread` unchanged.
 Dart checks `print Error Map Object RegExp Set String` from `dart:core`
 in `next/lang/dart/bindings.rs` before considering unimported files.
-In `next/link/full_calls/direct.rs`, Kotlin checks package and import
-visibility for newly admitted functions and constructors, including
-`print`, `println` and `Error`. A bare call can use a method on the
-caller’s own type or a resolved supertype. Lua's `print` also requires a visible
-declaration. For C, `next/lang/c_family/views.rs` records internal linkage
+In `next/link/full_calls/direct.rs`, Kotlin deliberately reuses the union
+of the two former exclusion lists through `formerly_filtered`. This limits
+the change to previously dropped calls and constructors. Membership
+does not imply a Kotlin built-in. Kotlin checks package and import
+visibility for these names, including `close`, `print`, `println` and
+`Error`. Other names such as `shut` keep their previous lookup. A bare
+call can use a method on the caller’s own type or a resolved supertype.
+Lua's `print` also requires a visible declaration.
+
+For C, `next/lang/c_family/views.rs` records internal linkage
 from static declarations. Cross-file calls can reach external definitions
 and static functions through transitive literal includes in full mode.
 A visible static prototype permits a later include of the definition in
