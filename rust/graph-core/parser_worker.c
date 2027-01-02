@@ -204,3 +204,12 @@ void graph_free_tree(TSTree *tree) { free(tree); }
 // The watchdog must not acquire locks held by the parser thread.
 void graph_worker_timeout(void) { _Exit(82); }
 void graph_release_buffer(void *buffer) { release(buffer); }
+// The pinned runtime embeds TSLexer as the first member of Lexer. Avoid
+// get_column(), which replays the whole line for each query.
+#include "lexer.h"
+uint32_t graph_lexer_byte(const void *lexer) {
+    return ((const Lexer *)lexer)->current_position.bytes;
+}
+uint32_t graph_lexer_column(const void *lexer) {
+    return ((const Lexer *)lexer)->current_position.extent.column;
+}
