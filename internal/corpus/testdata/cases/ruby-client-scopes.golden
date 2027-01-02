@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=35 relations=115 partial_failures=1 completeness=degraded
+stats files=5 parsed=5 symbols=37 relations=125 partial_failures=1 completeness=degraded
 languages Ruby=semantic SQL=semantic
 failure E_PARSE_ERROR "partial.rb"  "tree-sitter syntax error nodes present: error ERROR at line 7 column 8 near \"= )\""
 file "api.rb" Ruby
@@ -17,6 +17,7 @@ external external:route:/clean route "/clean"
 external external:route:/cleanup route "/cleanup"
 external external:route:/configured route "/configured"
 external external:route:/confirmed route "/confirmed"
+external external:route:/create route "/create"
 external external:route:/details route "/details"
 external external:route:/directory route "/directory"
 external external:route:/directory/items route "/directory/items"
@@ -32,6 +33,7 @@ external external:route:/groups/ route "/groups/"
 external external:route:/guarded route "/guarded"
 external external:route:/health route "/health"
 external external:route:/history route "/history"
+external external:route:/inspect route "/inspect"
 external external:route:/items route "/items"
 external external:route:/jobs route "/jobs"
 external external:route:/jobs/active route "/jobs/active"
@@ -39,6 +41,7 @@ external external:route:/keyword-fetch route "/keyword-fetch"
 external external:route:/keyword-read route "/keyword-read"
 external external:route:/live route "/live"
 external external:route:/memo route "/memo"
+external external:route:/one route "/one"
 external external:route:/orders/#{id} route "/orders/#{id}"
 external external:route:/pages/index route "/pages/index"
 external external:route:/parsed route "/parsed"
@@ -54,9 +57,12 @@ external external:route:/stable route "/stable"
 external external:route:/start route "/start"
 external external:route:/state route "/state"
 external external:route:/summary route "/summary"
+external external:route:/two route "/two"
 external external:route:/updates route "/updates"
 external external:route:/users route "/users"
 external external:route:/welcome route "/welcome"
+external external:route:catalog route "catalog"
+external external:route:users/all route "users/all"
 symbol Ruby:api.rb:class:Api 1-78 "class Api"
 symbol Ruby:api.rb:method:Api.request 3-10 "def request" qualified "Api.request" in Ruby:api.rb:class:Api
 symbol Ruby:api.rb:method:Api.varying 11-15 "def varying(id, host)" qualified "Api.varying" in Ruby:api.rb:class:Api
@@ -85,6 +91,8 @@ symbol Ruby:api.rb:method:RequestPaths.repeat 148-158 "def repeat(active, more)"
 symbol Ruby:api.rb:method:RequestPaths.check 159-167 "def check(active, valid)" qualified "RequestPaths.check" in Ruby:api.rb:class:RequestPaths
 symbol Ruby:api.rb:class:Iterations 169-186 "class Iterations"
 symbol Ruby:api.rb:method:Iterations.request 170-185 "def request(more, result)" qualified "Iterations.request" in Ruby:api.rb:class:Iterations
+symbol Ruby:api.rb:class:Destinations 187-198 "class Destinations"
+symbol Ruby:api.rb:method:Destinations.load 188-197 "def load(cache)" qualified "Destinations.load" in Ruby:api.rb:class:Destinations
 symbol Ruby:api_test.rb:class:RequestTest 1-7 "class RequestTest"
 symbol Ruby:api_test.rb:test:reads 2-6 "test \"reads\"" in Ruby:api_test.rb:class:RequestTest
 symbol Ruby:partial.rb:class:Valid 1-6 "class Valid"
@@ -104,6 +112,7 @@ CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.varying exact 1 file/sy
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.verbs exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:ConditionalRequests -> Ruby:api.rb:method:ConditionalRequests.load exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:ConditionalRequests -> Ruby:api.rb:method:ConditionalRequests.select exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:Destinations -> Ruby:api.rb:method:Destinations.load exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:Iterations -> Ruby:api.rb:method:Iterations.request exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:LateRequests -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:PartialRequests -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
@@ -116,6 +125,7 @@ CONTAINS Ruby:api_test.rb:class:RequestTest -> Ruby:api_test.rb:test:reads exact
 CONTAINS Ruby:partial.rb:class:Valid -> Ruby:partial.rb:method:Valid.clean exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:Api exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:ConditionalRequests exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:Destinations exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:Iterations exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:LateRequests exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:PartialRequests exact 1 file/symbol
@@ -133,6 +143,7 @@ DEFINES file:api.rb -> Ruby:api.rb:method:Api.varying exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.verbs exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:ConditionalRequests.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:ConditionalRequests.select exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:Destinations.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Iterations.request exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
@@ -187,6 +198,13 @@ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/state pattern 0.7 ext
 HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.load -> external:route:/agreed pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.load -> external:route:/guarded pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.select -> external:route:/selected pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/create pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/inspect pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/one pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/two pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/users pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:catalog pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:users/all pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Iterations.request -> external:route:/cleanup pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:Iterations.request -> external:route:/confirmed pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/directory pattern 0.7 external/route
@@ -207,4 +225,4 @@ USES_TYPE Ruby:api.rb:method:Iterations.request -> SQL:schema.sql:table:books na
 USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:partial.rb:method:Valid.clean -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:tasks.rake:task:download -> SQL:schema.sql:table:books name_only 0.8 module/symbol
-records sha256 140ba51ae3fe3f283fd295ccad7a27218acd6b90dc7a90d14be3aa6396a79bad
+records sha256 cbfd28ed8d053300cd414c8c7ae47ef7dc4104ae5c1d01c521fcb29a7b98ee21

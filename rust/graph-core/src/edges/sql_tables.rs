@@ -346,6 +346,67 @@ end"#,
     }
 
     #[test]
+    fn ruby_request_contract_selects_verbs_and_targets() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"class Reader
+  def load(cache, client, verb, path, flag)
+    HTTPX.options("HTTPS://internal/users")
+    httpx.trace("/inspect")
+    api = HTTPX.with(headers: {})
+    api.get("one", "two", headers: {location: "/header"})
+    api.request(:post, "https://internal/create", "/body")
+    api.request("head", ["/three", "/four"])
+    api.request([:get, "/five"], [:put, "/six", {body: "/payload"}])
+    http = Faraday.new(url: "https://internal/")
+    http.get("catalog")
+    http.get(["users", "all"].join("/"))
+    http.get(URI.join("https://internal/api/", "details"))
+    http.get(URI.join("https://internal/base/", path))
+    http.post("../submit", "/body")
+    mixed = flag ? HTTPX : http
+    mixed.get("/first", "/header")
+    client.fetch("relative", "/default")
+    client.request(verb, "/unknown")
+    client.get(path, "/header")
+    cache.fetch("/key", "/default")
+    api = {}
+    api.fetch("/shadow")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut details = rows
+            .iter()
+            .map(|r| r.evidence[0].detail.as_str())
+            .collect::<Vec<_>>();
+        details.sort_unstable();
+        assert_eq!(
+            details,
+            [
+                "GET /api/details",
+                "GET /first",
+                "GET /five",
+                "GET catalog",
+                "GET one",
+                "GET relative",
+                "GET two",
+                "GET users/all",
+                "HEAD /four",
+                "HEAD /three",
+                "OPTIONS /users",
+                "POST ../submit",
+                "POST /create",
+                "PUT /six",
+                "TRACE /inspect"
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_only_class_gets_accept_a_host_before_the_path() {
         let rows = links(
             true,

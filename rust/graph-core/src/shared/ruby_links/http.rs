@@ -59,9 +59,7 @@ impl Flow {
                 .writes
                 .entry(name)
                 .or_insert_with(|| (value.clone(), 0));
-            if *prior != value {
-                *prior = Value::Unknown;
-            }
+            prior.intersect(&value);
             *count += 1;
         }
     }
@@ -141,9 +139,25 @@ impl Flow {
 #[derive(Clone, PartialEq)]
 enum Value {
     Client,
+    MultiClient,
     NetHttpClass,
     Text(String),
     Unknown,
+}
+
+impl Value {
+    // Different clients still agree on the first URL. Later positional
+    // arguments are targets only if every path supports multiple URLs.
+    fn intersect(&mut self, other: &Self) {
+        if self != other {
+            *self = match (&*self, other) {
+                (Self::Client, Self::MultiClient) | (Self::MultiClient, Self::Client) => {
+                    Self::Client
+                }
+                _ => Self::Unknown,
+            };
+        }
+    }
 }
 
 fn variable(node: Node) -> bool {
@@ -153,31 +167,31 @@ fn variable(node: Node) -> bool {
     )
 }
 
-fn client_name(name: &str) -> bool {
-    // Only the name heuristic ignores sigils. Binding keys retain them.
+fn named_client(name: &str) -> Option<Value> {
+    // Case folding applies only to the heuristic, never to binding keys.
     let name = name.trim_start_matches(['@', '$']);
-    matches!(
-        name,
-        "client"
-            | "http"
-            | "http_client"
-            | "api_client"
-            | "HTTP"
-            | "HTTPX"
-            | "Net::HTTP"
-            | "Faraday"
-            | "HTTParty"
-            | "RestClient"
-            | "Excon"
-            | "Typhoeus"
-            | "HttpClient"
-            | "HTTPClient"
-            | "ApiClient"
-            | "APIClient"
-            | "WebClient"
-    ) || name.ends_with("HttpClient")
-        || name.ends_with("HTTPClient")
-        || name.ends_with("ApiClient")
+    if name.eq_ignore_ascii_case("httpx") {
+        return Some(Value::MultiClient);
+    }
+    let known = [
+        "client",
+        "http",
+        "http_client",
+        "api_client",
+        "Net::HTTP",
+        "Faraday",
+        "HTTParty",
+        "RestClient",
+        "Excon",
+        "Typhoeus",
+        "WebClient",
+    ];
+    (known.iter().any(|v| name.eq_ignore_ascii_case(v))
+        || ["HttpClient", "ApiClient"].iter().any(|suffix| {
+            name.get(name.len().saturating_sub(suffix.len())..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+        }))
+    .then_some(Value::Client)
 }
 
 // Parentheses around one expression preserve its value. A sequence
@@ -193,9 +207,30 @@ fn unwrapped(mut node: Node) -> Option<Node> {
     Some(node)
 }
 
-pub(super) struct Target {
-    first: Node,
-    host_path: Option<Node>,
+pub(super) struct Request {
+    pub(super) arguments: Node,
+    shape: Shape,
+    multiple: bool,
+}
+
+enum Shape {
+    Direct(&'static str),
+    HostOrUri,
+    Explicit,
+}
+
+fn verb(name: &str) -> Option<&'static str> {
+    [
+        "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT",
+    ]
+    .into_iter()
+    .find(|v| v.eq_ignore_ascii_case(name))
+}
+
+fn arguments(node: Node) -> impl Iterator<Item = Node> {
+    node.children()
+        .into_iter()
+        .filter(|n| !matches!(n.ty(), b"comment" | b"block_argument"))
 }
 
 // Components are stored leaf first. A leading :: starts at the file root.
@@ -295,11 +330,7 @@ impl Bindings {
         self.namespaces[owner]
             .declarations
             .entry(name.to_owned())
-            .and_modify(|old| {
-                if *old != value {
-                    *old = Value::Unknown;
-                }
-            })
+            .and_modify(|old| old.intersect(&value))
             .or_insert(value);
     }
 
@@ -315,16 +346,15 @@ impl Bindings {
                 }
                 for (name, (mut value, count)) in flow.writes {
                     if count < flow.paths {
-                        let same = match self.incoming(&name) {
-                            Some(old) => *old == value,
-                            None => {
-                                !flow.is_loop
-                                    && value == Value::Client
-                                    && (client_name(&name) || flow.guard.as_ref() == Some(&name))
+                        match self.incoming(&name) {
+                            Some(old) => value.intersect(old),
+                            None if !flow.is_loop
+                                && flow.guard.as_ref() == Some(&name)
+                                && matches!(value, Value::Client | Value::MultiClient) => {}
+                            None if !flow.is_loop => {
+                                value.intersect(&named_client(&name).unwrap_or(Value::Unknown))
                             }
-                        };
-                        if !same {
-                            value = Value::Unknown;
+                            None => value = Value::Unknown,
                         }
                     }
                     self.assign(name, value);
@@ -370,9 +400,8 @@ impl Bindings {
             .last()
             .and_then(|s| s.flow.as_ref())
             .is_some_and(|f| f.jumped)
-            && self.incoming(&name) != Some(&value)
         {
-            value = Value::Unknown;
+            value.intersect(self.incoming(&name).unwrap_or(&Value::Unknown));
         }
         // A block or loop might never run. Record a conflicting capture
         // in the nearest arm, without changing the input of sibling arms.
@@ -385,12 +414,12 @@ impl Bindings {
             if index + 1 < self.scopes.len() {
                 let changed = match self.incoming(&name) {
                     Some(old) => *old != value,
-                    None => name.starts_with(['@', '$']) || client_name(&name),
+                    None => name.starts_with(['@', '$']) || named_client(&name).is_some(),
                 };
                 if changed {
-                    self.scopes[index]
-                        .values
-                        .insert(name.clone(), Value::Unknown);
+                    let mut captured = value.clone();
+                    captured.intersect(self.incoming(&name).unwrap_or(&Value::Unknown));
+                    self.scopes[index].values.insert(name.clone(), captured);
                 }
             }
         }
@@ -492,27 +521,17 @@ impl Bindings {
                         if p.ty() == b"identifier" {
                             let name = p.text_str(src);
                             let client = if block {
-                                yields_client && i == 0
+                                (yields_client && i == 0).then_some(Value::Client)
                             } else {
-                                client_name(name)
+                                named_client(name)
                             };
-                            values.insert(
-                                name.to_owned(),
-                                if client {
-                                    Value::Client
-                                } else {
-                                    Value::Unknown
-                                },
-                            );
+                            values.insert(name.to_owned(), client.unwrap_or(Value::Unknown));
                         } else if let Some(name) = p.field(b"name") {
                             let name = name.text_str(src);
                             let value = match p.field(b"value") {
                                 Some(default) => self.value(default, src),
-                                None if !block
-                                    && p.ty() == b"keyword_parameter"
-                                    && client_name(name) =>
-                                {
-                                    Value::Client
+                                None if !block && p.ty() == b"keyword_parameter" => {
+                                    named_client(name).unwrap_or(Value::Unknown)
                                 }
                                 None => Value::Unknown,
                             };
@@ -564,11 +583,11 @@ impl Bindings {
                             // just because a fallback constructor is present.
                             match self.lookup(l, src) {
                                 Some(Value::Client) => Value::Client,
+                                Some(Value::MultiClient) => Value::MultiClient,
                                 Some(Value::NetHttpClass) => Value::NetHttpClass,
                                 Some(_) => Value::Unknown,
                                 None if self.net_http_class(right, src) => Value::NetHttpClass,
-                                None if self.client(right, src) => Value::Client,
-                                None => Value::Unknown,
+                                None => self.client(right, src).unwrap_or(Value::Unknown),
                             }
                         } else if exact {
                             self.value(rhs[i], src)
@@ -675,7 +694,11 @@ impl Bindings {
         let Some(n) = unwrapped(n) else { return false };
         match n.ty() {
             b"scope_resolution" => self.lookup(n, src).map_or_else(
-                || matches!(n.text(src), b"Net::HTTP" | b"::Net::HTTP"),
+                || {
+                    n.text_str(src)
+                        .trim_start_matches("::")
+                        .eq_ignore_ascii_case("Net::HTTP")
+                },
                 |v| matches!(v, Value::NetHttpClass),
             ),
             kind if variable(n) || kind == b"constant" => {
@@ -729,9 +752,9 @@ impl Bindings {
                 }
                 b"return" | b"next" | b"break" => {}
                 _ => {
-                    let value = self.simple_value(part, src);
-                    if result.as_ref().is_some_and(|old| *old != value) {
-                        return Value::Unknown;
+                    let mut value = self.simple_value(part, src);
+                    if let Some(old) = &result {
+                        value.intersect(old);
                     }
                     result = Some(value);
                 }
@@ -744,97 +767,208 @@ impl Bindings {
         if self.net_http_class(n, src) {
             return Value::NetHttpClass;
         }
-        if self.client(n, src) {
-            return Value::Client;
+        if let Some(client) = self.client(n, src) {
+            return client;
         }
         // Only propagate complete literal bindings. Partial paths can be
         // useful at a request site, but cannot safely seed another value.
         self.path(n, src, true).map_or(Value::Unknown, Value::Text)
     }
 
-    fn client(&self, n: Node, src: &[u8]) -> bool {
-        let Some(mut n) = unwrapped(n) else {
-            return false;
-        };
+    fn client(&self, n: Node, src: &[u8]) -> Option<Value> {
+        let mut n = unwrapped(n)?;
         while n.ty() == b"call" {
             if self.session(n, src) {
-                return n.field(b"block").is_none();
+                return n.field(b"block").is_none().then_some(Value::Client);
             }
             let (Some(method), Some(receiver)) =
                 (n.field(b"method"), n.field(b"receiver").and_then(unwrapped))
             else {
-                return false;
+                return None;
             };
             if receiver.ty() == b"self" && n.field(b"arguments").is_none() {
-                return client_name(method.text_str(src));
+                return named_client(method.text_str(src));
             }
             // Only follow client-preserving operations to a recognized
             // receiver. A result of get or fetch is not another client.
             match method.text(src) {
-                b"new" if variable(receiver) => return self.net_http_class(receiver, src),
+                b"new" if variable(receiver) => {
+                    return self.net_http_class(receiver, src).then_some(Value::Client)
+                }
                 b"new" if matches!(receiver.ty(), b"constant" | b"scope_resolution") => {}
                 b"persistent" | b"headers" | b"timeout" | b"follow" | b"auth" | b"basic_auth"
                 | b"cookies" | b"via" | b"accept" | b"use" | b"with" | b"plugin"
                     if n.field(b"block").is_none() => {}
-                _ => return false,
+                _ => return None,
             }
             n = receiver;
         }
         if !variable(n) && !matches!(n.ty(), b"constant" | b"scope_resolution") {
-            return false;
-        }
-        self.lookup(n, src).map_or_else(
-            || client_name(n.text_str(src).trim_start_matches("::")),
-            |v| matches!(v, Value::Client | Value::NetHttpClass),
-        )
-    }
-
-    pub(super) fn request(&self, call: Node, src: &[u8]) -> Option<(&'static str, Target)> {
-        let verb = call.field(b"method")?.text(src);
-        let method = match verb {
-            b"fetch" | b"get" | b"get_response" => "GET",
-            b"post" => "POST",
-            b"put" => "PUT",
-            b"patch" => "PATCH",
-            b"delete" => "DELETE",
-            b"head" => "HEAD",
-            _ => return None,
-        };
-        let receiver = call.field(b"receiver")?;
-        if !self.client(receiver, src) {
             return None;
         }
-        let mut args = call
-            .field(b"arguments")?
-            .children()
-            .into_iter()
-            .filter(|c| !matches!(c.ty(), b"comment" | b"block_argument"));
-        let first = unwrapped(args.next()?)?;
-        // Only these class methods accept (host, path, optional port).
-        // The URI overload takes optional headers. Instance requests,
-        // fetch defaults and write bodies never supply a second target.
-        let host_path = if matches!(verb, b"get" | b"get_response")
-            && self.net_http_class(receiver, src)
-            && !matches!(first.ty(), b"splat_argument" | b"pair")
-            && !uri_call(first, src)
-        {
-            args.next()
-                .and_then(unwrapped)
-                .filter(|arg| !matches!(arg.ty(), b"hash" | b"pair" | b"hash_splat_argument"))
-        } else {
-            None
-        };
-        Some((method, Target { first, host_path }))
+        match self.lookup(n, src) {
+            None => named_client(n.text_str(src).trim_start_matches("::")),
+            Some(Value::MultiClient) => Some(Value::MultiClient),
+            Some(Value::Client | Value::NetHttpClass) => Some(Value::Client),
+            _ => None,
+        }
     }
 
-    pub(super) fn request_path(&self, target: Target, src: &[u8]) -> Option<String> {
-        if let Some(path) = self.path(target.first, src, false).filter(|path| {
-            path.starts_with('/') || path.starts_with("http://") || path.starts_with("https://")
-        }) {
-            return Some(path);
+    // Recognize the receiver even when the path is dynamic. Fast route
+    // masking needs the call span but never has to evaluate the targets.
+    pub(super) fn request(&self, call: Node, src: &[u8]) -> Option<Request> {
+        let receiver = call.field(b"receiver")?;
+        let name = call.field(b"method")?.text_str(src);
+        let method = match name {
+            "fetch" | "get_response" => Some("GET"),
+            "request" => None,
+            _ => Some(verb(name)?),
+        };
+        let client = self.client(receiver, src)?;
+        let shape = match method {
+            None => Shape::Explicit,
+            Some("GET") if name != "fetch" && self.net_http_class(receiver, src) => {
+                Shape::HostOrUri
+            }
+            Some(method) => Shape::Direct(method),
+        };
+        Some(Request {
+            arguments: call.field(b"arguments")?,
+            shape,
+            multiple: client == Value::MultiClient && !matches!(name, "fetch" | "get_response"),
+        })
+    }
+
+    fn explicit_verb(&self, node: Node, src: &[u8]) -> Option<&'static str> {
+        let node = unwrapped(node)?;
+        if node.ty() == b"simple_symbol" {
+            return verb(node.text_str(src).strip_prefix(':')?);
         }
-        self.path(target.host_path?, src, false)
-            .filter(|path| path.starts_with('/'))
+        verb(&self.path(node, src, true)?)
+    }
+
+    pub(super) fn targets(&self, request: Request, src: &[u8], mut emit: impl FnMut(&str, &str)) {
+        let mut args = arguments(request.arguments).peekable();
+        let Some(first) = args.peek().copied().and_then(unwrapped) else {
+            return;
+        };
+        let mut send = |method: &str, node| {
+            if let Some(path) = self.path(node, src, false) {
+                emit(method, &path);
+            }
+        };
+        let method = match request.shape {
+            Shape::HostOrUri => {
+                // A URI can have a headers argument. A hostname is never
+                // the target, even when the following path is dynamic.
+                args.next();
+                let second = args
+                    .next()
+                    .filter(|n| !matches!(n.ty(), b"hash" | b"pair" | b"hash_splat_argument"));
+                if !uri_call(first, src) && !matches!(first.ty(), b"splat_argument" | b"pair") {
+                    if let Some(path) = second {
+                        if !self
+                            .path(first, src, false)
+                            .is_some_and(|s| s.starts_with('/') || s.contains("://"))
+                        {
+                            send("GET", path);
+                            return;
+                        }
+                    }
+                }
+                send("GET", first);
+                return;
+            }
+            Shape::Direct(method) => method,
+            Shape::Explicit if request.multiple && first.ty() == b"array" => {
+                // Each tuple has its own method, URL and optional options.
+                for tuple in args.filter(|n| n.ty() == b"array") {
+                    let mut fields = arguments(tuple);
+                    if let (Some(method), Some(target)) = (
+                        fields.next().and_then(|n| self.explicit_verb(n, src)),
+                        fields.next(),
+                    ) {
+                        send(method, target);
+                    }
+                }
+                return;
+            }
+            Shape::Explicit => {
+                args.next();
+                let Some(method) = self.explicit_verb(first, src) else {
+                    return;
+                };
+                method
+            }
+        };
+        // Only a multi-request client accepts a list of URLs. Never
+        // promote a positional write body or a lookup default.
+        for target in args {
+            if matches!(target.ty(), b"hash" | b"pair" | b"hash_splat_argument") {
+                break;
+            }
+            if request.multiple && target.ty() == b"array" {
+                for item in arguments(target) {
+                    send(method, item);
+                }
+            } else {
+                send(method, target);
+            }
+            if !request.multiple || !matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE") {
+                break;
+            }
+        }
+    }
+
+    fn literal<'a>(&'a self, node: Node, src: &'a [u8]) -> Option<std::borrow::Cow<'a, str>> {
+        let node = unwrapped(node)?;
+        if variable(node) || matches!(node.ty(), b"constant" | b"scope_resolution") {
+            match self.lookup(node, src) {
+                Some(Value::Text(value)) => Some(std::borrow::Cow::Borrowed(value.as_str())),
+                _ => None,
+            }
+        } else {
+            plain(node, src)
+        }
+    }
+
+    // URI.join resolves a relative path against the base directory. Do
+    // not extract a partial target from an unsupported reference.
+    fn join_uri(&self, call: Node, src: &[u8]) -> Option<String> {
+        if call.field(b"block").is_some() {
+            return None;
+        }
+        let mut args = arguments(call.field(b"arguments")?);
+        let mut url = self.literal(args.next()?, src)?.into_owned();
+        let (scheme, rest) = url.split_once("://")?;
+        if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+            return None;
+        }
+        let origin = url.len() - rest.len() + rest.find('/').unwrap_or(rest.len());
+        for arg in args {
+            let part = self.literal(arg, src)?;
+            if part.is_empty()
+                || part.starts_with("//")
+                || part.contains(':')
+                || part.starts_with(['?', '#'])
+                || part.split('/').any(|s| matches!(s, "." | ".."))
+                || url.contains(['?', '#'])
+            {
+                return None;
+            }
+            if part.starts_with('/') {
+                url.truncate(origin);
+            } else if url.len() == origin {
+                url.push('/');
+            } else {
+                url.truncate(url.rfind('/')? + 1);
+            }
+            if url.len() + part.len() > 8192 {
+                return None;
+            }
+            url.push_str(&part);
+        }
+        Some(url)
     }
 
     // Peel only transparent wrappers. In particular, a nested key lookup
@@ -866,9 +1000,15 @@ impl Bindings {
                 b"call" => {
                     let method = part.field(b"method")?.text(src);
                     let receiver = part.field(b"receiver").and_then(unwrapped);
-                    if method == b"join" && receiver.is_some_and(|r| r.ty() == b"array") {
-                        join_array(self, part, receiver?, src, &mut path)?;
-                        continue;
+                    if method == b"join" {
+                        if let Some(array) = receiver.filter(|r| r.ty() == b"array") {
+                            join_array(self, part, array, src, &mut path)?;
+                            continue;
+                        }
+                        if uri_call(part, src) {
+                            path.push_str(&self.join_uri(part, src)?);
+                            continue;
+                        }
                     }
                     if method == b"freeze" && part.field(b"arguments").is_none() {
                         parts.push(receiver?);
@@ -945,7 +1085,7 @@ fn uri_call(call: Node, src: &[u8]) -> bool {
     let receiver = call.field(b"receiver");
     match method.text(src) {
         b"URI" => receiver.is_none(),
-        b"parse" => receiver
+        b"parse" | b"join" => receiver
             .and_then(unwrapped)
             .is_some_and(|r| matches!(r.text(src), b"URI" | b"::URI")),
         _ => false,
@@ -961,17 +1101,6 @@ fn join_array(
     src: &[u8],
     path: &mut String,
 ) -> Option<()> {
-    let literal = |node: Node| {
-        let node = unwrapped(node)?;
-        if matches!(node.ty(), b"constant" | b"scope_resolution") {
-            match bindings.lookup(node, src) {
-                Some(Value::Text(value)) => Some(std::borrow::Cow::Borrowed(value.as_str())),
-                _ => None,
-            }
-        } else {
-            plain(node, src)
-        }
-    };
     if call.field(b"block").is_some() {
         return None;
     }
@@ -981,7 +1110,7 @@ fn join_array(
         .flat_map(|n| n.children())
         .filter(|c| c.ty() != b"comment");
     let separator = match args.next() {
-        Some(arg) => literal(arg)?,
+        Some(arg) => bindings.literal(arg, src)?,
         None => "".into(),
     };
     if args.next().is_some() {
@@ -993,7 +1122,7 @@ fn join_array(
         .filter(|c| c.ty() != b"comment")
         .enumerate()
     {
-        let value = literal(item)?;
+        let value = bindings.literal(item, src)?;
         let sep = if i == 0 { "" } else { separator.as_ref() };
         if path.len() + sep.len() + value.len() > 8192 {
             return None;

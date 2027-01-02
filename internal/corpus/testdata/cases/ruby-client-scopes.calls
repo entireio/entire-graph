@@ -92,3 +92,14 @@ Requests follow the active binding and belong to the method, module, task or tes
 + HTTP_CALLS Ruby:api.rb:method:Iterations.request -> external:route:/cleanup
 + USES_TYPE Ruby:api.rb:method:Iterations.request -> SQL:schema.sql:table:books
 - USES_TYPE Ruby:api.rb:method:Iterations.request -> SQL:schema.sql:table:notes
++ HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/users
++ HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/inspect
++ HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/create
++ HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/one
++ HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/two
++ HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:catalog
++ HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:users/all
+- HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/body-data
+- HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/metadata
+- HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:lookup
+- HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/fallback-data

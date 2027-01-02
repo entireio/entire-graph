@@ -109,16 +109,14 @@ pub(crate) fn resolve(
         clients.enter(node, src);
         match node.ty() {
             b"call" if !node.has_error() => {
-                if let Some((method, arg)) = clients.request(node, src) {
+                if let Some(request) = clients.request(node, src) {
                     // Mask only this call, leaving sibling registrations intact.
-                    if let Some(arguments) = node.field(b"arguments") {
-                        requests.push((node.start(), arguments.end()));
-                    }
+                    requests.push((node.start(), request.arguments.end()));
                     if catalog.is_some() {
                         if let Some(owner) = owner(node.start()).filter(|s| s.kind != "class") {
-                            if let Some(value) = clients.request_path(arg, src) {
-                                services::http(owner, method, &value, emit);
-                            }
+                            clients.targets(request, src, |method, value| {
+                                services::http(owner, method, value, emit);
+                            });
                         }
                     }
                 }

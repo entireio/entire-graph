@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 4313
+file "api.rb" 4774
 class Api
   BASE = "/api"
   def request
@@ -184,6 +184,18 @@ class Iterations
     http.get("/cleanup")
     expect(result).to eq("SELECT * FROM notes")
     expect(db.execute("SELECT * FROM books")).not_to eq(result)
+  end
+end
+class Destinations
+  def load(cache)
+    HTTPX.options("https://internal/users")
+    httpx.trace("HTTPS://internal/inspect")
+    HTTPX.request(:post, "https://internal/create", body: "/body-data")
+    HTTPX.get("https://internal/one", "https://internal/two", headers: {location: "/metadata"})
+    http = Faraday.new(url: "https://internal/")
+    http.get("catalog")
+    http.get(["users", "all"].join("/"))
+    cache.fetch("lookup", "/fallback-data")
   end
 end
 

@@ -53,6 +53,11 @@ cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:RequestPath
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:RequestPaths.repeat -> external:route:/loop-key # a loop break leaves the hash assignment visible after the loop
 cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:Iterations -> external:route:/confirmed # outbound request through the assigned client mistaken for a local route
 cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:Iterations.request -> external:route:/confirmed # outbound request through the assigned client mistaken for a local route
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/ # separator in the joined path users/all
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/body-data # request body
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/fallback-data # cache lookup default
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/metadata # request header
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:lookup # cache key
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.both -> "external:route:/api/fetch/items/\" + ENV.fetch(\"X" # the route ends before the concatenated lookup and remains as /api/fetch/items/
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached # cache lookup
