@@ -346,8 +346,10 @@ the reader passes them in, and most readers pass text without comments. So
 BigQuery, ClickHouse, Databricks, Db2, DuckDB, Hive, PostgreSQL, Redshift,
 Snowflake, SQLite, Teradata and Trino have no comments in these signatures.
 Everything else gets its first line, because the text goes on
-with a body. A reader that knows where a routine's header ends has to set the
-signature itself.
+with a body. A reader that knows where a routine's header ends calls
+`shared::sign_header`, so that another return type or parameter is a changed
+signature too. A body that starts on the first line stays in it. SQL Server
+procedures keep their first line, as on the production route.
 Only a function or procedure has parameters. `params` in `link/flows.rs` says so for
 all SQL, whether a reader or the grammar declared it. It would otherwise take the `a`
 of `CREATE VIEW v AS SELECT f(a)` for one and report a flow into `f`. The same holds

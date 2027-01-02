@@ -70,8 +70,11 @@ fn project(view: &mut BaseView, flavor: Flavor) {
     for d in graph.declarations {
         line += newlines(&view.src[cursor..d.start]);
         cursor = d.start;
-        view.declarations
-            .push(entity_at(view.src, d.start, d.end, line, d.kind, d.name));
+        let mut e = entity_at(view.src, d.start, d.end, line, d.kind, d.name);
+        if let Some(header) = d.header {
+            shared::sign_header(&mut e, view.src, header);
+        }
+        view.declarations.push(e);
     }
 }
 
@@ -832,6 +835,7 @@ struct Declaration {
     name: String,
     start: usize,
     end: usize,
+    header: Option<shared::Header>,
 }
 
 /// What the graph takes from a file.
@@ -1010,15 +1014,35 @@ impl Reader<'_> {
                     name: format!("{name}.{}", self.name(named)),
                     start: tokens[member.start].start,
                     end: tokens[close - 1].end,
+                    header: self.header(member.start..close),
                 });
             }
         }
+        let header = (kind == "function").then(|| self.header(0..tokens.len()));
         out.declarations.push(Declaration {
             kind,
             name,
             start,
             end,
+            header: header.flatten(),
         });
+    }
+
+    /// The header of the routine in these tokens.
+    fn header(&self, range: Range<usize>) -> Option<shared::Header> {
+        let Statement { tokens, events, .. } = self.statement;
+        let mut bodies = events.iter().filter(|e| e.mark == Mark::Body);
+        let body = bodies.find(|e| range.contains(&e.start))?.start;
+        if shared::plain_literal(self.text(body)) {
+            return None;
+        }
+        let before = body.checked_sub(1)?;
+        let word = self.text(before);
+        let connected = word.eq_ignore_ascii_case(b"AS") || word.eq_ignore_ascii_case(b"IS");
+        Some(shared::Header {
+            end: tokens[body - usize::from(connected)].start,
+            body: tokens[body].start,
+        })
     }
 
     /// The first place from `from` on for that many bytes on one line.

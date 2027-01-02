@@ -43,6 +43,8 @@ pub(super) enum Mark {
     Call,
     Alter,
     Name,
+    /// The body of a routine.
+    Body,
     Table,
     Index,
     View,
@@ -58,12 +60,12 @@ impl Mark {
     fn names(self) -> bool {
         !matches!(
             self,
-            Self::Scope | Self::Recursive | Self::Call | Self::Alter | Self::Member
+            Self::Scope | Self::Recursive | Self::Call | Self::Alter | Self::Member | Self::Body
         )
     }
 }
 
-const MARKS: [(&str, Mark); 20] = [
+const MARKS: [(&str, Mark); 21] = [
     ("scope", Mark::Scope),
     ("recursive", Mark::Recursive),
     ("cte", Mark::Cte),
@@ -76,6 +78,7 @@ const MARKS: [(&str, Mark); 20] = [
     ("call", Mark::Call),
     ("alter", Mark::Alter),
     ("name", Mark::Name),
+    ("body", Mark::Body),
     ("table", Mark::Table),
     ("index", Mark::Index),
     ("view", Mark::View),

@@ -862,3 +862,19 @@ fn a_bracket_never_reads_far() {
     let name = |size: usize| parts(&format!("[{}]", "a".repeat(size)), SqlServer).len();
     assert_eq!((name(128), name(1000), name(2000)), (1, 1, 0));
 }
+
+#[test]
+fn a_file_of_tests_is_the_one_that_the_library_means() {
+    for (path, tests) in [
+        ("schema.sql", false),
+        ("db/migrations/001_test_data.sql", false),
+        ("contests/schema.sql", false),
+        ("fixtures/schema.sql", true),
+        ("a/Fixtures/b/schema.sql", true),
+        ("db/orders_test.sql", true),
+        ("db/orders_spec.sql", true),
+        ("tests/schema.sql", true),
+    ] {
+        assert_eq!(test_file(path), tests, "{path}");
+    }
+}
