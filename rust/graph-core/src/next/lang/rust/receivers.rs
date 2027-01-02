@@ -238,6 +238,8 @@ pub(crate) struct Facts {
     /// Parsed bare function names, including calls with explicit type arguments.
     pub bare_calls: Vec<Range<usize>>,
     pub generic_paths: Vec<(Range<usize>, Range<usize>)>,
+    /// End offsets match symbol spans even when attributes precede the item.
+    pub generic_functions: Vec<usize>,
     /// Named field types keyed by the end of their declaration. Paths
     /// are resolved in the declaring module, including local use aliases.
     pub fields: Vec<(usize, TypeRef)>,
@@ -876,6 +878,7 @@ struct Syntax {
     bare_calls: Vec<PendingBare>,
     constant_receivers: HashMap<usize, usize>,
     generic_paths: Vec<(Range<usize>, Range<usize>)>,
+    generic_functions: Vec<usize>,
     standard_paths: Vec<(usize, Vec<String>, usize)>,
     fields: Vec<(usize, PendingReturn)>,
     tuple_fields: Vec<((usize, usize), PendingReturn)>,
@@ -925,6 +928,7 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
     let mut constants = HashMap::new();
     let mut generic_receivers = Vec::new();
     let mut generic_paths = Vec::new();
+    let mut generic_functions = Vec::new();
     let mut standard_paths = Vec::new();
     let mut variants = HashMap::<usize, std::collections::HashSet<String>>::new();
     let mut returns = Vec::new();
@@ -1110,6 +1114,9 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
                     cx.self_path = None;
                     cx.generics.clear();
                     cx.associated = Default::default();
+                }
+                if selected && n.field(b"type_parameters").is_some() {
+                    generic_functions.push(n.end());
                 }
                 cx.function = Some(n.start()..n.end());
                 cx.parameters = std::rc::Rc::new(
@@ -1331,6 +1338,7 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
         bare_calls,
         constant_receivers,
         generic_paths,
+        generic_functions,
         standard_paths,
         fields,
         tuple_fields,
@@ -1426,6 +1434,7 @@ pub(crate) fn facts(
         mut bare_calls,
         constant_receivers,
         mut generic_paths,
+        mut generic_functions,
         standard_paths,
         fields,
         tuple_fields,
@@ -1484,6 +1493,8 @@ pub(crate) fn facts(
     out.nonlocal_calls = nonlocal_calls;
     generic_paths.sort_unstable_by_key(|(_, name)| name.start);
     out.generic_paths = generic_paths;
+    generic_functions.sort_unstable();
+    out.generic_functions = generic_functions;
     out.macros = macros;
     let mut variant_sites: Vec<_> = variant_sites
         .into_iter()

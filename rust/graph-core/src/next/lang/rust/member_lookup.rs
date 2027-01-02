@@ -529,6 +529,16 @@ impl<'a> Calls<'a> {
             else {
                 continue;
             };
+            // A module path may also identify a namesake in another source
+            // tree. Explicit generic arguments rule out a non-generic item.
+            if !self.rust_facts(&to.file_path).is_some_and(|target| {
+                target
+                    .generic_functions
+                    .binary_search(&to.source_end_byte)
+                    .is_ok()
+            }) {
+                continue;
+            }
             // The receiver pass already owns resolved associated calls.
             if to.kind == "method" && self.rust_selected_factory_at(site.start).is_some() {
                 continue;

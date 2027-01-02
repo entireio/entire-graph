@@ -316,6 +316,26 @@ fn builtin_rust_qualified_generics_keep_targets_and_identifier_ranges() {
 }
 
 #[test]
+fn builtin_rust_qualified_generics_require_generic_declarations() {
+    let files = [
+        (
+            "src/lib.rs",
+            "mod helpers;\nfn raw() { helpers::r#load::<u8>(); }\nfn plain() { helpers::load::<u8>(); }\nfn ordinary() { helpers::load(); }\nfn valid() { helpers::r#pick::<3>(); }\n",
+        ),
+        ("src/helpers.rs", "pub fn load() {}\n#[inline]\npub fn pick<const N: usize>() {}\n"),
+    ];
+    assert!(calls_with_targets("Rust", false, &files, true).is_empty());
+    assert_eq!(
+        calls_with_targets("Rust", true, &files, true),
+        [
+            "ordinary CALLS load@src/helpers.rs".into(),
+            "valid CALLS pick@src/helpers.rs".into(),
+        ]
+        .into()
+    );
+}
+
+#[test]
 fn builtin_recursion_uses_the_input_family() {
     let source = "fn copy(n: u8) { if n > 0 { copy(n - 1); } }\n";
     for full in [false, true] {

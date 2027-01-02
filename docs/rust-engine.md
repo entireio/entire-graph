@@ -82,7 +82,9 @@ supplement the compatibility scan. Local value bindings hide module
 functions within their lexical scope. A raw call such as `r#load::<u8>()`
 can resolve to `load` while keeping the source position of the identifier.
 A qualified generic call keeps the resolved module target and its own
-identifier range. Macro operands use token trees to distinguish bare
+identifier range. The module lookup checks that the declaration has
+generic parameters before accepting explicit generic arguments.
+Macro operands use token trees to distinguish bare
 generic calls from qualified paths. C++ uses parsed
 invocations to distinguish calls from prototypes and hidden names.
 Each family uses its

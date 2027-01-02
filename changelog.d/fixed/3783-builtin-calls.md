@@ -13,3 +13,5 @@ constructor calls to unrelated packages that hid implicit runtime types.
 Rust and Rattle revisions refresh generic calls on typed constants and
 calls written with raw identifiers. Qualified generic calls keep their
 module target even when the caller defines a function with the same name.
+The revisions also prevent generic calls from selecting a module function
+with no generic parameters.
