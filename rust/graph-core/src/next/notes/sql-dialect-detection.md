@@ -309,6 +309,12 @@ another length than its input is ignored. With a `tables` hook the steps for
 undetermined files (`inline_data`, the blanking of a dialect's own comments and
 SQLite's trigger headers) do not run, so `rest` must be text the grammar can read.
 
+`shared::entity_at` builds a declaration. A table, a view and an index get their
+whole text as signature, as where the grammar reads them, so that a new column is a
+changed signature. Everything else gets its first line, because the text goes on
+with a body. A reader that knows where a routine's header ends has to set the
+signature itself.
+
 `prepared(src, dialect, in_do_block)` is now `prepare(src, dialect)`. The two
 `cfg_attr(..., expect(dead_code))` kinds on the workers' functions and the one on
 `BaseView::src` go as soon as something uses them, and the compiler says so.
