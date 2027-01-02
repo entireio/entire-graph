@@ -553,9 +553,9 @@ impl Reader<'_, '_> {
             } else if self.any(0, &["INSERT", "MERGE"]) && self.any(1, &["INTO", "OVERWRITE"]) {
                 // Snowflake: REFRESH USING (MERGE INTO SELF ...)
                 let scope = self.local.len();
-                self.local.push("SELF".to_owned());
+                self.enter("SELF".to_owned());
                 let write = self.write();
-                self.local.truncate(scope);
+                self.leave(scope);
                 write?;
             } else {
                 self.item_of_list()?;
