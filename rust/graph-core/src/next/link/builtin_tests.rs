@@ -570,6 +570,94 @@ fn builtin_kotlin_constructors_require_visible_declarations() {
 }
 
 #[test]
+fn builtin_implicit_members_precede_free_functions_across_files() {
+    for (lang, base, use_file, local, sources) in [
+        (
+            "Swift",
+            "Base.swift",
+            "Use.swift",
+            "func print(_ s: String) {}\nfunc copy() {}\nfunc run() { print(\"x\"); copy() }\n",
+            [
+                "class Base { func print(_ s: String) {}\n func copy() {} }",
+                "class Child: Base { func inherited() { print(\"x\"); copy() } }",
+            ],
+        ),
+        (
+            "Kotlin",
+            "Base.kt",
+            "Use.kt",
+            "fun print(s: String) {}\nfun copy() {}\nfun run() { print(\"x\"); copy() }\n",
+            [
+                "open class Base { fun print(s: String) {}\n fun copy() {} }",
+                "class Child: Base() { fun inherited() { print(\"x\"); copy() } }",
+            ],
+        ),
+    ] {
+        let combined = format!("{local}{}", sources[1]);
+        for full in [false, true] {
+            for together in [false, true] {
+                let remote = format!("{local}{}", sources[0]);
+                let files = if together {
+                    [(base, sources[0]), (use_file, combined.as_str())]
+                } else {
+                    [(base, remote.as_str()), (use_file, sources[1])]
+                };
+                let mut expected =
+                    BTreeSet::from(["run CALLS print".into(), "run CALLS copy".into()]);
+                if full {
+                    expected.insert("Child.inherited CALLS Base.print".into());
+                    expected.insert("Child.inherited CALLS Base.copy".into());
+                }
+                assert_eq!(
+                    calls(lang, full, &files),
+                    expected,
+                    "{lang} full={full} together={together}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn builtin_swift_nearest_visible_member_or_no_target() {
+    let files = [
+        ("Base.swift", "class Parent { func print(_ s: String) {} }\nclass Base: Parent { override func print(_ s: String) {}\nprivate func make() {} }"),
+        ("Extra.swift", "extension Base { func copy() {} }"),
+        ("Use.swift", r#"func print(_ s: String) {}
+func copy() {}
+func make() {}
+class Child: Base { func run() { print("x"); copy(); make() } }
+extension Base { func own() { print("y"); copy() } }
+class Missing: Unknown { func call() { print("z") } }
+"#),
+    ];
+    assert_eq!(calls("Swift", false, &files), BTreeSet::new());
+    assert_eq!(
+        calls("Swift", true, &files),
+        [
+            "Child.run CALLS Base.print",
+            "Child.run CALLS Base.copy",
+            "Child.run CALLS make",
+            "Base.own CALLS Base.print",
+            "Base.own CALLS Base.copy",
+        ]
+        .map(str::to_owned)
+        .into()
+    );
+    let ambiguous = [
+        ("One.swift", "class Base { func print(_ s: String) {} }"),
+        ("Two.swift", "class Base { func print(_ s: String) {} }"),
+        (
+            "Run.swift",
+            "func print(_ s: String) {}\nclass Child: Base { func run() { print(\"x\") } }",
+        ),
+    ];
+    for full in [false, true] {
+        assert!(calls("Swift", full, &ambiguous).is_empty());
+    }
+}
+
+#[test]
 fn builtin_swift_print_requires_a_receiver() {
     let log = r#"class Logger {
     func print(_ message: String) {}

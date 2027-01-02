@@ -56,16 +56,14 @@ a visible declaration or import. This compatibility set deliberately
 leaves lookup for other names such as `Integer` and `Thread` unchanged.
 Dart checks `print Error Map Object RegExp Set String` from `dart:core`
 in `next/lang/dart/bindings.rs` before considering unimported files.
-In `next/link/full_calls/direct.rs`, Kotlin deliberately reuses the union
-of the two former exclusion lists through `formerly_filtered`. This limits
-the change to previously dropped calls and constructors. Membership
-does not imply a Kotlin built-in. Kotlin checks package and import
-visibility for these names, including `close`, `print`, `println` and
-`Error`. Other names such as `shut` keep their previous lookup. A bare
-call can use a method on the caller’s own type or a resolved supertype.
-Swift checks the implicit receiver for methods on the two former lists.
-A bare `print` outside the declaring type cannot select an unrelated
-method. A visible free function remains callable.
+Kotlin checks package and import visibility for the two former exclusion
+lists in `next/link/full_calls/direct.rs`. Membership does not imply a
+Kotlin built-in. Swift and Kotlin rank bare calls to these names in
+`next/link/full_calls/implicit.rs`. A visible member on the implicit
+receiver takes precedence over a free function, even in another file.
+Full mode checks nearer declarations before more distant supertypes.
+Fast mode withholds the fallback when a base could supply the member.
+Ambiguous or unresolved receivers do not establish a target.
 Lua's `print` also requires a visible declaration.
 
 For C, `next/lang/c_family/views.rs` records internal linkage

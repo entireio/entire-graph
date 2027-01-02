@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 mod direct;
 #[path = "full_calls/hierarchy.rs"]
 mod hierarchy;
+#[path = "full_calls/implicit.rs"]
+mod implicit;
 #[path = "full_calls/scope_chain.rs"]
 mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};

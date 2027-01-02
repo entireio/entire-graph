@@ -40,7 +40,7 @@ mod swift;
 mod zig;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
-pub(super) use swift::swift_cases;
+pub(super) use swift::{is_static_method as swift_static, swift_cases};
 use variables::{Source, Variables};
 pub(in crate::edges) use zig::ZigSites;
 

@@ -94,10 +94,11 @@ impl Calls<'_> {
         let id = from.map_or(&self.source.id, |s| &s.id);
         let rules = bind::rules(lang);
         let methods = allow_methods || rules.methods;
+        let visible = self.implicit_candidates(from, name, allow_methods);
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
                 && self.direct_candidate(s)
-                && (allow_methods || self.swift_bare_candidate(from, s))
+                && visible(s)
                 && (methods || s.kind != "method")
                 && (rules.names != Names::Namespaced || !is_type(s))
                 && &s.id != id
@@ -154,8 +155,7 @@ impl Calls<'_> {
             .into_iter()
             .flatten()
             .copied()
-            .filter(eligible)
-            .filter(|s| allow_methods || self.kotlin_bare_candidate(from, s));
+            .filter(eligible);
         // Flow sites can spell qualified calls bare. Imports already name
         // their targets. Only filter the unbound direct-call candidates.
         let reaches = |s: &Symbol| {
@@ -226,7 +226,6 @@ impl Calls<'_> {
                     .flatten()
                     .copied()
                     .filter(eligible)
-                    .filter(|s| allow_methods || self.kotlin_bare_candidate(from, s))
                     .filter(|s| reaches(s));
                 if let Some(selection) = overloads::select(
                     policy,
@@ -480,9 +479,6 @@ impl Calls<'_> {
     /// TypeScript module or component never exposes its top-level names
     /// globally, but a classic script and a `declare global` block do. Builtins and undeclared names stay unresolved.
     fn unbound_visible(&self, from: Option<&Symbol>, s: &Symbol) -> bool {
-        if !self.kotlin_bare_candidate(from, s) {
-            return false;
-        }
         if s.file_path == self.source.path {
             return true;
         }
@@ -495,6 +491,13 @@ impl Calls<'_> {
             // Keep this compatibility change to newly admitted calls.
             // The package and import rules apply equally to functions
             // and constructors, including implicit runtime types.
+            "Kotlin"
+                if s.kind == "method"
+                    && crate::next::use_family("Kotlin")
+                    && crate::edges::resolver::formerly_filtered(&s.name) =>
+            {
+                true
+            }
             "Kotlin"
                 if crate::next::use_family("Kotlin")
                     && crate::edges::resolver::formerly_filtered(&s.name) =>

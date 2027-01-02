@@ -216,31 +216,6 @@ impl Calls<'_> {
         true
     }
 
-    // A Kotlin implicit import cannot be displaced by a method that
-    // needs a different receiver. Qualified calls have their own lookup.
-    pub(super) fn kotlin_bare_candidate(&self, from: Option<&Symbol>, to: &Symbol) -> bool {
-        if self.source.language != "Kotlin"
-            || to.kind != "method"
-            || !matches!(to.name.as_str(), "print" | "println")
-            || !crate::next::use_family("Kotlin")
-        {
-            return true;
-        }
-        let Some(caller) = from else { return false };
-        let owner = if is_type(caller) {
-            caller.id.as_str()
-        } else {
-            caller.container_id.as_str()
-        };
-        if owner.is_empty() || to.container_id.is_empty() {
-            return false;
-        }
-        owner == to.container_id.as_str()
-            || self
-                .hierarchy
-                .is_some_and(|index| index.extends(owner, &to.container_id))
-    }
-
     // Keep fast and full direct calls on the same declaration target.
     pub(super) fn direct_candidate(&self, s: &Symbol) -> bool {
         bind::rules(&s.language)
@@ -261,7 +236,6 @@ impl Calls<'_> {
         let methods = rules.methods;
         let eligible = |s: &&Symbol| {
             self.direct_candidate(s)
-                && self.swift_bare_candidate(from, s)
                 && (methods || s.kind != "method")
                 && (rules.names != Names::Namespaced || !is_type(s))
                 && &s.id != id
@@ -357,6 +331,8 @@ impl Calls<'_> {
                 }
                 continue;
             }
+            let visible = self.implicit_candidates(from, name, false);
+            let eligible = |s: &&Symbol| eligible(s) && visible(s);
             let mut add = |to: &Symbol, confidence: f64, reason: &str, resolution: &str| {
                 if callback_only && is_type(to) {
                     return;
@@ -462,8 +438,7 @@ impl Calls<'_> {
                 .into_iter()
                 .flatten()
                 .copied()
-                .filter(eligible)
-                .filter(|s| self.kotlin_bare_candidate(from, s));
+                .filter(eligible);
             if let Some(to) = local.next() {
                 // A captured or local parameter can hide a same-file class
                 // even when the file has no corresponding import.
