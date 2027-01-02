@@ -21,7 +21,7 @@ mod work;
 
 use expressions::List;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use work::{visit, Way, Work};
+use work::{visit, Slack, Way, Work};
 
 /// How names compare once their quotes are gone.
 #[derive(Clone, Copy, PartialEq)]
@@ -670,6 +670,20 @@ impl Out {
             far.is_none_or(|far| *far <= site.offset)
         });
     }
+
+    /// What was read again was found again.
+    fn once(&mut self) {
+        let mut sites: Vec<Found> = Vec::with_capacity(self.sites.len());
+        for site in self.sites.drain(..) {
+            let same = |s: &&Found| s.offset == site.offset;
+            let mut here = sites.iter().rev().take_while(same);
+            if !here.any(|s| (s.kind, &s.table, &s.alter) == (site.kind, &site.table, &site.alter))
+            {
+                sites.push(site);
+            }
+        }
+        self.sites = sites;
+    }
 }
 
 // A Databricks notebook saved as SQL has this comment between two statements.
@@ -703,6 +717,7 @@ fn read(spec: &Spec, text: &[u8]) -> Out {
     out.declarations.sort_by_key(|d| d.span.start);
     out.sites.sort_by_key(|s| s.offset);
     out.only_tables();
+    out.once();
     out.kept.sort_by_key(|k| k.start);
     out
 }
@@ -1074,7 +1089,9 @@ impl<'t, 'o> Reader<'t, 'o> {
 
     fn deeper(&mut self) -> Option<()> {
         self.depth += 1;
-        self.work.limited |= self.depth >= DEPTH;
+        if self.depth >= DEPTH {
+            self.limited();
+        }
         (self.depth < DEPTH).then_some(())
     }
 
@@ -3529,15 +3546,16 @@ impl<'t, 'o> Reader<'t, 'o> {
             return;
         }
         let sites = self.out.sites.len();
-        if self.nested(|r| r.literal(t)).is_none() {
+        let Some(slack) = self.nested(|r| r.literal(t)) else {
             self.depth -= 1;
             self.out.unread.push(self.base + t.end - 1);
             return;
-        }
-        self.keep_body(t, sites);
+        };
+        self.keep_body(t, sites, slack);
     }
 
-    fn literal(&mut self, t: Tok) -> Option<()> {
+    // Returns how many levels less around it would change nothing.
+    fn literal(&mut self, t: Tok) -> Option<usize> {
         let raw = self.bytes(t);
         let (width, after) = contents(self.spec, raw, t.kind);
         let mut text = raw[width..raw.len() - after].to_vec();
@@ -3572,23 +3590,26 @@ impl<'t, 'o> Reader<'t, 'o> {
             }
         }
         inner.leave(scope);
+        let slack = inner.work.slack.all();
         self.local = inner.local;
-        Some(())
+        Some(slack)
     }
 
     // Scripts
 
     fn script(&mut self) {
         let mut open = Vec::new();
+        let mut slack = Slack::default();
         while self.i < self.toks.len() {
             let at = self.i;
-            self.work.limited = false;
-            match self.step() {
+            slack.add(std::mem::take(&mut self.work.slack));
+            match self.step(false) {
                 Step::Open => open.push(at),
                 Step::Close => drop(open.pop()),
                 Step::Same => {}
             }
         }
+        self.work.slack.add(slack);
         // A block without an end is an error of the file.
         for at in open {
             self.keep(at, at + 1, false);
@@ -3607,16 +3628,15 @@ impl<'t, 'o> Reader<'t, 'o> {
     fn block(&mut self) -> Option<()> {
         self.deeper()?;
         let (outer, scope) = (self.blocks, self.local.len());
-        let (mut levels, mut limited) = (Vec::new(), None);
-        let end = loop {
+        let mut levels = Vec::new();
+        let (end, from) = loop {
             let level = self.level(outer);
-            if let Some(end) = self.known_end(&level) {
-                break end;
+            if let Some(known) = self.known_end(&level) {
+                break known;
             }
             if self.tok(0).is_none() {
-                break None;
+                break (None, 0);
             }
-            levels.push(level);
             // HPL/SQL: the body of a routine can be one statement.
             const MORE: &[&str] = &["DECLARE", "BEGIN"];
             let single = self.spec.procedural
@@ -3626,16 +3646,12 @@ impl<'t, 'o> Reader<'t, 'o> {
             if single {
                 self.declaring = false;
             }
-            if self.step_of_block() {
-                limited.get_or_insert(levels.len());
-            }
+            levels.push((level, self.step_of_block()));
             if self.blocks == outer && !self.declaring {
-                break Some(self.i);
+                break (Some(self.i), 0);
             }
         };
-        // The way through a statement that was too deep has to be tried again.
-        levels.drain(..limited.unwrap_or(0));
-        self.keep_end(levels, end);
+        self.keep_end(levels, end, from);
         self.blocks = outer;
         self.declaring = false;
         self.i = end?;
@@ -3647,7 +3663,7 @@ impl<'t, 'o> Reader<'t, 'o> {
 
     /// One statement, or the head of a block. An unreadable one is left to the
     /// grammar, without anything found in it.
-    fn step(&mut self) -> Step {
+    fn step(&mut self, in_block: bool) -> Step {
         let start = self.i;
         let (sites, declarations) = (self.out.sites.len(), self.out.declarations.len());
         let heading = self.heading.take();
@@ -3696,7 +3712,9 @@ impl<'t, 'o> Reader<'t, 'o> {
         }
         let declared = self.out.declarations.len() > declarations;
         // The grammar would spend all its time on a statement that is too deep.
-        self.keep(start, self.i, !declared && !self.work.limited);
+        let deep = self.too_deep(start, in_block);
+        self.keep(start, self.i, !declared && !deep);
+        self.reads_blocks_again();
         Step::Same
     }
 

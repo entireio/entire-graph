@@ -277,10 +277,19 @@ expression goes into `Out::scopes` with its range in the file, and
 in a procedure without `END` therefore hides nothing from the procedures after
 it. A test reads every script of up to five pieces with and without the memory.
 
-A failure that only the limit of
-depth caused is not remembered for blocks and their statements. Tests count work
-as visits to tokens: from 24 to 4,000 procedures without `END` cost between 460
-and 730 visits each.
+What the limit of depth cut short holds only where at least as many levels are
+around it. So each result also has the depth from which on it holds, and the text
+is read again where there are fewer levels, such as behind a procedure without
+`END`. That is at most once for each of the 128 depths. This goes for blocks,
+statements, literals and failed ways alike.
+
+A table found twice at one place counts once. A statement that was too deep in
+one block is hidden from the shared grammar when another block reads it again.
+Only the reading outside all blocks can leave it there.
+
+Tests count work as visits to tokens: from 24 to 4,000 procedures without `END`
+cost between 460 and 730 visits each. With a deep statement in each of them it is
+several times as much, and still in proportion to the text.
 
 ## Wiring
 

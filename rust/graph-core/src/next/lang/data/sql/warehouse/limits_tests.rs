@@ -313,7 +313,10 @@ fn a_sum_of_intervals_is_read_once() {
         let sql = "SELECT a + INTERVAL '1 day' + INTERVAL '2 day' FROM t;";
         assert!(!read(dialect, sql).1, "{dialect:?}");
         // The sum belongs to the interval only if its unit follows.
-        for (sum, flagged) in [("b + 1 DAY", false), ("b + 1", false), ("b + 1 c d", true)] {
+        for (sum, flagged) in [
+            ("b + 1 DAY", false),
+            ("b + INTERVAL 1 DAY", false),
+            ("b + interval DAY", false), ("b + 1", false), ("b + 1 c d", true)] {
             let sql = format!("SELECT INTERVAL {sum} FROM t;");
             assert_eq!(read(dialect, &sql).1, flagged, "{dialect:?} {sql}");
         }
@@ -411,7 +414,6 @@ CREATE VIEW v AS SELECT a FROM x;"
         found
             .iter_mut()
             .for_each(|f| *f = f.to_ascii_lowercase());
-        found.dedup();
         assert_eq!(found, ["5 read x", "6 read x", "8 read x"], "{dialect:?}");
     }
 }
@@ -428,12 +430,84 @@ fn what_is_remembered_changes_nothing() {
         "END;\n",
     ];
     for sql in super::super::shared::texts(&pieces, 5) {
-        // A statement that is read twice has its tables twice.
-        let read = || {
-            let mut found = uses(SqlDialect::Snowflake, &sql);
-            found.dedup();
-            found
-        };
+        let read = || uses(SqlDialect::Snowflake, &sql);
         assert_eq!(read(), work::without_memory(read), "{sql}");
+    }
+}
+
+/// Statements that hold `table` at some depth of their own.
+fn holders(dialect: SqlDialect) -> Vec<(&'static str, Box<dyn Fn(&str) -> String>)> {
+    let query = |levels: usize, table: &str| {
+        let (open, close) = ("(".repeat(levels), ")".repeat(levels));
+        format!("SELECT a FROM {open}SELECT a FROM {table}{close}")
+    };
+    let mut all: Vec<(_, Box<dyn Fn(&str) -> String>)> = vec![
+        ("query", Box::new(move |t| query(40, t) + ";\n")),
+        (
+            "type or call",
+            Box::new(move |t| format!("SELECT a::NUMBER + ({});\n", query(20, t))),
+        ),
+    ];
+    // $$ is a path in Hive, and a quoted body there is no SQL.
+    if matches!(dialect, SqlDialect::Snowflake | SqlDialect::Databricks) {
+        for levels in [1, 12, 40] {
+            let form = move |t: &str| format!("EXECUTE IMMEDIATE $${}$$;\n", query(levels, t));
+            all.push(("literal", Box::new(form)));
+        }
+        all.push((
+            "literal in a literal",
+            Box::new(move |t| {
+                let inner = query(12, t);
+                format!("EXECUTE IMMEDIATE $a$BEGIN EXECUTE IMMEDIATE $${inner}$$; END;$a$;\n")
+            }),
+        ));
+    }
+    all
+}
+
+// What the limit of depth cuts short inside many procedures without an end is
+// read again where fewer of them are around it, once at each depth at most.
+#[test]
+fn procedures_without_an_end_lose_no_table_to_the_limit() {
+    let assert_bounded = |dialect, form: &str, text: &dyn Fn(usize) -> String| {
+        for n in [150, 600] {
+            let text = text(n);
+            let (bytes, cost) = (text.len(), visits(dialect, &text));
+            assert!(cost < 250 * bytes, "{dialect:?} {form}: {cost} for {bytes}");
+        }
+    };
+    for dialect in ALL {
+        for (form, holder) in holders(dialect) {
+            for closed in [false, true] {
+                let text = |n: usize| {
+                    let one = |n| {
+                        let end = if closed && n % 2 == 1 { "END;\n" } else { "" };
+                        procedure(dialect, n) + &holder(&format!("u{n}")) + end
+                    };
+                    (0..n).map(one).collect::<String>()
+                };
+                let found = uses(dialect, &text(150)).join(" ").to_lowercase();
+                let found: std::collections::HashSet<_> = found.split(' ').collect();
+                let lost: Vec<_> = (0..150)
+                    .filter(|n| !found.contains(&*format!("u{n}")))
+                    .collect();
+                assert!(lost.is_empty(), "{dialect:?} {form} {closed}: {lost:?}");
+                assert_bounded(dialect, form, &text);
+            }
+        }
+        // The shared grammar does not get what is read again.
+        let left = |n: usize| {
+            let text: String = (0..n).map(|n| procedure(dialect, n)).collect();
+            let masked = super::super::prepare(text.as_bytes(), dialect).masked;
+            masked.iter().filter(|b| !b.is_ascii_whitespace()).count()
+        };
+        // One sign for each procedure, which marks the error.
+        assert!(left(600) <= left(150) + 450, "{dialect:?}");
+        // Too deep wherever it is read.
+        for deep in ["EXPLAIN\n".repeat(200), "SELECT (".repeat(200)] {
+            assert_bounded(dialect, "deep", &|n| {
+                (0..n).map(|n| procedure(dialect, n)).collect::<String>() + &deep
+            });
+        }
     }
 }

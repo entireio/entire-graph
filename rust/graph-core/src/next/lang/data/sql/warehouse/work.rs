@@ -42,6 +42,36 @@ pub(super) struct Place {
     scope: usize,
 }
 
+/// How many levels less there could be around the text being read without
+/// reading more of it. Past the limit of depth that is none, and what came of it
+/// does not hold where there are fewer levels.
+#[derive(Clone, Copy)]
+pub(super) struct Slack {
+    statement: usize,
+    /// In the blocks that the statement holds. If it fails, they are read again.
+    blocks: usize,
+}
+
+impl Default for Slack {
+    fn default() -> Self {
+        Self {
+            statement: usize::MAX,
+            blocks: usize::MAX,
+        }
+    }
+}
+
+impl Slack {
+    pub(super) fn add(&mut self, other: Self) {
+        self.statement = self.statement.min(other.statement);
+        self.blocks = self.blocks.min(other.blocks);
+    }
+
+    pub(super) fn all(self) -> usize {
+        self.statement.min(self.blocks)
+    }
+}
+
 /// A statement of a block, with all that can change how it reads.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct Start {
@@ -64,6 +94,8 @@ struct End {
     stops: Stops,
     names: usize,
     local: Vec<(String, usize)>,
+    /// It holds at this depth and below.
+    from: usize,
 }
 
 /// A token inside a block, and how many blocks are open there besides those
@@ -74,15 +106,18 @@ pub(super) type Level = (Start, i64);
 struct Body {
     sites: Vec<Found>,
     there: bool,
+    from: usize,
 }
 
 #[derive(Default)]
 pub(super) struct Work {
-    failed: HashSet<Attempt>,
+    /// With the depth from which on it fails.
+    failed: HashMap<Attempt, usize>,
     steps: HashMap<Start, End>,
     bodies: HashMap<usize, Body>,
     /// Where a block ends, from any statement in it. `None` if it never does.
-    ends: HashMap<Level, Option<usize>>,
+    /// Then the depth from which on nothing more is found on the way there.
+    ends: HashMap<Level, (Option<usize>, usize)>,
     /// The keys of `steps`, `ends` and `bodies` in the order they were read.
     steps_read: Vec<Start>,
     ends_read: Vec<Level>,
@@ -90,9 +125,9 @@ pub(super) struct Work {
     scopes_read: Vec<(usize, String)>,
     /// How many attempts are under way. One that fails takes back its tables.
     attempts: usize,
-    /// The statement being read went past the limit of depth. It may read well
-    /// where less is around it, so its failure is not remembered.
-    pub(super) limited: bool,
+    pub(super) slack: Slack,
+    /// The statements that were too deep somewhere.
+    deep: HashSet<usize>,
 }
 
 impl Reader<'_, '_> {
@@ -155,9 +190,48 @@ impl Reader<'_, '_> {
         }
     }
 
+    /// The limit of depth is reached.
+    pub(super) fn limited(&mut self) {
+        self.work.slack.statement = 0;
+    }
+
+    /// Whether the limit has changed how the statement at token `start` was
+    /// read. In a block that goes for its next reading too, because there can be
+    /// any number of them in blocks without an end, and a script has the last
+    /// word on each.
+    pub(super) fn too_deep(&mut self, start: usize, in_block: bool) -> bool {
+        if self.work.slack.statement < usize::MAX {
+            self.work.deep.insert(start);
+            return true;
+        }
+        in_block && self.work.deep.contains(&start)
+    }
+
+    /// The statement failed, and the blocks in it are read again in the block
+    /// around it. So their limits are not its own.
+    pub(super) fn reads_blocks_again(&mut self) {
+        self.work.slack.blocks = usize::MAX;
+    }
+
+    /// The depth from which on all holds that was read from this depth.
+    fn holds_from(&self) -> usize {
+        self.depth.saturating_sub(self.work.slack.all())
+    }
+
+    /// Something is not read again that holds from this depth on.
+    fn reuse(&mut self, from: usize) {
+        if from > 0 {
+            let slack = &mut self.work.slack.statement;
+            *slack = (self.depth - from).min(*slack);
+        }
+    }
+
     /// Whether this way failed here before.
-    pub(super) fn failed(&self, way: Way) -> bool {
-        !forgets() && self.work.failed.contains(&self.way(way))
+    pub(super) fn failed(&mut self, way: Way) -> bool {
+        let from = self.work.failed.get(&self.way(way)).copied();
+        let from = from.filter(|from| *from <= self.depth && !forgets());
+        self.reuse(from.unwrap_or(0));
+        from.is_some()
     }
 
     pub(super) fn place(&self) -> Place {
@@ -179,7 +253,7 @@ impl Reader<'_, '_> {
         self.slicing = place.slicing;
         self.in_pipe = place.in_pipe;
         self.local.truncate(place.scope);
-        self.work.failed.insert(self.way(way));
+        self.work.failed.insert(self.way(way), self.holds_from());
     }
 
     /// Whether `read` works here. Otherwise nothing is read.
@@ -191,13 +265,17 @@ impl Reader<'_, '_> {
         let (steps, ends) = (self.work.steps_read.len(), self.work.ends_read.len());
         let bodies = self.work.bodies_read.len();
         let scopes = self.work.scopes_read.len();
+        let around = std::mem::take(&mut self.work.slack);
         self.work.attempts += 1;
         let read = read(self).is_some();
         self.work.attempts -= 1;
+        if !read {
+            self.back(way, place);
+        }
+        self.work.slack.add(around);
         if read {
             return true;
         }
-        self.back(way, place);
         self.out.sites.truncate(sites);
         // Their tables are gone, so these have to be read again.
         for start in self.work.steps_read.drain(steps..) {
@@ -219,19 +297,26 @@ impl Reader<'_, '_> {
 
     /// Whether the tables in the literal `t` are known, which then are found.
     pub(super) fn knows_body(&mut self, t: Tok) -> bool {
-        let Some(body) = self.work.bodies.get_mut(&t.start).filter(|_| !forgets()) else {
+        let depth = self.depth;
+        let known = self.work.bodies.get_mut(&t.start);
+        let Some(body) = known.filter(|body| body.from <= depth && !forgets()) else {
             return false;
         };
+        let from = body.from;
         if !body.there {
             body.there = true;
             self.out.sites.extend(body.sites.iter().cloned());
             self.work.bodies_read.push(t.start);
         }
+        self.reuse(from);
         true
     }
 
-    /// Remember that the literal `t` gave the tables from `sites` on.
-    pub(super) fn keep_body(&mut self, t: Tok, sites: usize) {
+    /// Remember that the literal `t` gave the tables from `sites` on, read with
+    /// this slack.
+    pub(super) fn keep_body(&mut self, t: Tok, sites: usize, slack: usize) {
+        let from = self.depth.saturating_sub(slack);
+        self.reuse(from);
         let kept = if self.work.attempts > 0 {
             self.out.sites[sites..].to_vec()
         } else {
@@ -240,6 +325,7 @@ impl Reader<'_, '_> {
         let body = Body {
             sites: kept,
             there: true,
+            from,
         };
         self.work.bodies.insert(t.start, body);
         self.work.bodies_read.push(t.start);
@@ -263,26 +349,40 @@ impl Reader<'_, '_> {
         (self.start(), self.blocks as i64 - outer as i64)
     }
 
-    /// The end of the block, if it was read from here before.
-    pub(super) fn known_end(&self, level: &Level) -> Option<Option<usize>> {
-        let end = self.work.ends.get(level).filter(|_| !forgets());
-        end.copied()
+    /// The end of the block, if it was read from here before, and the depth from
+    /// which on that holds.
+    pub(super) fn known_end(&self, level: &Level) -> Option<(Option<usize>, usize)> {
+        let end = self.work.ends.get(level).copied();
+        end.filter(|(_, from)| *from <= self.depth && !forgets())
     }
 
-    /// Remember where a block ended that was read through `levels`.
-    pub(super) fn keep_end(&mut self, levels: Vec<Level>, end: Option<usize>) {
-        for level in levels {
+    /// Remember where a block ended that was read through `levels`, each with
+    /// the depth from which on its statement holds. The last ones hold from
+    /// `from` on.
+    pub(super) fn keep_end(
+        &mut self,
+        levels: Vec<(Level, usize)>,
+        end: Option<usize>,
+        mut from: usize,
+    ) {
+        for (level, holds) in levels.into_iter().rev() {
+            from = from.max(holds);
             self.work.ends_read.push(level.clone());
-            self.work.ends.insert(level, end);
+            self.work.ends.insert(level, (end, from));
+        }
+        if end.is_some() && from > 0 {
+            let slack = &mut self.work.slack.blocks;
+            *slack = (self.depth - from).min(*slack);
         }
     }
 
     /// A statement of a block. When a statement around it fails, the reader
-    /// returns to its first semicolon and comes here again. Whether the limit of
-    /// depth cut it short.
-    pub(super) fn step_of_block(&mut self) -> bool {
+    /// returns to its first semicolon and comes here again. Returns the depth from
+    /// which on the statement holds.
+    pub(super) fn step_of_block(&mut self) -> usize {
         let start = self.start();
-        if let Some(end) = self.work.steps.get(&start).filter(|_| !forgets()) {
+        let known = self.work.steps.get(&start);
+        if let Some(end) = known.filter(|end| end.from <= self.depth && !forgets()) {
             self.i = end.at;
             self.declaring = end.declaring;
             self.package = end.package;
@@ -294,14 +394,13 @@ impl Reader<'_, '_> {
                 Step::Close => self.blocks -= 1,
                 Step::Same => {}
             }
-            return false;
+            return end.from;
         }
         let scope = self.local.len();
-        let around = std::mem::take(&mut self.work.limited);
-        let step = self.step();
-        if std::mem::replace(&mut self.work.limited, around) {
-            return true;
-        }
+        let around = std::mem::take(&mut self.work.slack);
+        let step = self.step(true);
+        let from = self.holds_from();
+        self.work.slack = around;
         let end = End {
             at: self.i,
             step,
@@ -310,10 +409,11 @@ impl Reader<'_, '_> {
             stops: self.stops,
             names: self.names,
             local: self.local[scope.min(self.local.len())..].to_vec(),
+            from,
         };
         self.work.steps_read.push(start.clone());
         self.work.steps.insert(start, end);
-        false
+        from
     }
 }
 

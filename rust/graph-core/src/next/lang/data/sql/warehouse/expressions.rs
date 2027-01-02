@@ -636,16 +636,28 @@ impl Reader<'_, '_> {
         if self.failed(Way::Amount) {
             return;
         }
-        let place = self.place();
-        while self.operator(false) == Some(true) {
-            let read = self.nested(Self::operand).is_some();
+        let mut places = vec![self.place()];
+        let unit = loop {
+            if self.operator(false) != Some(true) {
+                break self.any(0, UNITS);
+            }
+            // Another interval has a unit of its own, and no number of units is a
+            // sum with an interval. Here `interval` can also be a column.
+            let interval = self.is(0, "INTERVAL")
+                && !self.any(1, UNITS)
+                && (self.kind(1).is_some_and(|k| k != Kind::Mark) || self.mark(1, b'('));
+            let read = !interval && self.nested(Self::operand).is_some();
             // The rest of this sum may be known to have no unit.
             if !read || self.failed(Way::Amount) {
-                return self.back(Way::Amount, place);
+                break false;
             }
-        }
-        if !self.any(0, UNITS) {
-            self.back(Way::Amount, place);
+            places.push(self.place());
+        };
+        if !unit {
+            // The sum has the same end from each of its parts.
+            for place in places.into_iter().rev() {
+                self.back(Way::Amount, place);
+            }
         }
     }
 
