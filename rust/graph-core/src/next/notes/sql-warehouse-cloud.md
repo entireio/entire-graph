@@ -249,6 +249,16 @@ escapes or `LIMIT 1 LIMIT 1`. The rest break rules of meaning.
 
 Damaged copies caused no panic and kept every offset.
 
+## Limits
+
+A reader that can reach itself counts its depth and gives up at 128 levels, with
+a diagnostic for the statement. This covers queries, expressions, types and
+blocks, and every statement that holds another: `EXPLAIN`, `PREPARE`,
+`CREATE TASK ... AS`, Hive's scheduled queries, `IF a IF b` and handlers,
+Snowflake's `WITH p AS PROCEDURE`, nested writes, `FLOW AUTO CDC`, chained
+`AT TIME ZONE`, `COLLATE @a` and `INTERVAL -`. SQL in a literal goes on from the
+depth around it. Lists such as `DECLARE a INT, b INT` have no limit.
+
 ## Wiring
 
 Each dialect has a `PIPELINE` and a `RULES` in its own file, and one line each in
