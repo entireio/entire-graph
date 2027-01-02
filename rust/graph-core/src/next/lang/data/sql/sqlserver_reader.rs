@@ -853,11 +853,24 @@ impl<'a> Script<'a> {
         if i == body.start {
             return self.begins(i, end);
         }
-        // Where a query could end, a keyword begins a statement unless the query
-        // goes on after it. Elsewhere it has to be certain.
-        !self.column(i, body)
-            && (self.begins(i, end)
-                || !body.list && !self.awaits_value(i) && !self.goes_on(i + 1, end))
+        if self.column(i, body) {
+            return false;
+        }
+        // On a line of its own, a keyword begins a statement where the query could
+        // end, unless the query goes on after it. Elsewhere it has to be certain.
+        let fresh = self.fresh(i);
+        match self.awaits_value(i) {
+            true if !fresh => self.defines(i, end),
+            true => self.begins(i, end),
+            false => self.begins(i, end) || fresh && !body.list && !self.goes_on(i + 1, end),
+        }
+    }
+
+    /// Whether a new line begins at `i`, or a semicolon is before it.
+    fn fresh(&self, i: usize) -> bool {
+        i == 0
+            || self.punct(i - 1, b';')
+            || self.src[self.toks[i - 1].end..self.toks[i].start].contains(&b'\n')
     }
 
     /// Whether the SELECT or WITH at `i` writes a table. No view does, so this
@@ -879,7 +892,8 @@ impl<'a> Script<'a> {
     /// Whether a query goes on at `i`, after a word that it uses as a name.
     fn goes_on(&self, i: usize, end: usize) -> bool {
         i >= end
-            || self.kind(i) == Some(Kind::Punct) && !matches!(self.text(i), b"(" | b":" | b"{")
+            || self.kind(i) == Some(Kind::Punct)
+                && !matches!(self.text(i), b"(" | b")" | b":" | b"{")
             || self.any(
                 i,
                 &[
@@ -938,8 +952,7 @@ impl<'a> Script<'a> {
         };
         // Without a comma before it, the keyword is a column only on the line of
         // the query. A statement mostly has a line of its own.
-        let listed = self.awaits_value(i)
-            || !self.src[self.toks[i - 1].end..self.toks[i].start].contains(&b'\n');
+        let listed = self.awaits_value(i) || !self.fresh(i);
         body.list && listed && (self.is(next, "from") || self.punct(next, b','))
     }
 
@@ -963,9 +976,7 @@ impl<'a> Script<'a> {
     /// words have no other meaning. After a mistake, the keyword alone is no
     /// proof: `IF(a = 1, 2, 3)` in a query is a damaged IIF.
     fn begins(&self, i: usize, end: usize) -> bool {
-        self.any(i, &["create", "alter", "drop", "truncate"]) && self.any(i + 1, OBJECTS)
-            || self.created_table(i).is_some()
-            || self.is(i, "create") && self.index(i, end).is_some()
+        self.defines(i, end)
             || self.names_target(i, end)
             || self.opens_block(i) && (self.any(i + 1, &["try", "atomic"]) || self.starts(i + 1))
             || self
@@ -973,6 +984,15 @@ impl<'a> Script<'a> {
                     stop >= end || self.punct(stop, b';') || self.query(stop) || self.starts(stop)
                 })
                 .is_ok()
+    }
+
+    /// Whether the words at `i` define an object or change a table, and mean
+    /// nothing else even in the middle of a line.
+    fn defines(&self, i: usize, end: usize) -> bool {
+        self.any(i, &["create", "alter", "drop", "truncate"]) && self.any(i + 1, OBJECTS)
+            || self.created_table(i).is_some()
+            || self.is(i, "create") && self.index(i, end).is_some()
+            || self.any(i, &["insert", "update", "delete"]) && self.names_target(i, end)
     }
 
     /// Whether a data change or EXEC begins at `i` and names what it is for. It
@@ -999,7 +1019,7 @@ impl<'a> Script<'a> {
                     )
             }
             _ if self.is(i, "update") => self.is(next, "set"),
-            _ => self.is(i, "delete") && self.is(i + 1, "from"),
+            _ => self.is(i, "delete") && (self.is(i + 1, "from") || self.is(next, "where")),
         }
     }
 

@@ -1404,3 +1404,36 @@ fn a_keyword_that_the_query_waits_for_stays_in_the_view() {
         assert!(!errors.is_empty(), "{sql}");
     }
 }
+
+#[test]
+fn a_keyword_in_the_line_of_a_query_does_not_end_it() {
+    for query in [
+        "SELECT o.id FROM dbo.O o JOIN dbo.L update l ON l.id = o.id",
+        "SELECT o.id FROM dbo.L JOIN delete dbo.L JOIN dbo.O o ON 1=1",
+    ] {
+        let sql = format!("CREATE VIEW dbo.v AS {query}");
+        let (_, found, errors) = outline(&sql);
+        assert!(
+            found.iter().all(|edge| edge.starts_with("USES dbo.v ")),
+            "{sql}: {found:?}"
+        );
+        assert!(
+            found.contains(&"USES dbo.v dbo.L".to_string()),
+            "{sql}: {found:?}"
+        );
+        assert!(!errors.is_empty(), "{sql}");
+    }
+    let sql = "CREATE FUNCTION dbo.f() RETURNS TABLE AS RETURN kill SELECT id FROM dbo.O";
+    assert_eq!(outline(sql).1, ["USES dbo.f dbo.O"]);
+    // A change that names its table is a statement even so.
+    for next in ["DELETE dbo.L WHERE id = , 1", "UPDATE dbo.L SET id = , 1"] {
+        let sql = format!("CREATE VIEW dbo.v AS SELECT id FROM dbo.O {next}");
+        assert_eq!(
+            outline(&sql).1,
+            ["USES a.sql dbo.L", "USES dbo.v dbo.O"],
+            "{sql}"
+        );
+    }
+    let sql = "CREATE VIEW dbo.v AS SELECT id FROM dbo.O\nINSERT ) INTO dbo.L (id) VALUES (1)";
+    assert_eq!(outline(sql).1, ["USES a.sql dbo.L", "USES dbo.v dbo.O"]);
+}
