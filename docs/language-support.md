@@ -924,7 +924,9 @@ array or slice. A position can come from a `usize` field, tuple slot,
 dereferenced reference, constant, function result, arithmetic on known
 positions, range loop or the counter in an enumerated loop. The resolver
 follows non-generic type aliases in the same file, including aliases in a
-container and associated types declared by the enclosing impl. A standard
+container and associated types declared by the enclosing impl. It follows
+visible imports and re-exports of constants, functions and types within
+the file. Conflicting bindings leave the call unresolved. A standard
 collection's length and an element of a `usize` array or slice also supply
 positions. Reassignment preserves a local's type. The index can come from
 another collection because bounds affect whether the call runs, while the

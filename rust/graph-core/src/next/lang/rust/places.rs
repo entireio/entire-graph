@@ -166,7 +166,7 @@ pub(crate) enum Index {
 }
 
 /// A name in the value namespace, shared by receivers and subscripts.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Binding {
     Local(usize),
     Declared(usize),
@@ -179,6 +179,58 @@ struct ValueItem {
     binding: Binding,
     // None is private, an empty path is public and a path restricts pub(in ...).
     visibility: Option<Vec<String>>,
+}
+
+pub(super) fn visibility(n: Node, src: &[u8]) -> Option<Vec<String>> {
+    n.children()
+        .into_iter()
+        .find(|c| c.ty() == b"visibility_modifier")
+        .map(|v| {
+            v.children()
+                .into_iter()
+                .find_map(|p| segments(p, src))
+                .unwrap_or_default()
+        })
+}
+
+impl Scope {
+    pub(super) fn record_use(&mut self, n: Node, argument: Node, src: &[u8]) {
+        let start = self.globs.len();
+        collect_uses(
+            argument,
+            src,
+            &mut self.uses,
+            &mut self.globs,
+            &mut self.anonymous,
+        );
+        if let Some(path) = visibility(n, src) {
+            self.exported_globs
+                .extend((start..self.globs.len()).map(|i| (i, path.clone())));
+            let mut names = HashMap::new();
+            uses(argument, src, &mut names, &mut Vec::new());
+            self.exported
+                .extend(names.into_keys().map(|name| (name, path.clone())));
+        }
+    }
+}
+
+impl Scopes<'_> {
+    // Check access at each import edge, in the scope that wrote it.
+    pub(super) fn visible(
+        &self,
+        scope: usize,
+        from: usize,
+        path: Option<&Vec<String>>,
+        depth: u8,
+    ) -> bool {
+        if self.within(from, scope) {
+            return true;
+        }
+        let Some(path) = path else { return false };
+        path.is_empty()
+            || path == &["crate"]
+            || matches!(self.resolve(scope, path, depth + 1, false), Found::Module(m) if self.within(from, m))
+    }
 }
 
 impl Index {
@@ -1429,16 +1481,7 @@ impl Places {
                     }
                     _ => Binding::Other,
                 };
-                let visibility = n
-                    .children()
-                    .into_iter()
-                    .find(|c| c.ty() == b"visibility_modifier")
-                    .map(|v| {
-                        v.children()
-                            .into_iter()
-                            .find_map(|p| segments(p, src))
-                            .unwrap_or_default()
-                    });
+                let visibility = visibility(n, src);
                 self.value_items
                     .entry(cx.scope)
                     .or_default()
@@ -2326,46 +2369,44 @@ impl Places {
         scope: usize,
         from: usize,
         name: &str,
+        depth: u8,
     ) -> Option<Binding> {
-        let declared = |at, name: &str| {
-            let item = items.get(&at)?.get(name)?;
-            if at == from || scopes.within(from, at) {
-                return Some(item.binding);
-            }
-            // A glob cannot import another module's private declarations.
-            let path = item.visibility.as_ref()?;
-            if path.is_empty() || path == &["crate"] {
-                return Some(item.binding);
-            }
-            scopes.steps.set(0);
-            match scopes.resolve(at, path, 0, false) {
-                Found::Module(m) => scopes.within(from, m).then_some(item.binding),
-                _ => Some(Binding::Other),
-            }
-        };
-        if let Some(item) = declared(scope, name) {
-            return Some(item);
+        scopes.steps.set(scopes.steps.get() + 1);
+        if depth > super::MAX_DEPTH || scopes.steps.get() > super::MAX_STEPS {
+            return Some(Binding::Other);
+        }
+        if let Some(item) = items.get(&scope).and_then(|values| values.get(name)) {
+            return scopes
+                .visible(scope, from, item.visibility.as_ref(), depth)
+                .then_some(item.binding);
         }
         let block = &scopes.scopes[scope];
-        let resolve = |path: &[String]| {
-            scopes.steps.set(0);
-            scopes.resolve(scope, path, 0, false)
+        let follow = |module, original: &str| {
+            Self::item_at(items, variants, scopes, module, scope, original, depth + 1)
         };
         if let Some(path) = block.uses.get(name) {
-            if !block.exported.contains(name) && !scopes.within(from, scope) {
+            if !scopes.visible(scope, from, block.exported.get(name), depth) {
                 return None;
             }
             let Some((original, parent)) = path.as_ref().and_then(|p| p.split_last()) else {
                 return Some(Binding::Other);
             };
-            let Found::Module(m) = resolve(parent) else {
+            let module = if parent.is_empty() {
+                block.module
+            } else if let Found::Module(m) = scopes.resolve(scope, parent, depth + 1, true) {
+                m
+            } else {
                 return Some(Binding::Other);
             };
-            if let Some(item) = declared(m, original) {
-                return Some(item);
+            if let Some(binding) = follow(module, original) {
+                return Some(binding);
             }
-            // A type-only import leaves the value namespace intact.
-            if !scopes.scopes[m].items.contains_key(original) {
+            // Only a known type-only import leaves the value namespace
+            // free. A missing, ambiguous or cyclic name hides outer values.
+            if !matches!(
+                scopes.member(module, original, depth + 1, true, scope),
+                Some(Found::Type(_) | Found::Module(_) | Found::Alias(_))
+            ) {
                 return Some(Binding::Other);
             }
         }
@@ -2374,31 +2415,24 @@ impl Places {
             return Some(Binding::Other);
         }
         for (i, path) in block.globs.iter().enumerate() {
-            if !block.exported_globs.contains(&i) && !scopes.within(from, scope) {
+            if !scopes.visible(scope, from, block.exported_globs.get(&i), depth) {
                 continue;
             }
-            // A wildcard supplies no binding by itself. Require a matching
-            // exported value before hiding an enclosing local.
-            let item = match resolve(path) {
-                Found::Module(m) => {
-                    let source = &scopes.scopes[m];
-                    if source.uses.contains_key(name)
-                        && (source.exported.contains(name) || scopes.within(scope, m))
-                    {
-                        return Some(Binding::Other);
-                    }
-                    declared(m, name)
-                }
+            let item = match scopes.resolve(scope, path, depth + 1, false) {
+                Found::Module(m) if m != scope => follow(m, name),
                 Found::Type(TypeRef::Here { end, .. }) => {
                     variants.get(&end).and_then(|v| v.get(name)).copied()
                 }
                 _ => None,
             };
             if let Some(item) = item {
-                if found.replace(item).is_some() {
+                if found.replace(item).is_some_and(|old| old != item) {
                     return Some(Binding::Other);
                 }
             }
+        }
+        if scopes.steps.get() > super::MAX_STEPS {
+            return Some(Binding::Other);
         }
         found
     }
@@ -2530,6 +2564,7 @@ impl Places {
                 module,
                 q.scope,
                 name,
+                0,
             );
             let root = match (q.call, binding) {
                 (true, Some(Binding::Function(end))) => self.returned(end).map(Root::Returned),
@@ -2584,6 +2619,7 @@ impl Places {
                 if let Some(i) = local.filter(|&i| self.locals[i].scope == at) {
                     return Some(Binding::Local(i));
                 }
+                scopes.steps.set(0);
                 if let Some(item) = Self::item_at(
                     &self.value_items,
                     &self.variant_values,
@@ -2591,6 +2627,7 @@ impl Places {
                     at,
                     at,
                     name,
+                    0,
                 ) {
                     return Some(item);
                 }

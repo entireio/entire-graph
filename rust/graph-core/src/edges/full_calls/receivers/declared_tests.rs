@@ -8112,3 +8112,76 @@ fn rust_loop_unknown_edition_bounds_each_interpretation_independently() {
         ]
     );
 }
+
+#[test]
+fn rust_loop_reexports_follow_visible_declarations_in_both_namespaces() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+mod pos {
+    pub type Offset = usize;
+    pub const I: Offset = 0;
+    pub fn slot() -> Offset { I }
+}
+mod api { pub use crate::pos::{I, Offset, slot}; }
+mod named { pub use super::api::{I as AT, slot as pick, Offset as Index}; }
+mod middle { pub use crate::named::*; }
+mod facade { pub use crate::middle::*; }
+mod left { pub use crate::api::I; }
+mod right { pub use crate::pos::I; }
+mod private { use crate::pos::I; }
+mod outer {
+    pub mod limited { pub(super) use crate::pos::I; }
+    pub fn inside(xs: &[Box<dyn super::Tick>]) { xs[limited::I].tick(); }
+}
+use api::I;
+fn direct(xs: &[Box<dyn Tick>]) { xs[I].tick(); }
+fn grouped(xs: &[Box<dyn Tick>]) { use named::{AT as P, pick}; xs[P + pick()].tick(); }
+fn qualified(xs: &[Box<dyn Tick>]) { xs[facade::AT].tick(); }
+fn function(xs: &[Box<dyn Tick>]) { xs[facade::pick()].tick(); }
+fn typed(xs: &[Box<dyn Tick>], i: facade::Index) { xs[i].tick(); }
+fn glob(xs: &[Box<dyn Tick>]) { use facade::*; xs[AT].tick(); }
+fn same(xs: &[Box<dyn Tick>]) { use left::*; use right::*; xs[I].tick(); }
+fn via_type(xs: &[Box<dyn Tick>], i: usize) { { use named::Index as i; xs[i].tick(); } }
+fn hidden(xs: &[Box<dyn Tick>]) { xs[private::I].tick(); }
+fn outside(xs: &[Box<dyn Tick>]) { xs[outer::limited::I].tick(); }
+fn shadow(xs: &[Box<dyn Tick>]) { const I: std::ops::RangeFull = ..; xs[I].tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        [
+            "direct",
+            "function",
+            "glob",
+            "grouped",
+            "inside",
+            "qualified",
+            "same",
+            "typed",
+            "via_type"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_value_reexports_stop_at_cycles_and_conflicting_bindings() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+mod number { pub const N: usize = 0; pub fn slot() -> usize { N } }
+mod span { pub const N: std::ops::RangeFull = ..; pub fn slot() -> std::ops::RangeFull { N } }
+mod clash { pub use crate::number::*; pub use crate::span::*; }
+mod a { pub use crate::b::N; }
+mod b { pub use crate::a::N; }
+mod unresolved { pub use other::N; }
+mod select { pub use crate::span::*; pub use crate::number::N; }
+fn selected(xs: &[Box<dyn Tick>]) { xs[select::N].tick(); }
+fn ambiguous(xs: &[Box<dyn Tick>]) { xs[clash::N].tick(); }
+fn function(xs: &[Box<dyn Tick>]) { use clash::slot; xs[slot()].tick(); }
+fn cycle(xs: &[Box<dyn Tick>], n: usize) { { use a::N as n; xs[n].tick(); } }
+fn unknown(xs: &[Box<dyn Tick>], n: usize) { { use unresolved::N as n; xs[n].tick(); } }
+fn ranged(xs: &[Box<dyn Tick>]) { use span::N; xs[N].tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        ["selected"]
+    );
+}

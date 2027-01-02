@@ -352,12 +352,12 @@ impl Facts {
 type SelfPath = Option<(usize, Vec<String>)>;
 
 /// A name a scope declares directly.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Item {
     /// A struct, enum, union or trait, ending at this offset.
     Type(usize),
     /// Alias declaration location, kept distinct from a nominal type.
-    Alias(usize),
+    Alias(usize, Option<Vec<String>>),
     /// An inline module and its scope.
     Inline(usize),
     /// `mod m;`: a module in a file of its own.
@@ -381,15 +381,13 @@ struct Scope {
     globs: Vec<Vec<String>>,
     /// Underscore imports bring traits into scope without binding a name.
     anonymous: Vec<Vec<String>>,
-    /// The names of `uses`, and the positions of `globs`, a `pub` of any
-    /// extent re-exports. Another import is seen only in this module and
-    /// the ones inside it.
-    exported: HashSet<String>,
-    exported_globs: HashSet<usize>,
+    // Visibility of re-exports, keyed by name or position in globs.
+    exported: HashMap<String, Vec<String>>,
+    exported_globs: HashMap<usize, Vec<String>>,
 }
 
 /// What a path resolves to.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum Found {
     Type(TypeRef),
     Alias(usize),
@@ -495,8 +493,8 @@ impl Scopes<'_> {
         }
     }
 
-    /// `globs` says whether glob imports are followed; never inside the
-    /// resolution of a glob import, which keeps the search linear.
+    /// Disable glob lookup while resolving a glob's own source path.
+    /// Re-exported names share the depth and step limits of this lookup.
     fn resolve(&self, scope: usize, segments: &[String], depth: u8, globs: bool) -> Found {
         let Some((head, rest)) = segments.split_first() else {
             return Found::Unknown;
@@ -528,7 +526,7 @@ impl Scopes<'_> {
                 }
                 (at @ (Found::Module(_) | Found::Outside(..)), "self") => at,
                 (Found::Module(m), _) => self
-                    .member(m, segment, depth, globs)
+                    .member(m, segment, depth, globs, scope)
                     .unwrap_or(Found::Unknown),
                 (Found::Outside(root, path), _) => self.step_outside(root, path, segment, last),
                 // A type's associated item, or nothing the tree can tell.
@@ -556,7 +554,7 @@ impl Scopes<'_> {
             }
         }
         for &s in &chain {
-            if let Some(found) = self.member(s, name, depth, globs) {
+            if let Some(found) = self.member(s, name, depth, globs, scope) {
                 return found;
             }
         }
@@ -565,7 +563,17 @@ impl Scopes<'_> {
 
     /// `name` declared or imported directly in `scope`, or brought in by one
     /// of its glob imports.
-    fn member(&self, scope: usize, name: &str, depth: u8, globs: bool) -> Option<Found> {
+    fn member(
+        &self,
+        scope: usize,
+        name: &str,
+        depth: u8,
+        globs: bool,
+        from: usize,
+    ) -> Option<Found> {
+        if depth > MAX_DEPTH || self.steps.get() > MAX_STEPS {
+            return Some(Found::Unknown);
+        }
         let s = &self.scopes[scope];
         if let Some(item) = s.items.get(name) {
             return Some(match *item {
@@ -583,11 +591,19 @@ impl Scopes<'_> {
                     }
                     None => Found::Unknown,
                 },
-                Item::Alias(end) => Found::Alias(end),
+                Item::Alias(end, ref path) => {
+                    if !self.visible(scope, from, path.as_ref(), depth) {
+                        return None;
+                    }
+                    Found::Alias(end)
+                }
                 Item::Ambiguous => Found::Unknown,
             });
         }
         if let Some(path) = s.uses.get(name) {
+            if !self.visible(scope, from, s.exported.get(name), depth) {
+                return None;
+            }
             return Some(match path {
                 Some(path) => self.resolve(scope, path, depth + 1, globs),
                 None => Found::Unknown,
@@ -602,20 +618,22 @@ impl Scopes<'_> {
         let mut outside = Vec::new();
         let mut external = Vec::new();
         let mut unknown = false;
-        for glob in &s.globs {
+        for (i, glob) in s.globs.iter().enumerate() {
+            if self.steps.get() > MAX_STEPS {
+                return Some(Found::Unknown);
+            }
+            if !self.visible(scope, from, s.exported_globs.get(&i), depth) {
+                continue;
+            }
             match self.resolve(scope, glob, depth + 1, false) {
                 Found::Module(m) if m == scope => {}
-                // A module whose own globs this one cannot follow may
-                // supply the name through them.
-                Found::Module(m)
-                    if self.scopes[m].uses.contains_key(name)
-                        && !self.scopes[m].items.contains_key(name)
-                        && !self.scopes[m].exported.contains(name)
-                        && !self.within(scope, m) => {}
-                Found::Module(m) => match self.member(m, name, depth + 1, false) {
-                    None if !self.scopes[m].globs.is_empty() => unknown = true,
-                    supplied => found.extend(supplied),
-                },
+                Found::Module(m) => {
+                    if let Some(item) = self.member(m, name, depth + 1, true, scope) {
+                        if found.first() != Some(&item) {
+                            found.push(item);
+                        }
+                    }
+                }
                 // A crate no package of this repository is.
                 Found::Outside(Root::Crate(head), path) if !(self.workspace)(&head) => {
                     external.push((Root::Crate(head), path))
@@ -676,7 +694,7 @@ impl Scopes<'_> {
                 let found = path.as_ref().map(|p| self.resolve(m, p, 0, false));
                 if let Some(module) = found.and_then(place) {
                     out.modules.insert(name.clone(), module);
-                    if scope.exported.contains(name) {
+                    if scope.exported.contains_key(name) {
                         out.exported.insert(name.clone());
                     }
                 }
@@ -684,7 +702,7 @@ impl Scopes<'_> {
             }
             if let Some(ty) = path.as_ref().and_then(|p| self.type_at(m, p)) {
                 out.names.insert(name.clone(), ty);
-                if scope.exported.contains(name) {
+                if scope.exported.contains_key(name) {
                     out.exported.insert(name.clone());
                 }
             }
@@ -693,7 +711,7 @@ impl Scopes<'_> {
             self.steps.set(0);
             let before = out.globs.len();
             out.globs.extend(place(self.resolve(m, glob, 0, false)));
-            if scope.exported_globs.contains(&i) {
+            if scope.exported_globs.contains_key(&i) {
                 out.exported_globs.extend(before..out.globs.len());
             }
         }
@@ -870,9 +888,13 @@ pub(crate) fn facts(
             }
             // An associated type of an `impl` or trait is no item of the
             // module.
-            b"type_item" if !cx.items => {
-                declare_type(&mut scopes, cx.scope, n, src, Item::Alias(n.end()))
-            }
+            b"type_item" if !cx.items => declare_type(
+                &mut scopes,
+                cx.scope,
+                n,
+                src,
+                Item::Alias(n.end(), places::visibility(n, src)),
+            ),
             b"mod_item" => {
                 if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
                     if n.field(b"body").is_some() {
@@ -897,18 +919,7 @@ pub(crate) fn facts(
             }
             b"use_declaration" => {
                 if let Some(argument) = n.field(b"argument") {
-                    let s = &mut scopes.scopes[cx.scope];
-                    let globs = s.globs.len();
-                    collect_uses(argument, src, &mut s.uses, &mut s.globs, &mut s.anonymous);
-                    if n.children()
-                        .iter()
-                        .any(|c| c.ty() == b"visibility_modifier")
-                    {
-                        s.exported_globs.extend(globs..s.globs.len());
-                        let mut names = HashMap::new();
-                        uses(argument, src, &mut names, &mut Vec::new());
-                        s.exported.extend(names.into_keys());
-                    }
+                    scopes.scopes[cx.scope].record_use(n, argument, src);
                 }
                 descend = false;
             }
