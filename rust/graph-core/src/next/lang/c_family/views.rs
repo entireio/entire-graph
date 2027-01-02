@@ -294,3 +294,36 @@ pub(super) fn shadowed_calls(root: Node, src: &[u8]) -> Vec<std::ops::Range<usiz
     }
     excluded
 }
+
+#[test]
+fn builtin_c_shallow_scan_only_parses_possible_collisions() {
+    for (source, needed) in [
+        (
+            "void shut(void) {}\nvoid run(void) { shut(); shut(); }\n",
+            false,
+        ),
+        (
+            "void shut(void) {}\nvoid run(void (*shut)(void)) { shut(); }\n",
+            true,
+        ),
+        (
+            "void shut(void) {}\nvoid run(void shut(void)) { shut(); }\n",
+            true,
+        ),
+        (
+            "void shut(void) {}\nvoid run(void (*p)(void)) { void (*shut)(void) = p; shut(); }\n",
+            true,
+        ),
+    ] {
+        let file = File {
+            path: "file.c".into(),
+            language: "C".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let views = Views::new(false, false);
+        let parsed = super::scan(&file, &views);
+        assert!(parsed.entities.iter().any(|e| e.name == "shut"));
+        assert_eq!(views.c.get().is_some(), needed, "{source}");
+    }
+}

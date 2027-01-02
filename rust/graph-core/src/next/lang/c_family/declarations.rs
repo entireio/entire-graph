@@ -1159,6 +1159,44 @@ pub(crate) fn fast(file: &File) -> Parsed {
     scan(file, &views)
 }
 
+// A shallow scan can only target functions declared in this file. Skip
+// the grammar when all occurrences are ordinary call or definition heads.
+// Parameter lists also admit adjusted function declarators like f(int g()).
+// This is only a negative filter. The grammar decides scope and binding.
+fn possible_shadow(src: &[u8], entities: &[Entity]) -> bool {
+    let names: std::collections::HashSet<_> = entities
+        .iter()
+        .filter(|e| e.kind == "function")
+        .map(|e| e.name.as_bytes())
+        .collect();
+    if names.is_empty() {
+        return false;
+    }
+    let identifier =
+        |b: &u8| !b.is_ascii() || b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$');
+    let mut depth = 0usize;
+    let mut rest = src;
+    while let Some((first, tail)) = rest.split_first() {
+        match first {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ if identifier(first) => {
+                let len = 1 + tail.iter().take_while(|b| identifier(b)).count();
+                let (word, next) = rest.split_at(len);
+                if names.contains(word) && (depth > 0 || !next.trim_ascii_start().starts_with(b"("))
+                {
+                    return true;
+                }
+                rest = next;
+                continue;
+            }
+            _ => {}
+        }
+        rest = tail;
+    }
+    false
+}
+
 fn scan(file: &File, views: &Views) -> Parsed {
     let scanner_source = if file.language == "C" {
         attributes::scanner_source(&file.content)
@@ -1206,7 +1244,7 @@ fn scan(file: &File, views: &Views) -> Parsed {
     // shallow declaration scan and consult syntax for possible collisions.
     if file.language == "C"
         && crate::next::use_family("C")
-        && parsed.entities.iter().any(|e| e.kind == "function")
+        && possible_shadow(&file.content, &parsed.entities)
     {
         if let Some(tree) = views.tree(file, false) {
             let root = unsafe { ts_tree_root_node(tree.0) };

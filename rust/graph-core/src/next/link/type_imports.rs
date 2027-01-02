@@ -1658,8 +1658,35 @@ impl<'a> Calls<'a> {
                 return first;
             }
         }
-        self.type_imports
-            .choose(self.source, from, name, binding, candidates)
+        let choice = self
+            .type_imports
+            .choose(self.source, from, name, binding, candidates.clone());
+        // Implicit java.lang types cannot be displaced by a workspace
+        // namesake. Explicit imports, enclosing types and named packages
+        // have already been resolved above. The unnamed package can also
+        // supply a top-level type without an import.
+        if self.source.language == "Java"
+            && crate::next::use_family("Java")
+            && matches!(
+                name,
+                "Boolean" | "Error" | "Math" | "Number" | "Object" | "String"
+            )
+            && matches!(choice, Choice::Unconstrained)
+        {
+            if candidates.clone().any(|s| {
+                s.file_path == self.source.path && self.type_imports.type_path(&s.id) == Some(name)
+            }) {
+                return choice;
+            }
+            if self.type_imports.namespace(&self.source.path, 0).is_empty() {
+                return best(
+                    &self.source.path,
+                    candidates.filter(|s| self.type_imports.type_path(&s.id) == Some(name)),
+                );
+            }
+            return Choice::Blocked;
+        }
+        choice
     }
 }
 

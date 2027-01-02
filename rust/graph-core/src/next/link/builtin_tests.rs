@@ -116,6 +116,44 @@ fn builtin_go_package_shadows_only_in_scope() {
 }
 
 #[test]
+fn builtin_java_implicit_types_require_visible_replacements() {
+    for full in [false, true] {
+        for prefix in ["", "package b;\n"] {
+            let source = format!("{prefix}class Use {{ void run() {{ new Error(); new String(); new Object(); new Boolean(true); }} }}\n");
+            let files = [
+                ("Use.java", source.as_str()),
+                ("a/Error.java", "package a;\npublic class Error {}\n"),
+                ("a/String.java", "package a;\npublic class String {}\n"),
+                ("a/Object.java", "package a;\npublic class Object {}\n"),
+                ("a/Boolean.java", "package a;\npublic class Boolean {}\n"),
+            ];
+            assert_eq!(
+                calls("Java", full, &files),
+                BTreeSet::new(),
+                "full={full} {prefix}"
+            );
+        }
+        for (prefix, package) in [
+            ("", ""),
+            ("package a;\n", "package a;\n"),
+            ("import a.Error;\n", "package a;\n"),
+        ] {
+            let source = format!("{prefix}class Use {{ void run() {{ new Error(); }} }}\n");
+            let target = format!("{package}public class Error {{}}\n");
+            let files = [
+                ("Use.java", source.as_str()),
+                ("a/Error.java", target.as_str()),
+            ];
+            assert_eq!(
+                calls("Java", full, &files),
+                ["Use.run CONSTRUCTS Error".into()].into(),
+                "full={full} {prefix}"
+            );
+        }
+    }
+}
+
+#[test]
 fn builtin_globals_construct_user_types() {
     for (lang, path, text) in [
         ("Python", "use.py", "class Map: pass\nclass Request: pass\nclass Error: pass\ndef run(): Map(); Request(); Error()\n"),
@@ -481,6 +519,34 @@ fn builtin_c_macro_uses_the_expanding_translation_unit() {
         calls_with_targets("C", true, &files, true),
         ["WRAP CALLS helper@use.c".into()].into()
     );
+}
+
+#[test]
+fn builtin_c_inline_body_sees_only_prior_declarations() {
+    let files = [
+        (
+            "wrapper.h",
+            "static inline void wrap(void) { helper(); later(); }\n",
+        ),
+        ("bridge.h", "#include \"wrapper.h\"\n"),
+        (
+            "use.c",
+            "static void helper(void) {}\n#include \"bridge.h\"\nstatic void later(void) {}\n",
+        ),
+        ("other.c", "static void helper(void) {}\n"),
+    ];
+    for full in [false, true] {
+        let expected = if full {
+            ["wrap CALLS helper@use.c".into()].into()
+        } else {
+            BTreeSet::new()
+        };
+        assert_eq!(
+            calls_with_targets("C", full, &files, true),
+            expected,
+            "full={full}"
+        );
+    }
 }
 
 #[test]

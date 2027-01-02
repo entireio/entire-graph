@@ -49,6 +49,9 @@ and TypeScript global names `Array Boolean Date Error Map Math Number
 Object Promise RegExp Request Response Set String URL URLSearchParams`,
 including globals supplied by the execution environment. These lists
 describe the previous exclusions.
+In `next/link/type_imports.rs`, Java checks visible types before resolving
+constructors named like the implicit `java.lang` types `Boolean Error Math
+Number Object String`. A unique class in another package needs an import.
 Dart checks `print Error Map Object RegExp Set String` from `dart:core`
 in `next/lang/dart/bindings.rs` before considering unimported files.
 In `next/link/full_calls/direct.rs`, Kotlin checks package and import
@@ -58,7 +61,8 @@ declaration. For C, `next/lang/c_family/views.rs` records internal linkage
 from static declarations. Cross-file calls can reach external definitions
 and static functions through transitive literal includes in full mode.
 A visible static prototype permits a later include of the definition in
-the same translation unit. Quoted paths resolve relative to the including
+the same translation unit. An included function body can see declarations
+before the include. Quoted paths resolve relative to the including
 file first. The resolver then checks the conventional include directory
 and unique paths under other roots. Conditional includes are possible
 paths unless a literal condition disables them. Calls through a function-pointer

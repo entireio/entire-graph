@@ -391,39 +391,44 @@ impl<'a> Forwarders<'a> {
     }
 
     pub(super) fn function_visible(&self, from: &Symbol, to: &Symbol) -> bool {
-        if self.internal_line(&to.file_path, &to.name).is_none() {
+        let Some(line) = self.internal_line(&to.file_path, &to.name) else {
             return true;
-        }
-        // A macro's replacement list runs in the including translation unit.
-        if from.kind == "macro"
-            && self.reaches(&to.file_path, usize::MAX, |path, _| path == from.file_path)
-        {
+        };
+        // An included function body sees declarations preceding the include.
+        // Macro replacement lists instead see declarations at expansion.
+        let after = if from.kind == "macro" { 0 } else { line };
+        if self.reaches(&to.file_path, after + 1..usize::MAX, |path, _| {
+            path == from.file_path
+        }) {
             return true;
         }
         // A declaration must be in scope at the call. A preceding static
         // prototype (possibly in a header) lets the definition come later,
         // but it still has to belong to this translation unit.
         let mut declared = false;
-        let included = self.reaches(&from.file_path, from.start_line, |path, before| {
+        let included = self.reaches(&from.file_path, 0..from.start_line, |path, before| {
             declared |= self
                 .internal_line(path, &to.name)
                 .is_some_and(|line| line < before);
             path == to.file_path
         });
         included
-            || declared && self.reaches(&from.file_path, usize::MAX, |path, _| path == to.file_path)
+            || declared
+                && self.reaches(&from.file_path, 0..usize::MAX, |path, _| {
+                    path == to.file_path
+                })
     }
 
-    // Enter only headers seen before the caller. Once inside a header
+    // Bound the include lines in the source. Once inside a header
     // the whole file is visible. Visit each file at most once, even in cycles.
     fn reaches(
         &self,
         source: &str,
-        before: usize,
+        lines: std::ops::Range<usize>,
         mut found: impl FnMut(&str, usize) -> bool,
     ) -> bool {
         let mut seen = std::collections::HashSet::from([source]);
-        let mut pending = vec![(source, before)];
+        let mut pending = vec![(source, lines.end)];
         while let Some((path, before)) = pending.pop() {
             if found(path, before) {
                 return true;
@@ -447,6 +452,9 @@ impl<'a> Forwarders<'a> {
                 let header = header.as_ref();
                 if *line >= before {
                     break;
+                }
+                if path == source && *line < lines.start {
+                    continue;
                 }
                 if seen.insert(header) {
                     pending.push((header, usize::MAX));
