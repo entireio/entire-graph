@@ -32,8 +32,10 @@ undetermined file gets (`RULES`) are unchanged.
   the syntax blocks of D. The match also gives the end of the statement. Where
   none matches, the file gets an error and reading goes on at the next word that
   starts a statement.
-- The matcher keeps its stack on the heap, so nesting has no limit. Rules look
-  ahead by a few tokens, so time is linear.
+- The matcher keeps its stack on the heap, so nested parentheses have no limit.
+  Most rules look ahead by a few tokens. `special` does not: it reads the
+  argument of `TRIM` twice, so nested calls take exponential time until the
+  budget of the matcher ends and the file gets an error. That is a known gap.
 - Rare statements take options of the form `WORD = value`, where the word has to
   be in `sqlserver_words.txt`. An option that a new version adds needs a line
   there. The list joins the keywords of S and D. A word is reserved when D
@@ -43,11 +45,21 @@ undetermined file gets (`RULES`) are unchanged.
 - The masked file is blank, with `)` at the start of each error. The parse error
   therefore has the right line.
 
-A parse error never removes a symbol or relation that the reader found, with two
-exceptions. A batch that starts with a misspelled keyword is an error: `SELCT 1`
-calls no procedure `SELCT`. And where `GO` is missing after a procedure or
-trigger, the tables and indexes that follow count as a part of its body, which
-is valid T-SQL, so they are no symbols.
+After a parse error the reader goes on, and keeps what it reads before and after
+it. Some mistakes still change or lose a symbol or relation:
+
+- A batch that starts with a misspelled keyword is an error: `SELCT 1` calls no
+  procedure `SELCT`.
+- A template parameter in place of a name is no name.
+- The rest of a damaged query in a view is read as a query. If it is really
+  another statement with a mistake of its own, its writes and calls are lost.
+- A function whose last `END` is missing ends at the first statement that it
+  cannot hold, if no block is closed after that. What follows belongs to the
+  file. Without such a statement, all up to the next module belongs to the
+  function.
+
+Without `GO`, tables and indexes after a procedure or trigger count as a part of
+its body. That is valid T-SQL, so there is no error and they are no symbols.
 
 ## Constructs
 
@@ -74,7 +86,7 @@ read, `out` left out on purpose, `gap` known and open.
 
 | Status | Construct | Source |
 |---|---|---|
-| yes | `GO [count]` alone on a line, with a comment | D `sql-server-utilities-statements-go`, A `go_statement` |
+| yes | `GO [count]` alone on a line, with a comment. Known gap: `GO -- /*` opens a block comment | D `sql-server-utilities-statements-go`, A `go_statement` |
 | yes | `GO;`. An error, as the page says. It still separates, so that what follows is read | D `sql-server-utilities-statements-go` |
 | yes | `:r`, `:setvar`, `!!` at the start of a line, `$(name)` | D `sqlcmd-utility`, `sqlcmd-use-scripting-variables` |
 | yes | A procedure name alone as the first statement of a batch | D `execute`, A `execute_body_batch` |
@@ -135,6 +147,7 @@ read, `out` left out on purpose, `gap` known and open.
 |---|---|---|
 | yes | `INSERT` from `VALUES`, a query, `EXEC` or `DEFAULT VALUES` | S `insertStatement` |
 | yes | `UPDATE` and `DELETE`, also through `TOP` or an alias from the `FROM` clause of the statement itself. An alias in a subquery means nothing outside it, and the target of `INSERT` and `MERGE` is never an alias | S `updateStatement`, `deleteStatement`, D `update`, `delete` |
+| gap | A write through a common table expression, `WITH c AS (SELECT a FROM t) DELETE FROM c`, is only a read of `t` | D `with-common-table-expression` |
 | yes | `MERGE`, `OUTPUT INTO`, `SELECT INTO`, `TRUNCATE TABLE` | S `mergeStatement`, `truncateTableStatement` |
 | new | `INSERT DEFAULT VALUES` in `MERGE`, a CTE before `MERGE` | D `merge` |
 | new | `BULK INSERT`, `INSERT BULK`, `COPY INTO` | S `bulkInsertStatement`, `insertBulkStatement`, `copyStatement` |
@@ -188,17 +201,25 @@ are `function`. This is what PostgreSQL files yield.
   runs.
 - A module ends with its batch. Without `GO` it ends at the next module, which
   SQL Server would reject: these must be first in their batch (D `create-view`).
-- Without `GO`, a view or function also ends at a statement that it cannot hold.
-  That is an error, and what follows is read as a part of the script, so a table
-  there is a symbol. A view is one query (S `viewStatementBody`), so every
-  statement but a query ends it. A second query can be a damaged part of the view
-  and stays in it. S accepts any `statement` in a function. D `create-function`
-  lists the valid ones, and those that define or administer objects are not among
-  them (`NOT_IN_FUNCTION` in `sqlserver_reader.rs`): `CREATE`, `ALTER`, `DROP`,
-  `TRUNCATE`, `GRANT`, `USE`, `BACKUP`, `DBCC` and similar. `PRINT`, `TRY` and
-  other invalid flow or data changes are reported by SQL Server too, but stay a
-  part of the function here. A module with an `EXTERNAL NAME` has no body, so it
-  ends at once.
+- Without `GO`, a view or function also ends where nothing more can belong to it.
+  That is an error. What follows is read as a part of the script, so a table
+  there is a symbol.
+  - A view is one query (S `viewStatementBody`), and so is an inline function.
+    It ends at the semicolon after the query, or where another statement
+    certainly begins. A keyword alone is no proof: in a damaged query, `IF(a, 1,
+    2)` or a column `open` stays a part of the view. So does a second query
+    without a semicolon before it.
+  - A function with a block ends at the `END` that closes it. `CASE` and inner
+    blocks have their own. If a `BEGIN` is missing, an `END` too many closes the
+    function, provided that `RETURN` precedes it outside of any block: that has
+    to be the last statement of a function.
+  - S accepts any `statement` in a function. D `create-function` lists the valid
+    ones, and those that define or administer objects are not among them
+    (`NOT_IN_FUNCTION` in `sqlserver_reader.rs`), such as `CREATE`, `DROP`,
+    `TRUNCATE` and `GRANT`. They are errors where they stand, but the function
+    goes on if one of its blocks is closed later. SQL Server also rejects
+    `PRINT`, `TRY` and changes of tables there. These get no error here.
+  - A module with an `EXTERNAL NAME` has no body, so it ends at once.
 - The shared linker binds names, as `sql-qualified-names.md` describes: without
   case, with `dbo` as the default schema, and by the end of a longer name. So
   `other.dbo.t` reaches `dbo.t`, whatever database `USE` selects.
