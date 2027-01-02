@@ -1933,6 +1933,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			parsedFileCount++
 			if !shareSymbols {
 				for _, symbol := range result.symbols {
+					// A sink can cancel on the file or a prior symbol and still
+					// accept that record. Stop before delivering the next one.
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					if err := emit(symbol); err != nil {
 						return err
 					}
@@ -2182,17 +2187,6 @@ func sourceLineCount(content string) int {
 	}
 	return lines
 }
-
-var jsDeclarationOnlyCallSignaturePattern = regexp.MustCompile(`^\s*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};]*\)\s*:\s*[^{};]+;?\s*$`)
-
-// pythonEllipsisStubSignaturePattern matches a declaration-only Python def whose
-// body is `...` on the same line (`def describe(x: int) -> str: ...`). These are
-// @typing.overload / Protocol stubs: they are intentionally not emitted as
-// symbols, so their lines survive top-level masking, and the bare `def f(`
-// token would otherwise be mis-scanned as a call to `f`. The real
-// implementation (a `def f(...):` with a body on following lines) is part of an
-// emitted symbol and is already masked, so it is not matched here.
-var pythonEllipsisStubSignaturePattern = regexp.MustCompile(`^\s*(?:async\s+)?def\s+[A-Za-z_][A-Za-z0-9_]*\s*\([^{}]*\)\s*(?:->[^:]+)?:\s*\.\.\.\s*$`)
 
 // fastProfileScanLanguages returns the languages whose per-symbol pass runs
 // under the fast profile: every semantically-parsed language, plus the config
@@ -2613,10 +2607,6 @@ func implicitReceiverLanguage(lang string) bool {
 func nameCallMayTargetMethod(lang string) bool {
 	return implicitReceiverLanguage(lang) || lang == "Rust"
 }
-
-// A namespace declaration is a top-level form, so it starts at column 0. `rec`
-// is allowed between the keyword and the path (`namespace rec X.Y`).
-var fsharpNamespaceDeclPattern = regexp.MustCompile(`(?m)^namespace[ \t]+(?:rec[ \t]+)?([A-Za-z_][A-Za-z0-9_'.]*)[ \t]*\r?$`)
 
 // fsharpModuleAbbreviationPattern matches an F# module abbreviation
 // (`module Json = Newtonsoft.Json`), which binds a LOCAL name to a module or
@@ -7357,8 +7347,6 @@ func importedExternalSymbolName(module, member string) string {
 	return module + "." + member
 }
 
-var dockerCopyFromStagesRe = regexp.MustCompile(`(?im)^\s*COPY\s+(?:--[^\s=]+(?:=\S+)?\s+)*--from=([A-Za-z0-9_.-]+)\b`)
-
 type resourceReference struct {
 	Kind         string
 	Name         string
@@ -8404,11 +8392,6 @@ func yamlPathMatches(stack []yamlPathFrame, path []string) bool {
 	return true
 }
 
-var (
-	kustomizeFileReferencesRe  = regexp.MustCompile(`^(resources|patches|components):\s*$`)
-	kustomizeFileReferencesRe2 = regexp.MustCompile(`^[A-Za-z0-9_-]+:`)
-)
-
 func firstSymbol(symbols []SymbolRecord, language string, preferredNames ...string) (SymbolRecord, bool) {
 	for _, name := range preferredNames {
 		for _, symbol := range symbols {
@@ -8460,8 +8443,6 @@ func dedupeStrings(values []string) []string {
 	}
 	return out
 }
-
-var composeServiceImagesRe = regexp.MustCompile(`(?im)^\s*image:\s*["']?([^"'\s#]+)`)
 
 // testRelations links a test function to the unit it covers, using the test
 // naming convention (TestFoo -> Foo, test_foo -> foo, FooTest -> Foo). The
@@ -21603,14 +21584,6 @@ func jsModuleSpecifierStem(module string) string {
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-// rustCodegenMacroStart matches the opening of a Rust code-generation macro
-// invocation (`quote! { ... }`, `quote_block! { ... }`, etc.). The bodies of
-// these macros are token templates for generated code, not calls executed by
-// the surrounding function, so identifiers inside them must not produce CALLS
-// edges (e.g. serde_derive's `_serde::Serializer::serialize_struct(...)` inside
-// quote! wrongly resolved to the local `fn serialize_struct`).
-var rustCodegenMacroStart = regexp.MustCompile(`\b(?:quote|quote_block|quote_spanned|parse_quote|parse_quote_spanned)\s*!\s*[\[({]`)
-
 // matchDelimiter returns the index of the delimiter that closes the opening
 // bracket at openIdx, tracking nesting of the same bracket family, or -1.
 func matchDelimiter(b []byte, openIdx int) int {
@@ -22151,10 +22124,6 @@ func routeLiteralsWithConstants(content string, constants map[string]string) []s
 	return sortedKeys(seen)
 }
 
-var jsHTTPVerbCall = regexp.MustCompile(`\b(get|post|put|patch|delete|head|options)\s*\(`)
-var jsHTTPWrapper = regexp.MustCompile(`(?m)^\s*export\s+(?:(?:async\s+)?function\s+|(?:const|let|var)\s+)(get|post|put|patch|delete|head|options)\s*(?:=\s*(?:async\s+)?)?(?:<[^>\n]+>\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::\s*[^={;\n]+)?\s*(?:=>\s*)?(?:\{\s*return\s+)?(?:await\s+)?([\w$]+)(?:\.(\w+))?\s*(?:<[^>\n]+>\s*)?\(`)
-var jsAxiosInstance = regexp.MustCompile(`(?m)^\s*(?:const|let|var)\s+([\w$]+)\s*=\s*axios\.create\s*\(`)
-
 // goRouteUnplacedWarning marks a Go route whose router is served under a
 // prefix the source does not show (a struct-field router, a router parameter
 // of a mountable root type, a router handed to a wrapper): the route is the
@@ -22224,46 +22193,6 @@ func resolveRouteHandlerSymbol(handlers map[string]SymbolRecord, expr string) (S
 	}
 	return SymbolRecord{}, false
 }
-
-var (
-	djangoIncludeMountsStringRe = regexp.MustCompile(`\bpath\s*\(\s*([rRuUbB]*["'][^"']*["'])\s*,\s*include\s*\(\s*([rRuUbB]*["'][^"']*["'])`)
-	djangoIncludeMountsTargetRe = regexp.MustCompile(`\bpath\s*\(\s*([rRuUbB]*["'][^"']*["'])\s*,\s*include\s*\(\s*([A-Za-z_][A-Za-z0-9_]*(?:\.urlpatterns)?)\s*[\),]`)
-)
-
-var pythonTornadoRouteRegistrationsRouteTupleRe = regexp.MustCompile(`\(\s*((?:[rRuUbB]*)?["'][^"']+["'])\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\b`)
-
-var (
-	pythonTornadoRoutePatternValueNamedCaptureRe   = regexp.MustCompile(`\(\?P<([A-Za-z_][A-Za-z0-9_]*)>[^)]*\)`)
-	pythonTornadoRoutePatternValueUnnamedCaptureRe = regexp.MustCompile(`\([^)]*\)`)
-)
-
-var (
-	laravelRouteRegistrationsArrayRe  = regexp.MustCompile(`(?is)\bRoute::(?:get|post|put|patch|delete|options|any)\s*\(\s*["']([^"']+)["']\s*,\s*\[\s*([A-Za-z_\\][A-Za-z0-9_\\]*)::class\s*,\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]`)
-	laravelRouteRegistrationsStringRe = regexp.MustCompile(`(?is)\bRoute::(?:get|post|put|patch|delete|options|any)\s*\(\s*["']([^"']+)["']\s*,\s*["']([A-Za-z_\\][A-Za-z0-9_\\]*)@([A-Za-z_][A-Za-z0-9_]*)["']`)
-)
-
-var laravelPrefixGroupsRe = regexp.MustCompile(`(?is)Route::prefix\s*\(\s*["']([^"']+)["']\s*\)\s*->\s*group\s*\(\s*function\s*\(\)\s*\{(.*?)\}\s*\);`)
-
-var (
-	laravelControllerGroupsRe           = regexp.MustCompile(`(?is)\bRoute::((?:(?:prefix|controller)\s*\([^)]*\)\s*->\s*)+)group\s*\(\s*function\s*\(\)\s*\{(.*?)\}\s*\);`)
-	laravelControllerGroupsPrefixRe     = regexp.MustCompile(`(?is)\bprefix\s*\(\s*["']([^"']+)["']\s*\)`)
-	laravelControllerGroupsControllerRe = regexp.MustCompile(`(?is)\bcontroller\s*\(\s*([A-Za-z_\\][A-Za-z0-9_\\]*)::class\s*\)`)
-)
-
-var laravelControllerGroupMethodRouteReRe = regexp.MustCompile(`(?is)\bRoute::(?:get|post|put|patch|delete|options|any)\s*\(\s*["']([^"']+)["']\s*,\s*["']([A-Za-z_][A-Za-z0-9_]*)["']`)
-
-var (
-	railsRouteRegistrationsToRe         = regexp.MustCompile(`(?is)\b(?:get|post|put|patch|delete|match)\s+["']([^"']+)["']\s*,\s*to:\s*["']([A-Za-z0-9_/]+)#([A-Za-z_][A-Za-z0-9_]*)["']`)
-	railsRouteRegistrationsHashRocketRe = regexp.MustCompile(`(?is)\b(?:get|post|put|patch|delete|match)\s+["']([^"']+)["']\s*=>\s*["']([A-Za-z0-9_/]+)#([A-Za-z_][A-Za-z0-9_]*)["']`)
-)
-
-var railsNestedResourceBlocksRe = regexp.MustCompile(`(?ims)^\s*resources\s+:([A-Za-z_][A-Za-z0-9_]*)([^\n]*)\s+do\s*(.*?)^\s*end\b`)
-
-var railsScopedRouteBlocksRe = regexp.MustCompile(`(?ims)^\s*(scope\s+["']([^"']+)["']|namespace\s+:([A-Za-z_][A-Za-z0-9_]*))\s+do\s*(.*?)^\s*end\b`)
-
-var railsResourceDeclarationsRe = regexp.MustCompile(`(?m)^\s*resources\s+:([A-Za-z_][A-Za-z0-9_]*)(?:\s*,\s*(.*))?$`)
-
-var railsResourceActionsRe = regexp.MustCompile(`[:'",\[\]]`)
 
 func routeLiteralPartOfConcat(line string, start, end int) bool {
 	before := strings.TrimSpace(line[:start])
@@ -22336,22 +22265,6 @@ type pythonImportBinding struct {
 	Module   string
 	Imported string
 }
-
-var (
-	jsRouterMountsRe         = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\.(?:use|route)\s*\(\s*([^,\n]+)\s*,\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)`)
-	jsRouterMountsKoaMountRe = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\.use\s*\(\s*mount\s*\(\s*([^,\n]+)\s*,\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\.routes\s*\(\s*\)\s*\)\s*\)`)
-	jsRouterMountsKoaUseRe   = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\.use\s*\(\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\.routes\s*\(\s*\)\s*\)`)
-)
-
-var (
-	jsFastifyPluginMountsRe  = regexp.MustCompile(`(?is)\b[A-Za-z_$][\w$]*\.register\s*\(\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*,\s*\{([^}]*)\}`)
-	jsFastifyPluginMountsRe2 = regexp.MustCompile(`(?is)\bprefix\s*:\s*([^,\n}]+)`)
-)
-
-var (
-	jsRouterConstructorPrefixesRe  = regexp.MustCompile(`(?is)\b(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*new\s+(?:[A-Za-z_$][\w$]*\.)?(?:Router|KoaRouter)\s*\(\s*\{([^}]*)\}\s*\)`)
-	jsRouterConstructorPrefixesRe2 = regexp.MustCompile(`(?:^|,)\s*prefix\s*(?:,|$)`)
-)
 
 func staticRouteExpressionValue(expr string, constants map[string]string) (string, bool) {
 	value, ok := staticStringExpressionValue(expr, constants)
@@ -22827,15 +22740,6 @@ func matchingStaticDelimiterAfterOpen(expr string, start int, open, close rune) 
 	return -1
 }
 
-var (
-	javascriptDefaultExportNameRe  = regexp.MustCompile(`(?m)^\s*export\s+default\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*;?\s*$`)
-	javascriptDefaultExportNameRe2 = regexp.MustCompile(`(?m)^\s*export\s*\{([^}]+)\}`)
-	javascriptDefaultExportNameRe3 = regexp.MustCompile(`(?m)^\s*module\.exports\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;?\s*$`)
-	javascriptDefaultExportNameRe4 = regexp.MustCompile(`(?m)^\s*exports\.default\s*=\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*;?\s*$`)
-)
-
-var pythonAsViewClassNameRe = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\.as_view\s*\(`)
-
 func importedPythonBindings(content string) map[string][]pythonImportBinding {
 	imports := map[string][]pythonImportBinding{}
 	add := func(local, module, imported string) {
@@ -22890,13 +22794,6 @@ func importedPythonBindings(content string) map[string][]pythonImportBinding {
 	return imports
 }
 
-var (
-	pythonRouterMountsIncludeRouterRe = regexp.MustCompile(`\.include_router\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)`)
-	pythonRouterMountsBlueprintRe     = regexp.MustCompile(`\.register_blueprint\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)`)
-	pythonRouterMountsPrefixRe        = regexp.MustCompile(`\bprefix\s*=\s*["']([^"']+)["']`)
-	pythonRouterMountsUrlPrefixRe     = regexp.MustCompile(`\burl_prefix\s*=\s*["']([^"']+)["']`)
-)
-
 type pythonRouteDecorator struct {
 	Receiver string
 	Route    string
@@ -22947,13 +22844,6 @@ func pythonRouteDecoratorsNearSymbol(content string, symbol SymbolRecord) []pyth
 func pythonDecoratorRouteLiterals(content string, symbol SymbolRecord) []string {
 	return annotationRouteLiteralsNearSymbol(content, symbol, false)
 }
-
-var (
-	csharpMinimalAPIRouteRegistrationsMapRouteRe          = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*Map(?i:Get|Post|Put|Patch|Delete|Head|Options)\s*\(\s*([^,\n]+)\s*,\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\b`)
-	csharpMinimalAPIRouteRegistrationsChainedGroupRouteRe = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*\s*\.\s*MapGroup\s*\(\s*([^,\n)]+)\s*\)\s*\.\s*Map(?i:Get|Post|Put|Patch|Delete|Head|Options)\s*\(\s*([^,\n]+)\s*,\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\b`)
-)
-
-var csharpMinimalAPIGroupPrefixesGroupRe = regexp.MustCompile(`\b(?:var|[A-Za-z_][A-Za-z0-9_<>,.?]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*MapGroup\s*\(\s*([^,\n)]+)\s*\)`)
 
 func nestJSMethodRouteLiteralsAroundSymbol(content string, symbol SymbolRecord) []string {
 	return nestJSRouteDecoratorLiteralsAroundSymbol(content, symbol, false)
@@ -23336,10 +23226,6 @@ func springRouteAnnotationLine(line string) bool {
 	}
 	return false
 }
-
-var csharpRouteAnnotationLiteralsAttributeRe = regexp.MustCompile(`\[(?i:(Route|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete|HttpHead|HttpOptions))\s*(?:\(\s*(?:"([^"]*)"|'([^']*)'))?`)
-
-var phpRouteAttributeLiteralsAttributeRe = regexp.MustCompile(`(?i)#\[\s*(?:[A-Za-z_\\][A-Za-z0-9_\\]*\\)?Route\s*\(\s*(?:"([^"]*)"|'([^']*)')`)
 
 func normalizeSlashRoute(route string) string {
 	route = strings.TrimSpace(route)

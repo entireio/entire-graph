@@ -8,8 +8,6 @@ import (
 const fsharpCallTargetSegmentPattern = "(?:[A-Za-z_][A-Za-z0-9_']*|``[^`\\r\\n]+``)"
 
 var (
-	clojureCallHeadRe       = regexp.MustCompile(`\(\s*([A-Za-z0-9_.$!?*+\-<>=/]+)`)
-	sqlRoutineCallRe        = regexp.MustCompile(`(?i)\b((?:@?[A-Za-z_][A-Za-z0-9_]*@?|"[^"]+")(?:\s*\.\s*(?:@?[A-Za-z_][A-Za-z0-9_]*@?|"[^"]+"))*)\s*\(`)
 	objectiveCMessageSendRe = regexp.MustCompile(`\[\s*([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	fsharpDottedCallRe      = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_']*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_']*)+)\s*\(`)
 	fsharpDottedApplyRe     = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_']*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_']*)+)\s+[A-Za-z_({\["'0-9]`)
@@ -19,9 +17,6 @@ var (
 	// position unambiguous in a way bare juxtaposition (`add 1 2`) is not, so it
 	// is scanned on its own rather than waiting on a full F# application parser.
 	fsharpPipelineCallRe = regexp.MustCompile(`\|>\s*(` + fsharpCallTargetSegmentPattern + `(?:\s*\.\s*` + fsharpCallTargetSegmentPattern + `)*)`)
-	juliaCallRe          = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*(?:!)?)\s*(?:\{[^{}\n;()]*\})?\s*\(`)
-	luaDottedCallRe      = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*(?:(?:\s*[.:]\s*)[A-Za-z_][A-Za-z0-9_]*)+)\s*\(`)
-	zigDottedCallRe      = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)+)\s*\(`)
 )
 
 func jsCallableArgumentIdentifiers(content string) map[string]struct{} {

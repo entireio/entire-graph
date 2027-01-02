@@ -8,7 +8,6 @@ import (
 var (
 	rustReceiverFactoryAssignRe = regexp.MustCompile(`\b(?:let\s+(?:mut\s+)?)?([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*\(`)
 	rustAssociatedPathAssignRe  = regexp.MustCompile(`\b(?:let\s+(?:mut\s+)?)?([a-z_]\w*)\s*(?::[^=\n]+)?=\s*(?:(?:[A-Za-z_]\w*)::)*([A-Z]\w*)::[A-Za-z_]\w*(?:\s*::\s*<[^>\n]*>)?\s*\(`)
-	rustTurbofishCallRe         = regexp.MustCompile(`\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(`)
 )
 
 func rustReceiverFactoryVarTypes(block string, varTypes map[string]string, methodsByContainer map[string]map[string]SymbolRecord, superContainerByID map[string]string, symbolsByShortName map[string][]SymbolRecord, returnTypesBySymbolNameAndFile map[string]map[string][]string, filePath string) map[string]string {

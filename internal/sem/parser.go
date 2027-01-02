@@ -911,20 +911,6 @@ func maskJavaUnsupportedSyntax(content string) string {
 	return strings.Join(lines, "")
 }
 
-var (
-	kotlinSuspendLambdaPattern        = regexp.MustCompile(`\bsuspend\s+\{`)
-	kotlinMultiDollarString           = regexp.MustCompile(`\$+\s*"`)
-	kotlinCallTypeArgumentsWithParen  = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)<[^<>\n(){}]+>\(`)
-	kotlinCallTypeArgumentsWithLambda = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)<[^<>\n(){}]+>(\s*\{)`)
-	kotlinEmptyArrayDefault           = regexp.MustCompile(`=\s*\[\]`)
-	kotlinOverrideCallPattern         = regexp.MustCompile(`\boverride\(\)`)
-	kotlinFunInterfacePattern         = regexp.MustCompile(`\bfun(\s+interface\s+[A-Za-z_])`)
-)
-
-var ocamlValSignaturePattern = regexp.MustCompile(`^(\s*)val\s+(\([^)\n]*\)|[A-Za-z_][\w']*)\b`)
-var ocamlSigOpenWord = regexp.MustCompile(`\b(?:sig|object)\b`)
-var ocamlSigCloseWord = regexp.MustCompile(`\bend\b`)
-
 // maskOCamlInterfaceSyntax rewrites OCaml .mli interface signatures into forms
 // the implementation grammar accepts. The package ships only the .ml grammar,
 // so top-level `val NAME : <type>` signatures (which have no implementation)
@@ -939,14 +925,6 @@ var ocamlValStartKeywords = map[string]struct{}{
 	"external": {}, "open": {}, "let": {}, "class": {}, "end": {}, "and": {},
 	"sig": {}, "object": {}, "method": {}, "inherit": {}, "constraint": {},
 }
-
-// dartClassModifierPattern matches a Dart 3 class modifier immediately ahead
-// of the `class` keyword (`final class`, `sealed class`, `base mixin class`,
-// `abstract interface class`, ...). The vendored tree-sitter-dart grammar
-// predates class modifiers, so an unmasked `final class ByteStream extends
-// StreamView<List<int>>` parses as an ERROR node and the class symbol is lost
-// (its factory constructor gets recovered as a bare function instead).
-var dartClassModifierPattern = regexp.MustCompile(`\b(final|base|interface|sealed|mixin)(\s+)(class\b)`)
 
 // fsharpStringOpener locates an F# string-literal opener: the run of
 // interpolation sigils (`$`), the offset of a verbatim `@` (-1 when absent),
@@ -1178,16 +1156,10 @@ func fsharpBlockCommentEnd(src []byte, i int) int {
 }
 
 var (
-	cSharpPointerDerefCastPattern           = regexp.MustCompile(`\*+\(\s*[A-Za-z_@][\w<>,.\s]*?\*+\s*\)`)
-	cSharpBareAsyncArgumentPattern          = regexp.MustCompile(`([(,]\s*)async(\s*[,)])`)
-	cSharpDictionaryIndexInitializerPattern = regexp.MustCompile(`\{\s*\[[^\]\n]+\]\s*=\s*[^{}\n]+\}`)
-	swiftTypedThrowsPattern                 = regexp.MustCompile(`throws\([A-Za-z_][A-Za-z0-9_.<>]*\)`)
-	swiftPropertyWrapperPrefixPattern       = regexp.MustCompile(`^(\s*)@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+(?:var|let)\s+`)
-	swiftComputedStringPropertyStartPattern = regexp.MustCompile(`^((?:(?:private|fileprivate|internal|public)\s+)?)var\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(String|\[String\])\s*\{$`)
-	cControlIteratorMacroPattern            = regexp.MustCompile(`^(?:(?:TAILQ|STAILQ|LIST|SLIST|RB|SPLAY)_(?:FOREACH|FOREACH_SAFE|FOREACH_REVERSE|FOREACH_REVERSE_SAFE)|(?:foreach|foreach_ptr|foreach_node|foreach_oid|foreach_int|foreach_xid|foreach_delete_current|forboth|for_both_cell|forthree|for_fourth_cell|for_each_from|dlist_foreach(?:_modify)?|dclist_foreach(?:_modify)?|slist_foreach(?:_modify)?|hash_seq_search|SGITITERATE))\s*\(`)
-	cGenerateMacroPattern                   = regexp.MustCompile(`^(?:TAILQ|STAILQ|LIST|SLIST|RB|SPLAY)_(?:HEAD|ENTRY|PROTOTYPE|PROTOTYPE_STATIC|GENERATE|GENERATE_STATIC)\s*\(`)
-	cEnumMacroPattern                       = regexp.MustCompile(`^[A-Z][A-Z0-9_]*_KEYS\s*\(`)
-	cFileScopeStatementMacroPattern         = regexp.MustCompile(`^(?:PG_MODULE_MAGIC(?:_EXT)?|PG_FUNCTION_INFO_V1|PGDLLEXPORT|PG_KEYWORD|PG_FUNCTION_ARGS|PG_USED_FOR_ASSERTS_ONLY|DECLARE_[A-Z][A-Z0-9_]*|MAKE_SYSCACHE)\s*\(`)
+	cControlIteratorMacroPattern    = regexp.MustCompile(`^(?:(?:TAILQ|STAILQ|LIST|SLIST|RB|SPLAY)_(?:FOREACH|FOREACH_SAFE|FOREACH_REVERSE|FOREACH_REVERSE_SAFE)|(?:foreach|foreach_ptr|foreach_node|foreach_oid|foreach_int|foreach_xid|foreach_delete_current|forboth|for_both_cell|forthree|for_fourth_cell|for_each_from|dlist_foreach(?:_modify)?|dclist_foreach(?:_modify)?|slist_foreach(?:_modify)?|hash_seq_search|SGITITERATE))\s*\(`)
+	cGenerateMacroPattern           = regexp.MustCompile(`^(?:TAILQ|STAILQ|LIST|SLIST|RB|SPLAY)_(?:HEAD|ENTRY|PROTOTYPE|PROTOTYPE_STATIC|GENERATE|GENERATE_STATIC)\s*\(`)
+	cEnumMacroPattern               = regexp.MustCompile(`^[A-Z][A-Z0-9_]*_KEYS\s*\(`)
+	cFileScopeStatementMacroPattern = regexp.MustCompile(`^(?:PG_MODULE_MAGIC(?:_EXT)?|PG_FUNCTION_INFO_V1|PGDLLEXPORT|PG_KEYWORD|PG_FUNCTION_ARGS|PG_USED_FOR_ASSERTS_ONLY|DECLARE_[A-Z][A-Z0-9_]*|MAKE_SYSCACHE)\s*\(`)
 	// PostgreSQL system-catalog header macros: the `CATALOG(name,oid,...) BKI_...`
 	// struct opener (the `{` follows on the next line) and BKI_* field/struct
 	// annotations. BEGIN/END_CATALOG_STRUCT markers are handled as bare lines.
@@ -1508,11 +1480,7 @@ func cPreprocessorSkipping(stack []bool) bool {
 }
 
 var (
-	bashHereDocPipePattern      = regexp.MustCompile(`<<-?['"]?[A-Za-z_][A-Za-z0-9_]*['"]?\|`)
-	bashHereDocPipeNamePattern  = regexp.MustCompile(`<<-?['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?\|`)
-	bashCommandParameterPattern = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:\+[^}\n;]+;[^}\n]*\}`)
-	zshGlobParameterPattern     = regexp.MustCompile(`\$\{(?:\([^}\n]*\))?[@A-Za-z_][^}\n]*:#\([^}\n]*\)\}`)
-	zshNestedParameterPattern   = regexp.MustCompile(`\$\{#[^}\n]*\$\{[^}\n]+\}[^}\n]*\}`)
+
 	// bashSubstringExpansionPattern matches substring expansions
 	// (`${arg:$index:1}`) while excluding the `:-` `:=` `:+` `:?` operator
 	// forms; bashBareVariableRefPattern then finds bare `$var` offsets/lengths
@@ -1528,16 +1496,6 @@ var (
 	// for a two-operand test without an operator, and the resulting ERROR node
 	// swallows adjacent function definitions.
 	bashSplicedTestArgsPattern = regexp.MustCompile(`\[ [^]\[\n]+ ("\$@") \]`)
-
-	// bashFdDuplexRedirectPattern matches `N<>word` read-write fd redirections
-	// (`exec 3<>/dev/tcp/host/port`), which the grammar has no production for.
-	// The `N<>` is blanked so the target survives as an ordinary word.
-	bashFdDuplexRedirectPattern = regexp.MustCompile(`[0-9]<>`)
-
-	// bashArithmeticBaseLiteralPattern matches base-N literals in arithmetic
-	// contexts (`(( 10#$version <= 10#$max ))`); the grammar rejects the `N#`
-	// prefix. The prefix is blanked, leaving the bare operand.
-	bashArithmeticBaseLiteralPattern = regexp.MustCompile(`\b([0-9]+#)[0-9a-zA-Z_$]`)
 )
 
 // maskBashSplicedTestArgs rewrites the trailing `"$@"` of a two-operand test
@@ -2770,14 +2728,6 @@ func looksLikeFluxKustomizationManifest(content string) bool {
 		looksLikeFluxKustomizationManifestRe2.MatchString(content)
 }
 
-// objcBareAuditMacroPattern matches file-scope nullability/sendability audit
-// macros that expand to nothing statement-like (`NS_ASSUME_NONNULL_BEGIN`,
-// `NS_HEADER_AUDIT_BEGIN(nullability, sendability)`); tree-sitter-objc has no
-// production for a bare identifier at file scope, so an unmasked occurrence
-// derails the parse of everything that follows (AFHTTPSessionManager.h lost
-// its whole @interface to this).
-var objcBareAuditMacroPattern = regexp.MustCompile(`^NS_(?:ASSUME_NONNULL_(?:BEGIN|END)|HEADER_AUDIT_(?:BEGIN|END)\s*\([^)]*\))$`)
-
 var (
 	looksLikeObjectiveCRe  = regexp.MustCompile(`(?m)^\s*@(?:interface|implementation|protocol|class|end)\b`)
 	looksLikeObjectiveCRe2 = regexp.MustCompile(`(?m)^\s*#import\s+[<"]`)
@@ -3833,9 +3783,6 @@ func descendsStrictly(node, next *sitter.Node) bool {
 		(next.StartByte() > node.StartByte() || next.EndByte() < node.EndByte())
 }
 
-var kotlinClassDeclarationRe = regexp.MustCompile(`(?m)\b(?:data\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-var kotlinPrimaryConstructorPropertyRe = regexp.MustCompile(`\b(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=]+)`)
-
 // declKeywordModifiers are declaration modifiers that may precede the
 // class/interface/struct/enum keyword across the class-like grammars. `fun` is
 // a modifier only in Kotlin's `fun interface`; a plain function never reaches
@@ -4555,16 +4502,10 @@ func isSQLIdentifierByte(ch byte) bool {
 }
 
 var (
-	graphqlResolverRootPattern       = regexp.MustCompile(`(?m)\b([A-Z][A-Za-z0-9_]*)\s*:\s*\{`)
-	graphqlResolverExportRootPattern = regexp.MustCompile(`(?m)\b(?:export\s+)?(?:const|let|var)\s+([A-Z][A-Za-z0-9_]*)\s*=\s*\{`)
-	graphqlResolverContextPattern    = regexp.MustCompile(`(?i)\b(graphql|resolvers?)\b`)
-	graphqlResolverFieldPattern      = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
-	graphqlResolverReferencePattern  = regexp.MustCompile(`^([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)*(?:\s*\([^{};]*\))?\s*(?:,|$)`)
-	graphqlResolverObjectPattern     = regexp.MustCompile(`(?m)\b(?:subscribe|resolve)\s*:`)
-	graphqlSchemaDefinitionPattern   = regexp.MustCompile(`(?m)\bschema\b[^{]*\{`)
-	graphqlSchemaOperationPattern    = regexp.MustCompile(`(?m)\b(query|mutation|subscription)\s*:\s*([_A-Za-z][_0-9A-Za-z]*)\b`)
-	graphqlSchemaTypePattern         = regexp.MustCompile(`(?m)\b(?:extend\s+)?type\s+([_A-Za-z][_0-9A-Za-z]*)\b[^{]*\{`)
-	graphqlSchemaFieldNamePattern    = regexp.MustCompile(`^[_A-Za-z][_0-9A-Za-z]*$`)
+	graphqlSchemaDefinitionPattern = regexp.MustCompile(`(?m)\bschema\b[^{]*\{`)
+	graphqlSchemaOperationPattern  = regexp.MustCompile(`(?m)\b(query|mutation|subscription)\s*:\s*([_A-Za-z][_0-9A-Za-z]*)\b`)
+	graphqlSchemaTypePattern       = regexp.MustCompile(`(?m)\b(?:extend\s+)?type\s+([_A-Za-z][_0-9A-Za-z]*)\b[^{]*\{`)
+	graphqlSchemaFieldNamePattern  = regexp.MustCompile(`^[_A-Za-z][_0-9A-Za-z]*$`)
 )
 
 func graphqlSchemaEntities(content string) []Entity {
@@ -5002,14 +4943,6 @@ func stripSQLComments(content string) string {
 	return string(b)
 }
 
-// sqlCreateFunctionHeadPattern anchors on the whole CREATE FUNCTION/PROCEDURE
-// header. Matching the keyword as part of the header (rather than searching for
-// the substring "function") supports CREATE PROCEDURE and avoids keying off
-// "function" embedded in a schema name (e.g. `CREATE PROCEDURE
-// _timescaledb_functions.rebuild_columnstore(...)` used to yield the garbage
-// name "s.rebuild_columnstore").
-var sqlCreateFunctionHeadPattern = regexp.MustCompile(`(?is)\bcreate\s+(?:or\s+replace\s+)?(?:function|procedure)\s+(?:if\s+not\s+exists\s+)?`)
-
 func isNameNode(nodeType string) bool {
 	switch nodeType {
 	case "alias", "bare_key", "class_name", "constant", "field_identifier", "field_name", "identifier", "id_name", "message_name", "module_name", "name", "package_identifier", "property_identifier", "rpc_name", "service_name", "simple_identifier", "template_literal", "type_constructor", "type_identifier", "value_name", "word":
@@ -5077,10 +5010,6 @@ func functionLikeValue(node *sitter.Node) bool {
 // `export const f = () => {}` preceded by a blank line reported its declaration on the
 // blank line above it.
 var jsExportedVariablePattern = regexp.MustCompile(`(?m)^[ \t]*export\s+(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=`)
-var jsAssignmentMethodPattern = regexp.MustCompile(`(?m)^[ \t]*((?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)+[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?function(?:\s+[A-Za-z_$][A-Za-z0-9_$]*)?\s*\(`)
-var luaFunctionLinePattern = regexp.MustCompile(`(?m)^[ \t]*(?:local[ \t]+)?function[ \t]+([A-Za-z_][A-Za-z0-9_]*(?:(?:[.:])[A-Za-z_][A-Za-z0-9_]*)*)[ \t]*\(`)
-var luaBlockTokenPattern = regexp.MustCompile(`\b(function|if|for|while|repeat|do|end|until)\b`)
-var objectiveCMethodNamePattern = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)`)
 
 // javascriptExportedVariableEntities is superlinear in match count: it counts
 // the newlines in content[:match] once per match, so a file of N exports costs
@@ -5354,10 +5283,6 @@ func javascriptVariableDeclaratorEnd(content string, valueStart int) int {
 	return len(content)
 }
 
-var javascriptAssignmentMethodEntitiesRe = regexp.MustCompile(`\s*\.\s*`)
-
-var objectiveCContainerNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*`)
-
 // functionValueBindingKinds are the entity kinds that describe a NAME BINDING rather
 // than a definition of its own: `const f = () => {}`, `$f = function () {}`,
 // `f = lambda x: x`. When the value bound is a function expression the binding and the
@@ -5436,12 +5361,6 @@ func bindingOverlapsFunctionValue(binding Entity, functions []Entity) bool {
 	}
 	return false
 }
-
-var cPlusPlusUsingAliasLineRe = regexp.MustCompile(`^\s*(?:template\s*<[^>\n]+>\s*)?using\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);`)
-
-// cDefineLineRe matches a C/C++ `#define NAME` (object- or function-like) at line start,
-// tolerating leading whitespace and spaces after `#`.
-var cDefineLineRe = regexp.MustCompile(`^\s*#\s*define\s+([A-Za-z_]\w*)`)
 
 // functionLocalScopeResets reports whether entering a callable's body replaces
 // the enclosing TYPE scope with that callable, so declarations inside it are

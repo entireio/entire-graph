@@ -417,12 +417,6 @@ func vueComponentRecord(records []SymbolRecord) (SymbolRecord, bool) {
 	return SymbolRecord{}, false
 }
 
-var (
-	vueMixinsOptionRe  = regexp.MustCompile(`(?:^|[\s,{])mixins\s*:\s*\[([^\]]*)\]`)
-	vueExtendsOptionRe = regexp.MustCompile(`(?:^|[\s,{])extends\s*:\s*([A-Za-z_$][\w$]*)`)
-	vueIdentifierRe    = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
-)
-
 // vueAliasSuffixTarget resolves an aliased module spec (`@/mixins/paging`,
 // `~/components/X.vue`) by the path that follows the alias: the one known file
 // ending in it, with the usual script extensions or index files tried for an

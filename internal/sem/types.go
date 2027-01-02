@@ -78,8 +78,6 @@ var (
 	extendsClauseRe    = regexp.MustCompile(`(?is)\bextends\b(.*?)(?:\bimplements\b|$)`)
 	implementsClauseRe = regexp.MustCompile(`(?is)\bimplements\b(.*)$`)
 	pythonBasesRe      = regexp.MustCompile(`\(([^)]*)\)`)
-	rustImplForRe      = regexp.MustCompile(`(?m)\bimpl\b(?:\s*<[^>]*>)?\s+([A-Za-z_][\w:]*)(?:<[^>]*>)?\s+for\s+([A-Za-z_]\w*)`)
-	rustSupertraitRe   = regexp.MustCompile(`(?m)\btrait\s+([A-Za-z_]\w*)(?:<[^>]*>)?\s*:\s*([^{\n]+)`)
 )
 
 // supertypesFromSignature parses EXTENDS/IMPLEMENTS edges from a type symbol's
@@ -270,20 +268,11 @@ func isTestName(name string) bool {
 	return testSubjectName(name) != ""
 }
 
-var hclRefRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+`)
-
 // channelEvent is a pub/sub or event-emitter call to a named channel.
 type channelEvent struct {
 	Relation string // "EMITS" or "LISTENS_ON"
 	Name     string
 }
-
-var (
-	// The optional `$` admits Vue's instance and event-bus API (`this.$emit`,
-	// `EventBus.$on`), which mixins and store modules use from plain .js files.
-	emitCallRe   = regexp.MustCompile(`(?i)\.\s*\$?(?:emit|publish|dispatch|broadcast)\s*\(\s*["']([^"']+)["']`)
-	listenCallRe = regexp.MustCompile(`(?i)\.\s*\$?(?:on|once|subscribe|addeventlistener|addlistener)\s*\(\s*["']([^"']+)["']`)
-)
 
 type serviceBoundary struct {
 	Relation     string
@@ -922,9 +911,6 @@ func graphqlOperationRoot(root string) bool {
 }
 
 var (
-	awaitCallRe              = regexp.MustCompile(`\bawait\s+([A-Za-z_$][\w$]*)\s*\(`)
-	goRoutineCallRe          = regexp.MustCompile(`(?m)\bgo\s+([A-Za-z_]\w*)\s*\(`)
-	spawnCallRe              = regexp.MustCompile(`\b(?:Promise\.all|Promise\.race|asyncio\.gather|tokio::spawn|Task\.Run)\s*\([^)]*?([A-Za-z_]\w*)\s*\(`)
 	returnCallRe             = regexp.MustCompile(`(?m)\breturn\s+(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(`)
 	ternaryReturnCallRe      = regexp.MustCompile(`(?m)\breturn\s+[^?\n]+?\?\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\([^:\n]*\)\s*:\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(`)
 	pythonIfReturnRe         = regexp.MustCompile(`(?m)\breturn\s+(?:await\s+)?([A-Za-z_$][\w$]*)\s*\([^\n]*?\)\s+if\s+[^\n]+?\s+else\s+(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(`)
@@ -2386,17 +2372,6 @@ func likelyUserTypeName(name string) bool {
 	}
 }
 
-var kubernetesImageRefsRe = regexp.MustCompile(`(?im)^\s*image:\s*["']?([^"'\s#]+)`)
-
-var kubernetesEnvVarRefsNameRe = regexp.MustCompile(`^\s*-\s*name:\s*["']?([A-Za-z_][A-Za-z0-9_]*)`)
-
-var kubernetesPortRefsRe = regexp.MustCompile(`(?im)^\s*(?:-\s*)?(?:containerPort|targetPort|nodePort|port):\s*["']?([0-9]+)`)
-
-var (
-	looksLikeKubernetesManifestRe  = regexp.MustCompile(`(?m)^apiVersion:\s*`)
-	looksLikeKubernetesManifestRe2 = regexp.MustCompile(`(?m)^kind:\s*`)
-)
-
 // httpCall is an outbound HTTP client call to a (method, path).
 type httpCall struct {
 	Method   string
@@ -2556,7 +2531,6 @@ type fieldAccess struct {
 }
 
 var fieldAccessRe = regexp.MustCompile(`(&?)\s*([A-Za-z_$][\w$]*)\s*(?:->|\.)\s*([A-Za-z_]\w*)`)
-var goReceiverRe = regexp.MustCompile(`^func\s*\(\s*([A-Za-z_]\w*)\s+\*?[A-Za-z_]`)
 
 // fieldAccesses extracts distinct receiver.field accesses from a block,
 // classifying each as a write (followed by an assignment operator), an
@@ -3392,8 +3366,6 @@ func goFirstResultTypeForCallable(name string, from SymbolRecord, symbolsByShort
 // immediately after it; phpDocReturnTagRe pulls the '@return' type out of
 // the docblock body.
 var (
-	phpDocblockFuncRe  = regexp.MustCompile(`(?s)/\*\*(.*?)\*/\s*(?:(?:abstract|final|public|protected|private|static)\s+)*function\s+&?([A-Za-z_]\w*)\s*\(`)
-	phpDocReturnTagRe  = regexp.MustCompile(`@return\s+([\\\w|]+)`)
 	phpDocPrimitiveSet = map[string]bool{
 		"array": true, "bool": true, "boolean": true, "callable": true,
 		"false": true, "float": true, "int": true, "integer": true,

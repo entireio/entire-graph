@@ -35,7 +35,6 @@ var (
 	// or module reference, not a value, and is deliberately not matched.
 	ocamlQualifiedRe = regexp.MustCompile(`([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\.([a-z_][A-Za-z0-9_']*)`)
 	ocamlIdentRe     = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_']*`)
-	ocamlOpenRe      = regexp.MustCompile(`(?m)^[ \t]*open!?[ \t]+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\b`)
 )
 
 // ocamlKeyword reports OCaml reserved words. Identifiers in the scan are never

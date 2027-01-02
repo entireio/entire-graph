@@ -10,7 +10,7 @@ import (
 
 // Interrupt a large schema while the companion is streaming its declarations.
 // A stopped consumer must never receive later symbols or a complete summary.
-func TestTF142R19GraphQLOperationRootAliasScanStopsMidSymbol(t *testing.T) {
+func TestTF142R19GraphQLStreamStopsBetweenFields(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	var source strings.Builder
@@ -31,7 +31,6 @@ func TestTF142R19GraphQLOperationRootAliasScanStopsMidSymbol(t *testing.T) {
 			fields++
 			if fields == 2 {
 				cancel()
-				return ctx.Err()
 			}
 		}
 		return nil

@@ -18,47 +18,14 @@ package sem
 
 import (
 	"regexp"
-
 	"strings"
 )
 
 var (
-	// Uppercase-rooted dotted qualifier ending in a lowercase value name:
-	// `Mod.fn`, `Mod.Sub.fn`. An Uppercase terminal is a constructor or module
-	// reference, not a value, and is deliberately not matched.
-	haskellQualifiedRe = regexp.MustCompile(`([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\.([a-z_][A-Za-z0-9_']*)`)
-	// Anchored variant used when only a match at the start of the slice matters:
-	// unanchored FindStringSubmatchIndex would scan to the next qualified name
-	// anywhere ahead (potentially to EOF) before the caller discards it for not
-	// starting at 0. Anchoring makes the negative case O(1) and is otherwise
-	// identical (the caller already requires m[0] == 0).
-	haskellQualifiedAnchoredRe = regexp.MustCompile(`^([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\.([a-z_][A-Za-z0-9_']*)`)
-	haskellIdentRe             = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_']*`)
-	haskellModuleRe            = regexp.MustCompile(`[A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*`)
-	haskellLowerRe             = regexp.MustCompile(`\b[a-z_][A-Za-z0-9_']*`)
-	haskellImportRe            = regexp.MustCompile(`(?m)^import[ \t]`)
-	// The first identifier after a `let` keyword is always the name being
-	// bound (a value/function binding LHS or a do/list-comp `let`), never a
-	// call. Requiring whitespace after `let` avoids matching primed names such
-	// as `let'`; the brace form `let { name = ... }` puts a `{` between the
-	// keyword and the leading binder, so it needs its own pattern.
-	haskellLetBinderRe      = regexp.MustCompile(`\blet[ \t\r\n]+([a-z_][A-Za-z0-9_']*)`)
-	haskellLetBraceBinderRe = regexp.MustCompile(`\blet[ \t\r\n]*\{[ \t\r\n]*([a-z_][A-Za-z0-9_']*)`)
-	// Subsequent bindings in a single-line group are `; name =` (let/where) or
-	// `; name <-` (do-bind); both bind name. The `=` guard excludes `==`.
-	haskellSemiBinderRe = regexp.MustCompile(`;[ \t]*([a-z_][A-Za-z0-9_']*)[ \t]*(?:<-|=(?:[^=]|$))`)
-	// A let/where group's pattern LHS runs from the keyword up to its binding
-	// `=` and is entirely binders, so every lowercase identifier in that chunk
-	// is a bound name — covering tuple/list/constructor destructuring
-	// (`let (a, render) = ...`, `let [g] = ...`, `let (Just x) = ...`) that the
-	// single-leading-identifier patterns above cannot reach. `[^=\n]` keeps the
-	// chunk on one line and stops before the binding `=`.
-	haskellLetPatternBinderRe = regexp.MustCompile(`\b(?:let|where)\b([^=\n]*)=`)
-	// A `;`-separated continuation of a let/where group (`; (a, b) = ...`) with
-	// the same whole-chunk-is-binders rule. `[^=\n<]` also excludes a
-	// `;`-separated do-bind (`; x <- ...`), whose LHS is handled by the do-bind
-	// pattern.
-	haskellSemiPatternBinderRe = regexp.MustCompile(`;([^=\n<]*)=(?:[^=]|$)`)
+	haskellIdentRe  = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_']*`)
+	haskellModuleRe = regexp.MustCompile(`[A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*`)
+	haskellLowerRe  = regexp.MustCompile(`\b[a-z_][A-Za-z0-9_']*`)
+	haskellImportRe = regexp.MustCompile(`(?m)^import[ \t]`)
 )
 
 // haskellKeyword reports Haskell reserved words. `_` is included: it matches

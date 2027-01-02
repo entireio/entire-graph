@@ -42,8 +42,6 @@ import (
 
 var (
 	fsharpIdentRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_']*`)
-	// `open Ledger`, `open type System.Math`, `open Paket.UpdateProcess`.
-	fsharpOpenRe = regexp.MustCompile(`(?m)^\s*open\s+(?:type\s+)?([A-Za-z_][A-Za-z0-9_'.]*)`)
 )
 
 // fsharpKeyword reports F# reserved words. They are language syntax, never

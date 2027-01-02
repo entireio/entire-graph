@@ -69,7 +69,6 @@ func checkStreamCancellation(t *testing.T, repo string, match func(any) bool) {
 		if match(record) {
 			stopped = true
 			cancel()
-			return ctx.Err()
 		}
 		return nil
 	})
