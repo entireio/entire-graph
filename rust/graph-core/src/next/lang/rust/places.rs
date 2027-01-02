@@ -131,6 +131,52 @@ impl Integer {
     }
 }
 
+/// Return shapes of inherent, by-value integer methods. A name alone is
+/// never a position proof: checked arithmetic still needs its success value,
+/// overflow arithmetic its first field, and bit counts have type u32.
+#[derive(Clone, Copy)]
+pub(crate) enum IntegerResult {
+    Same,
+    Checked,
+    Overflowing,
+    Count,
+}
+
+pub(crate) fn integer_method(name: &str) -> Option<IntegerResult> {
+    use IntegerResult::*;
+    // These families share the operation but wrap its result differently.
+    if let Some((family, op)) = name.split_once('_') {
+        let arithmetic = matches!(op, "add" | "sub" | "mul" | "div" | "pow" | "add_signed");
+        if family == "saturating" && arithmetic {
+            return Some(Same);
+        }
+        if arithmetic
+            || matches!(
+                op,
+                "rem" | "div_euclid" | "rem_euclid" | "neg" | "shl" | "shr"
+            )
+        {
+            match family {
+                "wrapping" => return Some(Same),
+                "checked" => return Some(Checked),
+                "overflowing" => return Some(Overflowing),
+                _ => (),
+            }
+        }
+    }
+    match name {
+        "div_euclid" | "rem_euclid" | "div_ceil" | "next_multiple_of" | "next_power_of_two"
+        | "pow" | "isqrt" | "abs_diff" | "midpoint" | "rotate_left" | "rotate_right"
+        | "swap_bytes" | "reverse_bits" | "to_be" | "to_le" | "unbounded_shl" | "unbounded_shr" => {
+            Some(Same)
+        }
+        "checked_next_multiple_of" | "checked_next_power_of_two" => Some(Checked),
+        "count_ones" | "count_zeros" | "leading_ones" | "leading_zeros" | "trailing_ones"
+        | "trailing_zeros" | "ilog" | "ilog2" | "ilog10" => Some(Count),
+        _ => None,
+    }
+}
+
 /// A position selects an element. A range selects a slice. Resolve
 /// names after the nearest binding at each use is known.
 #[derive(Clone, Debug, PartialEq)]
@@ -467,6 +513,11 @@ impl Index {
                     value.project(&Step::Borrow { mutable: false })
                 }
             }
+            Self::Integer(_) | Self::Arithmetic { .. } | Self::Unary { .. }
+                if matches!(projection, Step::Call(..)) =>
+            {
+                Self::place(Root::Index(self)).project(projection)
+            }
             Self::Range if matches!(projection, Step::Element) => Self::Integer(Integer::Inferred),
             Self::Place(v) => {
                 step(*v, projection.clone()).map_or(Self::Unknown, |v| Self::Place(Box::new(v)))
@@ -650,6 +701,7 @@ pub(crate) struct Value {
 
 /// What the root of a value is.
 pub(crate) enum Origin<'f> {
+    Index(&'f Index),
     Returned {
         ty: usize,
         qualified: bool,
@@ -984,7 +1036,7 @@ impl Places {
     }
 
     /// The root of a value; `None` for a binding whose value is not known.
-    pub(crate) fn origin(&self, value: &Value) -> Option<Origin<'_>> {
+    pub(crate) fn origin<'a>(&'a self, value: &'a Value) -> Option<Origin<'a>> {
         match value.root {
             Root::Qualified(i) => {
                 let resolved = self.qualified.get(i)?.value.as_ref()?;
@@ -1002,7 +1054,8 @@ impl Places {
                 ty,
                 qualified: false,
             }),
-            Root::Index(_) | Root::Name(..) | Root::Factory(..) => None,
+            Root::Index(ref index) => Some(Origin::Index(index)),
+            Root::Name(..) | Root::Factory(..) => None,
         }
     }
 
@@ -2014,7 +2067,7 @@ impl Places {
                 let base = f.field(b"value")?;
                 let name = raw_text(f.field(b"field")?, src)?;
                 let args = n.field(b"arguments")?.children();
-                if collection_method(&name).is_some() {
+                if collection_method(&name).is_some() || integer_method(&name).is_some() {
                     self.iterator_scopes.entry(cx.scope).or_default();
                 }
                 let step = match (name.as_str(), args.as_slice()) {
@@ -2552,9 +2605,21 @@ impl Places {
             let Some((name, prefix)) = path.split_last() else {
                 continue;
             };
-            scopes.steps.set(0);
-            let Found::Module(module) = scopes.resolve(q.scope, prefix, 0, true) else {
-                continue;
+            let module = match scopes.type_binding(q.scope, prefix) {
+                Found::Module(module) => module,
+                // A module or alias named usize takes precedence over the primitive.
+                Found::Outside(super::Root::Crate(root), tail)
+                    if q.call
+                        && root == "usize"
+                        && tail.is_empty()
+                        && prefix == ["usize"]
+                        && !(scopes.workspace)(&root)
+                        && integer_method(name).is_some() =>
+                {
+                    q.value = step(self.declared(Ty::Primitive(root)), Step::Path(name.clone()));
+                    continue;
+                }
+                _ => continue,
             };
             // Qualified lookup never falls back to a same-named local.
             let binding = Self::item_at(
@@ -2648,9 +2713,9 @@ impl Places {
                 .traits
                 .iter()
                 .filter(|t| {
-                    t.methods
-                        .iter()
-                        .any(|(name, _, _)| collection_method(name).is_some())
+                    t.methods.iter().any(|(name, _, _)| {
+                        collection_method(name).is_some() || integer_method(name).is_some()
+                    })
                 })
                 .map(|t| t.end)
                 .collect();

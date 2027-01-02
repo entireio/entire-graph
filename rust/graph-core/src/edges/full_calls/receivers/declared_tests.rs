@@ -8185,3 +8185,89 @@ fn ranged(xs: &[Box<dyn Tick>]) { use span::N; xs[N].tick(); }
         ["selected"]
     );
 }
+
+#[test]
+fn rust_method_receivers_follow_only_visible_unambiguous_reexports() {
+    let lib = b"
+mod source { pub struct Device; impl Device { pub fn ping(&self) {} } }
+mod other { pub struct Spare; impl Spare { pub fn ping(&self) {} } }
+mod bridge { pub use crate::source::*; }
+mod api { pub use crate::bridge::*; }
+use api::*;
+fn nested(x: Device) { x.ping(); }
+mod parent {
+    pub mod child {
+        use crate::source::Device as Local;
+        pub(super) use crate::source::Device as Limited;
+        pub use crate::source::Device as Open;
+        pub fn inside(x: Local) { x.ping(); }
+    }
+    pub fn within(x: child::Limited) { x.ping(); }
+}
+fn outside(x: parent::child::Open) { x.ping(); }
+fn private(x: parent::child::Local) { x.ping(); }
+fn restricted(x: parent::child::Limited) { x.ping(); }
+mod first { pub use crate::source::Device as Unit; }
+mod second { pub use crate::other::Spare as Unit; }
+fn conflict(x: Unit) { x.ping(); }
+use first::*;
+use second::*;
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    for from in ["nested", "inside", "within", "outside"] {
+        assert_eq!(
+            calls_from(&calls, from),
+            ["Device.ping@src/lib.rs:2"],
+            "{from}"
+        );
+    }
+    for from in ["private", "restricted", "conflict"] {
+        assert!(calls_from(&calls, from).is_empty(), "{from}");
+    }
+}
+
+#[test]
+fn rust_loop_integer_methods_project_their_actual_result() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+type Index = usize;
+struct Span;
+impl Span { fn saturating_sub(self, _: usize) -> std::ops::RangeFull { .. } }
+fn direct(xs: &[Box<dyn Tick>], i: usize) { xs[i.saturating_sub(1)].tick(); }
+fn typed(xs: &[Box<dyn Tick>]) { xs[1usize.wrapping_add(1)].tick(); }
+fn adjusted(xs: &[Box<dyn Tick>], i: usize) { xs[(i + 1).saturating_sub(2)].tick(); }
+fn saved(xs: &[Box<dyn Tick>], i: &Index) {
+    let pos = i.saturating_sub(1).rotate_right(1);
+    xs.get(pos).unwrap().tick();
+}
+fn qualified(xs: &[Box<dyn Tick>], i: usize) { xs[usize::saturating_sub(i, 1)].tick(); }
+fn checked(xs: &[Box<dyn Tick>], i: usize) -> Option<()> { xs[i.checked_sub(1)?].tick(); Some(()) }
+fn overflow(xs: &[Box<dyn Tick>], i: usize) { xs[i.overflowing_add(1).0].tick(); }
+fn shift(xs: &[Box<dyn Tick>], i: usize) { xs[i >> i.count_ones()].tick(); }
+fn shadow(xs: &[Box<dyn Tick>], i: usize) { let i = Span; xs[i.saturating_sub(1)].tick(); }
+fn ranged(xs: &[Box<dyn Tick>], i: usize) { xs[i.wrapping_add(1)..].tick(); }
+mod extension {
+    use super::{Tick, SliceOnly};
+    trait Change { fn saturating_sub(self, n: usize) -> std::ops::RangeFull; }
+    impl Change for &usize { fn saturating_sub(self, _: usize) -> std::ops::RangeFull { .. } }
+    fn earlier(xs: &[Box<dyn Tick>], i: &usize) { xs[i.saturating_sub(1)].tick(); }
+    fn inherent(xs: &[Box<dyn Tick>], i: usize) { xs[i.saturating_sub(1)].tick(); }
+}
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        [
+            "adjusted",
+            "checked",
+            "direct",
+            "inherent",
+            "overflow",
+            "qualified",
+            "saved",
+            "shift",
+            "typed"
+        ]
+    );
+}

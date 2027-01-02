@@ -7,8 +7,8 @@ use super::*;
 #[path = "included.rs"]
 mod included;
 use crate::syntax::rust_receivers::places::{
-    collection_method, Argument, Holder, Index, Integer, IteratorScope, Member as Declared, Name,
-    Origin, Part, Shape, Site, Step, Takes, Ty, Value,
+    collection_method, integer_method, Argument, Holder, Index, Integer, IntegerResult,
+    IteratorScope, Member as Declared, Name, Origin, Part, Shape, Site, Step, Takes, Ty, Value,
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use included::Included;
@@ -423,15 +423,8 @@ impl Val {
     // Rust tries each dereference, then shared and mutable borrows of it.
     // Stop before an inherent method's receiver: it wins a tie. IntoIterator
     // is itself a trait, so another method at that receiver can conflict.
-    fn collection_candidates(
-        &self,
-        collection: &Self,
-        name: &str,
-        legacy_array: bool,
-    ) -> Vec<Self> {
-        let Some((takes, owners)) = collection_method(name) else {
-            return Vec::new();
-        };
+    fn method_candidates(&self, collection: &Self, name: &str, legacy_array: bool) -> Vec<Self> {
+        let (takes, owners) = collection_method(name).unwrap_or((Takes::Value, &[]));
         let standard = match collection {
             Self::Held(Holder::Many("Vec"), item) if owners.contains(&"[]") => {
                 Self::Composite(Shape::Slice, vec![(**item).clone()].into())
@@ -452,7 +445,11 @@ impl Val {
             }
             _ => collection.clone(),
         };
-        let target = standard.clone().borrowed(takes == Takes::Mut);
+        let target = if takes == Takes::Value {
+            standard.clone()
+        } else {
+            standard.clone().borrowed(takes == Takes::Mut)
+        };
         let mut candidates = Vec::new();
         let mut current = self;
         loop {
@@ -1710,13 +1707,14 @@ impl<'r> Resolver<'r> {
                     // them out. A default method can also supply the iterator.
                     if let Some(Ok(trait_id)) = of.as_ref().filter(|_| {
                         !matches!(&*ty, Val::Type(..) | Val::Foreign(..) | Val::Primitive(..))
+                            || matches!(&*ty, Val::Primitive(n, _) if n == "usize")
                     }) {
                         let defaults = out.all[*trait_id]
                             .methods
                             .iter()
                             .filter(|(name, _)| !methods.contains_key(*name));
                         for (name, &method) in methods.iter().chain(defaults) {
-                            if collection_method(name).is_some()
+                            if (collection_method(name).is_some() || integer_method(name).is_some())
                                 && out.receiver(method) != Some(false)
                             {
                                 // Match the method's receiver, including references
@@ -2967,6 +2965,17 @@ impl<'r> Resolver<'r> {
                     };
                 ((*result).clone(), through)
             }
+            Origin::Index(index) => {
+                if !as_index {
+                    return None;
+                }
+                let Integer::Typed(name) =
+                    self.integer(file, facts, index, depth + 1, budget, false)?
+                else {
+                    return None;
+                };
+                (Val::Primitive(name.into(), Vec::new()), Through::Local)
+            }
             Origin::Type(index) => ((*self.value(file, facts, index)).clone(), Through::Local),
             Origin::Value(value) => {
                 self.receiver_value(file, facts, value, depth + 1, budget, as_index)?
@@ -3293,9 +3302,14 @@ impl<'r> Resolver<'r> {
             }
             ty = held.unborrow();
         }
-        // A trait method can win before the standard iterator (including
-        // before autoderef to a slice). Compare the whole collection type,
-        // with its arguments, before projecting it to its element.
+        // A trait on a reference can win before autoderef reaches an
+        // inherent by-value method. Check the same candidates for integers
+        // and collections before projecting the result.
+        let integer = if as_index && matches!(&ty, Val::Primitive(n, _) if n == "usize") {
+            integer_method(name)
+        } else {
+            None
+        };
         if let (Some(kind), Some((_, owners))) = (ty.collection(), collection_method(name)) {
             if !owners.is_empty()
                 && !owners.contains(&kind)
@@ -3303,8 +3317,10 @@ impl<'r> Resolver<'r> {
             {
                 return None;
             }
+        }
+        if integer.is_some() || (ty.collection().is_some() && collection_method(name).is_some()) {
             if let Some((patterns, visible, receiver)) = competitors {
-                let candidates = receiver.collection_candidates(&ty, name, legacy_array);
+                let candidates = receiver.method_candidates(&ty, name, legacy_array);
                 let mut budget = MAX_TRAITS;
                 for (id, pattern) in patterns {
                     let available = |ty: &TypeRef| {
@@ -3332,6 +3348,17 @@ impl<'r> Resolver<'r> {
                     }
                 }
             }
+        }
+        if let Some(result) = integer {
+            return Some(match result {
+                IntegerResult::Same => ty,
+                IntegerResult::Checked => Val::Held(Holder::Maybe("Option"), Box::new(ty)),
+                IntegerResult::Overflowing => Val::Composite(
+                    Shape::Tuple,
+                    vec![ty, Val::Primitive("bool".into(), Vec::new())].into(),
+                ),
+                IntegerResult::Count => Val::Primitive("u32".into(), Vec::new()),
+            });
         }
         if matches!(&ty, Val::Primitive(kind, _) if kind == "str") && name == "len" {
             return Some(Val::Primitive("usize".into(), Vec::new()));
