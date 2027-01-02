@@ -62,7 +62,7 @@ pub(super) fn supplied(dialect: SqlDialect, name: &str, call: bool) -> Supplied 
     let mysql = || call && MYSQL.contains(name.to_ascii_uppercase().as_str());
     let (found, if_found) = match dialect {
         PostgreSql => return postgresql(),
-        MySql | MariaDb => (mysql(), Supplied::Yes),
+        MySql | MariaDb => (mysql(), Supplied::Perhaps),
         CockroachDb | Redshift => (postgresql() != Supplied::No, Supplied::Perhaps),
         Generic => (postgresql() != Supplied::No || mysql(), Supplied::Perhaps),
         _ => (false, Supplied::No),
@@ -99,6 +99,7 @@ static POSTGRESQL: LazyLock<Names> = LazyLock::new(|| {
 });
 
 /// The functions of MySQL and MariaDB, of any version, from the reader's rules.
+/// It does not say which server has which, so a name on it proves nothing.
 static MYSQL: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     let lines = include_str!("mysql.rules").lines();
     let names = |line: &'static str| {
@@ -124,8 +125,8 @@ fn the_lists_hold_functions_and_relations() {
         // Version 18 is the first, and version 14 the last.
         (SqlDialect::PostgreSql, "uuidv7", true, Perhaps),
         (SqlDialect::PostgreSql, "pg_start_backup", true, Perhaps),
-        (SqlDialect::MariaDb, "length", true, Yes),
-        (SqlDialect::MySql, "Now", true, Yes),
+        (SqlDialect::MariaDb, "length", true, Perhaps),
+        (SqlDialect::MySql, "Now", true, Perhaps),
         (SqlDialect::Redshift, "now", true, Perhaps),
         (SqlDialect::Generic, "now", true, Perhaps),
         (SqlDialect::Oracle, "now", true, No),
