@@ -1,6 +1,7 @@
-stats files=6 parsed=6 symbols=90 relations=194 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=104 relations=229 partial_failures=0 completeness=ok
 languages Python=semantic
 file "callbacks.py" Python
+file "control.py" Python
 file "helpers.py" Python
 file "owner.py" Python
 file "receivers.py" Python
@@ -12,6 +13,20 @@ external external:import:helpers.imported import "helpers.imported"
 external external:import:outside import "outside"
 external external:import:outside.external import "outside.external"
 symbol Python:callbacks.py:function:work 1-1 "def work()"
+symbol Python:control.py:class:Separate 1-1 "class Separate"
+symbol Python:control.py:class:Sometimes 2-8 "class Sometimes"
+symbol Python:control.py:method:Sometimes.work 3-3 "def work(self)" qualified "Sometimes.work" in Python:control.py:class:Sometimes
+symbol Python:control.py:method:Sometimes.replace 4-7 "def replace(self, flag)" qualified "Sometimes.replace" in Python:control.py:class:Sometimes
+symbol Python:control.py:method:Sometimes.choose 8-8 "def choose(self)" qualified "Sometimes.choose" in Python:control.py:class:Sometimes
+symbol Python:control.py:class:Earlier 10-16 "class Earlier"
+symbol Python:control.py:method:Earlier.work 11-11 "def work(self)" qualified "Earlier.work" in Python:control.py:class:Earlier
+symbol Python:control.py:method:Earlier.replace 12-15 "def replace(self)" qualified "Earlier.replace" in Python:control.py:class:Earlier
+symbol Python:control.py:function:Earlier.replace.change 13-13 "def change()" qualified "Earlier.replace.change" in Python:control.py:method:Earlier.replace
+symbol Python:control.py:method:Earlier.choose 16-16 "def choose(self)" qualified "Earlier.choose" in Python:control.py:class:Earlier
+symbol Python:control.py:class:Inside 18-24 "class Inside"
+symbol Python:control.py:method:Inside.work 19-19 "def work(self)" qualified "Inside.work" in Python:control.py:class:Inside
+symbol Python:control.py:method:Inside.replace 20-23 "def replace(self, flag)" qualified "Inside.replace" in Python:control.py:class:Inside
+symbol Python:control.py:method:Inside.choose 24-24 "def choose(self)" qualified "Inside.choose" in Python:control.py:class:Inside
 symbol Python:helpers.py:function:imported 1-1 "def imported()"
 symbol Python:owner.py:class:Unrelated 1-2 "class Unrelated"
 symbol Python:owner.py:class:Keep 4-9 "class Keep"
@@ -103,8 +118,21 @@ symbol Python:use.py:method:Worker.closure 30-30 "def closure(self)" qualified "
 symbol Python:use.py:method:Worker.none 31-31 "def none(self)" qualified "Worker.none" in Python:use.py:class:Worker
 CALLS Python:use.py:function:called -> Python:use.py:function:default exact 0.92 file/symbol
 CALLS Python:use.py:method:Worker.none -> Python:use.py:method:Worker.step type_inferred 0.9 file/symbol
+CONSTRUCTS Python:control.py:method:Earlier.replace -> Python:control.py:class:Separate exact 0.92 file/symbol
+CONSTRUCTS Python:control.py:method:Inside.replace -> Python:control.py:class:Separate exact 0.92 file/symbol
+CONSTRUCTS Python:control.py:method:Sometimes.replace -> Python:control.py:class:Separate exact 0.92 file/symbol
 CONSTRUCTS Python:owner.py:method:Before.change -> Python:owner.py:class:Unrelated exact 0.92 file/symbol
 CONSTRUCTS Python:owner.py:method:Keep.change -> Python:owner.py:class:Unrelated exact 0.92 file/symbol
+CONTAINS Python:control.py:class:Earlier -> Python:control.py:method:Earlier.choose exact 1 file/symbol
+CONTAINS Python:control.py:class:Earlier -> Python:control.py:method:Earlier.replace exact 1 file/symbol
+CONTAINS Python:control.py:class:Earlier -> Python:control.py:method:Earlier.work exact 1 file/symbol
+CONTAINS Python:control.py:class:Inside -> Python:control.py:method:Inside.choose exact 1 file/symbol
+CONTAINS Python:control.py:class:Inside -> Python:control.py:method:Inside.replace exact 1 file/symbol
+CONTAINS Python:control.py:class:Inside -> Python:control.py:method:Inside.work exact 1 file/symbol
+CONTAINS Python:control.py:class:Sometimes -> Python:control.py:method:Sometimes.choose exact 1 file/symbol
+CONTAINS Python:control.py:class:Sometimes -> Python:control.py:method:Sometimes.replace exact 1 file/symbol
+CONTAINS Python:control.py:class:Sometimes -> Python:control.py:method:Sometimes.work exact 1 file/symbol
+CONTAINS Python:control.py:method:Earlier.replace -> Python:control.py:function:Earlier.replace.change exact 1 file/symbol
 CONTAINS Python:owner.py:class:Before -> Python:owner.py:method:Before.change exact 1 file/symbol
 CONTAINS Python:owner.py:class:Before -> Python:owner.py:method:Before.get exact 1 file/symbol
 CONTAINS Python:owner.py:class:Before -> Python:owner.py:method:Before.work exact 1 file/symbol
@@ -171,6 +199,20 @@ CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.step exact 1 
 DATA_FLOWS Python:receivers.py:method:Factory.shadow -> Python:receivers.py:function:Factory.shadow.assign exact 0.7 file/symbol
 DATA_FLOWS Python:scopes.py:method:A.keep -> Python:scopes.py:function:A.keep.nested exact 0.7 file/symbol
 DEFINES file:callbacks.py -> Python:callbacks.py:function:work exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:class:Earlier exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:class:Inside exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:class:Separate exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:class:Sometimes exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:function:Earlier.replace.change exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:method:Earlier.choose exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:method:Earlier.replace exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:method:Earlier.work exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:method:Inside.choose exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:method:Inside.replace exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:method:Inside.work exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:method:Sometimes.choose exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:method:Sometimes.replace exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:method:Sometimes.work exact 1 file/symbol
 DEFINES file:helpers.py -> Python:helpers.py:function:imported exact 1 file/symbol
 DEFINES file:owner.py -> Python:owner.py:class:Before exact 1 file/symbol
 DEFINES file:owner.py -> Python:owner.py:class:Keep exact 1 file/symbol
@@ -268,11 +310,19 @@ IMPORTS file:use.py -> external:import:outside name_only 0.8 external/external
 IMPORTS file:use.py -> external:import:outside.external name_only 0.8 external/external
 IMPORTS file:use.py -> file:helpers.py import_resolved 0.88 module/file
 PARAM_TYPE Python:receivers.py:method:Factory.choose -> Python:receivers.py:class:Factory exact 0.85 file/symbol
+SIMILAR_TO Python:control.py:method:Earlier.choose -> Python:control.py:method:Inside.choose pattern 1 workspace/symbol
+SIMILAR_TO Python:control.py:method:Earlier.choose -> Python:control.py:method:Sometimes.choose pattern 1 workspace/symbol
+SIMILAR_TO Python:control.py:method:Earlier.choose -> Python:receivers.py:method:Replace.choose pattern 0.91 workspace/symbol
+SIMILAR_TO Python:control.py:method:Inside.choose -> Python:control.py:method:Sometimes.choose pattern 1 workspace/symbol
+SIMILAR_TO Python:control.py:method:Inside.choose -> Python:receivers.py:method:Replace.choose pattern 0.91 workspace/symbol
+SIMILAR_TO Python:control.py:method:Inside.replace -> Python:control.py:method:Sometimes.replace pattern 1 workspace/symbol
+SIMILAR_TO Python:control.py:method:Sometimes.choose -> Python:receivers.py:method:Replace.choose pattern 0.91 workspace/symbol
 SIMILAR_TO Python:owner.py:method:Before.get -> Python:owner.py:method:Keep.get pattern 1 workspace/symbol
 SIMILAR_TO Python:owner.py:method:Before.get -> Python:receivers.py:method:Build.get pattern 0.89 workspace/symbol
 SIMILAR_TO Python:owner.py:method:Keep.get -> Python:receivers.py:method:Build.get pattern 0.89 workspace/symbol
 SIMILAR_TO Python:scopes.py:function:A.change.assign -> Python:scopes.py:function:A.keep.nested.assign pattern 1 workspace/symbol
 USES_TYPE Python:receivers.py:method:Factory.choose -> Python:receivers.py:class:Factory exact 0.85 file/symbol
+X-ENTIRE:REFERENCES Python:control.py:method:Inside.choose -> Python:control.py:method:Inside.work exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:owner.py:method:Keep.get -> Python:owner.py:method:Keep.work exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:owner.py:method:Methods.choose -> Python:owner.py:method:Methods.work exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:receivers.py:method:Alias.pick -> Python:callbacks.py:function:work import_resolved 0.86 module/symbol
@@ -295,4 +345,4 @@ X-ENTIRE:REFERENCES Python:use.py:function:right -> Python:use.py:function:other
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.closure -> Python:use.py:method:Worker.step exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.start -> Python:use.py:method:Worker.fixed exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.start -> Python:use.py:method:Worker.step exact 1 file/symbol
-records sha256 6eb767a1716a4657e5109f468dbc24a18abb24216c27b06d264ed01f839fe43a
+records sha256 8610f7b21ff86c9cc1238cce0be0eceaf73677be1ec6d8c5eb7dadf62583b6b1

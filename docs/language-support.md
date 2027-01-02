@@ -808,8 +808,10 @@ by instance writes are excluded.
 A class method can refer to another method through its class parameter.
 Writing to `cls.method` can replace that method. After the parameter is
 reassigned, a write through its new binding no longer hides the original
-method. If the name now refers to an imported module, the lookup can still
-link to a function in that module.
+method. A conditional reassignment may leave the receiver intact. A write
+that could still reach it suppresses the method link. When the receiver
+name instead names an imported module, the lookup can link to a function
+in that module.
 
 ## Python object fields
 

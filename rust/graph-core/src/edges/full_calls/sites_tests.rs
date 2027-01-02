@@ -448,6 +448,37 @@ class A:
 }
 
 #[test]
+fn python_possible_receiver_writes() {
+    for body in [
+        "if flag: self = Other()\n        self.work = 0",
+        "def set_value(): self.work = 0\n        set_value()\n        self = Other()",
+        "for self in others: pass\n        self.work = 0",
+        "try: self = Other()\n        except Exception: pass\n        self.work = 0",
+        "self = self\n        self.work = 0",
+    ] {
+        let code=format!("class Other: pass\nclass A:\n    def work(self): pass\n    def replace(self, flag, others):\n        {body}\n    def choose(self): return self.work");
+        values("Python", &[("use.py", &code)], "use.py", "A.work");
+    }
+    values(
+        "Python",
+        &[(
+            "use.py",
+            r#"class Other: pass
+class A:
+    def work(self): pass
+    def replace(self, flag):
+        if flag:
+            self = Other()
+            self.work = 0
+    def choose(self): return self.@work
+"#,
+        )],
+        "use.py",
+        "A.work",
+    );
+}
+
+#[test]
 fn python_class_method_receiver() {
     let code = r#"class A:
     @classmethod

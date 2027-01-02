@@ -183,3 +183,29 @@ class Methods:
     @classmethod
     def get(cls): return cls.replaced
 
+file "control.py" 575
+class Separate: pass
+class Sometimes:
+    def work(self): return 1
+    def replace(self, flag):
+        if flag:
+            self = Separate()
+        self.work = 0
+    def choose(self): return self.work
+
+class Earlier:
+    def work(self): return 2
+    def replace(self):
+        def change(): self.work = 0
+        change()
+        self = Separate()
+    def choose(self): return self.work
+
+class Inside:
+    def work(self): return 3
+    def replace(self, flag):
+        if flag:
+            self = Separate()
+            self.work = 0
+    def choose(self): return self.work
+

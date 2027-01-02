@@ -340,6 +340,7 @@ fn walker_for_tree<'a>(root: Node, source: &'a str, symbols: &'a [Symbol]) -> Wa
         rebound_modules: HashMap::new(),
         calls: Vec::new(),
         values: Vec::new(),
+        binding_blocks: HashMap::new(),
         replaced: HashSet::new(),
         fixed: HashSet::new(),
         selectors: Vec::new(),
@@ -929,6 +930,8 @@ struct Walker<'a> {
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
     values: Vec<(usize, Node)>,
+    /// End of the suite containing each direct assignment or import.
+    binding_blocks: HashMap<usize, usize>,
     /// Bodies of functions with a decorator that can replace the function.
     replaced: HashSet<usize>,
     /// Bodies of static methods, whose first parameter is no object.
@@ -1677,8 +1680,17 @@ impl<'a> Walker<'a> {
             .then_some(to)
     }
 
-    /// Resolve the receiver of a write just as for a read. A nested
-    /// parameter named self can refer to a different object.
+    /// A write can hide a method even when the receiver is uncertain.
+    /// An earlier rebind rules it out only inside the suite that executed
+    /// the rebind. A closure may run before a later outer assignment.
+    fn rebound_before_write(&self, scope: usize, object: Node) -> bool {
+        let pos = object.start();
+        let (binding, _) = self.binding_site(scope, self.text(object), pos, Lookup::AtSite, None);
+        binding.is_some_and(|(at, _)| {
+            at != 0 && at < pos && self.binding_blocks.get(&at).is_some_and(|end| pos < *end)
+        })
+    }
+
     fn written_fields(
         &self,
         mut receiver_for: impl FnMut(usize, Node) -> Option<(usize, MethodReceiver<'a>)>,
@@ -1693,7 +1705,9 @@ impl<'a> Walker<'a> {
                 };
                 if let Some((object, field)) = target.and_then(Self::value_attribute) {
                     if let Some((_, receiver)) = receiver_for(scope, object) {
-                        fields.insert((receiver.owner, self.text(field)));
+                        if !self.rebound_before_write(scope, object) {
+                            fields.insert((receiver.owner, self.text(field)));
+                        }
                     }
                 }
             }
@@ -1732,11 +1746,6 @@ impl<'a> Walker<'a> {
         let mut receiver_for = |scope, object: Node| {
             let name = self.text(object);
             let binding = self.receiver_binding(scope, name)?;
-            // Parameters bind at zero. Resolve the object at this use so
-            // rebinding it affects later reads and writes, not earlier ones.
-            if self.loader_binding(scope, object).0 != Some((0, Binding::Other)) {
-                return None;
-            }
             let receiver = (*receivers
                 .entry(binding)
                 .or_insert_with(|| self.method_receiver(binding)))?;
@@ -1750,8 +1759,11 @@ impl<'a> Walker<'a> {
                     let name = self.text(object);
                     // A rebound name no longer proves a receiver, but may
                     // still resolve to an imported module at this site.
-                    let own = receiver_for(scope, object)
-                        .filter(|(id, _)| !captured_writes.contains(&(*id, name)));
+                    let own = receiver_for(scope, object).filter(|(id, _)| {
+                        // Reads require a definite parameter binding.
+                        !captured_writes.contains(&(*id, name))
+                            && self.loader_binding(scope, object).0 == Some((0, Binding::Other))
+                    });
                     if let Some((_, receiver)) = own {
                         let field_name = self.text(field);
                         let method = self.own_method(
@@ -1847,6 +1859,35 @@ impl<'a> Walker<'a> {
                 if matches!(n.ty(), b"type" | b"type_alias_statement") {
                     annotation = n.start()..n.end();
                 } else {
+                    if n.ty() == b"block" && self.frames[scope].attribute_owner.is_some() {
+                        for &stmt in &children {
+                            let site = match stmt.ty() {
+                                b"import_statement" | b"import_from_statement" => stmt.start(),
+                                b"expression_statement" => {
+                                    let Some(assignment) = stmt.child(b"assignment") else {
+                                        continue;
+                                    };
+                                    let Some(left) = assignment
+                                        .field(b"left")
+                                        .filter(|n| n.ty() == b"identifier")
+                                    else {
+                                        continue;
+                                    };
+                                    let Some(right) = assignment.field(b"right") else {
+                                        continue;
+                                    };
+                                    if right.ty() == b"identifier"
+                                        && self.text(left) == self.text(right)
+                                    {
+                                        continue;
+                                    }
+                                    assignment.end()
+                                }
+                                _ => continue,
+                            };
+                            self.binding_blocks.insert(site, n.end());
+                        }
+                    }
                     self.collect_values(scope, n, &children);
                     if n.ty() == b"decorated_definition" {
                         if let Some(body) = n.field(b"definition").and_then(|d| d.field(b"body")) {

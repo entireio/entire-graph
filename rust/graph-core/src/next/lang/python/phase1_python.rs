@@ -391,6 +391,19 @@ class B:
         obj = A()
         obj.work = 0
     def get(obj): return (obj).work
+class Conditional:
+    def work(self): pass
+    def change(self, flag):
+        if flag: self = A()
+        self.work = 0
+    def get(self): return self.work
+class Captured:
+    def work(self): pass
+    def change(self):
+        def assign(): self.work = 0
+        assign()
+        self = A()
+    def get(self): return self.work
 class C:
     @classmethod
     def work(cls): pass
