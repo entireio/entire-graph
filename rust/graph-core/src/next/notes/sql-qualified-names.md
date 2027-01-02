@@ -152,17 +152,23 @@ So in PostgreSQL `fn()` in `hr.caller` means `public.fn` before `hr.fn`, as
 
 ### Names that the system defines
 
-A bare name that the system defines means the system's own object, so it never binds
-to a definition in another schema. Two cases give a `name_only` edge, because an
-overload with other argument types can be meant:
+PostgreSQL looks in `pg_catalog` before the path, but it also sees overloads with
+other argument types in every schema of the path. So a bare name on its list binds
+like this:
 
-- the first schema of the path that the file or the routine sets has the definition.
-  In MySQL this is the routine's own database or the one that `USE` selects
-- the same file has the definition and gives it no schema
+- to a definition in a schema of the path that the file or the routine sets:
+  `name_only`. It is `exact` if that schema is the first one and the path lists
+  `pg_catalog` behind it
+- without such a path, to one in `public` or one that names no schema, in any file:
+  `name_only`
+- to one in any other schema: not at all, because no path in the text leads there
+
+A name that only some versions define is never `exact` without such a path, but it
+keeps its edge in all lookup steps.
 
 | Dialects | List |
 |---|---|
-| PostgreSQL | `sql/postgresql_names.txt`: the 2,787 function names and 144 tables and views in `pg_catalog` of a new 18.4 database. Older versions have fewer |
+| PostgreSQL | `sql/postgresql_names.txt`: what new databases of 13.2 and 18.4 hold in `pg_catalog`, and the keywords that cannot name a function, such as `trim`. It keeps the names that only one of them has apart. The versions between were not read |
 | CockroachDB, Redshift, undetermined | none of their own. A name in the lists above is never `exact`, but keeps its edge |
 | all others | none in the repository, so a function of the system can look like one of the repository. That edge is `name_only` in the last two steps, and can be `exact` in the earlier ones. In Transact-SQL a scalar function needs its schema, and the reader leaves out the others |
 

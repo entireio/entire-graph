@@ -1,7 +1,7 @@
 //! Where each dialect looks for a bare name, and the names it defines itself.
 //! The sources are in `notes/sql-qualified-names.md`.
 use super::SqlDialect;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 /// What the schema of the calling object means for a bare name.
@@ -32,7 +32,8 @@ impl Home {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Supplied {
     No,
-    /// A related dialect defines it, and nobody has listed this one's names.
+    /// Some versions define it, or a related dialect does and nobody has listed
+    /// the names of this one.
     Perhaps,
     Yes,
 }
@@ -52,12 +53,16 @@ pub(super) fn supplied(dialect: SqlDialect, name: &str, call: bool) -> Supplied 
         } else {
             &POSTGRESQL.relations
         };
-        list.contains(name)
+        match list.get(name) {
+            Some(true) => Supplied::Yes,
+            Some(false) => Supplied::Perhaps,
+            None => Supplied::No,
+        }
     };
     let (found, if_found) = match dialect {
-        PostgreSql => (postgresql(), Supplied::Yes),
-        CockroachDb | Redshift => (postgresql(), Supplied::Perhaps),
-        Generic => (postgresql(), Supplied::Perhaps),
+        PostgreSql => return postgresql(),
+        CockroachDb | Redshift => (postgresql() != Supplied::No, Supplied::Perhaps),
+        Generic => (postgresql() != Supplied::No, Supplied::Perhaps),
         _ => (false, Supplied::No),
     };
     if found {
@@ -67,23 +72,27 @@ pub(super) fn supplied(dialect: SqlDialect, name: &str, call: bool) -> Supplied 
     }
 }
 
+/// Each name with whether all versions have it.
 struct Names {
-    functions: HashSet<&'static str>,
-    relations: HashSet<&'static str>,
+    functions: HashMap<&'static str, bool>,
+    relations: HashMap<&'static str, bool>,
 }
 
 static POSTGRESQL: LazyLock<Names> = LazyLock::new(|| {
     let text = include_str!("postgresql_names.txt");
-    let list = |head: &str| {
-        let lines = text.lines().skip_while(|line| *line != head).skip(1);
+    let list = |head: &'static str| {
+        let lines = text.lines().skip_while(move |line| *line != head).skip(1);
         lines
-            .take_while(|line| !line.starts_with('@'))
+            .take_while(|line| !line.starts_with(['@', '#']))
             .flat_map(str::split_whitespace)
-            .collect()
+    };
+    let both = |all: &'static str, some: &'static str| {
+        let all = list(all).map(|name| (name, true));
+        all.chain(list(some).map(|name| (name, false))).collect()
     };
     Names {
-        functions: list("@functions"),
-        relations: list("@relations"),
+        functions: both("@functions", "@functions of some versions"),
+        relations: both("@relations", "@relations of some versions"),
     }
 });
 
@@ -96,6 +105,10 @@ fn the_lists_hold_functions_and_relations() {
         (SqlDialect::PostgreSql, "pg_class", false, Yes),
         (SqlDialect::PostgreSql, "pg_class", true, No),
         (SqlDialect::PostgreSql, "fn", true, No),
+        (SqlDialect::PostgreSql, "trim", true, Yes),
+        // Version 18 is the first, and version 14 the last.
+        (SqlDialect::PostgreSql, "uuidv7", true, Perhaps),
+        (SqlDialect::PostgreSql, "pg_start_backup", true, Perhaps),
         (SqlDialect::Redshift, "now", true, Perhaps),
         (SqlDialect::Generic, "now", true, Perhaps),
         (SqlDialect::Oracle, "now", true, No),

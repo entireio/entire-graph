@@ -2716,21 +2716,23 @@ impl<'a> Index<'a> {
         }
         let home = Home::of(rules.dialect);
         let supplied = supplied(rules.dialect, &rules.fold(last), look.call);
-        // The system's own function comes before the repository's. Only an
-        // overload in the first schema of the path may be meant instead.
-        let hidden = supplied == Supplied::Yes && home == Home::Path;
-        let listed = |list: &[Vec<Segment>]| {
-            let list = if hidden {
-                &list[..list.len().min(1)]
-            } else {
-                list
-            };
-            first(list)
-        };
+        // The system's own function comes before the repository's, unless the
+        // path lists pg_catalog behind the first schema and that one has the
+        // name. Any other schema of the path can hold an overload.
         let plain = supplied == Supplied::No;
+        let listed = |list: &[Vec<Segment>]| {
+            let hits = first(list)?;
+            let behind = list.iter().skip(1).any(|s| match (&s[..], rules.system) {
+                ([s], Some(system)) => s.text.eq_ignore_ascii_case(system),
+                _ => false,
+            });
+            let ahead = behind && first(&list[..1]).is_some();
+            Some((hits, plain || ahead))
+        };
         if let Some(list) = clause {
             // The routine replaces the search path, so nothing else counts.
-            return done(listed(list).unwrap_or_default(), plain);
+            let (hits, sure) = listed(list).unwrap_or_default();
+            return done(hits, sure);
         }
         let inside = |s: &Symbol| {
             let range = s.source_start_byte..s.source_end_byte;
@@ -2741,8 +2743,7 @@ impl<'a> Index<'a> {
         }
         if let Some(list) = searched {
             return match listed(list) {
-                Some(hits) => done(hits, plain),
-                None if hidden => Found::default(),
+                Some((hits, sure)) => done(hits, sure),
                 None => {
                     // Another file can run with any of these schemas selected.
                     let other = |d: &&Def<'_>| d.bare && !d.member && d.symbol.file_path != at.file;
@@ -2807,11 +2808,6 @@ impl<'a> Index<'a> {
             let sure = other.is_empty() && plain && reached(&hits);
             return done(hits, sure);
         }
-        if supplied == Supplied::Yes {
-            // The file created this one where its own session looks first.
-            let own = |d: &&Def<'_>| d.bare && d.symbol.file_path == at.file;
-            return done(free.into_iter().filter(own).collect(), false);
-        }
         let standard = |d: &&Def<'_>| {
             d.bare && !d.member
                 || d.full.len() > 1 && !d.member && rules.default(&d.full[d.full.len() - 2])
@@ -2820,6 +2816,10 @@ impl<'a> Index<'a> {
         if !hits.is_empty() {
             let sure = other.is_empty() && certain && reached(&hits);
             return done(hits, sure);
+        }
+        // No place that is left is on the path, so the system's own is meant.
+        if supplied == Supplied::Yes {
+            return Found::default();
         }
         let found = synonym();
         if !found.defs.is_empty() {
