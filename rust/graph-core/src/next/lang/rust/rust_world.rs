@@ -367,14 +367,31 @@ impl Val {
         Self::Composite(Shape::Reference { mutable }, vec![self].into())
     }
 
+    fn mutable_iterator(&self) -> bool {
+        matches!(
+            self.collection(),
+            Some("[]" | "Vec" | "VecDeque" | "LinkedList")
+        )
+    }
+
+    // The standard IntoIterator implementations take the collection by
+    // value or one reference to it. Unsized slices require a reference.
+    fn into_iter_receiver(&self, collection: &Self) -> bool {
+        match self {
+            Self::Composite(Shape::Reference { mutable }, inner) => {
+                inner.first() == Some(collection) && (!mutable || collection.mutable_iterator())
+            }
+            Self::Composite(Shape::Slice, _) => false,
+            _ => self == collection,
+        }
+    }
+
     // Rust tries each dereference, then shared and mutable borrows of it.
     // Stop before an inherent method's receiver: it wins a tie. IntoIterator
     // is itself a trait, so another method at that receiver can conflict.
     fn collection_candidates(&self, collection: &Self, name: &str) -> Vec<Self> {
-        if name == "into_iter" {
-            return vec![self.clone()];
-        }
         let standard = match collection {
+            _ if name == "into_iter" => collection.clone(),
             Self::Held(Holder::Many("Vec"), item) if name != "len" => {
                 Self::Composite(Shape::Slice, vec![(**item).clone()].into())
             }
@@ -398,7 +415,12 @@ impl Val {
                 current.clone().borrowed(false),
                 current.clone().borrowed(true),
             ] {
-                if candidate == target {
+                if name == "into_iter" {
+                    if candidate.into_iter_receiver(collection) {
+                        candidates.push(candidate);
+                        return candidates;
+                    }
+                } else if candidate == target {
                     return candidates;
                 }
                 candidates.push(candidate);
@@ -911,6 +933,10 @@ pub(super) enum Through {
     /// An array or slice carries an explicit element type that the
     /// ordinary call-chain pass cannot infer from a method name.
     Element,
+    /// A resolved factory that a name-only chain cannot identify.
+    Factory {
+        assigned: bool,
+    },
     /// An unwrapped value or a call's result.
     Result,
     /// A type parameter before `::`.
@@ -2824,19 +2850,27 @@ impl<'r> Resolver<'r> {
             return None;
         }
         let (mut ty, mut through) = match facts.places.origin(value)? {
-            Origin::Returned(index) => {
-                // Keep declared collection results for element projection.
-                // The chain pass handles direct concrete calls, but does
-                // not follow a borrow around the returned value.
+            Origin::Returned {
+                ty: index,
+                qualified,
+            } => {
+                // Primitive returns can prove an index without becoming
+                // declared method receivers.
                 let result = self.value(file, facts, index);
-                if !matches!(&*result, Val::Type(..)) && result.collection().is_none() {
+                if !as_index && !matches!(&*result, Val::Type(..)) && result.collection().is_none()
+                {
                     return None;
                 }
-                let through = if matches!(value.steps.first(), Some(Step::Borrow { .. })) {
-                    Through::Local
-                } else {
-                    Through::Result
-                };
+                // The chain pass loses borrows and may pick a namesake
+                // outside the selected module. Keep the resolved factory.
+                let through =
+                    if qualified || matches!(value.steps.first(), Some(Step::Borrow { .. })) {
+                        Through::Factory {
+                            assigned: depth > 0,
+                        }
+                    } else {
+                        Through::Result
+                    };
                 ((*result).clone(), through)
             }
             Origin::Type(index) => ((*self.value(file, facts, index)).clone(), Through::Local),
@@ -2963,6 +2997,13 @@ impl<'r> Resolver<'r> {
                     return None;
                 };
                 Integer::primitive(&name)
+            }
+            Index::Unary { negate, operand } => {
+                // Built-in ! preserves any integer type. Unary minus
+                // requires a signed integer, for example a shift count.
+                let ty = self.integer(file, facts, operand, depth, budget)?;
+                (!negate || matches!(ty, Integer::Typed(name) if name.starts_with('i')))
+                    .then_some(ty)
             }
             Index::Arithmetic { shift, operands } => {
                 // Primitive shifts accept any integer count and keep the
@@ -3101,11 +3142,10 @@ impl<'r> Resolver<'r> {
         // A trait method can win before the standard iterator (including
         // before autoderef to a slice). Compare the whole collection type,
         // with its arguments, before projecting it to its element.
-        if let Some(collection) = ty.collection() {
+        if ty.collection().is_some() {
             // A set or heap cannot expose mutable keys. Any iter_mut
             // on those types comes from elsewhere.
-            if name == "iter_mut" && !matches!(collection, "[]" | "Vec" | "VecDeque" | "LinkedList")
-            {
+            if name == "iter_mut" && !ty.mutable_iterator() {
                 return None;
             }
             if let Some((patterns, visible, receiver)) = competitors {

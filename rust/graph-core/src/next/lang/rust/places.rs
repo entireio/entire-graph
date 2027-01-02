@@ -129,6 +129,10 @@ pub(crate) enum Index {
     Range,
     Name(String, usize, usize),
     Call(String, usize, usize),
+    Unary {
+        negate: bool,
+        operand: Box<Index>,
+    },
     Arithmetic {
         shift: bool,
         operands: Box<[Index; 2]>,
@@ -189,13 +193,24 @@ impl Index {
                 (Some(v), Some(name)) => Self::Project(Box::new(child(v)), Step::Field(name)),
                 _ => Self::Unknown,
             },
-            b"unary_expression" if n.all_children().iter().any(|c| c.ty() == b"*") => n
-                .children()
-                .into_iter()
-                .next()
-                .map_or(Self::Unknown, |operand| {
-                    Self::Project(Box::new(child(operand)), Step::Deref)
-                }),
+            b"unary_expression" => {
+                let Some(operand) = n.children().into_iter().next() else {
+                    return Self::Unknown;
+                };
+                let operand = Box::new(child(operand));
+                match n.all_children().first().map(|op| op.ty()) {
+                    Some(b"*") => Self::Project(operand, Step::Deref),
+                    Some(b"!") => Self::Unary {
+                        negate: false,
+                        operand,
+                    },
+                    Some(b"-") => Self::Unary {
+                        negate: true,
+                        operand,
+                    },
+                    _ => Self::Unknown,
+                }
+            }
             b"integer_literal" => {
                 let Some(token) = text(n, src) else {
                     return Self::Unknown;
@@ -314,6 +329,10 @@ impl Index {
                 step(*v, projection.clone())
                     .map_or(Self::Unknown, |value| Self::Place(Box::new(value)))
             }
+            Self::Unary { negate, operand } => Self::Unary {
+                negate: *negate,
+                operand: Box::new(follow(operand, budget)),
+            },
             Self::Arithmetic { shift, operands } => Self::Arithmetic {
                 shift: *shift,
                 operands: Box::new([follow(&operands[0], budget), follow(&operands[1], budget)]),
@@ -409,7 +428,10 @@ pub(crate) struct Value {
 
 /// What the root of a value is.
 pub(crate) enum Origin<'f> {
-    Returned(usize),
+    Returned {
+        ty: usize,
+        qualified: bool,
+    },
     /// The value another binding was given.
     Value(&'f Value),
     /// A declared type, by its index.
@@ -703,10 +725,22 @@ impl Places {
     /// The root of a value; `None` for a binding whose value is not known.
     pub(crate) fn origin(&self, value: &Value) -> Option<Origin<'_>> {
         match value.root {
-            Root::Qualified(i) => self.qualified.get(i)?.value.as_ref().map(Origin::Value),
+            Root::Qualified(i) => {
+                let resolved = self.qualified.get(i)?.value.as_ref()?;
+                match resolved.root {
+                    Root::Returned(ty) => Some(Origin::Returned {
+                        ty,
+                        qualified: true,
+                    }),
+                    _ => Some(Origin::Value(resolved)),
+                }
+            }
             Root::Type(ty) => Some(Origin::Type(ty)),
             Root::Local(at) => self.locals.get(at)?.value.as_ref().map(Origin::Value),
-            Root::Returned(index) => Some(Origin::Returned(index)),
+            Root::Returned(ty) => Some(Origin::Returned {
+                ty,
+                qualified: false,
+            }),
             Root::Index(_) | Root::Name(..) | Root::Factory(..) => None,
         }
     }
@@ -1679,6 +1713,7 @@ impl Places {
                         b"identifier" => Root::Name(text(n, src)?, n.start(), cx.scope),
                         b"self" => Root::Type(cx.around.own?),
                         b"integer_literal" | b"range_expression" | b"binary_expression"
+                        | b"unary_expression"
                             if only_borrows(&steps) =>
                         {
                             Root::Index(Index::read(self, n, src, cx, 0))
@@ -2066,13 +2101,13 @@ impl Places {
                 q.scope,
                 name,
             );
-            let ty = match (q.call, binding) {
-                (true, Some(Binding::Function(end))) => self.returned(end),
-                (false, Some(Binding::Declared(ty))) => Some(ty),
+            let root = match (q.call, binding) {
+                (true, Some(Binding::Function(end))) => self.returned(end).map(Root::Returned),
+                (false, Some(Binding::Declared(ty))) => Some(Root::Type(ty)),
                 _ => None,
             };
-            q.value = ty.map(|ty| Value {
-                root: Root::Type(ty),
+            q.value = root.map(|root| Value {
+                root,
                 steps: Vec::new(),
             });
         }

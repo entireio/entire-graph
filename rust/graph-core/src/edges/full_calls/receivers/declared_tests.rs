@@ -7385,3 +7385,107 @@ fn wrong_type(xs: &[Box<dyn Tick>], n: usize) { xs[1u32 << n].tick(); }
         ]
     );
 }
+
+#[test]
+fn rust_loop_into_iter_stops_at_the_first_standard_receiver() {
+    let lib = b"
+struct Item;
+impl Item { fn run(&self) {} }
+struct Other;
+impl Other { fn run(&self) {} }
+mod adapters {
+    use super::Other;
+    pub trait Alt { fn into_iter(&self) -> [Other; 1]; }
+    impl<T> Alt for &&Vec<T> { fn into_iter(&self) -> [Other; 1] { [Other] } }
+    impl<T> Alt for &&[T] { fn into_iter(&self) -> [Other; 1] { [Other] } }
+    pub trait Direct { fn into_iter(self) -> [Other; 1]; }
+    impl<T> Direct for &&Vec<T> { fn into_iter(self) -> [Other; 1] { [Other] } }
+}
+fn auto(xs: &&Vec<Item>) { use adapters::Alt; for x in xs.into_iter() { x.run(); } }
+fn slice(xs: &&[Item]) { use adapters::Alt; for x in xs.into_iter() { x.run(); } }
+fn deeper(xs: &&&&Vec<Item>) { use adapters::Alt as _; for x in xs.into_iter() { x.run(); } }
+fn inner(xs: &&&Vec<Item>) { use adapters::Direct; for x in xs.into_iter() { x.run(); } }
+fn earlier(xs: &Vec<Item>) { use adapters::Direct; for x in xs.into_iter() { x.run(); } }
+fn deref(xs: &&Vec<Item>) { use adapters::Alt; for x in (*xs).into_iter() { x.run(); } }
+fn hidden(xs: &&Vec<Item>) { for x in xs.into_iter() { x.run(); } }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let item: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Item.run@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(item, ["deref", "earlier", "hidden"]);
+}
+
+#[test]
+fn rust_loop_unary_indices_require_primitive_integer_operands() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+mod pos { pub fn slot() -> usize { 0 } }
+fn mask(xs: &[Box<dyn Tick>], i: usize) { xs[i & !1usize].tick(); }
+fn inferred(xs: &[Box<dyn Tick>], i: usize) { xs[i & !1].tick(); }
+fn saved(xs: &[Box<dyn Tick>], i: &usize) { let j = !i; xs.get(!j).unwrap().tick(); }
+fn qualified(xs: &[Box<dyn Tick>]) { xs[!pos::slot()].tick(); }
+fn count(xs: &[Box<dyn Tick>], i: usize, n: i32) { xs[i >> -n].tick(); }
+struct Custom;
+impl std::ops::Not for Custom { type Output = std::ops::RangeFull; fn not(self) -> Self::Output { .. } }
+impl std::ops::Neg for Custom { type Output = std::ops::RangeFull; fn neg(self) -> Self::Output { .. } }
+fn custom(xs: &[Box<dyn Tick>], i: Custom) { xs[!i].tick(); }
+fn neg(xs: &[Box<dyn Tick>], i: Custom) { xs[-i].tick(); }
+fn shadow(xs: &[Box<dyn Tick>], i: usize) { let i = Custom; xs[!i].tick(); }
+fn unknown(xs: &[Box<dyn Tick>]) { xs[!missing()].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(found, ["count", "inferred", "mask", "qualified", "saved"]);
+}
+
+#[test]
+fn rust_loop_module_factories_keep_their_target_and_return_provenance() {
+    let lib = b"
+struct Item;
+impl Item { fn run(&self) {} }
+struct Other;
+impl Other { fn run(&self) {} }
+fn build() -> Other { Other }
+mod factory {
+    use super::Item;
+    pub fn build() -> Item { Item }
+    pub fn items() -> Vec<Item> { vec![Item] }
+    pub fn slot() -> usize { 0 }
+}
+fn direct() { factory::build().run(); }
+fn alias() { use factory as f; f::build().run(); }
+fn saved() { let x = factory::build(); x.run(); }
+fn borrowed() { let x = &factory::build(); x.run(); }
+fn indexed() { factory::items()[factory::slot()].run(); }
+";
+    let records = rust_call_records(&[("src/lib.rs", lib)]);
+    for caller in ["direct", "alias", "saved", "borrowed", "indexed"] {
+        let calls: Vec<_> = records
+            .iter()
+            .filter(|(from, to, _, _)| from == caller && to.contains(".run@"))
+            .map(|(_, to, confidence, reason)| (to.as_str(), *confidence, reason.as_str()))
+            .collect();
+        let (confidence, reason) = if matches!(caller, "direct" | "alias") {
+            (0.78, "method call resolved via returned receiver type")
+        } else {
+            (
+                0.77,
+                "method call resolved via assigned returned receiver type",
+            )
+        };
+        assert_eq!(
+            calls,
+            [("Item.run@src/lib.rs:3", confidence, reason)],
+            "{caller}"
+        );
+    }
+}
