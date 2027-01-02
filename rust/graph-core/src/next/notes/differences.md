@@ -3330,6 +3330,18 @@ The explicit type selects its own new function.
 - **Decision** The parsed path selects the implementation. A unique final segment alone is insufficient.
 - **Test** `link/builtin_tests.rs::builtin_associated_functions_bind_to_their_type`
 
+**Incremental index decisions for block-local macros** (outside the fresh
+corpus counts above). The fixture in
+`internal/sem/index_extraction_test.go::TestRoutedIndexRustLocalMacroRename`
+calls `dbg!(Cup::make().sip())` in one module and declares `macro_rules! dbg`
+inside a sibling function. Both decisions use the fixture's compiler output
+with `rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir src/lib.rs`.
+
+| Call from `test_it` | Old full index | New full index | Independent reference and decision |
+|---|---|---|---|
+| `Cup.make` | Absent even before the rename | One CALLS, import_resolved 0.86 | MIR calls `Cup::make()` to evaluate the operand. The associated function runs before the method. |
+| `Cup.sip` | Absent on a fresh build with the sibling `dbg`. Reuse can retain the previous answer in either direction. | One CALLS, type_inferred 0.81, with either spelling and after both deletions | MIR calls `Cup::sip` on the borrowed result. The compiler warns that the sibling macro is unused. The sibling block does not include the invocation. |
+
 ### rust-associated-filter
 
 **New core right** · 1,712 events
