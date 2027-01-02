@@ -1,0 +1,2 @@
+CREATE TABLE orders (id NUMBER PRIMARY KEY, total NUMBER(9, 2));
+/

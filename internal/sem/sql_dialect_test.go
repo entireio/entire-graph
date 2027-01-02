@@ -275,10 +275,12 @@ func TestOracleSuffixNeedsSQL(t *testing.T) {
 		"script.pls": "#!/usr/bin/perl\nsub f { 1 }\n",
 		"notes.pkb":  "not a package\n",
 		"real.pls":   "CREATE TABLE a (b int);\n",
+		"real.plb":   "create or replace procedure p is begin null; end;\n",
+		"real.pkg":   "create or replace package p as end;\n",
 		"wrap.plb":   "create or replace package body p wrapped \na000000\n",
 		"setup.pkg":  "xar!\x00\x1c\x00\x01",
 	} {
-		want := map[string]string{"script.pls": "Perl", "notes.pkb": "PLSQL", "real.pls": "SQL"}[path]
+		want := map[string]string{"script.pls": "Perl", "notes.pkb": "PLSQL", "real.pls": "SQL", "real.plb": "SQL", "real.pkg": "SQL"}[path]
 		for _, route := range []string{"off", "data"} {
 			t.Setenv(nextEnv, route)
 			if route == "off" && want == "SQL" {

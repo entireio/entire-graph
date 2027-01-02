@@ -375,6 +375,16 @@ The fast profile drops `USES_TYPE` and `DATA_FLOWS`. `target` gets the symbol id
 of two or more candidates for one call. `stamp` covers what a pass reads from a
 file besides its path, language and symbols. Without it, a cached resolution can be stale.
 
+Oracle adds to `PASSES`, where `start_ties` boxes a type that holds
+`ties::ties(&files)`. Its `resolve` emits `IMPLEMENTS`, and its `target` is
+`ties::target(&self.ties, candidates)`:
+
+```rust
+Passes { start: Some(super::oracle::start_ties), ..Passes::NONE },
+```
+
+The first line also removes the `expect(dead_code)` on `Passes::NONE`.
+
 The names of all declared packages need no hook. A qualified call binds only to a
 routine with that whole name, so `dbms_lock.sleep()` finds a package of the
 repository or nothing. Oracle's `calls` can therefore stop leaving out the

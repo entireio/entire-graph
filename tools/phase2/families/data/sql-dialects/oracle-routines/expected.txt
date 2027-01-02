@@ -1,0 +1,15 @@
+# Syntax: CREATE FUNCTION, CREATE PROCEDURE and Call Specification in the PL/SQL Language Reference
+# (G43964-05); CHAR_STRING_PERL and MULTI_LINE_COMMENT in PlSqlLexer.g4.
+# notes/sql-oracle.md lists the sources. The symbols and edges were read off by hand. No Oracle
+# database was available to confirm them.
+table stock
+table deliveries
+function normalize_sku
+function receive_all
+function java_sleep
+function put_line
+USES_TYPE receive_all -> deliveries
+USES_TYPE receive_all -> stock
+CALLS receive_all -> normalize_sku
+CALLS put_line -> java_sleep
+CALLS put_line -> receive_all

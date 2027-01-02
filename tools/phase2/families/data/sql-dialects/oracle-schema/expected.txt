@@ -1,0 +1,22 @@
+# Syntax: CREATE TABLE, CREATE VIEW and SELECT in the SQL Language Reference (G57157-12);
+# create_table, create_view, create_index and multi_table_insert in PlSqlParser.g4.
+# notes/sql-oracle.md lists the sources. The symbols and edges were read off by hand. No Oracle
+# database was available to confirm them.
+table customers
+table hr.sales
+table session_rows
+table sales_copy
+view customer_sales
+view sales_total
+sequence customer_seq
+synonym sales
+index customers_name
+index sales_day
+USES_TYPE hr.sales -> customers
+USES_TYPE sales_copy -> hr.sales
+USES_TYPE customer_sales -> hr.sales
+USES_TYPE customer_sales -> customers
+USES_TYPE sales_total -> hr.sales
+USES_TYPE sales_copy -> customers
+USES_TYPE file:schema.sql -> sales_copy
+USES_TYPE file:schema.sql -> customers

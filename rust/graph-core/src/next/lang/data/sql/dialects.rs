@@ -307,6 +307,7 @@ impl SqlDialect {
                 | Self::SqlServer
                 | Self::MySql
                 | Self::MariaDb
+                | Self::Oracle
         )
     }
 
@@ -322,7 +323,7 @@ impl SqlDialect {
             Self::SqlServer => &sqlserver::PIPELINE,
             Self::MySql => &mysql::MYSQL,
             Self::MariaDb => &mysql::MARIADB,
-            Self::Oracle => &GENERIC,
+            Self::Oracle => &oracle::PIPELINE,
             Self::BigQuery => &GENERIC,
             Self::Snowflake => &GENERIC,
             Self::Redshift => &GENERIC,
