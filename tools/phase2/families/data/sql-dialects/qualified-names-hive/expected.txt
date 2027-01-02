@@ -1,0 +1,18 @@
+# Names and qualifiers compared with apache/hive FromClauseParser.g (tableName) and IdentifiersParser.g (functionIdentifier).
+# No engine has run these files.
+function hr.far
+function hr.fn
+function other.far
+function other.fn
+function other.solo
+table hr.t
+table other.t
+view hr.run_hr
+view hr.run_other
+view other.run_far
+view other.run_solo
+view other.v
+CALLS hr.run_hr -> hr.fn
+CALLS hr.run_other -> other.fn
+CALLS other.run_far -> hr.far
+USES_TYPE other.v -> hr.t

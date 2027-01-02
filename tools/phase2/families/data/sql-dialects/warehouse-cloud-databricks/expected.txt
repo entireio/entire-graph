@@ -1,0 +1,29 @@
+# Syntax checked against Spark's SqlBaseParser.g4 and docs/sql-ref.
+# Relations worked out by hand. No database was available to confirm them.
+table main.shop.users
+table main.shop.orders
+table main.shop.orders_backup
+table main.shop.orders_empty
+table main.shop.totals
+table main.shop.events
+view main.shop.order_items
+view main.shop.names
+function main.shop.doubled
+function main.shop.orders_of
+function main.shop.slug
+function main.shop.refresh
+function main.shop.run
+USES_TYPE main.shop.orders -> main.shop.users
+USES_TYPE main.shop.orders_backup -> main.shop.orders
+USES_TYPE main.shop.orders_empty -> main.shop.orders
+USES_TYPE main.shop.totals -> main.shop.orders
+USES_TYPE main.shop.events -> main.shop.orders
+USES_TYPE main.shop.order_items -> main.shop.orders
+USES_TYPE main.shop.order_items -> main.shop.users
+USES_TYPE main.shop.names -> main.shop.users
+USES_TYPE main.shop.orders_of -> main.shop.orders
+USES_TYPE main.shop.refresh -> main.shop.users
+USES_TYPE main.shop.refresh -> main.shop.totals
+USES_TYPE main.shop.refresh -> main.shop.orders
+CALLS main.shop.order_items -> main.shop.doubled
+CALLS main.shop.run -> main.shop.refresh

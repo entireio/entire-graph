@@ -505,8 +505,9 @@ func TestSQLFallbackStaysOnTheDataRoute(t *testing.T) {
 	write(t, repo, "db/plain.sql", "CREATE TABLE plain (id INT);\n")
 	write(t, repo, "db/a.sql", fmt.Sprintf(sqlMySQL, "a"))
 	write(t, repo, "db/b.sql", fmt.Sprintf(sqlMySQL, "b"))
+	write(t, repo, "x.sql", "CREATE FUNCTION hr.f() AS (1);\n")
 	ancestorTestCommit(t, repo, "base")
-	digests := map[string]string{}
+	digests, failed := map[string]string{}, map[string]bool{}
 	for _, route := range []string{"off", "go", "data"} {
 		t.Setenv(nextEnv, route)
 		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "v", ProviderSnapshotOptions{Profile: ProfileFull})
@@ -514,8 +515,12 @@ func TestSQLFallbackStaysOnTheDataRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 		digests[route] = semanticDigest(t, snap)
+		failed[route] = slices.ContainsFunc(snap.Header.PartialFailures, func(f PartialFailure) bool { return f.FilePath == "x.sql" })
 	}
 	if digests["go"] != digests["off"] || digests["data"] == digests["off"] {
 		t.Errorf("digests %v", digests)
+	}
+	if !failed["off"] || !failed["go"] || failed["data"] {
+		t.Errorf("x.sql fails on %v", failed)
 	}
 }

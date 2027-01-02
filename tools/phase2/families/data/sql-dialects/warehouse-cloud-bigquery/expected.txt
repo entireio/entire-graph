@@ -1,0 +1,33 @@
+# Syntax checked against the GoogleSQL grammar (googlesql.tm) and its docs.
+# Relations worked out by hand. No database was available to confirm them.
+table acme-prod.shop.users
+table acme-prod.shop.orders
+table acme-prod.shop.orders_backup
+table acme-prod.shop.orders_snapshot
+table acme-prod.shop.orders_empty
+table acme-prod.shop.uploads
+table big_orders
+view acme-prod.shop.latest_orders
+view acme-prod.shop.totals
+function doubled
+function shop.spent
+function shop.slug
+function shop.orders_of
+function shop.refresh
+function shop.nightly
+USES_TYPE acme-prod.shop.orders -> acme-prod.shop.users
+USES_TYPE acme-prod.shop.orders_backup -> acme-prod.shop.orders
+USES_TYPE acme-prod.shop.orders_snapshot -> acme-prod.shop.orders
+USES_TYPE acme-prod.shop.orders_empty -> acme-prod.shop.orders
+USES_TYPE big_orders -> acme-prod.shop.orders
+USES_TYPE acme-prod.shop.latest_orders -> acme-prod.shop.orders
+USES_TYPE acme-prod.shop.latest_orders -> acme-prod.shop.users
+USES_TYPE acme-prod.shop.totals -> acme-prod.shop.orders
+USES_TYPE shop.spent -> acme-prod.shop.orders
+USES_TYPE shop.orders_of -> acme-prod.shop.orders
+USES_TYPE shop.refresh -> acme-prod.shop.users
+USES_TYPE shop.refresh -> acme-prod.shop.orders
+USES_TYPE shop.refresh -> acme-prod.shop.orders_backup
+CALLS shop.spent -> doubled
+CALLS shop.refresh -> doubled
+CALLS shop.nightly -> shop.refresh

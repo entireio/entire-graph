@@ -6,11 +6,12 @@ import (
 	"testing"
 )
 
-// A file in a dialect without rules of its own is not broken. Health names the
-// dialect, leaves the file out of the failures and lists it as an intentional
-// skip, while the graph keeps what it could read. Broken SQL in a dialect that
-// is read, or in none that is known, stays a parse error.
-func TestHealthNamesUnsupportedSQLDialect(t *testing.T) {
+// The data family reads every SQL dialect it names, so a file in one is either
+// read or broken. Valid ClickHouse leaves no diagnostic there, while the other
+// routes reject it. Broken SQL stays a parse error, in a known dialect as in
+// none, and is never excused as an unsupported dialect. TestUnsupportedDialects*
+// in internal/sem covers how the host treats that code.
+func TestHealthReadsEverySQLDialect(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
@@ -18,46 +19,38 @@ func TestHealthNamesUnsupportedSQLDialect(t *testing.T) {
 	write(t, repo, "a.ts", "export function a() { return 1; }\n")
 	write(t, repo, "b.ts", "export function b() { return 1; }\n")
 	write(t, repo, "events.sql", "CREATE TABLE raw (id INT);\nCREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id;\n")
+	write(t, repo, "damaged.sql", "CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id;\nCREATE TABLE lost (id UInt64;;\nSELECT FROM WHERE;\n")
 	write(t, repo, "broken.sql", "CREATE TABLE broken(x) bogus;\n")
 	git(t, repo, "add", "-A")
 	git(t, repo, "commit", "-m", "fixture")
 
-	health := func() healthResponse {
+	for _, route := range []struct {
+		next   string
+		broken int
+	}{{"off", 3}, {"go", 3}, {"data", 2}} {
+		t.Setenv("ENTIRE_GRAPH_NEXT", route.next)
 		var r healthResponse
 		if err := json.Unmarshal([]byte(runGraph(t, repo, "health", "--json")), &r); err != nil {
 			t.Fatal(err)
 		}
-		return r
-	}
-	const code = "E_UNSUPPORTED_DIALECT"
-	for _, route := range []string{"off", "go"} {
-		t.Setenv("ENTIRE_GRAPH_NEXT", route)
-		r := health()
-		if _, ok := r.Categories[code]; ok || r.Categories["E_PARSE_ERROR"].Files != 2 {
-			t.Fatalf("route %s: categories = %+v", route, r.Categories)
+		c := r.Categories["E_PARSE_ERROR"]
+		if len(r.Categories) != 1 || c.IntentionalSkip || c.Files != route.broken || len(r.IntentionalSkips) != 0 {
+			t.Fatalf("route %s: categories = %+v; intentional skips = %+v", route.next, r.Categories, r.IntentionalSkips)
+		}
+		if h := r.Completeness.Health; h.FlaggedFiles != route.broken || h.IntentionalSkippedFiles != 0 {
+			t.Fatalf("route %s: health = %+v", route.next, h)
+		}
+		if route.next != "data" {
+			continue
+		}
+		for _, failure := range r.PartialFailures {
+			if failure.FilePath == "events.sql" {
+				t.Fatalf("valid ClickHouse is reported: %+v", failure)
+			}
 		}
 	}
-
-	t.Setenv("ENTIRE_GRAPH_NEXT", "data")
-	r := health()
-	if c := r.Categories[code]; !c.IntentionalSkip || c.Files != 1 {
-		t.Fatalf("%s category = %+v; categories %+v", code, c, r.Categories)
-	}
-	if c := r.Categories["E_PARSE_ERROR"]; c.IntentionalSkip || c.Files != 1 {
-		t.Fatalf("E_PARSE_ERROR category = %+v", c)
-	}
-	if len(r.IntentionalSkips) != 1 || r.IntentionalSkips[0].FilePath != "events.sql" ||
-		!strings.HasPrefix(r.IntentionalSkips[0].Detail, "the ClickHouse dialect of SQL is not supported: ") {
-		t.Fatalf("intentional skips = %+v", r.IntentionalSkips)
-	}
-	if r.SkippedPaths.ByReason["dialect"] != 1 || r.SkippedPaths.Paths[0].Path != "events.sql" {
-		t.Fatalf("skipped paths = %+v", r.SkippedPaths)
-	}
-	if h := r.Completeness.Health; h.FlaggedFiles != 1 || h.IntentionalSkippedFiles != 1 {
-		t.Fatalf("health = %+v", h)
-	}
 	snapshot := runGraph(t, repo, "snapshot", "--repo", repo, "--format", "ndjson", "--no-network")
-	for _, part := range []string{`"dialect":"clickhouse"`, `:table:raw"`, `"effect_scope":"file"`} {
+	for _, part := range []string{`"dialect":"clickhouse"`, `:table:raw"`, `:table:events"`, `:table:kept"`} {
 		if !strings.Contains(snapshot, part) {
 			t.Errorf("snapshot has no %s:\n%s", part, snapshot)
 		}

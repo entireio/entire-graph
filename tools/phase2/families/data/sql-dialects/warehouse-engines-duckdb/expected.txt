@@ -1,0 +1,25 @@
+# Derived by hand and checked against the grammar of DuckDB at cab8beba7750 (not installed here).
+table shop.buyers
+table shop.orders
+table raw
+table first_orders
+table shop.Audit
+function doubled
+function top_total
+function large_orders
+view shop.totals
+view large
+trigger orders_audit
+index by_buyer
+USES_TYPE shop.orders -> shop.buyers
+USES_TYPE first_orders -> shop.orders
+USES_TYPE top_total -> shop.orders
+USES_TYPE large_orders -> shop.orders
+USES_TYPE shop.totals -> shop.orders
+USES_TYPE shop.totals -> shop.buyers
+CALLS shop.totals -> doubled
+CALLS large -> large_orders
+CALLS large -> top_total
+USES_TYPE orders_audit -> shop.orders
+USES_TYPE orders_audit -> shop.Audit
+USES_TYPE file -> shop.orders

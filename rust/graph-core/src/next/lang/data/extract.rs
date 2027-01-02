@@ -34,6 +34,7 @@ pub(super) const SQL: Backend = Backend::new(
             parsed
                 .entities
                 .retain(|e| !syntax::sql::generated_name(&e.name));
+            syntax::sql::complete_signatures(detected, src, &mut parsed.entities);
             parsed.entities.append(&mut ddl);
             parsed
                 .entities

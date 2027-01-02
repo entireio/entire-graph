@@ -1,0 +1,212 @@
+# ClickHouse, after src/Parsers in ClickHouse/ClickHouse. It has few reserved
+# words: most are keywords only where a clause can start.
+
+reserved: SELECT FROM WHERE PREWHERE GROUP HAVING ORDER LIMIT UNION EXCEPT INTERSECT SETTINGS FORMAT
+  ON USING INTO WITH THEN ELSE END WHEN AS AND OR NOT IN IS LIKE ILIKE BETWEEN QUALIFY WINDOW OFFSET
+functions: GLOBAL ANY ALL ASOF SEMI ANTI ARRAY LEFT RIGHT INNER FULL CROSS PASTE JOIN NATURAL FINAL SAMPLE DIV MOD
+  REGEXP FETCH
+operators: = == != <> < > <= >= + - * / % || <=> |
+
+top: statement (PARALLEL WITH statement)*
+statement: query | insert | create | attach | alter | drop | other | admin
+name: label ['.' (word | parameter) ['.' (word | parameter)]]
+label: id | word_not_clause | parameter
+word_not_clause: !(SELECT | FROM | WHERE | SETTINGS | FORMAT | ON | AS | VALUES '(') word
+column: word
+path: word ('.' word)*
+columns: <{column}>
+cluster: [ON LOCAL GROUP] ON CLUSTER (str | word | parameter)
+settings: SETTINGS {path '=' setting_value | word}
+setting_value: DEFAULT | expr
+parameter: '{' word ':' type '}' | '?'
+
+# Queries
+query: [with] chain [query_end]
+query_end: (INTO OUTFILE str [TRUNCATE | APPEND] [AND STDOUT] [COMPRESSION str [LEVEL num]] | FORMAT word | settings)+
+chain: atom ((UNION | INTERSECT | EXCEPT) [ALL | DISTINCT] atom)*
+atom: <query> | select | values_query | TABLE name
+values_query: VALUES {<{expr}> | expr}
+with: WITH [RECURSIVE] {cte,}
+cte: word [columns] [USING KEY columns] AS [MATERIALIZED | NOT MATERIALIZED] <query> | <query> AS word | expr [[AS] word]
+select: [with] (SELECT selected [from] | from SELECT selected | from) select_tail
+selected: [ALL | DISTINCT [ON <{expr}>]] [TOP num [WITH TIES]] {item,}
+filter: expr [AS word_or_string]
+select_tail: [PREWHERE filter] [WHERE filter] [group | WITH (TOTALS | ROLLUP | CUBE)] [HAVING filter] [WINDOW {id AS window}] [QUALIFY filter]
+  [ORDER BY (ALL [ASC | DESC] [NULLS (FIRST | LAST)] | {ordered} [INTERPOLATE [<{word [AS expr]}>]])]
+  limit* [settings]
+item: !(star bare_alias) expr [AS word_or_string | bare_alias]
+word_or_string: word | str
+bare_alias: !(ESCAPE | SIMILAR | FOR) id
+from: FROM tables
+tables: table (',' table)*
+group: GROUP BY (ALL | (ROLLUP | CUBE) <{expr}> | GROUPING SETS <{<{expr}> | '(' ')' | expr}> | {filter}) (WITH (ROLLUP | CUBE | TOTALS))*
+order: ORDER BY {ordered}
+ordered: expr [AS id] [ASC | DESC | ASCENDING | DESCENDING] [NULLS (FIRST | LAST)] [COLLATE str] [WITH FILL [FROM expr] [TO expr] [STEP expr] [STALENESS expr]]
+range: AFTER expr [ALL] [UNTIL expr] | UNTIL expr
+limit: LIMIT range | LIMIT expr range | LIMIT expr [(',' | OFFSET) expr] [WITH TIES] [BY (ALL | {expr})] | OFFSET expr [ROW | ROWS] | FETCH (FIRST | NEXT) expr (ROW | ROWS) (ONLY | WITH TIES)
+table: source join*
+
+join: [LEFT | INNER] ARRAY JOIN {expr [AS word | bare_alias]}
+  | [GLOBAL | LOCAL] NATURAL joining source | [GLOBAL | LOCAL] joining [LATERAL &'('] source on
+  | [GLOBAL | LOCAL] (CROSS | PASTE) JOIN source
+joining: [strictness] [INNER [strictness] | (LEFT | RIGHT | FULL) [OUTER] [strictness]] [OUTER] JOIN
+strictness: [INNER] ANY | ALL | ASOF | SEMI | ANTI
+on: ON expr | USING (<{using}> | {using})
+using: expr [AS word]
+source: (<query> | <explain> | <tables> | <values_query> | parameter | !(SELECT | WITH) function '(' [{table_argument,}] [settings] ')' | name | str) [FINAL] [AS word [columns] | !(FINAL | STREAM) id [columns]] [FINAL] [SAMPLE ratio [OFFSET ratio]] [STREAM [BOUNDED] [UNORDERED] [CURSOR expr | TAIL] [WATERMARK FOR word AS expr | PROCTIME [IDLE TIMEOUT expr]] [TUMBLE expr | HOP expr EVERY expr]]
+table_argument: VALUES '(' {expr} ')' | query | expr
+ratio: num ['/' num] | parameter
+
+insert: [with] INSERT INTO [TABLE] (FUNCTION function '(' [{table_argument,}] [settings] ')' [PARTITION BY expr] | name) [<[{insert_column}]>]
+  [PARTITION BY expr] [settings] [RETURNING {expr [AS word_or_string | !VALUES bare_alias]}] (FROM INFILE str [COMPRESSION str] [settings] [FORMAT word] | VALUES inserted+ [query_end] | query | FORMAT word [rest]) [query_end]
+insert_column: star | path
+inserted: (<{DEFAULT | expr}> | expr) [',']
+rest: any*
+anything: '(' anything* ')' | '[' anything* ']' | !('(' | ')' | '[' | ']') any
+
+# Objects
+create: (CREATE | ATTACH) [OR REPLACE] created | REPLACE (TABLE | DICTIONARY | TEMPORARY TABLE) table_definition
+attach: ATTACH (TABLE | DICTIONARY | VIEW | DATABASE) [IF NOT EXISTS] name [UUID str] [cluster] [AS [NOT] REPLICATED]
+created: [TEMPORARY | TEMP] TABLE table_definition
+  | [TEMPORARY] VIEW [IF NOT EXISTS] name [UUID str] [cluster] [<{view_column}> | columns] [security] [COMMENT str] AS query [COMMENT str]
+  | (LIVE | WINDOW | MATERIALIZED) VIEW [IF NOT EXISTS] name [UUID str] [cluster] [refresh] view_part* AS query [COMMENT str]
+  | DICTIONARY [IF NOT EXISTS] name [UUID str] [cluster] <{attribute,}> dictionary_part* [COMMENT str]
+  | FUNCTION [IF NOT EXISTS] name [cluster] (AS expr | function_part+)
+  | DATABASE [IF NOT EXISTS] label [UUID str] [cluster] [ENGINE ['='] engine] [settings] (TABLE OVERRIDE word <anything+>)* [COMMENT str] [settings]
+  | [UNIQUE] INDEX [IF NOT EXISTS] word ON name [cluster] (<{argument [ASC | DESC]}> | expr) [TYPE expr] [GRANULARITY num]
+  | HYPOTHETICAL INDEX [IF NOT EXISTS] word ON name <{argument}> [TYPE expr] [GRANULARITY num] | HYPOTHETICAL PROJECTION [IF NOT EXISTS] word ON name (<query_or_projection> | INDEX expr TYPE expr) [WITH settings_list]
+  | NAMED COLLECTION [IF NOT EXISTS] word [cluster] AS {word '=' expr [[NOT] OVERRIDABLE]}
+  | access
+  | ([OR REPLACE] RESOURCE [IF NOT EXISTS] word [cluster] <{(READ | WRITE | ANY) DISK word | MASTER THREAD | WORKER THREAD | QUERY | MEMORY RESERVATION | word+}>
+    | WORKLOAD [IF NOT EXISTS] word [cluster] [IN word] [SETTINGS {word '=' expr [FOR word]}])
+  | TOKEN anything* | ICEBERG anything* | HANDLER anything*
+function_part: LANGUAGE word | ARGUMENTS '(' [{word type | type}] ')' | RETURNS type | FROM str [('::' | ':' ':') str] | ABI word | SHA256_HASH str | DETERMINISTIC | settings | AS str
+view_part: cluster | TO INNER UUID str | (TO | INNER) !ENGINE name [<{view_column}>] | <{table_element,}> | [INNER] ENGINE ['='] engine | storage | EMPTY | POPULATE | security | COMMENT str | WATERMARK ['='] expr | ALLOWED_LATENESS ['='] expr
+  | INNER ENGINE ['='] engine | WITH (TIMEOUT | REFRESH) [num]
+security: (DEFINER ['='] (CURRENT_USER | word | str) | SQL SECURITY (DEFINER | INVOKER | NONE))+
+refresh: REFRESH [(EVERY | AFTER) period [OFFSET period]] [RANDOMIZE FOR period] [DEPENDS ON {name}] [settings] [APPEND [INCREMENTAL]]
+period: (num unit)+
+view_column: column_definition | word
+table_definition: [IF NOT EXISTS] name [UUID str] [FROM str] [cluster] &any table_body
+table_body: [<{table_element,}> | columns &(anything* AS)] storage* ([EMPTY | CLONE] AS (query | function '(' [{table_argument,}] [settings] ')' | name) storage*)* [query_end] [COMMENT str]
+engine: word ['(' [{expr}] ')']
+storage: (DATA | TAGS | METRICS | METRIC FAMILIES | [RECENT] SAMPLES | TIME RANGES) ([INNER] ENGINE ['='] engine | INNER COLUMNS <{table_element,}> | INNER UUID str | name) | ENGINE ['='] engine | ORDER BY ('(' [{ordered}] ')' !op | expr [ASC | DESC]) | PARTITION BY expr | PRIMARY KEY expr | SAMPLE BY expr | UNIQUE KEY expr | TTL {ttl} | settings | COMMENT str
+ttl: expr (GROUP BY {expr}) [SET {word '=' expr}] | expr [DELETE | TO (DISK | VOLUME) [IF EXISTS] str | RECOMPRESS codec | GROUP BY {expr} [SET {word '=' expr}]] [WHERE expr]
+  | expr GROUP BY expr [SET {word '=' expr}]
+table_element: INDEX word (expr | <{expr}>) [TYPE expr] [GRANULARITY num] [settings]
+  | PROJECTION path (<[with] SELECT selected [group] [order] [settings]> | INDEX expr TYPE expr | <query>) [WITH settings_list | settings]
+  | CONSTRAINT word (CHECK | ASSUME) expr | PRIMARY KEY expr | STATISTICS word TYPE {word}
+  | FOREIGN KEY columns REFERENCES name [columns] (ON (DELETE | UPDATE) (CASCADE | RESTRICT | NO ACTION | SET (NULL | DEFAULT)))*
+  | CODEC path <{expr}>
+  | column_definition
+settings_list: SETTINGS <{word '=' expr}>
+column_definition: path (!column_word type column_option* | column_option+)
+column_word: NOT | NULL | DEFAULT | MATERIALIZED | EPHEMERAL | ALIAS | CODEC | TTL | COMMENT | PRIMARY KEY | STATISTICS | AUTO_INCREMENT | COLLATE
+column_option: [NOT] NULL | (DEFAULT | MATERIALIZED | ALIAS) expr | EPHEMERAL [!(CODEC | TTL | COMMENT | ')' | SETTINGS) expr] | codec | TTL expr | COMMENT str | PRIMARY KEY | AUTO_INCREMENT
+  | STATISTICS <{expr}> | COLLATE word | settings_list | SETTINGS <{word '=' expr}> | CODEC path <{expr}>
+codec: CODEC <{expr}>
+attribute: word type ((DEFAULT | EXPRESSION) expr | HIERARCHICAL | BIDIRECTIONAL | INJECTIVE | IS_OBJECT_ID)*
+dictionary_part: PRIMARY KEY (<{word}> | {word}) | SOURCE <word '(' dictionary_setting* ')'> | LIFETIME <num | (MIN | MAX) num (MIN | MAX) num>
+  | LAYOUT <word ['(' dictionary_setting* ')']> | RANGE <(MIN | MAX) word (MIN | MAX) word> | SETTINGS <{word '=' expr}>
+dictionary_setting: word ('(' dictionary_setting* ')' | str | signed | '[' [{expr}] ']' | <expr> | word '(' [{expr}] ')' | word)
+signed: ['-'] num
+
+# Access. Names of users can have a host.
+access: (USER | ROLE) [IF NOT EXISTS | IF EXISTS | OR REPLACE] {user} [cluster] user_part*
+  | (ROW POLICY | POLICY) [IF NOT EXISTS | IF EXISTS | OR REPLACE] {{word} [cluster] ON {name ['.' '*'] !(cluster ON | ON !CLUSTER) | '*'} [cluster]} policy_part*
+  | MASKING POLICY [IF NOT EXISTS | OR REPLACE] word [cluster] ON name anything*
+  | QUOTA [IF NOT EXISTS | IF EXISTS | OR REPLACE] {user} [cluster] quota_part*
+  | (SETTINGS PROFILE | PROFILE) [IF NOT EXISTS | IF EXISTS | OR REPLACE] {user} [cluster] user_part*
+user: (word | str | parameter) ['@' (str | word)] [cluster]
+user_part: cluster | NOT IDENTIFIED | [ADD] IDENTIFIED [identified [{[',' | AND] identified}]] | RESET AUTHENTICATION METHODS TO NEW
+  | (ADD | DROP | MODIFY) anything+ | HOST {ANY | NONE | LOCAL | (NAME | REGEXP | IP | LIKE) {str}} | VALID UNTIL (str | word) | VALID FOR expr [',' identified] | DEFAULT ROLE grantees | ROLE grantees | DEFAULT DATABASE (NONE | word) | GRANTEES grantees
+  | SETTINGS (NONE | {(PROFILE | INHERIT) (str | word) | word profile_value*}) | IN word | RENAME TO word_or_string | TO grantees
+profile_value: '=' expr | (MIN | MAX) ['='] expr | READONLY | WRITABLE | CONST | CHANGEABLE_IN_READONLY
+identified: WITH word [(BY | SERVER | REALM | CN | SAN | HASH) identified_value [SCHEME str]] [SALT str] | BY identified_value | !(VALID | HOST | DEFAULT | SETTINGS | GRANTEES | IN) word [BY identified_value] | WITH word BY anything+
+identified_value: str | {KEY str TYPE str} | parameter
+grantees: (ALL | NONE | ANY | {word | str | CURRENT_USER}) [EXCEPT {word | str | CURRENT_USER}]
+policy_part: ',' policy_part | cluster | FOR SELECT | USING (NONE | expr) | AS (PERMISSIVE | RESTRICTIVE) | TO grantees | RENAME TO word_or_string | IN word
+quota_part: cluster | IN word | (KEYED BY | KEY BY) {word} | NOT KEYED | FOR [RANDOMIZED] INTERVAL num unit (MAX {!FOR word ['='] expr} | NO LIMITS | TRACKING ONLY) | ',' | TO grantees | RENAME TO word | IPV4_PREFIX_BITS num | IPV6_PREFIX_BITS num
+
+alter: ALTER [TEMPORARY] TABLE name [cluster] {alteration} [query_end] | ALTER DATABASE label [cluster] MODIFY (SETTING {word '=' expr} | COMMENT str) | ALTER VIEW name MODIFY (QUERY query | REFRESH refresh) | ALTER access | ALTER NAMED COLLECTION [IF EXISTS] word [cluster] [SET {word '=' expr [[NOT] OVERRIDABLE]}] [DELETE {word}]
+alteration: <alteration>
+  | DROP INDEX [IF EXISTS] path
+  | ADD COLUMN [IF NOT EXISTS] column_definition [FIRST | AFTER path] | DROP COLUMN [IF EXISTS] !IF path
+  | CLEAR (COLUMN | INDEX | PROJECTION | STATISTICS) [IF EXISTS] (ALL | {!((ADD | DROP | CLEAR | MODIFY | RENAME | COMMENT | MATERIALIZE) word) path} | columns) [IN PARTITION partition] | RENAME COLUMN [IF EXISTS] path TO path
+  | COMMENT COLUMN [IF EXISTS] path str
+  | (MODIFY | ALTER) COLUMN [IF EXISTS] path ((REMOVE (DEFAULT | ALIAS | MATERIALIZED | CODEC | COMMENT | TTL | SETTINGS | EPHEMERAL)) | MODIFY SETTING {word '=' expr} | RESET SETTING {word} | [TYPE] !column_word !(FIRST | AFTER) type column_option* [FIRST | AFTER path] | column_option+ [FIRST | AFTER path] | FIRST | AFTER path)
+  | MODIFY PROJECTION [IF EXISTS] path (<query_or_projection> | INDEX expr TYPE expr) [WITH settings_list] | MODIFY (ORDER BY expr | SAMPLE BY expr | TTL {ttl} | SETTING {word '=' expr} | QUERY query | COMMENT str | REFRESH (EVERY | AFTER) period anything* | STATISTICS {word} TYPE {word} | security)
+  | REMOVE (TTL | SAMPLE BY) | RESET SETTING {word} | MATERIALIZE (COLUMN path | INDEX [IF EXISTS] word | PROJECTION [IF EXISTS] path | STATISTICS [IF EXISTS] (ALL | {word} | columns) | TTL | DELETES_MASK) [IN PARTITION partition]
+  | ADD (INDEX | PROJECTION) [IF NOT EXISTS] !(IF) word_then_body [FIRST | AFTER path] | MODIFY CONSTRAINT [IF EXISTS] word (CHECK | ASSUME) expr | MODIFY COLUMN [IF EXISTS] path ADD ENUM VALUES '(' {expr} ')' | ADD CONSTRAINT [IF NOT EXISTS] word (CHECK | ASSUME) expr | ADD STATISTICS [IF NOT EXISTS] {word} TYPE {word}
+  | DROP (INDEX | PROJECTION | CONSTRAINT | STATISTICS) [IF EXISTS] (ALL | {path} | columns) [IN PARTITION partition]
+  | COMMENT str | DROP DETACHED PART ALL | (DETACH | DROP [DETACHED]) (PARTITION partition | PART label_value) | DROP DETACHED PARTITION partition | FORGET PARTITION partition
+  | (ATTACH | FETCH) (PARTITION partition | PART label_value) [FROM (str | name)] | REPLACE PARTITION partition FROM name
+  | MOVE (PARTITION partition | PART label_value) TO (TABLE name | DISK str | VOLUME str | SHARD str) | EXPORT (PART label_value | PARTITION partition) TO TABLE (FUNCTION function '(' [{expr}] ')' | name) [PARTITION BY expr]
+  | (FREEZE | UNFREEZE) [PARTITION partition] [WITH NAME (str | parameter)] | REWRITE PARTS [IN PARTITION partition] | EXECUTE function '(' [{expr}] ')' | APPLY (DELETED MASK | PATCHES) [IN PARTITION partition] | UNLOCK SNAPSHOT str [FROM expr]
+  | DELETE [IN PARTITION {partition}] WHERE expr | UPDATE {path '=' expr} [IN PARTITION {partition}] WHERE expr
+  | APPLY DELETED MASK
+word_then_body: path INDEX expr TYPE expr [WITH settings_list] | word <query_or_projection> [WITH settings_list] | path (expr | <{expr}>) [TYPE expr] [GRANULARITY num]
+query_or_projection: [with] SELECT selected [WHERE expr] [group] [order] [settings]
+partition: ID (str | parameter) | ALL | expr
+label_value: str | parameter
+
+drop: TRUNCATE [ALL] TABLES (FROM | IN) [IF EXISTS] name [[NOT] (LIKE | ILIKE) str] [cluster] [settings] [query_end] | (DROP | DETACH | UNDROP | TRUNCATE) [TEMPORARY] (TABLE | VIEW | DICTIONARY | DATABASE | ALL TABLES FROM | ALL TABLES IN | TABLES FROM | TABLES IN) [IF EXISTS] [IF EMPTY] !IF {name} [UUID str] [cluster] [(NOT | NO) LIKE str] [PERMANENTLY] [NO DELAY | SYNC] [settings] [LIKE str] [query_end]
+
+  | TRUNCATE [IF EXISTS] !TABLE name [cluster] [SYNC] [settings]
+  | DROP FUNCTION [IF EXISTS] name [cluster] | DROP INDEX [IF EXISTS] word ON name [cluster] | DROP HYPOTHETICAL (INDEX | PROJECTION) (ALL | [IF EXISTS] word ON name) | DROP ALL HYPOTHETICAL (INDEXES | PROJECTIONS)
+  | DROP (USER | ROLE | QUOTA | SETTINGS PROFILE | PROFILE) [IF EXISTS] {user} [cluster] [FROM word]
+  | DROP (ROW POLICY | POLICY | MASKING POLICY) [IF EXISTS] {{word} [cluster] ON {name ['.' '*'] | '*'}} [cluster] [FROM word]
+  | DROP NAMED COLLECTION [IF EXISTS] word [cluster] | DROP (WORKLOAD | RESOURCE | TOKEN | HANDLER | ICEBERG) anything+
+
+explain: EXPLAIN AST <statement> | EXPLAIN [ANALYZE | SUBSTRAIT | AST | SYNTAX | QUERY TREE | PLAN | PIPELINE | ESTIMATE | TABLE OVERRIDE | CURRENT TRANSACTION | WHATIF] [!(SELECT | WITH) {word '=' expr}] [statement | function '(' [{expr}] ')' anything*]
+other: explain
+  | (DESCRIBE | DESC) ([TEMPORARY] [TABLE] (<query> [AS word] !(UNION | EXCEPT | INTERSECT) | function '(' [{table_argument,}] [settings] ')' | name) | FILESYSTEM CACHE str | query) [FINAL] [settings] [query_end]
+  | DELETE FROM name [cluster] [IN PARTITION partition] [WHERE expr] [settings] | UPDATE name [cluster] SET {path '=' expr} [IN PARTITION partition] WHERE expr [settings]
+  | RENAME [TABLE | DICTIONARY | DATABASE | VIEW] [IF EXISTS] {name TO name} [cluster] [settings] | EXCHANGE (TABLES | DICTIONARIES | DATABASES) {name AND name} [cluster]
+  | SET TRANSACTION SNAPSHOT num | SET ROLE (DEFAULT | grantees) | SET DEFAULT ROLE grantees TO grantees | SET TIME ZONE ['='] expr | SET {path '=' setting_value | word}
+  | USE [DATABASE] name | BEGIN TRANSACTION | COMMIT | ROLLBACK | START TRANSACTION
+  | EXISTS [TEMPORARY] [TABLE | VIEW | DICTIONARY | DATABASE] name [query_end] | CHECK (ALL TABLES | DATABASE name | GRANT anything+ | [TABLE] name [PARTITION partition | PART str]) [settings] [query_end]
+  | OPTIMIZE TABLE name [cluster] [PARTITION partition] [DRY RUN PARTS {str}] [FINAL | FORCE] [DEDUPLICATE [BY dedup]] [CLEANUP] [query_end]
+  | KILL (QUERY | MUTATION | TRANSACTION | PART_MOVE_TO_SHARD) [cluster] WHERE expr [SYNC | ASYNC | TEST] [query_end]
+  | WATCH name [EVENTS] [LIMIT num] [query_end]
+  | (GRANT | REVOKE) !((SELECT | INSERT | ALTER) id (TO | FROM)) (!(TO | FROM) anything)+ (TO | FROM) anything+ | (BACKUP | RESTORE | SNAPSHOT | COPY | EXECUTE | PARALLEL) anything+ | MOVE {word} anything+ 
+  | EXTERNAL DDL FROM anything+
+dedup: {expr} | '*' star_modifier*
+admin: SHOW !(FROM | LIKE | ILIKE | NOT LIKE | IN ) (anything | AST)+ | SYSTEM anything+ 
+
+# Expressions
+expr: NOT* operand tail* ['?' expr ':' expr]
+tail: op (ANY | ALL | SOME) <query> | op NOT* operand | (AND | OR) NOT* operand
+  | (DIV | MOD) operand | [GLOBAL] [NOT] IN !PARTITION in_list | [NOT] BETWEEN plain AND plain | [NOT] (LIKE | ILIKE | REGEXP | SIMILAR TO) plain [ESCAPE plain]
+  | [NOT] MATCH operand
+  | IS [NOT] (NULL | TRUE | FALSE | UNKNOWN | DISTINCT FROM operand) | COLLATE path | '->' expr | OVERLAPS <{expr}>
+in_list: <query> | <{expr}> | '(' ')' | operand
+plain: operand (op operand | DIV operand | MOD operand)*
+operand: prefix* primary suffix*
+prefix: '-' | '+' | NOT
+suffix: '::' type | '[' expr ']' | '[' ']' | '.' ['@' | '-'] (num | word | ':' type | '^' word | '*') ['(' [arguments] ')'] | '.' '^' word | '.' ':' type
+primary: <query> | lambda | '(' expr ',' ')' | aliased | '(' ')' | '[' [{argument}] ']' | '{' [{str ':' expr | expr ':' expr}] '}' ['::' type] | str | num | parameter | special
+  | EXISTS <query> | CASE [!WHEN expr] when+ [ELSE expr] END | star | call | reference
+aliased: <{argument}>
+lambda: ('(' [{word}] ')' | word) '->' expr
+special: (CAST | TRY_CAST) <argument AS type> | TRY_CAST <expr AS type> | (X | B | JSON | CHAR | VARCHAR | DOUBLE | INTEGER | INT | BIGINT | SMALLINT | TINYINT | TIME) str | ARRAY '[' [{argument}] ']' | SETTINGS &('[' | ',' | FROM | ')') | ON &(')' | ',') | (FORMAT | FROM | END | LIMIT | IN) &('=' | '/' | '[' | '::' | AND | OR | BETWEEN | LIKE | NOT | '!=' | IS | IN | ',' | AS | ')' | '+' | '-' | '*' | '>' | '<') | CAST <expr (AS type | ',' expr)> | INTERVAL (str !unit | plain unit) | (DATE | TIMESTAMP | REAL | DECIMAL | FLOAT | DOUBLE PRECISION | NUMERIC) str | NULL | TRUE | FALSE
+  | TRIM <(BOTH | LEADING | TRAILING) argument FROM argument> | SUBSTRING <argument FROM (expr [FOR expr] | argument)> | EXTRACT <(unit | word) FROM expr> | (TIMESTAMPADD | TIMESTAMPDIFF | DATEADD | DATE_ADD | DATEDIFF | DATE_DIFF | DATESUB | DATE_SUB | TIMESTAMP_DIFF) <unit ',' {expr}>
+  | (DATE_ADD | DATE_SUB) <INTERVAL operand unit ',' expr> | POSITION <operand IN expr> | <query>
+  | OVERLAY <expr PLACING expr FROM expr [FOR expr]> | '@' ['@'] path
+call: (AND | OR | function) '(' [arguments] ')' ['(' [arguments] ')'] call_suffix*
+function: !(SELECT | FROM | WHERE | HAVING | WITH | UNION | THEN | ELSE | WHEN | AS | ON | USING | SETTINGS | FORMAT !'(' | AND | OR | BETWEEN) word ('.' word)*
+arguments: query &')' | settings | DISTINCT <[{argument}]> | [DISTINCT | ALL] {argument} [ORDER BY {ordered}] [nulls] [settings] | [DISTINCT] '*'
+argument: expr [AS word_or_string | bare_alias]
+
+call_suffix: nulls | WITHIN GROUP <order> | FILTER <WHERE expr> | OVER (window | id)
+window: '(' [!(PARTITION BY | ORDER BY | ROWS | RANGE | GROUPS) id] [PARTITION BY {expr}] [ORDER BY {ordered}] [frame] ')'
+star: [(word '.')+] '*' star_modifier* | [(word '.')+] COLUMNS <str | {path_or_string}> star_modifier*
+path_or_string: path | str
+star_modifier: APPLY (<{expr}> | word ['(' [{expr}] ')'] | lambda) | EXCEPT [STRICT] (<{path_or_string}> | str | path) | REPLACE [STRICT] (<{expr AS word}> | expr AS word)
+reference: !(SELECT | FROM | WHERE | GROUP BY | ORDER BY | HAVING | PREWHERE | LIMIT | UNION | SETTINGS | FORMAT | THEN | ELSE | WHEN | END | AS | AND | OR | NOT | IN | ON | USING | INTO | BETWEEN | LIKE) word ('.' !('*' | ':' | '^') word)*
+unit: YEARS | YEAR | YYYY | YY | QUARTERS | QUARTER | QQ | Q | MONTHS | MONTH | MM | M | WEEKS | WEEK | WW | WK | DAYS | DAY | DD | D | HOURS | HOUR | HH | H | MINUTES | MINUTE | MI | N | SECONDS | SECOND | SS | S
+  | MILLISECONDS | MILLISECOND | MS | MICROSECONDS | MICROSECOND | US | NANOSECONDS | NANOSECOND | NS | SQL_TSI_WEEK | SQL_TSI_DAY | SQL_TSI_YEAR | SQL_TSI_MONTH | SQL_TSI_HOUR | SQL_TSI_MINUTE | SQL_TSI_SECOND | SQL_TSI_QUARTER
+type: type_word [VARYING | PRECISION | LARGE OBJECT] [UNSIGNED | SIGNED] ['(' [{type_argument}] ')'] [UNSIGNED | SIGNED] [CHARACTER SET word]
+type_word: word
+type_argument: word '=' signed | str '=' signed | signed | str | SKIP [REGEXP] (str | path) | SHARED path [type] | path type | type_argument_call | word str | type
+type_argument_call: word '(' [{expr}] ')' &(',' | ')') 
