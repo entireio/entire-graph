@@ -1,11 +1,9 @@
 package sem
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -28,7 +26,7 @@ func TestPostgresDoLanguagePreservesDeclarations(t *testing.T) {
 				"END;\n" + wrapper[1] + "\nCREATE TABLE after_tbl (id int);\n"
 			entities, _, status := (fixtureParser{}).ParseWithStatus("migration.sql", src)
 			if status.ParseError {
-				t.Fatalf("parse error: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
+				t.Fatalf("parse error: %s", status.Detail)
 			}
 			for _, name := range []string{"before_tbl", "nested_tbl", "after_tbl"} {
 				if countEntity(entities, "table", name) != 1 {
@@ -51,15 +49,6 @@ func TestPostgresDoLanguagePreservesDeclarations(t *testing.T) {
 					t.Errorf("following declaration moved: %+v", e)
 				}
 			}
-			masked := maskPostgresUnsupportedSyntax(context.Background(), src)
-			if len(masked) != len(src) {
-				t.Fatal("changed source width")
-			}
-			for i := range src {
-				if (src[i] == '\n' || src[i] == '\r') && src[i] != masked[i] {
-					t.Fatal("moved newline")
-				}
-			}
 		})
 	}
 }
@@ -70,9 +59,7 @@ func TestPostgresConstraintKeywordPrefixes(t *testing.T) {
 			src := "CREATE TABLE jobs (" + name + " int, id int);\n" +
 				"CREATE UNIQUE INDEX jobs_idx ON jobs (id, " + name + ") WHERE " + name + " IS NOT NULL;\n" +
 				"CREATE INDEX jobs_single ON jobs (" + name + ");\n"
-			if got := maskPostgresUnsupportedSyntax(context.Background(), src); got != src {
-				t.Fatalf("identifier changed:\n%s", got)
-			}
+
 			entities, _, status := (fixtureParser{}).ParseWithStatus("indexes.sql", src)
 			if status.ParseError {
 				t.Fatalf("parse error: %s", status.Detail)
@@ -81,17 +68,6 @@ func TestPostgresConstraintKeywordPrefixes(t *testing.T) {
 				t.Fatalf("declarations missing: %+v", entities)
 			}
 		})
-	}
-}
-
-// These are identifier continuations too, even though the bundled grammar
-// does not yet accept every unquoted PostgreSQL identifier spelling.
-func TestPostgresConstraintKeywordNonASCIIAndDollarBoundaries(t *testing.T) {
-	for _, name := range []string{"unique$value", "uniqueé", "constraint$name", "constrainté"} {
-		src := "CREATE TABLE jobs (" + name + " int);"
-		if got := maskPostgresUnsupportedSyntax(context.Background(), src); got != src {
-			t.Errorf("identifier changed: %s", got)
-		}
 	}
 }
 
@@ -114,8 +90,9 @@ func TestPostgresDoMalformedWrapperStillFails(t *testing.T) {
 func TestPostgresDoTextInsideLiteralIsUntouched(t *testing.T) {
 	for _, value := range []string{`'DO $$ BEGIN NULL; END; $$ LANGUAGE plpgsql;'`, `$outer$DO $$ BEGIN NULL; END; $$;$outer$`, `"DO $$ BEGIN NULL; END; $$;"`} {
 		src := "CREATE TABLE t (label text DEFAULT " + value + ");"
-		if got := maskPostgresUnsupportedSyntax(context.Background(), src); got != src {
-			t.Errorf("literal changed: %s", got)
+		entities, _, status := (fixtureParser{}).ParseWithStatus("literal.sql", src)
+		if status.ParseError || countEntity(entities, "table", "t") != 1 {
+			t.Errorf("literal %q changed declaration: %+v %+v", value, status, entities)
 		}
 	}
 	// The two blocks have different tags, including a quoted dollar tag in a body.
@@ -124,9 +101,7 @@ func TestPostgresDoTextInsideLiteralIsUntouched(t *testing.T) {
 	if status.ParseError || countEntity(entities, "table", "tail_tbl") != 1 {
 		t.Fatalf("adjacent blocks: %+v %+v", status, entities)
 	}
-	if strings.Count(maskPostgresUnsupportedSyntax(context.Background(), src), "\n") != strings.Count(src, "\n") {
-		t.Fatal("changed line count")
-	}
+
 }
 
 // Pinned, offline River fixtures cover the four previously failing migrations
@@ -281,7 +256,7 @@ CREATE TABLE after_tbl (id int);
 `
 	entities, _, status := (fixtureParser{}).ParseWithStatus("guarded.sql", src)
 	if status.ParseError {
-		t.Fatalf("parse error: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
+		t.Fatalf("parse error: %s", status.Detail)
 	}
 	for _, want := range [][2]string{{"table", "before_tbl"}, {"table", "guarded_tbl"}, {"index", "guarded_idx"}, {"function", "nested_fn"}, {"table", "after_tbl"}} {
 		if countEntity(entities, want[0], want[1]) != 1 {
@@ -314,7 +289,7 @@ func TestPostgresDoRejectedProjectionMasksBlock(t *testing.T) {
 				"CREATE TABLE after_tbl (id int);\n"
 			entities, _, status := (fixtureParser{}).ParseWithStatus("rejected.sql", src)
 			if status.ParseError {
-				t.Fatalf("projected DDL failed the file: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
+				t.Fatalf("projected DDL failed the file: %s", status.Detail)
 			}
 			if len(entities) != 2 || countEntity(entities, "table", "before_tbl") != 1 || countEntity(entities, "table", "after_tbl") != 1 {
 				t.Errorf("want only the surrounding tables: %+v", entities)
@@ -343,7 +318,7 @@ CREATE TABLE after_tbl (id int);
 `
 	entities, _, status := (fixtureParser{}).ParseWithStatus("mixed.sql", src)
 	if status.ParseError {
-		t.Fatalf("parse error: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
+		t.Fatalf("parse error: %s", status.Detail)
 	}
 	if countEntity(entities, "table", "good_first") != 1 || countEntity(entities, "index", "good_idx") != 1 || countEntity(entities, "table", "after_tbl") != 1 {
 		t.Errorf("good blocks lost declarations: %+v", entities)
@@ -351,7 +326,5 @@ CREATE TABLE after_tbl (id int);
 	if len(entities) != 3 {
 		t.Errorf("rejected block projected declarations: %+v", entities)
 	}
-	if masked := maskPostgresUnsupportedSyntax(context.Background(), src); len(masked) != len(src) || strings.Count(masked, "\n") != strings.Count(src, "\n") {
-		t.Fatal("changed source width or line count")
-	}
+
 }

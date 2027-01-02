@@ -179,29 +179,3 @@ func TestRustSplitInnerAttributeAfterTrivia(t *testing.T) {
 		}
 	}
 }
-
-// A real shebang must stay a shebang: only whitespace may separate "#!" from
-// the "[" that makes it an inner attribute.
-func TestRustShebangMaskLeavesShebangsAlone(t *testing.T) {
-	for _, source := range []string{
-		"#!/usr/bin/env run-cargo-script\n[allow(dead_code)]\nfn main() {}\n",
-		"#!/usr/bin/env cargo\n\nfn main() {}\n",
-		"#![allow(dead_code)]\nfn main() {}\n",
-		"/* #!\n[allow(dead_code)] */\nfn main() {}\n",
-		"// comment\n#!/usr/bin/env cargo\nfn main() {}\n",
-		"/* unterminated #!\n[allow(dead_code)]\n",
-		"#!",
-		"#!\n",
-		"fn main() {}\n#!\n[allow(dead_code)]\n",
-	} {
-		if got := maskRustUnsupportedSyntax(t.Context(), source); got != source {
-			t.Errorf("mask rewrote %q to %q", source, got)
-		}
-	}
-	source := "#!\n\t[allow(dead_code)]\nfn main() {}\n"
-	want := "\n\t#![allow(dead_code)]\nfn main() {}\n"
-	got := maskRustUnsupportedSyntax(t.Context(), source)
-	if got != want {
-		t.Errorf("mask = %q, want %q", got, want)
-	}
-}

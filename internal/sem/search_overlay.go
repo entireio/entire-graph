@@ -203,21 +203,6 @@ func (o *bodyOverlay) bind(sc *sourceContext, engine string) bool {
 	return true
 }
 
-func (o *bodyOverlay) aliasCounts(aliases map[string][]string) map[string]int {
-	if len(aliases) == 0 {
-		return nil
-	}
-	counts := map[string]int{}
-	for _, path := range o.head.paths {
-		for _, s := range o.symbols[path] {
-			if len(aliases[s.Name]) > 0 && registrationBindableKind(s.Kind) {
-				counts[s.Name]++
-			}
-		}
-	}
-	return counts
-}
-
 func (o *bodyOverlay) reuse(r *providerFileResult, file FileRecord, content string) bool {
 	// The cache cannot restore private component and store declarations.
 	// Never send these records to the resolver. An unchanged file that

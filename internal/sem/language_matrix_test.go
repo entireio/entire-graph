@@ -324,7 +324,7 @@ func TestLanguageExtractionMatrix(t *testing.T) {
 func TestLanguageMatrixCallsGapsAreExactlyAsAudited(t *testing.T) {
 	t.Parallel()
 	claimsCalls := map[string]bool{}
-	for language, relations := range relationSupportByLanguage() {
+	for language, relations := range Capabilities().RelationSupportByLanguage {
 		for _, relation := range relations {
 			if relation == "CALLS" {
 				claimsCalls[language] = true

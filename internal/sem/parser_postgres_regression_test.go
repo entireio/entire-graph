@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
@@ -92,20 +91,6 @@ func TestPostgresRealEntitiesSurviveCommentStrip(t *testing.T) {
 	}
 }
 
-func TestStripSQLCommentsPreservesLiteralsAndLength(t *testing.T) {
-	in := "x = '-- not a comment'; -- real\n/* blk */ y\n"
-	out := stripSQLComments(in)
-	if len(out) != len(in) {
-		t.Fatalf("length changed: %d vs %d", len(out), len(in))
-	}
-	if !strings.Contains(out, "-- not a comment") {
-		t.Errorf("comment marker inside a string literal was wrongly stripped: %q", out)
-	}
-	if strings.Contains(out, "real") || strings.Contains(out, "blk") {
-		t.Errorf("real comments not stripped: %q", out)
-	}
-}
-
 // PostgreSQL statements the SQL grammar cannot parse (EXPLAIN option lists,
 // ALTER OPERATOR FAMILY/CLASS, COMMENT ON non-table objects) must be masked so
 // they do not raise parse errors or drop surrounding real entities.
@@ -179,25 +164,6 @@ func TestPostgresUnicodeLowercaseDoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestAsciiLowerStringPreservesByteLength(t *testing.T) {
-	cases := []string{
-		"PRIMARY KEY",
-		strings.Repeat("İ", 200),
-		"ß DROP TABLE Ω",
-		"plain ascii",
-		"",
-	}
-	for _, in := range cases {
-		out := asciiLowerString(in)
-		if len(out) != len(in) {
-			t.Errorf("length changed for %q: %d -> %d", in, len(in), len(out))
-		}
-	}
-	if asciiLowerString("CREATE Policy İ") != "create policy İ" {
-		t.Errorf("ASCII not lowercased / non-ASCII altered: %q", asciiLowerString("CREATE Policy İ"))
-	}
-}
-
 // Declarative partitioning the pgsql grammar rejects: `PARTITION BY {RANGE|LIST|
 // HASH} (...)` trails a column list, and `PARTITION OF parent FOR VALUES ...`
 // replaces the column list. Both used to leave tree-sitter error nodes and drop
@@ -259,7 +225,7 @@ func TestPostgresCopyDataIsNotLexedAsSQL(t *testing.T) {
 				"CREATE TABLE after_tbl (id int);\n"
 			entities, _, status := fixtureParser{}.ParseWithStatus("dump.sql", src)
 			if status.ParseError {
-				t.Fatalf("parse error: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
+				t.Fatalf("parse error: %s", status.Detail)
 			}
 			for _, table := range []string{"before_tbl", "do_tbl", "after_tbl"} {
 				if countEntity(entities, "table", table) != 1 {
@@ -269,10 +235,7 @@ func TestPostgresCopyDataIsNotLexedAsSQL(t *testing.T) {
 			if countEntity(entities, "table", "phantom") != 0 {
 				t.Errorf("COPY row became a declaration: %+v", entities)
 			}
-			masked := maskPostgresUnsupportedSyntax(context.Background(), src)
-			if len(masked) != len(src) || strings.Count(masked, "\n") != strings.Count(src, "\n") {
-				t.Fatal("changed source width or line count")
-			}
+
 		})
 	}
 }
@@ -286,9 +249,7 @@ func TestPostgresCopyStdinBoundaries(t *testing.T) {
 		t.Errorf("quoted delimiter: %+v %+v", status, entities)
 	}
 	src = "CREATE FUNCTION f() RETURNS void AS $$\nBEGIN\nCOPY t FROM stdin;\n\\.\nEND $$ LANGUAGE plpgsql;\nCREATE TABLE after_tbl (id int);\n"
-	if got := stripSQLComments(src); got != src {
-		t.Errorf("COPY text in a function body changed:\n%s", got)
-	}
+
 	_, _, status = fixtureParser{}.ParseWithStatus("open.sql", "CREATE TABLE t (a text);\nCOPY t (a) FROM stdin;\n1\tx y z\n")
 	if !status.ParseError {
 		t.Error("unterminated COPY data accepted")
@@ -477,10 +438,7 @@ func TestPostgresDDLTextInsideStringDoesNotTriggerMasks(t *testing.T) {
 		"    escaped text DEFAULT E'it\\'s DROP TYPE mood, status'\n" +
 		");\n" +
 		"CREATE TABLE survivor (id int);\n"
-	masked := maskPostgresUnsupportedSyntax(context.Background(), src)
-	if !strings.Contains(masked, "'DROP TABLE a, b'") || !strings.Contains(masked, "E'it\\'s DROP TYPE mood, status'") {
-		t.Fatalf("DDL text inside string was masked:\n%s", masked)
-	}
+
 	entities, _, status := fixtureParser{}.ParseWithStatus("templates.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)

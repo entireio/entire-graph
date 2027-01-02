@@ -6,69 +6,6 @@ import (
 	"testing"
 )
 
-func TestCppSpecializationAliases(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name      string
-		language  string
-		symbol    string
-		signature string
-		want      []string
-	}{
-		{
-			name:      "fmt tuple-join formatter",
-			language:  "C++",
-			symbol:    "formatter",
-			signature: "struct formatter<tuple_join_view<Char, T...>, Char>",
-			want:      []string{"tuple_join_view", "formatter<tuple_join_view>"},
-		},
-		{
-			name:      "qualified and cv-decorated argument",
-			language:  "C++",
-			symbol:    "formatter",
-			signature: "struct formatter<const detail::join_view<It, Sentinel, Char>&, Char>",
-			want:      []string{"join_view", "formatter<join_view>"},
-		},
-		{
-			name:      "primary template names no argument",
-			language:  "C++",
-			symbol:    "formatter",
-			signature: "struct formatter : detail::fallback_formatter<T, Char>",
-			want:      nil,
-		},
-		{
-			name:      "leading template parameter is not a discriminator",
-			language:  "C++",
-			symbol:    "formatter",
-			signature: "struct formatter<T, Char, enable_if_t<is_integral<T>::value>>",
-			want:      nil,
-		},
-		{
-			name:      "self-specialization adds nothing",
-			language:  "C++",
-			symbol:    "formatter",
-			signature: "struct formatter<formatter>",
-			want:      nil,
-		},
-		{
-			name:      "non-C++ language is untouched",
-			language:  "Rust",
-			symbol:    "Formatter",
-			signature: "impl Formatter<TupleJoinView>",
-			want:      nil,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := cppSpecializationAliases(tc.language, tc.symbol, tc.signature)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("cppSpecializationAliases(%q, %q) = %v, want %v", tc.symbol, tc.signature, got, tc.want)
-			}
-		})
-	}
-}
-
 // The aliases must reach the snapshot for both the specialization and its
 // members, and must NOT change the symbol's name, qualified name or stable ID —
 // the compound-v1 ID is derived from the qualified name, so renaming the symbol
@@ -151,7 +88,7 @@ func TestCppSpecializationAliasScoresNameSignal(t *testing.T) {
 		Kind: "struct", Name: "formatter", QualifiedName: "formatter",
 		Signature: "struct formatter<tuple_join_view<Char, T...>, Char>",
 		Language:  "C++",
-		Aliases:   cppSpecializationAliases("C++", "formatter", "struct formatter<tuple_join_view<Char, T...>, Char>"),
+		Aliases:   []string{"tuple_join_view"},
 	}
 	plain := SymbolRecord{
 		Kind: "struct", Name: "formatter", QualifiedName: "formatter",

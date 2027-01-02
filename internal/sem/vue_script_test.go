@@ -6,39 +6,6 @@ import (
 	"testing"
 )
 
-func TestJSBareCallCollisions(t *testing.T) {
-	const src = `function ordinary() {} namespace ordinary {}
- function run() {} namespace run {}
- function print() {}
- ordinary(value); new Other(); schedule(value, run); new run(); print(value)`
-	symbols := []SymbolRecord{
-		{Name: "ordinary", Kind: "function", Language: "TypeScript"},
-		{Name: "run", Kind: "function", Language: "TypeScript"},
-		{Name: "print", Kind: "function", Language: "TypeScript"},
-	}
-	for _, path := range []string{"calls.ts", "Calls.vue"} {
-		ctx := t.Context()
-		plain, err := newJSScanState(ctx, path, src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if plain.bareCalls != nil || plain.mergedBindings != nil {
-			t.Fatalf("%s: ordinary scan retained bare calls or merged bindings", path)
-		}
-		collisions := newJSCallCollisions(symbols, map[string][]string{"run": {"./lib"}})
-		scan, err := scanJSWithBindings(ctx, path, src, nil, nil, collisions)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := scan.bareCalls; len(got) != 3 || got[0].name != "run" || got[1].name != "run" || got[2].name != "print" {
-			t.Fatalf("%s: expected only colliding arguments, constructors and calls, got %+v", path, got)
-		}
-		if got := scan.mergedBindings; len(got) != 1 || got[0].Name != "run" {
-			t.Fatalf("%s: expected only colliding merged binding, got %+v", path, got)
-		}
-	}
-}
-
 func TestVueScriptOwnership(t *testing.T) {
 	repo := t.TempDir()
 	copyFixtureTree(t, "testdata/vue-script", repo)
@@ -193,8 +160,8 @@ export function both(value) { { function run() {} run(value) } run(value) }`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		source, ok := exactSymbolSource(string(content), s)
-		if !ok || source != tc.source || s.StartLine != tc.start || s.EndLine != tc.end || s.ContainerID != before[tc.owner].ID {
+		source := string(content[s.sourceStartByte:s.sourceEndByte])
+		if source != tc.source || s.StartLine != tc.start || s.EndLine != tc.end || s.ContainerID != before[tc.owner].ID {
 			t.Errorf("incorrect source or ownership for %s: %q %+v", tc.label, source, s)
 		}
 	}

@@ -66,7 +66,7 @@ func (s *Server) routes() {
 			}
 			var got []RelationRecord
 			for _, relation := range snapshot.Relations {
-				if relation.Type == "HANDLES_ROUTE" && relation.ToID == externalID("route", "/login") {
+				if relation.Type == "HANDLES_ROUTE" && relation.ToID == expectedExternalID("route", "/login") {
 					got = append(got, relation)
 				}
 			}
@@ -77,7 +77,7 @@ func (s *Server) routes() {
 			if name == "inline unplaced first" {
 				want, resolution = 0.7, "pattern"
 			}
-			if got[0].Confidence != want || got[0].Resolution != resolution || goRouteRelationUnplaced(got[0]) || got[0].Reason != goRouteNamedReason && got[0].Reason != goRouteInlineReason {
+			if got[0].Confidence != want || got[0].Resolution != resolution || len(got[0].WarningCodes) != 0 || got[0].Reason != "Go net/http route registration resolved to local handler" && got[0].Reason != "Go route registration with an inline handler; route composed from its router, attributed to the enclosing symbol" {
 				t.Fatalf("duplicate with a placed registration is not placed: %#v", got[0])
 			}
 		})

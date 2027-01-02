@@ -7,47 +7,6 @@ import (
 	"testing"
 )
 
-// goRouteDetailSet lists a file's named and inline registrations, marking the
-// routes whose router is served under a prefix the file does not show.
-func goRouteDetailSet(content string) []string {
-	detail := goRouteRegistrationsDetailed(content, staticStringConstants(content))
-	var out []string
-	mark := func(unplaced bool) string {
-		if unplaced {
-			return " [unplaced]"
-		}
-		return ""
-	}
-	for _, reg := range detail.regs {
-		out = append(out, reg.Route+" -> "+reg.Handler+mark(reg.Unplaced))
-	}
-	for _, reg := range detail.inline {
-		out = append(out, reg.Route+" (inline)"+mark(reg.Unplaced))
-	}
-	sort.Strings(out)
-	return out
-}
-
-func runGoRouteDetailCases(t *testing.T, cases []goRouteAccuracyCase) {
-	t.Helper()
-	for _, tc := range cases {
-		if goWant, ok := goRouteGoEngineWant[tc.name]; ok {
-			// A listed difference: the direct Go helper has its own expectation.
-			tc.want = goWant
-		} else if _, differs := goRouteEngineDifferences[tc.name]; differs {
-			t.Fatalf("%s is a listed difference without a Go-engine expectation", tc.name)
-		}
-		t.Run(tc.name, func(t *testing.T) {
-			got := goRouteDetailSet(tc.content)
-			want := append([]string(nil), tc.want...)
-			sort.Strings(want)
-			if strings.Join(got, "\n") != strings.Join(want, "\n") {
-				t.Fatalf("routes:\n  got  %q\n  want %q", got, want)
-			}
-		})
-	}
-}
-
 // goRouteSnapshotDetailSet runs BuildProviderSnapshot on content (plus optional
 // stub declarations for named handlers referenced by content) and formats every
 // HANDLES_ROUTE relation using goRouteDetailSet's convention while asserting
@@ -147,132 +106,6 @@ func goRouteSnapshotSet(t *testing.T, repo string, byOwner bool) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// goRouteEngineDifferences explains each deliberate difference in route
-// recovery or handler attribution between the two engines.
-var goRouteEngineDifferences = map[string]string{
-	"positional router fields":                                                              "Rust connects the stripped router to the matching declaration slot and keeps the adjacent clean field.",
-	"unnamed holder calls":                                                                  "An unnamed receiver or blank pointer argument preserves the input router. Rust keeps the clean holder's route.",
-	"aliased holder arguments":                                                              "Repeated arguments read the same incoming router. Only the shared field sees a replacement, leaving saved routers and independent inputs intact.",
-	"pointer aliases and helper replacements":                                               "Saved pointers keep the old owner. Replacing a field through a pointer affects registrations on the new router alone.",
-	"linked and separate router holders":                                                    "Stripping follows a shared router pointer. Replacing a field in a value copy leaves the original router alone.",
-	"parenthesized selector":                                                                "Rust recognizes the parsed method even without an adjacent opening parenthesis.",
-	"parenthesized selector with unrelated comment":                                         "A comment does not change the registration.",
-	"comment before arguments":                                                              "A comment between a method and its arguments preserves the registration.",
-	"dereferenced router receivers":                                                         "Rust retains the receiver, handler and placement through an explicit pointer dereference.",
-	"closure replaces router fields and holders":                                            "Rust omits replaced fields and keeps other instances and sibling fields.",
-	"same-file middleware installation":                                                     "Stripping follows the affected parameter back to the caller.",
-	"captured Use methods and local factories":                                              "A method value keeps its receiver and a local factory keeps the returned middleware's effect.",
-	"calls through middleware fields":                                                       "A stripping field must suppress a bare route through a closure or local alias.",
-	"handler aliases and method receivers":                                                  "Resolve actual handler bindings, with no exact handler edge for a shadowed parameter or imported selector.",
-	"stored stripping helpers":                                                              "A helper stored in another field or package variable must still suppress unstripped paths.",
-	"captured handler reassignment":                                                         "Only stable handler values have an exact target. The captured variable may have changed before the closure ran.",
-	"package variable from an imported chain of a stripping helper":                         "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"package variable from an imported call taking a stripping helper":                      "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"field from an imported call taking a stripping helper":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"package variable written after a block-local shadow":                                   "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"package middleware variable written in init and used elsewhere":                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"package middleware variable written in a later function":                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"method expression call forwards its router argument":                                   "kept as on main, placed: main emits the route unplaced; here it is placed like any ServeMux parameter, right under intent (e); the Go engine drops it",
-	"literal using an outer local beside a nested parameter of the same name":               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"literal using an outer local before a later local of the same name":                    "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"literal using a stripping package variable stored into a field":                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"literal using a stripping package variable of another name stored into a field":        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"local shadowing a harmless function stored into a field":                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"method and function sharing a name stored into a field":                                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"literal capturing a stripping local stored into a field":                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"field written from a parameter a caller fills with a stripping helper":                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"closure storing an enclosing local into a field":                                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"alias chain stored into a field":                                                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"local reassigned to a stripping helper before it is stored into a field":               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"local given a stripping helper in a branch before it is stored into a field":           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"var-declared stripping local stored into a field":                                      "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"local stripping closure stored into a field in a later function":                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"literal parameter shadowing a mux inside StripPrefix":                                  "kept as on main: a function literal's own parameter is not the outer mux; the Go engine drops the route",
-	"stripping field assigned in a function walked after its use":                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"field assigned a stripping helper after its use":                                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"field given a stripping helper in a composite literal":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"slice built by append of a stripping helper":                                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"slice given a stripping helper by index after its use":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"cross-file handler registrations":                                                      "Rust resolves package handlers and receiver methods in sibling files. Go keeps the registering symbol.",
-	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": "kept as on main: a ServeMux built and returned keeps its unplaced route; the Go engine omits it",
-	"review 2b spread slice holding a stripping helper":                                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"review 2c stripping closure stored in a field":                                         "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"Route callback middleware stays inside the callback":                                   "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
-	"Route callback sibling beside a stripping callback is kept":                            "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
-	"Group callback middleware stays inside the callback":                                   "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
-	"Group callback sibling beside a stripping callback is kept":                            "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
-	"closure capturing a closure that captures the middleware":                              "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"closure capture three levels deep":                                                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With closure called after the write":                                                   "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With closure called before and after the write":                                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With closure never called":                                                             "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With closure passed to another function":                                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With middleware written after a deferred registration":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With of two middlewares, the second written later":                                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"Group callback Use with a later write":                                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"variadic parameter writing its own name keeps a package variable":                      "kept as on main: the Go engine counts the parameter's write as the package variable's and loses a correct route",
-	// Intent (b): a router behind http.StripPrefix through a same-file helper
-	// gets no route; the Go helper does not see the function used as a
-	// middleware value.
-	"captured variable written in an if branch":                          "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"captured variable written in a loop body":                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"captured parameter updated by a body-level mixed short declaration": "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"captured parameter updated by plain assignment":                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"mixed short declaration updates the same-scope name":                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"observer registered inside a branch stays with its router":          "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"captured middleware written after registering still suppresses":     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"c/closure capturing middleware reassigned after Use":                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"stored closure capturing a stripping middleware":                    "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"middleware argument: method value on a value parameter":             "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"middleware argument: method value on a pointer parameter":           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"middleware argument: method value on a captured receiver":           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"middleware argument: method value on a package variable":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"middleware argument: With of a named stripping function":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-}
-
-// goRouteGoEngineWant pins the Go helper's expected routes for the detail
-// runner and for snapshot cases with explicit per-engine controls.
-var goRouteGoEngineWant = map[string][]string{
-	"cross-file handler registrations": {
-		"/catalog (inline) install", "/export (inline) install", "/forward (inline) install",
-		"/method (inline) install", "/inline (inline) install",
-		"/items (inline) attach", "/image (inline) attach", "/show (inline) attach", "/health health",
-		"/status (inline) attach", "/copy (inline) attach", "/received (inline) attach",
-		"/tab (inline) archive", "/typed (inline) archive", "/table (inline) archive", "/asserted (inline) archive",
-	},
-	"positional router fields":                      {"/list -> page [unplaced]", "/search -> page [unplaced]"},
-	"unnamed holder calls":                          nil,
-	"aliased holder arguments":                      nil,
-	"pointer aliases and helper replacements":       nil,
-	"linked and separate router holders":            {"/preview -> page [unplaced]"},
-	"parenthesized selector":                        nil,
-	"parenthesized selector with unrelated comment": nil,
-	"comment before arguments":                      nil,
-	"dereferenced router receivers":                 {"/plain -> page"},
-	"closure replaces router fields and holders": {
-		"/copied -> page [unplaced]",
-		"/alias -> page [unplaced]", "/holder -> page [unplaced]", "/old -> page [unplaced]",
-		"/other -> page [unplaced]", "/sibling -> page [unplaced]", "/stale -> page [unplaced]",
-	},
-	"same-file middleware installation": {
-		"/front -> page [unplaced]", "/back -> page [unplaced]",
-		"/members -> page [unplaced]", "/news -> page [unplaced]", "/private -> page [unplaced]", "/public -> page [unplaced]",
-	},
-	"captured Use methods and local factories": {
-		"/updated -> page [unplaced]",
-		"/immediate -> page [unplaced]", "/copy -> page [unplaced]",
-		"/captured -> page [unplaced]", "/factory -> page [unplaced]", "/open -> page [unplaced]", "/stable -> page [unplaced]",
-	},
-	"calls through middleware fields": {"/download -> render", "/file -> render [unplaced]", "/index -> render"},
-	"handler aliases and method receivers": {
-		"/alias Detail [unplaced]", "/deferred load [unplaced]", "/detail Detail [unplaced]",
-		"/external Detail [unplaced]", "/lookup Detail", "/private (inline) bind [unplaced]", "/unknown Detail [unplaced]",
-	},
-	"stored stripping helpers":      {"/direct -> ready [unplaced]", "/field -> ready [unplaced]", "/global -> ready [unplaced]", "/health -> ready [unplaced]"},
-	"captured handler reassignment": {"/direct (inline) setup", "/moved (inline) setup", "/stable (inline) setup"},
-	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": nil,
 }
 
 // Check the public route stream against each reviewed case.
@@ -489,20 +322,6 @@ var goRouteRecallSnapshotStubs = map[string]string{
 	"fields that may hold a group, or a non-router":                                         "func gH() {}\nfunc rH() {}\nfunc subH() {}\nfunc ambiguousH() {}\nfunc pkgH() {}\n",
 	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": "func aH() {}\nfunc bH() {}\n",
 	"an unplaced parameter fed a group by a same-file caller":                               "func xH() {}\n",
-}
-
-// A router held in a struct field, a router parameter of a mountable root
-// type, and a ServeMux handed to a wrapper are served under a prefix the file
-// does not show. Their routes are stated relative to the router and marked
-// unplaced instead of being dropped; a router the file shows being rewritten
-// or mounted stays omitted, and so does any field that may hold a group.
-func TestGoRouteRecallUnplacedRouters(t *testing.T) {
-	runGoRouteDetailCases(t, goRouteRecallUnplacedCases)
-}
-
-// What must stay omitted after the recall change.
-func TestGoRouteRecallKeepsRewrittenAndGroupRoutersOmitted(t *testing.T) {
-	runGoRouteDetailCases(t, goRouteRecallOmittedCases)
 }
 
 // TestGoRouteRecallSnapshotParity runs every recall case through
@@ -5448,8 +5267,8 @@ func ping() {
 		t.Fatalf("missing expected CALLS Server.routes -> Server.handleLogin with go_route_handler_call evidence")
 	}
 	for key, confidence := range map[string]float64{
-		"Server.handleLogin " + externalID("route", "/login"): 0.66,
-		"Server.routes " + externalID("route", "/static/"):    0.5,
+		"Server.handleLogin " + expectedExternalID("route", "/login"): 0.66,
+		"Server.routes " + expectedExternalID("route", "/static/"):    0.5,
 	} {
 		relation, ok := found[key]
 		if !ok {

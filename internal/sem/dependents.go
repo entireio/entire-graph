@@ -749,14 +749,6 @@ func entityBlock(lines []string, entity Entity) string {
 	return strings.Join(lines[start:end], "\n")
 }
 
-func identifiersIn(content string) map[string]struct{} {
-	identifiers := map[string]struct{}{}
-	forEachIdentifierToken(content, func(token string) {
-		identifiers[token] = struct{}{}
-	})
-	return identifiers
-}
-
 func referenceName(change EntityChange) string {
 	// Module-scope entities are keyed by file path, not by a callable name, so
 	// they have no dependents to resolve.

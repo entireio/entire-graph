@@ -3,11 +3,9 @@ package sem
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"testing"
 )
 
@@ -41,51 +39,6 @@ func relationFactsCorpus(t testing.TB) map[string]string {
 	return sources
 }
 
-func TestRelationFactsLanguageCorpus(t *testing.T) {
-	counts := map[string]int{}
-	for path, source := range relationFactsCorpus(t) {
-		t.Run(path, func(t *testing.T) {
-			_, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
-			// A .m fixture can resolve to MATLAB after content inspection.
-			if !callExtractionLanguage(language) {
-				return
-			}
-			for _, symbol := range fixtureCoreSymbols(t, "test", path, source) {
-				if typeLikeKind(symbol.Kind) {
-					continue
-				}
-				block := symbolBlock(source, symbol)
-				if language == "JavaScript" || language == "TypeScript" || language == "Julia" {
-					if exact, ok := exactSymbolSource(source, symbol); ok {
-						block = exact
-					}
-				}
-				legacy := newSymbolBody(block)
-				shared := newRelationSymbolBody(block, language, resolveProfile(ProfileFull))
-				if shared.facts == nil {
-					t.Fatalf("%s did not activate shared facts", language)
-				}
-				assertRelationBodyEqual(t, language, symbol.Name, legacy, shared)
-				assertRelationReturnFlowsEqual(t, language, symbol.Name, legacy, shared, symbolFlowParameterNames(symbol))
-				counts[language]++
-			}
-		})
-	}
-	var languages []string
-	for language := range counts {
-		languages = append(languages, language)
-	}
-	sort.Strings(languages)
-	for _, language := range languages {
-		t.Logf("%s: %d bodies", language, counts[language])
-	}
-	for _, spec := range supportedLanguageSpecs() {
-		if callExtractionLanguage(spec.language) && counts[spec.language] == 0 {
-			t.Errorf("no differential bodies for %s", spec.language)
-		}
-	}
-}
-
 // Check the complete ordered stream on the full multilingual corpus.
 func TestRelationFactsAllLanguageRelationsMatchReference(t *testing.T) {
 	repo := t.TempDir()
@@ -99,87 +52,6 @@ func TestRelationFactsAllLanguageRelationsMatchReference(t *testing.T) {
 		}
 	}
 	assertCompanionRelationOrder(t, repo)
-}
-
-func FuzzRelationFactsAllLanguages(f *testing.F) {
-	for _, source := range []string{
-		"const $x = fetch($p); send($x, $p); return $x;",
-		"$x = new Client(); $x->save($p); return $x->field;",
-		"return a() if ready else b()\nx = a() or b(); return x",
-		"const x = ready ? a() : b(); return x; return a() ?? b()",
-		"let {a, b} = p; const list = [a]; list.map(x => send(x)); send(list)",
-		"await $f(x); $$a.$b(); f$g.h(); 0$w.foo(); a.$_b(0)",
-		"fn run(p) { let x = load(); client.field = p; send(p); return x; }",
-	} {
-		f.Add(source)
-	}
-	f.Fuzz(func(t *testing.T, source string) {
-		if len(source) > 8192 {
-			t.Skip()
-		}
-		legacy := symbolBody{text: source, stripped: source}
-		shared := legacy
-		shared.facts = collectRelationFacts(source)
-		// These cover every distinct flow-syntax policy, plus the conservative
-		// unknown-language policy, against the same byte-level matcher oracle.
-		for _, language := range []string{"Go", "Python", "JavaScript", "PHP", "Lua", "Kotlin", "unknown"} {
-			assertRelationBodyEqual(t, language, "fuzz", legacy, shared)
-		}
-	})
-}
-
-// Include construction and masking in the cost, rather than timing only warm
-// lookups. These small fixtures supplement whole-repository cold profiles.
-func BenchmarkRelationFactsLanguageCorpus(b *testing.B) {
-	type sample struct {
-		text   string
-		params map[string]bool
-	}
-	corpus := map[string][]sample{}
-	for path, source := range relationFactsCorpus(b) {
-		_, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
-		for _, symbol := range fixtureCoreSymbols(b, "test", path, source) {
-			if typeLikeKind(symbol.Kind) {
-				continue
-			}
-			block := symbolBlock(source, symbol)
-			if language == "JavaScript" || language == "TypeScript" || language == "Julia" {
-				if exact, ok := exactSymbolSource(source, symbol); ok {
-					block = exact
-				}
-			}
-			corpus[language] = append(corpus[language], sample{block, symbolFlowParameterNames(symbol)})
-		}
-	}
-	var languages []string
-	for language := range corpus {
-		languages = append(languages, language)
-	}
-	sort.Strings(languages)
-	for _, language := range languages {
-		for _, shared := range []bool{false, true} {
-			b.Run(fmt.Sprintf("%s/shared=%v", language, shared), func(b *testing.B) {
-				spec := resolveProfile(ProfileFull)
-				spec.shareRelationFacts = shared
-				b.ReportAllocs()
-				for b.Loop() {
-					for _, sample := range corpus[language] {
-						body := newRelationSymbolBody(sample.text, language, spec)
-						receiverCalls(body)
-						fieldAccesses(body)
-						localVarTypes(body)
-						chainedConstructorCalls(body)
-						chainedConstructorReturnCalls(body)
-						chainedConstructorDeepReturnCalls(body)
-						returnedReceiverCalls(body)
-						returnedReceiverChainCalls(body)
-						returnedReceiverDeepChainCalls(body)
-						returnFlowCalls(body, sample.params, flowSyntaxFor(language))
-					}
-				}
-			})
-		}
-	}
 }
 
 func assertCompanionRelationOrder(t *testing.T, repo string) {

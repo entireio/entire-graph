@@ -8,28 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
-
-// The three tests below all pin the same property from different angles: a
-// cancellation (or the caller's own deadline) has to be observable at the
-// granularity where the work actually happens, not only at phase boundaries. A
-// guard that runs between phases cannot stop work already inside one, so a
-// cancelled run keeps going for whatever the current phase still has left.
-
-// tf142FlatSymbolFile is a file whose parse is linear and cheap but which
-// contributes many symbols, so it stresses the relation producer's iteration
-// count without making the parse phase the dominant cost.
-func tf142FlatSymbolFile(n int) string {
-	var sb strings.Builder
-	sb.WriteString("// flat symbol file\n")
-	for i := range n {
-		fmt.Fprintf(&sb, "function flatFn%d(a) {\n  return a + %d;\n}\n", i, i)
-	}
-	return sb.String()
-}
 
 // TestTF142DeadlineInterruptsInFlightFileParse: handing the context to the
 // worker pipeline stops the pipeline from handing out NEW files, but a worker

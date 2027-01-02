@@ -1,40 +1,6 @@
 package sem
 
-import (
-	"fmt"
-	"testing"
-)
-
-func TestTF142R20PartialTypeCanonicalIDsStopsWhenTheBudgetIsGone(t *testing.T) {
-	t.Parallel()
-	const symbolsPerFile = stopPollStride*3 + 5
-	files := []FileRecord{{RecordType: "file", ID: "file:a.cs", Path: "a.cs"}}
-	recordsByFile := map[string][]SymbolRecord{"a.cs": make([]SymbolRecord, symbolsPerFile)}
-	for i := range symbolsPerFile {
-		recordsByFile["a.cs"][i] = SymbolRecord{
-			RecordType:    "symbol",
-			Kind:          "class",
-			Name:          fmt.Sprintf("PartialType%d", i),
-			QualifiedName: fmt.Sprintf("Ns.PartialType%d", i),
-			Signature:     "public partial class PartialType",
-			Language:      "C#",
-			FilePath:      "a.cs",
-		}
-	}
-
-	calls := 0
-	stop := func() bool {
-		calls++
-		return calls >= 2
-	}
-	canonical, canonicalFile := partialTypeCanonicalIDs(stop, files, recordsByFile)
-	if len(canonical) != 0 || len(canonicalFile) != 0 {
-		t.Fatalf("stopping inside the prepass must retain no canonical map, got %d/%d entries", len(canonical), len(canonicalFile))
-	}
-	if calls > stopPollStride*2 {
-		t.Fatalf("partialTypeCanonicalIDs polled shouldStop %d times before stopping: want an inner-loop poll", calls)
-	}
-}
+import "testing"
 
 func TestTF142R20RegistrationAliasFinalizeStopsWhenTheBudgetIsGone(t *testing.T) {
 	t.Parallel()

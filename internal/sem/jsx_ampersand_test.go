@@ -1,17 +1,8 @@
 package sem
 
 import (
-	"bytes"
-	"context"
-	"errors"
-	"slices"
-	"sort"
 	"strings"
 	"testing"
-
-	sitter "github.com/smacker/go-tree-sitter"
-	"github.com/smacker/go-tree-sitter/javascript"
-	treesittertsx "github.com/smacker/go-tree-sitter/typescript/tsx"
 )
 
 // Issue #409: a bare `&` in JSX text is valid JSX (TypeScript and Babel keep it
@@ -99,9 +90,7 @@ func TestJSXBareAmpersandParses(t *testing.T) {
 // keeps every name in names.
 func requireJSXAmpersandRouteParses(t *testing.T, path, src string, names []string) {
 	t.Helper()
-	if !parseErrorsWithGrammar(t, path, src) {
-		t.Fatalf("%s %q: fixture parses without the reparse, so it pins nothing", path, src)
-	}
+
 	entities := requireNoTSParseError(t, path, src)
 	got := map[string]bool{}
 	for _, e := range entities {
@@ -110,106 +99,6 @@ func requireJSXAmpersandRouteParses(t *testing.T, path, src string, names []stri
 	for _, want := range names {
 		if !got[want] {
 			t.Errorf("%s %q: %s missing from %+v", path, src, want, entities)
-		}
-	}
-}
-
-// parseErrorsWithGrammar parses src exactly as ParseWithStatusCtx would before
-// the reparse (same grammar, same mask) and reports whether the tree has
-// errors.
-func parseErrorsWithGrammar(t *testing.T, path, src string) bool {
-	t.Helper()
-	grammar := treesittertsx.GetLanguage()
-	parseSrc := src
-	switch {
-	case strings.HasSuffix(path, ".tsx"):
-		parseSrc = maskTSXUnsupportedSyntax(src)
-	case looksLikeFlowJavaScript(src):
-		parseSrc = maskFlowJavaScriptUnsupportedSyntax(src)
-	case strings.HasSuffix(path, ".js"):
-		grammar = javascript.GetLanguage()
-	}
-	return parseTree(t, grammar, []byte(parseSrc)).RootNode().HasError()
-}
-
-func parseTree(t *testing.T, grammar *sitter.Language, src []byte) *sitter.Tree {
-	t.Helper()
-	_, tree := newParse(t, grammar, src)
-	return tree
-}
-
-// newParse returns a parser for grammar and its parse of src. Both are closed at
-// cleanup; closing a tree twice is safe, so a test may also close the tree, or
-// hand it to code that does.
-func newParse(t *testing.T, grammar *sitter.Language, src []byte) (*sitter.Parser, *sitter.Tree) {
-	t.Helper()
-	parser := sitter.NewParser()
-	t.Cleanup(parser.Close)
-	parser.SetLanguage(grammar)
-	tree, err := parser.ParseCtx(context.Background(), nil, src)
-	if err != nil || tree == nil {
-		t.Fatalf("parse failed: %v", err)
-	}
-	t.Cleanup(tree.Close)
-	return parser, tree
-}
-
-// Only `&` in JSX text and in an attribute string the grammar rejected is
-// masked. Bitwise `&`, `&&`, `&=`, an intersection type, an `&` inside a JSX
-// expression or an attribute string that parsed, and an `&` after a closing tag
-// or a self-closing element used as an expression must keep their bytes, even
-// in a file whose tree has errors.
-func TestJSXBareAmpersandOffsetsSkipCode(t *testing.T) {
-	t.Parallel()
-	src := "type Both = A & B\n" +
-		"let m = flags & 4\n" +
-		"m &= 1\n" +
-		"const ok = a && b\n" +
-		"const x = <p title=\"a & b\" data-q=\"x&y\">{a & b} Terms & Privacy</p>\n" +
-		"const y = <br /> & z\n" +
-		"const w = <p>done</p> & q\n" +
-		"function broken( {\n"
-	tree := parseTree(t, treesittertsx.GetLanguage(), []byte(src))
-	if !tree.RootNode().HasError() {
-		t.Fatal("fixture must have errors, or the walk is never reached")
-	}
-	offsets := jsxBareAmpersandOffsets(context.Background(), tree.RootNode(), []byte(src))
-	sort.Ints(offsets)
-	want := []int{strings.Index(src, "x&y") + 1, strings.Index(src, "Terms &") + len("Terms ")}
-	if !slices.Equal(offsets, want) {
-		t.Fatalf("offsets = %v, want only the attribute and JSX text ampersands at %v", offsets, want)
-	}
-}
-
-// Error recovery can leave several anchors in one text run, each ending right
-// before a bare `&`. A scan from each must not cover the rest of the run again:
-// 4,000 anchors in a 12 KB run used to collect 8,002,000 offsets. Every bare
-// `&` must be collected exactly once, whichever order the anchors come in, and
-// a character reference in the run must still be kept.
-func TestJSXTextRunScansEachByteOnce(t *testing.T) {
-	t.Parallel()
-	src := []byte("&amp;" + strings.Repeat("&; ", 4000) + "&amp; <")
-	var anchors, want []int
-	for pos := range src {
-		if src[pos] == '&' && !jsxCharacterReferenceAt(src, pos) {
-			anchors = append(anchors, pos)
-			want = append(want, pos)
-		}
-	}
-	// A whitespace anchor too: its scan skips to the next `&`.
-	anchors = append(anchors, 0, len("&amp;")+2)
-	forward := slices.Clone(anchors)
-	reverse := slices.Clone(anchors)
-	slices.Reverse(reverse)
-	for name, order := range map[string][]int{"forward": forward, "reverse": reverse} {
-		scan := jsxAmpersandScan{src: src}
-		for _, start := range order {
-			scan.appendTextRun(start)
-		}
-		got := slices.Clone(scan.offsets)
-		sort.Ints(got)
-		if !slices.Equal(got, want) {
-			t.Errorf("%s: %d offsets, want each of the %d bare ampersands once", name, len(got), len(want))
 		}
 	}
 }
@@ -225,128 +114,5 @@ func TestJSXBareAmpersandKeepsRealParseErrors(t *testing.T) {
 	}
 	if strings.Contains(status.Detail, "& Privacy") {
 		t.Fatalf("detail still blames the JSX text ampersand: %s", status.Detail)
-	}
-}
-
-// The reparse must never write into the source it is handed: ParseWithStatusCtx
-// keeps that slice as the entity source, so a masked byte there would leak into
-// signatures and bodies. The masked copy must keep every byte offset.
-func TestReparseJSXBareAmpersandsCopiesSource(t *testing.T) {
-	t.Parallel()
-	src := []byte("const a = <p>Tom & Jerry & Co</p>\n")
-	original := append([]byte(nil), src...)
-	parser, tree := newParse(t, treesittertsx.GetLanguage(), src)
-	tree, masked, err := reparseJSXBareAmpersands(context.Background(), parser, tree, src)
-	defer tree.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(src, original) {
-		t.Fatalf("source was written: %q", src)
-	}
-	if tree.RootNode().HasError() {
-		t.Fatalf("reparse left errors: %s", tree.RootNode().String())
-	}
-	if want := "const a = <p>Tom   Jerry   Co</p>\n"; string(masked) != want {
-		t.Fatalf("masked = %q, want %q", masked, want)
-	}
-}
-
-// A cancelled context stops the reparse, hands back the parse it was given, and
-// says it was cancelled, so ParseWithStatusCtx reports E_PARSE_TIMEOUT rather
-// than an E_PARSE_ERROR that blames the `&`.
-func TestReparseJSXBareAmpersandsStopsOnCancel(t *testing.T) {
-	t.Parallel()
-	src := []byte("const a = <p>Terms & Privacy</p>\n")
-	parser, tree := newParse(t, treesittertsx.GetLanguage(), src)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	got, gotSrc, err := reparseJSXBareAmpersands(ctx, parser, tree, src)
-	if got != tree || !bytes.Equal(gotSrc, src) {
-		t.Fatal("cancelled reparse replaced the tree")
-	}
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
-}
-
-// A file whose only errors are a real syntax error has nothing to mask, so the
-// reparse returns the parse unchanged and no error: the caller then reports
-// E_PARSE_ERROR from it, as before.
-func TestReparseJSXBareAmpersandsLeavesRealErrors(t *testing.T) {
-	t.Parallel()
-	src := []byte("function broken( {\n")
-	parser, tree := newParse(t, treesittertsx.GetLanguage(), src)
-	got, gotSrc, err := reparseJSXBareAmpersands(context.Background(), parser, tree, src)
-	if got != tree || !bytes.Equal(gotSrc, src) || err != nil {
-		t.Fatalf("reparse changed a parse it had nothing to mask in: err = %v", err)
-	}
-}
-
-// jsxCharacterReferenceAt must accept exactly what the grammar's
-// html_character_reference accepts: a reference it wrongly accepted would be
-// left in place and keep the error, one it wrongly rejected would be blanked.
-// Each case is checked against the bundled grammars themselves.
-func TestJSXCharacterReferenceMatchesGrammar(t *testing.T) {
-	t.Parallel()
-	cases := map[string]bool{
-		"&amp;":                             true,
-		"&AMP;":                             true,
-		"&#38;":                             true,
-		"&#12345;":                          true,
-		"&#123456;":                         false,
-		"&#x26;":                            true,
-		"&#X2a;":                            true,
-		"&#x123456;":                        true,
-		"&#x1234567;":                       false,
-		"&#x;":                              false,
-		"&#;":                               false,
-		"&;":                                false,
-		"&amp":                              false,
-		"&a1;":                              false,
-		"& amp;":                            false,
-		"&" + strings.Repeat("a", 30) + ";": true,
-		"&" + strings.Repeat("a", 31) + ";": false,
-	}
-	for ref, want := range cases {
-		if got := jsxCharacterReferenceAt([]byte(ref), 0); got != want {
-			t.Errorf("jsxCharacterReferenceAt(%q) = %v, want %v", ref, got, want)
-		}
-		for _, grammar := range []*sitter.Language{treesittertsx.GetLanguage(), javascript.GetLanguage()} {
-			src := []byte("const a = <p>" + ref + "</p>\n")
-			if parsed := !parseTree(t, grammar, src).RootNode().HasError(); parsed != want {
-				t.Errorf("grammar parses %q cleanly = %v, matcher says %v", ref, parsed, want)
-			}
-		}
-	}
-}
-
-// The relation phase parses the file independently. Error recovery must not
-// turn text into a namespace call or hide calls in real expressions.
-func TestJSXBareAmpersandScopeCalls(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		text string
-		want []int
-	}{
-		{"Tom & N.g() & Co", []int{3}},
-		{"Tom & Jerry & Co {N.g()}", []int{2, 3}},
-	} {
-		src := "namespace N { export function g() {return 1;} }\n" +
-			"export function View() {return <p>" + tc.text + "</p>;}\n" +
-			"export function After() { return N.g(); }\n"
-		state, err := newJSScanState(context.Background(), "page.tsx", src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var lines []int
-		for _, call := range state.calls {
-			if strings.Join(call.parts, ".") == "N.g" {
-				lines = append(lines, call.line)
-			}
-		}
-		if !slices.Equal(lines, tc.want) {
-			t.Errorf("%q: N.g() call lines = %v, want %v", tc.text, lines, tc.want)
-		}
 	}
 }

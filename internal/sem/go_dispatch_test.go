@@ -201,7 +201,7 @@ func Broken( {
 `)
 	var src strings.Builder
 	src.WriteString("package many\ntype Sender interface { Send() }\nfunc Many(s Sender) { s.Send() }\n")
-	for i := 0; i < goInterfaceImplementationFanoutCap+1; i++ {
+	for i := 0; i < 9; i++ {
 		fmt.Fprintf(&src, "type T%d struct{}\nfunc (T%d) Send() {}\n", i, i)
 	}
 	writeFile(t, repo, "dispatch/many/send.go", src.String())
@@ -278,7 +278,7 @@ func TestGoDispatch(t *testing.T) {
 	want[edge{"Primary", "Runner"}] = "Primary implements Runner"
 	want[edge{"Backup", "Runner"}] = "*Backup implements Runner"
 	want[edge{"Primary", "Both"}] = "*Primary implements Both"
-	for i := 0; i < goInterfaceImplementationFanoutCap+1; i++ {
+	for i := 0; i < 9; i++ {
 		name := fmt.Sprintf("T%d", i)
 		want[edge{name, "Sender"}] = name + " implements Sender"
 	}

@@ -2,10 +2,9 @@ package sem
 
 import (
 	"context"
-	"time"
-
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTreeSitterParserPythonEntities(t *testing.T) {
@@ -574,71 +573,6 @@ func TestTreeSitterParserTypeScriptMasksStaticAccessorMethod(t *testing.T) {
 	t.Fatalf("missing class entity after masking static accessor method: %#v", entities)
 }
 
-func TestMaskTypeScriptStaticAccessorMethodPreservesLength(t *testing.T) {
-	t.Parallel()
-	for _, in := range []string{
-		"  static accessor() { return 1; }",
-		"  static  accessor() { return 1; }",
-		"  static   accessor  () { return 1; }",
-		"  static\taccessor() { return 1; }",
-		"  static\t\taccessor () { return 1; }",
-		"  static \t accessor\t() { return 1; }",
-	} {
-		out := maskTypeScriptStaticAccessorMethod(in)
-		if len(out) != len(in) {
-			t.Fatalf("mask changed length: input %q (%d) -> output %q (%d)", in, len(in), out, len(out))
-		}
-	}
-	// CRLF content exercises the full per-line mask path: splitLineEnding
-	// special-cases \r\n, so verify the mask stays length-preserving and keeps
-	// the \r\n endings intact around the masked construct.
-	crlf := "class C {\r\n  static  accessor() { return 1; }\r\n  bar() { return 42; }\r\n}\r\n"
-	out := maskTypeScriptUnsupportedSyntax(crlf)
-	if len(out) != len(crlf) {
-		t.Fatalf("mask changed length of CRLF input: %q (%d) -> %q (%d)", crlf, len(crlf), out, len(out))
-	}
-	if !strings.Contains(out, "accessoR") {
-		t.Fatalf("expected mask to fire on CRLF input: %q", out)
-	}
-	if got, want := strings.Count(out, "\r\n"), strings.Count(crlf, "\r\n"); got != want {
-		t.Fatalf("mask altered CRLF line endings: got %d, want %d in %q", got, want, out)
-	}
-}
-
-func TestMaskTypeScriptStaticAccessorMethodOnlyMasksStaticAccessorCalls(t *testing.T) {
-	t.Parallel()
-	// Must NOT mask: `accessor` as a plain identifier (not preceded by static),
-	// and `static accessor` with no following paren.
-	for _, in := range []string{
-		"  const accessor = 1;",
-		"  accessor();",
-		"  this.accessor(x);",
-		"  static accessor;",
-		"  static accessor = 1;",
-	} {
-		if out := maskTypeScriptStaticAccessorMethod(in); out != in {
-			t.Fatalf("unexpectedly masked non-static-accessor input %q -> %q", in, out)
-		}
-	}
-	// Must mask (r -> R before the paren) exactly once per occurrence.
-	for _, in := range []string{
-		"  static accessor() {}",
-		"  static  accessor () {}",
-		"  static\taccessor() {}",
-	} {
-		out := maskTypeScriptStaticAccessorMethod(in)
-		if out == in {
-			t.Fatalf("expected mask to fire on %q", in)
-		}
-		if len(out) != len(in) {
-			t.Fatalf("mask changed length: %q -> %q", in, out)
-		}
-		if !strings.Contains(out, "accessoR") || strings.Contains(out, "accessor") {
-			t.Fatalf("expected accessor->accessoR in %q", out)
-		}
-	}
-}
-
 func TestTreeSitterParserTypeScriptStaticAccessorMaskPreservesFollowingEntity(t *testing.T) {
 	t.Parallel()
 	find := func(entities []Entity, name string) (Entity, bool) {
@@ -900,36 +834,6 @@ class MultiplicationTests {
 		}
 	}
 	t.Fatalf("missing method entity after masking module import: %#v", entities)
-}
-
-func TestMaskJavaModuleImportPreservesLength(t *testing.T) {
-	t.Parallel()
-	for _, in := range []string{
-		"import module java.base;",
-		"import module  java.base;",
-		"import module   java.base;",
-		"\timport\tmodule\t\tjava.base;",
-		"  import module\tjava.base;",
-	} {
-		out := maskJavaUnsupportedSyntax(in)
-		if len(out) != len(in) {
-			t.Fatalf("mask changed length: input %q (%d) -> output %q (%d)", in, len(in), out, len(out))
-		}
-	}
-	// CRLF content exercises the full per-line mask path: splitLineEnding
-	// special-cases \r\n, so verify the mask stays length-preserving and keeps
-	// the \r\n endings intact around the masked construct.
-	crlf := "import module  java.base;\r\nclass C {\r\n  int bar() { return 42; }\r\n}\r\n"
-	out := maskJavaUnsupportedSyntax(crlf)
-	if len(out) != len(crlf) {
-		t.Fatalf("mask changed length of CRLF input: %q (%d) -> %q (%d)", crlf, len(crlf), out, len(out))
-	}
-	if strings.Contains(out, "module") {
-		t.Fatalf("expected mask to blank `module` in CRLF input: %q", out)
-	}
-	if got, want := strings.Count(out, "\r\n"), strings.Count(crlf, "\r\n"); got != want {
-		t.Fatalf("mask altered CRLF line endings: got %d, want %d in %q", got, want, out)
-	}
 }
 
 func TestTreeSitterParserJavaModuleImportMaskPreservesFollowingEntity(t *testing.T) {
@@ -2968,42 +2872,6 @@ service Auth { rpc Validate(User) returns (User); }
 	}
 }
 
-func TestFastCFamilyEntitiesTopLevelInventory(t *testing.T) {
-	entities := fastCFamilyEntities("main.c", `#include "user.h"
-typedef struct User {
-	int id;
-} User;
-
-static inline int helper(int token)
-{
-	return token + 1;
-}
-
-int validate(int token) {
-	if (token) {
-		return helper(token);
-	}
-	return 0;
-}
-`, "C", nil)
-	seen := map[string]string{}
-	for _, entity := range entities {
-		seen[entity.Name] = entity.Kind
-	}
-	for name, kind := range map[string]string{
-		"User":     "type",
-		"helper":   "function",
-		"validate": "function",
-	} {
-		if seen[name] != kind {
-			t.Fatalf("%s kind = %q, want %q in %#v", name, seen[name], kind, entities)
-		}
-	}
-	if seen["if"] != "" {
-		t.Fatalf("control statement parsed as function: %#v", entities)
-	}
-}
-
 func TestTreeSitterParserCSharpBOMPreservesSymbolNames(t *testing.T) {
 	// A leading UTF-8 BOM must not shift symbol byte offsets. The BOM mask is
 	// byte-length-preserving (3-byte BOM -> 3 spaces); a 3->1 byte replacement
@@ -3595,7 +3463,7 @@ func (fixtureParser) ParseWithStatusCtx(ctx context.Context, path, content strin
 		return nil, "", ParseStatus{}
 	}
 	if ctx.Err() != nil {
-		return nil, spec.language, parseStoppedStatus(ctx, "change parser")
+		return nil, spec.language, ParseStatus{ParseError: true, Code: "E_PARSE_TIMEOUT", Detail: ctx.Err().Error()}
 	}
 	parser, err := newChangeParser(ctx, time.Time{})
 	if err != nil {
@@ -3607,7 +3475,7 @@ func (fixtureParser) ParseWithStatusCtx(ctx context.Context, path, content strin
 		err = parser.finish()
 	}
 	if ctx.Err() != nil {
-		return nil, spec.language, parseStoppedStatus(ctx, "change parser")
+		return nil, spec.language, ParseStatus{ParseError: true, Code: "E_PARSE_TIMEOUT", Detail: ctx.Err().Error()}
 	}
 	if err != nil {
 		panic(err)

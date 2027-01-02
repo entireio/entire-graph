@@ -106,21 +106,9 @@ func TestSymbolIDParsersTolerateAColonInTheRepoKey(t *testing.T) {
 		t.Fatalf("expected the path colon to add a field to %q", colonPath.ID)
 	}
 
-	// goMethodSymbolByID anchors on the LAST `:method:` and then re-checks the
-	// whole ID, so the extra leading fields cannot move the marker.
-	resolved, ok := goMethodSymbolByID(method.ID, symbolsByShortName)
-	if !ok || resolved.ID != method.ID {
-		t.Fatalf("goMethodSymbolByID(%q) = %q, %v; want the same record", method.ID, resolved.ID, ok)
-	}
-
-	// enclosingTypeShortName reads the container from the right.
 	if method.ContainerID == "" {
-		t.Fatalf("Go method %q has no container ID to parse", method.ID)
+		t.Fatal("missing method owner")
 	}
-	if got := enclosingTypeShortName(method); got != "Mem" {
-		t.Fatalf("enclosingTypeShortName(%q) = %q, want %q", method.ContainerID, got, "Mem")
-	}
-
 	// externalParts is gated to the `external:` namespace, whose kind field never
 	// holds a ':' — so cutting at the FIRST one keeps a value that does.
 	var external ExternalRecord

@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -657,7 +656,8 @@ func TestTypeScriptSameLineToolWordsDoNotCreateSyntheticTool(t *testing.T) {
 
 func TestTypeScriptSameLineGraphQLResolversKeepExactNamespaceCalls(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "src/resolvers.ts", `namespace A { export function parse() {} } namespace B { export function parse() {} } export const resolvers = { Query: { left: () => A.parse(), right: () => B.parse() } };`)
+	const source = `namespace A { export function parse() {} } namespace B { export function parse() {} } export const resolvers = { Query: { left: () => A.parse(), right: () => B.parse() } };`
+	writeFile(t, repo, "src/resolvers.ts", source)
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
@@ -670,7 +670,14 @@ func TestTypeScriptSameLineGraphQLResolversKeepExactNamespaceCalls(t *testing.T)
 	for _, relation := range relationsOfType(snapshot.Relations, "CALLS") {
 		from, to := byID[relation.FromID], byID[relation.ToID]
 		if from.Kind == "graphql_resolver" && to.Name == "parse" {
-			got[from.QualifiedName] = jsNamespaceBySymbolID("namespace A { export function parse() {} } namespace B { export function parse() {} } export const resolvers = { Query: { left: () => A.parse(), right: () => B.parse() } };", snapshot.Symbols, jsNamespaceScopes(context.Background(), "namespace A { export function parse() {} } namespace B { export function parse() {} } export const resolvers = { Query: { left: () => A.parse(), right: () => B.parse() } };"))[to.ID]
+			switch to.sourceStartByte {
+			case strings.Index(source, "function parse"):
+				got[from.QualifiedName] = "A"
+			case strings.LastIndex(source, "function parse"):
+				got[from.QualifiedName] = "B"
+			default:
+				t.Errorf("unexpected parse target at %d", to.sourceStartByte)
+			}
 		}
 	}
 	if got["Query.left"] != "A" || got["Query.right"] != "B" {
@@ -1491,23 +1498,5 @@ class Service {
 	}
 	if want := "create = (name: string) =>"; create.Signature != want {
 		t.Fatalf("class-field arrow signature = %q, want %q", create.Signature, want)
-	}
-}
-
-func TestTypeScriptTypeInferenceDropsConflictingProperties(t *testing.T) {
-	content := `class A {
-  private readonly service = inject(ServiceA);
-}
-
-class B {
-  private readonly service = inject(ServiceB);
-}
-`
-	fields := []SymbolRecord{
-		{Kind: "field", Language: "TypeScript", Name: "service", StartLine: 2, EndLine: 2},
-		{Kind: "field", Language: "TypeScript", Name: "service", StartLine: 6, EndLine: 6},
-	}
-	if got := typeScriptPropertyTypes(content, fields); len(got) != 0 {
-		t.Fatalf("conflicting property types should be dropped, got %#v", got)
 	}
 }

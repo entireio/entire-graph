@@ -16,7 +16,7 @@ func snapshotSymbolsByID(snapshot ProviderSnapshot) map[string]SymbolRecord {
 }
 
 func findHandlesRoute(snapshot ProviderSnapshot, from, route string) (RelationRecord, bool) {
-	wantTo := externalID("route", route)
+	wantTo := expectedExternalID("route", route)
 	for _, rel := range snapshot.Relations {
 		if rel.Type == "HANDLES_ROUTE" && lastSegment(rel.FromID) == from && rel.ToID == wantTo {
 			return rel, true
@@ -66,7 +66,7 @@ func callsRelationKeys(snapshot ProviderSnapshot) []string {
 }
 
 func hasAnyRoute(snapshot ProviderSnapshot, route string) bool {
-	wantTo := externalID("route", route)
+	wantTo := expectedExternalID("route", route)
 	for _, rel := range snapshot.Relations {
 		if rel.Type == "HANDLES_ROUTE" && rel.ToID == wantTo {
 			return true
@@ -108,7 +108,7 @@ func (s *server) register() {
 			t.Fatal(err)
 		}
 		for handler, path := range map[string]string{"users": "/api/users", "status": "/internal/status", "health": "/shared/health"} {
-			if route, ok := findHandlesRoute(snapshot, handler, path); !ok || goRouteRelationUnplaced(route) {
+			if route, ok := findHandlesRoute(snapshot, handler, path); !ok || len(route.WarningCodes) != 0 {
 				t.Errorf("want placed %s on %s, got %#v in %v", path, handler, route, routeRelationKeys(snapshot))
 			}
 			if call, ok := findCallsRelation(snapshot, "server.register", handler); !ok || !hasEvidenceKind(call, "go_route_handler_call") {
@@ -257,7 +257,7 @@ func (*Right) Serve(http.ResponseWriter, *http.Request) {}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := routeRelationKeys(snapshot); !slices.Equal(got, []string{"Right.Serve " + externalID("route", "/health")}) {
+		if got := routeRelationKeys(snapshot); !slices.Equal(got, []string{"Right.Serve " + expectedExternalID("route", "/health")}) {
 			t.Fatalf("wrong handler for *Right: %v", got)
 		}
 		if call, ok := findCallsRelation(snapshot, "Register", "Right.Serve"); !ok || !hasEvidenceKind(call, "go_route_handler_call") {

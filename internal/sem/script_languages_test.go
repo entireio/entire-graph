@@ -10,32 +10,30 @@ import (
 	"time"
 )
 
-// This is a deliberate difference between the Rust and Go engines.
-// Exercise the same fixture under both, including file-only .dme imports.
-func TestScriptLanguageEngines(t *testing.T) {
+func TestScriptLanguageProfiles(t *testing.T) {
 	for _, tc := range []struct {
-		dir, inventory string
-		edges          [][3]string
+		dir   string
+		edges [][3]string
 	}{
-		{"common-lisp", "Common Lisp", [][3]string{
+		{"common-lisp", [][3]string{
 			{"ledger.asd", "IMPORTS", "ledger.lisp"},
 			{"ledger.total", "CALLS", "ledger.add"},
 			{"double", "CALLS", "ledger.add"},
 			{"report", "CALLS", "double"},
 		}},
-		{"dreammaker", "DM", [][3]string{
+		{"dreammaker", [][3]string{
 			{"game.dme", "IMPORTS", "base.dm"},
 			{"game.dme", "IMPORTS", "ledger.dm"},
 			{"/datum/ledger", "EXTENDS", "/datum/account"},
 			{"/datum/ledger.show", "CALLS", "/datum/ledger.double"},
 			{"/datum/ledger.double", "CALLS", "/datum/account.add"},
 		}},
-		{"robot", "", [][3]string{
+		{"robot", [][3]string{
 			{"ledger.robot", "IMPORTS", "math.resource"},
 			{"ledger.robot", "IMPORTS", "external:import:Collections"},
 			{"Ledger Balance", "CALLS", "Double Value"},
 		}},
-		{"gdscript", "GDScript", [][3]string{
+		{"gdscript", [][3]string{
 			{"ledger.gd", "IMPORTS", "balance.gd"},
 			{"ledger.gd", "IMPORTS", "math.gd"},
 			{"Ledger", "EXTENDS", "Account"},
@@ -81,7 +79,7 @@ func TestScriptLanguageEngines(t *testing.T) {
 				// A relation type the language emits is one its
 				// capabilities declare, never reported as not computed.
 				if tc.dir == "gdscript" {
-					declared := relationSupportByLanguage()[lang]
+					declared := Capabilities().RelationSupportByLanguage[lang]
 					for _, r := range snap.Relations {
 						if !slices.Contains(declared, r.Type) {
 							t.Errorf("%s: %s emits %s, which its capabilities %v do not declare", profile, lang, r.Type, declared)
@@ -218,7 +216,7 @@ func TestScriptNativePaths(t *testing.T) {
 	}
 }
 
-func TestScriptEngineSelectionIsScopedToOneScan(t *testing.T) {
+func TestRetiredEngineSettingCannotChangeScriptRouting(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	route := newLanguageRouter()
 	if !route.supports("suite.robot") {
@@ -226,7 +224,7 @@ func TestScriptEngineSelectionIsScopedToOneScan(t *testing.T) {
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	if !route.supports("other.robot") || !newLanguageRouter().supports("other.robot") {
-		t.Fatal("the engine must be selected once per scan")
+		t.Fatal("retired engine setting changed script routing")
 	}
 }
 

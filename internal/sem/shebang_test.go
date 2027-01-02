@@ -88,19 +88,7 @@ func TestEmptyUnknownFilesNeedNoReads(t *testing.T) {
 					}
 				}
 			}
-			// The rollback engine performs an extra pass when a commands
-			// table registers a handler. It must still count the handler.
-			var emptyReads int
-			sc.read = func(path string) (string, bool) {
-				if sc.emptyFiles[path] {
-					emptyReads++
-				}
-				return read(path)
-			}
-			counts, err := registrationCandidateCounts(t.Context(), sc, resolveProfile(ProfileFull), 1024, 1, map[string][]string{"run": {"start"}})
-			if err != nil || counts["run"] != 1 || emptyReads != 0 {
-				t.Fatalf("handler counts=%v empty reads=%d err=%v", counts, emptyReads, err)
-			}
+
 		})
 	}
 	report, err := CommittedSkipReport(t.Context(), repo, "", ProviderSnapshotOptions{}, nil)

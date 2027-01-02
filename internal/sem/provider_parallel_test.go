@@ -586,68 +586,6 @@ func TestProviderMaskWindowBoundsPendingFiles(t *testing.T) {
 	}
 }
 
-// registrationCandidateCounts counts, across the whole corpus, how many symbols
-// of a kind a registration table can bind carry each handler name. A verb is
-// attached only to a name that is counted exactly once, so the count has to be
-// complete before the FIRST candidate is emitted.
-//
-// It is a separate pass because the file pipeline cannot supply it. That
-// pipeline reduces results as workers finish -- the coordinator admits only
-// twice the worker count of unreduced results -- so at the moment a handler's
-// own file is reduced, the files after it have not been parsed and its rivals
-// are not yet knowable. Holding the candidate RECORDS back until the loop ended
-// answered that, but it moved them out of their file's place in the record
-// stream: a symbol from the first file was written after the last file's record
-// and its symbols, which the snapshot format documents as impossible ("file
-// records, then symbol records, emitted per file as parsing progresses"), and a
-// consumer that closes file-scoped state when the next file record arrives has
-// nowhere to put them. Buffering the DECISION instead keeps every symbol in its
-// own file's block.
-//
-// The cost is confined to repositories that ship a registration table: with no
-// commands/<name>.json the map is empty and this returns immediately. Where
-// there is one, files not known to be empty are read and tokenized once more.
-// Only files that mention a handler name are parsed a second time.
-func registrationCandidateCounts(
-	ctx context.Context,
-	sc sourceContext,
-	spec profileSpec,
-	maxParseBytes int,
-	workers int,
-	aliasesByHandler map[string][]string,
-) (map[string]int, error) {
-	counts := map[string]int{}
-	if len(aliasesByHandler) == 0 {
-		return counts, nil
-	}
-	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
-		func(workerCtx context.Context, index int, path string) providerFileResult {
-			// An empty input cannot mention a handler. Its normal pass still
-			// owns any file record or diagnostic.
-			if sc.emptyFiles[path] {
-				return providerFileResult{index: index, path: path}
-			}
-			content, readable := sc.read(path)
-			if !readable || !mentionsRegistrationHandlerInFile(path, content, aliasesByHandler) {
-				return providerFileResult{index: index, path: path}
-			}
-			return processProviderFile(workerCtx, sc, spec, maxParseBytes, index, path)
-		},
-		func(result providerFileResult) error {
-			for _, symbol := range result.symbols {
-				if len(aliasesByHandler[symbol.Name]) > 0 && registrationBindableKind(symbol.Kind) {
-					counts[symbol.Name]++
-				}
-			}
-			return nil
-		},
-	)
-	if err != nil {
-		return nil, err
-	}
-	return counts, nil
-}
-
 // Keep the candidate census regression tests independent of the parallel
 // provider. The public provider sends file bodies to the same Rust core.
 func processProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, limit, index int, path string) providerFileResult {

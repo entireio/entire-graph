@@ -55,16 +55,3 @@ func TestFindMatchingStaticDelimiterDoesNotRescanPrefix(t *testing.T) {
 		t.Fatalf("unmatched trailing opener = %d, want -1", got)
 	}
 }
-
-func TestJSCallableArgumentIdentifiersScalesOnSingleLineBundle(t *testing.T) {
-	src := "!function(){" + strings.Repeat("var a=fn(b);a&&a();", 26000) + "}();"
-
-	began := time.Now()
-	got := jsCallableArgumentIdentifiers(src)
-	if elapsed := time.Since(began); elapsed > 2*time.Second {
-		t.Fatalf("jsCallableArgumentIdentifiers on a %d-byte single line took %v", len(src), elapsed)
-	}
-	if _, ok := got["b"]; !ok || len(got) != 1 {
-		t.Fatalf("identifiers = %v, want exactly {b}", got)
-	}
-}

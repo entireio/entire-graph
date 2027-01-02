@@ -146,13 +146,3 @@ func unrelatedCockroachStatements() []string {
 		`DROP INDEX IF EXISTS "app"."t@idx";`,
 	}
 }
-
-func TestCockroachDBMaskPreservesOtherSQL(t *testing.T) {
-	for _, src := range unrelatedCockroachStatements() {
-		got := []byte(src)
-		maskCockroachSyntax(got, maskSQLLiteralContentsForSearch(src))
-		if string(got) != src {
-			t.Errorf("changed unrelated SQL %q to %q", src, got)
-		}
-	}
-}

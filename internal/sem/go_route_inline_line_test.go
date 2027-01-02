@@ -23,36 +23,20 @@ func goRouteInlineLineFixture(n int, eol string, trailing bool) string {
 	return b.String()
 }
 
-func goRouteInlineRelationsFor(t testing.TB, content string) []expressRouteRelation {
+func goRouteInlineRelationsFor(t testing.TB, content string) []inlineHandler {
 	t.Helper()
 	snap := fixtureCoreSnapshot(t, "test", "routes.go", content)
 	symbols := map[string]SymbolRecord{}
 	for _, symbol := range snap.Symbols {
 		symbols[symbol.ID] = symbol
 	}
-	var inline []expressRouteRelation
+	var inline []inlineHandler
 	for _, edge := range snap.Relations {
 		if edge.Type == "HANDLES_ROUTE" {
-			inline = append(inline, expressRouteRelation{Handler: symbols[edge.FromID], Route: strings.TrimPrefix(edge.ToID, "external:route:")})
+			inline = append(inline, inlineHandler{Handler: symbols[edge.FromID], Route: strings.TrimPrefix(edge.ToID, "external:route:")})
 		}
 	}
 	return inline
-}
-
-// The binary-search line lookup gives, at every byte offset, the line the old per-registration
-// newline count gave: on CRLF text, on text without a trailing newline, and on empty text.
-func TestGoRouteInlineLineLookupMatchesNewlineCount(t *testing.T) {
-	t.Parallel()
-	crlf := goRouteInlineLineFixture(5, "\r\n", true)
-	bare := goRouteInlineLineFixture(5, "\n", false)
-	for name, content := range map[string]string{"crlf": crlf, "no trailing newline": bare, "crlf no trailing newline": strings.TrimSuffix(crlf, "\r\n"), "empty": "", "only newlines": "\n\r\n\n"} {
-		newlines := newlineOffsets(content)
-		for offset := 0; offset <= len(content); offset++ {
-			if got, want := lineAtOffset(newlines, offset), 1+strings.Count(content[:offset], "\n"); got != want {
-				t.Fatalf("%s: offset %d: line %d, want %d", name, offset, got, want)
-			}
-		}
-	}
 }
 
 // Check the handler identity and line emitted by the production graph.
@@ -104,4 +88,9 @@ func BenchmarkGoHTTPRouteRelationsManyInline(b *testing.B) {
 			b.Fatalf("%d inline relations, want %d", len(inline), n)
 		}
 	}
+}
+
+type inlineHandler struct {
+	Handler SymbolRecord
+	Route   string
 }

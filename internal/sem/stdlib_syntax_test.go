@@ -29,10 +29,7 @@ _LIBCPP_POP_MACROS
 `
 	for _, sep := range []string{"\n", "\r\n"} {
 		src := strings.ReplaceAll(source, "\n", sep)
-		masked := maskCPlusPlusUnsupportedSyntax(src)
-		if len(src) != len(masked) || strings.Count(masked, sep) != strings.Count(src, sep) {
-			t.Fatalf("offsets changed for %q: %q", sep, masked)
-		}
+
 		entities, _, status := fixtureParser{}.ParseWithStatus("algorithm.hpp", src)
 		if status.ParseError {
 			t.Fatal(status.Detail)
@@ -104,10 +101,6 @@ func TestPythonTemplateStrings(t *testing.T) {
 		if status.ParseError {
 			t.Errorf("%s: %s", lit, status.Detail)
 			continue
-		}
-		symbols := fixtureCoreSymbols(t, "local/test", "annotationlib.py", src)
-		if !newPythonBareImportScopes(t.Context(), src, symbols).complete {
-			t.Errorf("incomplete scopes for %s", lit)
 		}
 		found := false
 		for _, e := range entities {

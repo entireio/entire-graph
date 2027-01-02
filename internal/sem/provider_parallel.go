@@ -603,18 +603,3 @@ func runIndexedPipeline[T any](
 	}
 	return nil
 }
-
-// goGrammarGapWarning is the snapshot's diagnostic for a Go file go/parser
-// accepts but the bundled tree-sitter grammar recovered from errors. It names no
-// remedy because the file needs none.
-func goGrammarGapWarning(path string, status ParseStatus) ProviderWarning {
-	return ProviderWarning{
-		Code:     GoGrammarGapCode,
-		Severity: "warning",
-		FilePath: path,
-		EffectOnCompleteness: "the file is valid Go (go/parser accepts it) that the bundled tree-sitter Go grammar cannot fully parse; " +
-			"symbols and relations inside the construct the grammar could not parse may be missing, and the rest of the file " +
-			"was extracted from the grammar's recovered tree",
-		Detail: status.Detail,
-	}
-}

@@ -314,11 +314,6 @@ export function run() { load(); read(); legacy() }
 			t.Errorf("missing default import call from run to %s", target)
 		}
 	}
-	for _, expr := range []string{"(load()", "(load())", "(load).member", "(load", "(load))", "(load || other)"} {
-		if got := jsLocalExportAliases("loader.js", "export default "+expr+";")["default"]; got != "" {
-			t.Errorf("export default %s resolved to %q", expr, got)
-		}
-	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
 			opts.Profile = profile

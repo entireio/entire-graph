@@ -3,7 +3,9 @@ package identity
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -176,7 +178,7 @@ func TestSlug(t *testing.T) {
 
 func TestFamilyManifestValidation(t *testing.T) {
 	before := Current().Derive()
-	if _, err := registeredFamilies(); err != nil {
+	if _, err := parseFamilyManifest(FamilyManifest()); err != nil {
 		t.Fatal(err)
 	}
 	manifest := strings.ReplaceAll(FamilyManifest(), "\r\n", "\n")
@@ -196,4 +198,36 @@ func TestFamilyManifestValidation(t *testing.T) {
 	if Current().Derive() != before {
 		t.Fatal("validating the family registry changed the published identity")
 	}
+}
+
+func parseFamilyManifest(manifest string) (map[string]bool, error) {
+	languages := Current().Languages
+	families := make(map[string]bool)
+	for line := range strings.Lines(manifest) {
+		family, members, ok := strings.Cut(strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), "|")
+		if !ok || family == "" || family == "off" || family == "all" || families[family] {
+			return nil, fmt.Errorf("invalid or duplicate graph family %q", family)
+		}
+		for _, r := range family {
+			if r != '_' && (r < 'a' || r > 'z') {
+				return nil, fmt.Errorf("invalid graph family %q", family)
+			}
+		}
+		families[family] = true
+		for language := range strings.SplitSeq(members, ",") {
+			if _, ok := languages[language]; !ok {
+				return nil, fmt.Errorf("unknown or duplicate language %q in graph family %q", language, family)
+			}
+			delete(languages, language)
+		}
+	}
+	if len(languages) != 0 {
+		var missing []string
+		for language := range languages {
+			missing = append(missing, language)
+		}
+		sort.Strings(missing)
+		return nil, fmt.Errorf("languages without a graph family: %s", strings.Join(missing, ", "))
+	}
+	return families, nil
 }

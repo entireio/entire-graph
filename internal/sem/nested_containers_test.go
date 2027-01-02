@@ -5,108 +5,6 @@ import (
 	"testing"
 )
 
-// TestLexicalEntityParents pins the stack walk that resolves a lexical parent, including the
-// cases that decide whether a containment level is real: equal ranges (not a nesting), siblings
-// (no parent), and a grandchild whose nearest STRICT encloser sits under an equal-range record.
-func TestLexicalEntityParents(t *testing.T) {
-	t.Parallel()
-	for _, testCase := range []struct {
-		name     string
-		entities []Entity
-		want     []int
-	}{
-		{
-			name:     "top level declaration has no parent",
-			entities: []Entity{{Name: "A", StartLine: 1, EndLine: 10}},
-			want:     []int{-1},
-		},
-		{
-			name: "nested declaration takes the enclosing declaration",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 20},
-				{Name: "Ops", StartLine: 5, EndLine: 12},
-			},
-			want: []int{-1, 0},
-		},
-		{
-			name: "grandchild takes the nearest encloser, not the outermost",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 20},
-				{Name: "Ops", StartLine: 5, EndLine: 12},
-				{Name: "PLUS", StartLine: 6, EndLine: 8},
-			},
-			want: []int{-1, 0, 1},
-		},
-		{
-			name: "siblings do not contain each other",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 20},
-				{Name: "a", StartLine: 2, EndLine: 4},
-				{Name: "b", StartLine: 6, EndLine: 9},
-			},
-			want: []int{-1, 0, 0},
-		},
-		{
-			name: "an equal range is not a nesting",
-			entities: []Entity{
-				{Name: "head", StartLine: 3, EndLine: 7},
-				{Name: "body", StartLine: 3, EndLine: 7},
-			},
-			want: []int{-1, -1},
-		},
-		{
-			name: "an equal-range record still shelters what is nested inside it",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 9},
-				{Name: "head", StartLine: 1, EndLine: 9},
-				{Name: "inner", StartLine: 4, EndLine: 6},
-			},
-			want: []int{-1, -1, 1},
-		},
-		{
-			name: "a following sibling closes the previous subtree",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 30},
-				{Name: "Ops", StartLine: 5, EndLine: 12},
-				{Name: "PLUS", StartLine: 6, EndLine: 8},
-				{Name: "after", StartLine: 20, EndLine: 25},
-			},
-			want: []int{-1, 0, 1, 0},
-		},
-		{
-			name: "records with no line range are skipped",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 9},
-				{Name: "broken", StartLine: 0, EndLine: 0},
-				{Name: "inner", StartLine: 3, EndLine: 5},
-			},
-			want: []int{-1, -1, 0},
-		},
-		{
-			name: "an out-of-order record simply finds no parent",
-			entities: []Entity{
-				{Name: "inner", StartLine: 3, EndLine: 5},
-				{Name: "Outer", StartLine: 1, EndLine: 9},
-			},
-			want: []int{-1, -1},
-		},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			got := lexicalEntityParents(testCase.entities)
-			if len(got) != len(testCase.want) {
-				t.Fatalf("got %d parents, want %d", len(got), len(testCase.want))
-			}
-			for index := range got {
-				if got[index] != testCase.want[index] {
-					t.Fatalf("entity %d (%s): got parent %d, want %d\nall: %v",
-						index, testCase.entities[index].Name, got[index], testCase.want[index], got)
-				}
-			}
-		})
-	}
-}
-
 // TestNestedTypesGetLexicalContainer is the regression this change exists for: a nested
 // declaration whose qualified name names no owner must still be a MEMBER of the declaration it
 // sits in, in every language that writes one.
@@ -430,8 +328,8 @@ func TestContainmentReasonDistinguishesLexicalFromQualified(t *testing.T) {
 		symbol SymbolRecord
 		want   string
 	}{
-		{name: "local type is inferred from line ranges", symbol: nested, want: containmentReasonLexical},
-		{name: "member is named by its qualified name", symbol: member, want: containmentReasonQualified},
+		{name: "local type is inferred from line ranges", symbol: nested, want: "symbol is lexically nested in container"},
+		{name: "member is named by its qualified name", symbol: member, want: "symbol qualified name is nested in container"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			got := ""

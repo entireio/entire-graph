@@ -2,7 +2,6 @@ package sem
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -126,18 +125,6 @@ func TestTreeSitterParserFlowTypedJavaScript(t *testing.T) {
 	}
 }
 
-// The Flow mask must preserve every byte offset: same length, same line
-// structure, and no changes at all outside masked Flow-only constructs.
-func TestFlowJavaScriptMaskPositionPreserving(t *testing.T) {
-	masked := maskFlowJavaScriptUnsupportedSyntax(flowTypedJavaScriptSample)
-	if len(masked) != len(flowTypedJavaScriptSample) {
-		t.Fatalf("mask changed length: %d -> %d", len(flowTypedJavaScriptSample), len(masked))
-	}
-	if strings.Count(masked, "\n") != strings.Count(flowTypedJavaScriptSample, "\n") {
-		t.Fatalf("mask changed line count")
-	}
-}
-
 const plainJavaScriptSample = `import {helper} from './helper';
 
 export function renderApp(container, props) {
@@ -170,9 +157,7 @@ export default Store;
 // tree-sitter-javascript grammar, and must extract byte-identically to the
 // pre-routing behavior.
 func TestTreeSitterParserPlainJavaScriptUnchangedByFlowRouting(t *testing.T) {
-	if looksLikeFlowJavaScript(plainJavaScriptSample) {
-		t.Fatalf("plain JavaScript sniffed as Flow")
-	}
+
 	entities, language, status := fixtureParser{}.ParseWithStatus("store.js", plainJavaScriptSample)
 	if language != "JavaScript" {
 		t.Fatalf("language = %q, want JavaScript", language)

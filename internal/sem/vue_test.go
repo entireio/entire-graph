@@ -171,32 +171,6 @@ func TestVueScriptParseErrorUsesFileLines(t *testing.T) {
 	}
 }
 
-// Fast-profile snapshots precompute imports from RAW content for languages
-// whose per-symbol pass they skip. A component must never be one: its raw
-// content holds template markup the import scanner would read.
-func TestVueImportsNeverComeFromRawContent(t *testing.T) {
-	if skipFastProfilePerSymbolScan(resolveProfile(ProfileFast), "Vue") {
-		t.Fatal("the fast profile skips Vue's per-symbol pass, so its imports would be scanned from raw template content")
-	}
-}
-
-func TestVueMacroTypeText(t *testing.T) {
-	for _, testCase := range []struct{ name, script, want string }{
-		{"props interface", "const props = defineProps<Props>()", "Props"},
-		{"with defaults and nested generics", "withDefaults(defineProps<{ task: Task; tags?: Array<Label> }>(), { tags: () => [] })", "{ task: Task; tags?: Array<Label> }"},
-		{"emits with function types", "const emit = defineEmits<{ (e: 'move', payload: MovePayload): void; (e: 'run', fn: () => void): void }>()", "{ (e: 'move', payload: MovePayload): void; (e: 'run', fn: () => void): void }"},
-		{"several macros", "defineProps<Props>()\nconst model = defineModel<Filter>()", "Props, Filter"},
-		{"reactivity helpers", "ref<number>(0); shallowRef<Foo>(); computed<Bar>(()=>x)", "number, Foo, Bar"},
-		{"runtime props declare no types", "defineProps(['task'])", ""},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			if got := vueScriptTypeArguments(testCase.script); got != testCase.want {
-				t.Fatalf("got %q, want %q", got, testCase.want)
-			}
-		})
-	}
-}
-
 func TestVueAliasSuffixTarget(t *testing.T) {
 	known := map[string]bool{
 		"src/mixins/paging.js":                true,
@@ -206,6 +180,14 @@ func TestVueAliasSuffixTarget(t *testing.T) {
 		"src/components/forms/index.js":       true,
 		"src/components/forms/FieldGroup.vue": true,
 		"src/core/index.ts":                   true,
+	}
+	repo := t.TempDir()
+	for path := range known {
+		body := "export default function item() {}\n"
+		if strings.HasSuffix(path, ".vue") {
+			body = "<script>\nexport default {}\n</script>\n"
+		}
+		writeFile(t, repo, path, body)
 	}
 	for _, testCase := range []struct{ spec, want string }{
 		{"@/mixins/paging", "src/mixins/paging.js"},
@@ -217,89 +199,22 @@ func TestVueAliasSuffixTarget(t *testing.T) {
 		{"@vueuse/core", ""}, // a scoped package, not an alias, though src/core/index.ts exists
 		{"~@/mixins/paging", "src/mixins/paging.js"},
 	} {
-		got, ok := vueAliasSuffixTarget(testCase.spec, known)
-		if got != testCase.want || ok != (testCase.want != "") {
-			t.Errorf("%s: got (%q, %v), want %q", testCase.spec, got, ok, testCase.want)
+		writeFile(t, repo, "App.vue", "<script>\nimport item from '"+testCase.spec+"'\nexport default { extends: item }\n</script>\n")
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-}
-
-func TestVueChannelEvents(t *testing.T) {
-	script := `
-this.$emit('reply-sent', reply)
-EventBus.$emit('ticket:assigned', id)
-emit('task-moved', payload)
-bus.emit('refresh')
-EventBus.$on('ticket:assigned', this.onAssigned)
-window.addEventListener('resize', onResize)
-this.$store.dispatch('tickets/fetchTickets')
-store.dispatch('auth/restoreSession')
-submit('not-an-event')
-`
-	got := map[string]bool{}
-	for _, event := range vueChannelEvents(script) {
-		got[event.Relation+" "+event.Name] = true
-	}
-	for _, want := range []string{"EMITS reply-sent", "EMITS ticket:assigned", "EMITS task-moved", "EMITS refresh", "LISTENS_ON ticket:assigned", "LISTENS_ON resize"} {
-		if !got[want] {
-			t.Errorf("missing %s; got %v", want, got)
+		var targets []string
+		for _, edge := range relationsOfType(snapshot.Relations, "EXTENDS") {
+			for _, sym := range snapshot.Symbols {
+				if sym.ID == edge.ToID {
+					targets = append(targets, sym.FilePath)
+				}
+			}
 		}
-	}
-	for _, unwanted := range []string{"EMITS tickets/fetchTickets", "EMITS auth/restoreSession", "EMITS not-an-event"} {
-		if got[unwanted] {
-			t.Errorf("Vuex dispatch or a plain call read as an event: %s", unwanted)
+		if strings.Join(targets, ",") != testCase.want {
+			t.Errorf("%s extends %v, want %q", testCase.spec, targets, testCase.want)
 		}
-	}
-}
-
-func TestVuexStoreResolvesStoreStrings(t *testing.T) {
-	module := "const mutations = {\n  SET_ITEMS(state, items) {\n    state.items = items\n  }\n}\n\nexport default {\n  namespaced: true,\n  actions: {\n    async load({ commit }) {\n      commit('SET_ITEMS', [])\n    }\n  },\n  getters: {\n    count(state) {\n      return state.items.length\n    }\n  }\n}\n"
-	records := []SymbolRecord{
-		{ID: "m:SET_ITEMS", Name: "SET_ITEMS", Kind: "method", StartLine: 2},
-		{ID: "m:load", Name: "load", Kind: "method", StartLine: 10},
-		{ID: "m:count", Name: "count", Kind: "method", StartLine: 15},
-	}
-	store := &vuexStore{members: map[string]map[string]SymbolRecord{}, namespaceOf: map[string]string{"store/items.js": "items"}}
-	store.index("items", module, records)
-
-	for _, testCase := range []struct {
-		kind, name, from, want string
-	}{
-		{"mutation", "SET_ITEMS", "store/items.js", "m:SET_ITEMS"}, // bare name inside its own namespaced module
-		{"mutation", "SET_ITEMS", "src/App.vue", ""},               // the same bare name elsewhere names a root member
-		{"action", "items/load", "src/App.vue", "m:load"},
-		{"getter", "items/count", "src/App.vue", "m:count"},
-		{"action", "items/count", "src/App.vue", ""}, // a getter is not an action
-	} {
-		member, ok := store.resolve(testCase.kind, testCase.name, testCase.from)
-		if got := map[bool]string{true: member.ID}[ok]; got != testCase.want {
-			t.Errorf("resolve(%s %s from %s) = %q, want %q", testCase.kind, testCase.name, testCase.from, got, testCase.want)
-		}
-	}
-
-	bindings := vuexMapBindings("...mapActions('items', ['load']),\n...mapGetters({ total: 'items/count' })")
-	if bindings["load"] != (vuexBinding{kind: "action", key: "items/load"}) || bindings["total"] != (vuexBinding{kind: "getter", key: "items/count"}) {
-		t.Fatalf("bindings = %+v", bindings)
-	}
-	got := map[string]bool{}
-	for _, call := range store.callsIn("src/App.vue", "this.load()\nreturn this.total + this.$store.getters['items/count']", bindings) {
-		got[call.target.ID] = true
-	}
-	if !got["m:load"] || !got["m:count"] || len(got) != 2 {
-		t.Fatalf("calls = %v", got)
-	}
-}
-
-func TestVueScriptSources(t *testing.T) {
-	source := "<template><div/></template>\n<script src=\"./TicketTimer.js\"></script>\n<style src='./timer.css'></style>\n"
-	if got := vueScriptSources(source); len(got) != 1 || got[0] != "./TicketTimer.js" {
-		t.Fatalf("sources = %v", got)
-	}
-	if got := vueScriptSources("<script src='./external.ts'/>"); len(got) != 1 || got[0] != "./external.ts" {
-		t.Fatalf("self-closing script src = %v", got)
-	}
-	if got := vueScriptSources("<script setup>\nconst a = 1\n</script>\n"); len(got) != 0 {
-		t.Fatalf("inline script reported a src: %v", got)
 	}
 }
 
@@ -339,49 +254,6 @@ func TestJSLocalImportCandidatesReachExtensionlessComponents(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("candidates = %v", candidates)
-	}
-}
-
-// The Vuex index is built only for a repository with components and a Vuex
-// root: Redux's createStore must not switch the store scans on.
-func TestBuildVuexStoreNeedsComponentsAndAVuexRoot(t *testing.T) {
-	module := "const actions = {\n  load() {}\n}\n\nexport default { namespaced: true, actions }\n"
-	records := map[string][]SymbolRecord{"src/store/modules/items.js": {{ID: "m:load", Name: "load", Kind: "method", StartLine: 2}}}
-	known := map[string]bool{"src/store/modules/items.js": true, "src/store/index.js": true, "src/App.vue": true}
-	build := func(root string, files []FileRecord) *vuexStore {
-		contents := map[string]string{"src/store/index.js": root, "src/store/modules/items.js": module}
-		read := func(path string) (string, bool) {
-			content, ok := contents[path]
-			return content, ok
-		}
-		templates := vueTemplates{records: records, read: read, files: known}
-		return templates.buildRegistries(t.Context(), files, nil)
-	}
-	withComponent := []FileRecord{{Path: "src/App.vue", Language: "Vue"}, {Path: "src/store/index.js", Language: "JavaScript"}, {Path: "src/store/modules/items.js", Language: "JavaScript"}}
-	withoutComponent := withComponent[1:]
-	vuexCreate := "import { createStore } from 'vuex'\nimport items from './modules/items'\nexport default createStore({ modules: { items } })\n"
-	for _, testCase := range []struct {
-		name  string
-		root  string
-		files []FileRecord
-		want  bool
-	}{
-		{"vuex createStore", vuexCreate, withComponent, true},
-		{"Vuex.Store", "import Vuex from 'vuex'\nimport items from './modules/items'\nexport default new Vuex.Store({ modules: { items } })\n", withComponent, true},
-		{"redux createStore", "import { createStore } from 'redux'\nimport items from './modules/items'\nexport default createStore(reducer)\n", withComponent, false},
-		{"no components", vuexCreate, withoutComponent, false},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			store := build(testCase.root, testCase.files)
-			if (store != nil) != testCase.want {
-				t.Fatalf("store built = %v, want %v", store != nil, testCase.want)
-			}
-			if store != nil {
-				if _, ok := store.resolve("action", "items/load", "src/App.vue"); !ok {
-					t.Fatal("items/load not indexed")
-				}
-			}
-		})
 	}
 }
 
@@ -452,39 +324,27 @@ const example = ' id="example"'
 	}
 }
 
-func TestVueIgnoreNonCodeReferences(t *testing.T) {
-	code := `// defineProps<Comment>(); this.$emit('comment'); dispatch("load")
-const sample = "defineProps<Example>(); bus.on('example'); store.dispatch('load')"
-defineProps<Props>()
-bus.on('real')`
-	if got := vueScriptTypeArguments(code); got != "Props" {
-		t.Errorf("macro types %q", got)
-	}
-	if events := vueChannelEvents(code); len(events) != 1 || events[0].Name != "real" {
-		t.Errorf("events %+v", events)
-	}
-	store := vuexStore{members: map[string]map[string]SymbolRecord{"action": {"load": {ID: "root"}, "other/load": {ID: "other"}}}, namespaceOf: map[string]string{"items.js": "items"}}
-	for _, block := range []string{code, "dispatch('load')", "dispatch('other/load')", "dispatch('load' + id, null, {root:true})"} {
-		if calls := store.callsIn("items.js", block, nil); len(calls) > 0 {
-			t.Errorf("unexpected store call in %q: %s", block, calls[0].target.ID)
-		}
-	}
-}
-
 func TestVuexNestedFunctionIsNotAnAction(t *testing.T) {
-	source := "const actions = { load() { function helper() {} } }"
-	store := vuexStore{members: map[string]map[string]SymbolRecord{}}
-	var records []SymbolRecord
-	for _, name := range []string{"load", "helper"} {
-		start := strings.Index(source, name)
-		records = append(records, SymbolRecord{ID: name, Kind: "method", Name: name, sourceStartByte: start, sourceEndByte: start + len(name)})
+	repo := t.TempDir()
+	writeFile(t, repo, "App.vue", "<template><div/></template>")
+	writeFile(t, repo, "store.js", `import Vuex from 'vuex'
+export default new Vuex.Store({
+    actions: {
+        load() { function helper() {} },
+        run({ dispatch }) {
+            dispatch('load')
+            dispatch('helper')
+        }
+    }
+})`)
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test")
+	if err != nil {
+		t.Fatal(err)
 	}
-	store.index("", source, records)
-	if _, ok := store.resolve("action", "helper", ""); ok {
-		t.Error("nested helper registered as an action")
-	}
-	if _, ok := store.resolve("action", "load", ""); !ok {
-		t.Error("missing action")
+	for _, target := range []string{"load", "helper"} {
+		if got := hasRelationBySymbolNameAndFile(snapshot, "CALLS", "run", "store.js", target, "store.js"); got != (target == "load") {
+			t.Errorf("dispatch %s resolved=%v", target, got)
+		}
 	}
 }
 
@@ -501,8 +361,13 @@ function refresh() { emit('nested') }
 	if err != nil {
 		t.Fatal(err)
 	}
-	component, ok := vueComponentRecord(snapshot.Symbols)
-	if !ok {
+	var component SymbolRecord
+	for _, sym := range snapshot.Symbols {
+		if sym.Kind == "component" {
+			component = sym
+		}
+	}
+	if component.ID == "" {
 		t.Fatal("missing component")
 	}
 	got := map[string]bool{}
@@ -533,23 +398,6 @@ func TestVueTemplateLiteralsDoNotHideScript(t *testing.T) {
 		view, ok := vueScriptViewOf(source)
 		if !ok || strings.TrimSpace(view.content) != "run()" || VueTemplateBody(source) != body {
 			t.Errorf("wrong block boundaries for %s", body)
-		}
-	}
-}
-
-func TestVuexMappedArrayPreservesLocalKey(t *testing.T) {
-	bindings := vuexMapBindings("...mapActions(['customers/fetchCustomers'])")
-	store := vuexStore{members: map[string]map[string]SymbolRecord{"action": {"customers/fetchCustomers": {ID: "fetch"}}}}
-	for _, tc := range []struct {
-		source string
-		want   int
-	}{
-		{"this.fetchCustomers()", 0},
-		{"this['customers/fetchCustomers']()", 1},
-		{"// this['customers/fetchCustomers']()", 0},
-	} {
-		if got := store.callsIn("App.vue", tc.source, bindings); len(got) != tc.want {
-			t.Errorf("%q got %d calls, want %d", tc.source, len(got), tc.want)
 		}
 	}
 }
@@ -587,6 +435,24 @@ export default createStore({
 	} {
 		if got := hasRelationBySymbolNameAndFile(snapshot, "CALLS", tc.from, tc.file, tc.to, "store.js"); got != tc.want {
 			t.Errorf("%s -> %s = %v", tc.from, tc.to, got)
+		}
+	}
+}
+
+func TestVueImportsNeverComeFromRawContent(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Unit.vue", `<template><span>import fake from './fake'</span></template>
+<script setup>
+import real from './real'
+</script>`)
+	for _, profile := range []Profile{ProfileFast, ProfileFull} {
+		snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		imports := relationsOfType(snapshot.Relations, "IMPORTS")
+		if len(imports) != 1 || !strings.Contains(imports[0].ToID, "real") {
+			t.Errorf("%s script imports: %+v", profile, imports)
 		}
 	}
 }

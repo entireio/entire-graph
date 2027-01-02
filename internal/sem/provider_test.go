@@ -2,7 +2,6 @@ package sem
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"runtime"
 	"slices"
 	"sort"
-
 	"strings"
 	"testing"
 	"time"
@@ -1024,45 +1022,6 @@ export const value = util()
 	}
 }
 
-func TestPackageJSONTargetsDoNotInventRootEntries(t *testing.T) {
-	exports := parsePackageJSONTargets(`{
-  "exports": {
-    "./feature": "./src/feature.ts"
-  },
-  "imports": {
-    "#config": "./src/config.ts"
-  }
-}`, "exports")
-	if _, ok := exports["."]; ok {
-		t.Fatalf("subpath-only exports invented a root target: %#v", exports)
-	}
-	if got := exports["./feature"]; got != "./src/feature.ts" {
-		t.Fatalf("missing subpath export target: %#v", exports)
-	}
-
-	imports := parsePackageJSONTargets(`{
-  "imports": {
-    "#config": "./src/config.ts"
-  }
-}`, "imports")
-	if _, ok := imports["."]; ok {
-		t.Fatalf("package imports invented a root target: %#v", imports)
-	}
-	if got := imports["#config"]; got != "./src/config.ts" {
-		t.Fatalf("missing package imports target: %#v", imports)
-	}
-
-	rootExport := parsePackageJSONTargets(`{
-  "exports": {
-    "import": "./src/index.ts",
-    "default": "./dist/index.js"
-  }
-}`, "exports")
-	if got := rootExport["."]; got != "./src/index.ts" {
-		t.Fatalf("conditional root export did not resolve: %#v", rootExport)
-	}
-}
-
 func TestPythonManifestImportsResolveThroughProjectMetadata(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "pyproject.toml", `[project]
@@ -1374,88 +1333,6 @@ def request():
 	}
 }
 
-func TestPythonDottedCallModulesDoesNotDuplicateResolvedTail(t *testing.T) {
-	got, _ := pythonDottedCallModules("acme_pkg", []string{"service"}, []string{"acme_pkg.service"}, nil, nil)
-	if want := []string{"acme_pkg.service"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("pythonDottedCallModules resolved tail = %#v, want %#v", got, want)
-	}
-}
-
-// When the imported module is a proper prefix shorter than the call's dotted
-// tail (`import pkg.a` binds pkg -> pkg.a, then `pkg.a.b.fn()`), the composed
-// candidate must be the full literal call path (pkg.a.b) with the shared `a`
-// segment stripped — never the doubled pkg.a.a.b, and never the too-short pkg.a.
-func TestPythonDottedCallModulesStripsSharedPrefixOverlap(t *testing.T) {
-	cases := []struct {
-		name  string
-		alias string
-		tail  []string
-		imp   []string
-		want  []string
-	}{
-		// The finding's repro: import pkg.a + pkg.a.b.fn().
-		{"prefix-overlap", "pkg", []string{"a", "b"}, []string{"pkg.a"}, []string{"pkg.a.b"}},
-		// module == alias (plain `import a`): full literal path.
-		{"module-eq-alias", "a", []string{"b", "c"}, []string{"a"}, []string{"a.b.c"}},
-		// module == "a.b", tail = [b, c]: strip the shared `b`.
-		{"one-segment-overlap", "a", []string{"b", "c"}, []string{"a.b"}, []string{"a.b.c"}},
-		// module == "a.b.c" but the call only reaches a.b: the literal call path
-		// (a.b) is authoritative, no `a.b.c.b` doubling.
-		{"module-deeper-than-call", "a", []string{"b"}, []string{"a.b.c"}, []string{"a.b"}},
-	}
-	for _, c := range cases {
-		all, external := pythonDottedCallModules(c.alias, c.tail, c.imp, nil, nil)
-		if !reflect.DeepEqual(all, c.want) {
-			t.Errorf("%s: pythonDottedCallModules(%q, %v, %v) all = %#v, want %#v", c.name, c.alias, c.tail, c.imp, all, c.want)
-		}
-		if !reflect.DeepEqual(external, c.want) {
-			t.Errorf("%s: pythonDottedCallModules(%q, %v, %v) external = %#v, want %#v", c.name, c.alias, c.tail, c.imp, external, c.want)
-		}
-	}
-}
-
-func TestPythonDottedCallModulesUseAddressedParentForDeepImports(t *testing.T) {
-	got, _ := pythonDottedCallImportedNames(
-		"pkg.sub.fn()\npkg.sub.mod.call()\n",
-		map[string][]string{"pkg": {"pkg.sub.mod"}},
-		nil, nil,
-	)
-	if want := []string{"pkg.sub"}; !reflect.DeepEqual(got["fn"], want) {
-		t.Fatalf("pkg.sub.fn() modules = %#v, want %#v", got["fn"], want)
-	}
-	if want := []string{"pkg.sub.mod"}; !reflect.DeepEqual(got["call"], want) {
-		t.Fatalf("pkg.sub.mod.call() modules = %#v, want %#v", got["call"], want)
-	}
-}
-
-func TestPythonDottedImportedCallsAllowSingleSelectorAlias(t *testing.T) {
-	got, _ := pythonDottedCallImportedNames(
-		"json.dumps({})\nok = path.isdir(dst)\nsvc.run()\n# leak.call()\n\"\"\"leak.call()\"\"\"\n",
-		map[string][]string{
-			"json": {"json"},
-			"leak": {"bad.module"},
-			"path": {"os"},
-			"svc":  {"acme_pkg.service"},
-		},
-		nil, nil,
-	)
-	if _, ok := got["dumps"]; ok {
-		t.Fatalf("plain import json; json.dumps() should not synthesize a bare dumps hint: %#v", got)
-	}
-	if !slices.Contains(got["isdir"], "genericpath") {
-		t.Fatalf("path.isdir() did not include genericpath hint: %#v", got)
-	}
-	if slices.Contains(got["isdir"], "os") {
-		t.Fatalf("path.isdir() emitted bare os module hint: %#v", got)
-	}
-	if !slices.Contains(got["run"], "acme_pkg.service") {
-		t.Fatalf("svc.run() did not include imported module hint: %#v", got)
-	}
-	if _, ok := got["call"]; ok {
-		t.Fatalf("comment/docstring dotted call synthesized import hints: %#v", got)
-	}
-}
-
 func TestPythonBareCallScannerIgnoresHashCommentsAndDocstrings(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "src/types.py", `class Path:
@@ -1753,7 +1630,7 @@ def run():
     return c(1)
 `)
 		calls := callRelationsFrom(t, repo, "app.py:function:run")
-		if len(calls) != 1 || calls[0].ToID != externalID("symbol", "frobnicate.compute") {
+		if len(calls) != 1 || calls[0].ToID != expectedExternalID("symbol", "frobnicate.compute") {
 			t.Fatalf("ambiguous alias must stay external under the imported member: %#v", calls)
 		}
 
@@ -1784,7 +1661,7 @@ func TestPythonScopedAliasesComposeWithGenericResolution(t *testing.T) {
 			if strings.Contains(call.ToID, "one.c:function:compute") {
 				foundLocal = true
 			}
-			if call.ToID == externalID("symbol", "missing.remote_compute") {
+			if call.ToID == expectedExternalID("symbol", "missing.remote_compute") {
 				foundExternal = true
 			}
 		}
@@ -1936,7 +1813,7 @@ def run():
 		writeFile(t, repo, "lib.c", "int Widget(int value) { return value; }\n")
 		writeFile(t, repo, "app.py", "from lib import Widget as W\n\ndef run():\n    return W(1)\n\nbroken = (\n")
 		calls := callRelationsFrom(t, repo, "app.py:function:run")
-		if len(calls) != 1 || calls[0].ToID != externalID("symbol", "lib.Widget") {
+		if len(calls) != 1 || calls[0].ToID != expectedExternalID("symbol", "lib.Widget") {
 			t.Fatalf("incomplete alias must remain external under Widget, not W: %#v", calls)
 		}
 
@@ -1954,7 +1831,7 @@ def run():
 			if strings.Contains(relation.ToID, "one.c:function:compute") {
 				t.Fatalf("incomplete top-level alias recovered a local target: %#v", relation)
 			}
-			if relation.ToID == externalID("symbol", "one.compute") {
+			if relation.ToID == expectedExternalID("symbol", "one.compute") {
 				found = true
 			}
 		}
@@ -1973,10 +1850,7 @@ func TestParenthesizedPythonFromImportKeepsScopedFFIAndImportScannersAligned(t *
 	if modules := importedPythonNames(content)["compute"]; len(modules) != 1 || modules[0] != "frobnicate" {
 		t.Fatalf("parenthesized from-import names = %#v", modules)
 	}
-	bindings := importedPythonBindings(content)["local_helper"]
-	if len(bindings) != 1 || bindings[0].Module != "frobnicate" || bindings[0].Imported != "helper" {
-		t.Fatalf("parenthesized from-import bindings = %#v", bindings)
-	}
+
 	if modules := scanPythonImports(content); !slices.Contains(modules, "frobnicate.compute") {
 		t.Fatalf("parenthesized from-import scan omitted member module: %#v", modules)
 	}
@@ -2000,28 +1874,12 @@ def run():
 	}
 }
 
-func TestPythonFromImportParsersPreserveSourceOrder(t *testing.T) {
-	content := `from first import handler
-import second as handler
-`
-	if got := importedPythonNames(content)["handler"]; !slices.Equal(got, []string{"first", "second"}) {
-		t.Fatalf("from/import binding order = %#v", got)
-	}
-	bindings := importedPythonBindings(content)["handler"]
-	if len(bindings) != 2 || bindings[0].Module != "first" || bindings[0].Imported != "handler" || bindings[1].Module != "second" || bindings[1].Imported != "" {
-		t.Fatalf("router binding order = %#v", bindings)
-	}
-}
-
 func TestPythonFromImportParserHandlesExplicitContinuationAndRejectsMalformedKeywords(t *testing.T) {
 	content := "from frobnicate import compute, \\\n    helper as local_helper\n"
 	if modules := importedPythonNames(content)["compute"]; len(modules) != 1 || modules[0] != "frobnicate" {
 		t.Fatalf("continued from-import names = %#v", modules)
 	}
-	bindings := importedPythonBindings(content)["local_helper"]
-	if len(bindings) != 1 || bindings[0].Module != "frobnicate" || bindings[0].Imported != "helper" {
-		t.Fatalf("continued from-import bindings = %#v", bindings)
-	}
+
 	if modules := scanPythonImports(content); !slices.Contains(modules, "frobnicate.compute") {
 		t.Fatalf("continued from-import scan omitted member module: %#v", modules)
 	}
@@ -2074,10 +1932,6 @@ func TestPythonDirectImportCommentsPreserveAliasBindingsAndDottedCalls(t *testin
 		if got := forms["m"]["frobnicate"]; got != pythonAliasRename {
 			t.Fatalf("%q form[m][frobnicate] = %v, want alias rename", line, got)
 		}
-		bindings := importedPythonBindings(content)["m"]
-		if len(bindings) != 1 || bindings[0].Module != "frobnicate" || bindings[0].Imported != "" {
-			t.Fatalf("%q bindings[m] = %#v, want frobnicate module alias", line, bindings)
-		}
 
 		repo := t.TempDir()
 		writeFile(t, repo, "frobnicate/__init__.py", "")
@@ -2113,10 +1967,6 @@ func TestPythonDirectImportTerminatorsPreserveAliasBindingsAndDottedFFI(t *testi
 		}
 		if len(forms) != 1 || forms["m"]["frobnicate"] != pythonAliasRename {
 			t.Fatalf("%q forms = %#v, want only m=frobnicate alias", line, forms)
-		}
-		bindings := importedPythonBindings(content)
-		if len(bindings) != 1 || len(bindings["m"]) != 1 || bindings["m"][0].Module != "frobnicate" || bindings["m"][0].Imported != "" {
-			t.Fatalf("%q bindings = %#v, want only m=frobnicate module alias", line, bindings)
 		}
 
 		repo := t.TempDir()
@@ -2201,10 +2051,6 @@ func TestPythonFromImportParserAllowsLongContinuations(t *testing.T) {
 			if got := forms["c"]["frobnicate"]; got != pythonFromImport {
 				t.Fatalf("forms[c][frobnicate] = %v, want from-import", got)
 			}
-			bindings := importedPythonBindings(content)["c"]
-			if len(bindings) != 1 || bindings[0].Module != "frobnicate" || bindings[0].Imported != "compute" {
-				t.Fatalf("bindings[c] = %#v, want frobnicate.compute", bindings)
-			}
 
 			repo := t.TempDir()
 			writeFile(t, repo, "frobnicate.c", "int compute(int value) { return value + 1; }\n")
@@ -2225,10 +2071,6 @@ func TestPythonFromImportParserAllowsBackslashBeforeParenthesizedList(t *testing
 	}
 	if got := forms["c"]["frobnicate"]; got != pythonFromImport {
 		t.Fatalf("forms[c][frobnicate] = %v, want from-import", got)
-	}
-	bindings := importedPythonBindings(content)["c"]
-	if len(bindings) != 1 || bindings[0].Module != "frobnicate" || bindings[0].Imported != "compute" {
-		t.Fatalf("bindings[c] = %#v, want frobnicate.compute", bindings)
 	}
 
 	repo := t.TempDir()
@@ -2259,10 +2101,6 @@ def run():
 	if got := names["c"]; !slices.Equal(got, []string{"frobnicate"}) {
 		t.Fatalf("later valid import names[c] = %#v, want [frobnicate]", got)
 	}
-	bindings := importedPythonBindings(content)
-	if len(bindings["thing"]) != 0 || len(bindings["c"]) != 1 || bindings["c"][0].Module != "frobnicate" || bindings["c"][0].Imported != "compute" {
-		t.Fatalf("bindings after mixed import recovery = %#v", bindings)
-	}
 
 	repo := t.TempDir()
 	writeFile(t, repo, "broken.c", "int thing(int value) { return value; }\n")
@@ -2272,7 +2110,7 @@ def run():
 		t.Fatalf("partial mixed import created FFI edge: %#v", calls)
 	}
 	calls := callRelationsFrom(t, repo, "app.py:function:run")
-	if len(calls) != 1 || calls[0].ToID != externalID("symbol", "frobnicate.compute") || calls[0].Resolution != "import_external" {
+	if len(calls) != 1 || calls[0].ToID != expectedExternalID("symbol", "frobnicate.compute") || calls[0].Resolution != "import_external" {
 		t.Fatalf("later valid import calls = %#v, want one fail-closed external edge", calls)
 	}
 }
@@ -2335,40 +2173,6 @@ def call_remote():
 	}
 	if hasRelationBySymbolNameAndFile(snapshot, "CALLS", "call_remote", "src/consumer.py", "fn", "src/consumer.py") {
 		t.Fatalf("dotted imported call resolved to same-file bare fn: %#v", relationsOfType(snapshot.Relations, "CALLS"))
-	}
-}
-
-func TestDartSetterAssignmentCallsAllowDollarSetterNames(t *testing.T) {
-	got := dartSetterAssignmentCalls("obj._$field = value;\n")
-	if len(got) != 1 || got[0].Receiver != "obj" || got[0].Method != "_$field" {
-		t.Fatalf("dartSetterAssignmentCalls() = %#v, want obj._$field", got)
-	}
-}
-
-func TestDartSetterAssignmentCallsIgnoreMultilineStrings(t *testing.T) {
-	got := dartSetterAssignmentCalls(`final text = '''
-obj.fake = 1;
-''';
-real.value = 2;
-final raw = r"""
-raw.fake = 3;
-""";
-`)
-	if len(got) != 1 || got[0].Receiver != "real" || got[0].Method != "value" {
-		t.Fatalf("dartSetterAssignmentCalls() = %#v, want real.value only", got)
-	}
-}
-
-func TestSetupCFGNameParsingNormalizesPythonPackage(t *testing.T) {
-	name := parseSetupCFGName(`[metadata]
-Name = acme-tools
-`)
-	if name != "acme-tools" {
-		t.Fatalf("setup.cfg name = %q", name)
-	}
-	names := normalizePythonPackageNames([]string{name})
-	if len(names) != 1 || names[0] != "acme_tools" {
-		t.Fatalf("normalized package names = %#v", names)
 	}
 }
 
@@ -3320,31 +3124,6 @@ metadata:
 	}
 	if !hasRelationByLastSegment(snapshot.Relations, "RESOURCE_DEPENDS_ON", "VerticalPodAutoscaler.api", "Deployment.api") {
 		t.Fatalf("missing exact Kubernetes VPA targetRef dependency in %#v", snapshot.Relations)
-	}
-}
-
-func TestKubernetesResourceReferencesIncludeNamespaceQualifiedExternalNames(t *testing.T) {
-	refs := kubernetesResourceReferences(`apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: api
-  namespace: web
-spec:
-  template:
-    spec:
-      envFrom:
-        - configMapRef:
-            name: api-config
-`)
-	var found bool
-	for _, ref := range refs {
-		if ref.Kind == "configmap" && ref.Name == "api-config" && ref.ExternalName == "web/api-config" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("missing namespaced configmap ref in %#v", refs)
 	}
 }
 
@@ -4945,14 +4724,14 @@ export class MathController {
 		}
 	}
 
-	sumNode := externalID("channel", "sum")
+	sumNode := expectedExternalID("channel", "sum")
 	if r, ok := listens[sumNode]; !ok {
 		t.Fatalf("missing LISTENS_ON edge for @MessagePattern cmd 'sum' in %#v", snapshot.Relations)
 	} else if r.Reason != "NestJS @MessagePattern/@EventPattern handler" {
 		t.Fatalf("unexpected reason for message-pattern edge: %q", r.Reason)
 	}
 
-	userNode := externalID("channel", "user_created")
+	userNode := expectedExternalID("channel", "user_created")
 	if _, ok := listens[userNode]; !ok {
 		t.Fatalf("missing LISTENS_ON edge for @EventPattern 'user_created' in %#v", snapshot.Relations)
 	}
@@ -5058,26 +4837,6 @@ func buildInvalidCrossPackageValue() any {
 	}
 	if !foundConstruct {
 		t.Fatalf("fast profile dropped the cross-file same-package construction: %#v", callLike)
-	}
-}
-
-func TestFastProfileDropsAmbiguousImportedOverloads(t *testing.T) {
-	from := SymbolRecord{ID: "caller", Kind: "function", Name: "run", FilePath: "src/caller.ts", Language: "TypeScript"}
-	overloads := []SymbolRecord{
-		{ID: "parse-string", Kind: "function", Name: "parse", FilePath: "src/lib.ts", Language: "TypeScript", Signature: "parse(value: string)"},
-		{ID: "parse-number", Kind: "function", Name: "parse", FilePath: "src/lib.ts", Language: "TypeScript", Signature: "parse(value: number)"},
-	}
-	targets := resolveImportedCallTargets("parse", from, overloads, map[string][]string{"parse": {"./lib"}}, false)
-	if len(targets) != 2 {
-		t.Fatalf("imported overload targets = %#v, want two", targets)
-	}
-	for _, target := range targets {
-		if target.Resolution != "name_only" {
-			t.Fatalf("ambiguous imported overload resolution = %q, want name_only: %#v", target.Resolution, target)
-		}
-		if shallowRelationRetained("CALLS", target.Resolution) {
-			t.Fatalf("fast profile would retain ambiguous imported overload: %#v", target)
-		}
 	}
 }
 
@@ -5277,7 +5036,7 @@ def run():
 		if len(calls) != 1 || !strings.Contains(calls[0].ToID, "frobnicate.c:function:compute") {
 			t.Fatalf("semicolon import alias did not resolve original member: %#v", calls)
 		}
-		if calls[0].ToID == externalID("symbol", "frobnicate.c") {
+		if calls[0].ToID == expectedExternalID("symbol", "frobnicate.c") {
 			t.Fatalf("semicolon import alias invented module member: %#v", calls[0])
 		}
 	})
@@ -5299,7 +5058,7 @@ def run():
 `)
 
 		calls := callRelationsFrom(t, repo, "app.py:function:run")
-		if len(calls) != 1 || calls[0].ToID != externalID("symbol", "frobnicate.compute") {
+		if len(calls) != 1 || calls[0].ToID != expectedExternalID("symbol", "frobnicate.compute") {
 			t.Fatalf("ambiguous bare FFI import must remain external: %#v", calls)
 		}
 	})
@@ -5360,43 +5119,16 @@ def sibling():
 		}
 	})
 
-	t.Run("incomplete scope disables raw FFI but retains imported external fallback", func(t *testing.T) {
-		deep := strings.Repeat("(", maxParseWalkDepth+10) + "0" + strings.Repeat(")", maxParseWalkDepth+10)
-		scopes := newPythonBareImportScopes(context.Background(), "from lib import compute\nvalue = "+deep+"\n", nil)
-		if scopes.complete {
-			t.Fatal("deep scope walk unexpectedly completed")
-		}
-		from := SymbolRecord{ID: "app", Name: "run", Kind: "function", Language: "Python", FilePath: "app.py"}
-		rawC := SymbolRecord{ID: "c", Name: "compute", Kind: "function", Language: "C", FilePath: "lib.c"}
-		imports := map[string][]string{"compute": {"lib"}}
-		if targets := resolveCallTargetsWithRawImport("compute", from, nil, []SymbolRecord{rawC}, nil, nil, imports, false); len(targets) != 0 {
-			t.Fatalf("incomplete scope enabled raw Python-to-C FFI: %#v", targets)
-		}
-		external := importedExternalCallRelationsForName(from, "compute", imports["compute"])
-		if len(external) != 1 || external[0].ToID != externalID("symbol", "lib.compute") {
-			t.Fatalf("incomplete scope lost imported external fallback: %#v", external)
-		}
-	})
-
-	t.Run("incomplete scope preserves normal same-language imports", func(t *testing.T) {
-		from := SymbolRecord{ID: "app", Name: "run", Kind: "function", Language: "Python", FilePath: "app.py"}
-		localPython := SymbolRecord{ID: "py", Name: "compute", Kind: "function", Language: "Python", FilePath: "lib.py"}
-		targets := resolveCallTargetsWithRawImport("compute", from, []SymbolRecord{localPython}, nil, nil, nil, map[string][]string{"compute": {"lib"}}, false)
-		if len(targets) != 1 || targets[0].ID != localPython.ID || targets[0].Resolution != "import_resolved" {
-			t.Fatalf("incomplete scope lost normal same-language import: %#v", targets)
-		}
-	})
-
 	t.Run("malformed scope keeps function imports external and blocks raw C", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "lib.c", "int compute(int value) { return value + 1; }\n")
 		content := "from lib import compute\n\ndef run():\n    return compute(1)\n\nbroken = (\n"
-		if newPythonBareImportScopes(context.Background(), content, nil).complete {
+		if _, _, status := (fixtureParser{}).ParseWithStatus("app.py", content); !status.ParseError {
 			t.Fatal("malformed scope unexpectedly completed")
 		}
 		writeFile(t, repo, "app.py", content)
 		calls := callRelationsFrom(t, repo, "app.py:function:run")
-		if len(calls) != 1 || calls[0].ToID != externalID("symbol", "lib.compute") || calls[0].Resolution != "import_external" {
+		if len(calls) != 1 || calls[0].ToID != expectedExternalID("symbol", "lib.compute") || calls[0].Resolution != "import_external" {
 			t.Fatalf("malformed function scope did not preserve imported external fallback: %#v", calls)
 		}
 	})
@@ -5405,7 +5137,7 @@ def sibling():
 		repo := t.TempDir()
 		writeFile(t, repo, "lib.c", "int compute(int value) { return value + 1; }\n")
 		content := "from lib import compute\n\ncompute(1)\n\nbroken = (\n"
-		if newPythonBareImportScopes(context.Background(), content, nil).complete {
+		if _, _, status := (fixtureParser{}).ParseWithStatus("app.py", content); !status.ParseError {
 			t.Fatal("malformed scope unexpectedly completed")
 		}
 		writeFile(t, repo, "app.py", content)
@@ -5507,6 +5239,21 @@ def run(compute):
 }
 
 func TestPythonBareImportFFIRespectsASTScopes(t *testing.T) {
+	// Isolate local declarations so they cannot also compete as same-name
+	// target candidates in the import and shadowing cases below.
+	assertNoComputeEdge(t, pythonFFICallEdges(t, `from frobnicate import compute
+
+def nested_def():
+    def compute(value):
+        return value
+    return compute(1)
+
+def nested_class():
+    class compute:
+        pass
+    return compute()
+
+`), "local definition shadows the import")
 	repo := t.TempDir()
 	writeFile(t, repo, "frobnicate.c", `int compute(int value) {
 	return value + 1;
@@ -5566,16 +5313,6 @@ def lambda_walrus():
 def local_import():
     from localmod import compute
     return compute(1)
-
-def nested_def():
-    def compute(value):
-        return value
-    return compute(1)
-
-def nested_class():
-    class compute:
-        pass
-    return compute()
 
 def nested_callable():
     def inner():
@@ -5642,14 +5379,12 @@ def valid():
 	if err != nil {
 		t.Fatal(err)
 	}
-	// End-to-end coverage for a simple unshadowed function body remains in
-	// TestBareImportedCallResolvesUniqueFFITarget. This fixture isolates the AST
-	// eligibility decision, avoiding a broad change to Python call attribution.
-	content, err := os.ReadFile(filepath.Join(repo, "app.py"))
-	if err != nil {
-		t.Fatal(err)
+	calls := map[string]bool{}
+	for _, r := range snapshot.Relations {
+		if r.Type == "CALLS" && strings.HasSuffix(r.ToID, "frobnicate.c:function:compute") {
+			calls[r.FromID] = true
+		}
 	}
-	scopes := newPythonBareImportScopes(context.Background(), string(content), snapshot.Symbols)
 	byName := map[string]SymbolRecord{}
 	for _, symbol := range snapshot.Symbols {
 		if symbol.FilePath == "app.py" && symbol.Name != "compute" {
@@ -5657,28 +5392,23 @@ def valid():
 		}
 	}
 	for _, name := range []string{
-		"assignment", "annotated", "augmented", "deleted", "destructuring", "loop", "with_as", "except_as", "walrus", "comprehension_walrus", "nested_def", "nested_class", "nonlocal_outer", "nonlocal_inner", "comprehension_bound", "parameter", "lambda_parameter", "lambda_walrus",
+		"assignment", "annotated", "augmented", "deleted", "destructuring", "loop", "with_as", "except_as", "walrus", "comprehension_walrus", "nonlocal_outer", "nonlocal_inner", "comprehension_bound", "parameter", "lambda_parameter", "lambda_walrus",
 	} {
-		if modules := scopes.importModules(byName[name], "compute"); len(modules) > 0 {
-			t.Fatalf("%s shadowed the imported name but remained FFI-eligible through %q", name, modules)
+		symbol, ok := byName[name]
+		if !ok || calls[symbol.ID] != false {
+			t.Errorf("%s present=%v imported call=%v", name, ok, calls[symbol.ID])
 		}
 	}
-	if modules := scopes.importModules(byName["local_import"], "compute"); len(modules) != 1 || modules[0] != "localmod" {
-		t.Fatalf("function-local import did not replace the module binding: %q", modules)
-	}
+
 	// `except_type` has no `as` target, so its exception expression does not
 	// rebind the imported `compute` name.
 	for _, name := range []string{"inner", "global_decl", "comprehension_unbound", "comp_iterable", "class_base", "class_body", "subscript_target", "except_type", "valid"} {
-		if modules := scopes.importModules(byName[name], "compute"); len(modules) == 0 || modules[0] != "frobnicate" {
-			t.Fatalf("%s has an unshadowed imported call but got modules %q", name, modules)
+		symbol, ok := byName[name]
+		if !ok || calls[symbol.ID] != true {
+			t.Errorf("%s present=%v imported call=%v", name, ok, calls[symbol.ID])
 		}
 	}
-	if modules := scopes.importModules(byName["plain_import"], "frobnicate"); len(modules) != 1 || modules[0] != "frobnicate.extra" {
-		t.Fatalf("plain dotted import did not bind its root name: %q", modules)
-	}
-	if modules := scopes.importModules(byName["child"], "compute"); len(modules) != 1 || modules[0] != "localmod" {
-		t.Fatalf("nested callable did not inherit the function-local import: %q", modules)
-	}
+
 }
 
 // Import evidence outranks the language-pair heuristic only while it is
@@ -7095,113 +6825,6 @@ func ping() {
 	}
 }
 
-// goRouteRegistrationsWithin calls goHTTPRouteRegistrations in-process and
-// fails if it took longer than a generous budget. There is deliberately no
-// goroutine or subprocess: a goroutine abandoned at a deadline would keep
-// spinning after the test failed, and the resolver is now a single bounded
-// syntax walk. A regression back to a non-terminating loop is caught by the
-// package -timeout, which kills the whole test binary and nothing it owns.
-func goRouteRegistrationsWithin(t *testing.T, content string) []goHTTPRouteRegistration {
-	t.Helper()
-	start := time.Now()
-	regs := goHTTPRouteRegistrations(content, nil)
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("goHTTPRouteRegistrations took %s on a small input", elapsed)
-	}
-	return regs
-}
-
-func goRouteSet(regs []goHTTPRouteRegistration) map[string]bool {
-	routes := map[string]bool{}
-	for _, reg := range regs {
-		key := reg.Route + " -> " + reg.Handler
-		if reg.Unplaced {
-			key += " [unplaced]"
-		}
-		routes[key] = true
-	}
-	return routes
-}
-
-func assertGoRouteSet(t *testing.T, regs []goHTTPRouteRegistration, want ...string) {
-	t.Helper()
-	got := goRouteSet(regs)
-	if len(regs) != len(want) || len(got) != len(want) {
-		t.Fatalf("routes = %v, want exactly %v", regs, want)
-	}
-	for _, route := range want {
-		if !got[route] {
-			t.Fatalf("routes = %v, want exactly %v", regs, want)
-		}
-	}
-}
-
-func TestGoRouterGroupPrefixTerminatesOnReboundVariable(t *testing.T) {
-	// The same group variable bound to different prefixes in two functions
-	// (every echo/gin test file) has no file-global fixed point: g flipped
-	// /a <-> /b forever, and a bounded loop then gave one function's prefix to
-	// the other's routes. Each use must see its own function's binding.
-	regs := goRouteRegistrationsWithin(t, `package routes
-
-func a(e *Echo) {
-	g := e.Group("/a")
-	g.GET("/x", handler)
-}
-
-func b(e *Echo) {
-	g := e.Group("/b")
-	g.GET("/y", handler)
-}
-`)
-	assertGoRouteSet(t, regs, "/a/x -> handler", "/b/y -> handler")
-}
-
-func TestGoRouterGroupPrefixTerminatesOnNamingCycle(t *testing.T) {
-	// Across functions api's parent is users and users' parent is api, and c
-	// rebinds g from itself: a file-global name map grew these prefixes forever.
-	// In statement order none of them is a cycle. b's users is a *Group
-	// parameter whose prefix is set by its caller, so /v/y (the bare child
-	// path) would be a fabricated route and is omitted.
-	regs := goRouteRegistrationsWithin(t, `package routes
-
-func a(e *Echo) {
-	api := e.Group("/api")
-	users := api.Group("/users")
-	users.GET("/x", handler)
-}
-
-func b(users *Group) {
-	api := users.Group("/v")
-	api.GET("/y", handler)
-}
-
-func c(e *Echo) {
-	g := e.Group("/g")
-	g = g.Group("/self")
-	g.GET("/z", handler)
-}
-`)
-	assertGoRouteSet(t, regs, "/api/users/x -> handler", "/g/self/z -> handler")
-}
-
-func TestGoRouterGroupPrefixResolvesChainDeclaredInReverse(t *testing.T) {
-	// Package-level initializers may reference later declarations; a chain
-	// written child-first must compose exactly like one written in order.
-	regs := goRouteRegistrationsWithin(t, `package routes
-
-var d = c.Group("/d")
-var c = b.Group("/c")
-var b = a.Group("/b")
-var a = e.Group("/a")
-var e *Echo
-
-func register() {
-	d.GET("/x", handler)
-}
-`)
-	assertGoRouteSet(t, regs, "/a/b/c/d/x -> handler")
-}
-
 func TestGoReboundRouterGroupSnapshotTerminates(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "server_test.go", `package server
@@ -7510,16 +7133,6 @@ export async function ping(): Promise<unknown> {
 	}
 	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "ping", "showUser") {
 		t.Fatalf("missing route bridge CALLS ping->showUser: %#v", snapshot.Relations)
-	}
-}
-
-func TestRouteHandlerResolverSkipsAmbiguousSelectorMember(t *testing.T) {
-	handlers := map[string]SymbolRecord{
-		"apiHandlers.showUser":   {ID: "handler:api", Name: "showUser", QualifiedName: "apiHandlers.showUser"},
-		"adminHandlers.showUser": {ID: "handler:admin", Name: "showUser", QualifiedName: "adminHandlers.showUser"},
-	}
-	if handler, ok := resolveRouteHandlerSymbol(handlers, "handlers.showUser"); ok {
-		t.Fatalf("ambiguous selector should not resolve, got %#v", handler)
 	}
 }
 
@@ -9460,35 +9073,6 @@ func (ForeignBridge) second() Widget { return Widget{} }
 	}
 }
 
-func TestMethodReturnChainTypesRejectsForeignReceiverHops(t *testing.T) {
-	from := SymbolRecord{Language: "TypeScript"}
-	start := SymbolRecord{ID: "ts:start", Language: "TypeScript", Kind: "class", Name: "Start", FilePath: "src.ts"}
-	foreignStart := SymbolRecord{ID: "go:foreign-start", Language: "Go", Kind: "type", Name: "ForeignStart", FilePath: "foreign/start.go"}
-	foreignBridge := SymbolRecord{ID: "go:foreign-bridge", Language: "Go", Kind: "type", Name: "ForeignBridge", FilePath: "foreign/bridge.go"}
-	symbols := map[string][]SymbolRecord{
-		"Start":         {start},
-		"ForeignStart":  {foreignStart},
-		"ForeignBridge": {foreignBridge},
-	}
-	methods := map[string]map[string]SymbolRecord{
-		start.ID:         {"first": {Name: "first", FilePath: "src.ts"}},
-		foreignStart.ID:  {"next": {Name: "next", FilePath: "foreign/start.go"}},
-		foreignBridge.ID: {"second": {Name: "second", FilePath: "foreign/bridge.go"}},
-	}
-	returns := map[string]map[string][]string{
-		"first":  {"src.ts": {"ForeignBridge"}},
-		"next":   {"foreign/start.go": {"Widget"}},
-		"second": {"foreign/bridge.go": {"Widget"}},
-	}
-
-	if got := methodReturnChainTypes(from, "ForeignStart", []string{"next"}, methods, symbols, returns); len(got) != 0 {
-		t.Fatalf("foreign initial receiver produced return types: %v", got)
-	}
-	if got := methodReturnChainTypes(from, "Start", []string{"first", "second"}, methods, symbols, returns); len(got) != 0 {
-		t.Fatalf("foreign intermediate receiver produced return types: %v", got)
-	}
-}
-
 // Shell functions call each other as bare commands (no parentheses), which the
 // generic paren-based scanner cannot see; the shell command-position scanner
 // must recover those CALLS while ignoring builtins like cd/return. Shaped like
@@ -10344,7 +9928,7 @@ export function readConfig(name: string): string {
 	} {
 		var found RelationRecord
 		for _, relation := range snapshot.Relations {
-			if relation.Type == "CALLS" && lastSegment(relation.FromID) == want.from && relation.ToID == externalID("symbol", want.target) {
+			if relation.Type == "CALLS" && lastSegment(relation.FromID) == want.from && relation.ToID == expectedExternalID("symbol", want.target) {
 				found = relation
 				break
 			}
@@ -10445,11 +10029,6 @@ type User {
 }
 
 func TestGraphQLSchemaAliasedRootsLinkToResolverFields(t *testing.T) {
-	aliases := map[string]string{"rootquery": "query"}
-	if got := graphqlBoundaryEndpoint(SymbolRecord{Kind: "graphql_resolver", Signature: "GraphQL resolver rootquery user"}, aliases); got != "query user" {
-		t.Fatalf("aliased resolver endpoint = %q", got)
-	}
-
 	repo := t.TempDir()
 	writeFile(t, repo, "schema.graphql", `schema {
   query: RootQuery
@@ -12569,7 +12148,7 @@ func hasRelationBySymbolNameAndFile(snapshot ProviderSnapshot, relationType, fro
 
 func hasRelationToExternalRoute(relations []RelationRecord, relationType, from, route string) bool {
 	for _, relation := range relations {
-		if relation.Type == relationType && lastSegment(relation.FromID) == from && relation.ToID == externalID("route", route) {
+		if relation.Type == relationType && lastSegment(relation.FromID) == from && relation.ToID == expectedExternalID("route", route) {
 			return true
 		}
 	}
@@ -13505,48 +13084,6 @@ func TestBuildRelationsResolvesCPlusPlusSameFileOverloadSet(t *testing.T) {
 	}
 }
 
-func TestRecordsByRelationSupportFiltersUnsupportedLanguages(t *testing.T) {
-	recordsByFile := map[string][]SymbolRecord{
-		"kernel/sched/core.c": {{
-			ID:       "symbol:core.c:schedule",
-			Language: "C",
-			Kind:     "function",
-			Name:     "schedule",
-		}},
-		"deploy/app.yaml": {{
-			ID:       "symbol:app.yaml:Deployment.app",
-			Language: "YAML",
-			Kind:     "resource",
-			Name:     "app",
-		}},
-		"infra/main.tf": {{
-			ID:       "symbol:main.tf:aws_vpc.main",
-			Language: "HCL",
-			Kind:     "block",
-			Name:     "main",
-		}},
-	}
-
-	resourceRecords := recordsByRelationSupport(recordsByFile, "RESOURCE_DEPENDS_ON")
-	if _, ok := resourceRecords["kernel/sched/core.c"]; ok {
-		t.Fatalf("C records should not be included in resource dependency scans")
-	}
-	if _, ok := resourceRecords["deploy/app.yaml"]; !ok {
-		t.Fatalf("YAML records should be included in resource dependency scans")
-	}
-	if _, ok := resourceRecords["infra/main.tf"]; !ok {
-		t.Fatalf("HCL records should be included in resource dependency scans")
-	}
-
-	configRecords := recordsByRelationSupport(recordsByFile, "CONFIGURES")
-	if _, ok := configRecords["kernel/sched/core.c"]; ok {
-		t.Fatalf("C records should not be included in config scans")
-	}
-	if _, ok := configRecords["deploy/app.yaml"]; !ok {
-		t.Fatalf("YAML records should be included in config scans")
-	}
-}
-
 func TestEntitySymbolsDisambiguatesDuplicateNames(t *testing.T) {
 	symbols := fixtureCoreSymbols(t, "local/repo", "src/session.ts", "class Session { toTime(x: number) {} toTime(x: string) {} toPosition() {} }")
 	ids := map[string]bool{}
@@ -14412,15 +13949,6 @@ func contains(values []string, want string) bool {
 	return false
 }
 
-func externalByID(records []ExternalRecord, id string) ExternalRecord {
-	for _, record := range records {
-		if record.ID == id {
-			return record
-		}
-	}
-	return ExternalRecord{}
-}
-
 func symbolByKindAndName(records []SymbolRecord, kind, qualifiedName string) SymbolRecord {
 	for _, record := range records {
 		if record.Kind == kind && record.QualifiedName == qualifiedName {
@@ -14945,50 +14473,6 @@ end
 		if !hasRelationByLastSegment(snapshot.Relations, "CALLS", want[0], want[1]) {
 			t.Fatalf("missing Julia CALLS %s->%s: %#v", want[0], want[1], relationsOfType(snapshot.Relations, "CALLS"))
 		}
-	}
-}
-
-func TestJuliaSameContainerMethodCallTargetsFailClosed(t *testing.T) {
-	from := SymbolRecord{ID: "caller", Kind: "method", Name: "caller", FilePath: "src/app.jl", Language: "Julia", ContainerID: "module-a", StartLine: 1, EndLine: 100}
-	target := SymbolRecord{ID: "target", Kind: "method", Name: "target", FilePath: from.FilePath, Language: from.Language, ContainerID: from.ContainerID, StartLine: 110, EndLine: 120}
-
-	tests := []struct {
-		name        string
-		candidates  []SymbolRecord
-		wantID      string
-		wantFound   bool
-		wantBlocked bool
-	}{
-		{name: "unique same-container target", candidates: []SymbolRecord{target}, wantID: target.ID, wantFound: true},
-		{name: "local binding declines fallback", candidates: []SymbolRecord{target}},
-		{name: "sibling module", candidates: []SymbolRecord{func() SymbolRecord { s := target; s.ContainerID = "module-b"; return s }()}},
-		{name: "different file", candidates: []SymbolRecord{func() SymbolRecord { s := target; s.FilePath = "src/other.jl"; return s }()}},
-		{name: "different language", candidates: []SymbolRecord{func() SymbolRecord { s := target; s.Language = "Java"; return s }()}},
-		{name: "type target remains generic", candidates: []SymbolRecord{func() SymbolRecord { s := target; s.Kind = "struct"; return s }()}},
-		{name: "ambiguous overloads", candidates: []SymbolRecord{target, func() SymbolRecord { s := target; s.ID = "target-overload"; return s }()}, wantFound: true},
-		{name: "local declaration blocks resolution", candidates: []SymbolRecord{func() SymbolRecord { s := target; s.Local = true; s.StartLine = 10; s.EndLine = 20; return s }()}, wantFound: true, wantBlocked: true},
-		{name: "nested callable disables fallback", candidates: []SymbolRecord{target, {ID: "inner", Kind: "method", Name: "inner", FilePath: from.FilePath, Language: from.Language, ContainerID: from.ContainerID, Local: true, StartLine: 10, EndLine: 20}}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			bindings := map[string]struct{}{}
-			if tt.name == "local binding declines fallback" {
-				bindings["target"] = struct{}{}
-			}
-			targets, found, blocked := resolveJuliaSameContainerMethodCallTargets("target", from, tt.candidates, bindings)
-			if found != tt.wantFound || blocked != tt.wantBlocked {
-				t.Fatalf("found, blocked = %v, %v; want %v, %v", found, blocked, tt.wantFound, tt.wantBlocked)
-			}
-			if tt.wantID == "" {
-				if len(targets) != 0 {
-					t.Fatalf("unsafe targets emitted: %#v", targets)
-				}
-				return
-			}
-			if len(targets) != 1 || targets[0].ID != tt.wantID {
-				t.Fatalf("targets = %#v, want only %q", targets, tt.wantID)
-			}
-		})
 	}
 }
 
@@ -15779,122 +15263,6 @@ sub protocol {
 	}
 }
 
-func TestPerlCommentArrowsDoNotAffectReceiverTypeInference(t *testing.T) {
-	block := `my $url = Mojo::URL->new;
-my $path = $url->path # ->base->userinfo
-;
-# $path->protocol
-`
-	types := perlLocalVarTypes(block, func(hop, pkgType string) bool { return true })
-	if got := types["path"]; got != "" {
-		t.Fatalf("commented receiver chain inferred path type %q from %#v", got, types)
-	}
-	calls := perlReceiverCalls(block)
-	if len(calls) != 1 || calls[0].Receiver != "url" || calls[0].Method != "path" {
-		t.Fatalf("commented receiver call should be ignored while real call remains, got %#v", calls)
-	}
-}
-
-func TestPerlLocalVarTypesAllowKeywordlessAssignments(t *testing.T) {
-	types := perlLocalVarTypes(`$url = Mojo::URL->new;
-$base = $url->base->userinfo;
-`, func(hop, pkgType string) bool { return true })
-	if got := types["url"]; got != "Mojo::URL" {
-		t.Fatalf("keywordless constructor inferred url type %q from %#v", got, types)
-	}
-	if got := types["base"]; got != "Mojo::URL" {
-		t.Fatalf("keywordless fluent assignment inferred base type %q from %#v", got, types)
-	}
-}
-
-func TestPerlCommentStrippingPreservesHashSyntax(t *testing.T) {
-	stripped := stripPerlCodeLiteralsAndComments(`my $last = $#items;
-$value =~ s/#/x/;
-$value =~ s{#}{x}; $obj->method;
-$value =~ s#foo#bar#; $obj->hashSub;
-$value =~ m{#};
-$value =~ m#foo#; $obj->hashMatch;
-$value =~ /#/;
-/#/; $obj->implicit;
-if (/#/) { $obj->grouped; }
-$obj->real; foo()# $obj->fake
-$value = $maybe // $fallback;
-$base = $url->base # ->userinfo
-`)
-	if !strings.Contains(stripped, "$#items") {
-		t.Fatalf("Perl array-last-index token was masked: %q", stripped)
-	}
-	if !strings.Contains(stripped, "s/#/x/") {
-		t.Fatalf("Perl regex hash was masked: %q", stripped)
-	}
-	if !strings.Contains(stripped, "s{#}{x}; $obj->method") {
-		t.Fatalf("Perl brace-delimited regex hash masked following code: %q", stripped)
-	}
-	if !strings.Contains(stripped, "$obj->hashSub") {
-		t.Fatalf("Perl hash-delimited substitution masked following code: %q", stripped)
-	}
-	if !strings.Contains(stripped, "m{#}") {
-		t.Fatalf("Perl match regex hash was masked: %q", stripped)
-	}
-	if !strings.Contains(stripped, "$obj->hashMatch") {
-		t.Fatalf("Perl hash-delimited match masked following code: %q", stripped)
-	}
-	if !strings.Contains(stripped, "/#/") {
-		t.Fatalf("Perl binding regex hash was masked: %q", stripped)
-	}
-	if !strings.Contains(stripped, "$obj->implicit") {
-		t.Fatalf("Perl expression-start regex hash masked following code: %q", stripped)
-	}
-	if !strings.Contains(stripped, "$obj->grouped") {
-		t.Fatalf("Perl grouped regex hash masked following code: %q", stripped)
-	}
-	if !strings.Contains(stripped, "// $fallback") {
-		t.Fatalf("Perl defined-or operator was masked: %q", stripped)
-	}
-	if strings.Contains(stripped, "userinfo") {
-		t.Fatalf("Perl line comment was not masked: %q", stripped)
-	}
-	if strings.Contains(stripped, "fake") {
-		t.Fatalf("Perl trailing line comment was not masked: %q", stripped)
-	}
-	calls := perlReceiverCalls(`$value =~ s{#}{x}; $obj->method;`)
-	if len(calls) != 1 || calls[0].Receiver != "obj" || calls[0].Method != "method" {
-		t.Fatalf("Perl receiver call after brace-delimited regex was masked: %#v", calls)
-	}
-}
-
-func TestPerlReceiverChainsIgnoreArgumentReceiverChains(t *testing.T) {
-	calls := perlReceiverCalls(`$url->base($req->url->base->clone);
-$url->base($req->url)->userinfo;
-`)
-	if len(calls) != 2 {
-		t.Fatalf("perlReceiverCalls() = %#v, want two outer calls", calls)
-	}
-	if calls[0].Receiver != "url" || calls[0].Method != "base" {
-		t.Fatalf("single outer call used nested argument receiver segment: %#v", calls[0])
-	}
-	if calls[1].Receiver != "url" || calls[1].Method != "userinfo" {
-		t.Fatalf("multi-hop outer call not preserved: %#v", calls[1])
-	}
-}
-
-func TestPerlLocalVarTypesIgnoreArgumentReceiverChains(t *testing.T) {
-	types := perlLocalVarTypes(`$url = Mojo::URL->new;
-$path = $url->base($req->url->base->clone);
-$base = $url->base($req->url)->userinfo;
-$mixed = $url->base($req) + $other->x;
-`, func(hop, pkgType string) bool { return true })
-	if got := types["path"]; got != "" {
-		t.Fatalf("single outer receiver call with nested argument chain inferred path type %q from %#v", got, types)
-	}
-	if got := types["base"]; got != "Mojo::URL" {
-		t.Fatalf("multi-hop outer fluent assignment inferred base type %q from %#v", got, types)
-	}
-	if got := types["mixed"]; got != "" {
-		t.Fatalf("mixed expression inferred fluent type %q from %#v", got, types)
-	}
-}
-
 func TestHaskellSemanticExtraction(t *testing.T) {
 	// Haskell was promoted from inventory to the semantic tier (vendored
 	// grammar); it must now extract top-level function bindings (one symbol
@@ -16314,67 +15682,6 @@ let check (input: string) =
 		if !hasRelationByLastSegment(snapshot.Relations, "CALLS", want[0], want[1]) {
 			t.Fatalf("missing F# pipeline CALLS %s->%s: %#v", want[0], want[1], relationsOfType(snapshot.Relations, "CALLS"))
 		}
-	}
-}
-
-func TestFSharpPipelineScannerSkipsLambdasAndLiterals(t *testing.T) {
-	// The scanner must not turn the keyword introducing an inline lambda, or a
-	// pipe that only appears inside a string or comment, into a call.
-	for _, tc := range []struct {
-		name    string
-		content string
-		want    []string
-	}{
-		{"lambda keyword", "let f xs = xs |> fun x -> x", nil},
-		{"function keyword", "let f xs = xs |> function _ -> 1", nil},
-		{"string literal", "let f () = \"a |> helper b\"", nil},
-		{"line comment", "let f () = 1 // xs |> helper", nil},
-		// F# block comments are not masked by stripCodeLiteralsAndComments, so
-		// a pipe inside `(* ... *)` still reads as a call. That is pre-existing
-		// and shared with fsharpDottedCallIdentifiers (which already reports
-		// `List.map` from inside a block comment); the pipeline scanner matches
-		// its sibling rather than diverging from it here.
-		{"block comment matches the dotted scanner", "let f () = 1 (* xs |> helper *)", []string{"helper"}},
-		{"qualified pipe", "let f xs = xs |> List.map g", []string{"map"}},
-		{"escaped identifier", "let f x = x |> ``normalize input``", []string{"``normalize input``"}},
-		{"qualified escaped identifiers", "let f x = x |> ``Input codec``.``normalize input``", []string{"``normalize input``"}},
-		{"bare pipe", "let f xs = xs |> helper", []string{"helper"}},
-		{"double pipe", "let f a b = (a, b) ||> helper", []string{"helper"}},
-		{"triple pipe", "let f a b c = (a, b, c) |||> helper", []string{"helper"}},
-		// `<|>` is FParsec's and FSharpPlus's alternative combinator. It
-		// contains a literal `|>` but applies nothing — the right operand is an
-		// alternative, not a function being handed the left one — so reading it
-		// as a forward pipe invents a call.
-		{"alternative combinator is not a pipe", "let p = digit <|> helper", nil},
-		{"alternative combinator without spaces", "let p = digit<|>helper", nil},
-		{"backward pipe", "let f x = helper <| x", nil},
-		{"pipes chained without spaces", "let f xs = xs|>helper|>g", []string{"helper", "g"}},
-		// F# lexes a run of operator characters as one token and lets users
-		// define their own, so many legal operators merely contain `|>`. Their
-		// right operand is the custom operator's argument, not a function being
-		// applied, so matching the bare substring fabricates a call.
-		{"custom operator containing a pipe", "let f x = x +|> helper", nil},
-		{"custom operator with a caret", "let f x = x ^|> helper", nil},
-		{"custom operator with a dot", "let f x = x .|> helper", nil},
-		{"custom operator with a bang", "let f x = x !|> helper", nil},
-		{"custom operator without spaces", "let f x = x+|>helper", nil},
-		{"FParsec map operator", "let p = a |>> helper", nil},
-		// The genuine tuple pipes stay pipes: they feed the token on their
-		// right more arguments, but it is still the function being applied.
-		{"double pipe without spaces", "let f a b = (a, b)||>helper", []string{"helper"}},
-		{"triple pipe without spaces", "let f a b c = (a, b, c)|||>helper", []string{"helper"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := fsharpPipelineCallIdentifiers(tc.content)
-			if len(got) != len(tc.want) {
-				t.Fatalf("got %v, want %v", got, tc.want)
-			}
-			for _, name := range tc.want {
-				if _, ok := got[name]; !ok {
-					t.Fatalf("missing %q in %v", name, got)
-				}
-			}
-		})
 	}
 }
 
@@ -17815,7 +17122,7 @@ export function createGetSourceFile() {
 		}
 	}
 	// The maintained engine resolves noop through the generated barrel as
-	// an argument. The rollback engine retains its original call edge.
+	// an argument.
 	noop := func(kind string) bool {
 		return hasRelationBySymbolNameAndFile(snapshot, kind, "createSourceFile", "src/compiler/parser.ts", "noop", "src/compiler/core.ts")
 	}
@@ -18246,7 +17553,7 @@ def f(x, y):
 	}
 	found := false
 	for _, r := range snapshot.Relations {
-		if r.Type == "CALLS" && lastSegment(r.FromID) == "f" && r.ToID == externalID("symbol", "mymod.run") {
+		if r.Type == "CALLS" && lastSegment(r.FromID) == "f" && r.ToID == expectedExternalID("symbol", "mymod.run") {
 			found = true
 		}
 	}
@@ -18710,22 +18017,6 @@ sub name { return 'container' }
 	}
 }
 
-// A bare receiver type (`Foo`) must resolve only to a top-level package file
-// (lib/Foo.pm), never to a same-basename file in a deeper namespace
-// (lib/Deep/Foo.pm is package Deep::Foo). A `::` type must still match its
-// full namespaced path.
-func TestPerlSymbolFileMatchesTypeRequiresPathBoundary(t *testing.T) {
-	if perlSymbolFileMatchesType("lib/Deep/Foo.pm", "Foo") {
-		t.Fatal("bare type Foo must not match namespaced lib/Deep/Foo.pm")
-	}
-	if !perlSymbolFileMatchesType("lib/Mojo/URL.pm", "Mojo::URL") {
-		t.Fatal("type Mojo::URL must match lib/Mojo/URL.pm")
-	}
-	if !perlSymbolFileMatchesType("lib/Foo.pm", "Foo") {
-		t.Fatal("bare type Foo must match top-level lib/Foo.pm")
-	}
-}
-
 func TestPerlBareReceiverTypeDoesNotMatchNamespacedFile(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "lib/App.pm", `package App;
@@ -18825,25 +18116,6 @@ sub path {
 		if to, ok := symbolsByID[r.ToID]; ok && to.Name == "path" {
 			t.Fatalf("getter-navigation chain fabricated CALLS run -> path @ %s", to.FilePath)
 		}
-	}
-}
-
-// TestQualifiedImportDoesNotPoisonBareSameFileType is the regression test for the
-// http.Client+Client collision: a signature mixing a qualified stdlib type with a bare
-// same-file type of the same terminal name must still resolve the bare name locally.
-func TestQualifiedImportDoesNotPoisonBareSameFileType(t *testing.T) {
-	qualified := qualifiedTypeImports("func New(hc *http.Client) *Client", map[string][]string{
-		"http": {"net/http"},
-	})
-	if _, poisoned := qualified["Client"]; poisoned {
-		t.Fatalf("bare-occurring name %q must not be import-authoritative: %#v", "Client", qualified)
-	}
-	// a purely-qualified reference stays authoritative
-	qualified = qualifiedTypeImports("func Fetch(hc *http.Client) error", map[string][]string{
-		"http": {"net/http"},
-	})
-	if mods, ok := qualified["Client"]; !ok || len(mods) == 0 {
-		t.Fatalf("fully-qualified name should remain import-authoritative: %#v", qualified)
 	}
 }
 
@@ -19700,66 +18972,6 @@ func TestSearchRepositoryStillIndexesSourceTreeNamedLikeAGitDir(t *testing.T) {
 	}
 }
 
-// TestSignatureNamesQualifiedMethodUsesTokenBoundaries pins the qualified-name match
-// against both directions of a raw substring test.
-//
-// Matching `Container::Name` with strings.Contains was wrong twice over. It matched too
-// much -- `BA::foo` contains `A::foo`, so an unrelated class's definition was accepted as
-// a declaration's out-of-line body and emitted a CALLS edge to the wrong function -- and
-// too little, because a template definition is spelled `A<T>::foo` and never contains the
-// bare text, leaving those calls resolved to the bodyless declaration whose callers the
-// lookup exists to redirect.
-func TestSignatureNamesQualifiedMethodUsesTokenBoundaries(t *testing.T) {
-	t.Parallel()
-
-	for _, testCase := range []struct {
-		name      string
-		signature string
-		container string
-		method    string
-		want      bool
-	}{
-		{"plain qualified definition", "int A::foo(int x)", "A", "foo", true},
-		{"template definition qualifies through its arguments", "int A<T>::foo(int x)", "A", "foo", true},
-		{"spaces around template arguments", "int A <T> ::foo(int x)", "A", "foo", true},
-		{"space after scope operator", "int A<T>:: foo(int x)", "A", "foo", true},
-		{"full namespace owner", "int a::Ledger::foo(int x)", "a::Ledger", "foo", true},
-		{"nested templated owner", "int a::Outer<T>::Inner<U>::foo(int x)", "a::Outer::Inner", "foo", true},
-		{"non-type comparison argument", "int A<(N > 0)>::foo(int x)", "A", "foo", true},
-		{"different namespace owner", "int b::Ledger::foo(int x)", "a::Ledger", "foo", false},
-		{"owner suffix is not the full owner", "int x::a::Ledger::foo(int x)", "a::Ledger", "foo", false},
-		{"a longer class name is not this class", "int BA::foo(int x)", "A", "foo", false},
-		{"a longer method name is not this method", "int A::foobar(int x)", "A", "foo", false},
-		{"a different class does not match", "int B::foo(int x)", "A", "foo", false},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			if got := signatureNamesQualifiedMethod(testCase.signature, testCase.container, testCase.method); got != testCase.want {
-				t.Fatalf("signatureNamesQualifiedMethod(%q, %q, %q) = %v, want %v",
-					testCase.signature, testCase.container, testCase.method, got, testCase.want)
-			}
-		})
-	}
-}
-
-func TestSignatureNamesQualifiedMethodPatternOmitsAnyInlineNamespaceSubset(t *testing.T) {
-	t.Parallel()
-	pattern := "api::\x00v1::\x00v2::\x00v3::\x00v4::\x00v5::Client"
-	for _, signature := range []string{
-		"int api::v1::v2::v3::v4::v5::Client::Fetch()",
-		"int api::v1::v3::v4::v5::Client::Fetch()",
-		"int api::v2::v4::Client::Fetch()",
-		"int api::Client::Fetch()",
-	} {
-		if !signatureNamesQualifiedMethodPattern(signature, pattern, "Fetch") {
-			t.Errorf("did not match legal inline-namespace subset in %q", signature)
-		}
-	}
-	if signatureNamesQualifiedMethodPattern("int other::api::Client::Fetch()", pattern, "Fetch") {
-		t.Error("matched an owner suffix under an unrelated outer namespace")
-	}
-}
-
 func TestFSharpCustomOperatorContainingADollarIsNotACall(t *testing.T) {
 	// `$` is an op-char in F#'s own lexer (`let op_char = '!'|'$'|'%'|...`), so
 	// `$|>` is ONE operator token exactly as `+|>` is. Omitting `$` from the
@@ -20279,89 +19491,6 @@ let run x =
 	}
 }
 
-func TestFSharpInterpolationSigilInsideALiteralIsNotAnOpener(t *testing.T) {
-	// The OTHER direction. Reading `""` as an empty string means the scan walks
-	// on through the file instead of skipping ahead, so it now passes over
-	// every literal in between -- and it must still recognise their bodies as
-	// literal text. A `$@"` spelled inside a triple-quoted doc string or inside
-	// a verbatim string is text, not an opener: blanking its sigils there would
-	// rewrite the body of a literal the grammar already parses, and dropping a
-	// literal early would let the quotes inside it open phantom literals that
-	// desynchronise every mask after them.
-	source := "let empty = \"\"\n" +
-		"let doc = \"\"\"\nexample: $@\"not code\"\n\"\"\"\n" +
-		"let verb = @\"a \"\" $@\"\"not code\"\" b\"\n" +
-		"let real x = $@\"hi {x}\"\n"
-	masked := maskFSharpUnsupportedSyntax(source)
-	if len(masked) != len(source) {
-		t.Fatalf("mask changed byte length: %d != %d", len(masked), len(source))
-	}
-	if strings.Count(masked, "\n") != strings.Count(source, "\n") {
-		t.Fatalf("mask changed line count: %d != %d", strings.Count(masked, "\n"), strings.Count(source, "\n"))
-	}
-	for _, keep := range []string{
-		"example: $@\"not code\"",     // inside a triple-quoted literal
-		"a \"\" $@\"\"not code\"\" b", // inside a verbatim literal
-		"let empty = \"\"",
-	} {
-		if !strings.Contains(masked, keep) {
-			t.Errorf("mask rewrote %q, which is literal text:\n%s", keep, masked)
-		}
-	}
-	// ...and the one that really is an opener is still masked.
-	if want := "let real x =  @\"hi {x}\""; !strings.Contains(masked, want) {
-		t.Errorf("mask did not produce %q:\n%s", want, masked)
-	}
-}
-
-func TestMaskFSharpUnsupportedSyntaxPreservesOffsets(t *testing.T) {
-	// Entity names and signatures are sliced out of the UNMASKED source at the
-	// offsets the masked parse reports, so the mask has to be byte-length- and
-	// line-preserving. It also has to leave alone the two forms the grammar
-	// does parse, and the `$` that is an op-char rather than a sigil.
-	source := `module M
-
-let ($|>) a b = a + b
-// a comment with $@"not a string
-(* a (* nested *) comment with $"{{x}} *)
-let fine x = $"hi {x}"
-let alsoFine x = $"""hi {x}"""
-let verbatim x = $@"hi {x}
-spanning"
-let raw x = $$"""hi {{x}}
-spanning"""
-let escaped x = $"hi {{x}}"
-let charLiteral = '"'
-`
-	masked := maskFSharpUnsupportedSyntax(source)
-	if len(masked) != len(source) {
-		t.Fatalf("mask changed byte length: %d != %d", len(masked), len(source))
-	}
-	if strings.Count(masked, "\n") != strings.Count(source, "\n") {
-		t.Fatalf("mask changed line count: %d != %d", strings.Count(masked, "\n"), strings.Count(source, "\n"))
-	}
-	for _, keep := range []string{
-		"let ($|>) a b = a + b",          // `$` as an op-char, not a sigil
-		`let fine x = $"hi {x}"`,         // format_string: parsed natively
-		`let alsoFine x = $"""hi {x}"""`, // format_triple_quoted_string: parsed natively
-		`// a comment with $@"not a string`,
-		`(* a (* nested *) comment with $"{{x}} *)`,
-	} {
-		if !strings.Contains(masked, keep) {
-			t.Errorf("mask rewrote %q, which the grammar already parses:\n%s", keep, masked)
-		}
-	}
-	for _, want := range []string{
-		"let verbatim x =  @\"hi {x}\nspanning\"",      // `$@"` -> ` @"`, body untouched
-		"let raw x =   \"\"\"hi {{x}}\nspanning\"\"\"", // `$$"""` -> `   """`
-		"let escaped x =  \"hi {{x}}\"",                // `$"` -> ` "`
-	} {
-		if !strings.Contains(masked, want) {
-			t.Errorf("mask did not produce %q:\n%s", want, masked)
-		}
-	}
-}
-
 func TestFSharpQualifierShadowedByALocalBindingIsNotAModuleQualifier(t *testing.T) {
 	// A dotted prefix was classified by the PROJECT's module declarations alone.
 	// That is the wrong question when the file rebinds the name: an F# module
@@ -20599,24 +19728,6 @@ let run (x: int) = Json.serialize x
 		})
 	}
 
-	t.Run("verbose nested module block is not an abbreviation", func(t *testing.T) {
-		// The opposite direction. `module M = begin ... end` is the verbose
-		// spelling of a nested module BLOCK: it opens a scope and binds no
-		// alias, so widening the pattern past the case of the right-hand side
-		// must not start reading it as one -- otherwise every such module would
-		// silently un-qualify calls that name it.
-		bindings := fsharpFileShadowBindings(`module Use
-
-module Json = begin
-    let helper (x: int) = x
-  end
-`)
-		for _, binding := range bindings {
-			if binding.name == "Json" {
-				t.Fatalf("`module Json = begin ... end` was read as a binding of %q shadowing from line %d; it opens a nested module block and binds no alias", binding.name, binding.fromLine)
-			}
-		}
-	})
 }
 
 func TestFSharpQualifierShadowBeginsAtTheBindingInsideOneBlock(t *testing.T) {
@@ -21002,41 +20113,6 @@ let run (x: int) = Json.serialize x
 		})
 	}
 
-	// And the join itself, directly: what it follows, and the four things that
-	// stop it. Every one of these returns the head line alone, which the caller
-	// reads as no parameter region and therefore no binding -- the narrow
-	// answer, which leaves the previous classification standing.
-	t.Run("the join stops where the header does", func(t *testing.T) {
-		for _, tc := range []struct{ name, source, want string }{
-			{"follows an incomplete header to its `=`", "let run\n    (Json: T) =\n    Json.serialize x\n", "let run     (Json: T) ="},
-			{"stops at the `=`, never entering the body", "let run\n    (Json: T) =\n    Other.thing y\n", "let run     (Json: T) ="},
-			{"leaves a complete header alone", "let run (Json: T) =\n    (Other: T) =\n", "let run (Json: T) ="},
-			{"declines a line that opens no binding", "letters run\n    (Json: T) =\n", "letters run"},
-			{"stops at a line back at its own indent", "let run\nlet other (Json: T) = 1\n", "let run"},
-			{"stops at a dedent", "    let run\n(Json: T) =\n", "    let run"},
-			{"stops at a blank line", "let run\n\n    (Json: T) =\n", "let run"},
-		} {
-			if got := fsharpJoinedFunctionHeader(strings.Split(tc.source, "\n"), 0); got != tc.want {
-				t.Errorf("%s: fsharpJoinedFunctionHeader = %q, want %q", tc.name, got, tc.want)
-			}
-		}
-		// A header with no `=` at all must not swallow the block below it. The
-		// bound is what stops it; past the bound the join simply ends, and the
-		// text it collected has no parameter region, so it binds nothing.
-		var runaway strings.Builder
-		runaway.WriteString("let run\n")
-		for range fsharpFunctionHeaderContinuationLines + 8 {
-			runaway.WriteString("    a\n")
-		}
-		runaway.WriteString("    (Json: T) =\n")
-		joined := fsharpJoinedFunctionHeader(strings.Split(runaway.String(), "\n"), 0)
-		if strings.Contains(joined, "Json") {
-			t.Errorf("the join ran past its bound and reached line %d: %q", fsharpFunctionHeaderContinuationLines+10, joined)
-		}
-		if names := fsharpFunctionParameterNames(joined); names != nil {
-			t.Errorf("a header the join never completed bound %v, want nothing", names)
-		}
-	})
 }
 
 func TestFSharpQualifierShadowedByAComputationExpressionBinding(t *testing.T) {
@@ -21434,43 +20510,15 @@ let private run (Json: Newtonsoft.Json.JsonConvert) (x: int) = Json.serialize x
 		}
 	})
 
-	// `rec` decides whether a binding shadows inside its own initializer, and it
-	// has to keep deciding that with an accessibility modifier standing between
-	// it and the name -- reading the modifier run as opaque would lose `rec` and
-	// put every accessibility-modified binding in scope on the wrong lines.
-	fromLineOf := func(t *testing.T, source, name string) int {
-		t.Helper()
-		for _, binding := range fsharpFileShadowBindings(source) {
-			if binding.name == name {
-				return binding.fromLine
-			}
+	// A recursive binding already shadows the module in its own initializer.
+	for _, tc := range []struct{ modifier, target string }{
+		{"private", "Json.fs"}, {"rec private", "Use.fs"},
+	} {
+		src := "module Use\nlet serialize x = x\nlet " + tc.modifier + " Json x = Json.serialize x\n"
+		if got := fsharpSerializeCalleeFiles(t, src); !reflect.DeepEqual(got, []string{tc.target}) {
+			t.Errorf("%s initializer reached %v, want %s", tc.modifier, got, tc.target)
 		}
-		return 0
 	}
-
-	t.Run("a non-recursive accessibility-modified binding starts after its initializer", func(t *testing.T) {
-		got := fromLineOf(t, `module Use
-
-let private Json = Json.serialize 1
-
-let after = 0
-`, "Json")
-		if want := 5; got != want {
-			t.Errorf("`let private Json = ...` on line 3 shadows from line %d, want %d: a non-recursive binding is not in scope in its own right-hand side", got, want)
-		}
-	})
-
-	t.Run("a recursive accessibility-modified binding starts on its own line", func(t *testing.T) {
-		got := fromLineOf(t, `module Use
-
-let rec private Json = Json.serialize 1
-
-let after = 0
-`, "Json")
-		if want := 3; got != want {
-			t.Errorf("`let rec private Json = ...` on line 3 shadows from line %d, want %d: `rec` puts the binding in scope within its own body", got, want)
-		}
-	})
 }
 
 func TestFSharpShadowBindingsIgnoreLiteralsAndLineComments(t *testing.T) {
@@ -21978,36 +21026,6 @@ let run (x: int) =
 		}
 	})
 
-	for _, keyword := range []struct {
-		name, line, body string
-		opens            bool
-	}{
-		// The finding's line: one `in`, and it is the inner binding's.
-		{name: "a nested `let` spends the only `in`", line: "    let Json = let x = 1 in Json.serialize x"},
-		// `use ... in` binds and closes exactly as `let ... in` does.
-		{name: "a nested `use` spends the only `in`", line: "    let Json = use r = acquire x in Json.serialize x"},
-		// Two `in` on the line: the first is the inner binding's, the second
-		// is this one's, and the body starts past the SECOND.
-		{name: "the outer `in` after a nested one is still taken", line: "    let a = let x = 1 in x in a + 1", body: " a + 1", opens: true},
-		// The controls that already worked and must not move: no nested
-		// binding at all, and one written inside brackets, which never
-		// counted because its `in` is not top-level either.
-		{name: "no nested binding", line: "    let Json = box x in Json.serialize x", body: " Json.serialize x", opens: true},
-		{name: "a nested binding inside brackets", line: "    let Json = (let x = 1 in x) in Json.serialize x", body: " Json.serialize x", opens: true},
-	} {
-		t.Run(keyword.name, func(t *testing.T) {
-			column, opens := fsharpLetInBodyColumn(keyword.line)
-			if opens != keyword.opens {
-				t.Fatalf("`%s` opened a body: %v, want %v", keyword.line, opens, keyword.opens)
-			}
-			if !opens {
-				return
-			}
-			if body := keyword.line[column:]; body != keyword.body {
-				t.Errorf("`%s` opened its body at %q, want %q: each nested binding spends one `in` before this binding's own", keyword.line, body, keyword.body)
-			}
-		})
-	}
 }
 
 func TestFSharpQualifierShadowedByARicherParameterPattern(t *testing.T) {
@@ -22116,3 +21134,6 @@ func fixtureCoreSymbols(t testing.TB, key, path, source string) []SymbolRecord {
 	t.Helper()
 	return fixtureCoreSnapshot(t, key, path, source).Symbols
 }
+
+// Expected namespace for remote endpoints in snapshot assertions.
+func expectedExternalID(kind, value string) string { return "external:" + kind + ":" + value }

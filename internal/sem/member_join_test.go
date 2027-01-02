@@ -411,88 +411,6 @@ func sortedNames(set map[string]bool) []string {
 	return keys
 }
 
-func TestMixinSupertypeEdges(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name     string
-		language string
-		body     string
-		want     []string
-	}{
-		{
-			name:     "php single trait",
-			language: "PHP",
-			body:     "class Edit\n{\n    use HasContent;\n}",
-			want:     []string{"HasContent"},
-		},
-		{
-			name:     "php multiple traits on one statement",
-			language: "PHP",
-			body:     "class Edit\n{\n    use HasContent, HasRange;\n}",
-			want:     []string{"HasContent", "HasRange"},
-		},
-		{
-			name:     "php namespaced trait keeps the last segment",
-			language: "PHP",
-			body:     "class Edit\n{\n    use \\App\\Concerns\\HasContent;\n}",
-			want:     []string{"HasContent"},
-		},
-		{
-			name:     "php trait conflict-resolution block",
-			language: "PHP",
-			body:     "class Edit\n{\n    use HasContent {\n        content as own;\n    }\n}",
-			want:     []string{"HasContent"},
-		},
-		{
-			name:     "php closure capture is not composition",
-			language: "PHP",
-			body:     "class Edit\n{\n    public function f($x) {\n        return function () use ($x) { return $x; };\n    }\n}",
-			want:     nil,
-		},
-		{
-			name:     "ruby include prepend extend",
-			language: "Ruby",
-			body:     "class Edit\n  include Ranged\n  prepend Loggable\n  extend Factory\nend",
-			want:     []string{"Ranged", "Loggable", "Factory"},
-		},
-		{
-			name:     "ruby include with a trailing comment",
-			language: "Ruby",
-			body:     "class Edit\n  include Ranged # positions\nend",
-			want:     []string{"Ranged"},
-		},
-		{
-			name:     "ruby method call named include is not a mixin",
-			language: "Ruby",
-			body:     "class Edit\n  def f(list)\n    list.include? 3\n  end\nend",
-			want:     nil,
-		},
-		{
-			name:     "language without body-stated mixins",
-			language: "Go",
-			body:     "type Edit struct {\n\tinclude Ranged\n}",
-			want:     nil,
-		},
-	}
-	for _, testCase := range cases {
-		testCase := testCase
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			edges := mixinSupertypeEdges(testCase.language, testCase.body)
-			got := make([]string, 0, len(edges))
-			for _, edge := range edges {
-				if edge.Relation != "INHERITS" {
-					t.Errorf("mixin edge relation = %q, want INHERITS", edge.Relation)
-				}
-				got = append(got, edge.Super)
-			}
-			if strings.Join(got, ",") != strings.Join(testCase.want, ",") {
-				t.Errorf("mixinSupertypeEdges(%q) = %v, want %v", testCase.language, got, testCase.want)
-			}
-		})
-	}
-}
-
 func TestCallableSignatureTail(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -552,37 +470,6 @@ func TestCallableSignatureTail(t *testing.T) {
 			if !ok || got != testCase.want {
 				t.Errorf("CallableSignatureTail(%q, %q) = %q (%v), want %q",
 					testCase.symbol, testCase.signature, got, ok, testCase.want)
-			}
-		})
-	}
-}
-
-func TestExtensionReceiverTypeName(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name      string
-		language  string
-		signature string
-		want      string
-	}{
-		{"csharp extension method", "C#", "public static bool IsEmpty(this Edit edit)", "Edit"},
-		{"csharp extension with in modifier", "C#", "public static uint Range(this in Edit edit)", "Edit"},
-		{"csharp qualified receiver", "C#", "public static bool F(this Audit.Edit edit)", "Edit"},
-		{"csharp instance method is not an extension", "C#", "public bool IsEmpty(Edit edit)", ""},
-		{"csharp static without this is not an extension", "C#", "public static bool F(Edit edit)", ""},
-		{"kotlin extension function", "Kotlin", "fun Edit.isEmpty(): Boolean", "Edit"},
-		{"kotlin generic extension function", "Kotlin", "fun <T> Edit.map(block: (T) -> T): Edit", "Edit"},
-		{"kotlin extension property", "Kotlin", "val Edit.isBlank: Boolean", "Edit"},
-		{"kotlin member function is not an extension", "Kotlin", "fun isEmpty(): Boolean", ""},
-		{"unsupported language", "Go", "func (e *Edit) Range() uint32", ""},
-	}
-	for _, testCase := range cases {
-		testCase := testCase
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			if got := extensionReceiverTypeName(testCase.language, testCase.signature); got != testCase.want {
-				t.Errorf("extensionReceiverTypeName(%q, %q) = %q, want %q",
-					testCase.language, testCase.signature, got, testCase.want)
 			}
 		})
 	}

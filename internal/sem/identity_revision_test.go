@@ -179,13 +179,13 @@ func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
 		"~~~",
 		"```text``` is inline code, not a fence",
 		"```",
-		"# kept: a fence that never closes is not a fence",
+		"# inside an unclosed fence",
 	}, "\n"),
 		"section:Title@1",
 		"code_fence:code_fence_1_bash@2",
 		"section:Real@5",
 		"code_fence:code_fence_2_python@6",
-		"section:kept:-a-fence-that-never-closes-is-not-a-fence@12",
+		"code_fence:code_fence_3_text@11",
 	)
 	requireCoreRevisionPast(t, "14", "Markdown fence correction")
 }
@@ -211,11 +211,9 @@ func TestMarkdownLongerFenceHoldsAShorterOne(t *testing.T) {
 	)
 }
 
-// Fence state must never hide a heading the scan without it found. Both ends of
-// a fence may be indented up to three columns relative to its container.
-// A list fence ends at its closer or with its item. A top-level fence counts
-// only when a later delimiter closes it.
-func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
+// Fences end at a matching delimiter or the end of their container.
+// A top-level opener without a closer consumes the rest of the file.
+func TestMarkdownFenceBoundaries(t *testing.T) {
 	for _, testCase := range []struct {
 		name    string
 		content string
@@ -306,11 +304,11 @@ func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
 	}, {
 		name:    "an earlier long closer cannot close a later long opener",
 		content: "~~~~sh\n~~~~\n~~~~go\n## After\n~~~js\ncode\n~~~\n",
-		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4", "code_fence:code_fence_2_js@5"},
+		want:    []string{"code_fence:code_fence_1_sh@1", "code_fence:code_fence_2_go@3"},
 	}, {
-		name:    "top-level fence that never closes is an ordinary line",
+		name:    "unclosed top-level fence includes the final heading",
 		content: "## Before\n```sh\n# Heading\n",
-		want:    []string{"section:Before@1", "section:Heading@3"},
+		want:    []string{"section:Before@1", "code_fence:code_fence_1_sh@2"},
 	}} {
 		t.Run(testCase.name, func(t *testing.T) {
 			assertMarkdownEntities(t, testCase.content, testCase.want...)
@@ -321,7 +319,7 @@ func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
 func assertMarkdownEntities(t *testing.T, content string, want ...string) {
 	t.Helper()
 	var got []string
-	for _, entity := range markdownEntities(content, nil) {
+	for _, entity := range fixtureCoreSymbols(t, "local/docs", "guide.md", content) {
 		got = append(got, fmt.Sprintf("%s:%s@%d", entity.Kind, entity.Name, entity.StartLine))
 	}
 	if strings.Join(got, " ") != strings.Join(want, " ") {

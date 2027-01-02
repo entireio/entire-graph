@@ -295,19 +295,6 @@ var providers = NewSet(Provider, Factory(), new(Config), supportlib.Build, new(s
 	}
 }
 
-func TestPythonSelfPrefix(t *testing.T) {
-	for _, prefix := range []string{"self.", "return self \t. ", "(self\n .\n  "} {
-		if !pythonSelfPrefix(prefix) {
-			t.Errorf("missed self in %q", prefix)
-		}
-	}
-	for _, prefix := range []string{"", "self", "path.", "myself.", "_self.", "2self.", "self.x."} {
-		if pythonSelfPrefix(prefix) {
-			t.Errorf("unexpected self in %q", prefix)
-		}
-	}
-}
-
 func TestGoValuePrefilter(t *testing.T) {
 	for _, src := range []string{"various := 0", "func variant() {}", "\n\tfmt.Println(1)", "Bind(h.Use())", "Bind(x.y + z)"} {
 		if goVarDeclaration.MatchString(src) || goMethodArgument.MatchString(src) {

@@ -20,8 +20,8 @@ func TestMain(m *testing.M) {
 // The ordered, cross-build comparison runs in the family-parity workflow.
 // Here check that the public language inventory covers every registration.
 func TestFamilyParity(t *testing.T) {
-	if _, err := identity.FamilyNames(); err != nil {
-		t.Fatal(err)
+	if identity.FamilyManifest() == "" {
+		t.Fatal("empty family manifest")
 	}
 	advertised := map[string]bool{}
 	caps := sem.Capabilities()
@@ -32,11 +32,15 @@ func TestFamilyParity(t *testing.T) {
 		advertised[language] = true
 	}
 	for line := range strings.Lines(identity.FamilyManifest()) {
-		_, names, _ := strings.Cut(strings.TrimSpace(line), "|")
+		family, names, ok := strings.Cut(strings.TrimSpace(line), "|")
+		if !ok || family == "" {
+			t.Fatalf("invalid family registration %q", line)
+		}
 		for _, language := range strings.Split(names, ",") {
 			if !advertised[language] {
-				t.Errorf("registered but not advertised: %s", language)
+				t.Errorf("duplicate or unadvertised registration: %s", language)
 			}
+			delete(advertised, language)
 		}
 	}
 }

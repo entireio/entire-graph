@@ -218,20 +218,10 @@ func TestCPlusPlusTemplateHeadEditChangesTheBodyHashNotTheSignature(t *testing.T
 func TestPythonRouteBelowAnotherDecoratorKeepsItsRoute(t *testing.T) {
 	t.Parallel()
 	source := "@login_required\n@app.route(\"/inner\")\ndef inner_route():\n    return 1\n\n\n@app.get(\"/outer\")\n@login_required\ndef outer_route():\n    return 2\n"
-	routes := map[string]string{}
-	literals := map[string][]string{}
-	for _, symbol := range fixtureCoreSymbols(t, "local/example", "app.py", source) {
-		for _, decorator := range pythonRouteDecoratorsNearSymbol(source, symbol) {
-			routes[symbol.Name] = decorator.Route
-		}
-		literals[symbol.Name] = pythonDecoratorRouteLiterals(source, symbol)
-	}
+	snap := fixtureCoreSnapshot(t, "local/example", "app.py", source)
 	for name, want := range map[string]string{"inner_route": "/inner", "outer_route": "/outer"} {
-		if routes[name] != want {
-			t.Errorf("%s route = %q, want %q (all: %v)", name, routes[name], want, routes)
-		}
-		if got := literals[name]; len(got) != 1 || got[0] != want {
-			t.Errorf("%s route literals = %v, want [%s]", name, got, want)
+		if !hasRelationToExternalRoute(snap.Relations, "HANDLES_ROUTE", name, want) {
+			t.Errorf("missing %s -> %s", name, want)
 		}
 	}
 }

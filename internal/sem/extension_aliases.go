@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync/atomic"
 )
@@ -68,51 +67,6 @@ func (a extensionAliases) importAlias(path string) string {
 		return ""
 	}
 	return target.ext
-}
-
-// The rollback engine normally keeps ambiguous Python suffix matches. Only
-// tighten them when an alias participates in this import or its candidates.
-func (a extensionAliases) pythonImportUsesAlias(importer, candidate string, modules []string) bool {
-	if len(a.targets) == 0 {
-		return false
-	}
-	if a.importAlias(importer) == ".py" || a.importAlias(candidate) == ".py" {
-		return true
-	}
-	for _, module := range modules {
-		if path, ok := strings.CutPrefix(module, resolvedImportPathPrefix); ok && a.importAlias(path) == ".py" {
-			return true
-		}
-	}
-	return false
-}
-
-// The module indexes keep the first file for a name. A custom suffix must
-// never displace the built-in file that resolves that name without aliases.
-func sortModulePaths(paths []string) {
-	aliases := configuredAliases()
-	if len(aliases.targets) == 0 {
-		sort.Strings(paths)
-		return
-	}
-	sort.Slice(paths, func(i, j int) bool {
-		_, a := aliases.targets[strings.ToLower(filepath.Ext(paths[i]))]
-		_, b := aliases.targets[strings.ToLower(filepath.Ext(paths[j]))]
-		if a != b {
-			return !a
-		}
-		return paths[i] < paths[j]
-	})
-}
-
-func pythonImportStem(path string) (string, bool) {
-	if stem, ok := strings.CutSuffix(path, ".py"); ok {
-		return stem, true
-	}
-	if configuredAliases().importAlias(path) == ".py" {
-		return strings.TrimSuffix(path, filepath.Ext(path)), true
-	}
-	return "", false
 }
 
 func parseExtensionAliases(raw string) (map[string]extensionTarget, string, error) {

@@ -15,16 +15,7 @@ func register(mux *http.ServeMux) {
 }
 func broken(
 `
-	if got := resolveGoRouteReceivers(source, nil); got.parsed || got.exhausted {
-		t.Fatal("fixture must reach the token fallback")
-	}
-	detail := goRouteRegistrationsDetailed(source, nil)
-	if !detail.parseFailed || len(detail.masks) != 1 || detail.masks[0] != [2]int{0, len(source)} {
-		t.Fatalf("malformed route recovery must mask the whole generic pass: %+v", detail)
-	}
-	if len(detail.regs) != 1 || detail.regs[0].Route != "/named" || len(detail.inline) != 0 {
-		t.Fatalf("token fallback must emit its named registration only: %+v", detail)
-	}
+
 	repo := t.TempDir()
 	writeFile(t, repo, "main.go", source)
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "fallback-review")
@@ -37,7 +28,7 @@ func broken(
 	for _, route := range []string{"/named", "/inline", "/comment-only", "/prefix-only", "/group-child"} {
 		count := 0
 		for _, relation := range snapshot.Relations {
-			if relation.Type == "HANDLES_ROUTE" && relation.ToID == externalID("route", route) {
+			if relation.Type == "HANDLES_ROUTE" && relation.ToID == expectedExternalID("route", route) {
 				count++
 			}
 		}
