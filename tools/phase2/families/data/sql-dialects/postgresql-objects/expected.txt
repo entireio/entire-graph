@@ -1,0 +1,11 @@
+# Symbols and dependencies from the PostgreSQL 18.4 catalog (pg_class, pg_proc, pg_trigger, pg_policy, pg_depend, pg_inherits) of a throwaway database.
+# Names are spelled as in the script. `file` is an edge of the script itself. DATA_FLOWS and DEFINES are not listed.
+# Domains, types, casts, operators and the like have no symbol kind. The calls are the functions of the operator and the cast.
+
+function near
+function mood_to_int
+table stock
+
+CALLS file -> near
+CALLS file -> mood_to_int
+USES_TYPE file -> stock

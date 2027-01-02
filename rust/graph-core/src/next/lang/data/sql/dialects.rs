@@ -316,8 +316,8 @@ impl SqlDialect {
         ASKED.with_borrow_mut(|asked| asked.push(self));
         match self {
             Self::Generic => &GENERIC,
-            Self::PostgreSql => &GENERIC,
-            Self::Sqlite => &GENERIC,
+            Self::PostgreSql => &postgresql::PIPELINE,
+            Self::Sqlite => &sqlite::PIPELINE,
             Self::SqlServer => &GENERIC,
             Self::MySql => &GENERIC,
             Self::MariaDb => &GENERIC,

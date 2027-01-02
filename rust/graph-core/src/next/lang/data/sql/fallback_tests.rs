@@ -270,3 +270,46 @@ fn no_reader_takes_a_returned_type_for_a_table() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A body on the first line is a part of the signature in every dialect that has a reader.
+#[test]
+fn a_signature_keeps_the_body_on_its_line() {
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    let sql = "CREATE FUNCTION hr.fn() RETURNS INT RETURN 1;";
+    for dialect in SqlDialect::ALL.into_iter().filter(|d| d.handled()) {
+        let path = format!("{}/a.sql", dialect.names().map_or("", |n| n.0));
+        let inv = read_all(&[(&path, sql)]);
+        let parsed = &inv.files[0].symbols;
+        for s in parsed.iter().filter(|s| s.kind == "function") {
+            assert_eq!(s.signature, &sql[..sql.len() - 1], "{dialect:?}");
+        }
+    }
+}
+
+// Each reader takes the second statement and not the first.
+#[test]
+fn a_strict_grammar_reads_a_command_to_its_end() {
+    for (dialect, broken, whole) in [
+        (
+            SqlDialect::PostgreSql,
+            "\\ \\set a b\nSELECT 1;",
+            "\\set a b\nSELECT 1 \\; SELECT 2;",
+        ),
+        (
+            SqlDialect::PostgreSql,
+            "SELECT * FROM (f(a => 'x'));",
+            "SELECT * FROM ((a JOIN f(1) ON TRUE)) b;",
+        ),
+        (
+            SqlDialect::PostgreSql,
+            "SELECT 1 AS a \\",
+            "SELECT 1 AS a \\gset\n",
+        ),
+    ] {
+        super::super::postgresql::assert_rejects(dialect, broken);
+        let masked = super::super::prepare(whole.as_bytes(), dialect).masked;
+        assert!(super::super::clean_tree(&masked).is_some(), "{whole}");
+    }
+}

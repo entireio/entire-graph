@@ -209,6 +209,14 @@ The search for marks of an edit in `damage.rs` and the one for the end of each
 `CHECK (` and identity clause in `shared.rs` are held to the same. In `damage.rs`
 the tokens read the text through `Ahead`, which counts for them.
 
+So are PostgreSQL's script reader (`statements.rs`) and the lists of columns
+(`lists.rs`). A psql command ends where its own text does, not after a look at the
+whole line. Operators without a gap, an unclosed `[` and the missing end of the
+rows of a `COPY` are each searched for once. A `CREATE SCHEMA` can go on with more
+`CREATE` lines, and each check at such a line reads it from its start, so after 200
+of them it is only checked at its end. A mistake behind the 200th no longer starts a
+new statement at the next `CREATE`, but is still reported.
+
 ### What is recorded
 
 The optional field `dialect` of the file record, which is a string without a
@@ -320,6 +328,13 @@ with a body. A reader that knows where a routine's header ends has to set the
 signature itself.
 These three have no parameters, and the helper says so. The linker would otherwise
 take the `a` of `CREATE VIEW v AS SELECT f(a)` for one and report a flow into `f`.
+
+### What each reader sets
+
+The names are those on the branches of this trail on 1 January 2027.
+
+- **PostgreSQL and SQLite.** Done, and an example to follow. `pipeline` gives
+  their `PIPELINE`, and each `RULES` has `tables: Some(sites)`.
 
 `prepared(src, dialect, in_do_block)` is now `prepare(src, dialect)`. The two
 `cfg_attr(..., expect(dead_code))` kinds on the workers' functions and the one on

@@ -1,0 +1,92 @@
+-- SQLite, after parse.y. `grammar.rs` explains the notation. Classes: ident can
+-- name anything, and nonreserved adds the words of a join, which cannot be an
+-- alias without AS. Keywords that parse.y lets fall back to a name are not listed.
+-- They are names only where the keyword cannot stand, which takes a `!`.
+%type CROSS FULL INNER LEFT NATURAL OUTER RIGHT INDEXED
+%reserved ADD ALL ALTER AND AS AUTOINCREMENT BETWEEN CASE CHECK COLLATE COMMIT CONSTRAINT CREATE
+%reserved DEFAULT DEFERRABLE DELETE DISTINCT DROP ELSE ESCAPE EXISTS FOREIGN FROM GROUP HAVING IN
+%reserved INDEX INSERT INTO IS ISNULL JOIN LIMIT NOT NOTHING NOTNULL NULL ON OR ORDER PRIMARY
+%reserved REFERENCES RETURNING SELECT SET TABLE THEN TO TRANSACTION UNION EXCEPT INTERSECT UNIQUE
+%reserved UPDATE USING VALUES WHEN WHERE
+
+name: nonreserved | text
+alias: AS name | ident | text
+result_alias: AS name | !LIKE !GLOB !REGEXP !MATCH ident | text
+any_name: name ('.' name)?
+signed: ('+' | '-')? number
+literal: number | text | NULL
+unless: IF NOT EXISTS | !IF
+exists: IF EXISTS | !IF
+savepoint: SAVEPOINT name | !SAVEPOINT name
+a_column: COLUMN | !COLUMN
+names: '(' name# ')'
+type: (ident | text)+ ('(' signed (',' signed)? ')')?
+
+expr: term (join term)*
+join: AND | OR | '<' | '>' | '<=' | '>=' | '=' | '==' | '<>' | '!=' | '&' | '|' | '<<' | '>>' | '+' | '-' | '*' | '/' | '%'
+  | '||' | '->' | '->>' | NOT? (LIKE | GLOB | REGEXP | MATCH) | ESCAPE | IS NOT? (DISTINCT FROM)? | NOT? BETWEEN expr AND
+term: (NOT | '~' | '+' | '-')* primary (COLLATE (ident | text) | ISNULL | NOTNULL | NOT NULL | NOT? IN in_source)*
+in_source: '(' (select | expr#?) ')' | any_name ('(' expr#? ')')?
+primary: literal | param | !CAST !RAISE (nonreserved | name '.' name ('.' name)? | call) | '(' (select | expr#) ')'
+  | CAST '(' expr AS type? ')' | EXISTS '(' select ')'
+  | CASE expr? (WHEN expr THEN expr)+ (ELSE expr)? END
+  | RAISE '(' (IGNORE | (ROLLBACK | ABORT | FAIL) ',' expr) ')'
+call: nonreserved '(' ('*' | (DISTINCT | ALL)? expr#? sort?) ')' (WITHIN GROUP '(' ORDER BY expr ')')?
+  (FILTER '(' WHERE expr ')')? (OVER (name | '(' window ')'))?
+window: (!PARTITION !RANGE !ROWS !GROUPS name)? (PARTITION BY expr#)? sort? frame?
+frame: (RANGE | ROWS | GROUPS) (UNBOUNDED PRECEDING | CURRENT ROW | expr PRECEDING | BETWEEN bound AND bound)
+  (EXCLUDE (NO OTHERS | CURRENT ROW | GROUP | TIES))?
+bound: UNBOUNDED (PRECEDING | FOLLOWING) | CURRENT ROW | expr (PRECEDING | FOLLOWING)
+
+with: WITH (RECURSIVE | !RECURSIVE) (name names? AS (NOT? MATERIALIZED)? '(' select ')')#
+select: with? one_select ((UNION ALL? | EXCEPT | INTERSECT) one_select)* sort? limit?
+one_select: VALUES ('(' expr# ')')#
+  | SELECT (DISTINCT | ALL)? result# (FROM tables)? (WHERE expr)? (GROUP BY expr#)? (HAVING expr)?
+    (WINDOW (name AS '(' window ')')#)?
+result: '*' | name '.' '*' | expr result_alias?
+tables: source ((',' | join_words? JOIN) source on?)*
+join_words: (NATURAL | CROSS | INNER)+ | (NATURAL | OUTER)* (LEFT | RIGHT | FULL) (NATURAL | OUTER | LEFT | RIGHT | FULL)*
+source: any_name alias? indexed? | any_name '(' expr#? ')' alias? | '(' (select | tables) ')' alias?
+on: ON expr | USING names
+indexed: INDEXED BY name | NOT INDEXED
+sort: ORDER BY (expr (ASC | DESC)? (NULLS (FIRST | LAST))?)#
+limit: LIMIT expr ((OFFSET | ',') expr)?
+or_else: OR (ROLLBACK | ABORT | FAIL | IGNORE | REPLACE)
+target: any_name (AS name)? indexed?
+assign: (name | names) '=' expr
+returning: RETURNING result#
+insert: with? (INSERT or_else? | REPLACE) INTO any_name (AS name)? names? (select upsert* | DEFAULT VALUES) returning?
+upsert: ON CONFLICT ('(' (expr (ASC | DESC)? (NULLS (FIRST | LAST))?)# ')' (WHERE expr)?)?
+  DO (NOTHING | UPDATE SET assign# (WHERE expr)?)
+update: with? UPDATE or_else? target SET assign# (FROM tables)? (WHERE expr)? returning? sort? limit?
+delete: with? DELETE FROM target (WHERE expr)? returning? sort? limit?
+change: select | insert | update | delete
+
+conflict: ON CONFLICT (ROLLBACK | ABORT | FAIL | IGNORE | REPLACE)
+create_table: CREATE (TEMP | TEMPORARY)? TABLE unless any_name ('(' column# (','? table_rule)* ')' table_option#? | AS select)
+table_option: WITHOUT ROWID | STRICT
+column: name type? column_rule*
+column_rule: CONSTRAINT name | DEFAULT (('+' | '-')? literal | '(' expr ')' | ident) | NULL conflict? | NOT NULL conflict?
+  | PRIMARY KEY (ASC | DESC)? conflict? AUTOINCREMENT? | UNIQUE conflict? | CHECK '(' expr ')'
+  | REFERENCES name names? reference_rule* | deferral | COLLATE (ident | text)
+  | (GENERATED ALWAYS)? AS '(' expr ')' (STORED | VIRTUAL)?
+reference_rule: MATCH name | ON (INSERT | UPDATE | DELETE) (SET (NULL | DEFAULT) | CASCADE | RESTRICT | NO ACTION)
+deferral: NOT? DEFERRABLE (INITIALLY (DEFERRED | IMMEDIATE))?
+table_rule: CONSTRAINT name | (PRIMARY KEY | UNIQUE) '(' (expr (ASC | DESC)?)# AUTOINCREMENT? ')' conflict?
+  | CHECK '(' expr ')' conflict? | FOREIGN KEY names REFERENCES name names? reference_rule* deferral?
+create_virtual: CREATE VIRTUAL TABLE unless any_name USING name ('(' inside* ')')?
+inside: any | '(' inside* ')'
+create_index: CREATE UNIQUE? INDEX unless any_name ON name '(' (expr (ASC | DESC)? (NULLS (FIRST | LAST))?)# ')' (WHERE expr)?
+create_view: CREATE (TEMP | TEMPORARY)? VIEW unless any_name names? AS select
+create_trigger: CREATE (TEMP | TEMPORARY)? TRIGGER unless any_name (BEFORE | AFTER | INSTEAD OF)?
+  (DELETE | INSERT | UPDATE (OF name#)?) ON any_name (FOR EACH ROW)? (WHEN expr)? BEGIN (change ';')+ END
+alter: ALTER TABLE any_name (RENAME TO name | RENAME a_column name TO name | ADD a_column column | DROP a_column !IF name
+  | DROP CONSTRAINT name | ALTER a_column name (DROP NOT NULL | SET NOT NULL conflict?) | ADD (CONSTRAINT name)? CHECK '(' expr ')' conflict?)
+setting: signed | name | ON | DELETE | DEFAULT
+transaction: BEGIN (DEFERRED | IMMEDIATE | EXCLUSIVE)? (TRANSACTION name?)? | (COMMIT | END | ROLLBACK) (TRANSACTION name?)?
+  | SAVEPOINT name | RELEASE savepoint | ROLLBACK (TRANSACTION name?)? TO savepoint
+command: change | create_table | create_virtual | create_index | create_view | create_trigger | alter | transaction
+  | DROP (TABLE | VIEW | INDEX | TRIGGER) exists any_name | VACUUM name? (INTO expr)?
+  | PRAGMA any_name ('=' setting | '(' setting ')')? | ATTACH (DATABASE | !DATABASE) expr AS expr (KEY expr)? | DETACH (DATABASE | !DATABASE) expr
+  | (REINDEX | ANALYZE) any_name?
+statement: (EXPLAIN (QUERY PLAN)?)? command

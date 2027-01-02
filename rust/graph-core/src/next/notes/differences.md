@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions. The SQL dialects added 8, which makes 253.
+leaving 245 active decisions. The SQL dialects added 11, which makes 256.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -16,7 +16,7 @@ Agreement alone does not establish correctness.
 | [beam](#family-beam) | 7 | 0 | 0 | 0 |
 | [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
-| [data](#family-data) | 12 | 0 | 0 | 0 |
+| [data](#family-data) | 14 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 16 | 0 | 2 | 0 |
@@ -32,15 +32,15 @@ Agreement alone does not establish correctness.
 | [rust](#family-rust) | 25 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 21 | 6 | 3 | 0 |
+| [shared](#family-shared) | 22 | 6 | 3 | 0 |
 | [swift](#family-swift) | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 247 | 6 | 26 | 10 |
+| **Total** | 250 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 247 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 250 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -654,6 +654,34 @@ Oracle's script suffixes are read as SQL.
 - **Reference** Linguist gives these suffixes to PL/SQL. sql-dialect-detection.md lists the suffixes and the check of the first 1,024 bytes.
 - **Decision** The statements are in the files. The fixture holds PostgreSQL text under Oracle names.
 - **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
+
+### data-sql-postgresql-dynamic
+
+**New core right** · 48 events
+
+A DO block executes a dollar-quoted CREATE statement.
+
+**Fixture** `corpus/case-1138, api.t and api.f`
+
+- **Old** Only api.g.
+- **New** api.t and api.f with DEFINES, beside api.g.
+- **Reference** PostgreSQL 13.2 loads the script, and pg_proc then lists api.f() and api.g().
+- **Decision** The block runs when the script does and its text is fixed.
+- **Test** `lang/data/sql/postgresql.rs::do_blocks_project_static_plpgsql_declarations`
+
+### data-sql-postgresql-table-use
+
+**New core right** · 24 events
+
+Triggers, policies and COPY name a table.
+
+**Fixture** `corpus/case-0070, corpus/case-0132, corpus/case-0411, corpus/case-1108 and corpus/case-1118`
+
+- **Old** No USES_TYPE for the table after ON, or for the target of COPY.
+- **New** USES_TYPE name_only 0.80 from each trigger and policy to its table, and exact 0.95 from the file to public.users for COPY public.users FROM stdin.
+- **Reference** PostgreSQL gram.y, CreateTrigStmt, CreatePolicyStmt and CopyStmt. PostgreSQL 13.2 loads case-0132, case-0411 and case-1108 without an error.
+- **Decision** Each statement fails without its table.
+- **Test** `lang/data/sql/postgresql.rs::postgresql_sites_of_copies_types_policies_and_indexes`
 
 ### data-sql-sqlserver-brackets
 
@@ -4121,17 +4149,31 @@ External call target when a file-root module supplies a function under an alias.
 
 ### shared-sql-counts
 
-**New core right** · 32 events
+**New core right** · 96 events
 
 Summary totals follow new relations and symbols.
 
-**Fixture** `corpus/case-0112, 0407, 0412 and 1260`
+**Fixture** `corpus/case-0070, 0112, 0132, 0407, 0411, 0412, 1108, 1118, 1138 and 1260`
 
 - **Old** Totals of the old records.
 - **New** Totals of the new records, without a diagnostic on either route.
 - **Reference** docs/snapshot-format.md, Streaming NDJSON.
 - **Decision** Each total inherits the judgment of the data-sql entry for its fixture.
 - **Test** `lang/data/sql/bindings_tests.rs::table_references_bind_by_their_whole_name`
+
+### shared-sql-diagnostic-found
+
+**New core right** · 60 events
+
+A dialect reader reports SQL that its system rejects.
+
+**Fixture** `corpus/case-0437 and 0944`
+
+- **Old** No error in case-0437. In case-0944 an error at another place.
+- **New** E_PARSE_ERROR at the statement that the system rejects, with the health that follows from it.
+- **Reference** PostgreSQL 13.2 reports a syntax error for CREATE FUNCTION none() in case-0437 and for the unclosed parenthesis in case-0944.
+- **Decision** The diagnostic is right. In small repositories it makes the graph unsafe.
+- **Test** `lang/data/sql/postgresql.rs::postgresql_keeps_the_diagnostics_of_broken_statements`
 
 ### shared-sql-inventory
 
