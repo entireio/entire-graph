@@ -67,7 +67,7 @@ pub(crate) enum Shape {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Holder {
     /// `Box`, `Rc`, `Arc` or `Pin`, by name: a method call sees through them.
-    Pointer(&'static str),
+    Pointer { name: &'static str, standard: bool },
     /// `Vec`, slices and other collections of one type.
     Many(&'static str),
     /// `Option` and `Result`: `?` and `unwrap()` give the value.
@@ -222,8 +222,9 @@ impl Index {
                             let index = child(*slot);
                             Step::Get(name, places.save_index(index, cx))
                         }
-                        ("unwrap", []) => Step::Unwrap,
-                        _ => return Self::Unknown,
+                        // Resolve ordinary calls from their declared result,
+                        // including methods on a projected receiver.
+                        _ => Step::Call(name, scope),
                     };
                     Self::Project(Box::new(base), step)
                 }
@@ -552,6 +553,7 @@ pub(crate) struct Places {
     /// Subscripts and their enclosing function until name resolution.
     indices: Vec<(Index, Option<usize>)>,
     value_items: HashMap<usize, HashMap<String, ValueItem>>,
+    variant_values: HashMap<usize, HashMap<String, Binding>>,
     pub(crate) iterator_scopes: HashMap<usize, IteratorScope>,
     declarations: Vec<Declaration>,
     /// Trait and nominal defaults in argument syntax, keyed by declaration end.
@@ -1032,6 +1034,31 @@ impl Places {
 
     /// Record what a node binds or calls. `cx` is the node's own context.
     pub(super) fn visit(&mut self, n: Node, src: &[u8], cx: &Context) {
+        if n.ty() == b"enum_variant"
+            && n.field(b"body")
+                .is_none_or(|b| b.ty() == b"ordered_field_declaration_list")
+        {
+            if let (Some(owner), Some(name)) = (
+                n.parent().and_then(Node::parent),
+                n.field(b"name").and_then(|t| text(t, src)),
+            ) {
+                let binding = if n.field(b"body").is_none() {
+                    owner.field(b"name").and_then(|id| text(id, src)).map_or(
+                        Binding::Other,
+                        |name| {
+                            let ty = self.named(vec![name], Vec::new(), cx);
+                            Binding::Declared(self.add(ty))
+                        },
+                    )
+                } else {
+                    Binding::Other
+                };
+                self.variant_values
+                    .entry(owner.end())
+                    .or_default()
+                    .insert(name, binding);
+            }
+        }
         // Items bind throughout the block, including before their declaration.
         // Only unit and tuple structs introduce a value constructor.
         if !cx.items
@@ -1428,7 +1455,7 @@ impl Places {
                         param,
                         dynamic,
                     },
-                    Ty::Held(Holder::Pointer(_), ..) => {
+                    Ty::Held(Holder::Pointer { .. }, ..) => {
                         let receiver = self.add(ty);
                         let named = Ty::Bounds {
                             allows_unsized: false,
@@ -1772,10 +1799,11 @@ impl Places {
         }
     }
 
-    // Follow direct and glob imports into known modules. An unresolved
-    // import can hide an outer binding, but cannot prove a receiver type.
+    // A named import binds its name even when its type is unavailable.
+    // A glob needs evidence that its source exports the particular value.
     fn item_at(
         items: &HashMap<usize, HashMap<String, ValueItem>>,
+        variants: &HashMap<usize, HashMap<String, Binding>>,
         scopes: &Scopes<'_>,
         scope: usize,
         name: &str,
@@ -1800,18 +1828,15 @@ impl Places {
             return Some(item);
         }
         let block = &scopes.scopes[scope];
-        let module = |path: &[String]| {
+        let resolve = |path: &[String]| {
             scopes.steps.set(0);
-            match scopes.resolve(scope, path, 0, false) {
-                Found::Module(m) => Some(m),
-                _ => None,
-            }
+            scopes.resolve(scope, path, 0, false)
         };
         if let Some(path) = block.uses.get(name) {
             let Some((original, parent)) = path.as_ref().and_then(|p| p.split_last()) else {
                 return Some(Binding::Other);
             };
-            let Some(m) = module(parent) else {
+            let Found::Module(m) = resolve(parent) else {
                 return Some(Binding::Other);
             };
             if let Some(item) = declared(m, original) {
@@ -1827,16 +1852,27 @@ impl Places {
             return Some(Binding::Other);
         }
         for path in &block.globs {
-            let Some(m) = module(path) else {
-                return Some(Binding::Other);
+            // A wildcard supplies no binding by itself. Require a matching
+            // exported value before hiding an enclosing local.
+            let item = match resolve(path) {
+                Found::Module(m) => {
+                    let source = &scopes.scopes[m];
+                    if source.uses.contains_key(name)
+                        && (source.exported.contains(name) || scopes.within(scope, m))
+                    {
+                        return Some(Binding::Other);
+                    }
+                    declared(m, name)
+                }
+                Found::Type(TypeRef::Here { end, .. }) => {
+                    variants.get(&end).and_then(|v| v.get(name)).copied()
+                }
+                _ => None,
             };
-            if let Some(item) = declared(m, name) {
+            if let Some(item) = item {
                 if found.replace(item).is_some() {
                     return Some(Binding::Other);
                 }
-            } else if scopes.scopes[m].uses.contains_key(name) || !scopes.scopes[m].globs.is_empty()
-            {
-                return Some(Binding::Other);
             }
         }
         found
@@ -1876,18 +1912,25 @@ impl Places {
                         }
                         // A foreign namesake need not dereference to, or
                         // iterate over, its first type argument.
-                        if let Holder::Pointer(expected) | Holder::Many(expected) = holder {
-                            return match scopes.type_at(scope, &path) {
-                                Some(TypeRef::Elsewhere {
-                                    name,
-                                    module: (super::Root::Crate(root), _),
-                                    ..
-                                }) => name == *expected && STANDARD_CRATES.contains(&root.as_str()),
-                                None => path.len() == 1 && matches!(*expected, "Vec" | "Box"),
-                                _ => false,
-                            };
+                        let known = |expected: &str| match scopes.type_at(scope, &path) {
+                            Some(TypeRef::Elsewhere {
+                                name,
+                                module: (super::Root::Crate(root), _),
+                                ..
+                            }) => name == expected && STANDARD_CRATES.contains(&root.as_str()),
+                            None => path.len() == 1 && matches!(expected, "Vec" | "Box"),
+                            _ => false,
+                        };
+                        match holder {
+                            Holder::Many(name) => known(name),
+                            Holder::Pointer { name, standard } => {
+                                // Preserve ordinary method lookup through external
+                                // wrappers. Only a known pointer proves *p's type.
+                                *standard = known(name);
+                                true
+                            }
+                            _ => true,
                         }
-                        true
                     });
                     held.iter_mut().for_each(|a| resolve(a, scopes));
                     if !standard {
@@ -1957,7 +2000,9 @@ impl Places {
                 if let Some(i) = local.filter(|&i| self.locals[i].scope == at) {
                     return Some(Binding::Local(i));
                 }
-                if let Some(item) = Self::item_at(&self.value_items, scopes, at, name) {
+                if let Some(item) =
+                    Self::item_at(&self.value_items, &self.variant_values, scopes, at, name)
+                {
                     return Some(item);
                 }
                 let block = &scopes.scopes[at];
@@ -2058,10 +2103,22 @@ impl Places {
 
 fn standard_holder(name: &str) -> Option<Holder> {
     match name {
-        "Box" => Some(Holder::Pointer("Box")),
-        "Rc" => Some(Holder::Pointer("Rc")),
-        "Arc" => Some(Holder::Pointer("Arc")),
-        "Pin" => Some(Holder::Pointer("Pin")),
+        "Box" => Some(Holder::Pointer {
+            name: "Box",
+            standard: true,
+        }),
+        "Rc" => Some(Holder::Pointer {
+            name: "Rc",
+            standard: true,
+        }),
+        "Arc" => Some(Holder::Pointer {
+            name: "Arc",
+            standard: true,
+        }),
+        "Pin" => Some(Holder::Pointer {
+            name: "Pin",
+            standard: true,
+        }),
         "Vec" => Some(Holder::Many("Vec")),
         "VecDeque" => Some(Holder::Many("VecDeque")),
         "HashSet" => Some(Holder::Many("HashSet")),

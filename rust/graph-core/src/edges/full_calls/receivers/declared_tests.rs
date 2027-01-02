@@ -7192,3 +7192,81 @@ fn foreign(v: &[Box<dyn Tick>], i: other::Box<usize>) { v[*i].tick(); }
         ]
     );
 }
+
+#[test]
+fn rust_loop_globs_hide_only_matching_values() {
+    let lib = "
+struct Order;
+impl Order { fn settle(&self) {} }
+enum Kind { First, Second }
+enum Hide { item }
+impl Hide { fn settle(&self) {} }
+fn unrelated(o: Order) { use Kind::*; o.settle(); }
+fn closer(item: Order) { use Hide::*; item.settle(); }
+fn outer(o: Order) { let x = o; { use std::io::prelude::*; x.settle(); } }
+fn param(o: Order) { use std::io::*; o.settle(); }
+fn using(v: Vec<Order>) { use Kind::*; for x in v { x.settle(); } }
+fn index(v: &[Order], i: usize) { use Kind::*; v[i].settle(); }
+";
+    check_collection_calls(
+        &[("src/lib.rs", lib)],
+        &[
+            ("closer", "Hide.settle"),
+            ("index", "Order.settle"),
+            ("outer", "Order.settle"),
+            ("param", "Order.settle"),
+            ("unrelated", "Order.settle"),
+            ("using", "Order.settle"),
+        ],
+    );
+}
+
+#[test]
+fn rust_loop_pointer_dispatch_does_not_prove_an_index_target() {
+    let lib = "
+struct Foo;
+impl Foo { fn run(&self) {} }
+fn boxed(x: outside::Box<Foo>) { x.run(); }
+fn arc(x: outside::Arc<Foo>) { x.run(); }
+fn counted(x: outside::Rc<Foo>) { x.run(); }
+fn unknown(xs: &[Foo], i: outside::Arc<usize>) { xs[*i].run(); }
+";
+    check_collection_calls(
+        &[("src/lib.rs", lib)],
+        &[
+            ("arc", "Foo.run"),
+            ("boxed", "Foo.run"),
+            ("counted", "Foo.run"),
+        ],
+    );
+}
+
+#[test]
+fn rust_loop_method_indices_use_the_declared_result() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+struct Cursor(usize);
+impl Cursor {
+    fn position(&self) -> usize { self.0 }
+    fn offset(&self, d: usize) -> usize { self.0 + d }
+    fn nested(&self) -> &Self { self }
+    fn span(&self) -> std::ops::RangeFull { .. }
+}
+fn method(xs: &[Box<dyn Tick>], c: Cursor) { xs[c.position()].tick(); }
+fn arithmetic(xs: &[Box<dyn Tick>], c: Cursor) { xs.get(c.offset(2)+1).unwrap().tick(); }
+fn nested(xs: &[Box<dyn Tick>], c: &Cursor) { xs[c.nested().position()].tick(); }
+fn saved(xs: &[Box<dyn Tick>], c: Cursor) { let i = c.position(); xs[i].tick(); }
+fn text(xs: &[Box<dyn Tick>], s: &str) { xs[s.len()].tick(); }
+fn span(xs: &[Box<dyn Tick>], c: Cursor) { xs[c.span()].tick(); }
+fn unknown(xs: &[Box<dyn Tick>], c: Other) { xs[c.position()].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(found, ["arithmetic", "method", "nested", "saved", "text"]);
+}

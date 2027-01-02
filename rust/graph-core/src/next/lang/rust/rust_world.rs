@@ -329,14 +329,27 @@ impl Val {
     fn deref_index(self) -> Option<Self> {
         // Pin<P> dereferences to P::Target, not P.
         let mut ty = self;
-        while let Self::Held(Holder::Pointer("Pin"), inner) = ty {
+        while let Self::Held(
+            Holder::Pointer {
+                name: "Pin",
+                standard: true,
+            },
+            inner,
+        ) = ty
+        {
             ty = *inner;
         }
         match ty {
             Self::Composite(Shape::Reference { .. } | Shape::Pointer { .. }, items) => {
                 items.first().cloned()
             }
-            Self::Held(Holder::Pointer("Box" | "Rc" | "Arc"), inner) => Some(*inner),
+            Self::Held(
+                Holder::Pointer {
+                    name: "Box" | "Rc" | "Arc",
+                    standard: true,
+                },
+                inner,
+            ) => Some(*inner),
             _ => None,
         }
     }
@@ -395,7 +408,7 @@ impl Val {
                     let Some(next) = inner.first() else { break };
                     current = next;
                 }
-                Self::Held(Holder::Pointer(_), inner) => current = inner,
+                Self::Held(Holder::Pointer { .. }, inner) => current = inner,
                 _ if current != &standard => current = &standard,
                 _ => break,
             }
@@ -439,7 +452,10 @@ impl Val {
         };
         let wrapper = |h: Holder, args: &[Val]| {
             let name = match h {
-                Holder::Pointer(n) | Holder::Maybe(n) | Holder::Many(n) | Holder::Lock(n) => n,
+                Holder::Pointer { name: n, .. }
+                | Holder::Maybe(n)
+                | Holder::Many(n)
+                | Holder::Lock(n) => n,
                 Holder::Cell => "RefCell",
             };
             let path = match name {
@@ -1534,7 +1550,7 @@ impl<'r> Resolver<'r> {
                             continue;
                         };
                         let mut pointers = Vec::new();
-                        while let Ty::Held(Holder::Pointer(pointer), _, held) = ty {
+                        while let Ty::Held(Holder::Pointer { name: pointer, .. }, _, held) = ty {
                             pointers.push(*pointer);
                             let [inner] = held.as_slice() else { break };
                             ty = inner;
@@ -1685,7 +1701,7 @@ impl<'r> Resolver<'r> {
                             }
                             continue;
                         }
-                        Val::Held(Holder::Pointer(name), held) => {
+                        Val::Held(Holder::Pointer { name, .. }, held) => {
                             pointer = Some((
                                 *name,
                                 match &**held {
@@ -2603,7 +2619,7 @@ impl<'r> Resolver<'r> {
         }
         let mut ty = ty;
         let mut skip = false;
-        while let Val::Held(Holder::Pointer(pointer), held) = ty {
+        while let Val::Held(Holder::Pointer { name: pointer, .. }, held) = ty {
             if pointer == DEREF {
                 skip = true;
                 ty = *held;
@@ -2749,7 +2765,9 @@ impl<'r> Resolver<'r> {
                 // Strip only the wrappers declared around Self.
                 for pointer in pointers.into_iter().flatten() {
                     match receiver {
-                        Some(Val::Held(Holder::Pointer(actual), held)) if actual == pointer => {
+                        Some(Val::Held(Holder::Pointer { name: actual, .. }, held))
+                            if actual == pointer =>
+                        {
                             receiver = Some(held)
                         }
                         None => break,
@@ -2838,8 +2856,14 @@ impl<'r> Resolver<'r> {
                     ty = ty.deref_index()?;
                 } else if let Val::Composite(Shape::Reference { .. }, inner) = &ty {
                     ty = inner.first()?.clone();
-                } else if matches!(ty, Val::Held(Holder::Pointer(_), _)) {
-                    ty = Val::Held(Holder::Pointer(DEREF), Box::new(ty));
+                } else if matches!(ty, Val::Held(Holder::Pointer { .. }, _)) {
+                    ty = Val::Held(
+                        Holder::Pointer {
+                            name: DEREF,
+                            standard: false,
+                        },
+                        Box::new(ty),
+                    );
                 }
                 continue;
             }
@@ -2850,7 +2874,7 @@ impl<'r> Resolver<'r> {
             // also accepts a range, so require positive position evidence.
             if let Step::Index(i) = step {
                 let mut collection = &ty;
-                while let Val::Held(Holder::Pointer(_), inner) = collection {
+                while let Val::Held(Holder::Pointer { .. }, inner) = collection {
                     collection = inner;
                 }
                 let deque = matches!(
@@ -2949,7 +2973,7 @@ impl<'r> Resolver<'r> {
         if let Step::Get(name, i) = step {
             // Of the methods of a sequence, these two take a range or an index.
             let mut held = &ty;
-            while let Val::Held(Holder::Pointer(_), inner) = held {
+            while let Val::Held(Holder::Pointer { .. }, inner) = held {
                 held = inner;
             }
             if matches!(
@@ -2973,7 +2997,7 @@ impl<'r> Resolver<'r> {
             }
             return Some((self.returned(file, ty, name, false, None)?, true));
         }
-        while let Val::Held(Holder::Pointer(_), held) = ty {
+        while let Val::Held(Holder::Pointer { .. }, held) = ty {
             ty = held.unborrow();
         }
         match (step, ty.projection()) {
@@ -3023,14 +3047,18 @@ impl<'r> Resolver<'r> {
             .map(|(patterns, scope)| (patterns, scope, ty.clone()));
         ty = ty.unborrow();
         let mut dereferenced = false;
-        while let Val::Held(Holder::Pointer(pointer), held) = ty {
+        while let Val::Held(holder @ Holder::Pointer { name: pointer, .. }, held) = ty {
             if SAME.contains(&name) {
-                let ty = Val::Held(Holder::Pointer(pointer), held);
+                let ty = Val::Held(holder, held);
                 // A reference to what the pointer holds.
                 return Some(match name {
-                    "as_ref" | "as_mut" if pointer != "Pin" => {
-                        Val::Held(Holder::Pointer(DEREF), Box::new(ty))
-                    }
+                    "as_ref" | "as_mut" if pointer != "Pin" => Val::Held(
+                        Holder::Pointer {
+                            name: DEREF,
+                            standard: false,
+                        },
+                        Box::new(ty),
+                    ),
                     _ => ty,
                 });
             }
@@ -3080,6 +3108,9 @@ impl<'r> Resolver<'r> {
                     }
                 }
             }
+        }
+        if matches!(&ty, Val::Primitive(kind, _) if kind == "str") && name == "len" {
+            return Some(Val::Primitive("usize".into(), Vec::new()));
         }
         let ty = ty.projection();
         let (method, given) = match &ty {
