@@ -3,6 +3,55 @@
 //! takes nearly each of these, so that one of them does is no reason to.
 
 use super::visited;
+use ahead::Ahead;
+
+/// Text that counts each look at it. `tokens` has no other way to its bytes, so
+/// a scan that it repeats for every token cannot hide from the tests.
+mod ahead {
+    use super::super::visited;
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Ahead<'a>(&'a [u8]);
+
+    impl<'a> Ahead<'a> {
+        pub fn new(src: &'a [u8]) -> Self {
+            Self(src)
+        }
+
+        pub fn from(self, at: usize) -> Self {
+            Self(&self.0[at..])
+        }
+
+        pub fn first(self) -> Option<u8> {
+            self.bytes().next().copied()
+        }
+
+        pub fn bytes(self) -> impl Iterator<Item = &'a u8> {
+            self.0.iter().inspect(|_| visited(1))
+        }
+
+        pub fn text(self, len: usize) -> &'a [u8] {
+            visited(len);
+            &self.0[..len]
+        }
+
+        pub fn starts_with(self, text: &[u8]) -> bool {
+            visited(text.len());
+            self.0.starts_with(text)
+        }
+
+        /// The end of the first `close` from `from` on, or of everything.
+        pub fn until(self, from: usize, close: &[u8]) -> usize {
+            let rest = &self.0[from..];
+            let end = match rest.windows(close.len()).position(|w| w == close) {
+                Some(i) => i + close.len(),
+                None => rest.len(),
+            };
+            visited(end);
+            from + end
+        }
+    }
+}
 
 struct Token<'a> {
     text: &'a [u8],
@@ -128,36 +177,34 @@ fn slip(text: &[u8]) -> bool {
 }
 
 fn tokens(src: &[u8]) -> Vec<Token<'_>> {
+    let src = Ahead::new(src);
     let (mut tokens, mut at, mut end) = (Vec::new(), 0, 0);
-    while at < src.len() {
-        let rest = &src[at..];
-        let until = |from: usize, close: &[u8]| {
-            let found = rest[from..].windows(close.len()).position(|w| w == close);
-            found.map_or(rest.len(), |i| from + i + close.len())
-        };
-        let (len, skip) = match rest[0] {
+    while let Some(first) = src.from(at).first() {
+        let rest = src.from(at);
+        let (len, skip) = match first {
             c if c.is_ascii_whitespace() => (1, true),
-            b'-' if rest.starts_with(b"--") => (until(2, b"\n"), true),
-            b'/' if rest.starts_with(b"/*") => (until(2, b"*/"), true),
-            b'{' if rest.starts_with(b"{#") => (until(2, b"#}"), true),
-            q @ (b'\'' | b'"' | b'`') => (until(1, &[q]), false),
-            c if in_word(&c) => (rest.iter().take_while(|c| in_word(c)).count(), false),
+            b'-' if rest.starts_with(b"--") => (rest.until(2, b"\n"), true),
+            b'/' if rest.starts_with(b"/*") => (rest.until(2, b"*/"), true),
+            b'{' if rest.starts_with(b"{#") => (rest.until(2, b"#}"), true),
+            q @ (b'\'' | b'"' | b'`') => (rest.until(1, &[q]), false),
+            c if in_word(&c) => (rest.bytes().take_while(|c| in_word(c)).count(), false),
             _ => (1, false),
         };
         if !skip {
             // Only up to the first byte that is not a blank. Reading each line
             // to its end for every token takes the square of its length.
             let inside = || {
-                let line = rest[1..].iter().inspect(|_| visited(1));
-                rest.get(1) == Some(&b' ')
-                    && line
+                let after = rest.from(1);
+                after.first() == Some(b' ')
+                    && after
+                        .bytes()
                         .take_while(|c| **c != b'\n')
                         .any(|c| !c.is_ascii_whitespace())
             };
             tokens.push(Token {
-                text: &rest[..len],
+                text: rest.text(len),
                 touches: at == end && at > 0,
-                inside: rest[0] == b'@' && inside(),
+                inside: first == b'@' && inside(),
             });
             end = at + len;
         }
@@ -456,7 +503,7 @@ mod tests {
             "a LEADING (TRAILING ",
             "FROM a;",
         ] {
-            assert_linear(piece, 4, |text| {
+            assert_linear(piece, 12, |text| {
                 // FROM at the end, so that no mark stops the pass.
                 damaged(format!("SELECT a{text} FROM t").as_bytes());
             });
