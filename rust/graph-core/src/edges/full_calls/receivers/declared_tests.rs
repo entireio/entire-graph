@@ -8429,3 +8429,91 @@ fn pointer(xs: &Box<Vec<Box<dyn Tick>>, Global>) { for x in xs.iter() { x.tick()
         ["direct", "pointer"]
     );
 }
+
+#[test]
+fn rust_loop_adapters_match_the_concrete_iterator_before_projecting_an_item() {
+    let lib = b"
+#[derive(Clone, Copy)] pub struct Item;
+impl Item { pub fn ping(&self) {} }
+pub struct Other;
+impl Other { pub fn ping(&self) {} }
+mod extensions {
+    use std::slice::Iter as View;
+    use crate::{Item, Other};
+    pub trait Change: Sized { fn by_ref(self) -> Vec<Other> { vec![] } }
+    impl Change for View<'_, Item> {}
+    impl<T> Change for std::iter::Take<std::iter::Rev<View<'_, T>>> {}
+    impl Change for std::iter::Copied<View<'_, Item>> {}
+    impl Change for std::vec::IntoIter<Item> {}
+    pub trait Shared { fn by_ref(&self) -> Vec<Other> { vec![] } }
+    impl Shared for std::slice::IterMut<'_, Item> {}
+    pub trait Later { fn rev(&self) -> Vec<Other> { vec![] } }
+    impl Later for View<'_, Item> {}
+    pub trait Borrowed { fn next(&self) -> Option<Other> { None } }
+    impl Borrowed for &mut View<'_, Item> {}
+}
+mod api { pub use crate::extensions::*; }
+fn direct(xs: Vec<Item>) { use api::*; for x in xs.iter().by_ref() { x.ping(); } }
+fn saved(xs: &[Item]) { use api::Change as _; let it = xs.iter(); for x in it.by_ref() { x.ping(); } }
+fn chain(xs: &[Item]) { use api::*; for x in xs.iter().rev().take(1).by_ref() { x.ping(); } }
+fn changed(xs: &[Item]) { use api::*; for x in xs.iter().copied().by_ref() { x.ping(); } }
+fn owned(xs: Vec<Item>) { use api::*; for x in IntoIterator::into_iter(xs).by_ref() { x.ping(); } }
+fn shared(xs: &mut [Item]) { use api::*; for x in xs.iter_mut().by_ref() { x.ping(); } }
+fn plain(xs: &[Item]) { for x in xs.iter().by_ref().rev().take(1).copied() { x.ping(); } }
+fn later(xs: &[Item]) { use api::*; for x in xs.iter().rev().by_ref() { x.ping(); } }
+fn separate(xs: &[Item]) { use api::*; for x in xs.iter().cloned().by_ref() { x.ping(); } }
+fn named(mut it: std::slice::Iter<'_, Item>) { for x in it.by_ref() { x.ping(); } }
+fn after_ref(xs: &[Item]) { use api::Borrowed; xs.iter().by_ref().next().unwrap().ping(); }
+fn last(xs: &[Item]) { xs.iter().rev().last().unwrap().ping(); }
+fn pairs(xs: &[Item]) { use api::*; for (_,x) in xs.iter().enumerate().by_ref() { x.ping(); } }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Item.ping@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "after_ref",
+            "last",
+            "later",
+            "named",
+            "pairs",
+            "plain",
+            "separate"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_method_priority_also_guards_adapter_results_used_as_indices() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+mod ext {
+    use std::ops::RangeFull;
+    pub trait Change: Sized {
+        fn next(self) -> Option<&'static RangeFull> { Some(&..) }
+        fn len(self) -> RangeFull { .. }
+        fn clone(self) -> Vec<&'static RangeFull> { vec![] }
+    }
+    impl Change for std::slice::Iter<'_, usize> {}
+    pub trait Wrap: Sized { fn as_ref(self) -> Option<&'static RangeFull> { Some(&..) } }
+    impl Wrap for Option<usize> {}
+}
+fn next(xs: &[Box<dyn Tick>], ids: &[usize]) { use ext::*; xs[*ids.iter().next().unwrap()].tick(); }
+fn len(xs: &[Box<dyn Tick>], ids: &[usize]) { use ext::*; xs[ids.iter().len()].tick(); }
+fn cloned(xs: &[Box<dyn Tick>], ids: &[usize]) { use ext::*; for i in ids.iter().clone() { xs[*i].tick(); } }
+fn wrapper(xs: &[Box<dyn Tick>], i: Option<usize>) { use ext::*; xs[*i.as_ref().unwrap()].tick(); }
+fn ordinary(xs: &[Box<dyn Tick>], ids: &[usize]) { xs[*ids.iter().next().unwrap()].tick(); }
+fn size(xs: &[Box<dyn Tick>], ids: &[usize]) { xs[ids.iter().len()].tick(); }
+fn borrowed(xs: &[Box<dyn Tick>], i: Option<usize>) { xs[*i.as_ref().unwrap()].tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        ["borrowed", "ordinary", "size"]
+    );
+}

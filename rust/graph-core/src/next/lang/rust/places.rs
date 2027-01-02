@@ -1016,6 +1016,9 @@ pub(crate) struct Places {
     tails: HashMap<usize, Index>,
     value_items: HashMap<usize, HashMap<String, ValueItem>>,
     variant_values: HashMap<usize, HashMap<String, Binding>>,
+    // Derive the method index from the actual dot calls. New projections
+    // must participate in lookup without a second list of method names.
+    pub(crate) projected_calls: HashSet<String>,
     pub(crate) iterator_scopes: HashMap<usize, IteratorScope>,
     declarations: Vec<Declaration>,
     /// Trait and nominal defaults in argument syntax, keyed by declaration end.
@@ -2140,9 +2143,8 @@ impl Places {
                 let base = f.field(b"value")?;
                 let name = raw_text(f.field(b"field")?, src)?;
                 let args = n.field(b"arguments")?.children();
-                if collection_method(&name).is_some() || integer_method(&name).is_some() {
-                    self.iterator_scopes.entry(cx.scope).or_default();
-                }
+                self.projected_calls.insert(name.clone());
+                self.iterator_scopes.entry(cx.scope).or_default();
                 let step = match (name.as_str(), args.as_slice()) {
                     ("get" | "get_mut", [slot]) => {
                         Step::Get(name, subscript(self, *slot), cx.scope)
@@ -2786,9 +2788,9 @@ impl Places {
                 .traits
                 .iter()
                 .filter(|t| {
-                    t.methods.iter().any(|(name, _, _)| {
-                        collection_method(name).is_some() || integer_method(name).is_some()
-                    })
+                    t.methods
+                        .iter()
+                        .any(|(name, _, _)| self.projected_calls.contains(name))
                 })
                 .map(|t| (t.end, t))
                 .collect();
