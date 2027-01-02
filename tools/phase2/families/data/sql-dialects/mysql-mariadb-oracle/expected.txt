@@ -1,0 +1,12 @@
+# Checked against sql/sql_yacc.yy, sql/sql_lex.cc and client/mysql.cc of MariaDB/server at a31c18c2029a. Only CALLS and USES_TYPE edges are listed.
+table orders
+module shop
+function shop.helper
+function shop.total
+module shop
+function shop.helper
+function shop.total
+function run
+CALLS shop.total -> shop.helper
+CALLS run -> shop.total
+USES_TYPE shop.helper -> orders

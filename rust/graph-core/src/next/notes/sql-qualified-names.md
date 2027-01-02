@@ -169,6 +169,7 @@ keeps its edge in all lookup steps.
 | Dialects | List |
 |---|---|
 | PostgreSQL | `sql/postgresql_names.txt`: what new databases of 13.2 and 18.4 hold in `pg_catalog`, and the keywords that cannot name a function, such as `trim`. It keeps the names that only one of them has apart. The versions between were not read |
+| MySQL, MariaDB | `@native` and `@function` in `sql/mysql.rules`. No tables. A function of the system wins even over one in the routine's own database (mysql `sql_yacc.yy`, at `is_native_function`). But the list joins both servers and all versions, and `nvl` is only in MariaDB. So a name on it is never `exact`, and keeps its edge |
 | CockroachDB, Redshift, undetermined | none of their own. A name in the lists above is never `exact`, but keeps its edge |
 | all others | none in the repository, so a function of the system can look like one of the repository. That edge is `name_only` in the last two steps, and can be `exact` in the earlier ones. In Transact-SQL a scalar function needs its schema, and the reader leaves out the others |
 

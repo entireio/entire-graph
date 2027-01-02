@@ -337,6 +337,9 @@ The names are those on the branches of this trail on 1 January 2027.
   `tables: Some(|src| TableSites { sites: references(src), ..TableSites::default() })`.
 - **PostgreSQL and SQLite.** Done, and an example to follow. `pipeline` gives
   their `PIPELINE`, and each `RULES` has `tables: Some(sites)`.
+- **MySQL and MariaDB.** `pipeline` gives `&mysql::MYSQL` and `&mysql::MARIADB`,
+  `rules` gives `MYSQL_RULES` and `MARIADB_RULES`. No `tables` hook: the grammar
+  reads the projected text through `inline_data`.
 
 `prepared(src, dialect, in_do_block)` is now `prepare(src, dialect)`. The two
 `cfg_attr(..., expect(dead_code))` kinds on the workers' functions and the one on

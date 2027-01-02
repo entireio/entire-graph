@@ -1,0 +1,20 @@
+# Checked against sql/sql_yacc.yy, sql/sql_lex.cc and client/mysql.cc of mysql/mysql-server at 4573da3722ad. Only CALLS and USES_TYPE edges are listed.
+table orders
+table audit_log
+table queue
+function tax
+function label_of
+function shop.note
+function run
+function only_call
+function metaphon
+CALLS shop.note -> label_of
+CALLS run -> tax
+CALLS run -> shop.note
+CALLS only_call -> run
+CALLS file -> run
+USES_TYPE shop.note -> audit_log
+USES_TYPE shop.note -> queue
+USES_TYPE run -> orders
+USES_TYPE run -> queue
+USES_TYPE run -> audit_log

@@ -1,0 +1,853 @@
+# The statements of MySQL and MariaDB, written from sql/sql_yacc.yy of both.
+# notes/sql-mysql.md names the rule of the server behind each part.
+#
+# A line starts a rule, an indented line continues it. The first choice that
+# matches wins, and nothing that matched is tried again in another way.
+#   UPPER   a keyword             'x'     a symbol
+#   x%      x, separated by ,     [x]     optional
+#   {x}     any number of x       !x &x   x does not follow, x follows
+#   <k x>   record x as k         ?m ?o   MariaDB, its Oracle mode
+#   ?d      not the Oracle mode   ?y      MySQL
+#   ?s      MariaDB, and the file says so, for what would hide a typing error
+#   ^       no other choice fits once the parts before it matched
+# A rule with * keeps its result for each position. The words in lower case
+# that are no rule are kinds of tokens.
+
+
+# Words that cannot be a name without quotes, from sql/lex.h and sql_yacc.yy
+@reserved ADD ALL ALTER ANALYZE AND AS ASC ASENSITIVE BEFORE BETWEEN BIGINT BINARY BLOB
+@reserved BOTH BY CALL CASCADE CASE CHANGE CHAR CHARACTER CHECK COLLATE COLUMN CONDITION
+@reserved CONSTRAINT CONTINUE CONVERT CREATE CROSS CUME_DIST CURRENT_DATE CURRENT_TIME
+@reserved CURRENT_TIMESTAMP CURRENT_USER CURSOR DATABASES DAY_HOUR DAY_MICROSECOND
+@reserved DAY_MINUTE DAY_SECOND DEC DECIMAL DECLARE DEFAULT DELAYED DELETE DENSE_RANK DESC
+@reserved DESCRIBE DETERMINISTIC DISTINCT DISTINCTROW DIV DOUBLE DROP DUAL EACH ELSE
+@reserved ENCLOSED ESCAPED EXCEPT EXISTS EXIT EXPLAIN FALSE FETCH FIRST_VALUE FLOAT
+@reserved FLOAT4 FLOAT8 FOR FORCE FOREIGN FROM FULLTEXT GRANT GROUP HAVING HIGH_PRIORITY
+@reserved HOUR_MICROSECOND HOUR_MINUTE HOUR_SECOND IF IGNORE IN INDEX INFILE INNER INOUT
+@reserved INSENSITIVE INSERT INT INT1 INT2 INT3 INT4 INT8 INTEGER INTERSECT INTERVAL INTO
+@reserved IS ITERATE JOIN KEY KEYS KILL LAG LEAD LEADING LEAVE LEFT LIKE LIMIT LINEAR
+@reserved LINES LOAD LOCALTIME LOCALTIMESTAMP LOCK LONG LONGBLOB LONGTEXT LOOP
+@reserved LOW_PRIORITY MATCH MAXVALUE MEDIUMBLOB MEDIUMINT MEDIUMTEXT MIDDLEINT
+@reserved MINUTE_MICROSECOND MINUTE_SECOND MOD MODIFIES NATURAL NOT NO_WRITE_TO_BINLOG
+@reserved NTH_VALUE NTILE NULL NUMERIC ON OPTIMIZE OPTIONALLY OR ORDER OUT OUTER OUTFILE
+@reserved OVER PARTITION PERCENT_RANK PRECISION PRIMARY PROCEDURE PURGE RANGE RANK READ
+@reserved READS READ_WRITE REAL RECURSIVE REFERENCES REGEXP RELEASE RENAME REPEAT REPLACE
+@reserved REQUIRE RESIGNAL RESTRICT RETURN REVOKE RIGHT RLIKE ROWS SCHEMAS
+@reserved SECOND_MICROSECOND SELECT SENSITIVE SEPARATOR SET SHOW SIGNAL SMALLINT SPATIAL
+@reserved SPECIFIC SQL SQLEXCEPTION SQLSTATE SQLWARNING SQL_BIG_RESULT SQL_CALC_FOUND_ROWS
+@reserved SQL_SMALL_RESULT SSL STARTING STRAIGHT_JOIN TABLE TERMINATED THEN TINYBLOB
+@reserved TINYINT TINYTEXT TO TRAILING TRIGGER TRUE UNDO UNION UNIQUE UNLOCK UNSIGNED
+@reserved UPDATE USAGE USE USING UTC_DATE UTC_TIME UTC_TIMESTAMP VALUES VARBINARY VARCHAR
+@reserved VARCHARACTER VARYING WHEN WHERE WHILE WITH WRITE XOR YEAR_MONTH ZEROFILL
+@mysql ACCESSIBLE CUBE DATABASE EMPTY EXTERNAL FUNCTION GENERATED GET GROUPING GROUPS
+@mysql IO_AFTER_GTIDS IO_BEFORE_GTIDS JSON_TABLE LAST_VALUE LATERAL LIBRARY OF
+@mysql OPTIMIZER_COSTS OPTION QUALIFY ROW ROW_NUMBER SCHEMA STORED SYSTEM TABLESAMPLE
+@mysql VIRTUAL WINDOW
+@mariadb ANY_VALUE BIT_AND BIT_OR BIT_XOR CAST CONVERSION COUNT CURDATE CURRENT_PATH
+@mariadb CURRENT_ROLE CURTIME DATE_ADD DATE_SUB DELETE_DOMAIN_ID DENY DO_DOMAIN_IDS
+@mariadb EXTRACT GROUP_CONCAT IGNORE_DOMAIN_IDS JSON_ARRAYAGG JSON_OBJECTAGG MAX MEDIAN
+@mariadb MID MIN NOW PAGE_CHECKSUM PARSE_VCOL_EXPR PERCENTILE_CONT PERCENTILE_DISC PORTION
+@mariadb POSITION REF_SYSTEM_ID RETURNING SQL_AFTER_GTIDS SQL_BEFORE_GTIDS
+@mariadb STATS_AUTO_RECALC STATS_PERSISTENT STATS_SAMPLE_PAGES STD STDDEV STDDEV_POP
+@mariadb STDDEV_SAMP ST_COLLECT SUBSTR SUBSTRING SUM TO_DATE TRIM VARIANCE VAR_POP
+@mariadb VAR_SAMP VECTOR
+
+# Of those, the ones that MariaDB reserves just before a parenthesis
+@function ADDDATE ANY_VALUE BIT_AND BIT_OR BIT_XOR CAST COUNT CUME_DIST CURDATE CURTIME
+@function DATE_ADD DATE_SUB DENSE_RANK EXTRACT FIRST_VALUE GROUP_CONCAT JSON_ARRAYAGG
+@function JSON_OBJECTAGG LAG LEAD MAX MEDIAN MID MIN NOW NTH_VALUE NTILE PERCENTILE_CONT
+@function PERCENTILE_DISC PERCENT_RANK POSITION RANK STD STDDEV STDDEV_POP STDDEV_SAMP
+@function ST_COLLECT SUBDATE SUBSTR SUBSTRING SUM TO_DATE TRIM TRIM_ORACLE VARIANCE VAR_POP
+@function VAR_SAMP
+
+@default ELSEIF
+
+# The Oracle mode reserves these as well
+@oracle ELSIF GOTO MINUS RAISE ROWNUM
+
+@reserved \N
+
+# Built-in functions, from sql/item_create.cc. Their arguments take no alias
+@native ABS ACOS ADDTIME ADD_MONTHS AES_DECRYPT AES_ENCRYPT ANY_VALUE AREA ASBINARY ASIN
+@native ASTEXT ASWKB ASWKT ATAN ATAN2 BENCHMARK BIN BINLOG_GTID_POS BIN_TO_UUID BIT_COUNT
+@native BIT_LENGTH BOUNDARY BUFFER CAN_ACCESS_COLUMN CAN_ACCESS_DATABASE CAN_ACCESS_EVENT
+@native CAN_ACCESS_RESOURCE_GROUP CAN_ACCESS_ROUTINE CAN_ACCESS_TABLE CAN_ACCESS_TRIGGER
+@native CAN_ACCESS_USER CAN_ACCESS_VIEW CEIL CEILING CENTROID CHARACTER_LENGTH CHAR_LENGTH
+@native CHR COALESCE COERCIBILITY COLLATION COLUMN_CHECK COLUMN_EXISTS COLUMN_JSON
+@native COLUMN_LIST COMPRESS CONCAT CONCAT_OPERATOR_ORACLE CONCAT_WS CONNECTION_ID CONTAINS
+@native CONV CONVERT_CPU_ID_MASK CONVERT_TZ CONVEXHULL COS COT COVEREDBY CRC32 CRC32C
+@native CROSSES CURRENT_ROLE CURRENT_ROLE_IN CURRENT_USER_IN DATABASE DATEDIFF DATE_FORMAT
+@native DAYNAME DAYOFMONTH DAYOFWEEK DAYOFYEAR DECODE DECODE_HISTOGRAM DECODE_ORACLE DEGREES
+@native DIMENSION DISJOINT ELT ENCODE ENCRYPT ENDPOINT ENVELOPE EQUALS ETAG EXP EXPORT_SET
+@native EXTERIORRING EXTRACTVALUE FIELD FIND_IN_SET FLOOR FORMAT FORMAT_BYTES
+@native FORMAT_PICO_TIME FOUND_ROWS FROM_BASE64 FROM_DAYS FROM_UNIXTIME FROM_VECTOR GEOHASH
+@native GEOMCOLLFROMTEXT GEOMCOLLFROMWKB GEOMETRYCOLLECTIONFROMTEXT
+@native GEOMETRYCOLLECTIONFROMWKB GEOMETRYFROMTEXT GEOMETRYFROMWKB GEOMETRYN GEOMETRYTYPE
+@native GEOMFROMTEXT GEOMFROMWKB GET_DD_COLUMN_PRIVILEGES GET_DD_CREATE_OPTIONS
+@native GET_DD_INDEX_PRIVATE_DATA GET_DD_INDEX_SUB_PART_LENGTH GET_DD_PROPERTY_KEY_VALUE
+@native GET_DD_SCHEMA_OPTIONS GET_DD_TABLESPACE_PRIVATE_DATA GET_JDV_PROPERTY_KEY_VALUE
+@native GET_LOCK GLENGTH GREATEST GTID_SUBSET GTID_SUBTRACT HEX ICU_VERSION IFNULL
+@native INET6_ATON INET6_NTOA INET_ATON INET_NTOA INSTR INTERIORRINGN INTERSECTS ISCLOSED
+@native ISEMPTY ISNULL ISRING ISSIMPLE ISVALID IS_FREE_LOCK IS_IPV4 IS_IPV4_COMPAT
+@native IS_IPV4_MAPPED IS_IPV6 IS_USED_LOCK IS_UUID IS_VISIBLE_DD_OBJECT JSON_ARRAY
+@native JSON_ARRAY_APPEND JSON_ARRAY_INSERT JSON_ARRAY_INTERSECT JSON_COMPACT JSON_CONTAINS
+@native JSON_CONTAINS_PATH JSON_DEPTH JSON_DETAILED JSON_EQUALS JSON_EXISTS JSON_EXTRACT
+@native JSON_INSERT JSON_KEYS JSON_KEY_VALUE JSON_LENGTH JSON_LOOSE JSON_MERGE
+@native JSON_MERGE_PATCH JSON_MERGE_PRESERVE JSON_NORMALIZE JSON_OBJECT
+@native JSON_OBJECT_FILTER_KEYS JSON_OBJECT_TO_ARRAY JSON_OVERLAPS JSON_PRETTY JSON_QUERY
+@native JSON_QUOTE JSON_REMOVE JSON_REPLACE JSON_SCHEMA_VALID JSON_SCHEMA_VALIDATION_REPORT
+@native JSON_SEARCH JSON_SET JSON_STORAGE_FREE JSON_STORAGE_SIZE JSON_TYPE JSON_UNQUOTE
+@native JSON_VALID JSON_VALUE KDF LAST_DAY LAST_INSERT_ID LATFROMGEOHASH LCASE LEAST LENGTH
+@native LENGTHB LIKE_RANGE_MAX LIKE_RANGE_MIN LINEFROMTEXT LINEFROMWKB LINESTRINGFROMTEXT
+@native LINESTRINGFROMWKB LN LOAD_FILE LOCATE LOG LOG10 LOG2 LONGFROMGEOHASH LOWER LPAD
+@native LPAD_ORACLE LTRIM LTRIM_ORACLE MAKEDATE MAKETIME MAKE_SET MASTER_GTID_WAIT
+@native MASTER_POS_WAIT MBRCONTAINS MBRCOVEREDBY MBRCOVERS MBRDISJOINT MBREQUAL MBREQUALS
+@native MBRINTERSECTS MBROVERLAPS MBRTOUCHES MBRWITHIN MD5 MICROSECOND MLINEFROMTEXT
+@native MLINEFROMWKB MOD MONTHNAME MONTHS_BETWEEN MPOINTFROMTEXT MPOINTFROMWKB MPOLYFROMTEXT
+@native MPOLYFROMWKB MULTILINESTRINGFROMTEXT MULTILINESTRINGFROMWKB MULTIPOINTFROMTEXT
+@native MULTIPOINTFROMWKB MULTIPOLYGONFROMTEXT MULTIPOLYGONFROMWKB NAME_CONST
+@native NATURAL_SORT_KEY NULLIF NUMGEOMETRIES NUMINTERIORRINGS NUMPOINTS NVL NVL2 OCT
+@native OCTET_LENGTH OLD_PASSWORD ORD OVERLAPS PASSWORD PERIOD_ADD PERIOD_DIFF PI
+@native POINTFROMGEOHASH POINTFROMTEXT POINTFROMWKB POINTN POINTONSURFACE POLYFROMTEXT
+@native POLYFROMWKB POLYGONFROMTEXT POLYGONFROMWKB POW POWER PS_CURRENT_THREAD_ID
+@native PS_THREAD_ID QUARTER QUOTE RADIANS RAND RANDOM_BYTES REGEXP_INSTR REGEXP_LIKE
+@native REGEXP_REPLACE REGEXP_SUBSTR RELEASE_ALL_LOCKS RELEASE_LOCK REMOVE_DD_PROPERTY_KEY
+@native REPLACE_ORACLE REVERSE ROLES_GRAPHML ROUND ROW_COUNT RPAD RPAD_ORACLE RTRIM
+@native RTRIM_ORACLE SCHEMA SCHEMAS SEC_TO_TIME SFORMAT SHA SHA1 SHA2 SIGN SIMPLIFY SIN
+@native SLEEP SOUNDEX SOURCE_POS_WAIT SPACE SQRT SRID STARTPOINT STATEMENT_DIGEST
+@native STATEMENT_DIGEST_TEXT STRCMP STRING_TO_VECTOR STR_TO_DATE ST_AREA ST_ASBINARY
+@native ST_ASGEOJSON ST_ASTEXT ST_ASWKB ST_ASWKT ST_BOUNDARY ST_BUFFER ST_BUFFER_STRATEGY
+@native ST_CENTROID ST_CONTAINS ST_CONVEXHULL ST_COVEREDBY ST_CROSSES ST_DIFFERENCE
+@native ST_DIMENSION ST_DISJOINT ST_DISTANCE ST_DISTANCE_SPHERE ST_ENDPOINT ST_ENVELOPE
+@native ST_EQUALS ST_EXTERIORRING ST_FRECHETDISTANCE ST_GEOHASH ST_GEOMCOLLFROMTEXT
+@native ST_GEOMCOLLFROMTXT ST_GEOMCOLLFROMWKB ST_GEOMETRYCOLLECTIONFROMTEXT
+@native ST_GEOMETRYCOLLECTIONFROMWKB ST_GEOMETRYFROMTEXT ST_GEOMETRYFROMWKB ST_GEOMETRYN
+@native ST_GEOMETRYTYPE ST_GEOMFROMGEOJSON ST_GEOMFROMTEXT ST_GEOMFROMWKB ST_GIS_DEBUG
+@native ST_HAUSDORFFDISTANCE ST_INTERIORRINGN ST_INTERSECTION ST_INTERSECTS ST_ISCLOSED
+@native ST_ISEMPTY ST_ISRING ST_ISSIMPLE ST_ISVALID ST_LATFROMGEOHASH ST_LATITUDE ST_LENGTH
+@native ST_LINEFROMTEXT ST_LINEFROMWKB ST_LINEINTERPOLATEPOINT ST_LINEINTERPOLATEPOINTS
+@native ST_LINESTRINGFROMTEXT ST_LINESTRINGFROMWKB ST_LONGFROMGEOHASH ST_LONGITUDE
+@native ST_MAKEENVELOPE ST_MLINEFROMTEXT ST_MLINEFROMWKB ST_MPOINTFROMTEXT ST_MPOINTFROMWKB
+@native ST_MPOLYFROMTEXT ST_MPOLYFROMWKB ST_MULTILINESTRINGFROMTEXT
+@native ST_MULTILINESTRINGFROMWKB ST_MULTIPOINTFROMTEXT ST_MULTIPOINTFROMWKB
+@native ST_MULTIPOLYGONFROMTEXT ST_MULTIPOLYGONFROMWKB ST_NUMGEOMETRIES ST_NUMINTERIORRING
+@native ST_NUMINTERIORRINGS ST_NUMPOINTS ST_OVERLAPS ST_POINTATDISTANCE ST_POINTFROMGEOHASH
+@native ST_POINTFROMTEXT ST_POINTFROMWKB ST_POINTN ST_POINTONSURFACE ST_POLYFROMTEXT
+@native ST_POLYFROMWKB ST_POLYGONFROMTEXT ST_POLYGONFROMWKB ST_RELATE ST_SIMPLIFY ST_SRID
+@native ST_STARTPOINT ST_SWAPXY ST_SYMDIFFERENCE ST_TOUCHES ST_TRANSFORM ST_UNION
+@native ST_VALIDATE ST_WITHIN ST_X ST_Y SUBSTRING_INDEX SUBSTR_ORACLE SUBTIME TAN TIMEDIFF
+@native TIME_FORMAT TIME_TO_SEC TOUCHES TO_BASE64 TO_CHAR TO_DAYS TO_NUMBER TO_SECONDS
+@native TO_VECTOR TRUNC UCASE UNCOMPRESS UNCOMPRESSED_LENGTH UNHEX UNIX_TIMESTAMP UPDATEXML
+@native UPPER UUID UUID_SHORT UUID_TO_BIN VALIDATE VALIDATE_PASSWORD_STRENGTH VECTOR_DIM
+@native VECTOR_TO_STRING VEC_DISTANCE VEC_DISTANCE_COSINE VEC_DISTANCE_EUCLIDEAN
+@native VEC_FROMTEXT VEC_TOTEXT VERSION VERSION_WITH_UPDATE WAIT_FOR_EXECUTED_GTID_SET WEEK
+@native WEEKDAY WEEKOFYEAR WITHIN WSREP_LAST_SEEN_GTID WSREP_LAST_WRITTEN_GTID
+@native WSREP_SYNC_WAIT_UPTO_GTID X XXH3 XXH32 Y YEARWEEK
+
+# Words that the lexer of the servers reads as the first one of the line
+@same COLUMNS FIELDS
+@same NULL \N
+@same ANY SOME
+@same INT INTEGER INT4
+@same BIGINT INT8
+@same MEDIUMINT MIDDLEINT INT3
+@same SMALLINT INT2
+@same TINYINT INT1
+@same CHAR CHARACTER
+@same VARCHAR VARCHARACTER
+@same DECIMAL DEC
+@same DOUBLE FLOAT8
+@same FLOAT FLOAT4
+@same CURDATE CURRENT_DATE
+@same CURTIME CURRENT_TIME
+@same NOW CURRENT_TIMESTAMP LOCALTIME LOCALTIMESTAMP
+@same DATABASE SCHEMA
+@same DATABASES SCHEMAS
+@same DESCRIBE EXPLAIN
+@same DISTINCT DISTINCTROW
+@same REGEXP RLIKE
+@same SUBSTRING SUBSTR MID
+@same GEOMETRYCOLLECTION GEOMCOLLECTION
+@same SLAVE REPLICA
+@same SLAVES REPLICAS
+@same RELAY_THREAD IO_THREAD
+@same SECOND SQL_TSI_SECOND
+@same MINUTE SQL_TSI_MINUTE
+@same HOUR SQL_TSI_HOUR
+@same DAY SQL_TSI_DAY
+@same WEEK SQL_TSI_WEEK
+@same MONTH SQL_TSI_MONTH
+@same QUARTER SQL_TSI_QUARTER
+@same YEAR SQL_TSI_YEAR
+
+top = (block_statement | definition | statement) end
+# No body can define one of these
+# The text of one routine in a package
+part = (member | member_o) end
+definition = create_routine | create_package | create_trigger | create_event
+
+# After an error the reader goes on with these
+resume = body | query | FROM reference% | (JOIN | STRAIGHT_JOIN) factor
+block_statement = ?m (control | labelled | BEGIN NOT ATOMIC block_rest)
+  | ?o (BEGIN block_rest | DECLARE declarations_o BEGIN block_rest)
+
+statement = update | delete | maintenance | explain | query | insert | replace | create | alter
+  | drop | truncate | load | call | set | show | do | handler | prepare
+  | execute | deallocate | transaction | lock_tables | grant | revoke
+  | replication | server | xa | signal | diagnostics | other
+
+# Queries
+
+*subquery = '(' query ')'
+query = <scope [with] operands tail>
+*with = WITH [<recursive RECURSIVE>] cte%
+cte = <cte ident [columns] AS subquery> [?m CYCLE ident% RESTRICT]
+columns = '(' ident% ')'
+operands = operand {set_operator operand}
+set_operator = (UNION | EXCEPT | INTERSECT | ?o MINUS) [ALL | DISTINCT]
+operand = subquery | select | VALUES (?y ROW row | ?m row)% | TABLE <read table>
+row = '(' [value%] ')'
+value = DEFAULT !'(' | ?m IGNORE | expr
+tail = [order] [limit] {lock | into | procedure}
+order = ORDER BY (expr [ASC | DESC])%
+limit = LIMIT ROWS EXAMINED limit_value
+  | LIMIT limit_value [(',' | OFFSET) limit_value] [ROWS EXAMINED limit_value] | fetch
+fetch = [OFFSET limit_value (ROW | ROWS)] FETCH (FIRST | NEXT) [!(ROW | ROWS) limit_value] (ROW | ROWS)
+    (ONLY | WITH TIES)
+  | OFFSET limit_value (ROW | ROWS)
+limit_value = number | '?' | param | !ROWS column
+lock = FOR (UPDATE | SHARE) [OF wild_table%] [wait] | LOCK IN SHARE MODE [wait]
+wait = SKIP LOCKED | NOWAIT | WAIT number
+procedure = PROCEDURE ident '(' [expr%] ')'
+into = INTO (OUTFILE outfile | DUMPFILE string | target%)
+target = variable | ident '(' expr ')' ['.' ident] | column | string
+outfile = WITH PARAMETERS json | [URL | URI] string
+  {charset_option | FORMAT word | COMPRESSION word | HEADER (ON | OFF)} [fields] [lines]
+json = string | '{' {!'}' any} '}'
+fields = COLUMNS field {field}
+field = [OPTIONALLY] ENCLOSED BY text | NOT ENCLOSED | (TERMINATED | ESCAPED) BY text
+  | (DATE | TIME | DATETIME) FORMAT text | NULL AS text | EMPTY VALUE text
+lines = LINES (TERMINATED | STARTING) BY text {(TERMINATED | STARTING) BY text}
+text = string | number
+
+select = SELECT ^ {select_option} items [into] [FROM tables] [WHERE expr] [GROUP BY group]
+  [HAVING expr] [WINDOW (ident AS window)%] [QUALIFY expr]
+select_option = ALL | DISTINCT | UNIQUE | STRAIGHT_JOIN | HIGH_PRIORITY | SQL_SMALL_RESULT
+  | SQL_BIG_RESULT | SQL_BUFFER_RESULT | SQL_CALC_FOUND_ROWS | SQL_NO_CACHE !(FROM | ',')
+  | SQL_CACHE !(FROM | ',')
+items = ('*' | item) {',' item}
+item = ident '.' ('*' | ident '.' '*') | expr [alias]
+alias = AS (ident | string) | ident | string
+group = (ROLLUP | CUBE) '(' expr% ')' | GROUPING SETS '(' ('(' [expr%] ')')% ')'
+  | (expr [ASC | DESC])% [WITH (ROLLUP | CUBE)]
+
+tables = DUAL | reference%
+reference = factor {join}
+join = NATURAL ([INNER | (LEFT | RIGHT) [OUTER]] JOIN | ?m STRAIGHT_JOIN) factor
+  | (LEFT | RIGHT) [OUTER] JOIN reference condition
+  | ([INNER | CROSS] JOIN | STRAIGHT_JOIN) reference [condition]
+condition = ON !(DUPLICATE KEY) expr | USING columns
+factor = [LATERAL] subquery [system_time] derived_alias | '(' reference% ')'
+  | '{' ident reference '}' | json_table | <read table> table_suffix
+derived_alias = [AS | '='] table_alias [columns] | ?o
+table_alias = !(OFFSET | WINDOW | PORTION) ident
+table_suffix = [partition_list] [portion] [system_time] [[AS | '='] <as table_alias>] {hint}
+  [partition_list] [TABLESAMPLE (SYSTEM | BERNOULLI) '(' (number | variable | '?') ')']
+partition_list = PARTITION '(' ident% ')'
+hint = (USE | FORCE | IGNORE) (INDEX | KEY) [FOR (JOIN | (ORDER | GROUP) BY)]
+  '(' [(ident | PRIMARY)%] ')'
+portion = FOR PORTION OF ident FROM bits TO bits
+system_time = FOR SYSTEM_TIME (ALL | AS OF moment | BETWEEN moment AND moment
+  | FROM moment TO moment)
+moment = (TRANSACTION | TIMESTAMP) bits | bits
+json_table = JSON_TABLE '(' expr ',' literal json_columns ')' [[AS] table_alias]
+json_columns = COLUMNS '(' json_column% ')'
+json_column = NESTED [PATH] literal json_columns | ident FOR ORDINALITY
+  | ident type [COLLATE charset] [EXISTS | FORMAT JSON] PATH literal {on_empty}
+on_empty = (ERROR | NULL | DEFAULT signed) ON (EMPTY | ERROR)
+
+# A name takes the words that the servers do not reserve
+table = ident ['.' ident] | ?s '.' ident
+wild_table = ident {'.' ident} ['.' '*']
+column = ident ['.' ident ['.' ident]] | '.' ident ['.' ident]
+routine = ident ['.' ident]
+
+# Expressions
+
+expr = {prefix} primary {logical {prefix} primary | infix}
+logical = OR | AND | XOR | '||' | '&&'
+prefix = NOT | sign
+sign = '+' !interval | '-' !interval | '~' | '!' | BINARY
+bits = {sign} primary {operator}
+operator = ('+' | '-') interval | operation {sign} primary
+operation = '+' | '-' | '*' | '/' | '%' | DIV | MOD | '^' | '|' | '&' | '<<' | '>>' | '||'
+infix = operator | compare (ANY | ALL) subquery | compare {sign} primary
+  | IS [NOT] (NULL | TRUE | FALSE | UNKNOWN | ?m JSON [VALUE | ARRAY | OBJECT | SCALAR]
+    [(WITH | WITHOUT) UNIQUE [KEYS]])
+  | [NOT] IN (subquery | '(' expr% ')') | [NOT] BETWEEN bits AND bits
+  | [NOT] LIKE bits [ESCAPE bits] | [NOT] REGEXP bits | SOUNDS LIKE bits
+  | MEMBER [OF] '(' expr ')'
+compare = '=' | '<=>' | '<' | '>' | '<=' | '>=' | '<>' | '!='
+interval = INTERVAL expr unit
+unit = MICROSECOND | SECOND | MINUTE | HOUR | DAY | WEEK | MONTH | QUARTER | YEAR
+  | SECOND_MICROSECOND | MINUTE_MICROSECOND | MINUTE_SECOND | HOUR_MICROSECOND
+  | HOUR_SECOND | HOUR_MINUTE | DAY_MICROSECOND | DAY_SECOND | DAY_MINUTE | DAY_HOUR
+  | YEAR_MONTH
+
+primary = atom {COLLATE charset | ('->' | '->>') string}
+atom = literal | variable [':=' expr] | '?' | subquery | '(' expr% ')' | CASE ^ case END
+  | EXISTS subquery | ROW '(' expr% ')' | '{' ident expr '}' | keyword_call
+  | interval '+' expr | ?m ('-' | '+') interval '+' expr | INTERVAL '(' expr% ')' | DEFAULT '(' column ')'
+  | (VALUES | VALUE) '(' column ')' | sequence_value | MATCH match
+  | window_call over | sum_call [filter] [over]
+  | ?m column '(' '+' ')' | ?m schema_call | general_call | ?o param
+  | ?m (ident | SQL) '%' (ISOPEN | FOUND | NOTFOUND | ROWCOUNT) | column
+literal = ([introducer] string {string} | introducer number | number | NULL | TRUE | FALSE
+  | (DATE | TIME | TIMESTAMP) string)
+signed = ['+' | '-'] number | literal
+param = ':' (ident | number) ['.' ident]
+case = [!WHEN expr] WHEN expr THEN expr {WHEN expr THEN expr} [ELSE expr]
+match = (column% | '(' column% ')') AGAINST '(' bits [IN NATURAL LANGUAGE MODE
+  [WITH QUERY EXPANSION] | IN BOOLEAN MODE | WITH QUERY EXPANSION] ')'
+sequence_value = (NEXT | PREVIOUS) VALUE FOR table
+
+# Functions with syntax of their own. Each falls back to a plain call.
+keyword_call = CAST '(' ^ expr [AT (LOCAL | TIME ZONE [INTERVAL] string)] AS cast_type [ARRAY] ')'
+  | CONVERT '(' ^ expr (USING charset | ',' cast_type) ')'
+  | CHAR '(' ^ expr% [USING charset] ')'
+  | (TRIM | TRIM_ORACLE) '(' ^ ((LEADING | TRAILING | BOTH) [!FROM expr] FROM expr
+    | expr [FROM expr]) ')'
+  | SUBSTRING '(' ^ expr (FROM expr [FOR expr] | ',' expr [',' expr]) ')'
+  | POSITION '(' ^ bits IN expr ')' | EXTRACT '(' ^ unit FROM expr ')'
+  | (DATE_ADD | DATE_SUB | ADDDATE | SUBDATE) '(' ^ expr ',' (interval | expr) ')'
+  | (TIMESTAMPADD | TIMESTAMPDIFF) '(' ^ unit ',' expr ',' expr ')'
+  | GET_FORMAT '(' ^ (DATE | TIME | DATETIME | TIMESTAMP) ',' expr ')'
+  | WEIGHT_STRING '(' ^ expr [AS (CHAR | BINARY) size] [',' number ',' number ',' number]
+    [LEVEL level%] ')'
+  | JSON_VALUE '(' ^ expr ',' expr [RETURNING cast_type] {on_empty} ')'
+  | JSON_DUALITY_OBJECT '(' ^ [WITH duality_tags] (string ':' expr [WITH duality_tags])% ')'
+  | TO_DATE '(' ^ expr [DEFAULT expr ON CONVERSION ERROR] [',' expr] [',' string] ')'
+  | (COLUMN_CREATE | COLUMN_ADD) '(' ^ (expr [AS cast_type])% ')'
+  | COLUMN_GET '(' ^ expr ',' expr AS cast_type ')'
+  | IF '(' ^ expr ',' expr ',' expr ')'
+  | (LEFT | RIGHT | REPEAT | TRUNCATE) '(' ^ expr ',' expr ')' | MOD '(' ^ expr ',' expr ')'
+  | REPLACE '(' ^ expr ',' expr ',' expr ')' | INSERT '(' ^ expr ',' expr ',' expr ',' expr ')'
+  | (GROUPING | VALUES) '(' ^ expr% ')' | DATABASE '(' ^ ')' | USER '(' ^ ')' | (CURDATE | UTC_DATE | CURRENT_USER | CURRENT_ROLE
+    | CURRENT_PATH | ROWNUM) ['(' ')']
+  | now | (CURTIME | UTC_TIME | UTC_TIMESTAMP | SYSDATE) ['(' [number] ')']
+  | (GEOMETRYCOLLECTION | LINESTRING | MULTILINESTRING | MULTIPOINT | MULTIPOLYGON | POINT
+    | POLYGON) '(' ^ [expr%] ')'
+now = NOW ['(' [number] ')']
+level = number ['-' number] [ASC | DESC] [REVERSE]
+duality_tags = '(' duality_tag% ')' | duality_tag
+duality_tag = [NO] (INSERT | UPDATE | DELETE | CHECK)
+sum_call = COUNT '(' ^ ([ALL] '*' | DISTINCT expr% | [ALL] expr) ')'
+  | GROUP_CONCAT '(' ^ [DISTINCT] expr% [order] [SEPARATOR text] [limit] ')'
+  | JSON_ARRAYAGG '(' ^ [DISTINCT] expr% [(NULL | ABSENT) ON NULL] [order] [limit] ')'
+  | (JSON_OBJECTAGG '(' ^ expr ',' expr ')')
+  | (SUM | AVG | MIN | MAX | BIT_AND | BIT_OR | BIT_XOR | STD | STDDEV | STDDEV_POP
+    | STDDEV_SAMP | VARIANCE | VAR_POP | VAR_SAMP | ST_COLLECT | ANY_VALUE)
+    '(' ^ [ALL | DISTINCT] expr ')'
+filter = FILTER '(' WHERE expr ')'
+window_call = (ROW_NUMBER | RANK | DENSE_RANK | CUME_DIST | PERCENT_RANK) '(' ')'
+  | (NTILE | LEAD | LAG | FIRST_VALUE | LAST_VALUE | NTH_VALUE) '(' expr% ')'
+    [FROM (FIRST | LAST)] [(RESPECT | IGNORE) NULLS]
+  | (PERCENTILE_CONT | PERCENTILE_DISC) '(' expr ')' WITHIN GROUP '(' order ')'
+  | MEDIAN '(' expr ')'
+over = OVER (window | ident)
+window = '(' [!(PARTITION | frame_unit) ident] [PARTITION BY (expr [ASC | DESC])%] [order]
+  [frame_unit (BETWEEN bound AND bound | bound)
+    [EXCLUDE (CURRENT ROW | GROUP | TIES | NO OTHERS)]] ')'
+frame_unit = ROWS | RANGE | GROUPS
+bound = CURRENT ROW | (UNBOUNDED | interval | literal | '?') (PRECEDING | FOLLOWING)
+general_call = (!native <call ident> '(' ^ [DISTINCT] [named_argument%] ')'
+    | <call ident ['.' ident ['.' ident]]> '(' ^ [DISTINCT] [argument%] ')') ['.' ident] [filter] [over]
+  | ?m LAST_VALUE '(' expr% ')'
+argument = ?m ident '=' '>' expr | (string | number) '=' '>' expr | expr [AS (ident | string)]
+
+# A loadable function can name its arguments
+named_argument = argument [alias]
+schema_call = ident '.' (SUBSTRING '(' expr FROM expr [FOR expr] ')'
+  | TRIM '(' ((LEADING | TRAILING | BOTH) [!FROM expr] FROM expr | expr FROM expr) ')')
+
+# Types
+
+size = '(' number ')'
+sizes = '(' number [',' number] ')'
+type = (TINYINT | SMALLINT | MEDIUMINT | INT | BIGINT | YEAR) [size] {sign_option}
+  | (FLOAT | REAL | DOUBLE [PRECISION] | DECIMAL | NUMERIC | FIXED | NUMBER) [sizes]
+    {sign_option}
+  | BOOL | BOOLEAN | SERIAL | JSON | DATE
+  | (BIT | TIME | TIMESTAMP | DATETIME | BINARY | VARBINARY | VECTOR | RAW) [size]
+  | NATIONAL (VARCHAR | CHAR [VARYING]) [size] [COMPRESSED] [BINARY]
+  | (NVARCHAR | NCHAR [VARCHAR | VARYING]) [size] [COMPRESSED] [BINARY]
+  | LONG [VARBINARY | CHAR VARYING | VARCHAR] character
+  | (CHAR [VARYING] | VARCHAR | VARCHAR2 | TEXT | BLOB | CLOB) [size] character
+  | (TINYTEXT | MEDIUMTEXT | LONGTEXT | TINYBLOB | MEDIUMBLOB | LONGBLOB) character
+  | (ENUM | SET) '(' text% ')' character
+  | (GEOMETRY | GEOMETRYCOLLECTION | POINT | MULTIPOINT | LINESTRING | MULTILINESTRING
+    | POLYGON | MULTIPOLYGON | SYS_REFCURSOR | INET4 | INET6 | UUID | XMLTYPE | MARIADB_JSON)
+    [sizes] [REF_SYSTEM_ID '=' number]
+  | ?m (MARIADB_SCHEMA | ORACLE_SCHEMA | MAXDB_SCHEMA) '.' word [sizes]
+sign_option = SIGNED | UNSIGNED | ZEROFILL
+character = {BINARY | ASCII | UNICODE | BYTE | COMPRESSED ['=' ident] | charset_option}
+charset_option = (CHAR SET | CHARSET) ['='] charset
+charset = BINARY | DEFAULT | ident | string
+cast_type = (SIGNED | UNSIGNED) [INT] | INTERVAL DAY_SECOND size
+  | type [COLLATE charset]
+
+# Tables
+
+create_table = CREATE [OR REPLACE] [TEMPORARY | EXTERNAL] TABLE [not_exists]
+  <table table> ^ (LIKE <read table> | '(' LIKE <read table> ')' | table_body)
+not_exists = IF NOT EXISTS
+if_exists = IF EXISTS
+table_body = '(' element% ')' table_rest | !end table_rest
+table_rest = [table_options] [partitioning]
+  [[IGNORE | REPLACE] [AS] query] [WITH SYSTEM VERSIONING]
+element = PERIOD FOR ident '(' ident ',' ident ')' | key | column_definition
+key = [CONSTRAINT [not_exists] [!CHECK ident]] (
+    PRIMARY KEY key_columns | UNIQUE [KEY | INDEX] key_columns
+    | FOREIGN KEY [not_exists] [ident] '(' key_part% ')' references
+    | CHECK '(' expr ')' [[NOT] ENFORCED])
+  | (KEY | INDEX) key_columns | (FULLTEXT | SPATIAL | ?m VECTOR) [KEY | INDEX]
+    key_columns
+key_columns = [not_exists] [!((USING | TYPE) algorithm) ident] [(USING | TYPE) algorithm]
+  '(' key_part% ')' {key_option}
+key_part = ident WITHOUT OVERLAPS | (ident [size] | '(' expr ')') [ASC | DESC]
+algorithm = BTREE | RTREE | HASH
+key_option = (USING | TYPE) algorithm | KEY_BLOCK_SIZE ['='] number | COMMENT string
+  | WITH PARSER ident | VISIBLE | INVISIBLE | [NOT] IGNORED
+  | (ENGINE_ATTRIBUTE | SECONDARY_ENGINE_ATTRIBUTE) ['='] json
+  | ?m engine_option | CLUSTERING ['='] (YES | NO)
+engine_option = ?s !(LOCK | ALGORITHM | WAIT | NOWAIT) ident '=' (string | word | ident | number)
+references = REFERENCES <foreign table> [columns] [MATCH (FULL | PARTIAL | SIMPLE)]
+  {ON (UPDATE | DELETE) (RESTRICT | CASCADE | SET (NULL | DEFAULT) | NO ACTION)}
+column_definition = column type [generated] {column_option}
+generated = [COLLATE charset] [GENERATED ALWAYS] AS (ROW (START | END)
+  | '(' expr% ')' [VIRTUAL | STORED | PERSISTENT])
+column_option = NOT (NULL [ENABLE] | SECONDARY | ENFORCED) | NULL | ENFORCED
+  | DEFAULT default_value | ON UPDATE now | AUTO_INCREMENT | SERIAL DEFAULT VALUE
+  | UNIQUE [KEY] | [PRIMARY] KEY | COMMENT string | COLLATE charset | COMPRESSED ['=' ident]
+  | COLUMN_FORMAT (DEFAULT | FIXED | DYNAMIC) | STORAGE (DEFAULT | DISK | MEMORY)
+  | SRID number | REF_SYSTEM_ID '=' number | [CONSTRAINT [!CHECK ident]] CHECK '(' expr ')'
+  | (ENGINE_ATTRIBUTE | SECONDARY_ENGINE_ATTRIBUTE) ['='] json | EXTERNAL_FORMAT string
+  | VISIBLE | INVISIBLE | (WITH | WITHOUT) SYSTEM VERSIONING | MASKING POLICY ident
+  | [CONSTRAINT [ident]] references | generated | ?m engine_option
+default_value = '(' expr ')' | now | ?m {sign} primary | signed
+table_options = table_option {[','] table_option}
+table_option = (STORAGE (DISK | MEMORY) | [STORAGE] ENGINE ['='] charset)
+  | START TRANSACTION | WITH SYSTEM VERSIONING
+  | (MAX_ROWS | MIN_ROWS | AVG_ROW_LENGTH | AUTO_INCREMENT | CHECKSUM | TABLE_CHECKSUM
+    | DELAY_KEY_WRITE | KEY_BLOCK_SIZE | STATS_SAMPLE_PAGES | STATS_PERSISTENT
+    | STATS_AUTO_RECALC | PACK_KEYS | PAGE_CHECKSUM | TRANSACTIONAL | SEQUENCE
+    | AUTOEXTEND_SIZE | ALLOW_MISSING_FILES | VERIFY_KEY_CONSTRAINTS | STRICT_LOAD
+    | AUTO_REFRESH | AUTO_REFRESH_SOURCE | NODEGROUP) ['='] (number | DEFAULT | word)
+  | (PASSWORD | COMMENT | COMPRESSION | ENCRYPTION | CONNECTION) ['='] string
+  | (DATA | INDEX) DIRECTORY ['='] string | TABLESPACE ['='] charset
+  | SECONDARY_ENGINE ['='] (NULL | ident | string) | INSERT_METHOD ['='] (NO | FIRST | LAST)
+  | ROW_FORMAT ['='] (DEFAULT | FIXED | DYNAMIC | COMPRESSED | REDUNDANT | COMPACT | PAGE)
+  | UNION ['='] '(' [table%] ')' | [DEFAULT] charset_option
+  | [DEFAULT] COLLATE ['='] charset | [DEFAULT] ENCRYPTION ['='] string
+  | (ENGINE_ATTRIBUTE | SECONDARY_ENGINE_ATTRIBUTE) ['='] json
+  | FILE_FORMAT ['='] '(' {charset_option | FORMAT word | COMPRESSION word
+    | HEADER (ON | OFF)} [fields] [lines] [IGNORE number (LINES | ROWS)] ')'
+  | FILES ['='] '(' (file_option {file_option})% ')' | ?m engine_option
+file_option = (URL | URI | FILE_NAME | FILE_PATTERN | FILE_PREFIX) ['='] text
+  | (ALLOW_MISSING_FILES | STRICT_LOAD) ['='] (number | DEFAULT)
+partitioning = PARTITION BY ([LINEAR] partition_key | [LINEAR] HASH '(' bits ')'
+    | (RANGE | LIST) (COLUMNS columns | '(' bits ')') [INTERVAL (interval_call | expr unit)
+      [AUTO]]
+    | SYSTEM_TIME [INTERVAL expr unit [STARTS expr] | LIMIT number] [AUTO])
+  [PARTITIONS number] [SUBPARTITION BY [LINEAR] (HASH '(' bits ')' | partition_key)
+    [SUBPARTITIONS number]] [partitions]
+interval_call = '(' ident '(' number ',' string ')' ')'
+partition_key = KEY [ALGORITHM '=' (number | ident)] '(' [ident%] ')'
+partitions = '(' partition% ')'
+partition = [PARTITION] ident [VALUES (LESS THAN (MAXVALUE | bounds) | IN '(' (bounds% |
+    bound_value%) ')') | CURRENT | HISTORY | DEFAULT] {partition_option}
+  ['(' (SUBPARTITION charset {partition_option})% ')']
+bounds = '(' bound_value% ')'
+bound_value = MAXVALUE | DEFAULT | bits
+partition_option = [STORAGE] ENGINE ['='] charset | (TABLESPACE | COMMENT) ['='] charset
+  | (NODEGROUP | MAX_ROWS | MIN_ROWS) ['='] number | (DATA | INDEX) DIRECTORY ['='] string
+  | ?m engine_option
+
+alter_table = <alter ALTER {IGNORE | ONLINE} TABLE [if_exists] <name table> [wait]
+  [(change | table_options)% [partitioning | REMOVE PARTITIONING]
+    | partitioning | REMOVE PARTITIONING]>
+change = ADD (SYSTEM VERSIONING | key | [COLUMN] [not_exists] ('(' element% ')' | column_definition [place])
+    | CONSTRAINT not_exists ident CHECK '(' expr ')' | PARTITION [not_exists] [binlog]
+      [partitions | PARTITIONS number]
+    | PERIOD [not_exists] FOR ident '(' ident ',' ident ')')
+  | CHANGE [COLUMN] [if_exists] column column_definition [place]
+  | MODIFY [COLUMN] [if_exists] column_definition [place]
+  | DROP (PRIMARY KEY | CONSTRAINT [if_exists] (PRIMARY KEY | ident) | CHECK ident
+    | (FOREIGN KEY | KEY | INDEX) [if_exists] ident | PARTITION [if_exists] ident%
+    | PERIOD [if_exists] FOR ident | SYSTEM VERSIONING
+    | [COLUMN] [if_exists] column [RESTRICT | CASCADE])
+  | ALTER ((KEY | INDEX) [if_exists] ident (VISIBLE | INVISIBLE | [NOT] IGNORED)
+    | (CHECK | CONSTRAINT) ident [NOT] ENFORCED
+    | [COLUMN] [if_exists] ident (SET (DEFAULT default_value | VISIBLE | INVISIBLE
+        | MASKING POLICY ident) | DROP (DEFAULT | MASKING POLICY)))
+  | RENAME ((KEY | INDEX | COLUMN) [if_exists] ident TO ident | [TO | '=' | AS] table)
+  | CONVERT (TO charset_option [COLLATE charset] | PARTITION ident TO TABLE table [validation]
+    | TABLE table TO partition [validation])
+  | (DISABLE | ENABLE) KEYS | FORCE | ORDER BY (column [ASC | DESC])%
+  | (ALGORITHM | LOCK) ['='] (DEFAULT | ident) | validation | (DISCARD | IMPORT) TABLESPACE
+  | (DISCARD | IMPORT) PARTITION names TABLESPACE
+  | (REBUILD | OPTIMIZE | ANALYZE | TRUNCATE) PARTITION [binlog] names [binlog]
+  | (CHECK | REPAIR) PARTITION [binlog] names {check_option}
+  | COALESCE PARTITION [binlog] number
+  | REORGANIZE PARTITION [binlog] [ident% INTO partitions]
+  | EXCHANGE PARTITION ident WITH TABLE table [validation]
+  | (SECONDARY_LOAD | SECONDARY_UNLOAD) [partition_list]
+    [VALIDATE [(number | ALL) ROWS] ONLY] [GUIDED (ON | OFF)]
+place = AFTER ident | FIRST
+names = ALL | ident%
+validation = (WITH | WITHOUT) VALIDATION
+binlog = NO_WRITE_TO_BINLOG | LOCAL
+check_option = QUICK | FAST | MEDIUM | EXTENDED | CHANGED | FOR UPGRADE | USE_FRM | FORCE
+
+create_index = CREATE [OR REPLACE] [UNIQUE | FULLTEXT | SPATIAL | VECTOR] INDEX [not_exists]
+  <index ident> [(USING | TYPE) algorithm] ON table '(' key_part% ')' [wait] {key_option}
+  {(ALGORITHM | LOCK) ['='] (DEFAULT | ident)}
+
+# Other definitions
+
+create = create_table | create_index | create_view | create_user | create_other
+create_view = CREATE [OR REPLACE] view_options <view table> [columns] AS view_query
+view_options = [ALGORITHM '=' (UNDEFINED | MERGE | TEMPTABLE)] [MATERIALIZED] [definer]
+  [security] [JSON [RELATIONAL] DUALITY] VIEW [not_exists]
+view_query = query [WITH [CASCADED | LOCAL] CHECK OPTION]
+definer = DEFINER '=' user
+security = SQL SECURITY (DEFINER | INVOKER)
+user = (ident | string) [host | at [!IDENTIFIED (ident | string)]] | (CURRENT_USER | CURRENT_ROLE) ['(' ')']
+
+create_trigger = CREATE [OR REPLACE] [definer] TRIGGER [not_exists] <trigger routine>
+  (BEFORE | AFTER) (INSERT | UPDATE | DELETE) {OR (INSERT | UPDATE | DELETE)} [OF ident%]
+  ON <subject table> FOR EACH ROW [(FOLLOWS | PRECEDES) charset] body
+create_event = CREATE [OR REPLACE] [definer] EVENT [not_exists] <event routine>
+  ON SCHEDULE schedule [completion] [event_status] [COMMENT string] DO body
+schedule = AT expr | EVERY expr unit [STARTS expr] [ENDS expr]
+completion = ON COMPLETION [NOT] PRESERVE
+event_status = ENABLE | DISABLE [ON SLAVE]
+
+create_routine = CREATE [OR REPLACE] [definer] (
+    [AGGREGATE] FUNCTION [not_exists] <function routine> (
+      RETURNS (STRING | REAL | DECIMAL | INT) SONAME string | function_rest)
+    | PROCEDURE [not_exists] <function routine> procedure_rest)
+function_rest = ?o [parameters] RETURN return_type {characteristic} (AS | IS) body_o [routine]
+  | ?d parameters RETURNS return_type {characteristic} routine_body
+procedure_rest = ?o [parameters] {characteristic} (AS | IS) body_o [routine]
+  | ?d parameters {characteristic} routine_body
+routine_body = AS string | body
+parameters = '(' [parameter%] ')'
+parameter = [IN | OUT | INOUT] ident [IN [OUT] | OUT | INOUT] [NOCOPY] variable_type
+  [(DEFAULT | ':=') expr]
+return_type = variable_type
+variable_type = ROW '(' (ident variable_type)% ')' | [ROW] TYPE OF column
+  | column '%' (TYPE | ROWTYPE) | type [COLLATE charset] | ?o column
+characteristic = COMMENT string | LANGUAGE ident | LANGUAGE SQL | NO SQL | CONTAINS SQL
+  | (READS | MODIFIES) SQL DATA | security | [NOT] DETERMINISTIC
+  | USING '(' (routine [[AS] ident])% ')'
+create_package = ?m CREATE [OR REPLACE] [definer] PACKAGE (
+    BODY [not_exists] <module routine> {characteristic} (
+      ?o (AS | IS) {variables_o ';'} {member_o} [BEGIN block_list [exceptions]] END [routine]
+      | ?d {DECLARE variables ';'} {member} {body ';'} END)
+    | [not_exists] <module routine> {characteristic} (
+      ?o (AS | IS) {member_head ';' | type_o ';'} END [routine]
+      | ?d {member_head ';'} END))
+member_head = <member FUNCTION <name ident> [parameters] (RETURNS | RETURN) return_type
+    {characteristic}>
+  | <member PROCEDURE <name ident> [parameters] {characteristic}>
+member = <member (FUNCTION <name ident> parameters RETURNS return_type
+  | PROCEDURE <name ident> parameters) {characteristic} [body]> ';'
+member_o = <member (FUNCTION <name ident> [parameters] RETURN return_type
+  | PROCEDURE <name ident> [parameters]) {characteristic} [(AS | IS) body_o [ident]]> ';'
+
+create_user = CREATE [OR REPLACE] (USER [not_exists] account% | ROLE [not_exists] user%
+  [WITH ADMIN user]) {account_option}
+account = user [identified {AND identified}]
+identified = IDENTIFIED (BY (RANDOM PASSWORD | [PASSWORD] string)
+    | (WITH | VIA) (plugin {OR plugin}))
+  | INITIAL AUTHENTICATION identified
+plugin = (ident | string) [(AS | USING) (PASSWORD '(' string ')' | text)
+  | BY (RANDOM PASSWORD | string)]
+account_option = DEFAULT ROLE (ALL | NONE | user%) | REQUIRE (NONE | SSL | X509 | require
+    {[AND] require})
+  | WITH resource {resource} | ACCOUNT (LOCK | UNLOCK)
+  | PASSWORD (EXPIRE [DEFAULT | NEVER | INTERVAL number DAY] | HISTORY (DEFAULT | number)
+    | REUSE INTERVAL (DEFAULT | number DAY) | REQUIRE CURRENT [DEFAULT | OPTIONAL])
+  | FAILED_LOGIN_ATTEMPTS number | PASSWORD_LOCK_TIME (number | UNBOUNDED)
+  | (ATTRIBUTE | COMMENT) string
+require = (SUBJECT | ISSUER | CIPHER) string
+resource = (MAX_QUERIES_PER_HOUR | MAX_UPDATES_PER_HOUR | MAX_CONNECTIONS_PER_HOUR
+  | MAX_USER_CONNECTIONS | MAX_STATEMENT_TIME) ['-'] number | GRANT OPTION
+
+create_other = CREATE [OR REPLACE] (
+    DATABASE [not_exists] ident {database_option}
+    | [TEMPORARY] SEQUENCE [not_exists] table {sequence_option} [table_options]
+    | SERVER [not_exists] charset FOREIGN DATA WRAPPER charset OPTIONS server_options
+    | [UNDO] TABLESPACE ident {space_option [',']}
+    | LOGFILE GROUP ident {space_option [',']}
+    | RESOURCE GROUP ident {group_option}
+    | SPATIAL REFERENCE SYSTEM [not_exists] number {(NAME | DEFINITION | DESCRIPTION) string
+      | ORGANIZATION string IDENTIFIED BY number}
+    | LIBRARY [not_exists] routine {LANGUAGE ident | COMMENT string} AS literal
+    | MASKING POLICY [not_exists] ident '(' ident ')' expr)
+database_option = [DEFAULT] charset_option | [DEFAULT] COLLATE ['='] charset
+  | [DEFAULT] ENCRYPTION ['='] string | COMMENT ['='] string
+  | READ ONLY ['='] (number | DEFAULT)
+sequence_option = AS type | (MINVALUE | MAXVALUE) ['='] signed | NO (MINVALUE | MAXVALUE
+    | CACHE | CYCLE)
+  | NOMINVALUE | NOMAXVALUE | NOCACHE | NOCYCLE | CYCLE
+  | (START | RESTART) [WITH | '='] signed | RESTART | INCREMENT [BY | '='] signed
+  | CACHE ['='] signed
+server_options = '(' ((word | ident) text)% ')'
+space_option = (ADD | DROP) (DATAFILE | UNDOFILE | REDOFILE) string | USE LOGFILE GROUP ident
+  | (INITIAL_SIZE | AUTOEXTEND_SIZE | MAX_SIZE | EXTENT_SIZE | UNDO_BUFFER_SIZE
+    | REDO_BUFFER_SIZE | NODEGROUP | FILE_BLOCK_SIZE) ['='] (number | ident)
+  | [STORAGE] ENGINE ['='] charset | (COMMENT | ENCRYPTION) ['='] string | WAIT | NO_WAIT
+  | ENGINE_ATTRIBUTE ['='] json | RENAME TO ident | SET (ACTIVE | INACTIVE)
+group_option = TYPE ['='] (USER | SYSTEM) | VCPU ['='] number ['-' number]
+    {[','] number ['-' number]}
+  | THREAD_PRIORITY ['='] ['-'] number | ENABLE | DISABLE | FORCE
+
+alter = alter_table | ALTER (
+    DATABASE (ident UPGRADE DATA DIRECTORY NAME | ident database_option {database_option}
+      | database_option {database_option})
+    | (PROCEDURE | FUNCTION) routine {characteristic | USING '(' ')'}
+    | LIBRARY routine COMMENT string
+    | view_options table [columns] AS view_query
+    | [definer] EVENT routine [ON SCHEDULE schedule] [completion] [RENAME TO routine]
+      [event_status] [COMMENT string] [DO body]
+    | SERVER charset OPTIONS server_options | [UNDO] TABLESPACE ident {space_option [',']}
+    | LOGFILE GROUP ident {space_option [',']} | RESOURCE GROUP ident {group_option}
+    | SEQUENCE [if_exists] table {sequence_option}
+    | USER [if_exists] (USER '(' ')' account_rest | account_change%) {account_option}
+    | INSTANCE (ROTATE word MASTER KEY | RELOAD (TLS [FOR CHANNEL ident] [NO ROLLBACK ON ERROR]
+      | KEYRING) | (ENABLE | DISABLE) ident ident))
+account_change = user account_rest
+account_rest = identified [REPLACE string] [RETAIN CURRENT PASSWORD] {AND identified}
+  | DISCARD OLD PASSWORD | number FACTOR (INITIATE REGISTRATION | UNREGISTER
+    | FINISH REGISTRATION SET CHALLENGE_RESPONSE AS text)
+  | authentication_factor {authentication_factor} | [DEFAULT ROLE (ALL | NONE | user%)]
+authentication_factor = (ADD | MODIFY) number FACTOR identified | DROP number FACTOR
+
+drop = DROP ([TEMPORARY] (TABLE | TABLES) [if_exists] table% [wait] [RESTRICT | CASCADE]
+    | VIEW [if_exists] table% [RESTRICT | CASCADE]
+    | INDEX [if_exists] (ident | PRIMARY) ON table [wait]
+      {(ALGORITHM | LOCK) ['='] (DEFAULT | ident)}
+    | [TEMPORARY] SEQUENCE [if_exists] table%
+    | (DATABASE | TRIGGER | EVENT | PROCEDURE | FUNCTION | LIBRARY | PACKAGE [BODY])
+      [if_exists] routine
+    | USER [if_exists] user% | ROLE [if_exists] user% | SERVER [if_exists] charset
+    | PREPARE ident | [UNDO] TABLESPACE ident {space_option [',']}
+    | LOGFILE GROUP ident {space_option [',']} | RESOURCE GROUP ident [FORCE]
+    | SPATIAL REFERENCE SYSTEM [if_exists] number | MASKING POLICY [if_exists] ident)
+
+# Writes
+
+insert = INSERT {LOW_PRIORITY | DELAYED | HIGH_PRIORITY | IGNORE} write_target source
+  [AS ident [columns]] [ON DUPLICATE KEY UPDATE assignment%] [RETURNING items]
+replace = REPLACE {LOW_PRIORITY | DELAYED} write_target source [RETURNING items]
+write_target = [INTO] <write table> [partition_list]
+source = SET assignment% | [insert_columns] (rows | query)
+insert_columns = '(' [wild_column%] ')'
+wild_column = ['.'] ident {'.' ident} ['.' '*']
+rows = (VALUES | VALUE) row% !(UNION | EXCEPT | INTERSECT | ORDER | LIMIT | ROW)
+assignment = column ('=' | ':=') value
+update = <scope [with] UPDATE [LOW_PRIORITY] [IGNORE] written {join} {',' reference}
+  SET assignment% [WHERE expr] [order] [limit] [RETURNING items]>
+written = <write table> table_suffix | factor
+delete = <scope [with] DELETE {LOW_PRIORITY | QUICK | IGNORE} delete_rest>
+delete_rest = [HISTORY] FROM <write table> table_suffix [BEFORE SYSTEM_TIME moment]
+    [WHERE expr] [order] [limit] [RETURNING items]  &end
+  | FROM <target wild_table>% USING tables [WHERE expr] [order] [limit]
+  | <target wild_table>% FROM tables [WHERE expr] [order] [limit]
+truncate = TRUNCATE [TABLE] <write table> [wait] [(DROP | REUSE) STORAGE]
+load = LOAD (DATA | XML) [CONCURRENT | LOW_PRIORITY] [FROM] [LOCAL] (INFILE | URL | URI | S3)
+    string [ident number] [IN PRIMARY KEY ORDER] [REPLACE | IGNORE] INTO TABLE <write table>
+    [PARTITION '(' (ident [FILES number [TO number]])% ')'] [charset_option]
+    [COMPRESSION '=' string] [ROWS IDENTIFIED BY text] [fields] [lines]
+    [IGNORE number (LINES | ROWS)] ['(' [(variable | column)%] ')'] [SET assignment%]
+    [PARALLEL '=' number] [MEMORY '=' (number | ident)] [ALGORITHM '=' BULK]
+  | LOAD INDEX INTO CACHE (table [PARTITION '(' names ')'] [key_list] [IGNORE LEAVES])%
+key_list = (KEY | INDEX) '(' [(ident | PRIMARY)%] ')'
+
+# Bodies of routines, triggers and events
+
+body = labelled | [?o o_label {o_label}] (control | block | query | statement)
+labelled = ident ':' (control | block) [ident] | ?o o_label {o_label} (control | block) [ident]
+o_label = '<<' ident '>>'
+block = BEGIN [NOT ATOMIC] block_rest | ?o DECLARE declarations_o BEGIN block_rest
+block_rest = {?d declaration ';'} block_list [exceptions] END
+block_list = {body ';'}
+body_list = body ';' {body ';'}
+exceptions = ?o EXCEPTION WHEN handled THEN body_list {WHEN handled THEN body_list}
+declaration = DECLARE (
+    (EXIT | CONTINUE | UNDO) HANDLER FOR handled body
+    | ident CONDITION FOR (number | sqlstate)
+    | ident CURSOR [parameters] FOR (query | ident)
+    | TYPE ident IS type_o_rest | variables)
+variables = ident% variable_type [(DEFAULT | ':=') expr]
+handled = (sqlstate | SQLWARNING | NOT FOUND | SQLEXCEPTION | number | ident)%
+sqlstate = SQLSTATE [VALUE] string
+body_o = declarations_o BEGIN block_rest
+declarations_o = {variables_o ';'}
+variables_o = CURSOR ident [parameters] IS (query | ident) | type_o
+  | (EXIT | CONTINUE) HANDLER FOR handled body | ident CONDITION FOR (number | sqlstate)
+  | !(BEGIN | END | PROCEDURE | FUNCTION) (ident EXCEPTION | variables)
+type_o = TYPE ident IS type_o_rest
+type_o_rest = RECORD '(' (ident variable_type)% ')' | REF CURSOR [RETURN variable_type]
+  | TABLE OF variable_type INDEX BY type
+control = IF ^ expr THEN body_list {(?d ELSEIF | ?o ELSIF) expr THEN body_list} [ELSE body_list] END IF
+  | CASE ^ [!WHEN expr] WHEN expr THEN body_list {WHEN expr THEN body_list} [ELSE body_list]
+    END CASE
+  | LOOP body_list END LOOP | REPEAT body_list UNTIL expr END REPEAT
+  | WHILE expr (?o LOOP body_list END LOOP | ?d DO body_list END WHILE)
+  | FOR ident IN [REVERSE] range (?o LOOP body_list END LOOP | ?d DO body_list END FOR)
+  | RETURN [expr] | (LEAVE | ITERATE) ident | OPEN ident cursor_source
+  | FETCH ([[NEXT] FROM] ident INTO target% | GROUP NEXT ROW) | CLOSE ident
+  | ?o ((EXIT | CONTINUE) [!WHEN ident] [WHEN expr] | GOTO ident | NULL
+    | RAISE [sqlstate | ident] [SET signal_item%] | assignment_o)
+assignment_o = param ':=' set_value
+  | column ['(' expr% ')' ['.' ident]] ':=' set_value
+  | !(statement_word) <call column> ['(' [argument%] ')'] &end
+statement_word = BEGIN | END | COMMIT | ROLLBACK | EXCEPTION | SHUTDOWN | START | STOP
+range = bits '..' bits | subquery | expr
+cursor_source = FOR (query | ?m LOCAL ident | PREPARE ident | expr) [USING expr%] | ['(' expr% ')' | USING expr%]
+
+# Statements without a table that the graph records
+
+call = CALL <call ident ['.' ident ['.' ident]]> ['(' [argument%] ')']
+do = DO (expr [alias])%
+set = SET (
+    STATEMENT (ident ['.' ident] '=' set_value)% FOR (block_statement | definition | statement)
+    | [GLOBAL | SESSION | LOCAL] TRANSACTION transaction_mode%
+    | SESSION AUTHORIZATION user
+    | RESOURCE GROUP ident [FOR number {[','] number}]
+    | DEFAULT ROLE (NONE | ALL | user%) [(TO | FOR) user%]
+    | ROLE (NONE | DEFAULT | ALL [EXCEPT user%] | user%) !'='
+    | PASSWORD [FOR user] ('=' | ':=' | TO) (RANDOM | (PASSWORD | OLD_PASSWORD) '(' string ')'
+      | string) [REPLACE string] [RETAIN CURRENT PASSWORD]
+    | setting%)
+setting = ?m PATH (DEFAULT | expr) | NAMES (('=' | ':=') expr | charset [COLLATE charset]) | (CHAR SET | CHARSET) charset
+  | variable ['.' ident] ('=' | ':=') set_value
+  | [GLOBAL | SESSION | LOCAL | PERSIST | PERSIST_ONLY] (ident | DEFAULT) ['.' ident]
+    ('=' | ':=') set_value
+set_value = (DEFAULT | ON | ALL | BINARY | ROW | SYSTEM) !('.' | '(' | string) | expr
+transaction_mode = READ (ONLY | WRITE)
+  | ISOLATION LEVEL (READ (COMMITTED | UNCOMMITTED) | REPEATABLE READ | SERIALIZABLE)
+explain = (DESCRIBE | DESC) (table [ident | string] &end
+    | {EXTENDED [ALL] | PARTITIONS | ANALYZE | FORMAT '=' charset | INTO variable} (
+      FOR CONNECTION expr | [FOR DATABASE ident] explained))
+  | ANALYZE [FORMAT '=' charset] explained
+explained = update | delete | query | insert | replace
+show = SHOW show_rest
+show_rest = (EXPLAIN | ANALYZE) [FORMAT '=' charset] FOR expr
+  | CREATE ((DATABASE | SERVER | USER | TABLE | VIEW | PROCEDURE | FUNCTION | TRIGGER | EVENT
+      | SEQUENCE | LIBRARY | MASKING POLICY | PACKAGE [BODY]) [not_exists] (user '.' ident
+      | user))
+  | [EXTENDED] [FULL] (TABLES [in_database] [filter_rows]
+    | COLUMNS (FROM | IN) table [in_database] [filter_rows]
+    | TRIGGERS [in_database] [filter_rows] | PROCESSLIST)
+  | (EVENTS | TABLE STATUS | OPEN TABLES) [in_database] [filter_rows]
+  | [EXTENDED] (INDEX | INDEXES | KEYS) (FROM | IN) table [in_database] [WHERE expr]
+  | [GLOBAL | SESSION | LOCAL] (STATUS | VARIABLES) [filter_rows]
+  | (DATABASES | COLLATION | CHAR SET | CHARSET | PACKAGE [BODY] STATUS
+    | (PROCEDURE | FUNCTION | LIBRARY) STATUS) [filter_rows]
+  | (PROCEDURE | FUNCTION | PACKAGE [BODY]) CODE routine
+  | ENGINE (ALL | charset) (STATUS | MUTEX | LOGS) | [STORAGE] ENGINES
+  | COUNT '(' '*' ')' (WARNINGS | ERRORS) | (WARNINGS | ERRORS) [limit]
+  | GRANTS [FOR user [USING user%]] | PRIVILEGES | PLUGINS [SONAME (string | filter_rows)]
+  | AUTHORS | CONTRIBUTORS | PROFILES | PROFILE [(ALL | BLOCK IO | CONTEXT SWITCHES | CPU
+      | IPC | MEMORY | PAGE FAULTS | SOURCE | SWAPS)%] [FOR QUERY number] [limit]
+  | (BINARY | MASTER) (LOGS | STATUS) | BINARY LOG STATUS | SLAVE HOSTS | SLAVES
+  | [ALL] (SLAVES | SLAVE [string]) STATUS [FOR CHANNEL string]
+  | BINLOG STATUS | (BINLOG | RELAYLOG [string]) EVENTS [IN string] [FROM number] [limit]
+    [FOR CHANNEL string]
+  | PARSE_TREE statement | ?m ident [filter_rows]
+in_database = (FROM | IN) ident
+filter_rows = LIKE string | WHERE expr
+handler = HANDLER table (OPEN [[AS] ident] | CLOSE | READ (
+  (FIRST | NEXT) | (ident | PRIMARY) (FIRST | NEXT | PREV | LAST | compare '(' [value%] ')'))
+  [WHERE expr] [limit])
+prepare = PREPARE [?m LOCAL] ident FROM expr
+execute = EXECUTE (IMMEDIATE expr | [?m LOCAL] ident) [USING value%]
+deallocate = DEALLOCATE PREPARE [?m LOCAL] ident
+transaction = START TRANSACTION [(WITH CONSISTENT SNAPSHOT | READ (ONLY | WRITE))%]
+  | BEGIN [WORK] | (COMMIT | ROLLBACK) [WORK] (TO [SAVEPOINT] ident | [AND [NO] CHAIN]
+    [[NO] RELEASE])
+  | SAVEPOINT ident | RELEASE SAVEPOINT ident
+lock_tables = LOCK ((TABLE | TABLES) (table [[AS] table_alias] (READ [LOCAL]
+      | [LOW_PRIORITY] WRITE [CONCURRENT]))% [wait]
+    | INSTANCE FOR BACKUP)
+  | UNLOCK (TABLE | TABLES | INSTANCE)
+grant = (GRANT | DENY) (PROXY ON user TO account% [WITH GRANT OPTION]
+  | privilege% [ON grant_object] TO (account)% {account_option | WITH ADMIN OPTION}
+    [AS user [WITH ROLE (NONE | DEFAULT | ALL [EXCEPT user%] | user%)]])
+revoke = REVOKE [DENY] [if_exists] (PROXY ON user | ADMIN OPTION FOR user
+  | privilege% [ON grant_object]) FROM user% [IGNORE UNKNOWN USER]
+privilege = (ALL [PRIVILEGES] | GRANT OPTION | (SELECT | INSERT | UPDATE | REFERENCES) [columns]
+    | CREATE [TEMPORARY TABLES | VIEW | ROUTINE | USER | TABLESPACE | ROLE]
+    | SHOW (DATABASES | VIEW | CREATE ROUTINE) | ALTER [ROUTINE] | DROP [ROLE]
+    | DELETE [HISTORY] | LOCK TABLES | READ_ONLY ADMIN | READ ONLY ADMIN | SET USER
+    | (REPLICATION | CONNECTION | BINLOG | FEDERATED | SLAVE)
+      (SLAVE | CLIENT | MASTER | ADMIN | MONITOR | REPLAY | REPLICA) [ADMIN]
+    | INDEX | TRIGGER | USAGE) !host | user [columns]
+grant_object = [TABLE | FUNCTION | PROCEDURE | LIBRARY | PACKAGE [BODY]]
+  ('*' ['.' '*'] | ident ['.' ('*' | ident)])
+maintenance = (ANALYZE | OPTIMIZE | CHECK | REPAIR) [binlog] (TABLE | TABLES | VIEW)
+    (table [PERSISTENT FOR (ALL | COLUMNS key_names INDEXES key_names)])% [wait]
+    {check_option | FROM MYSQL} [(UPDATE | DROP) HISTOGRAM ON ident%
+      [WITH number BUCKETS] [(MANUAL | AUTO) UPDATE] [USING DATA string]]
+  | CHECKSUM (TABLE | TABLES) table% [QUICK | EXTENDED]
+  | RENAME ((TABLE | TABLES) [if_exists] (table [wait] TO table)% | USER (user TO user)%)
+  | CACHE INDEX (table [PARTITION '(' names ')'] [key_list])% IN (ident | DEFAULT)
+  | FLUSH [binlog] ((TABLE | TABLES) [table%] [WITH READ LOCK [AND DISABLE CHECKPOINT]
+      | FOR EXPORT] | flush%)
+  | RESET (PERSIST [[if_exists] (ident | DEFAULT) ['.' ident]] | reset%)
+  | PURGE (BINARY | MASTER) LOGS (TO string | BEFORE expr)
+  | KILL [HARD | SOFT] (USER user | QUERY ID expr | [CONNECTION | QUERY] (USER user | expr))
+  | BACKUP (STAGE ident | LOCK table | UNLOCK | SERVER (TO | WITH) string
+      [OPTIONS (word '=' (word | number))%])
+key_names = ALL | '(' [(ident | PRIMARY)%] ')'
+flush = [ERROR | ENGINE | GENERAL | SLOW | BINARY] LOGS
+    [DELETE_DOMAIN_ID '=' '(' [number%] ')']
+  | RELAY LOGS [string] [FOR CHANNEL string] | QUERY CACHE | [GLOBAL | SESSION] STATUS
+  | SLAVE [string] | PRIVILEGES | HOSTS | MASTER | RESOURCES | USER_RESOURCES | SSL | THREADS
+  | OPTIMIZER_COSTS | DES_KEY_FILE | ?m ident
+reset = SLAVE [string] [ALL] [FOR CHANNEL string] | MASTER [TO number]
+  | BINARY LOGS AND GTIDS [TO number] | QUERY CACHE
+replication = CHANGE (MASTER [string] TO | REPLICATION SOURCE [string] TO) source_option%
+    [FOR CHANNEL string]
+  | CHANGE REPLICATION FILTER (ident '=' '(' [(string | '(' ident ',' ident ')'
+      | ident ['.' ident])%] ')')% [FOR CHANNEL string]
+  | (START | STOP) ([ALL] (SLAVE | SLAVES) [string] [(SQL_THREAD | RELAY_THREAD)%]
+      [FOR CHANNEL string] [UNTIL (SQL_AFTER_MTS_GAPS | (word '=' (string | number))%)]
+      {(USER | PASSWORD | DEFAULT_AUTH | PLUGIN_DIR) '=' string} [FOR CHANNEL string]
+    | GROUP_REPLICATION [((USER | PASSWORD | DEFAULT_AUTH) '=' string)%])
+source_option = word '=' ('(' [number%] ')' | user ['.' ident] | ['+'] number | NULL | DEFAULT
+  | ON | TRUE | FALSE)
+server = SHUTDOWN [WAIT FOR ALL SLAVES] | RESTART
+  | INSTALL (PLUGIN [not_exists] ident SONAME string | SONAME string
+    | COMPONENT string% [SET setting%])
+  | UNINSTALL (PLUGIN [if_exists] ident | SONAME [if_exists] string | COMPONENT string%)
+  | IMPORT TABLE FROM string%
+  | CLONE (LOCAL DATA DIRECTORY ['='] string | INSTANCE FROM user ':' number IDENTIFIED BY
+    string [DATA DIRECTORY ['='] string] [REQUIRE [NO] SSL])
+  | HELP charset | BINLOG (string | variable ',' variable) | USE ident
+xa = XA ((BEGIN | START) xid [JOIN | RESUME] | END xid [SUSPEND [FOR MIGRATE]] | PREPARE xid
+  | COMMIT xid [ONE PHASE] | ROLLBACK xid | RECOVER [CONVERT XID | FORMAT '=' charset])
+xid = text [',' text [',' number]]
+signal = (SIGNAL (sqlstate | ident) | RESIGNAL [sqlstate | ident]) [SET signal_item%]
+signal_item = signal_name '=' expr
+signal_name = CLASS_ORIGIN | SUBCLASS_ORIGIN | CONSTRAINT_CATALOG | CONSTRAINT_SCHEMA
+  | CONSTRAINT_NAME | CATALOG_NAME | SCHEMA_NAME | TABLE_NAME | COLUMN_NAME | CURSOR_NAME
+  | MESSAGE_TEXT | MYSQL_ERRNO | ROW_NUMBER | RETURNED_SQLSTATE
+diagnostics = GET [CURRENT | STACKED] DIAGNOSTICS (
+  CONDITION (literal | variable | ident) ((variable | ident) '=' signal_name)%
+  | ((variable | ident) '=' (NUMBER | ROW_COUNT))%)
+other = ?m PARSE_VCOL_EXPR expr
