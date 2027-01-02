@@ -734,7 +734,8 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
     for (name, schema, before, clause, expected) in [
         ("length", "hr", "", "", None),
         ("now", "hr", "", "", None),
-        ("now", "public", "", "", None),
+        // `public` is on the path unless someone takes it off.
+        ("now", "public", "", "", Some("name_only")),
         // `pg_catalog` still comes first, but the path holds an overload.
         (
             "length",
@@ -743,7 +744,29 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
             "",
             Some("name_only"),
         ),
-        ("length", "hr", "SET search_path = public, hr;\n", "", None),
+        (
+            "length",
+            "hr",
+            "SET search_path = public, hr;\n",
+            "",
+            Some("name_only"),
+        ),
+        (
+            "length",
+            "hr",
+            "SET search_path = pg_catalog, hr;\n",
+            "",
+            Some("name_only"),
+        ),
+        ("length", "hr", "SET search_path = app;\n", "", None),
+        // Here the path puts the system's own behind.
+        (
+            "length",
+            "hr",
+            "SET search_path = hr, pg_catalog;\n",
+            "",
+            Some("exact"),
+        ),
         (
             "length",
             "hr",
@@ -751,7 +774,22 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
             "SET search_path = hr ",
             Some("name_only"),
         ),
-        ("length", "hr", "", "SET search_path = public, hr ", None),
+        (
+            "length",
+            "hr",
+            "",
+            "SET search_path = public, hr ",
+            Some("name_only"),
+        ),
+        (
+            "length",
+            "hr",
+            "",
+            "SET search_path = hr, pg_catalog ",
+            Some("exact"),
+        ),
+        // Not every version has this one.
+        ("uuidv7", "hr", "", "", Some("name_only")),
         // No system function has this name.
         ("lengthy", "hr", "", "", Some("exact")),
     ] {
@@ -787,8 +825,11 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
         let rows = bind(&[(path, &(own.clone() + &run))], true).0;
         let edge = "CALLS hr.run length name_only".to_owned();
         assert!(rows.contains(&edge), "{path} {rows:?}");
-        let rows = bind(&[(path, &own), (&other, &run)], true).0;
-        assert!(rows.is_empty(), "{path} {rows:?}");
+        // Another file can run with the same schema selected.
+        if dialect == "postgresql" {
+            let rows = bind(&[(path, &own), (&other, &run)], true).0;
+            assert!(rows.contains(&edge), "{path} {rows:?}");
+        }
     }
     let sql = "CREATE TABLE hr.pg_class (id int);\nCREATE VIEW hr.v AS SELECT id FROM pg_class;";
     assert!(edges(&[("postgresql/a.sql", sql)], true).is_empty());
