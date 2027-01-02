@@ -1,0 +1,32 @@
+# Derived by hand from the ANTLR grammar in antlr/grammars-v4, which follows the 17.10 manuals, and Teradata's CREATE TRIGGER page (not installed here).
+table shop.orders
+table shop.audit
+table large
+view shop.latest
+view shop.short
+function shop.one_order
+function shop.doubled
+function shop.helper
+function shop.run
+trigger shop.orders_audit
+function refresh_audit
+table audit_log
+USES_TYPE refresh_audit -> audit_log
+CALLS file -> refresh_audit
+USES_TYPE shop.audit -> shop.orders
+USES_TYPE large -> shop.orders
+USES_TYPE shop.latest -> shop.orders
+USES_TYPE shop.short -> shop.orders
+USES_TYPE shop.short -> shop.audit
+USES_TYPE shop.one_order -> shop.orders
+USES_TYPE shop.one_order -> shop.audit
+USES_TYPE shop.helper -> shop.orders
+USES_TYPE shop.helper -> shop.audit
+CALLS shop.run -> shop.helper
+CALLS shop.run -> shop.doubled
+USES_TYPE shop.orders_audit -> shop.orders
+USES_TYPE shop.orders_audit -> shop.audit
+USES_TYPE file -> shop.audit
+USES_TYPE file -> shop.orders
+CALLS file -> shop.one_order
+CALLS file -> shop.run

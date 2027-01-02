@@ -1,0 +1,27 @@
+# Syntax checked against Hive's HiveParser.g, CreateDDLParser.g and HiveLexerParent.g.
+# Relations worked out by hand. No database was available to confirm them.
+table shop.users
+table shop.orders
+table shop.orders_empty
+table shop.order_skus
+table staging
+view shop.named_orders
+view shop.totals
+function plus_one
+function plus_two
+function shop.clean
+scheduled_query nightly
+USES_TYPE shop.orders -> shop.users
+USES_TYPE shop.orders_empty -> shop.orders
+USES_TYPE shop.order_skus -> shop.orders
+USES_TYPE shop.named_orders -> shop.orders
+USES_TYPE shop.named_orders -> shop.users
+USES_TYPE shop.totals -> shop.orders
+USES_TYPE nightly -> shop.order_skus
+USES_TYPE nightly -> shop.orders
+USES_TYPE file shop.sql -> shop.orders
+USES_TYPE file shop.sql -> shop.orders_empty
+USES_TYPE file shop.sql -> staging
+CALLS plus_two -> plus_one
+CALLS nightly -> plus_one
+DATA_FLOWS plus_two -> plus_one

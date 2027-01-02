@@ -1,0 +1,191 @@
+# Teradata, after Teradata's SQL reference and the Teradata grammar in
+# antlr/grammars-v4.
+
+reserved: ABORT ABS ADD ALL ALTER AND ANY AS ASC AT BEGIN BETWEEN BOTH BT BY CALL CASE CAST CHECK CLOSE COLLECT COLUMN COMMIT COMPRESS CONSTRAINT CREATE CROSS CT CV CURRENT CURSOR DATABASE DECLARE DEFAULT DEL DELETE DESC DISTINCT DO DROP ELSE ELSEIF END EQ ESCAPE ET EXCEPT EXEC EXECUTE EXISTS EXIT EXPLAIN FALLBACK FETCH FOR FOREIGN FORMAT FROM FULL FUNCTION GE GRANT GROUP GT HANDLER HAVING IF IN INDEX INNER INOUT INS INSERT INTERSECT INTO IS ITERATE JOIN KEY LE LEADING LEAVE LEFT LIKE LOCK LOCKING LOOP LT MACRO MERGE MINUS MODIFY MULTISET NE NO NOT NULL ON OPEN OR ORDER OUT OUTER OVER OVERLAPS PRECISION PREPARE PRIMARY PROCEDURE QUALIFY REFERENCES RENAME REPEAT REPLACE RESIGNAL RETURN RETURNS REVOKE RIGHT ROLLBACK ROW ROWS SAMPLE SEL SELECT SET SHOW SIGNAL SOME TABLE THEN TO TOP TRAILING TRIGGER UNION UNIQUE UNTIL UPD UPDATE USING VALUES VIEW VOLATILE WHEN WHERE WHILE WITH WITHIN
+functions: DATE TIME TIMESTAMP INTERVAL
+operators: = <> < > <= >= ^= != + - * / ** ||
+
+top: statement
+statement: [EXPLAIN] [using_row] (data | create | alter | routine_statement | other) | EXPLAIN statement
+data: INSERT EXPLAIN anything+ | locking* (query | insert | update | delete | merge)
+using_row: USING '(' {word type attribute*} ')'
+name: id ('.' word)* ['@' word]
+any_name: word ('.' word)*
+column: word
+anything: '(' anything* ')' | !('(' | ')') any
+locking: (LOCKING | LOCK) (ROW | !(FOR | IN) [DATABASE | TABLE | VIEW] any_name) [FOR | IN] (ACCESS | READ OVERRIDE | READ | SHARE | WRITE | EXCLUSIVE | EXCL | CHECKSUM | LOAD COMMITTED | LOAD UNCOMMITTED | LOAD) [MODE] [NOWAIT]
+
+# Queries
+query: locking* [NONTEMPORAL | (CURRENT | SEQUENCED | NONSEQUENCED) (VALIDTIME | TRANSACTIONTIME) [period_literal] [AND]]* [with] chain [order]
+period_literal: PERIOD expr
+chain: atom ((UNION | INTERSECT | EXCEPT | MINUS) [ALL] atom)*
+atom: <query> | select
+with: WITH {cte}
+cte: [RECURSIVE] word [columns] AS <query>
+select: (SELECT | SEL) [AND CONSUME TOP num] [DISTINCT | ALL | UNIQUE | normalize | TOP (num | parameter) [PERCENT] [WITH TIES]] [AS JSON] [WITH DELETED ROWS] items [INTO {target}] select_clause*
+select_clause: from | WHERE expr | GROUP BY [ALL] {grouping} | HAVING expr | QUALIFY expr | SAMPLE sample | EXPAND ON reference [[AS] word] [BY (INTERVAL str interval | ANCHOR [PERIOD] (!AT word)+ [AT operand] | operand)] [FOR operand] | order | WITH {summary} [BY {ordered}]
+summary: expr
+sample: [WITH REPLACEMENT] [RANDOMIZED ALLOCATION] ((WHEN expr THEN {num})+ [ELSE {num}] END | {num | parameter})
+normalize: NORMALIZE [ALL] [ON (MEETS | OVERLAPS) [OR (MEETS | OVERLAPS)]]
+target: [':'] any_name
+item: star '.' ALL | !(star bare_alias) expr [AS word | bare_alias]
+bare_alias: !((HASH | LOCAL ORDER) BY | EXPAND ON | LOGGING (ERRORS | ALL)) id
+order: ORDER BY {ordered}
+source: LATERAL <query> [table_alias] | FOREIGN TABLE group_of ['@' word] [EXPORT group_of] [table_alias] | TABLE '(' (function '(' [arguments] ')' [WITH ORDINALITY] [RETURNS (any_name | <{word type attribute*}>)] [(HASH | LOCAL ORDER) BY {ordered}]*) ')' [table_alias]
+  | <query> [pivot] [table_alias] | <table> [table_alias] | function ['@' word] '(' operator_part* ')' [WITH ORDINALITY] ['@' word] [EXPORT group_of] [table_alias] | name [RETURNS <{word type attribute*}>] [pivot] [table_alias]
+operator_part: ON (<any_name> | any_name | <query> | str) [[AS] id] operator_order* | USING option_call+ | RETURNS (<{word type attribute*}> | str | any_name) | OUT [TABLE] option_call | option_call | {argument}
+option_call: word <{argument [AS word]}>
+operator_order: (HASH | PARTITION | LOCAL ORDER | ORDER) BY (ANY | {ordered}) | PARTITION BY ANY | DIMENSION
+pivot: (PIVOT | UNPIVOT) group_of
+group_of: '(' anything* ')'
+table_alias: AS word [columns] | !((HASH | LOCAL ORDER) BY | EXPAND ON | LOGGING (ERRORS | ALL) | PIVOT | UNPIVOT | RETURNS | EXPORT) id [columns]
+on: ON expr
+table: joined join_tail*
+join_tail: CROSS JOIN joined | [INNER | (LEFT | RIGHT | FULL) [OUTER]] JOIN joined join_tail* on
+
+# Expressions
+compare: EQ | NE | LT | LE | GT | GE | NOT '='
+expr: NOT* operand tail*
+tail: (op | compare) (ANY | SOME | ALL) (<query> | <{expr}>) | (op | compare) NOT* operand | (AND | OR) NOT* operand | MOD operand
+  | [NOT] IN in_list | [NOT] BETWEEN plain AND plain | [NOT] LIKE [ANY | ALL | SOME] plain [ESCAPE plain]
+  | IS [NOT] NULL | IS [NOT] UNTIL_CHANGED | (OVERLAPS | CONTAINS | MEETS | PRECEDES | SUCCEEDS) operand | IS [NOT] UNTIL_CLOSED
+plain: operand ((op | MOD) operand)*
+in_list: <query> | <{expr [TO expr]}> | operand
+suffix: '(' {data_attribute} ')' | AT (LOCAL | [TIME ZONE] operand) | interval | '.' ['.'] (word | '*') ['(' [arguments] ')'] | '[' {expr} ']' | '.' ['.'] '[' expr [':' expr] ']' | '.' ALL
+data_attribute: UPPERCASE | UC | [NOT] (CASESPECIFIC | CS) | FORMAT str | TITLE str | NAMED word | CHARACTER SET word | [NOT] NULL | CHECKED | WITH TIME ZONE | type_known attribute*
+type_known: type_start type_rest
+type_start: INTEGER | INT | SMALLINT | BIGINT | BYTEINT | FLOAT | REAL | DECIMAL | DEC | NUMERIC | NUMBER | DATE | TIME | TIMESTAMP | CHAR | CHARACTER | VARCHAR | LONG VARCHAR | BYTE | VARBYTE | BLOB | CLOB | INTERVAL | PERIOD | JSON | DOUBLE PRECISION | VARGRAPHIC | GRAPHIC | XML
+parameter: '?' | ':' word | '?' word
+primary: <query> | <{expr}> | str (XC | XCV | XCF | XB | XBV | XBF | XI | X | LATIN | UC | C | I) | str | num | parameter | special | EXISTS <query> | CASE [!WHEN expr] when+ [ELSE expr] END | typed | call | star | reference
+special: (CAST | TRYCAST) <expr AS (attribute+ | type attribute*)> | TRANSLATE <expr USING word [WITH ERROR]> | TRANSLATE_CHK <expr USING word> | INTERVAL [op] str interval | (DATE | TIME | TIMESTAMP) str | DATE | TIME | PERIOD str | NULL | USER | ACCOUNT | DATABASE | SESSION | ROLE | PROFILE
+  | (X | XC | XB | XCV | XCF | XBV | XBF | XI | G | N | U) str
+  | CURRENT_DATE | (CURRENT_TIMESTAMP | CURRENT_TIME) ['(' [num] ')'] | TRIM <[(BOTH | LEADING | TRAILING) [!FROM expr] FROM] expr> | EXTRACT <word FROM expr> | SUBSTRING <expr FROM expr [FOR expr]> | POSITION <plain IN expr> | INDEX '(' {expr} ')' | LEFT '(' {expr} ')' | RIGHT '(' {expr} ')' | ABS <expr> | REPLACE '(' {expr} ')'
+  | NEW (VARIANT_TYPE | function) '(' [{expr [AS word]}] ')' | NEXT VALUE FOR any_name | (RANGE_N | CASE_N) range_n | JSON_AGG '(' [{expr [AS word]}] ')' | JSON_COMPOSE '(' [{expr [AS word]}] ')' | BEGIN <expr> | END <expr> | OTRANSLATE '(' {expr} ')' | PERIOD '(' {expr | UNTIL_CHANGED} ')' | GROUPING <word>
+  | (XMLELEMENT | XMLFOREST | XMLAGG | XMLQUERY | XMLTABLE | XMLPARSE | XMLSERIALIZE | XMLCONCAT) group_of
+range_n: '(' (operand op_mod* BETWEEN {bound_of_range [AND bound_of_range] [EACH operand]} | {expr}) [',' no_range] ')'
+op_mod: (op | MOD) operand
+bound_of_range: '*' | plain
+no_range: NO (RANGE | CASE) [(OR | ',') UNKNOWN] | UNKNOWN
+typed: word str &(',' | ')' | ';')
+call: function '(' [arguments] ')' call_suffix*
+function: [TD_SYSFNLIB '.'] fn ('.' word)*
+arguments: [DISTINCT | ALL] {argument} [order] [nulls] [USING anything+] | '*'
+argument: [OUT] expr [AS (type | word)] [RETURNS (STYLE any_name | type)] | TABLE <anything+>
+call_suffix: RETURNS (STYLE any_name | type) [CHARACTER SET word] [AS word] | WITHIN GROUP <order> | nulls | OVER window
+window: '(' [PARTITION BY {expr}] [order] [RESET WHEN expr] [ROWS (BETWEEN bound AND bound | bound)] ')'
+reference: id ('.' word)*
+interval: YEAR [precision] [TO MONTH] | MONTH [precision] | DAY [precision] [TO (HOUR | MINUTE | SECOND [precision])] | HOUR [precision] [TO (MINUTE | SECOND [precision])] | MINUTE [precision] [TO SECOND [precision]] | SECOND ['(' num [',' num] ')']
+precision: '(' num ')'
+type: (type_start type_rest | any_name ['(' [{signed | type}] ')']) [WITH TIME ZONE]
+signed: ['-' | '+'] num
+type_rest: [VARYING] ['(' {num | '*' | '-' num | DATE | (TIME | TIMESTAMP) [precision] [WITH TIME ZONE]} ')' | size_of | interval] [WITH TIME ZONE]
+size_of: '(' (size | num word) ')'
+attribute: [NOT] (CASESPECIFIC | CS) | UPPERCASE | UC | FORMAT str | TITLE str | NAMED word | CHARACTER SET word | [NOT] NULL | WITH TIME ZONE | AT (LOCAL | TIME ZONE operand) | DEFAULT default_value | WITH DEFAULT | NO COMPRESS | COMPRESS USING any_name DECOMPRESS USING any_name | COMPRESS [<{compressed}> | compressed] | AS word_not_type
+word_not_type: LOCATOR | DEFERRED [BY NAME]
+compressed: signed | NULL | (DATE | TIME | TIMESTAMP) str | str
+default_value: '(' word ')' | signed | NULL | USER | CURRENT_DATE | (CURRENT_TIMESTAMP | CURRENT_TIME) [precision] | (DATE | TIME | TIMESTAMP) [str] | INTERVAL [op] str interval | str | operand
+
+# Changes to data
+insert: (INSERT | INS) [WITH [NO] [CONCURRENT] ISOLATED LOADING] [INTO] name (DEFAULT VALUES | JSON (str | parameter) | VALUES <[given]> | '(' [given] ')' !(VALUES | SELECT | SEL | LOCKING | LOCK | WITH | AS) | [columns] (VALUES <[given]> | query) ) [hash_by] [LOCAL ORDER BY {ordered}] [logging_errors]
+given: [value] (',' [value])*
+value: word '=' expr | DEFAULT ['(' word ')'] | expr
+hash_by: HASH BY ({expr} | RANDOM)
+logging_errors: LOGGING [ALL] ERRORS [WITH NO LIMIT | WITH LIMIT OF num]
+set_list: {path '=' (DEFAULT | expr)}
+loading: WITH [NO] [CONCURRENT] ISOLATED LOADING
+update: [temporal] (UPDATE | UPD) [loading] name (!(SET | FROM) [[AS] id] SET set_list | [[AS] !FROM id] FROM {table} SET set_list | SET set_list) [ALL | WHERE expr] [ELSE insert]
+temporal: (CURRENT | SEQUENCED | NONSEQUENCED) (VALIDTIME | TRANSACTIONTIME) [period_literal] [AND temporal] | NONTEMPORAL
+delete: [temporal] (DELETE | DEL) ((DATABASE | USER) name [ALL] | [loading] FROM {table} [ALL | WHERE (CURRENT OF word | expr)] | [loading] name [[AS] !(FROM | ALL) id] [FROM {table}] [ALL | WHERE (CURRENT OF word | expr)])
+merge: MERGE [loading] [INTO] name [[AS] id] USING (VALUES <{expr}> | <query> | name) [[AS] id] [columns] ON expr (WHEN [NOT] MATCHED THEN ((UPDATE | UPD) SET set_list | DELETE | DEL | insert_row))+ [logging_errors]
+insert_row: (INSERT | INS) ([columns] VALUES <[given]> | <[given]>)
+
+# Objects
+create: CT name table_body | CV view | CM macro | (CREATE | REPLACE) created
+created: table_kind* TABLE name table_body | [MULTISET] FOREIGN TABLE name [foreign_part]* [<{element}>] [foreign_part]*
+  | [RECURSIVE] VIEW view | MACRO macro | TRIGGER trigger | PROCEDURE procedure | FUNCTION function_definition
+  | {[UNIQUE] INDEX [!ALL word] [ALL] columns [ORDER BY [VALUES | HASH] [columns]] [WITH [NO] LOAD IDENTITY]} ON [TEMPORARY] name
+  | JOIN INDEX name table_options AS join_index_query index_definitions | HASH INDEX name table_options columns ON name [BY columns] [ORDER BY [VALUES | HASH] columns] table_options
+  | ERROR TABLE [!FOR name] FOR name [NO RLS] | (DATABASE | USER) word [FROM word] AS {user_option} | ROLE word [AS word] | PROFILE word [AS {user_option}] | EXTERNAL ROLE word
+  | QUERY LOGGING anything* | FUNCTION MAPPING anything+ | (AUTHORIZATION | CAST | CONSTRAINT | FOREIGN SERVER | GLOP SET | MAP | [CONSTRUCTOR | INSTANCE | SPECIFIC]* METHOD | ORDERING | SCHEMA | SERVER | TRANSFORM | ZONE | REPLICATION | RULESET) anything+
+  | TYPE any_name AS ('(' {word type attribute*} ')' [INSTANTIABLE] NOT FINAL [{method}] | (VARYING ARRAY | VARRAY) array_size OF type [DEFAULT NULL] | type (ARRAY array_size [DEFAULT NULL] | FINAL [method]))
+array_size: '(' signed [':' signed] ')' ('(' signed [':' signed] ')')* | ('[' signed [':' signed] ']')+
+method: [[INSTANCE | CONSTRUCTOR] METHOD] any_name '(' [{(word type | type) [AS LOCATOR]}] ')' RETURNS type attribute* [CAST FROM type] method_option*
+method_option: SPECIFIC any_name | SELF AS RESULT | LANGUAGE (C | CPP) | PARAMETER STYLE (SQL | TD_GENERAL) | [NOT] DETERMINISTIC | CALLED ON NULL INPUT | RETURNS NULL ON NULL INPUT | NO SQL
+foreign_part: table_options_one | USING group_of | ','
+table_options_one: ',' table_option
+ FALLBACK | ',' EXTERNAL SECURITY [DEFINER | INVOKER] [TRUSTED] any_name | EXTERNAL SECURITY [DEFINER | INVOKER] [TRUSTED] any_name | USING option_call+ | NO PRIMARY INDEX | PARTITION BY partition
+table_kind: FOREIGN | SET | MULTISET | GLOBAL | VOLATILE | TEMPORARY | TRACE
+table_options: (',' table_option)*
+table_option: [NO] FALLBACK [PROTECTION] | WITH JOURNAL TABLE '=' name | [NO] LOG | [NO | DUAL] [BEFORE] JOURNAL | [NO | DUAL | LOCAL | NOT LOCAL] AFTER JOURNAL | CHECKSUM '=' (DEFAULT | ON | OFF | NONE | LOW | MEDIUM | HIGH | ALL) | FREESPACE '=' num [PERCENT] | NO MERGEBLOCKRATIO | DEFAULT MERGEBLOCKRATIO | MERGEBLOCKRATIO '=' num [PERCENT]
+  | DATABLOCKSIZE '=' num [BYTES | KBYTES | KILOBYTES] | (MINIMUM | MAXIMUM | DEFAULT) DATABLOCKSIZE | BLOCKCOMPRESSION '=' word | BLOCKCOMPRESSIONALGORITHM '=' word | BLOCKCOMPRESSIONLEVEL '=' (word | num) | WITH [NO] [CONCURRENT] ISOLATED LOADING [FOR (ALL | INSERT | NONE)] | MAP '=' word [COLOCATE USING word] | QUEUE
+  | NO FALLBACK | STORAGE '=' word
+table_body: table_options (['(' {element} ')'] AS (<query> | name) WITH [NO] DATA [AND [NO] (STATISTICS | STATS | STAT)] | '(' {element} ')') index_definitions [ON COMMIT (DELETE | PRESERVE) ROWS]
+element: constraint | PERIOD FOR word <word ',' word> [AS (VALIDTIME | TRANSACTIONTIME)] | normalize | (COLUMN | ROW) '(' {element} ')' [[NO] AUTO COMPRESS] | word [column_attribute* type] column_attribute* | word column_attribute*
+constraint: [CONSTRAINT word] (PRIMARY KEY columns | UNIQUE columns | FOREIGN KEY columns references | CHECK <expr>)
+references: REFERENCES [WITH [NO] CHECK OPTION] name [columns]
+column_attribute: [CONSTRAINT word] (PRIMARY KEY | UNIQUE | references | CHECK <expr>) | GENERATED (ALWAYS | BY DEFAULT) AS (IDENTITY [<identity+>] | (ROW | TIMESTAMP) word* | <expr>) | AS (VALIDTIME | TRANSACTIONTIME) | AUTO COLUMN | attribute | INLINE LENGTH num | STORAGE FORMAT word
+identity: START WITH signed | INCREMENT BY signed | (MINVALUE | MAXVALUE) signed | NO (MINVALUE | MAXVALUE | CYCLE) | CYCLE | ','
+index_definitions: ([','] index_definition)*
+index_definition: [UNIQUE] [PRIMARY] INDEX [id] [ALL] columns [ORDER BY [VALUES | HASH] [columns]] [WITH [NO] LOAD IDENTITY] | NO PRIMARY [INDEX] | PRIMARY AMP [INDEX] [id] columns | PRIMARY TIME INDEX group_of | PARTITION BY (<{partition}> | partition)
+partition: COLUMN [[NO] AUTO COMPRESS] [ALL BUT] [<{column_partition}>] [ADD num] | expr [ADD num]
+column_partition: [COLUMN | ROW] (<{word}> | word) [[NO] AUTO COMPRESS]
+view: name [columns] AS query [WITH CHECK OPTION]
+join_index_query: (SELECT | SEL) ((COLUMN | ROW) <{item}> [[NO] AUTO COMPRESS] | <{item}> [',' <{item}>] | {item}) from [where] [group] [ORDER BY [VALUES | HASH] [<{expr}>] [{ordered}]]
+user_option: (!',' anything)+
+macro: name ['(' {word type attribute*} ')'] AS '(' (macro_statement ';')+ ')'
+macro_statement: [using_row] (data | other | create) | other
+function_definition: name '(' [{[word] type attribute*}] ')' RETURNS (TABLE ('(' {word type attribute*} ')' | VARYING (COLUMNS <num> | USING FUNCTION)) | type attribute*) [CAST FROM type] function_option* [RETURN expr]
+function_option: LANGUAGE word | (CONTAINS | NO) SQL | (READS | MODIFIES) SQL DATA | SPECIFIC any_name | CLASS word ['(' anything* ')'] | [NOT] DETERMINISTIC | CALLED ON NULL INPUT | RETURNS NULL ON NULL INPUT | SQL SECURITY (DEFINER | CREATOR | INVOKER | OWNER) | COLLATION INVOKER | INLINE TYPE num | USING GLOP SET any_name | EXTERNAL !SECURITY [NAME (str | any_name)] | PARAMETER STYLE (TD_GENERAL | SQLTABLE | SQL | JAVA | GENERAL) | FOR (COMPRESS | DECOMPRESS) | EXTERNAL SECURITY (DEFINER [word] | INVOKER)
+trigger: name [ENABLED | DISABLED] (BEFORE | AFTER) [temporal] (INSERT | DELETE | UPDATE [OF (columns | {word})]) ON name [ORDER num] [REFERENCING transition+] [FOR EACH (ROW | STATEMENT)] [WHEN <expr>] (action | '(' (action ';')* [action] ')' | BEGIN ATOMIC ('(' (action ';')* ')' | (action ';')+) END)
+transition: (OLD_TABLE | NEW_TABLE | OLD TABLE | NEW TABLE | OLD_NEW_TABLE | OLD | NEW) [ROW] [AS] word [columns]
+action: data | EXEC any_name ['(' [{argument}] ')'] | EXECUTE any_name ['(' [{argument}] ')'] | sql_call | SET set_list | ABORT anything* | ROLLBACK anything* | signal
+
+# Procedures
+procedure: name '(' [{[IN | OUT | INOUT] word type attribute*}] ')' procedure_option* (LANGUAGE word function_option* | routine_statement)
+procedure_option: CONTAINS SQL | (MODIFIES | READS) SQL DATA | NO SQL | DYNAMIC RESULT SETS num | SQL SECURITY (CREATOR | DEFINER | INVOKER | OWNER) | LANGUAGE word | EXTERNAL [NAME (str | any_name)] | PARAMETER STYLE (TD_GENERAL | SQL | JAVA | GENERAL)
+routine_statement: [word ':' &(BEGIN | FOR | WHILE | LOOP | REPEAT)] control | data | other | create | alter
+block: BEGIN !(TRANSACTION | LOGGING | QUERY | ISOLATED | CONCURRENT) [REQUEST] (block_item ';')* END [REQUEST | !(IF | WHILE | LOOP | CASE | REPEAT | FOR) id]
+block_item: DECLARE [!(CONTINUE | EXIT) word] (CONTINUE | EXIT) HANDLER FOR {condition} routine_statement | DECLARE word CONDITION [FOR SQLSTATE [VALUE] str] | DECLARE word [[NO] SCROLL] CURSOR [WITHOUT RETURN | WITH RETURN [ONLY] [TO (CALLER | CLIENT)]] FOR (query [FOR (READ ONLY | UPDATE)] | word) [PREPARE word FROM expr]
+  | DECLARE {word} type attribute* | routine_statement
+condition: SQLSTATE [VALUE] str | SQLEXCEPTION | SQLWARNING | NOT FOUND | id
+statements: (block_item ';')*
+control: block | IF expr THEN statements (ELSEIF expr THEN statements)* [ELSE statements] END IF
+  | CASE WHEN expr THEN statements (WHEN expr THEN statements)* [ELSE statements] END CASE | CASE expr (WHEN expr THEN statements)+ [ELSE statements] END CASE
+  | FOR word AS [word CURSOR FOR] query DO statements END FOR [id] | WHILE expr DO statements END WHILE [id] | LOOP statements END LOOP [id] | REPEAT statements UNTIL expr END REPEAT [id]
+  | (LEAVE | ITERATE) word | SET !QUERY_BAND path '=' expr | OPEN word [USING {target}] | CLOSE word | FETCH [[NEXT | FIRST] FROM] !FROM word INTO {target} | PREPARE word FROM expr | EXECUTE IMMEDIATE expr | EXECUTE word USING {target} | DEALLOCATE PREPARE word | ALLOCATE word CURSOR FOR PROCEDURE word | PRINT {expr}
+  | GET DIAGNOSTICS [EXCEPTION expr] {target '=' word} | signal | CALL DBC '.' SYSEXECSQL <expr>
+signal: (SIGNAL | RESIGNAL) [SQLSTATE [VALUE] str | !SET word] [SET word '=' expr]
+sql_call: CALL any_name '(' [{argument}] ')'
+
+# Everything else
+helped: str | SESSION [CONSTRAINT] | (COLUMN | TABLE | VIEW | DATABASE | USER | INDEX | JOIN INDEX | HASH INDEX | MACRO | PROCEDURE | TRIGGER | FUNCTION | SPECIFIC | METHOD | INSTANCE | CONSTRUCTOR | CAST | TYPE | TRANSFORM | FOREIGN | ERROR TABLE | VOLATILE TABLE | STATISTICS | STATS | STAT | CURRENT | TEMPORARY | CONSTRAINT | UDFSEARCHPATH | ONLINE | LOGGING) anything*
+  | [BINARY] [STORAGE FORMAT] word SCHEMA anything*
+shown: [IN XML] [TEMPORARY] TABLE name | [IN XML] (HASH INDEX | JOIN INDEX | VIEW | FOREIGN SERVER) name | ERROR TABLE FOR name | (MACRO | TRIGGER | PROCEDURE | FILE | CONSTRAINT | AUTHORIZATION | TYPE | GLOP SET) name
+  | [SPECIFIC] (FUNCTION | METHOD | INSTANCE METHOD | CONSTRUCTOR METHOD) anything+ | CAST name | QUERY LOGGING ON anything+
+  | [IN XML] [SUMMARY] [CURRENT] (STATISTICS | STATS | STAT) anything+ | word SCHEMA name | [IN XML] [QUALIFIED] statement
+alter: [NONTEMPORAL] ALTER TABLE name alteration+ | ALTER (FUNCTION | SPECIFIC FUNCTION | PROCEDURE | METHOD | TRIGGER | JOIN INDEX | HASH INDEX | FOREIGN | AUTHORIZATION | CONSTRAINT | MAP | REPLICATION | ZONE) anything+ | MODIFY (DATABASE | USER | PROFILE) word AS {user_option}
+  | ALTER TYPE any_name (COMPILE [ONLY] | ADD ATTRIBUTE {word type attribute*} | ADD SPECIFIC METHOD {any_name ['(' [{type}] ')'] FOR any_name} | ADD {method} | DROP ATTRIBUTE {word} | DROP [INSTANCE | CONSTRUCTOR | SPECIFIC] METHOD {any_name ['(' [{type}] ')']})
+alteration: [','] (ADD (constraint | <{element}> | !(COLUMN | CONSTRAINT) element) | DROP (CONSTRAINT word | [CONSTRAINT word] (CHECK | FOREIGN KEY columns references) | PERIOD FOR word | NORMALIZE | INCONSISTENT REFERENCES | RANGE anything+ | !(CONSTRAINT | COLUMN | IF) word [IDENTITY]) | RENAME word (AS | TO) word | MODIFY ([CONSTRAINT word] CHECK <expr> | [NO | [NOT] UNIQUE] PRIMARY [AMP] [INDEX] [id] [columns] index_definitions alter_partition* | alter_partition+)
+  | table_option [IMMEDIATE] | ON COMMIT (DELETE | PRESERVE) ROWS | TO CURRENT [WITH (INSERT [INTO] name | DELETE)] | REVALIDATE [anything+] | RELEASE [DELETED] ROWS [AND RESET LOAD IDENTITY] | SET DOWN | RESET DOWN | normalize | FROM TIME ZONE anything+)
+alter_partition: [','] ((ADD | DROP) (RANGE | RANGE_L | RANGE '#' num) (BETWEEN {bound_of_range AND bound_of_range [EACH operand]} | WHERE expr | no_range) [',' no_range] | WITH (INSERT [INTO] name | DELETE) | NOT PARTITIONED | PARTITION BY (<{partition}> | partition))
+other: DROP dropped | RENAME (TABLE | VIEW | MACRO | PROCEDURE | TRIGGER | FUNCTION | SPECIFIC FUNCTION | COLUMN | JOIN INDEX) any_name ['(' [{type}] ')'] (TO | AS) any_name
+  | COLLECT anything+ | HELP helped | SHOW shown | COMMENT [ON] [object_kind] any_name [[AS | IS] str] | DATABASE word | (EXEC | EXECUTE) any_name ['(' [{argument_value}] ')'] | sql_call
+  | BT | ET | (BEGIN | END) (TRANSACTION | WORK) | COMMIT [WORK] [RELEASE] | ROLLBACK [WORK] [str] [FROM {table}] [WHERE expr] | ABORT [str] [FROM {table}] [WHERE expr]
+  | (BEGIN | END | FLUSH | REPLACE) (LOGGING | QUERY | ISOLATED | CONCURRENT) anything+ | SET (SESSION session | ROLE (EXTERNAL | NONE | NULL | ALL | word) | QUERY_BAND '=' (str | parameter | NONE) [UPDATE] FOR (SESSION [VOLATILE] | TRANSACTION) | TIME ZONE (LOCAL | USER | expr) | QUERY anything+ | FOREIGN anything+) | SS session | GRANT granted | REVOKE revoked | (GIVE | DIAGNOSTIC | CHECKPOINT | DUMP | INITIATE | INCREMENTAL | RESTART | LOGGING | LOGOFF | LOGON | ECHO) anything*
+session: ACCOUNT '=' str FOR (SESSION | REQUEST) | (CALENDAR | DATEFORM) '=' word | DATABASE word | COLLATION word | CHARACTER SET UNICODE PASS THROUGH (ON | OFF) | SUBSCRIBER (ON | OFF) | OVERRIDE REPLICATION (ON | OFF) | TIME ZONE (LOCAL | USER | expr) | TRANSACTION ISOLATION LEVEL anything+
+  | (CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL | DEBUG | DOT | FOR | FUNCTION | JSON | SEARCH | UDFSEARCHPATH | CONSTRAINT | TTGRANULARITY | VALIDTIME | TRANSACTIONTIME | CURRENT | SEQUENCED | NONSEQUENCED | ANSIQUALIFIER | NONTEMPORAL) anything+ | {word '=' (NULL | {word ['(' num ')']} | num)}
+grantee: [ALL] any_name
+grant_option: WITH (GRANT | ADMIN) OPTION
+granted: CONNECT THROUGH word [WITH TRUST_ONLY] TO (PERMANENT {word} (WITH ROLE {word} | WITHOUT ROLE) | {word} (WITH ROLE {word} [WITH PROFILE word] | WITH PROFILE word))
+  | LOGON ON ({num} | ALL) (AS DEFAULT | (TO | FROM) {word}) [WITH NULL PASSWORD] | MAP word TO {word} [grant_option] | ZONE [OVERRIDE] word TO {word} | ZONE OVERRIDE TO {word} | privileges TO {grantee} [grant_option]
+revoked: CONNECT THROUGH word ((TO | FROM) (PERMANENT {word} [WITH ROLE {word}] | {word} (WITH ROLE {word} [WITH PROFILE word] | WITH PROFILE word)) | WITH TRUST ONLY)
+  | LOGON ON ({num} | ALL) (AS DEFAULT | (TO | FROM) {word}) | ZONE [OVERRIDE] word (TO | FROM) {word} | ZONE OVERRIDE (TO | FROM) {word} | [(GRANT | ADMIN) OPTION FOR] (MAP word | privileges) (TO | FROM) {grantee}
+privileges: (ALL BUT {privilege} | ALL [PRIVILEGES] | {privilege}) ON privilege_object
+  | MONITOR [PRIVILEGES | BUT NOT {word}] | CONSTRAINT (ASSIGNMENT | DEFINITION) | {(ABORTSESSION | MONRESOURCE | MONSESSION | SETRESRATE | SETSESSRATE | CTCONTROL)} | {(CREATE | DROP) (ROLE | PROFILE | ZONE | MAP) | ROLE | PROFILE | ZONE | MAP} | {!(privilege_word (',' | ON)) word}
+privilege_word: SELECT | INSERT | UPDATE | DELETE | EXECUTE | REFERENCES | INDEX | DUMP | RESTORE | CHECKPOINT | SHOW | STATISTICS
+privilege: (!(ON | TO | FROM) word)+ [columns]
+privilege_object: PROCEDURE any_name | SPECIFIC FUNCTION any_name | FUNCTION any_name '(' [{word type | type}] ')' | TYPE any_name | any_name ['(' [{word type | type}] ')']
+argument_value: word '=' expr | [value]
+object_kind: COLUMN | TABLE | VIEW | MACRO | PROCEDURE | FUNCTION | TRIGGER | DATABASE | USER | ROLE | PROFILE | METHOD | TYPE | GLOP SET | FOREIGN SERVER | AUTHORIZATION
+dropped: [TEMPORARY] [FOREIGN] TABLE name [ALL] | DEFAULT JOURNAL TABLE '=' any_name | VIEW name | (MACRO | PROCEDURE | TRIGGER | PROFILE | ROLE | DATABASE | USER) name | [SPECIFIC] FUNCTION name ['(' [{type}] ')'] | (JOIN | HASH) INDEX name | INDEX (columns | any_name) [ORDER BY (VALUES | HASH) [columns]] ON [TEMPORARY] name | ERROR TABLE [FOR] name
+  | (STATISTICS | STATS | STAT) [!(ON | FROM | FOR) anything+] (ON | FROM | FOR) any_name anything* | (AUTHORIZATION | CAST | CONSTRAINT | FOREIGN SERVER | FUNCTION MAPPING | GLOP | MAP | METHOD | ORDERING | TRANSFORM | TYPE | ZONE | REPLICATION | RULESET | QUERY | AVRO | EXTERNAL ROLE) anything+

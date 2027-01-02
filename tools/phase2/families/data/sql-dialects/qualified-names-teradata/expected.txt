@@ -1,0 +1,36 @@
+# Names and qualifiers compared with antlr/grammars-v4 sql/teradata/TeradataSQLDDLParser.g4 (create_replace_sql_function_stat) and
+# TeradataSQLIdentifiersParser.g4 (database_name before an object name).
+# No engine has run these files.
+function hr.dot
+function hr.eu.dot
+function hr.far
+function hr.fn
+function hr.lone
+function hr.run_dot
+function hr.run_hr
+function hr.run_lone
+function hr.run_other
+function hr.sync
+function other.far
+function other.fn
+function other.run_far
+function other.run_solo
+function other.solo
+function other.sync
+table hr.eu.t
+table hr.t
+table other.t
+view hr.v
+view other.v
+CALLS hr.run_dot -> hr.eu.dot
+CALLS hr.run_hr -> hr.fn
+CALLS hr.run_other -> other.fn
+CALLS hr.sync -> other.sync
+CALLS other.run_far -> hr.far
+DATA_FLOWS hr.eu.dot -> hr.run_dot
+DATA_FLOWS hr.far -> other.run_far
+DATA_FLOWS hr.fn -> hr.run_hr
+DATA_FLOWS other.fn -> hr.run_other
+DATA_FLOWS other.sync -> hr.sync
+USES_TYPE hr.v -> hr.eu.t
+USES_TYPE other.v -> hr.t

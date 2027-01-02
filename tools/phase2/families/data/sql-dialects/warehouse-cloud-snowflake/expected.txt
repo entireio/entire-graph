@@ -1,0 +1,33 @@
+# Syntax checked against the Snowflake grammar in antlr/grammars-v4.
+# Relations worked out by hand. No database was available to confirm them.
+table shop.users
+table shop.orders
+table shop.orders_backup
+table shop.orders_empty
+table shop.audit
+table shop.totals
+table shop.uploads
+view shop.order_items
+view shop.ids
+stream shop.order_changes
+function shop.area
+function shop.js
+function shop.py
+function shop.log_orders
+function shop.run
+task shop.nightly
+task shop.cleanup
+USES_TYPE shop.orders -> shop.users
+USES_TYPE shop.orders_backup -> shop.orders
+USES_TYPE shop.orders_empty -> shop.orders
+USES_TYPE shop.totals -> shop.orders
+USES_TYPE shop.order_items -> shop.orders
+USES_TYPE shop.order_items -> shop.users
+USES_TYPE shop.ids -> shop.orders
+USES_TYPE shop.order_changes -> shop.orders
+USES_TYPE shop.log_orders -> shop.audit
+USES_TYPE shop.log_orders -> shop.orders
+USES_TYPE shop.cleanup -> shop.audit
+CALLS shop.log_orders -> shop.area
+CALLS shop.run -> shop.log_orders
+CALLS shop.nightly -> shop.run

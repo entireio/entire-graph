@@ -312,9 +312,6 @@ pub(super) fn entity_at(
         source_start_byte: start,
         source_end_byte: end,
         body_hash: hash(&text),
-        // Without this the linker takes the first parenthesis of the signature
-        // for a list of parameters, as in `CREATE VIEW v AS SELECT f(a)`.
-        parameter_names: whole.then(Vec::new),
         ..Default::default()
     };
     e.fingerprint = fingerprint(&e, &block);
@@ -326,6 +323,11 @@ pub(super) fn entity_at(
 pub(super) struct Header {
     pub end: usize,
     pub body: usize,
+}
+
+impl Header {
+    /// The signature stays the first line.
+    pub const LINE: Self = Self { end: 0, body: 0 };
 }
 
 /// Sign a routine with its whole header, as where the grammar reads it: another
@@ -572,3 +574,7 @@ fn a_routine_and_a_template_block_keep_their_first_line() {
         assert_eq!(e.signature, expected);
     }
 }
+
+#[cfg(test)]
+#[path = "signature_tests.rs"]
+mod signature_tests;

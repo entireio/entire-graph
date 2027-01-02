@@ -533,6 +533,8 @@ mod tests {
     use super::super::SqlDialect::{self, *};
     use super::super::{clean_tree, prepare};
 
+    const CLOUD: [SqlDialect; 6] = [BigQuery, Snowflake, Redshift, Databricks, Hive, Trino];
+
     /// The reader of each dialect reports what the generic rules report.
     #[test]
     fn every_reader_reports_broken_commands() {
@@ -547,11 +549,52 @@ mod tests {
             "DROP SCHEMA IF",
             "SELECT a FROM t UNION ALL ALL SELECT 1",
         ] {
-            for dialect in SqlDialect::ALL.into_iter().filter(|d| d.handled()) {
+            for dialect in SqlDialect::ALL {
+                assert_rejects(dialect, &format!("{sql};"));
+            }
+        }
+        for sql in [
+            "alter event rename to n2",
+            "ALTER FUNCTION f(int)",
+            "GRANT SELECT n1 TO u",
+            "GRANT all ON TABLE TO r",
+            "CREATE FUNCTION f() INT RETURN 1",
+            "CREATE VIEW IF EXISTS v AS SELECT 1",
+            "CREATE VIEW v SELECT 1 AS a",
+            "CREATE OR REPLACE REPLACE TABLE t (a INT)",
+            "SELECT a, (x) OVER (ORDER BY a) FROM t",
+            "SELECT a, (x) FILTER (WHERE a > 1) FROM t",
+            "SELECT * FROM a b ON b.x = a.x",
+            "DROP TABLE DROP TABLE a",
+            "COMMENT ON TABLE IS 'a'",
+            "EXPLAIN",
+        ] {
+            for dialect in CLOUD {
                 assert_rejects(dialect, &format!("{sql};"));
             }
         }
         for (dialect, sql) in [
+            (Hive, "CREATE TABLE t (a STRING) STORED RCFILE"),
+            (Hive, "CREATE TABLE t (a STRING) STORED"),
+            (Hive, "CREATE TABLE t FORMAT SERDE 'a'"),
+            (Hive, "INSERT OVERWRITE tabel t SELECT 1"),
+            (Hive, "SHOW PARTITIONS"),
+            (Databricks, "SET .sql.a = 1"),
+            (Databricks, "SET spark.a a = 1"),
+            (Redshift, "COPY t FROM 's3://a' IAM_ROLE 'b' MAXERROR"),
+            (Redshift, "COPY t FROM 's3://a' IAM_ROLE 'b' FIXEDWIDTH"),
+            (Redshift, "COPY t FROM 's3://a' IAM_ROLE 'b' JSON"),
+            (
+                Snowflake,
+                "CREATE FUNCTION f() RETURNS INT LANGUAGE JAVASCRIPT IMMUTABLE",
+            ),
+            (Db2, "CONNECT sample"),
+            (ClickHouse, "TRUNCATE TABLE"),
+            (ClickHouse, "SELECT * foo WHERE a = 1"),
+            (ClickHouse, "GRANT SELECT n1 TO u"),
+            (CockroachDb, "GRANT SELECT n1 TO u"),
+            (Teradata, "ALTER TABLE n1"),
+            (Teradata, "COMMENT ON TABLE t IS"),
             (Sqlite, "SELECT * FROM a b ON b.x = a.x"),
             (PostgreSql, "\\ Use \"ALTER EXTENSION\""),
         ] {
@@ -563,6 +606,24 @@ mod tests {
     #[test]
     fn every_reader_takes_the_whole_commands() {
         for (dialect, sql) in [
+            (
+                Hive,
+                "CREATE TABLE t (a STRING) ROW FORMAT SERDE 'a' STORED AS RCFILE",
+            ),
+            (Hive, "SELECT * FROM a, b ON b.x = a.x"),
+            (Hive, "INSERT OVERWRITE TABLE t SELECT 1"),
+            (Databricks, "SET spark.sql.a = true"),
+            (Databricks, "SET TAG ON CATALOG c `a` = `b`"),
+            (
+                Databricks,
+                "SELECT listagg(a) WITHIN GROUP (ORDER BY a) OVER (PARTITION BY b) FROM t",
+            ),
+            (Redshift, "DROP SCHEMA a DROP EXTERNAL DATABASE RESTRICT"),
+            (Snowflake, "SELECT ? OVER (ORDER BY ?)"),
+            (Snowflake, "GRANT SELECT ON t TO ROLE r"),
+            (Db2, "CONNECT RESET"),
+            (ClickHouse, "ALTER TABLE t MODIFY COLUMN a Int32 FIRST"),
+            (ClickHouse, "GRANT SELECT(a) ON t TO u"),
             (PostgreSql, "DROP SCHEMA IF EXISTS a"),
         ] {
             let read = prepare(format!("{sql};").as_bytes(), dialect).masked;

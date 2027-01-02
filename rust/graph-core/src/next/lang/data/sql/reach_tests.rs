@@ -210,6 +210,23 @@ fn a_package_finds_its_own_members_first() {
 }
 
 #[test]
+fn a_dictionary_names_its_table_and_its_database() {
+    let table = "CREATE TABLE y.x (id Int8) ENGINE = MergeTree ORDER BY id;\n";
+    for (source, binds) in [
+        ("TABLE 'x' DB 'y'", true),
+        ("TABLE 'x' DB 'z'", false),
+        ("TABLE 'x' DB 'x'", false),
+        ("DB 'x' TABLE 'x'", false),
+    ] {
+        let sql = format!(
+            "{table}CREATE DICTIONARY d (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE({source})) LAYOUT(FLAT()) LIFETIME(1);\n"
+        );
+        let found = rows(&[("clickhouse/a.sql", &sql)]);
+        assert_eq!(found.len(), usize::from(binds), "{source} {found:?}");
+    }
+}
+
+#[test]
 fn a_schema_without_definitions_is_a_guess() {
     let run = |call: &str| function("run", call);
     let (fun, call) = (function("fn", "1"), run("me.fn()"));
@@ -302,6 +319,22 @@ fn every_dialect_reads_its_own_spellings() {
             Some("exact"),
         ),
         ("x", "hr.t", "{schema}.t", None),
+        ("db2", "hr.t@x", "hr.t@x", Some("exact")),
+        ("duckdb", "orders", "'orders'", Some("name_only")),
+        ("duckdb", "orders", "'orders.csv'", None),
+        ("duckdb", "\"a.csv\"", "'a.csv'", Some("name_only")),
+        (
+            "duckdb",
+            "orders",
+            "t WHERE id IS DISTINCT FROM 'orders'",
+            None,
+        ),
+        (
+            "duckdb",
+            "orders",
+            "t WHERE trim(both FROM 'orders') = 'x'",
+            None,
+        ),
     ] {
         let go = if dialect == "sqlserver" { "GO\n" } else { "" };
         let sql =
@@ -319,6 +352,9 @@ fn every_dialect_reads_its_own_spellings() {
         rows(&[("sqlserver/a.sql", sql)]),
         ["CALLS run my proc exact"]
     );
+    // In Db2 a mark at the end is the terminator of the script.
+    let sql = "CREATE PROCEDURE p@x() LANGUAGE SQL BEGIN END@\nCREATE PROCEDURE run() LANGUAGE SQL BEGIN CALL p@x; END@\n";
+    assert_eq!(rows(&[("db2/a.sql", sql)]), ["CALLS run p@x exact"]);
 }
 
 #[test]

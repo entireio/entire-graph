@@ -1,0 +1,27 @@
+# Syntax checked against the Redshift SQL reference (amazon-redshift-developer-guide).
+# Relations worked out by hand. No database was available to confirm them.
+table shop.users
+table shop.Orders
+table shop.orders_empty
+table big_orders
+table shop.order_ids
+table spectrum.sales
+view shop.large_orders
+view shop.totals
+function shop.f_double
+function shop.f_slug
+function shop.f_score
+function shop.purge
+function shop.run
+USES_TYPE shop.Orders -> shop.users
+USES_TYPE shop.orders_empty -> shop.Orders
+USES_TYPE big_orders -> shop.Orders
+USES_TYPE shop.order_ids -> shop.Orders
+USES_TYPE shop.large_orders -> shop.Orders
+USES_TYPE shop.large_orders -> shop.users
+USES_TYPE shop.totals -> shop.Orders
+USES_TYPE shop.purge -> shop.users
+USES_TYPE shop.purge -> shop.order_ids
+USES_TYPE shop.purge -> shop.Orders
+CALLS shop.purge -> shop.f_double
+CALLS shop.run -> shop.purge

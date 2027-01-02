@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions. The SQL dialects added 14, which makes 259.
+leaving 245 active decisions. The SQL dialects added 15, which makes 260.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -16,7 +16,7 @@ Agreement alone does not establish correctness.
 | [beam](#family-beam) | 7 | 0 | 0 | 0 |
 | [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
-| [data](#family-data) | 17 | 0 | 0 | 0 |
+| [data](#family-data) | 18 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 16 | 0 | 2 | 0 |
@@ -35,12 +35,12 @@ Agreement alone does not establish correctness.
 | [shared](#family-shared) | 22 | 6 | 3 | 0 |
 | [swift](#family-swift) | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 253 | 6 | 26 | 10 |
+| **Total** | 254 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 253 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 254 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -601,14 +601,14 @@ A foreign key writes the default schema in front of a table that the script decl
 
 ### data-sql-dialect
 
-**New core right** · 840 events
+**New core right** · 912 events
 
 A SQL file shows its dialect.
 
-**Fixture** `langmatrix/sql, corpus/case-0432, corpus/case-0438 and 30 more`
+**Fixture** `langmatrix/sql, corpus/case-0432, corpus/case-0438 and 32 more`
 
 - **Old** File record without a dialect.
-- **New** The same record with the optional field dialect: postgresql, sqlserver or oracle from the text.
+- **New** The same record with the optional field dialect: postgresql, sqlserver or oracle from the text, and a list that ends in :trial in corpus/case-0984 and corpus/case-0985.
 - **Reference** The grammars listed in sql-dialect-detection.md, which were read for each phrase.
 - **Decision** The field is additive and optional. A file that leaves its dialect open has none.
 - **Test** `lang/data/sql/detect_tests.rs::every_dialect_by_content`
@@ -752,6 +752,20 @@ A procedure executes another.
 - **Reference** executeStatement in Microsoft's TSql170.g.
 - **Decision** EXEC with a fixed name is a call.
 - **Test** `lang/data/sql/sqlserver.rs::execute_and_schema_functions_are_calls`
+
+### data-sql-trial
+
+**New core right** · 140 events
+
+A file that shows no dialect has valid SQL that the shared rules reject.
+
+**Fixture** `corpus/case-0984 and corpus/case-0985, nested joins in parentheses`
+
+- **Old** Views big and small and table t2 are missing, or a view ends before its last parenthesis.
+- **New** All declarations, whole signatures, and USES_TYPE name_only 0.80 from each view to its table.
+- **Reference** corpus/case-0984.gap records the loss as a known gap. SelectStmt and table_ref in PostgreSQL's gram.y accept the text.
+- **Decision** Every reader that accepts the file sees the same facts, so the choice among them does not matter.
+- **Test** `lang/data/sql/fallback_tests.rs::a_trial_decides_where_every_reader_that_accepts_agrees`
 
 ### data-sql-trigger
 
@@ -4205,15 +4219,15 @@ Summary totals follow new relations and symbols.
 
 ### shared-sql-diagnostic-cleared
 
-**New core right** · 288 events
+**New core right** · 360 events
 
 Valid SQL of a dialect no longer reports a syntax error.
 
-**Fixture** `corpus/case-0431, 0432, 0438, 0440, 1120, 1127, 1128 and 1130`
+**Fixture** `corpus/case-0431, 0432, 0438, 0440, 0984, 0985, 1120, 1127, 1128 and 1130`
 
 - **Old** E_PARSE_ERROR and an unsafe-source warning.
 - **New** Neither, and totals that follow the records.
-- **Reference** The constructs are in sql-sqlserver.md (EXEC, GO without semicolons) and sql-oracle.md (packages, EDITIONABLE, FORCE VIEW).
+- **Reference** The constructs are in sql-sqlserver.md (EXEC, GO without semicolons) and sql-oracle.md (packages, EDITIONABLE, FORCE VIEW). For the nested joins see [data-sql-trial](#data-sql-trial).
 - **Decision** The statements are valid in the dialect of the file.
 - **Test** `lang/data/sql/sqlserver.rs::statements_need_no_terminator`
 

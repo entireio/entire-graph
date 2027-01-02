@@ -1,0 +1,27 @@
+# Derived by hand and checked against the parser of ClickHouse at 5b17b9a22ed3 (no local server). A dictionary counts as a table.
+table shop.orders
+table shop.totals
+table shop.orders_copy
+table shop.orders_all
+table shop.large
+function doubled
+function quadrupled
+view shop.totals_mv
+view shop.daily
+view shop.report
+view shop.by_buyer
+table shop.buyers
+USES_TYPE shop.orders_copy -> shop.orders
+USES_TYPE shop.orders_all -> shop.orders
+USES_TYPE shop.large -> shop.orders
+CALLS quadrupled -> doubled
+USES_TYPE shop.totals_mv -> shop.totals
+USES_TYPE shop.totals_mv -> shop.orders
+USES_TYPE shop.daily -> shop.orders_all
+USES_TYPE shop.report -> shop.orders
+USES_TYPE shop.report -> shop.totals
+CALLS shop.report -> doubled
+USES_TYPE shop.by_buyer -> shop.orders
+USES_TYPE shop.buyers -> shop.orders
+USES_TYPE file -> shop.totals
+USES_TYPE file -> shop.large

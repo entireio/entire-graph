@@ -29,6 +29,11 @@ pub(super) fn sql(from: &Symbol) -> bool {
     from.language == "SQL" && crate::next::use_family("SQL")
 }
 pub(super) fn params(s: &Symbol) -> HashSet<&str> {
+    // The signature of a view, a table or a trigger can hold the whole
+    // statement. In `CREATE VIEW v AS SELECT f(a)` the `a` is no parameter.
+    if sql(s) && s.kind != "function" {
+        return HashSet::new();
+    }
     if let Some(names) = &s.parameter_names {
         return names
             .iter()
