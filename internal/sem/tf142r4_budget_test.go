@@ -7,20 +7,7 @@ import (
 	"testing"
 )
 
-// Round four. Two more code paths that ran to completion with nothing able to
-// stop them: the parsers that never reach tree-sitter (so the walk's predicate
-// never covered them) and the whole-repository producers inside forEachRelation
-// (which materialize their entire result before the caller's per-record guard
-// can run).
-//
-// Every test here is DETERMINISTIC: the stop predicate is flipped by the test,
-// not by a clock, and the assertions are on work performed, not on elapsed time.
-// Elapsed time is not a property a shared CI runner can be asked to meet.
-
-// tf142r4GroovyBomb is Groovy whose declarations nest, so every enclosing class
-// entity spans the rest of the file and the body-hash pass joins those lines
-// once per entity: superlinear in file length, in plain Go, previously with no
-// way to interrupt it.
+// Nested declarations keep the uncancelled input nontrivial.
 func tf142r4GroovyBomb(n int) string {
 	var sb strings.Builder
 	for i := range n {
@@ -32,12 +19,7 @@ func tf142r4GroovyBomb(n int) string {
 	return sb.String()
 }
 
-// TestTF142R4GrammarlessParsersObserveBudget reproduces the finding at
-// parser.go:203. ParseWithStatusCtx built its stop predicate BELOW three return
-// paths that never reach tree-sitter -- the dedicated Groovy parser, YAML's own
-// entity extraction, and every grammar-less fallback -- so a caller whose budget
-// had already expired still paid for the whole file parse, and
-// processProviderFile then discarded the result anyway.
+// Check cancelled requests against a live control on each input.
 func TestTF142R4GrammarlessParsersObserveBudget(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

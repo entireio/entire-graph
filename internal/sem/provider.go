@@ -2000,11 +2000,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		}
 		emitErr = emit(r)
 	}
-	// One stop predicate for every relation producer: a failed sink or a
-	// cancelled context ends the phase, and the checks after it return the
-	// reason. The producers poll it inside their own loops, so a cancellation
-	// that lands mid-producer is observed there rather than only once the
-	// producer has materialised its whole result.
+	// Stop preparing evidence if the sink failed or the caller cancelled.
 	relationsShouldStop := func() bool { return emitErr != nil || ctx.Err() != nil }
 	if options.ProjectVersion != nil && !relationsShouldStop() {
 		// Read through the snapshot's own content reader: metadata already
@@ -2603,21 +2599,10 @@ func cochangeHistoryUnavailableWarning(err error) ProviderWarning {
 	}
 }
 
-// recordIndexes builds id lookups for file and symbol records. stop is polled
-// every stopPollStride symbols (mirroring parser.go's cadence): this whole-
-// corpus pass runs BEFORE relation generation even starts, so on a large
-// full-profile snapshot a deadline expiring here previously went unnoticed
-// until relationsShouldStop was next consulted in forEachRelation, charging
-// the entire indexing pass to the overshoot. A stopped pass returns whatever
-// it has indexed so far — every downstream lookup (boundarySourceLocation,
-// externalRecordFor) already treats a missing id as "no evidence available"
-// rather than an error, so a partial index only degrades evidence richness,
-// never correctness.
-//
-// The file and symbol slices are complete before this pass. Borrow their
-// entries rather than copying each full record into the evidence lookup.
-// Container resolution may update ContainerID before parallel reads begin,
-// but no boundary source field changes.
+// recordIndexes borrows file and symbol records so the host can attach
+// evidence as it reads the Rust core's relation stream. Poll stop during
+// both loops to bound work after cancellation. A partial index is safe
+// because a missing endpoint simply has no source location.
 func recordIndexes(files []FileRecord, recordsByFile map[string][]SymbolRecord, stop func() bool) (map[string]*SymbolRecord, map[string]*FileRecord) {
 	filesByID := make(map[string]*FileRecord, len(files))
 	for i := range files {

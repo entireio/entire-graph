@@ -18,13 +18,8 @@ func tf142r12SymbolIndexFixture(n int) ([]FileRecord, map[string][]SymbolRecord)
 	return files, recordsByFile
 }
 
-// TestTF142R12RecordIndexesStopsBuildingOnAnExpiredBudget reproduces the
-// finding that recordIndexes builds its whole-corpus symbol and file id
-// lookups with no stop check at all, so a deadline expiring during this
-// whole-symbol pass (which runs BEFORE relation generation starts) was not
-// observed until relationsShouldStop was next polled inside forEachRelation --
-// charging the entire indexing pass to the overshoot on a large full-profile
-// snapshot.
+// An expired budget must stop the host from indexing the entire snapshot
+// before it starts reading relations from the core.
 func TestTF142R12RecordIndexesStopsBuildingOnAnExpiredBudget(t *testing.T) {
 	t.Parallel()
 	files, recordsByFile := tf142r12SymbolIndexFixture(4096)

@@ -161,16 +161,9 @@ type ParseStatus struct {
 	// the depth limit" — as opposed to "is what came back trustworthy" —
 	// read this field, not Partial.
 	DepthExceeded bool
-	// GrammarGap reports that the bundled tree-sitter grammar found syntax
-	// errors in bytes the language's reference parser accepts: the file is
-	// valid, and the grammar is behind the language (Go 1.26's new(expr) is the
-	// case that prompted it). ParseError stays true, because the tree really
-	// was recovered from errors and facts inside the construct may be missing,
-	// so every consumer still reports the file; GrammarGap tells them to report
-	// a grammar limitation rather than a file that failed to parse. Only Go sets
-	// it, with go/parser as the reference, and only while the recovered tree
-	// still yields every top-level function, method and type go/parser found
-	// (goDeclarationsLost): a file that lost a declaration keeps E_PARSE_ERROR.
+	// GrammarGap marks a syntax error the core recognizes as a limitation
+	// of the bundled Go grammar. The compatibility parse must recover the
+	// same declarations. Any lost function, method or type keeps E_PARSE_ERROR.
 	GrammarGap bool
 	Code       string
 	Detail     string
@@ -181,8 +174,7 @@ type ParseStatus struct {
 	contentKey string
 }
 
-// GoGrammarGapCode is the warning code for a Go file that go/parser accepts but
-// the bundled tree-sitter Go grammar reports syntax errors in.
+// GoGrammarGapCode identifies a recovered Go grammar limitation.
 const GoGrammarGapCode = "W_GO_GRAMMAR_GAP"
 
 // stopped reports whether a stop predicate exists and has fired. A nil
