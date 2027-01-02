@@ -5,8 +5,8 @@ At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Spl
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
 leaving 245 active decisions. The SQL dialects added 15, which makes 260. The
-[section on SQL](#sql-dialects) has what the replayed fixtures do not show, two open
-regressions and the known limits.
+[section on SQL](#sql-dialects) has what the replayed fixtures do not show, an open
+regression and the known limits.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -43,7 +43,7 @@ The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
 Active totals are 254 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
-The two [open regressions](#open-regressions) have no key and are not counted.
+The [open regression](#open-regression) has no key and is not counted.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -4236,15 +4236,15 @@ Valid SQL of a dialect no longer reports a syntax error.
 
 ### shared-sql-diagnostic-found
 
-**New core right** · 180 events
+**New core right** · 204 events
 
 A dialect reader reports SQL that its system rejects.
 
-**Fixture** `corpus/case-0074, 0437, 0944, 1121, 1260 and 1302`
+**Fixture** `corpus/case-0074, 0437, 0944, 1121, 1260, 1261 and 1302`
 
 - **Old** No error in case-0074, 0437 and 1260. In the others an error at another place.
 - **New** E_PARSE_ERROR at the statement that the system rejects, with the health that follows from it.
-- **Reference** PostgreSQL 13.2 reports a syntax error for CREATE FUNCTION none() in case-0437 and for the unclosed parenthesis in case-0944. SQL Server documentation, create-view and create-procedure: these must be first in their batch, and case-1121, 1260 and 1302 have no GO. Dollar quotes in case-0074 are not Oracle's.
+- **Reference** PostgreSQL 13.2 reports a syntax error for CREATE FUNCTION none() in case-0437 and for the unclosed parenthesis in case-0944. SQL Server documentation, create-view and create-procedure: these must be first in their batch, and case-1121, 1260, 1261 and 1302 have no GO there. Dollar quotes in case-0074 are not Oracle's.
 - **Decision** The diagnostic is right. In small repositories it makes the graph unsafe.
 - **Test** `lang/data/sql/postgresql.rs::postgresql_keeps_the_diagnostics_of_broken_statements`
 
@@ -4552,37 +4552,23 @@ Measured at `13a29f455`, with `ENTIRE_GRAPH_NEXT=data` against the production ro
 entries above cover the SQL in the replayed fixtures, which show PostgreSQL, SQL Server and
 Oracle. What follows has no key in [differences.jsonl](differences.jsonl), and no gate checks it.
 
-#### Open regressions
+#### Open regression
 
-In both, the old engine is right. Their 396 events have no approved decision, so `gate.py`
-rejects `corpus/case-0407`, `0408`, `0409`, `0438`, `1260` and `1261` until the readers change.
+The 24 events of this entry have no approved decision, so `gate.py` rejects `corpus/case-1261`
+until the readers change.
 
-#### data-sql-signature-cut
-
-**Old engine right** · open
-
-A table or view spans several lines.
-
-**Fixture** `corpus/case-0407, CREATE TABLE [dbo].[Customer] (`
-
-- **Old** The signature holds the whole declaration on one line, with its columns or query.
-- **New** The signature ends with the first line, `CREATE TABLE [dbo].[Customer] (`.
-- **Reference** One table and one view per dialect, each in a directory with the dialect's name. Tables and views are cut for SQL Server, BigQuery, Snowflake, Redshift, Databricks, Hive, Trino, ClickHouse, DuckDB, Db2 and Teradata, and views for MySQL and MariaDB. PostgreSQL, SQLite, Oracle, CockroachDB and undetermined files keep the whole text. In Oracle, `FORCE EDITIONABLE VIEW` is cut (`corpus/case-0438`).
-- **Decision** The columns are lost. After a column is added, `diff` reports `body_changed` in the eleven dialects and `signature_changed` on the production route. Symbol IDs do not change.
-- **Test** None.
-
-#### data-sql-sqlserver-batch
+#### data-sql-routine-signature
 
 **Old engine right** · open
 
-A view or function is followed by a table without `GO`.
+The header of a routine goes on after its first line.
 
-**Fixture** `corpus/case-1261, ctl.sql`
+**Fixture** `corpus/case-1261, CREATE FUNCTION dbo.GetTotal (@id INT), with RETURNS INT on the next line`
 
-- **Old** View dbo.CtlView and table dbo.CtlTable, no error.
-- **New** dbo.CtlView alone, and `E_PARSE_ERROR` at the table.
-- **Reference** SQL Server documentation, create-view: the view must be the only statement in its batch. So the error is right.
-- **Decision** The table is lost. The reader takes it for one that is created inside the module, which is right only after a procedure. [sql-sqlserver.md](sql-sqlserver.md) says that an error removes no symbol.
+- **Old** The signature holds the header up to the body, with `RETURNS INT`.
+- **New** The signature ends with the first line, `CREATE FUNCTION dbo.GetTotal (@id INT)`.
+- **Reference** One function per dialect, each in a directory with the dialect's name. It is cut for SQL Server, MySQL, MariaDB, BigQuery, Databricks, Hive, Trino, Db2 and Teradata. PostgreSQL, CockroachDB, Redshift and Snowflake lose it on both routes.
+- **Decision** The return type is lost, and so is a parameter on a later line. After a change of either, `diff` reports `body_changed`, and `signature_changed` on the production route. Symbol IDs do not change.
 - **Test** None.
 
 #### Differences by dialect
