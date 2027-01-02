@@ -339,6 +339,13 @@ pub(super) fn sign_header(e: &mut Entity, src: &[u8], header: Header) {
     }
 }
 
+/// Whether the body of a routine is a literal without a quote inside. The
+/// production route signs such a routine with its first line.
+pub(super) fn plain_literal(body: &[u8]) -> bool {
+    let inner = body.strip_prefix(b"'").and_then(|b| b.strip_suffix(b"'"));
+    body.starts_with(b"$") || inner.is_some_and(|b| !b.is_empty() && !b.contains(&b'\''))
+}
+
 pub(super) fn mask_constraints(masked: &mut [u8], search: &[u8], dialect: SqlDialect) {
     project_constraints(masked, search, dialect, crate::next::use_family("SQL"))
 }

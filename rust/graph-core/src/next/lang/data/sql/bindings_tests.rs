@@ -816,7 +816,7 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
         );
     }
     // An overload without a schema is in the first one that its session searches.
-    for dialect in ["postgresql"] {
+    for dialect in ["postgresql", "mysql"] {
         let (own, run) = (
             routine(dialect, "length", "1"),
             routine(dialect, "hr.run", "length()"),
@@ -826,13 +826,28 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
         let edge = "CALLS hr.run length name_only".to_owned();
         assert!(rows.contains(&edge), "{path} {rows:?}");
         // Another file can run with the same schema selected.
-        if dialect == "postgresql" {
-            let rows = bind(&[(path, &own), (&other, &run)], true).0;
-            assert!(rows.contains(&edge), "{path} {rows:?}");
-        }
+        let rows = bind(&[(path, &own), (&other, &run)], true).0;
+        assert!(rows.contains(&edge), "{path} {rows:?}");
     }
     let sql = "CREATE TABLE hr.pg_class (id int);\nCREATE VIEW hr.v AS SELECT id FROM pg_class;";
     assert!(edges(&[("postgresql/a.sql", sql)], true).is_empty());
+    // Only MariaDB has this one, so MySQL runs the function of the repository.
+    let (own, run) = (
+        routine("mysql", "nvl", "1"),
+        routine("mysql", "run", "nvl()"),
+    );
+    let rows = bind(&[("mysql/a.sql", &own), ("mysql/b.sql", &run)], true).0;
+    let calls = ["CALLS run nvl name_only", "DATA_FLOWS nvl run name_only"];
+    assert_eq!(rows, calls);
+    // The list for MySQL covers all its versions, and not every one has all.
+    let sql = routine("mysql", "hr.length", "1") + &routine("mysql", "hr.run", "length()");
+    let rows = bind(&[("mysql/a.sql", &sql)], true).0;
+    assert!(
+        rows.contains(&"CALLS hr.run hr.length name_only".into()),
+        "{rows:?}"
+    );
+    let sql = routine("mysql", "app.length", "1") + &routine("mysql", "hr.run", "length()");
+    assert!(bind(&[("mysql/a.sql", &sql)], true).0.is_empty());
     // These have no list of their own, so the name alone decides nothing.
     let sql = function("hr.length", "1") + &function("hr.run", "length()");
     for path in ["redshift/a.sql", "generic/a.sql"] {

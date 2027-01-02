@@ -230,6 +230,8 @@ fn a_dollar_quote_inside_of_something_else_has_no_end() {
 #[test]
 fn every_dialect_reads_its_own_spellings() {
     for (dialect, def, used, expected) in [
+        // One dot is the database in force in MariaDB and MySQL.
+        ("mariadb", "t9", ".t9", Some("name_only")),
         ("mysql", "shop.t", ".`t`", None),
         ("sqlserver", "dbo.t", "..t", Some("exact")),
         ("sqlserver", "t", "..t", Some("name_only")),

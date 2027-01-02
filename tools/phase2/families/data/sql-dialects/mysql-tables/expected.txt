@@ -1,0 +1,16 @@
+# Checked against sql/sql_yacc.yy, sql/sql_lex.cc and client/mysql.cc of mysql/mysql-server at 4573da3722ad. Only CALLS and USES_TYPE edges are listed.
+table customers
+table orders
+table refunds
+table later
+table snapshot
+table copy
+table copied
+index by_at
+index words
+USES_TYPE orders -> customers
+USES_TYPE refunds -> orders
+USES_TYPE later -> orders
+USES_TYPE snapshot -> orders
+USES_TYPE copy -> customers
+USES_TYPE copied -> customers

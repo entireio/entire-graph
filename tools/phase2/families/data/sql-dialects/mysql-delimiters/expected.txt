@@ -1,0 +1,20 @@
+# Checked against sql/sql_yacc.yy, sql/sql_lex.cc and client/mysql.cc of mysql/mysql-server at 4573da3722ad. Only CALLS and USES_TYPE edges are listed.
+table orders
+function first_one
+function second_one
+function third_one
+function fourth_one
+function fifth_one
+function sixth_one
+function seventh_one
+table tail
+CALLS second_one -> first_one
+CALLS third_one -> second_one
+CALLS fourth_one -> third_one
+CALLS fifth_one -> fourth_one
+CALLS sixth_one -> fifth_one
+CALLS seventh_one -> sixth_one
+USES_TYPE first_one -> orders
+USES_TYPE fourth_one -> orders
+USES_TYPE seventh_one -> orders
+USES_TYPE file -> orders

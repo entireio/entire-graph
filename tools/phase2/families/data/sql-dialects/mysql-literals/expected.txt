@@ -1,0 +1,8 @@
+# Checked against sql/sql_yacc.yy, sql/sql_lex.cc and client/mysql.cc of mysql/mysql-server at 4573da3722ad. Only CALLS and USES_TYPE edges are listed.
+table notes
+table odd name
+table semi;colon
+view last_one
+USES_TYPE file -> notes
+USES_TYPE file -> odd name
+USES_TYPE last_one -> semi;colon

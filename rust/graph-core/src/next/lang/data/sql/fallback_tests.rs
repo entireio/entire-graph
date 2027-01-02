@@ -114,8 +114,8 @@ fn a_rejected_guess_goes_back_to_the_generic_rules() {
         return;
     }
     let broken = "CREATE TABLE a (b int);\nCREATE TABLE c (d int;;\nSELECT FROM WHERE;";
-    let inv = read_all(&[("a.sql", POSTGRES), ("b.sql", POSTGRES), ("x.sql", broken)]);
-    assert_eq!(recorded(&inv, "x.sql"), "generic:rejected-postgresql");
+    let inv = read_all(&[("a.sql", MYSQL), ("b.sql", MYSQL), ("x.sql", broken)]);
+    assert_eq!(recorded(&inv, "x.sql"), "generic:rejected-mysql");
     assert_eq!(inv.failures.len(), 1);
     assert!(!inv.files[2].symbols.is_empty());
 }

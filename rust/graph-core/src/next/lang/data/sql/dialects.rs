@@ -305,6 +305,8 @@ impl SqlDialect {
                 | Self::PostgreSql
                 | Self::Sqlite
                 | Self::SqlServer
+                | Self::MySql
+                | Self::MariaDb
         )
     }
 
@@ -318,8 +320,8 @@ impl SqlDialect {
             Self::PostgreSql => &postgresql::PIPELINE,
             Self::Sqlite => &sqlite::PIPELINE,
             Self::SqlServer => &sqlserver::PIPELINE,
-            Self::MySql => &GENERIC,
-            Self::MariaDb => &GENERIC,
+            Self::MySql => &mysql::MYSQL,
+            Self::MariaDb => &mysql::MARIADB,
             Self::Oracle => &GENERIC,
             Self::BigQuery => &GENERIC,
             Self::Snowflake => &GENERIC,
@@ -345,8 +347,8 @@ impl SqlDialect {
             Self::PostgreSql => &postgresql::RULES,
             Self::Sqlite => &sqlite::RULES,
             Self::SqlServer => &sqlserver::RULES,
-            Self::MySql => &SqlRules::DEFAULT,
-            Self::MariaDb => &SqlRules::DEFAULT,
+            Self::MySql => &mysql::MYSQL_RULES,
+            Self::MariaDb => &mysql::MARIADB_RULES,
             Self::Oracle => &oracle::RULES,
             Self::BigQuery => &SqlRules::DEFAULT,
             Self::Snowflake => &SqlRules::DEFAULT,
