@@ -550,6 +550,10 @@ fn placeholder(src: &[u8], at: usize, rules: &Rules) -> Option<usize> {
     (named && src.get(end) == Some(&b'.')).then_some(end)
 }
 
+/// How far a bracket looks for its end. Each one of a line could read all of the
+/// line otherwise. SQL Server has names of 128 characters at most.
+const BRACKETED: usize = 1024;
+
 /// The part at `at`, where its text is, and where it ends.
 fn segment(
     src: &[u8],
@@ -568,8 +572,14 @@ fn segment(
         _ => {
             // @extschema@ is a placeholder in PostgreSQL extensions.
             let start = at + usize::from(quote == b'@');
+            // Before any scan, because a run of these would read itself again.
+            if !matches!(src.get(start), Some(&c) if word(c) && c != b'$') {
+                return None;
+            }
             let len = |ok: &dyn Fn(u8) -> bool| {
-                start + src[start..].iter().take_while(|&&c| ok(c)).count()
+                let size = src[start..].iter().take_while(|&&c| ok(c)).count();
+                visited(size + 1);
+                start + size
             };
             let mut end = len(&|c| rules.word(c));
             if !rules.servers {
@@ -583,8 +593,8 @@ fn segment(
                 Some(b'0'..=b'9')
                     if (rules.digits || rules.bigquery && !first)
                         && digit_name(&src[start..end]) => {}
-                Some(&c) if word(c) && !c.is_ascii_digit() && c != b'$' => {}
-                _ => return None,
+                Some(b'0'..=b'9') => return None,
+                _ => {}
             }
             if (rules.bigquery || rules.dashes) && first && src.get(end) == Some(&b'-') {
                 let long = len(&|c| word(c) || c == b'-');
@@ -602,8 +612,10 @@ fn segment(
     let mut text = Vec::new();
     let mut i = at + 1;
     loop {
+        visited(1);
         match *src.get(i)? {
             b'\n' => return None,
+            _ if quote == b'[' && i - at > BRACKETED => return None,
             c if c == close => {
                 if src.get(i + 1) != Some(&close) {
                     break;
@@ -769,6 +781,7 @@ fn paths<'a>(
                 continue;
             }
             let before = src[..at].trim_ascii_end();
+            visited(at - before.len());
             // a[1] and ARRAY[x] are not names in brackets.
             let index = c == b'['
                 && !rules.brackets
@@ -833,7 +846,8 @@ impl Brackets {
                 None | Some(b'\n') => break i,
                 Some(b']') if src.get(i + 1) == Some(&b']') => i += 1,
                 // Those behind the last parenthesis can hold a name.
-                Some(b']') => break list.unwrap_or(at + 1),
+                // Nor can those that are too far away.
+                Some(b']') => break list.unwrap_or(at + 1).max(i.saturating_sub(BRACKETED)),
                 Some(b'(') if !rules.brackets => list = Some(i),
                 _ => {}
             }
@@ -858,6 +872,7 @@ fn unclosed(src: &[u8]) -> bool {
     match src[0] {
         quote @ (b'"' | b'`') => !src[1..]
             .iter()
+            .inspect(|_| visited(1))
             .take_while(|&&c| c != b'\n')
             .any(|&c| c == quote),
         _ => false,
@@ -1043,7 +1058,10 @@ fn batch(src: &[u8], path: &Path, rules: &Rules) -> bool {
         visited(src.len());
         rules.servers || GO.is_match(src)
     } else {
-        last_go(before).is_some_and(|line| GO.is_match(line))
+        last_go(before).is_some_and(|line| {
+            visited(line.len());
+            GO.is_match(line)
+        })
     };
     if !first || path.broken {
         return false;

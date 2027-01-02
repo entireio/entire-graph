@@ -686,9 +686,10 @@ fn names_on_one_line_take_work_that_grows_with_it() {
     for dialect in [Generic, SqlServer] {
         let rules = Rules::of(dialect);
         for piece in [
-            "a @ ", "a, ", "go ", "go 5 ", "a go\n", "go\na ", "1 a ", "é ",
+            "a @ ", "a, ", "go ", "go 5 ", "a go\n", "go\na ", "1 a ", "é ", " ", "$", "@", "1",
+            "#",
         ] {
-            assert_linear(piece, 4, |text| {
+            assert_linear(piece, 8, |text| {
                 sites(&format!("SELECT {text}"), &rules);
             });
         }
