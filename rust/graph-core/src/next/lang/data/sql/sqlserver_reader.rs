@@ -926,13 +926,18 @@ impl<'a> Script<'a> {
 
     /// Whether the keyword at `i` can be a column of the query, with or without
     /// an alias: the list goes on after it, or its FROM follows. `id, delete FROM
-    /// t` would otherwise be a statement.
+    /// t` would otherwise be a statement, and so would `id delete FROM t`, which
+    /// lacks the comma.
     fn column(&self, i: usize, body: Body) -> bool {
         let next = match self.kind(i + 1) {
             Some(Kind::Str) => i + 2,
             _ => i + 1 + usize::from(self.part(i + 1).is_some()),
         };
-        body.list && self.awaits_value(i) && (self.is(next, "from") || self.punct(next, b','))
+        // Without a comma before it, the keyword is a column only on the line of
+        // the query. A statement mostly has a line of its own.
+        let listed = self.awaits_value(i)
+            || !self.src[self.toks[i - 1].end..self.toks[i].start].contains(&b'\n');
+        body.list && listed && (self.is(next, "from") || self.punct(next, b','))
     }
 
     /// Whether the token before `i` needs a value or name after it. In

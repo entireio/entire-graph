@@ -1316,3 +1316,21 @@ fn a_damaged_statement_after_a_view_belongs_to_the_file() {
         assert_eq!(outline(&sql).1, ["USES dbo.v dbo.O"], "{sql}");
     }
 }
+
+#[test]
+fn a_keyword_in_the_select_list_writes_nothing() {
+    for list in [
+        "id delete",
+        "id, delete",
+        "id,\ndelete",
+        "id delete d",
+        "id, delete d,",
+    ] {
+        let sql = format!("CREATE VIEW dbo.v AS SELECT {list} FROM dbo.O");
+        assert_eq!(sites(&sql), ["read dbo.o"], "{sql}");
+        assert_eq!(outline(&sql).1, ["USES dbo.v dbo.O"], "{sql}");
+    }
+    let sql = "CREATE VIEW dbo.v AS SELECT 1 a\nDELETE FROM dbo.O";
+    assert_eq!(sites(sql), ["write dbo.o"]);
+    assert_eq!(outline(sql).1, ["USES a.sql dbo.O"]);
+}
