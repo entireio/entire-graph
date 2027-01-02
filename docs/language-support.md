@@ -922,10 +922,13 @@ parameter, field or local type can supply the element even when the collection
 changes. Indexing by position also identifies an element of a vector, deque,
 array or slice. A position can come from a `usize` field, tuple slot,
 dereferenced reference, constant, function result, arithmetic on known
-positions, range loop or the counter in an enumerated loop. On slices and
-vectors, brackets, `get` and `get_mut` require evidence of a position because
-a range selects a slice. A standard deque takes a position even when the
-index expression cannot be resolved.
+positions, range loop or the counter in an enumerated loop. A length such
+as `self.items.len() - 1` can identify a position on that same collection.
+The check follows borrows, fields and nested indices. A length from a
+different binding or an earlier value after reassignment gives no such
+evidence. On slices and vectors, brackets, `get` and `get_mut` require a
+known position because a range selects a slice. A standard deque takes a
+position even when the index expression cannot be resolved.
 
 The nearest binding wins. An unknown shadowing value gives no target.
 An explicit `iter`, `iter_mut` or `into_iter` call gives no standard element

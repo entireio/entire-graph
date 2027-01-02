@@ -6964,3 +6964,67 @@ fn unknown_slot(v: &[Box<dyn Tick>]) { v[unknown()].tick(); }
         ]
     );
 }
+
+#[test]
+fn rust_loop_last_position_tracks_the_indexed_place() {
+    let lib = b"
+pub trait Tick {fn tick(&self);}
+pub struct Store {items: Vec<Box<dyn Tick>>, more: Vec<Box<dyn Tick>>}
+pub struct Shelf { inner: Store, rows: Vec<Store> }
+impl Store {
+ pub fn field(&self){self.items[self.items.len()-1].tick()}
+ pub fn get(&self){self.items.get(self.items.len()-1).unwrap().tick()}
+ pub fn saved(&mut self){let n=self.items.len();self.items.get_mut(n-1).unwrap().tick()}
+ pub fn named(&self){let i=self.items.len()-1;self.items[i].tick()}
+ pub fn parens(&self){(&self.items)[(&self.items).len()-1].tick()}
+ pub fn alias(&self){let r=&self.items;r[r.len()-1].tick()}
+ pub fn mixed_alias(&self){let r=&self.items;r[self.items.len()-1].tick()}
+ pub fn wrong(&self){self.items[self.more.len()-1].tick()}
+ pub fn stale(&self){let mut n=self.items.len();n=self.more.len();self.items[n-1].tick()}
+ pub fn replaced(&mut self){let n=self.items.len();self.items=Vec::new();self.items[n-1].tick()}
+ pub fn ordinary(&mut self){self.items.reverse();self.items[self.items.len()-1].tick()}
+}
+pub fn nested(s:&Shelf){s.inner.items[s.inner.items.len()-1].tick()}
+pub fn new_row(s:&Shelf,mut i:usize){let n=s.rows[i].items.len();i+=1;s.rows[i].items[n-1].tick()}
+pub fn row(s:&Shelf,i:usize){s.rows[i].items[s.rows[i].items.len()-1].tick()}
+pub fn diffrow(s:&Shelf,i:usize,j:usize){s.rows[i].items[s.rows[j].items.len()-1].tick()}
+pub fn literal(s:&Shelf){s.rows[0].items[s.rows[0].items.len()-1].tick()}
+pub fn other(s:&Shelf){s.rows[0].items[s.rows[1].items.len()-1].tick()}
+pub fn local(xs:&[Box<dyn Tick>]){xs[xs.len()-1].tick()}
+pub fn deref(xs:&[Box<dyn Tick>]){(*xs)[(*xs).len()-1].tick()}
+pub fn diff(xs:&[Box<dyn Tick>],ys:&[Box<dyn Tick>]){xs[ys.len()-1].tick()}
+pub fn rebind(mut xs:Vec<Box<dyn Tick>>,ys:Vec<Box<dyn Tick>>){let i=xs.len()-1;xs=ys;xs[i].tick()}
+pub fn shadow(xs:&[Box<dyn Tick>],ys:&[Box<dyn Tick>]){let i=xs.len()-1;let xs=ys;xs[i].tick()}
+pub fn changed(xs:&[Box<dyn Tick>],ys:&[Box<dyn Tick>]){let mut i=xs.len()-1;i=ys.len()-1;xs[i].tick()}
+pub fn range(xs:&[Box<dyn Tick>]){for x in &xs[..xs.len()-1] {x.tick()}}
+pub fn pair(x:(&[Box<dyn Tick>],usize)){x.0[x.0.len()-1].tick()}
+pub fn explicit(xs:&[Box<dyn Tick>],ys:&[Box<dyn Tick>]){let n:usize=ys.len();xs[n-1].tick()}
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "Store.alias",
+            "Store.field",
+            "Store.get",
+            "Store.mixed_alias",
+            "Store.named",
+            "Store.ordinary",
+            "Store.parens",
+            "Store.saved",
+            "deref",
+            "explicit",
+            "literal",
+            "local",
+            "nested",
+            "pair",
+            "range",
+            "row"
+        ]
+    );
+}
