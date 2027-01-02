@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=25 relations=63 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=25 relations=67 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/lib.rs" Rust
@@ -35,11 +35,15 @@ CALLS Rust:src/lib.rs:function:by_closure -> Rust:src/lib.rs:function:make_wheel
 CALLS Rust:src/lib.rs:function:by_closure -> Rust:src/lib.rs:method:Wheel.start type_inferred 0.83 file/symbol
 CALLS Rust:src/lib.rs:function:by_fn_ret -> Rust:src/lib.rs:function:make_wheel exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:function:by_fn_ret -> Rust:src/lib.rs:method:Wheel.start type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:function:by_let_ctor -> Rust:src/lib.rs:method:Engine.new type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:by_let_ctor -> Rust:src/lib.rs:method:Engine.start type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:function:by_let_typed -> Rust:src/lib.rs:method:Wheel.new type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:by_let_typed -> Rust:src/lib.rs:method:Wheel.start type_inferred 0.85 file/symbol
 CALLS Rust:src/lib.rs:function:by_param -> Rust:src/lib.rs:method:Engine.start type_inferred 0.83 file/symbol
 CALLS Rust:src/lib.rs:function:by_unwrap -> Rust:src/lib.rs:function:try_engine exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:function:by_unwrap -> Rust:src/lib.rs:method:Engine.start type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:function:make_wheel -> Rust:src/lib.rs:method:Wheel.new type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:try_engine -> Rust:src/lib.rs:method:Engine.new type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:Car.drive -> Rust:src/lib.rs:method:Engine.start type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:method:Car.roll -> Rust:src/lib.rs:method:Wheel.start type_inferred 0.81 file/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
@@ -94,4 +98,4 @@ USES_TYPE Rust:src/lib.rs:function:make_wheel -> Rust:src/lib.rs:struct:Wheel ex
 USES_TYPE Rust:src/lib.rs:function:try_engine -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:struct:Wheel exact 0.85 file/symbol
-records sha256 90cc79a09384f46a88a40d0c8b60834ac95c480a962e4c16f968699ca2015777
+records sha256 4f5b604b5386d5f6b16dbcf14b6e6dee7304313d5d27b6be0602f919b672ce79

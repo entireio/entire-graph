@@ -10,120 +10,98 @@ import (
 	"time"
 )
 
-// This is a deliberate difference between the Rust and Go engines.
-// Exercise the same fixture under both, including file-only .dme imports.
-func TestScriptLanguageEngines(t *testing.T) {
-	for _, engine := range []string{"", "go", "rust"} {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			for _, tc := range []struct {
-				dir, inventory string
-				edges          [][3]string
-			}{
-				{"common-lisp", "Common Lisp", [][3]string{
-					{"ledger.asd", "IMPORTS", "ledger.lisp"},
-					{"ledger.total", "CALLS", "ledger.add"},
-					{"double", "CALLS", "ledger.add"},
-					{"report", "CALLS", "double"},
-				}},
-				{"dreammaker", "DM", [][3]string{
-					{"game.dme", "IMPORTS", "base.dm"},
-					{"game.dme", "IMPORTS", "ledger.dm"},
-					{"/datum/ledger", "EXTENDS", "/datum/account"},
-					{"/datum/ledger.show", "CALLS", "/datum/ledger.double"},
-					{"/datum/ledger.double", "CALLS", "/datum/account.add"},
-				}},
-				{"robot", "", [][3]string{
-					{"ledger.robot", "IMPORTS", "math.resource"},
-					{"ledger.robot", "IMPORTS", "external:import:Collections"},
-					{"Ledger Balance", "CALLS", "Double Value"},
-				}},
-				{"gdscript", "GDScript", [][3]string{
-					{"ledger.gd", "IMPORTS", "balance.gd"},
-					{"ledger.gd", "IMPORTS", "math.gd"},
-					{"Ledger", "EXTENDS", "Account"},
-					{"Ledger.double", "CALLS", "MathUtils.add"},
-					{"Ledger.on_changed", "LISTENS_ON", "Ledger.changed"},
-				}},
-			} {
-				t.Run(tc.dir, func(t *testing.T) {
-					repo := t.TempDir()
-					dir := filepath.Join("testdata", "langmatrix", tc.dir)
-					files, err := os.ReadDir(dir)
-					if err != nil {
-						t.Fatal(err)
-					}
-					for _, f := range files {
-						body, err := os.ReadFile(filepath.Join(dir, f.Name()))
-						if err != nil {
-							t.Fatal(err)
-						}
-						writeFile(t, repo, f.Name(), string(body))
-					}
-					for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-						snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
-						if err != nil {
-							t.Fatal(err)
-						}
-						if engine == "go" {
-							if tc.inventory == "" {
-								if len(snap.Files) != 0 {
-									t.Fatalf("unexpected Robot inventory: %v", snap.Files)
-								}
-							} else if snap.Header.LanguageTiers[tc.inventory] != "inventory-only" || len(snap.Symbols) == 0 {
-								t.Fatalf("lost inventory for %s", tc.inventory)
-							}
-							for _, s := range snap.Symbols {
-								if s.Kind != "document" {
-									t.Errorf("unexpected Go symbol %v", s)
-								}
-							}
-							continue
-						}
-						lang := languageMatrixLanguages[tc.dir]
-						if snap.Header.LanguageTiers[lang] != "semantic" || snap.Header.Completeness.Health.Status != "ok" || len(snap.Files) != len(files) || len(snap.Header.PartialFailures) != 0 {
-							t.Fatalf("%s: %v, %v, %v", profile, snap.Header.LanguageTiers, snap.Header.Completeness.Health, snap.Header.PartialFailures)
-						}
-						names := map[string]string{"external:import:Collections": "external:import:Collections"}
-						for _, f := range snap.Files {
-							names[f.ID] = f.Path
-						}
-						for _, s := range snap.Symbols {
-							names[s.ID] = s.QualifiedName
-						}
-						got := map[[3]string]bool{}
-						for _, r := range snap.Relations {
-							got[[3]string{names[r.FromID], r.Type, names[r.ToID]}] = true
-						}
-						// A relation type the language emits is one its
-						// capabilities declare, never reported as not computed.
-						if tc.dir == "gdscript" {
-							declared := relationSupportByLanguage()[lang]
-							for _, r := range snap.Relations {
-								if !slices.Contains(declared, r.Type) {
-									t.Errorf("%s: %s emits %s, which its capabilities %v do not declare", profile, lang, r.Type, declared)
-								}
-							}
-						}
-						for _, edge := range tc.edges {
-							// Fast keeps exact, package and import-bound calls. Parent
-							// relations, signal listeners and name-only calls are
-							// full-profile facts.
-							fullOnly := edge[1] == "EXTENDS" || edge[1] == "LISTENS_ON" || (edge[1] == "CALLS" && edge[2] == "/datum/account.add")
-							want := profile == ProfileFull || (profile == ProfileFast && !fullOnly)
-							if got[edge] != want {
-								t.Errorf("%s: wrong presence of %v in %v", profile, edge, got)
-							}
+func TestScriptLanguageProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		dir   string
+		edges [][3]string
+	}{
+		{"common-lisp", [][3]string{
+			{"ledger.asd", "IMPORTS", "ledger.lisp"},
+			{"ledger.total", "CALLS", "ledger.add"},
+			{"double", "CALLS", "ledger.add"},
+			{"report", "CALLS", "double"},
+		}},
+		{"dreammaker", [][3]string{
+			{"game.dme", "IMPORTS", "base.dm"},
+			{"game.dme", "IMPORTS", "ledger.dm"},
+			{"/datum/ledger", "EXTENDS", "/datum/account"},
+			{"/datum/ledger.show", "CALLS", "/datum/ledger.double"},
+			{"/datum/ledger.double", "CALLS", "/datum/account.add"},
+		}},
+		{"robot", [][3]string{
+			{"ledger.robot", "IMPORTS", "math.resource"},
+			{"ledger.robot", "IMPORTS", "external:import:Collections"},
+			{"Ledger Balance", "CALLS", "Double Value"},
+		}},
+		{"gdscript", [][3]string{
+			{"ledger.gd", "IMPORTS", "balance.gd"},
+			{"ledger.gd", "IMPORTS", "math.gd"},
+			{"Ledger", "EXTENDS", "Account"},
+			{"Ledger.double", "CALLS", "MathUtils.add"},
+			{"Ledger.on_changed", "LISTENS_ON", "Ledger.changed"},
+		}},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			repo := t.TempDir()
+			dir := filepath.Join("testdata", "langmatrix", tc.dir)
+			files, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				body, err := os.ReadFile(filepath.Join(dir, f.Name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, repo, f.Name(), string(body))
+			}
+			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				lang := languageMatrixLanguages[tc.dir]
+				if snap.Header.LanguageTiers[lang] != "semantic" || snap.Header.Completeness.Health.Status != "ok" || len(snap.Files) != len(files) || len(snap.Header.PartialFailures) != 0 {
+					t.Fatalf("%s: %v, %v, %v", profile, snap.Header.LanguageTiers, snap.Header.Completeness.Health, snap.Header.PartialFailures)
+				}
+				names := map[string]string{"external:import:Collections": "external:import:Collections"}
+				for _, f := range snap.Files {
+					names[f.ID] = f.Path
+				}
+				for _, s := range snap.Symbols {
+					names[s.ID] = s.QualifiedName
+				}
+				got := map[[3]string]bool{}
+				for _, r := range snap.Relations {
+					got[[3]string{names[r.FromID], r.Type, names[r.ToID]}] = true
+				}
+				// A relation type the language emits is one its
+				// capabilities declare, never reported as not computed.
+				if tc.dir == "gdscript" {
+					declared := Capabilities().RelationSupportByLanguage[lang]
+					for _, r := range snap.Relations {
+						if !slices.Contains(declared, r.Type) {
+							t.Errorf("%s: %s emits %s, which its capabilities %v do not declare", profile, lang, r.Type, declared)
 						}
 					}
-				})
+				}
+				for _, edge := range tc.edges {
+					// Fast keeps exact, package and import-bound calls. Parent
+					// relations, signal listeners and name-only calls are
+					// full-profile facts.
+					fullOnly := edge[1] == "EXTENDS" || edge[1] == "LISTENS_ON" || (edge[1] == "CALLS" && edge[2] == "/datum/account.add")
+					want := profile == ProfileFull || (profile == ProfileFast && !fullOnly)
+					if got[edge] != want {
+						t.Errorf("%s: wrong presence of %v in %v", profile, edge, got)
+					}
+				}
 			}
 		})
 	}
 }
 
 func TestScriptCapabilitiesDoNotRequireCompanion(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
 	if _, err := rustEnginePath(); err == nil {
 		t.Fatal("missing companion must fail binary resolution")
@@ -167,9 +145,6 @@ func TestSharedScriptClassificationMatchesCompanion(t *testing.T) {
 // Shared extensions are routing candidates, not unconditional claims. Verify
 // both transports and keep a valid script after a declined file in the stream.
 func TestScriptSharedExtensions(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
 	repo := t.TempDir()
 	parser, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
@@ -217,9 +192,6 @@ func TestScriptSharedExtensions(t *testing.T) {
 }
 
 func TestScriptNativePaths(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
 	repo := t.TempDir()
 	writeFile(t, repo, "game.dme", "#include \"code\\helper.dm\"\r\n")
 	writeFile(t, repo, "code/helper.dm", "/proc/helper()\r\n    return 1\r\n")
@@ -244,22 +216,19 @@ func TestScriptNativePaths(t *testing.T) {
 	}
 }
 
-func TestScriptEngineSelectionIsScopedToOneScan(t *testing.T) {
+func TestRetiredEngineSettingCannotChangeScriptRouting(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	route := newLanguageRouter()
 	if !route.supports("suite.robot") {
 		t.Fatal("Rust did not route the Robot Framework script")
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	if !route.supports("other.robot") || newLanguageRouter().supports("other.robot") {
-		t.Fatal("the engine must be selected once per scan")
+	if !route.supports("other.robot") || !newLanguageRouter().supports("other.robot") {
+		t.Fatal("retired engine setting changed script routing")
 	}
 }
 
 func TestScriptOversizeSharedExtensions(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
 	for path, prefix := range map[string]string{
@@ -297,7 +266,7 @@ func TestScriptOversizePrefixReadError(t *testing.T) {
 	}
 	for _, reader := range []prefixReader{nil, func(string, int) (string, bool) { return "(defun foo", false }, func(string, int) (string, bool) { return "", true }} {
 		sc.readPrefix = reader
-		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, "unknown.cl", true)
+		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, "unknown.cl")
 		if got.file != nil || len(got.failures) != 1 || got.failures[0].Code != "E_FILE_READ" || got.failures[0].FilePath != "unknown.cl" {
 			t.Errorf("file=%v failures=%v", got.file, got.failures)
 		}
@@ -316,7 +285,7 @@ func TestScriptOversizeAvailableContent(t *testing.T) {
 		{"other.resource", strings.Repeat("# license\n", 256) + "<resources/>", false},
 	} {
 		sc := sourceContext{read: func(string) (string, bool) { return tc.source, true }}
-		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, tc.path, true)
+		got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, tc.path)
 		if tc.keep {
 			if got.file == nil || len(got.failures) != 1 || got.failures[0].Code != "E_FILE_TOO_LARGE" {
 				t.Errorf("%s: file=%v failures=%v", tc.path, got.file, got.failures)

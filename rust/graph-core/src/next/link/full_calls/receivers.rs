@@ -170,6 +170,8 @@ impl<'a> Index<'a> {
                 continue;
             }
             for &child in self.children.get(o).into_iter().flatten() {
+                #[cfg(test)]
+                DESCENDANT_LOOKUPS.with(|n| n.set(n.get() + 1));
                 if let Some((m, _)) = self.lookup(child, name) {
                     if keep(m) && ids.insert(m.id.as_str()) {
                         result.push(m);
@@ -561,7 +563,7 @@ impl<'a> Calls<'a> {
             return;
         }
         let stripped = match from.language.as_str() {
-            "Python" if crate::next::use_family("Python") => python::receiver_mask(
+            "Python" => python::receiver_mask(
                 block,
                 offset,
                 self.py
@@ -747,10 +749,7 @@ impl<'a> Calls<'a> {
                 || visible.any(|v| v.path.as_ref().is_some_and(|path| path.contains('.'))))
             .then_some(inner)
         };
-        if from.language == "TypeScript"
-            && stripped.contains('[')
-            && crate::next::selected("TypeScript")
-        {
+        if from.language == "TypeScript" && stripped.contains('[') {
             self.indexed_properties(idx, from, &stripped, offset, &mut property_calls);
         }
         let pattern = if javascript {
@@ -1113,7 +1112,7 @@ impl<'a> Calls<'a> {
             }
         }
         if from.language == "Kotlin" {
-            if crate::next::use_family("Kotlin") && stripped.contains(" as ") {
+            if stripped.contains(" as ") {
                 self.kotlin_cast_calls(idx, from, &stripped, offset, emit);
             }
             for c in re!(r"\b([A-Za-z_]\w*)\s*(?:\?\.|!!\.|\.)\s*([A-Za-z_]\w*)\s*[({]")
@@ -1500,10 +1499,7 @@ impl<'a> Calls<'a> {
             } else {
                 idx.lookup(container, call.method)
             };
-            if from.language == "Swift"
-                && crate::next::selected("Swift")
-                && variable(name, call.arg_open).is_none()
-            {
+            if from.language == "Swift" && variable(name, call.arg_open).is_none() {
                 if let Some((current, false)) = resolved {
                     if let Some(target) = self.swift_static_overload(from, call, block, current) {
                         resolved = Some((target, false));
@@ -2350,4 +2346,45 @@ impl<'a> Index<'a> {
             emit(r);
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn python_self_prefix_checks_adjacent_tokens() {
+        for prefix in ["self.", "return self \t. ", "(self\n .\n  "] {
+            assert!(super::python_self_prefix(prefix), "{prefix:?}");
+        }
+        for prefix in [
+            "", "self", "path.", "myself.", "_self.", "2self.", "self.x.",
+        ] {
+            assert!(!super::python_self_prefix(prefix), "{prefix:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../edges/full_calls/receivers/csharp_local_tests.rs"]
+mod csharp_local_tests;
+
+#[cfg(test)]
+#[path = "../../../edges/full_calls/receivers/declared_tests.rs"]
+mod declared_tests;
+
+#[cfg(test)]
+#[path = "../../../edges/full_calls/receivers/dispatch_tests.rs"]
+mod dispatch_tests;
+
+#[cfg(test)]
+#[path = "../../../edges/full_calls/receivers/js_property_tests.rs"]
+mod js_property_tests;
+
+#[cfg(test)]
+#[path = "../../../edges/full_calls/receivers/kotlin_tests.rs"]
+mod kotlin_tests;
+
+#[cfg(test)]
+thread_local! {
+    // Subtypes examined by descendant_methods, so tests can bound its work.
+    pub(super) static DESCENDANT_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

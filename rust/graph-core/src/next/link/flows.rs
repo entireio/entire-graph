@@ -824,3 +824,99 @@ pub(crate) fn resolve_cached(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)
     );
     inv.stream_flows = false;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn resolve(block: &str, resolution: &str) -> Vec<Relation> {
+        let s = Symbol {
+            id: "caller".into(),
+            name: "caller".into(),
+            language: "TypeScript".into(),
+            parameter_names: Some("abcdefghi".chars().map(|c| c.to_string()).collect()),
+            ..Default::default()
+        };
+        let mut rows = vec![];
+        let mut pending = Pending::default();
+        scan(
+            &s,
+            block,
+            None,
+            |_| false,
+            |name, _, _| {
+                vec![Relation {
+                    to_id: name.into(),
+                    confidence: 0.9,
+                    resolution: resolution.into(),
+                    ..Default::default()
+                }]
+            },
+            &mut |r| pending.add(0, &s, r, &mut |_| unreachable!()),
+        );
+        pending.flush(0, &mut |r| rows.push(r));
+        rows
+    }
+    #[test]
+    fn only_scoped_names_resolve_again_for_distinct_flow_facts() {
+        let caller = Symbol {
+            name: "caller".into(),
+            language: "JavaScript".into(),
+            parameter_names: Some(Box::new(["a".into(), "b".into()])),
+            ..Default::default()
+        };
+        let block = "ordinary(a); ordinary(b); run(a); run(b);";
+        let mut lookups = vec![];
+        scan(
+            &caller,
+            block,
+            None,
+            |name| name == "run",
+            |_, offsets, _| {
+                lookups.push(offsets.to_vec());
+                vec![]
+            },
+            &mut |_| {},
+        );
+        assert_eq!(
+            lookups,
+            [
+                vec![0],
+                vec![block.find("run(a)").unwrap()],
+                vec![block.find("run(b)").unwrap()]
+            ]
+        );
+    }
+    #[test]
+    fn caps_only_distinct_arguments_and_preserves_return_direction() {
+        let rows = resolve("return sink(i,h,g,f,e,d,c,b,a,a);", "exact");
+        assert_eq!(rows.len(), 2);
+        let forward = &rows[0];
+        assert_eq!(forward.from_id, "caller");
+        assert_eq!(forward.evidence.len(), 8);
+        assert_eq!(forward.evidence[0].detail, "a -> sink()");
+        assert_eq!(forward.evidence_dropped, 1);
+        assert_eq!(forward.warning_codes, ["EVIDENCE_TRUNCATED"]);
+        assert_eq!(rows[1].from_id, "sink");
+        assert_eq!(rows[1].evidence[0].kind, "return_flow");
+    }
+    #[test]
+    fn weak_resolution_keeps_only_reverse_flow() {
+        let rows = resolve("return sink(a);", "name_only");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].from_id, "sink");
+        assert_eq!(rows[0].to_id, "caller");
+    }
+    #[test]
+    fn spread_and_branch_evidence() {
+        let rows=resolve("const opts = {...a, x:b}; sink(opts); if (ok) { result = one(); } else { result = two(); } return result;","exact");
+        let sink = rows.iter().find(|r| r.to_id == "sink").unwrap();
+        assert_eq!(sink.evidence.len(), 2);
+        assert_eq!(sink.evidence[0].detail, "a -> opts -> sink()");
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r.evidence[0].kind == "branch_assigned_return_flow")
+                .count(),
+            2
+        );
+    }
+}

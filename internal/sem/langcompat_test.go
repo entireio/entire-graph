@@ -197,107 +197,6 @@ func Shift(p point) int { return p.X }
 	}
 }
 
-// TestLanguagesShareTypesRelation pins the compatibility relation itself:
-// reflexive, symmetric, and deliberately not transitive.
-func TestLanguagesShareTypesRelation(t *testing.T) {
-	t.Parallel()
-	for _, pair := range [][2]string{
-		{"Go", "Go"},
-		{"Java", "Kotlin"},
-		{"Scala", "Groovy"},
-		{"Clojure", "Java"},
-		{"Clojure", "ClojureScript"},
-		{"TypeScript", "JavaScript"},
-		{"C#", "F#"},
-		// Sourcing runs the library's functions in the calling shell, so the
-		// naming works in whichever direction the `source` is written.
-		{"Bash", "Zsh"},
-		// Swift imports Objective-C through the Clang importer, and Objective-C
-		// names @objc Swift declarations through the generated <Module>-Swift.h.
-		{"Swift", "Objective-C"},
-		// C and Objective-C share in both directions, and for one reason in
-		// both: the Objective-C label follows the FILE. Objective-C compiles a
-		// C header unchanged, and a `.h` holding a single `#import` is labelled
-		// Objective-C while still declaring the plain C a `.c` includes. This is
-		// the only C-family pair that is symmetric at the LANGUAGE level, and it
-		// is still not symmetric in effect: candidateSharesDeclarations keeps an
-		// `@interface` or a selector out of reach of C, and
-		// TestCNamesOnlyPlainCDeclarationsInObjectiveCFiles pins that.
-		{"C", "Objective-C"},
-	} {
-		if !languagesShareTypes(pair[0], pair[1]) {
-			t.Fatalf("languagesShareTypes(%q, %q) = false, want true", pair[0], pair[1])
-		}
-		if !languagesShareTypes(pair[1], pair[0]) {
-			t.Fatalf("relation is not symmetric for %q/%q", pair[0], pair[1])
-		}
-	}
-	// The C family is one-way. C++ and Objective-C compile C headers unchanged
-	// and Swift imports both, but C has no way to name a C++ class or template,
-	// and an Objective-C `.m` cannot name a C++ type either -- only `.mm` can.
-	// Asserting these as symmetric licensed exactly the impossible edges this
-	// file exists to remove.
-	for _, pair := range [][2]string{
-		{"C++", "C"},
-		{"C++", "Objective-C"},
-		{"Objective-C++", "C"},
-		{"Objective-C++", "C++"},
-		{"Objective-C++", "Objective-C"},
-		{"Swift", "C"},
-		{"Swift", "C++"},
-	} {
-		if !languagesShareTypes(pair[0], pair[1]) {
-			t.Fatalf("languagesShareTypes(%q, %q) = false, want true", pair[0], pair[1])
-		}
-		if languagesShareTypes(pair[1], pair[0]) {
-			t.Fatalf("languagesShareTypes(%q, %q) = true; that direction is impossible", pair[1], pair[0])
-		}
-	}
-	for _, pair := range [][2]string{
-		{"R", "Erlang"},
-		{"Clojure", "Erlang"},
-		{"Go", "Python"},
-		{"Elixir", "Erlang"},
-		{"Dart", "Java"},
-		{"Ruby", "C"},
-		{"Go", "C"},
-		// Not transitive: ClojureScript shares with Clojure and Clojure
-		// shares with Java, but ClojureScript cannot name a Java class.
-		{"ClojureScript", "Java"},
-		{"Java", "TypeScript"},
-		// An unattributed symbol anchors nothing.
-		{"", "Go"},
-	} {
-		if languagesShareTypes(pair[0], pair[1]) {
-			t.Fatalf("languagesShareTypes(%q, %q) = true, want false", pair[0], pair[1])
-		}
-		if languagesShareTypes(pair[1], pair[0]) {
-			t.Fatalf("languagesShareTypes(%q, %q) = true, want false", pair[1], pair[0])
-		}
-	}
-	for _, group := range typeSharingLanguageGroups {
-		for _, language := range group {
-			if _, ok := treeSitterLanguageNames()[language]; !ok {
-				t.Fatalf("typeSharingLanguageGroups names %q, which no file extension maps to", language)
-			}
-		}
-	}
-}
-
-// treeSitterLanguageNames is the set of language names the parser can attribute
-// to a file, so the compatibility table cannot drift onto names that never
-// appear on a symbol.
-func treeSitterLanguageNames() map[string]struct{} {
-	names := map[string]struct{}{}
-	for _, spec := range treeSitterLanguages {
-		names[spec.language] = struct{}{}
-	}
-	for _, spec := range inventoryLanguageExtensions {
-		names[spec.language] = struct{}{}
-	}
-	return names
-}
-
 // TestCallResolutionStaysInsideCompatibleLanguages is the second half of the
 // cross-language repair. resolveTypeReference was filtered first because that is
 // where the Erlang-record-becomes-an-R-type case surfaced, but the same
@@ -387,7 +286,7 @@ driver2 <- function() {
 		if !okFrom || !okTo {
 			continue
 		}
-		if !languagesShareTypes(fromLanguage, toLanguage) {
+		if !LanguagesMayShareRelations(fromLanguage, toLanguage) {
 			t.Errorf("%s edge crosses a language boundary that cannot be crossed: %s (%s) -> %s (%s)",
 				relation.Type, relation.FromID, fromLanguage, relation.ToID, toLanguage)
 		}
@@ -464,7 +363,7 @@ end
 	// And must not reach across a boundary the languages cannot cross.
 	for _, relation := range relationsOfType(snapshot.Relations, "CALLS") {
 		fromLanguage, toLanguage := language[relation.FromID], language[relation.ToID]
-		if fromLanguage != "" && toLanguage != "" && !languagesShareTypes(fromLanguage, toLanguage) {
+		if fromLanguage != "" && toLanguage != "" && !LanguagesMayShareRelations(fromLanguage, toLanguage) {
 			t.Fatalf("a bare-name call resolved across a language boundary: %s (%s) -> %s (%s), resolution %s",
 				relation.FromID, fromLanguage, relation.ToID, toLanguage, relation.Resolution)
 		}
@@ -530,57 +429,6 @@ func TestClojureScriptOnlyBindsPortableClojureDeclarations(t *testing.T) {
 	}
 	if !portable {
 		t.Errorf("the portable .cljc declaration must still resolve; severing the dialect pair is not the fix: %#v", snapshot.Relations)
-	}
-}
-
-// TestPortableClojureConsumerMayNameEitherDialect pins the direction the extension rule
-// has to read.
-//
-// `.cljc` is compiled by BOTH readers, and a reader conditional -- `#?(:cljs ...)` -- is
-// exactly how a portable file references a declaration that exists in only one dialect.
-// Deciding compatibility from the CANDIDATE's extension alone rejected every such
-// reference, dropping real CALLS and type edges out of portable code.
-//
-// The single-dialect direction is asserted with it because that is the rule this must not
-// loosen: a `.cljs` reader still cannot read `.clj`.
-func TestPortableClojureConsumerMayNameEitherDialect(t *testing.T) {
-	t.Parallel()
-
-	for _, testCase := range []struct {
-		name                               string
-		fromLang, fromPath, toLang, toPath string
-		want                               bool
-	}{
-		{
-			name:     "a portable consumer reaches a ClojureScript-only declaration",
-			fromLang: "Clojure", fromPath: "src/portable.cljc",
-			toLang: "ClojureScript", toPath: "src/browser.cljs",
-			want: true,
-		},
-		{
-			name:     "a ClojureScript consumer still cannot read a JVM-only declaration",
-			fromLang: "ClojureScript", fromPath: "src/app.cljs",
-			toLang: "Clojure", toPath: "src/jvmonly.clj",
-			want: false,
-		},
-		{
-			name:     "a ClojureScript consumer reaches a portable declaration",
-			fromLang: "ClojureScript", fromPath: "src/app.cljs",
-			toLang: "Clojure", toPath: "src/portable.cljc",
-			want: true,
-		},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			got := candidateSharesDeclarations(
-				SymbolRecord{Language: testCase.fromLang, FilePath: testCase.fromPath},
-				SymbolRecord{Language: testCase.toLang, FilePath: testCase.toPath},
-			)
-			if got != testCase.want {
-				t.Fatalf("candidateSharesDeclarations(%s, %s) = %v, want %v",
-					testCase.fromPath, testCase.toPath, got, testCase.want)
-			}
-		})
 	}
 }
 
@@ -1122,89 +970,5 @@ func freeFunc(x: Int) -> Int { return x }
 	// the whole reason the Objective-C -> Swift direction exists.
 	if _, ok := edges["USES_TYPE Objective-C/useBridged->Swift/Bridged"]; !ok {
 		t.Fatalf("the @objc Swift class edge was dropped; all edges: %v", edgeKeys(edges))
-	}
-}
-
-// swiftDeclarationVisibleToObjectiveC decides from a declaration's own
-// signature, so the shapes it must read are pinned directly: the attribute in
-// every spelling it can carry, and the inheritance clause that separates a
-// bridgeable class from a pure-Swift root class.
-func TestSwiftDeclarationVisibleToObjectiveC(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		kind      string
-		name      string
-		signature string
-		want      bool
-	}{
-		{"class", "Bridged", "@objc class Bridged: NSObject", true},
-		{"class", "Members", "@objcMembers class Members: NSObject", true},
-		{"class", "Engine", "class Engine: NSObject", true},
-		{"class", "Sub", "class Sub: Engine", true},
-		{"class", "Engine", "class Engine", false},
-		{"struct", "Ledger", "struct Ledger", false},
-		{"enum", "Plain", "enum Plain", false},
-		{"enum", "Level", "@objc enum Level: Int", true},
-		{"protocol", "Pinger", "protocol Pinger", false},
-		{"protocol", "Pinger", "@objc protocol Pinger", true},
-		{"function", "freeFunc", "func freeFunc(x: Int) -> Int", false},
-		{"class", "Renamed", "@objc(RenamedThing) class Renamed: NSObject", false},
-		{"class", "Renamed", "@objc ( RenamedThing ) class Renamed: NSObject", false},
-		{"class", "Same", "@objc ( Same ) class Same: NSObject", true},
-		{"enum", "Level", "@objc(LevelObjC) enum Level: Int", false},
-		{"protocol", "Pinger", "@objc(PingerObjC) protocol Pinger", false},
-		{"method", "start", "@objc(startEngine) func start()", false},
-		{"method", "doThing", "@objc(doThing:with:) func doThing(x: Int, with y: Int)", true},
-		{"method", "doThing", "@objc(doThingWith:) func doThing(x: Int)", false},
-		{"class", "Same", `@available(*, renamed: "@objc(RenamedThing)") @objc ( Same ) class Same: NSObject`, true},
-		{"class", "Same", `@available(*, message: "escaped \" ( )") @objc ( Same ) class Same: NSObject`, true},
-		{"class", "Same", `@available(*, message: #"""contains (@objc(RenamedThing))"""#) @objc ( Same ) class Same: NSObject`, false},
-		{"class", "Same", `@available(*, message: "before" /* ( nested /* ) */ */) @objc ( Same ) class Same: NSObject`, false},
-		{"class", "Same", "@available(*, message: \"before\" // ignore this line\n) @objc ( Same ) class Same: NSObject", false},
-		{"class", "Same", `@MyModule.MyAttribute @objc ( Same ) class Same`, true},
-		{"function", "f", `func f(_ x: String = "@objc(RenamedThing)")`, false},
-		{"function", "f", `func f() -> String /* @objc(RenamedThing) */`, false},
-		{"function", "f", `func f() { let text = "@objc(RenamedThing)" }`, false},
-		{"function", "f", `@available(*, renamed: "@objc(RenamedThing)") func f()`, false},
-		// Unproven shapes are kept: a member's exposure follows its container,
-		// which a candidate-level check cannot see, and an unparsed signature
-		// says nothing at all.
-		{"method", "start", "func start()", true},
-		{"class", "Engine", "", true},
-		{"class", "Renamed", "@objc(", false},
-		{"class", "Renamed", "@objc() class Renamed: NSObject", false},
-		{"class", "Renamed", "@属性 @objc(RenamedThing) class Renamed: NSObject {}", false},
-	} {
-		got := swiftDeclarationVisibleToObjectiveC(SymbolRecord{Kind: tc.kind, Name: tc.name, Signature: tc.signature, Language: "Swift"})
-		if got != tc.want {
-			t.Fatalf("swiftDeclarationVisibleToObjectiveC(%s %s %q) = %v, want %v", tc.kind, tc.name, tc.signature, got, tc.want)
-		}
-	}
-}
-
-func TestObjectiveCPlusPlusSwiftExposureCandidates(t *testing.T) {
-	t.Parallel()
-	from := SymbolRecord{Language: "Objective-C++", FilePath: "consumer.mm"}
-	for _, tc := range []struct {
-		name       string
-		symbolName string
-		signature  string
-		kind       string
-		want       bool
-	}{
-		{name: "bridged class", symbolName: "Bridged", signature: "@objc class Bridged: NSObject", kind: "class", want: true},
-		{name: "objc members class", symbolName: "Members", signature: "@objcMembers class Members: NSObject", kind: "class", want: true},
-		{name: "custom same class", symbolName: "Same", signature: "@objc ( Same ) class Same: NSObject", kind: "class", want: true},
-		{name: "struct", signature: "struct Ledger", kind: "struct"},
-		{name: "root class", signature: "class Engine", kind: "class"},
-		{name: "free function", signature: "func freeFunc(x: Int) -> Int", kind: "function"},
-		{name: "custom renamed class", symbolName: "Renamed", signature: "@objc(RenamedThing) class Renamed: NSObject", kind: "class"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			candidate := SymbolRecord{Language: "Swift", Name: tc.symbolName, Kind: tc.kind, Signature: tc.signature, FilePath: "models.swift"}
-			if got := candidateSharesDeclarations(from, candidate); got != tc.want {
-				t.Fatalf("candidateSharesDeclarations(Objective-C++, %q) = %v, want %v", tc.signature, got, tc.want)
-			}
-		})
 	}
 }

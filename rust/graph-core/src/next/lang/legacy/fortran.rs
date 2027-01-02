@@ -5,11 +5,7 @@ use std::collections::HashSet;
 // itself. Apply that identifier rule to declarations and uses alike.
 macro_rules! name_re {
     ($pattern:literal) => {{
-        if crate::next::use_family("Fortran") {
-            re!(&$pattern.replace("@name", r"[a-z_]\w*"))
-        } else {
-            re!(&$pattern.replace("@name", r"[a-z]\w*"))
-        }
+        re!(&$pattern.replace("@name", r"[a-z_]\w*"))
     }};
 }
 

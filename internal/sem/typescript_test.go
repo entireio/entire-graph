@@ -1,16 +1,14 @@
 package sem
 
 import (
-	"context"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestTypeScriptEntityParameterNamesComeFromFormalParameters(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("src/run.ts", `class Runner {
+	entities, language := fixtureParser{}.Parse("src/run.ts", `class Runner {
   run(value: Map<A, B>, other: Client): (B: Client) => void { return null as any; }
 }
 `)
@@ -58,12 +56,9 @@ class Child extends Base {
 	}
 	// Rust follows the lexical alias "const option = this" to Child and
 	// then to its base. Go keeps the original unique-name fallback.
-	wantResolution := "name_only"
-	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
-		wantResolution = "type_inferred"
-		if hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", "name_only") {
-			t.Fatal("unexpected name-only fallback for a typed alias of this")
-		}
+	wantResolution := "type_inferred"
+	if hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", "name_only") {
+		t.Fatal("unexpected name-only fallback for a typed alias of this")
 	}
 	if !hasRelationByLastSegmentWithResolution(snapshot.Relations, "CALLS", "Child._parse", "Base._parseSync", wantResolution) {
 		t.Fatalf("expected inherited call resolved via %s: %#v", wantResolution, relationsOfType(snapshot.Relations, "CALLS"))
@@ -661,7 +656,8 @@ func TestTypeScriptSameLineToolWordsDoNotCreateSyntheticTool(t *testing.T) {
 
 func TestTypeScriptSameLineGraphQLResolversKeepExactNamespaceCalls(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "src/resolvers.ts", `namespace A { export function parse() {} } namespace B { export function parse() {} } export const resolvers = { Query: { left: () => A.parse(), right: () => B.parse() } };`)
+	const source = `namespace A { export function parse() {} } namespace B { export function parse() {} } export const resolvers = { Query: { left: () => A.parse(), right: () => B.parse() } };`
+	writeFile(t, repo, "src/resolvers.ts", source)
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
@@ -674,7 +670,14 @@ func TestTypeScriptSameLineGraphQLResolversKeepExactNamespaceCalls(t *testing.T)
 	for _, relation := range relationsOfType(snapshot.Relations, "CALLS") {
 		from, to := byID[relation.FromID], byID[relation.ToID]
 		if from.Kind == "graphql_resolver" && to.Name == "parse" {
-			got[from.QualifiedName] = jsNamespaceBySymbolID("namespace A { export function parse() {} } namespace B { export function parse() {} } export const resolvers = { Query: { left: () => A.parse(), right: () => B.parse() } };", snapshot.Symbols, jsNamespaceScopes(context.Background(), "namespace A { export function parse() {} } namespace B { export function parse() {} } export const resolvers = { Query: { left: () => A.parse(), right: () => B.parse() } };"))[to.ID]
+			switch to.sourceStartByte {
+			case strings.Index(source, "function parse"):
+				got[from.QualifiedName] = "A"
+			case strings.LastIndex(source, "function parse"):
+				got[from.QualifiedName] = "B"
+			default:
+				t.Errorf("unexpected parse target at %d", to.sourceStartByte)
+			}
 		}
 	}
 	if got["Query.left"] != "A" || got["Query.right"] != "B" {
@@ -1312,24 +1315,15 @@ func TestTypeScriptRelationScanParseTimeoutRecordsPartialFailure(t *testing.T) {
 }
 
 func TestStreamSnapshotDedupesSameCodeFailuresAcrossPhases(t *testing.T) {
-	// The entity-phase parse budget (treeSitterParseTimeout) is a constant, so
-	// a real both-phase timeout cannot be forced end-to-end in a unit test.
-	// Pin the cross-phase dedup at the exact merge seam StreamSnapshot uses:
-	// the records the two phases produce for one file (entity-phase timeout,
-	// then jsScanPartialFailure for the same file) must collapse to one record
-	// with the entity phase's identity — while that record still carries BOTH
-	// phases' effect text, because a blown budget loses symbol parsing in one
-	// phase and call classification in the other. Distinct codes both survive.
+	// Exercise the stream merger with distinct diagnostic payloads for the
+	// same timeout. The companion timeout itself is checked above.
 	entity := PartialFailure{
 		Code:                 "E_PARSE_TIMEOUT",
 		Severity:             "warning",
 		FilePath:             "src/big.ts",
 		EffectOnCompleteness: "file record emitted but symbol parsing skipped because parser time budget was exceeded",
 	}
-	relation := jsScanPartialFailure("src/big.ts", fmt.Errorf("%w: tree-sitter scope parse exceeded budget", context.DeadlineExceeded))
-	if relation.Code != entity.Code {
-		t.Fatalf("phases no longer produce the same code for a blown parse budget: %q vs %q", entity.Code, relation.Code)
-	}
+	relation := PartialFailure{Code: "E_PARSE_TIMEOUT", FilePath: "src/big.ts", Severity: "warning", EffectOnCompleteness: "relation-phase scope parse exceeded its budget"}
 	merged := mergePartialFailures([]PartialFailure{entity}, []PartialFailure{relation})
 	if len(merged) != 1 {
 		t.Fatalf("same code+file failure reported by both phases must dedupe to one record: %#v", merged)
@@ -1465,7 +1459,7 @@ export class Runner {
 // `=>`) as its Signature, never the whole function body — otherwise any body
 // edit reads as a signature change in entity diffs.
 func TestTypeScriptArrowFunctionSignatureExcludesBody(t *testing.T) {
-	entities, language := TreeSitterParser{}.Parse("handlers.ts", `const handle = (a: number, b: string): boolean => {
+	entities, language := fixtureParser{}.Parse("handlers.ts", `const handle = (a: number, b: string): boolean => {
   const x = a + 1;
   console.log(b);
   doSomethingExpensive(x);
@@ -1504,23 +1498,5 @@ class Service {
 	}
 	if want := "create = (name: string) =>"; create.Signature != want {
 		t.Fatalf("class-field arrow signature = %q, want %q", create.Signature, want)
-	}
-}
-
-func TestTypeScriptTypeInferenceDropsConflictingProperties(t *testing.T) {
-	content := `class A {
-  private readonly service = inject(ServiceA);
-}
-
-class B {
-  private readonly service = inject(ServiceB);
-}
-`
-	fields := []SymbolRecord{
-		{Kind: "field", Language: "TypeScript", Name: "service", StartLine: 2, EndLine: 2},
-		{Kind: "field", Language: "TypeScript", Name: "service", StartLine: 6, EndLine: 6},
-	}
-	if got := typeScriptPropertyTypes(content, fields); len(got) != 0 {
-		t.Fatalf("conflicting property types should be dropped, got %#v", got)
 	}
 }

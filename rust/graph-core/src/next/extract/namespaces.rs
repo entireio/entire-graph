@@ -573,3 +573,491 @@ pub(super) use self::php_namespace_sites::php;
 mod c_family_namespace_sites;
 pub(super) use self::c_family_namespace_sites::{cpp, cpp_path, cpp_sites};
 use self::c_family_namespace_sites::{cpp_binding, hide, object_declarator};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_file(path: &str, language: &str, text: &str, full: bool) -> File {
+        parse_profile(path, language, text, full, false)
+    }
+
+    fn parse_profile(
+        path: &str,
+        language: &str,
+        text: &str,
+        full: bool,
+        syntax_only: bool,
+    ) -> File {
+        let mut inv = Inventory {
+            key: "local/plain".into(),
+            full,
+            files: vec![File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: language.into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, syntax_only);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv.files.pop().unwrap()
+    }
+
+    #[test]
+    fn cuda_launch_bounds_preserve_kernel_name() {
+        for (path, signature) in [
+            (
+                "options.cu",
+                "__global__ void __launch_bounds__(64) update(int *out)",
+            ),
+            (
+                "options.CUH",
+                "__global__ void __launch_bounds__(256, 2) update(int *out)",
+            ),
+        ] {
+            let src = format!("{signature} {{ out[0] = 5; }}");
+            for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+                let file = parse_profile(path, "C++", &src, full, syntax_only);
+                assert_eq!(names(&file), [("function", "update", "")]);
+                let kernel = &file.symbols[0];
+                assert_eq!(kernel.aliases.as_ref(), ["kernel:update"]);
+                assert_eq!(kernel.signature, signature);
+            }
+        }
+    }
+
+    #[test]
+    fn cuda_lookup_uses_kernel_arguments() {
+        let src = "struct Item {}; void run(Item arg, Item grid) { k<<<grid, 2>>>(arg); }";
+        let file = parse_file("run.cu", "C++", src, true);
+        let calls = sites(&file).unwrap().calls_in(0..src.len());
+        let call = calls.iter().find(|call| call.name() == "k").unwrap();
+        assert_eq!(call.arguments.len(), 1);
+        assert_eq!(&src[call.arguments[0].clone()], "arg");
+    }
+
+    fn names(file: &File) -> Vec<(&str, &str, &str)> {
+        file.symbols
+            .iter()
+            .map(|s| {
+                let parent = file.symbols.iter().find(|p| p.id == s.container_id);
+                (
+                    s.kind.as_str(),
+                    s.qualified_name.as_str(),
+                    parent.map_or("", |p| p.qualified_name.as_str()),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn php_sections_have_distinct_lexical_owners_even_on_one_line() {
+        for full in [false, true] {
+            let file = parse_file(
+                "bill.php",
+                "PHP",
+                r"<?php namespace Shop\Billing; class Invoice { function pay(){} } namespace Back; class Invoice {} namespace Shop\Billing; class Note {}",
+                full,
+            );
+            assert_eq!(
+                names(&file),
+                [
+                    ("namespace", "Shop.Billing", ""),
+                    ("class", "Shop.Billing.Invoice", "Shop.Billing"),
+                    ("method", "Shop.Billing.Invoice.pay", "Shop.Billing.Invoice"),
+                    ("namespace", "Back", ""),
+                    ("class", "Back.Invoice", "Back"),
+                    ("namespace", "Shop.Billing", ""),
+                    ("class", "Shop.Billing.Note", "Shop.Billing"),
+                ]
+            );
+            let s = &file.symbols;
+            assert_ne!(s[0].id, s[5].id);
+            assert_eq!(s[1].container_id, s[0].id);
+            assert_eq!(s[6].container_id, s[5].id);
+            assert_eq!(s[1].name, "Invoice");
+            assert!(s[1].id.ends_with(":class:Shop.Billing.Invoice"));
+            assert!(s[4].id.ends_with(":class:Back.Invoice"));
+            let global = parse_file(
+                "block.php",
+                "PHP",
+                r"<?php namespace A { class Bill {} } namespace { class Bill {} }",
+                full,
+            );
+            assert_eq!(
+                names(&global),
+                [
+                    ("namespace", "A", ""),
+                    ("class", "A.Bill", "A"),
+                    ("class", "Bill", "")
+                ]
+            );
+            assert!(global.symbols[2].container_id.is_empty());
+            let anon = parse_file(
+                "inline.php",
+                "PHP",
+                "<?php namespace Orders; function make() { return new class { function run() {} }; }",
+                full,
+            );
+            assert_eq!(names(&anon)[2], ("method", "Orders.run", "Orders.make"));
+        }
+    }
+
+    #[test]
+    fn cpp_compact_nested_and_reopened_namespaces_own_only_their_members() {
+        for full in [false, true] {
+            let file = parse_file("bill.h", "C",
+                "namespace shop::billing { class Invoice { struct Line {}; int net() {return 4;} }; } namespace shop { namespace billing { using Amount = int; int total() { return 2; } } }",
+                full);
+            assert_eq!(file.language, "C++");
+            assert_eq!(
+                names(&file),
+                [
+                    ("namespace", "shop", ""),
+                    ("namespace", "shop.billing", "shop"),
+                    ("class", "shop.billing.Invoice", "shop.billing"),
+                    (
+                        "struct",
+                        "shop.billing.Invoice.Line",
+                        "shop.billing.Invoice"
+                    ),
+                    ("method", "shop.billing.Invoice.net", "shop.billing.Invoice"),
+                    ("namespace", "shop", ""),
+                    ("namespace", "shop.billing", "shop"),
+                    ("type", "shop.billing.Amount", "shop.billing"),
+                    ("function", "shop.billing.total", "shop.billing"),
+                ]
+            );
+            let s = &file.symbols;
+            assert_ne!(s[1].id, s[6].id);
+            assert_eq!(s[2].container_id, s[1].id);
+            assert_eq!(s[7].container_id, s[6].id);
+            assert_eq!(s[8].container_id, s[6].id);
+        }
+    }
+
+    #[test]
+    fn cpp_nested_types_keep_owners_without_a_namespace() {
+        let source = r#"class Store {
+public:
+    int record() { return 1; }
+    class Record {
+    public:
+        void m() {}
+        struct Detail { int read() { return 2; } };
+        enum Mode { First };
+        union Value { int field; };
+    };
+    void create() { class Local { public: void run() {} }; }
+};
+struct Other { class Record { void m() {} }; };
+struct Catalog {
+#if ENABLED
+    template<typename T> class Index { class Element {}; };
+#endif
+};"#;
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            let file = parse_profile("store.cpp", "C++", source, full, syntax_only);
+            let got = names(&file);
+            for entry in [
+                ("method", "Store.record", "Store"),
+                ("class", "Store.Record", "Store"),
+                ("method", "Store.Record.m", "Store.Record"),
+                ("struct", "Store.Record.Detail", "Store.Record"),
+                ("method", "Store.Record.Detail.read", "Store.Record.Detail"),
+                ("enum", "Store.Record.Mode", "Store.Record"),
+                ("union", "Store.Record.Value", "Store.Record"),
+                ("field", "Store.Record.Value.field", "Store.Record.Value"),
+                ("class", "Other.Record", "Other"),
+                ("method", "Other.Record.m", "Other.Record"),
+                ("class", "Catalog.Index.Element", "Catalog.Index"),
+                ("method", "Local.run", "Local"),
+            ] {
+                assert!(got.contains(&entry), "{entry:?} in {got:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cpp_header_and_class_aliases_have_lexical_owners() {
+        let src = "class Store { class Record{\nusing Id = int;\ntypedef int Cost;\n}; };";
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            for (path, lang) in [("store.cpp", "C++"), ("store.h", "C")] {
+                let file = parse_profile(path, lang, src, full, syntax_only);
+                assert_eq!(file.language, "C++");
+                assert_eq!(
+                    names(&file),
+                    [
+                        ("class", "Store", ""),
+                        ("class", "Store.Record", "Store"),
+                        ("type", "Store.Record.Id", "Store.Record"),
+                        ("type", "Store.Record.Cost", "Store.Record"),
+                    ]
+                );
+            }
+            let c = parse_profile(
+                "types.h",
+                "C",
+                "struct A { struct B { int v; } b; };",
+                full,
+                syntax_only,
+            );
+            assert_eq!(c.language, "C");
+        }
+    }
+
+    #[test]
+    fn cpp_global_alias_survives_a_member_alias_on_the_same_line() {
+        let src = "using Top = int; struct Store { using Id = int; };\r\n\
+                   using Same = int; struct Box { using Same = int; };\r\n\
+                   struct More {\r\n    template<class T> using Item = T;\r\n};";
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            let file = parse_profile("types.cpp", "C++", src, full, syntax_only);
+            let got = names(&file);
+            for alias in ["Top", "Same", "Store.Id", "Box.Same", "More.Item"] {
+                assert_eq!(
+                    got.iter()
+                        .filter(|(k, n, _)| *k == "type" && *n == alias)
+                        .count(),
+                    1,
+                    "{alias} in {got:?}"
+                );
+            }
+            assert!(!got.iter().any(|(_, n, _)| *n == "Item"), "{got:?}");
+        }
+    }
+
+    #[test]
+    fn cpp_typedef_and_using_inside_classes_have_the_same_owner_rules() {
+        let file = parse_file(
+            "bill.cpp",
+            "C++",
+            r#"
+namespace shop {
+    struct A { typedef int Price; using Cost = int; };
+    struct B { typedef int Price; using Cost = int; };
+}"#,
+            true,
+        );
+        let members = names(&file);
+        for owner in ["shop.A", "shop.B"] {
+            for name in ["Price", "Cost"] {
+                let path = format!("{owner}.{name}");
+                assert!(members.contains(&("type", &path, owner)), "{members:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cpp_declarators_in_one_statement_are_siblings() {
+        for full in [false, true] {
+            let file = parse_file("bill.cpp", "C++",
+                "namespace shop::billing { typedef int Count, *CountPtr; struct Bill { int x, y; int a(), b(); }; }",
+                full);
+            let members = names(&file);
+            for (name, owner) in [
+                ("shop.billing", "shop"),
+                ("shop.billing.Count", "shop.billing"),
+                ("shop.billing.CountPtr", "shop.billing"),
+                ("shop.billing.Bill.x", "shop.billing.Bill"),
+                ("shop.billing.Bill.y", "shop.billing.Bill"),
+                ("shop.billing.Bill.a", "shop.billing.Bill"),
+                ("shop.billing.Bill.b", "shop.billing.Bill"),
+            ] {
+                assert_eq!(
+                    members.iter().find(|s| s.1 == name).map(|s| s.2),
+                    Some(owner),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cpp_definitions_keep_scoped_declarators_and_destructor_names() {
+        let file = parse_file(
+            "bill.cpp",
+            "C++",
+            r#"
+namespace store {
+    struct Item { ~Item() {} };
+    struct Invoice { ~Invoice(); static int tax(); };
+    Invoice::~Invoice() {}
+    int Invoice::tax() { return 5; }
+    template<typename T> struct Rate { int tax(); };
+    template<typename T> int Rate<T>::tax() { return 3; }
+}"#,
+            true,
+        );
+        let members = names(&file);
+        for entry in [
+            ("method", "store.Item.~Item", "store.Item"),
+            ("function", "store.Invoice.~Invoice", "store"),
+            ("function", "store.Invoice.tax", "store"),
+            ("function", "store.Rate.tax", "store"),
+        ] {
+            assert!(members.contains(&entry), "{entry:?} in {members:?}");
+        }
+    }
+
+    #[test]
+    fn compact_namespace_at_walk_limit_never_emits_a_partial_path() {
+        let src = b"namespace a::b { struct Invoice {}; }";
+        let mut parser = Parser::new(unsafe { c_family::tree_sitter_cpp() });
+        let tree = parser.parse(src).unwrap();
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        let mut entities = Vec::new();
+        let parent = "outer.".repeat(LIMIT as usize - 1);
+        assert!(cpp(
+            root.children()[0],
+            src,
+            parent.trim_end_matches('.'),
+            &mut entities
+        )
+        .is_err());
+        assert!(entities.is_empty());
+    }
+
+    #[test]
+    fn cpp_cached_definition_tracks_only_a_visible_included_type() {
+        let file = |path: &str, src: &str| File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: "C++".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let class = "class Widget { public: class Impl; };";
+        let namespace = "namespace Widget { class Impl; }";
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            let mut inv = Inventory {
+                key: "local/plain".into(),
+                full,
+                files: vec![
+                    file(
+                        "widget.cpp",
+                        "#include \"api.h\"\nclass Widget::Impl { public: void m() {} };",
+                    ),
+                    file("Widget.hpp", class),
+                    file("unrelated.hpp", class),
+                    File {
+                        language: "C".into(),
+                        ..file("api.h", "#include \"part.hpp\"\n")
+                    },
+                    file("part.hpp", "#include \"api.h\"\n#include \"Widget.hpp\"\n"),
+                ],
+                ..Default::default()
+            };
+            for (header, name) in [
+                (class, "Widget.Impl"),
+                (namespace, "Impl"),
+                (class, "Widget.Impl"),
+            ] {
+                inv.files[1] = file("Widget.hpp", header);
+                crate::populate_with_options(&mut inv, 2, syntax_only);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let symbols = &inv.files[0].symbols;
+                let ty = symbols.iter().find(|s| s.kind == "class").unwrap();
+                let method = symbols.iter().find(|s| s.kind == "method").unwrap();
+                assert_eq!(ty.qualified_name, name);
+                assert_eq!(method.qualified_name, format!("{name}.m"));
+                assert_eq!(method.container_id.as_str(), ty.id);
+                inv.files[0].cached = true;
+            }
+        }
+    }
+
+    #[test]
+    fn cpp_nested_definition_uses_final_header_names_even_with_cached_files() {
+        let file = |path: &str, src: &str| File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: "C++".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let outer = "class Outer { public: class Inner; };";
+        let namespace = "namespace Outer { class Inner; }";
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            for reverse in [false, true] {
+                let mut inv = Inventory {
+                    key: "local/nested".into(),
+                    full,
+                    files: vec![
+                        file("detail.cpp", "#include \"inner.hpp\"\nclass Outer::Inner::Detail { public: void run() {} };"),
+                        file("inner.hpp", "#include \"outer.hpp\"\nclass Outer::Inner { public: class Detail; };"),
+                        file("outer.hpp", outer),
+                    ],
+                    ..Default::default()
+                };
+                if reverse {
+                    inv.files.reverse();
+                }
+                for (source, expected) in [
+                    (outer, "Outer.Inner.Detail"),
+                    (outer, "Outer.Inner.Detail"),
+                    (namespace, "Inner.Detail"),
+                    (outer, "Outer.Inner.Detail"),
+                ] {
+                    inv.files[if reverse { 0 } else { 2 }] = file("outer.hpp", source);
+                    crate::populate_with_options(&mut inv, 2, syntax_only);
+                    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                    let detail = &inv.files[if reverse { 2 } else { 0 }];
+                    let ty = detail.symbols.iter().find(|s| s.kind == "class").unwrap();
+                    let method = detail.symbols.iter().find(|s| s.kind == "method").unwrap();
+                    assert_eq!(ty.qualified_name, expected);
+                    assert_eq!(method.qualified_name, format!("{expected}.run"));
+                    assert_eq!(method.container_id.as_str(), ty.id);
+                    for f in &mut inv.files {
+                        f.cached = true;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn namespace_text_in_literals_and_comments_leaves_plain_ids_alone() {
+        // Only Plain owns the nested type, alias and overloads. Neither
+        // the comment nor the string literal introduces a namespace.
+        let cpp = r#"/* namespace A {} */
+class Plain {
+    struct Nested {};
+    using Cost = int;
+    int price(int);
+    int price(double);
+};
+int run() { const char* s = "namespace B {}"; return 1; }
+"#;
+        let php = r#"<?php /* namespace A; */ class Plain {} function run() { return "namespace B;"; }
+"#;
+        for (full, syntax_only) in [(false, true), (false, false), (true, false)] {
+            let ids = |path, lang, src| {
+                let file = parse_profile(path, lang, src, full, syntax_only);
+                file.symbols
+                    .iter()
+                    .map(|s| s.id.to_string())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                ids("plain.php", "PHP", php),
+                [
+                    "local/plain:PHP:plain.php:class:Plain",
+                    "local/plain:PHP:plain.php:function:run"
+                ]
+            );
+            let expected = [
+                "local/plain:C++:plain.cpp:class:Plain",
+                "local/plain:C++:plain.cpp:struct:Plain.Nested",
+                "local/plain:C++:plain.cpp:type:Plain.Cost",
+                "local/plain:C++:plain.cpp:method:Plain.price#sig:a93e4dd8020022cc",
+                "local/plain:C++:plain.cpp:method:Plain.price#sig:111742d13c96202e",
+                "local/plain:C++:plain.cpp:function:run",
+            ];
+            assert_eq!(ids("plain.cpp", "C++", cpp), expected);
+        }
+    }
+}

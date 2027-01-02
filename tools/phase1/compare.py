@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 
@@ -46,15 +47,13 @@ def main():
     parser.add_argument("--input", choices=("all", "corpus", "probes"), default="all")
     parser.add_argument("--only", nargs="+", help="select exact fixture IDs")
     parser.add_argument("--shard", default="1/1")
-    parser.add_argument(
-        "--selectors",
-        action="store_true",
-        help="also replay each family found in full mode",
-    )
+    parser.add_argument("--reference", required=True, type=Path,
+                        help="directory with the independently built reference pair")
     args = parser.parse_args()
     out = args.output.resolve()
     core = args.core.resolve(strict=True)
     worker = args.worker.resolve(strict=True) if args.worker else out / "replay"
+    reference = args.reference.resolve(strict=True)
     os.chdir(ROOT)
     inputs = []
     if args.input != "probes":
@@ -71,9 +70,9 @@ def main():
     inputs = inputs[index - 1 :: count]
     if not inputs or len({x["id"] for x in inputs}) != len(inputs):
         raise ValueError("empty or duplicate fixture selection")
-    if args.selectors:
-        for item in inputs:
-            item["selectors"] = True
+    historical = [reference / "replay", reference / "standalone-graph"]
+    if any(not exe.is_file() for exe in historical):
+        raise ValueError("missing reference")
     out.mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ENTIRE_", "GIT_"))}
     env.update(
@@ -101,9 +100,25 @@ def main():
             (out / f"{i}.jsonl").open("wb") as output,
             (out / f"{i}.log").open("wb") as log,
         ):
-            subprocess.run(
-                [worker], env=env, input=payload, stdout=output, stderr=log, check=True
-            )
+            # Keep process creation here. Each worker owns one independent
+            # reference process and one private bidirectional stream.
+            client, server = socket.socketpair()
+            reference_env = dict(env, ENTIRE_GRAPH_RUST_BINARY=str(historical[1]))
+            with client, server, subprocess.Popen(
+                [historical[0], "--reference"], env=reference_env,
+                stdin=server, stdout=server, stderr=log,
+            ) as child:
+                server.close()
+                try:
+                    subprocess.run(
+                        [worker, "--reference-fd", str(client.fileno())],
+                        pass_fds=(client.fileno(),), env=env, input=payload,
+                        stdout=output, stderr=log, check=True,
+                    )
+                finally:
+                    client.close()
+                if child.wait():
+                    raise subprocess.CalledProcessError(child.returncode, child.args)
 
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(execute, range(min(args.jobs, len(inputs)))))

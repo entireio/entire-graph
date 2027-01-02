@@ -52,9 +52,6 @@ fn records(files: &[(&str, &str)]) -> Vec<String> {
 
 #[test]
 fn range_element_shadows_package_after_multiple_results() {
-    if !crate::next::selected("Go") {
-        return;
-    }
     let rows = records(&[(
         "pkg.go",
         r#"package demo
@@ -82,9 +79,6 @@ func real(){ module.Owner() }
 
 #[test]
 fn range_index_and_interface_candidates() {
-    if !crate::next::selected("Go") {
-        return;
-    }
     let rows = records(&[(
         "pkg.go",
         r#"package demo
@@ -117,9 +111,6 @@ func first(items []*Book){for _,v:=range items{v.Owner()};x:=&Book{};x.Owner()}
 
 #[test]
 fn generic_instantiation_in_package_and_test() {
-    if !crate::next::selected("Go") {
-        return;
-    }
     let rows = records(&[
         (
             "other/other.go",
@@ -167,9 +158,6 @@ func TestImported(t *testing.T){_ = other.New[int]()}
 
 #[test]
 fn unrelated_multi_result_cannot_supply_range_element_type() {
-    if !crate::next::selected("Go") {
-        return;
-    }
     let rows = records(&[
         (
             "pkg.go",
@@ -219,9 +207,6 @@ func (Metadata) Name() string{return ""}
 
 #[test]
 fn earliest_binding_and_generic_test_site_supply_evidence() {
-    if !crate::next::selected("Go") {
-        return;
-    }
     let rows = records(&[
         (
             "other/other.go",

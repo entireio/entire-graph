@@ -254,3 +254,156 @@ pub(super) fn java_class_header(source: &str) -> JavaHeader {
     }
     header
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn class<'h>(header: &'h JavaHeader, name: &str) -> &'h ClassHeader {
+        header.classes.iter().find(|c| c.name == name).unwrap()
+    }
+
+    #[test]
+    fn static_imports_explicit_and_on_demand_outside_comments_and_strings() {
+        let header = java_class_header(
+            "package app;\n// import static fake.Commented.gone;\n/* import static fake.Block.*; */\nimport static com.acme.Util.pad;\nimport static com.acme . Strings . * ;\nimport static p.Outer.Inner.*;\nimport com.acme.Plain;\nclass A { String s = \"import static fake.InString.x;\"; }\n",
+        );
+        assert_eq!(
+            header.static_imports,
+            [
+                StaticImport {
+                    class: "com.acme.Util".into(),
+                    member: Some("pad".into())
+                },
+                StaticImport {
+                    class: "com.acme.Strings".into(),
+                    member: None
+                },
+                StaticImport {
+                    class: "p.Outer.Inner".into(),
+                    member: None
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn class_headers_with_generics_annotations_records_sealed_and_nested() {
+        let header = java_class_header(
+            "@Deprecated\npublic sealed class Child<T extends Number>\n    extends @Ann(\"x\") p.Parent<Map<K, V>>\n    implements Runnable, java.io.Serializable\n    permits Leaf, other.Twig {\n    static final class Leaf extends Child<Integer> {}\n    record Point(int x, java.util.List<String> y) implements Shape {}\n    enum Mode implements Flag { A, B }\n    interface Shape extends Base, Other<T> {}\n    void m() { Object o = Child.class; String s = \"class Fake extends Nope {\"; }\n    // class Commented extends Nope {}\n}\n@interface Marker {}\n",
+        );
+        let child = class(&header, "Child");
+        assert_eq!(child.kind, "class");
+        assert_eq!(child.extends, ["p.Parent"]);
+        assert_eq!(child.implements, ["Runnable", "java.io.Serializable"]);
+        assert_eq!(child.permits, ["Leaf", "other.Twig"]);
+        assert_eq!(class(&header, "Leaf").extends, ["Child"]);
+        let point = class(&header, "Point");
+        assert_eq!(
+            (point.kind.as_str(), point.implements.as_slice()),
+            ("record", &["Shape".to_owned()][..])
+        );
+        assert_eq!(class(&header, "Mode").implements, ["Flag"]);
+        assert_eq!(class(&header, "Shape").extends, ["Base", "Other"]);
+        assert_eq!(class(&header, "Marker").kind, "@interface");
+        let names: Vec<_> = header.classes.iter().map(|c| c.name.as_str()).collect();
+        assert!(
+            !names.contains(&"Fake") && !names.contains(&"Commented"),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn non_ascii_names_are_identifiers() {
+        let header = java_class_header(
+            "import static ünïcode.Wörter.*;\nclass Équipe extends Basé implements Ζώο {}\n",
+        );
+        let class = class(&header, "Équipe");
+        assert_eq!(
+            (class.extends.as_slice(), class.implements.as_slice()),
+            (&["Basé".to_owned()][..], &["Ζώο".to_owned()][..])
+        );
+        assert_eq!(
+            header.static_imports,
+            [StaticImport {
+                class: "ünïcode.Wörter".into(),
+                member: None
+            }]
+        );
+    }
+
+    #[test]
+    fn text_blocks_declare_nothing() {
+        let header = java_class_header(
+            "import static local.Tools.*;\nclass A {\n    String s = \"\"\"\n        import static external.Tools.run;\n        class Fake extends Nope {\n        \\\"\"\" still inside\n        \"\"\";\n}\n",
+        );
+        assert_eq!(
+            header.static_imports,
+            [StaticImport {
+                class: "local.Tools".into(),
+                member: None
+            }]
+        );
+        let names: Vec<_> = header.classes.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["A"]);
+    }
+
+    #[test]
+    fn a_triple_quote_in_a_comment_or_string_opens_no_text_block() {
+        let header = java_class_header(
+            "class Child /* \"\"\" */ extends Parent {}\n// \"\"\"\nclass Other extends Base { String s = \"\\\"\\\"\\\"\"; char c = '\"'; }\nimport static real.Tools.*;\n",
+        );
+        assert_eq!(class(&header, "Child").extends, ["Parent"]);
+        assert_eq!(class(&header, "Other").extends, ["Base"]);
+        assert_eq!(
+            header.static_imports,
+            [StaticImport {
+                class: "real.Tools".into(),
+                member: None
+            }]
+        );
+    }
+
+    #[test]
+    fn a_signature_alone_is_a_header() {
+        let header = java_class_header("public sealed class Child extends Parent permits Leaf");
+        let child = class(&header, "Child");
+        assert_eq!(
+            (child.extends.as_slice(), child.permits.as_slice()),
+            (&["Parent".to_owned()][..], &["Leaf".to_owned()][..])
+        );
+    }
+
+    #[test]
+    fn an_unclosed_header_is_read_once() {
+        // Each unclosed `<` runs to the end of the source; the headers inside
+        // that span are not scanned again, so the work stays linear.
+        let header = java_class_header(&"class A< ".repeat(200_000));
+        assert_eq!(header.classes.len(), 1);
+        let header =
+            java_class_header("class A<T> extends B { class C extends D {} }\nclass E<F {");
+        let names: Vec<_> = header.classes.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["A", "C", "E"]);
+    }
+
+    #[test]
+    fn the_header_source_keeps_line_comments_apart() {
+        let source =
+            "package p;\npublic class Child // note\n    extends Parent implements Runnable {\n}\n";
+        let start = source.find("public").unwrap();
+        let symbol = Symbol {
+            signature: crate::model::normalize(&source[start..source.find('{').unwrap()]),
+            source_start_byte: start,
+            source_end_byte: source.len(),
+            ..Default::default()
+        };
+        let text = java_header_source(source.as_bytes(), &symbol);
+        assert_eq!(text, source[start..source.find('{').unwrap()].trim_end());
+        let header = java_class_header(text);
+        assert_eq!(header.classes[0].extends, ["Parent"]);
+        assert_eq!(header.classes[0].implements, ["Runnable"]);
+        assert!(java_class_header(&symbol.signature).classes[0]
+            .extends
+            .is_empty());
+    }
+}

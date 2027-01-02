@@ -1,31 +1,9 @@
 package sem
 
-import "testing"
-
-// A nested field assignment (`a.cfg.value = 1`) matches at the intermediate
-// chain segment `cfg`, whose true receiver is `a.cfg`. Emitting {cfg, value}
-// could resolve against a same-named but differently-typed local, so nested
-// setter assignments must produce no receiver call (recall loss OK; precision
-// first). A flat `request.bodyFields = body` still yields the setter call.
-func TestDartSetterAssignmentRejectsNestedReceiver(t *testing.T) {
-	if got := dartSetterAssignmentCalls("a.cfg.value = 1"); len(got) != 0 {
-		t.Fatalf("nested field assignment must emit no receiver call, got %#v", got)
-	}
-	// Optional-chained and cascade-nested receivers are rejected the same way.
-	for _, src := range []string{"a?.cfg.value = 1", "a..cfg.value = 1", "a . cfg . value = 1"} {
-		if got := dartSetterAssignmentCalls(src); len(got) != 0 {
-			t.Fatalf("nested receiver %q must emit no receiver call, got %#v", src, got)
-		}
-	}
-
-	flat := dartSetterAssignmentCalls("request.bodyFields = body")
-	if len(flat) != 1 || flat[0].Receiver != "request" || flat[0].Method != "bodyFields" {
-		t.Fatalf("flat property assignment should emit {request, bodyFields}, got %#v", flat)
-	}
-	if !flat[0].SetterAssign {
-		t.Fatalf("property-assignment call must be marked SetterAssign, got %#v", flat[0])
-	}
-}
+import (
+	"strings"
+	"testing"
+)
 
 // A read-write property declares a same-named getter and setter. Both are Dart
 // `method` symbols with the same short name, so the container's method index
@@ -53,7 +31,7 @@ func TestDartReadWritePropertyAssignmentResolvesToSetter(t *testing.T) {
 			}
 			setterID := ""
 			for _, s := range snapshot.Symbols {
-				if s.Name == "value" && dartIsSetterAccessor(s.Signature, "value") {
+				if s.Name == "value" && s.StartLine == 2+strings.Count(strings.Split(tc.body, "set value")[0], "\n") {
 					setterID = s.ID
 				}
 			}

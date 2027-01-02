@@ -23,7 +23,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | --- | --- | --- |
 | `E_ANALYSIS_BUDGET_EXCEEDED` | `snapshot` | The snapshot stopped before it finished: its records are valid, but anything after the stop is missing. No cache stores such a snapshot. |
 | `E_BINARY` | `file` | Binary content under a source extension. The inventory retains the file and skips parsing. |
-| `E_FACTS_LIMIT_EXCEEDED` | `snapshot` | The opt-in Rust engine could not fit a file, symbol or interned name in its 32-bit index. It skipped relation resolution for the entire snapshot. |
+| `E_FACTS_LIMIT_EXCEEDED` | `snapshot` | The Rust core could not fit a file, symbol or interned name in its 32-bit index. It skipped relation resolution for the entire snapshot. |
 | `E_FILE_READ` | `file` | A listed file could not be read and has no symbols. In `diff`, a changed side that could not be read. |
 | `E_FILE_TOO_LARGE` | `file` | The file is over the per-file parser cap (4 MiB by default, set with `ENTIRE_GRAPH_MAX_PARSE_BYTES`) and has a file record but no symbols. An intentional skip that does not lower completeness. |
 | `E_GO_ROUTE_BUDGET_EXCEEDED` | `file` | The Go route walk ran out of its work budget, so the file's route registrations are missing. |
@@ -79,6 +79,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_NEWER_SCHEMA_MINOR` | `snapshot` | The artifact was written with a newer schema minor; fields this build does not know were ignored. |
 | `W_PATH_FILTER_NO_MATCH` | `snapshot` | A `diff` path filter matched no changed file the graph indexes. |
 | `W_QUOTED_SOURCE_REWRITTEN` | `file` | Quoted source from the file was rewritten for display (credentials masked, control characters neutralised); read the file before using it as an edit anchor. |
+| `W_REGISTRATION_BRIDGE_INCOMPLETE` | `snapshot` | Search could not verify some registered handlers. Results can omit their definitions. Check the companion and any reported source file. |
 | `W_REPO_IGNORED_SOURCE` | `snapshot` | The repository's own ignore rules excluded files Git lists; `repo_ignored` gives the count, rules and example paths. |
 | `W_SEARCH_STORE_UNAVAILABLE` | `snapshot` | The search store could not be written. The command succeeded; lookups load the full snapshot instead. |
 | `W_SKIP_REPORT_UNAVAILABLE` | `snapshot` | `index` or `health` could not list the skipped-paths report, so `skipped_paths` may be incomplete. |

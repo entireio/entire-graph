@@ -206,12 +206,10 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             } else if ext == "slnx" && name == "Project" && key == "Path" {
                 out.projects.push((line, value.into()));
             } else if ext != "slnx" && name == "ProjectReference" && key == "Include" {
-                if crate::next::use_family("MSBuild Project") {
+                {
                     for item in value.split(';').map(str::trim).filter(|s| !s.is_empty()) {
                         out.projects.push((line, item.into()));
                     }
-                } else {
-                    out.projects.push((line, value.into()));
                 }
             }
         }
@@ -290,7 +288,7 @@ fn handler_candidate(key: &str) -> bool {
 // A matching code-behind file is required. A similarly named class in
 // another project must not make an unqualified x:Class appear resolvable.
 fn vb_class(idx: &Index<'_>, path: &str, class: &str) -> Option<String> {
-    if idx.vb_roots.is_empty() || !crate::next::use_family("XAML") {
+    if idx.vb_roots.is_empty() {
         return None;
     }
     let behind = format!("{path}.vb");
@@ -366,7 +364,7 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
             "Visual Studio solution member"
         };
         for (line, path) in data.projects {
-            let item = if record.kind == "project" && crate::next::use_family("MSBuild Project") {
+            let item = if record.kind == "project" {
                 project_item(&path)
             } else {
                 &path

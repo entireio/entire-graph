@@ -784,6 +784,8 @@ use self::rust_manifest::cargo;
 #[path = "../lang/python/manifest.rs"]
 mod python_manifest;
 use self::python_manifest::{python, python_name};
+#[cfg(test)]
+use python_manifest::pep508;
 
 #[path = "../lang/jvm/manifest.rs"]
 mod jvm_manifest;
@@ -792,3 +794,7 @@ use self::jvm_manifest::{expand, maven, maven_chain, resolve_module};
 #[path = "../lang/go/manifest.rs"]
 mod go_manifest;
 use self::go_manifest::go;
+
+#[cfg(test)]
+#[path = "../../manifests/tests.rs"]
+mod tests;

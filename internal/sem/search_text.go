@@ -415,7 +415,7 @@ func (index *searchTextIndex) matches(ctx context.Context, paths, terms []string
 // The cold parser cap therefore does not limit the registration bridge.
 func (s *searchFileSelection) selectCommitted(ctx context.Context, source sourceContext, q searchQuery, matches []string, backend string, exhaustive bool) {
 	files := committedSearchFiles(source.paths, matches, q)
-	s.files = bridgeRegistrationHandlerFiles(ctx, source, files, searchRegistrationBridgeMaxHandlers)
+	s.files = s.bridgeRegistrationHandlerFiles(ctx, source, files, searchRegistrationBridgeMaxHandlers)
 	s.sparseFiles = append([]string(nil), s.files...)
 	s.preselectionBackend = backend
 	if exhaustive {

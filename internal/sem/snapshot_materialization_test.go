@@ -35,7 +35,6 @@ func TestSnapshotRelationLessMatchesConcatenation(t *testing.T) {
 // Private parser metadata, nil slices and the emitted symbol order must
 // survive materialization, even when the evidence index shares the array.
 func TestRustMaterializedRecordsMatchStream(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := writeProviderParallelFixture(t)
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {

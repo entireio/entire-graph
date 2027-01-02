@@ -340,3 +340,33 @@ impl<'a> Selector<'a> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn expressions_and_labels_are_conjunctive() {
+        let src = "spec:\n  selector:\n    matchLabels:\n      tier: web\n    matchExpressions:\n      - key: deploy\n        operator: In\n        values: [blue, green]\n      - key: canary\n        operator: DoesNotExist\n";
+        let selector = Selector::parse("poddisruptionbudget", src).unwrap();
+        let mut labels = Labels::from([("tier", "web"), ("deploy", "green")]);
+        assert!(selector.matches(&labels));
+        labels.insert("canary", "yes");
+        assert!(!selector.matches(&labels));
+        labels.remove("canary");
+        labels.insert("tier", "backend");
+        assert!(!selector.matches(&labels));
+    }
+    #[test]
+    fn reloader_annotations_and_secret_names_survive_quotes() {
+        let mut refs = vec![];
+        references("metadata:\n  annotations:\n    secret.reloader.stakater.com/reload: 'api; token,other'\n", &mut |k,v,_,_,_|refs.push((k.to_owned(),clean(v).to_owned())));
+        assert_eq!(
+            refs,
+            [
+                ("secret".into(), "api".into()),
+                ("secret".into(), "token".into()),
+                ("secret".into(), "other".into())
+            ]
+        );
+    }
+}

@@ -145,3 +145,16 @@ pub(super) fn fields(text: &str, out: &mut Vec<Entity>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn operation_override_and_multiline_arguments() {
+        let mut out = Vec::new();
+        super::fields("schema { query: Root }\ntype Root {\n \"doc\" item(\n id: ID!\n ): Item\n}\nextend type Root { item: Item }\n",&mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].name, "Root.item");
+        assert_eq!(out[0].signature, "GraphQL schema query item");
+        assert_eq!((out[0].start_line, out[0].end_line), (3, 5));
+    }
+}

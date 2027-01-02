@@ -1,23 +1,20 @@
 #!/usr/bin/env bash
-# Reuse the release target from the default binary tests.
+# Family tests now run once in the library suite. Check the installed wire
+# entry points in the binary job, including callers with retired settings.
 set -euo pipefail
-
-TREE_SITTER_DIR="$(go list -m -f '{{.Dir}}' github.com/smacker/go-tree-sitter)"
 export TREE_SITTER_DIR
-suite=(cargo test --release --locked --manifest-path rust/graph-core/Cargo.toml --bin standalone-graph)
-ENTIRE_GRAPH_NEXT=all "${suite[@]}"
-
-# Each partial route exercises both fallback policies and only one macro reader.
-cases=(
-  edges::full_calls::hierarchy::cpp_bases::phase1::phase1_c_family_std
-  syntax::extra::dart::phase1::phase1_dart_constructor
-  syntax::families::rust::generated::macro_declarations_follow_the_source_family_in_mixed_snapshots
-)
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
-for route in rust rattle; do
-  ENTIRE_GRAPH_NEXT="$route" "${suite[@]}" -- --color never --format pretty --exact "${cases[@]}" | tee "$log"
-  for name in "${cases[@]}"; do
-    grep -Fxq "test $name ... ok" "$log"
-  done
+TREE_SITTER_DIR="$(go list -m -f '{{.Dir}}' github.com/smacker/go-tree-sitter)"
+manifest=rust/graph-core/Cargo.toml
+cargo build --locked --release --manifest-path "$manifest" --bin standalone-graph
+target=$(cargo metadata --locked --no-deps --format-version 1 --manifest-path "$manifest" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+core="$target/release/standalone-graph"
+identity=$("$core" --core-identity-v1)
+[[ $identity =~ ^[0-9]+-[0-9a-f]{16}$ ]]
+for retired in off all invalid; do
+  test "$(ENTIRE_GRAPH_NEXT=$retired "$core" --core-identity-v1)" = "$identity"
 done
+if "$core" --next-families-v1 >/dev/null 2>&1; then
+  echo "retired family discovery is still available" >&2
+  exit 1
+fi

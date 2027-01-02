@@ -47,7 +47,7 @@ impl<'a> Declarations<'a> {
         self.owners.extend(
             file.symbols
                 .iter()
-                .filter(|s| is_type(s) || crate::next::use_family("Java") && s.kind == "annotation")
+                .filter(|s| is_type(s) || s.kind == "annotation")
                 .map(|s| (s.id.as_str(), s)),
         );
         // A file with no methods can still forward type arguments between
@@ -379,7 +379,7 @@ impl<'a> Calls<'a> {
                     .owners
                     .get(owner)
                     .is_some_and(|s| s.kind == "annotation")
-                || crate::next::use_family("Java") && (label.contains('$') || name.contains('$'))
+                || (label.contains('$') || name.contains('$'))
                 || candidates.excluded_protected
                 || inherited
                 || candidates.methods.len() > 1
@@ -620,9 +620,7 @@ class Use {
             ("method", Some(5))
         ]
     );
-    if !crate::next::selected("Java") {
-        return;
-    }
+
     let mut pairs = Vec::new();
     crate::next::link::resolve_with_sites(
         &mut inv,
@@ -639,9 +637,6 @@ class Use {
 
 #[test]
 fn java_jdk_arguments_respect_platform_identity_and_conditional_arms() {
-    if !crate::next::selected("Java") {
-        return;
-    }
     let mut inv = Inventory {
         full: true,
         files: vec![File {
@@ -695,3 +690,7 @@ class Use {
         [(12, 4), (13, 5), (14, 6), (15, 3), (16, 3), (17, 3)]
     );
 }
+
+#[cfg(test)]
+#[path = "../../../edges/full_calls/receivers/declared/java/tests.rs"]
+mod tests;

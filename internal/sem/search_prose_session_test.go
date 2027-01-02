@@ -948,11 +948,9 @@ func BenchmarkSelectSearchCandidatesProseSections4000(b *testing.B) {
 // the parent ordering checks above apply to both engines.
 func assertMarkdownSearchGolden(t *testing.T, results []SearchResult, goDigest, rustDigest string) {
 	t.Helper()
-	if RustEngineEnabled() {
-		assertSearchResultGolden(t, results, rustDigest)
-	} else {
-		assertSearchResultGolden(t, results, goDigest)
-	}
+
+	assertSearchResultGolden(t, results, rustDigest)
+
 }
 
 func assertSearchResultGolden(t *testing.T, results []SearchResult, want string) {

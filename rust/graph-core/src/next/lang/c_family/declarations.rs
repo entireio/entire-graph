@@ -1030,7 +1030,7 @@ pub(crate) fn parse_refined(file: &mut File, keep: &mut Option<Tree>) -> Parsed 
 }
 
 fn extract(file: &mut File, full: bool, raw: Option<&mut Option<Tree>>) -> Parsed {
-    let project = full && raw.is_none() && crate::next::selected(&file.language);
+    let project = full && raw.is_none() && crate::next::registered(&file.language);
     let views = Views::new(project, raw.is_some());
     let header = c_header(&file.path);
     let candidate = classify(file);
@@ -1576,4 +1576,1471 @@ fn parse_tree(file: &File, cpp: bool, tree: &Tree, owners: TypeOwners) -> Parsed
         parsed.failures.push(diagnostic(path,"E_PARSE_DEPTH_EXCEEDED",format!("AST nesting exceeded the {LIMIT}-level walk limit; declarations nested deeper than that were not extracted")));
     }
     parsed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn namespace_probe_timeout_retains_the_original_reader() {
+        views::REFUSE_TREE.set(Some(true));
+        for (language, path, full) in [
+            ("C++", "unit.cpp", false),
+            ("C", "unit.h", false),
+            ("C", "unit.h", true),
+        ] {
+            // This replacement list invites a probe without classifying the
+            // header as C++ or supplying an actual namespace declaration.
+            let mut file = File {
+                language: language.into(),
+                path: path.into(),
+                content: b"#define TOKEN namespace\nint preserved(void) { return 7; }\n".to_vec(),
+                ..Default::default()
+            };
+            let parsed = declarations(&mut file, full);
+            assert_eq!(file.language, language);
+            assert!(
+                parsed.entities.iter().any(|e| e.name == "preserved"),
+                "{path} {parsed:?}"
+            );
+            assert!(parsed.namespace_sites.is_none());
+        }
+
+        let cuda = File {
+            language: "C++".into(),
+            path: "launch.cu".into(),
+            content:
+                b"int preserved() { return 7; }\n\n__global__ void __launch_bounds__(64) k() {}"
+                    .to_vec(),
+            ..Default::default()
+        };
+        let views = Views::new(false, false);
+        let parsed = namespaced(&cuda, &views).unwrap_or_else(|| scan(&cuda, &views));
+        views::REFUSE_TREE.set(None);
+        assert!(parsed.entities.iter().any(|e| e.name == "preserved"));
+    }
+
+    #[test]
+    fn namespace_probe_skips_non_declarations_and_checks_real_blocks() {
+        for source in [
+            "int pid_namespace;",
+            "/* namespace ignored {} */",
+            "const char *msg = \"namespace ignored {}\";",
+            "using /* words */ namespace std;",
+            "class A {}; class B {};",
+            "enum class Mode { Normal, Fast };",
+            "class A { template<class T> T get() { return T{}; } };",
+            "struct A { void read() { struct sockaddr addr; } };",
+            "struct A { /* class B {}; */ };",
+            r#"struct A { const char *p = "class B {};"; };"#,
+        ] {
+            let file = File {
+                language: "C++".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            views::PROBES.set(0);
+            assert!(namespaced(&file, &Views::new(false, false)).is_none());
+            assert_eq!(views::PROBES.get(), 0);
+        }
+        let file = File {
+            language: "C++".into(),
+            content: b"using namespace a;\nnamespace/**/b { struct K {}; }".to_vec(),
+            ..Default::default()
+        };
+        assert!(fast(&file).entities.iter().any(|e| e.name == "b.K"));
+    }
+
+    #[test]
+    fn cpp_nested_includes_leave_the_first_parse_and_nearby_members_intact() {
+        let src = br#"
+class Lathe {
+#include "levers.inc"
+public:
+    int pull() { return 7; }
+};
+struct Cabin {
+#include <controls.inc>
+    int press() { return 4; }
+};
+enum Toggle {
+#include "modes.def"
+    Up, Down
+};
+int prices[] = {
+#include "prices.inc"
+};
+// {
+const char* brace = "{";
+const char* banner = R"txt(
+{
+#include "not-a-directive.hpp"
+)txt";
+#if 0
+namespace inactive {
+#include "inactive.hpp"
+#endif
+#include "public.hpp"
+int speed() { return 2; }
+"#;
+        let code = masked(src);
+        assert_eq!(code.len(), src.len());
+        let Some(tree) = Parser::new(unsafe { tree_sitter_cpp() }).parse(&code) else {
+            panic!("C++ parse timed out");
+        };
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        assert!(!root.has_error(), "{}", String::from_utf8_lossy(&code));
+        let sites = namespaces::cpp_sites(root, src);
+        assert_eq!(sites.includes.len(), 1);
+        assert_eq!(sites.includes[0].path, "public.hpp");
+        let file = File {
+            language: "C++".into(),
+            path: "controls.cpp".into(),
+            content: src.to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        for name in ["Lathe.pull", "Cabin.press", "Toggle", "speed"] {
+            assert!(
+                parsed.entities.iter().any(|e| e.name == name),
+                "{name}: {parsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cpp_cached_sites_reuse_the_declaration_macro_retry() {
+        let file = File {
+            language: "C++".into(),
+            path: "prices.cpp".into(),
+            content: br#"#define HANDLE(seed, name, t) static t *name = seed
+namespace a { int price() {return 3;} }
+namespace b {
+using a::price;
+int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
+}
+"#
+            .to_vec(),
+            ..Default::default()
+        };
+        let grammar = unsafe { tree_sitter_cpp() };
+        let masked = masked(&file.content);
+        let first = Parser::new(grammar).parse(&masked).unwrap();
+        let root = unsafe { ts_tree_root_node(first.0) };
+        assert!(root.has_error());
+        // Only the first tree sees a second price() in the type argument.
+        // A one-pass cache reparse would incorrectly restore that call.
+        let original = namespaces::cpp_sites(root, &file.content);
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let fresh = parsed.namespace_sites.as_deref().unwrap();
+        let restored = namespaces::sites(&file).unwrap();
+        let facts = |s: &namespaces::Sites| {
+            let calls: Vec<_> = s
+                .calls_in(0..file.content.len())
+                .iter()
+                .map(|c| (c.at, c.path.clone()))
+                .collect();
+            let imports: Vec<_> = s
+                .using
+                .iter()
+                .map(|u| (u.owner.clone(), u.path.clone(), u.span.clone()))
+                .collect();
+            (s.named, calls, imports)
+        };
+        assert!(fresh.named && fresh.using[0].path == "a.price");
+        let prices = |s: &namespaces::Sites| {
+            s.calls_in(0..file.content.len())
+                .iter()
+                .filter(|c| c.path == "price")
+                .count()
+        };
+        assert_eq!(prices(&original), 2);
+        assert_eq!(prices(fresh), 1);
+        assert_eq!(facts(fresh), facts(restored));
+    }
+
+    fn raw(language: &str, content: &str) -> Parsed {
+        parse(&File {
+            language: language.into(),
+            content: content.as_bytes().to_vec(),
+            ..Default::default()
+        })
+    }
+
+    fn header(content: &str) -> (File, Parsed) {
+        let mut f = File {
+            path: "sample.h".into(),
+            language: "C".into(),
+            content: content.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse_refined(&mut f, &mut None);
+        (f, parsed)
+    }
+
+    #[test]
+    fn header_cpp_structure_in_both_readers() {
+        for full in [false, true] {
+            for src in [
+                "struct Service { void fetch() {} };",
+                "struct Service { void fetch(); };",
+                "struct Service { struct State { int n; }; void fetch(); };",
+                "struct Service { void fetch(const S& s = S()); };",
+                "struct Service { void fetch(const S& = S()); };",
+                "struct Service { public: void fetch(); };",
+                "struct Service { template<class T> T fetch(); };",
+            ] {
+                let mut file = File {
+                    path: "b.h".into(),
+                    language: "C".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert_eq!(file.language, "C++", "{src}, full={full}");
+                assert!(parsed.failures.is_empty(), "{src}: {parsed:?}");
+                assert!(
+                    parsed
+                        .entities
+                        .iter()
+                        .any(|e| e.kind == "method" && e.name == "Service.fetch"),
+                    "{src}: {parsed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn header_plain_scans_skip_grammar_and_full_timeout_is_final() {
+        for src in [
+            "int read(void);",
+            "struct S { int n; }; void read(struct S *s);",
+            "/* struct S { void f(); }; */ int n;",
+            "int API(version) read(void);",
+        ] {
+            let mut file = File {
+                path: "plain.h".into(),
+                language: "C".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            views::PROBES.set(0);
+            let fast = declarations(&mut file, false);
+            assert!(fast.failures.is_empty());
+            assert_eq!(views::PROBES.get(), 0);
+            views::REFUSE_TREE.set(Some(false));
+            let full = declarations(&mut file, true);
+            views::REFUSE_TREE.set(None);
+            assert_eq!(full.failures.len(), 1);
+            assert_eq!(full.failures[0].code, "E_PARSE_TIMEOUT");
+        }
+    }
+
+    #[test]
+    fn header_numeric_separators_keep_live_scope_operators() {
+        for full in [false, true] {
+            for src in [
+                "const int total = 1'000 + limits::extra + 2'000;",
+                "const int mask = 0xA'B + flags::bits + 0xC'D;",
+            ] {
+                let mut file = File {
+                    path: "values.h".into(),
+                    language: "C".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert_eq!(file.language, "C++", "{src}");
+                assert!(parsed.failures.is_empty(), "{parsed:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn header_raw_strings_keep_live_code_and_offsets() {
+        let src = r#"const char *a = R"(")"; int value = limits::extra; const char *b = "";"#;
+        let (file, parsed) = header(src);
+        assert_eq!(file.language, "C++");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+
+        for prefix in ["R", "u8R", "uR", "UR", "LR"] {
+            let literal = format!("{prefix}\"tag(\" )other\" // std::\r\n@interface)tag\"");
+            let code = crate::c::header_code(format!("{literal};live::x").as_bytes());
+            let mut expected = literal.into_bytes();
+            for byte in &mut expected {
+                if !matches!(*byte, b'\r' | b'\n') {
+                    *byte = b' ';
+                }
+            }
+            expected.extend_from_slice(b";live::x");
+            assert_eq!(code, expected, "{prefix}");
+        }
+    }
+
+    #[test]
+    fn header_linkage_branches() {
+        for (guard, expected) in [
+            ("#if (defined(__cplusplus))", "C"),
+            ("#if OTHER\n#elif defined(__cplusplus)", "C"),
+            ("#ifndef __cplusplus\n#else", "C"),
+            ("#ifdef __cplusplus\n#else", "C++"),
+            ("#ifdef __cplusplus\n#elif OTHER", "C++"),
+            ("#if __cplusplus_extra", "C++"),
+            ("#if !defined(__cplusplus)\n#else", "C"),
+            ("#ifdef __cplusplus\n#if OTHER\n#else\n#endif", "C"),
+        ] {
+            for linkage in [
+                r#"extern "C" { int f(void); }"#,
+                r#"#define API extern "C""#,
+            ] {
+                let src = format!("{guard}\n{linkage}\n#endif\n");
+                let (file, _) = header(&src);
+                assert_eq!(file.language, expected, "{src}");
+            }
+        }
+    }
+
+    #[test]
+    fn header_preserves_c_and_explicit_dialects() {
+        for full in [false, true] {
+            for (path, language, src, expected) in [
+                ("b.h", "C", "struct S { int n; };", "C"),
+                ("b.h", "C", r#"const char *a = R"(")"; int value = limits::extra; const char *b = "";"#, "C++"),
+                ("b.h", "C", "#define EXAMPLE R\"doc(\" std::string \")doc\"\nint read(void);", "C"),
+                ("b.h", "C", "struct Config { int major,\n    namespace; };", "C"),
+                ("b.h", "C", "// example \\\nstd::string\nint read(void);", "C"),
+                ("b.h", "C", "// example \\\r\nnamespace N {}\r\nint read(void);", "C"),
+                ("b.h", "C", "namespace N { int n; }", "C++"),
+                ("b.h", "C", "namespace { int n; }", "C++"),
+                ("b.h", "C", "struct S { int class; int private; };", "C"),
+                ("b.h", "C", "struct S { unsigned public:1; };", "C"),
+                ("b.h", "C", "struct S { void (*fetch)(int); };", "C"),
+                ("b.h", "C", "struct x { TAILQ_ENTRY(x) link; };", "C"),
+                ("b.h", "C", "struct x { DECLARE_BITMAP(b, 64); };", "C"),
+                ("b.h", "C", "struct x { int field ATTR(aligned); };", "C"),
+                ("b.h", "C", "int read(n) int n; { return n; }", "C"),
+                ("b.h", "C", "int API(version) read(void);", "C"),
+                ("b.h", "C", "// std::string\nint read(void);", "C"),
+                ("b.h", "C", "/* API *//* std::string */ int n;", "C"),
+                ("b.h", "C", r#"const char *s = /* API */"std::string";"#, "C"),
+                ("b.h", "C", "/*\nnamespace Fake {\n@interface Fake\n*/\nint n;", "C"),
+                ("b.h", "C", r#"const char *s = "std::string";"#, "C"),
+                ("b.h", "C", "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint f(void);\n#ifdef __cplusplus\n}\n#endif", "C"),
+                ("b.h", "C", "extern \"C\" { int f(void); }", "C++"),
+                ("b.h", "C", "#define API extern \"C\"\nvoid fetch(int n = 0);\n", "C++"),
+                ("b.h", "C", "#define API 1 // extern \"C\"\nint n;", "C"),
+                ("b.h", "C", "#error use extern \"C\"\nint n;", "C"),
+                ("b.h", "C", "void run(const S& s = S());", "C++"),
+                ("b.h", "C", "@interface Service\n@end", "Objective-C"),
+                ("b.hpp", "C++", "struct S { int n; };", "C++"),
+            ] {
+                let mut file = File {
+                    path: path.into(),
+                    language: language.into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert_eq!(file.language, expected, "{src}, full={full}");
+                if expected == "C++" {
+                    assert!(parsed.failures.is_empty(), "{src}: {parsed:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn header_objective_c_expressions_without_imports() {
+        for body in [
+            r#"return @"ok";"#,
+            "return @[value];",
+            "return @{@\"k\": value};",
+            "return @(1 + 2);",
+            "return @42;",
+            "return @YES;",
+            "return [Widget new];",
+            "return [self run:arg];",
+            "return ^(int x) { return x; };",
+            "return ^{ return 1; };",
+            "return @selector(run:);",
+        ] {
+            let (f, parsed) = header(&format!("// header\nstatic id value(void) {{ {body} }}\n"));
+            assert_eq!(f.language, "Objective-C", "{body}");
+            assert!(parsed.failures.is_empty(), "{body}: {parsed:?}");
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .any(|e| e.name == "value" && e.start_line == 2),
+                "{body}: {parsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn header_block_pointers_are_objective_c() {
+        for src in [
+            "typedef void (^Completion)(int);\n",
+            "void run(void (^done)(int));\n",
+        ] {
+            let (f, parsed) = header(src);
+            assert_eq!(f.language, "Objective-C", "{src}");
+            assert!(parsed.failures.is_empty(), "{src}: {parsed:?}");
+        }
+    }
+
+    #[test]
+    fn header_objective_c_lookalikes_keep_c_and_cpp() {
+        for (src, expected) in [
+            ("/*\n[Widget new] @\"ok\" ^{ }\n*/\n// @[x]\nint n;", "C"),
+            (r#"char *s = "[Widget new] @\"ok\" ^{ @[] }";"#, "C"),
+            (
+                "int foo(int n, int array[static n]) { return n ^ (array[0]); }",
+                "C",
+            ),
+            // C rejects these, so the probe runs and finds only lookalikes.
+            ("/* [Widget new] ^{ } */ int broken( ;", "C"),
+            ("char *s = \"@\\\"x\\\" [A b] ^{ }\"; int broken( ;", "C"),
+            ("// @[x] @YES\nint broken( ;", "C"),
+            ("namespace A { /* [Foo bar] */ class Widget {}; }", "C++"),
+            ("extern \"C\" { int f(void); }", "C++"),
+        ] {
+            let (f, _) = header(src);
+            assert_eq!(f.language, expected, "{src}");
+        }
+        // Objective-C the preprocessor removes is not in the file.
+        const OBJC: &str = "static id value(void) { return @\"ok\"; }\n\
+                            static void kick(id x) { [x run]; }\n";
+        for src in [
+            format!("#if 0\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#if (0)\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#if ((0))\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#if 1\nint live;\n#else\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#ifdef X\n#if 0\n{OBJC}#endif\n#endif\nint broken( ;\n"),
+        ] {
+            let (f, parsed) = header(&src);
+            assert_eq!(f.language, "C", "{src}");
+            assert!(
+                parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+                "{src}: {parsed:?}"
+            );
+        }
+        // A .c file keeps its language whatever it contains.
+        let mut f = File {
+            path: "sample.c".into(),
+            language: "C".into(),
+            content: br#"static id value(void) { return @"ok"; }"#.to_vec(),
+            ..Default::default()
+        };
+        assert!(!parse_refined(&mut f, &mut None).failures.is_empty());
+        assert_eq!(f.language, "C");
+    }
+
+    #[test]
+    fn header_objective_c_beside_dead_blocks() {
+        // Live Objective-C outside a dead block still relabels.
+        let (f, parsed) = header(concat!(
+            "#if 0\nint dead;\n#endif\n",
+            "static id value(void) { return @\"ok\"; }\n",
+        ));
+        assert_eq!(f.language, "Objective-C");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        // The #else branch of `#if 0` is live. C keeps only the first branch
+        // of a conditional, so the C error here is the unrelated one.
+        let (f, parsed) = header(concat!(
+            "#if 0\nint dead;\n#else\n",
+            "static id value(void) { return @\"ok\"; }\n",
+            "#endif\nint broken( ;\n",
+        ));
+        assert_eq!(f.language, "Objective-C");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "value" && e.start_line == 4));
+    }
+
+    #[test]
+    fn declaration_macros_defined_in_dead_blocks() {
+        const DEF: &str = "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n";
+        const USE: &str = "DECL(make, void, void *, int *);\n";
+        for language in ["C", "Objective-C"] {
+            for src in [
+                format!("{DEF}{USE}"),
+                format!("#if 1\n{DEF}#endif\n{USE}"),
+                format!("#if 0\n#else\n{DEF}#endif\n{USE}"),
+            ] {
+                let parsed = raw(language, &src);
+                assert!(parsed.failures.is_empty(), "{language}: {src}: {parsed:?}");
+            }
+            for src in [
+                format!("#if 0\n{DEF}#endif\n{USE}"),
+                format!("#if (0)\n{DEF}#endif\n{USE}"),
+                format!("#if ((0))\n{DEF}#endif\n{USE}"),
+                format!("#if 1\n#else\n{DEF}#endif\n{USE}"),
+            ] {
+                let parsed = raw(language, &src);
+                assert!(!parsed.failures.is_empty(), "{language}: {src}");
+            }
+        }
+    }
+
+    #[test]
+    fn header_local_declaration_macro_pointer_arguments() {
+        let src = concat!(
+            "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n",
+            "#define LONG(name, \\\n  ret, ...) \\\n  static ret (*name)(__VA_ARGS__)\n",
+            "DECL(make, void, void *, int *);\n",
+            "DECL(other, Result, void *, // comment\n",
+            "     CustomRef *, uint64_t, const char **);\n",
+            "LONG(longer, void, struct Pair *);\n",
+            "#undef DECL\n",
+            "static int next(void) { return 1; }\n",
+        );
+        for language in ["C", "C++", "Objective-C"] {
+            let parsed = raw(language, src);
+            let next = parsed.entities.iter().find(|e| e.name == "next").unwrap();
+            assert_eq!(next.start_line, 10, "{language}");
+            assert_eq!(next.source_start_byte, src.find("static int").unwrap());
+            // C++ has no top-level expression statement, so the invocation
+            // itself stays an error there; the declaration after it is kept.
+            if language == "C++" {
+                continue;
+            }
+            assert!(parsed.failures.is_empty(), "{language}: {parsed:?}");
+            // The declared name is never masked, a call after #undef is not a
+            // declaration macro, and other errors stay.
+            for broken in [
+                src.replace("DECL(make,", "DECL(make *,"),
+                format!("{src}DECL(bad, void, int *);\n"),
+                format!("{src}static int oops = ;\n"),
+            ] {
+                assert!(
+                    !raw(language, &broken).failures.is_empty(),
+                    "{language}: {broken}"
+                );
+            }
+        }
+        // A function-like macro whose body declares nothing, a macro defined
+        // only in `#if 0`, and an empty argument before a malformed name are
+        // left to the grammar.
+        for (language, other) in [
+            ("C", "#define CALL(f, ...) f(__VA_ARGS__)\nCALL(run, void *);\n"),
+            ("C++", "#define CALL(f, x) f(x)\nint g() { CALL(run, void *); }\n"),
+            (
+                "C",
+                "#if 0\n#define DECL(n, ...) static int (*n)(__VA_ARGS__)\n#endif\nDECL(bad *, int *);\n",
+            ),
+            (
+                "C",
+                "#define D(attr, name, ...) attr int (*name)(__VA_ARGS__)\nD(, p *, int *);\n",
+            ),
+        ] {
+            assert!(!raw(language, other).failures.is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn declaration_macro_arguments_masked_only_in_type_positions() {
+        // A pointer-type argument is masked only when its parameter stands
+        // in a type position of the body's declaration, and nowhere else.
+        for (src, clean) in [
+            (
+                "#define VAR(name, t) static t *name\nVAR(count, int *);\n",
+                true,
+            ),
+            ("#define FN(name, t) void name(t)\nFN(run, char *);\n", true),
+            (
+                "#define V(name, ...) static int (*name)(__VA_ARGS__)\nV(f, char *, int *);\n",
+                true,
+            ),
+            (
+                "#define MIX(name, t, v) static t *name = v\nMIX(p, int *, 0);\n",
+                true,
+            ),
+            (
+                "#define MIX(name, t, v) static t *name = v\nMIX(p, int *, char *);\n",
+                false,
+            ),
+            (
+                "#define QUOTED(name, t) static t *name = \"t\"\nQUOTED(p, char *);\n",
+                true,
+            ),
+            (
+                "#define FP(name, t) static void *name = (void (*)(t))0\nFP(p, int *);\n",
+                false,
+            ),
+            (
+                "#define CAST(name, t) static void *name = (t)0\nCAST(p, int *);\n",
+                false,
+            ),
+            (
+                // The tree reads `sizeof(t)` as an expression operand, not a type.
+                "#define SIZED(name, t) static char name[sizeof(t)]\nSIZED(buf, int *);\n",
+                false,
+            ),
+            (
+                "#define INIT(name, value) int name = value\nINIT(count, int *);\n",
+                false,
+            ),
+            (
+                "#define INIT(name, value) int name = value\nINIT(count, 3);\n",
+                true,
+            ),
+            (
+                "#define ARR(name, n) static int name[n]\nARR(buf, int *);\n",
+                false,
+            ),
+            (
+                "#define BOTH(name, t) static t name[t]\nBOTH(buf, int *);\n",
+                false,
+            ),
+            (
+                "#define UNUSED(name, t) static int name\nUNUSED(count, int *);\n",
+                false,
+            ),
+        ] {
+            for language in ["C", "Objective-C"] {
+                let parsed = raw(language, src);
+                assert_eq!(
+                    parsed.failures.is_empty(),
+                    clean,
+                    "{language}: {src}: {parsed:?}"
+                );
+            }
+        }
+    }
+
+    // Each source is parsed as C and as Objective-C; `clean` is whether
+    // each language reports no failure, in that order.
+    fn assert_declaration_macro_cases(cases: &[(&str, &str, [bool; 2])]) {
+        for (case, src, clean) in cases {
+            for (language, clean) in ["C", "Objective-C"].into_iter().zip(clean) {
+                let parsed = raw(language, src);
+                assert_eq!(
+                    parsed.failures.is_empty(),
+                    *clean,
+                    "{case}: {language}: {src}: {parsed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn declaration_macro_calls_fit_the_definition() {
+        // A call is recovered only when its argument count fits: equal to
+        // the parameters, or at least the named ones for a variadic macro.
+        // Arguments split at top-level commas; only parentheses nest. An
+        // empty list is one empty argument. A call that does not fit masks
+        // nothing, so it reads as the grammar reads it.
+        const VAR: &str = "#define VAR(name, t) static t *name\n";
+        const INIT: &str = "#define INIT(name, t, v) static t *name = v\n";
+        const V: &str = "#define V(t, name, ...) static t *name\n";
+        assert_declaration_macro_cases(&[
+            ("exact", &format!("{VAR}VAR(p, int *);\n"), [true, true]),
+            (
+                "too many",
+                &format!("{VAR}VAR(p, int *, extra);\n"),
+                [false, false],
+            ),
+            ("too few", &format!("{VAR}VAR(int *);\n"), [true, true]),
+            (
+                "too few, function",
+                "#define FN(name, t) void name(t)\nFN(char *);\n",
+                [true, true],
+            ),
+            (
+                "variadic, no extra",
+                &format!("{V}V(int *, p);\n"),
+                [true, true],
+            ),
+            (
+                "variadic, extra",
+                &format!("{V}V(int *, p, 1, 2);\n"),
+                [true, true],
+            ),
+            (
+                "variadic, too few",
+                &format!("{V}V(int *);\n"),
+                [true, true],
+            ),
+            (
+                "named variadic",
+                "#define NV(name, t...) static t *name\nNV(p, int *);\n",
+                [true, true],
+            ),
+            (
+                "empty list, one parameter",
+                "#define P(t) static t *one\nP();\n",
+                [true, true],
+            ),
+            (
+                "braces split",
+                &format!("{INIT}INIT(p, int *, {{1, 2}});\n"),
+                [false, false],
+            ),
+            (
+                "brackets split",
+                &format!("{INIT}INIT(p, int *, a[1, 2]);\n"),
+                [false, false],
+            ),
+            (
+                "parentheses group",
+                &format!("{INIT}INIT(p, int *, (1, 2));\n"),
+                [true, true],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_definition_in_effect_at_the_call() {
+        // The definitions that may be in effect at a call follow the
+        // preprocessor structure up to the call. A definition in straight
+        // code replaces the one before; under a condition that cannot be
+        // decided it adds to it after the conditional, while code in the
+        // same branch sees it alone, so an include guard keeps the fix.
+        // Every possible definition must accept the call alike.
+        const VAR: &str = "#define VAR(name, t) static t *name\n";
+        const TYPE: &str = "#define D(name, t) static t *name\n";
+        const VALUE: &str = "#define D(name, v) static int name = v\n";
+        const USE: &str = "D(p, int *);\n";
+        assert_declaration_macro_cases(&[
+            (
+                "#ifdef, type then value",
+                &format!("#ifdef A\n{TYPE}#else\n{VALUE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#ifdef, value then type",
+                &format!("#ifdef A\n{VALUE}#else\n{TYPE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#ifdef, both take the type",
+                &format!(
+                    "#ifdef A\n{TYPE}#else\n#define D(name, t) static const t *name\n#endif\n{USE}"
+                ),
+                [true, true],
+            ),
+            (
+                "#if 0",
+                &format!("#if 0\n{TYPE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#if 1 keeps the value body",
+                &format!("#if 1\n{VALUE}#else\n{TYPE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#else of #if 0",
+                &format!("#if 0\n#else\n{TYPE}#endif\n{USE}"),
+                [true, true],
+            ),
+            ("#undef", &format!("{TYPE}#undef D\n{USE}"), [false, false]),
+            (
+                "redefined to take the type",
+                &format!("{VALUE}{TYPE}{USE}"),
+                [true, true],
+            ),
+            (
+                "redefined to take a value",
+                &format!("{TYPE}{VALUE}{USE}"),
+                [false, false],
+            ),
+            (
+                "defined after the call",
+                &format!("{USE}{TYPE}"),
+                [false, false],
+            ),
+            (
+                "include guard",
+                &format!("#ifndef SAMPLE_H\n#define SAMPLE_H\n{VAR}VAR(p, int *);\n#endif\n"),
+                [true, true],
+            ),
+            (
+                "after an include guard",
+                &format!("#ifndef SAMPLE_H\n#define SAMPLE_H\n{VAR}#endif\nVAR(p, int *);\n"),
+                [false, false],
+            ),
+            (
+                "only under #ifdef",
+                &format!("#ifdef A\n{VAR}#endif\nVAR(p, int *);\n"),
+                [false, false],
+            ),
+            (
+                "#undef under #ifdef",
+                &format!("{VAR}#ifdef A\n#undef VAR\n#endif\nVAR(p, int *);\n"),
+                [false, false],
+            ),
+            // An #undef names the first identifier of its argument.
+            (
+                "#undef, line comment",
+                &format!("{TYPE}#undef D // done\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, block comment",
+                &format!("{TYPE}#undef D /* done */\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, comment first",
+                &format!("{TYPE}#undef /* done */ D\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, trailing spaces",
+                &format!("{TYPE}#undef D   \n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, continued line",
+                &format!("{TYPE}#undef \\\nD\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef of a name the grammar reads as a type",
+                "#define size_t(name, t) static t *name\n#undef size_t // done\nsize_t(p, int *);\n",
+                [false, false],
+            ),
+            (
+                "#undef of another name, commented",
+                &format!("{TYPE}#undef E // D\n{USE}"),
+                [true, true],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_possible_definitions_are_bounded() {
+        // Sixteen definitions that all take the type may be in effect at a
+        // call; with one more the name may be anything and the call keeps
+        // its error. Conditionals nested deeper than 32 recover nothing.
+        const TYPE: &str = "#define D(name, t) static t *name\n";
+        let blocks = |n: usize| {
+            (0..n)
+                .map(|i| format!("#ifdef A{i}\n{TYPE}#endif\n"))
+                .collect::<String>()
+        };
+        assert_declaration_macro_cases(&[
+            (
+                "nested 32 deep",
+                &format!(
+                    "{}{TYPE}D(p, int *);\n{}",
+                    "#ifdef A\n".repeat(32),
+                    "#endif\n".repeat(32)
+                ),
+                [true, true],
+            ),
+            (
+                "nested 33 deep",
+                &format!(
+                    "{}{TYPE}D(p, int *);\n{}",
+                    "#ifdef A\n".repeat(33),
+                    "#endif\n".repeat(33)
+                ),
+                [false, false],
+            ),
+            (
+                "sixteen",
+                &format!("{TYPE}{}D(p, int *);\n", blocks(15)),
+                [true, true],
+            ),
+            (
+                "seventeen",
+                &format!("{TYPE}{}D(p, int *);\n", blocks(16)),
+                [false, false],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_misuses_read_as_before() {
+        // Calls this recovery must leave alone, each as the grammar reads it
+        // without the recovery.
+        const VAR: &str = "#define VAR(name, t) static t *name\n";
+        assert_declaration_macro_cases(&[
+            (
+                "call argument",
+                "#define CALL(name, v) static int name = f(v)\nCALL(x, int *);\n",
+                [false, false],
+            ),
+            (
+                "operand",
+                "#define OP(name, v) static int name = 1 + v\nOP(x, int *);\n",
+                [false, false],
+            ),
+            (
+                "type and cast",
+                "#define BOTH(name, t) static t name = (t)0\nBOTH(p, int *);\n",
+                [false, false],
+            ),
+            (
+                "type and sizeof",
+                "#define BOTH(name, t) static t name[sizeof(t)]\nBOTH(p, int *);\n",
+                [false, false],
+            ),
+            (
+                "not a declaration",
+                "#define NOTDECL(t) t + 1\nNOTDECL(int *);\n",
+                [true, true],
+            ),
+            (
+                "a call body",
+                "#define CALLIT(f, t) f(t)\nCALLIT(h, int *);\n",
+                [false, false],
+            ),
+            (
+                "wrapped in another macro",
+                &format!("{VAR}#define OUTER(name, t) VAR(name, t)\nOUTER(p, int *);\n"),
+                [false, false],
+            ),
+            // The two grammars read this nested call differently without
+            // the recovery as well.
+            (
+                "call as an argument",
+                &format!("{VAR}VAR(p, VAR(q, int *));\n"),
+                [true, false],
+            ),
+            (
+                "variadic values",
+                "#define V(name, ...) static int name[] = { __VA_ARGS__ }\nV(a, int *, char *);\n",
+                [false, false],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_recovered_only_where_a_declaration_stands() {
+        // A call is recovered only as a whole item where a declaration may
+        // stand. Anywhere else it reads as it did without the recovery,
+        // which in some places the C mask already reads cleanly. Positions
+        // in struct and Objective-C bodies are checked in `macros`.
+        const D: &str = "#define D(name, t) static t *name\n";
+        assert_declaration_macro_cases(&[
+            ("file scope", &format!("{D}D(p, int *);\n"), [true, true]),
+            (
+                "local declaration",
+                &format!("{D}int f(void) {{ D(p, int *); return 0; }}\n"),
+                [true, true],
+            ),
+            (
+                "include guard",
+                &format!("#ifndef SAMPLE_H\n#define SAMPLE_H\n{D}D(p, int *);\n#endif\n"),
+                [true, true],
+            ),
+            (
+                "block in a statement",
+                &format!("{D}int f(int x) {{ if (x) {{ D(p, int *); }} return 0; }}\n"),
+                [true, true],
+            ),
+            (
+                "initialized",
+                &format!("{D}D(p, int *) = 0;\n"),
+                [true, true],
+            ),
+            (
+                "return value",
+                &format!("{D}int f(void) {{ return D(p, int *); }}\n"),
+                [false, false],
+            ),
+            (
+                "initializer value",
+                &format!("{D}int x = D(p, int *);\n"),
+                [true, false],
+            ),
+            (
+                "call argument",
+                &format!("{D}int f(void) {{ g(D(p, int *)); return 0; }}\n"),
+                [true, true],
+            ),
+            (
+                "condition",
+                &format!("{D}int f(void) {{ if (D(p, int *)) return 1; return 0; }}\n"),
+                [true, false],
+            ),
+            (
+                "sizeof",
+                &format!("{D}int f(void) {{ return sizeof(D(p, int *)); }}\n"),
+                [true, true],
+            ),
+            (
+                "operand",
+                &format!("{D}int f(void) {{ D(p, int *) + 1; return 0; }}\n"),
+                [false, false],
+            ),
+            (
+                "array size",
+                &format!("{D}int a[D(p, int *)];\n"),
+                [false, false],
+            ),
+            (
+                "statement outside a block",
+                &format!("{D}int f(void) {{ for (;;) D(p, int *); }}\n"),
+                [false, false],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn header_objective_c_with_declaration_macro() {
+        let (f, parsed) = header(concat!(
+            "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n",
+            "DECL(make, void, void *, int *);\n",
+            "static id value(void) { return @\"ok\"; }\n",
+        ));
+        assert_eq!(f.language, "Objective-C");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "value" && e.start_line == 3));
+    }
+
+    #[test]
+    fn initialized_parenthesized_members_do_not_become_methods() {
+        let parsed = raw(
+            "C++",
+            "class Config { int (parens_) = 0; virtual int *method() = 0; };",
+        );
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "Config.parens_" && e.kind == "field"));
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "Config.method" && e.kind == "method"));
+    }
+
+    #[test]
+    fn deeply_nested_function_declarators_are_bounded() {
+        let depth = LIMIT as usize + 100;
+        let body = format!(
+            "int {}f{}(void) {{ return 1; }}",
+            "(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let parsed = raw("C", &body);
+        assert_eq!(parsed.failures[0].code, "E_PARSE_DEPTH_EXCEEDED");
+        assert!(parsed.entities.is_empty());
+        assert_eq!(
+            raw("C", "int (((f)))(void) {return 1;}").entities[0].name,
+            "f"
+        );
+    }
+
+    #[test]
+    fn preprocessor_and_recovery_follow_c_declarator_boundaries() {
+        let p = raw(
+            "C",
+            "#define Moiré 5\nenum CAT2(NAME_LOWER, _requests) { };\n",
+        );
+        assert!(p
+            .entities
+            .iter()
+            .any(|e| e.name == "Moir" && e.kind == "macro"));
+        assert!(p
+            .entities
+            .iter()
+            .any(|e| e.name == "NAME_LOWER" && e.kind == "function"));
+        let src = b"  call(x,\n     ARG(struct header,\n         y));\n";
+        assert_eq!(mask::mask(src, false), src);
+    }
+    #[test]
+    fn anonymous_bitfields_reuse_the_first_width() {
+        let p = raw("C", "struct Flags { unsigned flag:1, :6, next:1, :2; };");
+        let blank: Vec<_> = p
+            .entities
+            .iter()
+            .filter(|e| e.kind == "field" && e.name.is_empty())
+            .map(|e| e.signature.as_str())
+            .collect();
+        assert_eq!(blank, [" :6 unsigned", " :6 unsigned"]);
+        assert!(p
+            .entities
+            .iter()
+            .filter(|e| e.name.is_empty())
+            .all(|e| e.name_line == 0));
+    }
+
+    #[test]
+    fn c_function_attribute_preserves_the_declarator() {
+        for (annotated, plain) in [
+            ("static int __init helper(void)", "static int helper(void)"),
+            ("Result annotation helper(int n)", "Result helper(int n)"),
+            ("int API *helper(void)", "int *helper(void)"),
+        ] {
+            for full in [false, true] {
+                let functions = |decl: &str| {
+                    let mut file = File {
+                        path: "sample.c".into(),
+                        language: "C".into(),
+                        content: format!("{decl} {{ return target(); }}").into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(parsed.failures.is_empty(), "{decl}: {:?}", parsed.failures);
+                    let entities = parsed.entities;
+                    assert_eq!(entities.len(), 1, "{decl}");
+                    assert_eq!(entities[0].name, "helper");
+                    entities[0].signature.clone()
+                };
+                assert_eq!(functions(annotated), functions(plain));
+            }
+        }
+        let src = b"int marker helper(void) { return marker(42); }";
+        let tree = dialect_tree(src, false).unwrap();
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        assert_eq!(
+            attributes::project(root, src).unwrap(),
+            b"int        helper(void) { return marker(42); }"
+        );
+        let prototype = raw("C", "int marker helper(void);");
+        assert!(prototype.failures.is_empty());
+        assert_eq!(
+            prototype.entities.len(),
+            raw("C", "int helper(void);").entities.len()
+        );
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_matches_plain_definition() {
+        for prefix in [
+            "MARK_API()\n",
+            "DECORATE(42)\n",
+            "DEFINE_FOO(a,\n b)\n",
+            "API\n",
+            "decorate()\n",
+            "API() ",
+        ] {
+            for full in [false, true] {
+                let read = |prefix: &str, attr: &str| {
+                    let mut file = File {
+                        language: "C".into(),
+                        path: "prefix.c".into(),
+                        content: format!(
+                            "{prefix}static int {attr}begin(void) {{ return MARK_API(); }}"
+                        )
+                        .into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(
+                        parsed.failures.is_empty(),
+                        "{prefix:?}: {:?}",
+                        parsed.failures
+                    );
+                    assert_eq!(parsed.entities.len(), 1, "{prefix:?}");
+                    assert_eq!(parsed.entities[0].name, "begin", "{prefix:?}");
+                    parsed.entities[0].signature.clone()
+                };
+                assert_eq!(read(prefix, ""), read("", ""), "{prefix:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_multiline_prefix_is_one_range() {
+        for prefix in ["DEFINE_FOO(a,\n b)", "mark(\r\n 7)", "TAG(\n)"] {
+            let src = format!("{prefix}\nint begin(void) {{ return DEFINE_FOO(1, 2); }}");
+            let tree = dialect_tree(src.as_bytes(), false).unwrap();
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            let ranges = attributes::prefixes(root, src.as_bytes());
+            assert_eq!(ranges, vec![0..prefix.len()], "{prefix}");
+            let projected = attributes::project(root, src.as_bytes()).unwrap();
+            assert_eq!(&projected[prefix.len()..], &src.as_bytes()[prefix.len()..]);
+            for (old, new) in prefix.bytes().zip(projected) {
+                assert_eq!(
+                    new,
+                    if matches!(old, b'\r' | b'\n') {
+                        old
+                    } else {
+                        b' '
+                    }
+                );
+            }
+            let parsed = raw("C", &src);
+            assert!(
+                parsed.failures.is_empty(),
+                "{prefix}: {:?}",
+                parsed.failures
+            );
+            assert_eq!(parsed.entities[0].name, "begin");
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_skips_preprocessor_text() {
+        for before in [
+            "#define PREPARE() \\\n    do_setup()\n",
+            "#if 0\n    disabled()\n#endif\n",
+        ] {
+            for marker in ["", "MARK_API()\n"] {
+                let src = format!("{before}{marker}int begin(void) {{ return 1; }}");
+                let tree = dialect_tree(src.as_bytes(), false).unwrap();
+                let root = unsafe { ts_tree_root_node(tree.0) };
+                let ranges = attributes::prefixes(root, src.as_bytes());
+                assert_eq!(
+                    ranges.len(),
+                    usize::from(!marker.is_empty()),
+                    "{src}: {ranges:?}"
+                );
+                if let Some(range) = ranges.first() {
+                    assert_eq!(&src[range.clone()], "MARK_API()");
+                }
+                let parsed = scan(
+                    &File {
+                        language: "C".into(),
+                        path: "directive.c".into(),
+                        content: src.as_bytes().to_vec(),
+                        ..Default::default()
+                    },
+                    &Views::new(false, false),
+                );
+                assert_eq!(parsed.entities.len(), 1, "{src}");
+                assert_eq!(parsed.entities[0].name, "begin", "{src}");
+                if let Some(projected) = attributes::project(root, src.as_bytes()) {
+                    assert_eq!(&projected[..before.len()], before.as_bytes());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_continuations_respect_block_comments() {
+        for before in [
+            "#define SLASH \\ /* not a continuation */",
+            "#define SLASH \\ // not a continuation\r",
+            "#define SLASH(x) \\\n x \\ /* ends here */",
+            "#define PREPARE() /* still continued */ \\\n do_setup()",
+            "/*\n#define UNUSED \\\n*/",
+            "/*\r\n  #define UNUSED \\\r\n*/",
+            "#define PREPARE() \\\n do_setup() /*\nint fake(void) { return 0; }\n*/",
+            "/* comment */ #define PREPARE() \\\n do_setup()",
+        ] {
+            for full in [false, true] {
+                let mut file = File {
+                    language: "C".into(),
+                    path: "comments.c".into(),
+                    content: format!("{before}\nint kept(void) {{ return 1; }}\n\nint caller(void) {{ return kept(); }}").into_bytes(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert!(
+                    parsed.failures.is_empty(),
+                    "{before}: {:?}",
+                    parsed.failures
+                );
+                let names: Vec<_> = parsed
+                    .entities
+                    .iter()
+                    .filter(|e| e.kind == "function")
+                    .map(|e| e.name.as_str())
+                    .collect();
+                assert_eq!(names, ["kept", "caller"], "{before}");
+                assert!(!parsed.entities.iter().any(|e| e.name == "UNUSED"));
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_multiline_prefix_preserves_malformed_body() {
+        for full in [false, true] {
+            let mut file = File {
+                language: "C".into(),
+                path: "bad.c".into(),
+                content:
+                    b"BAD_API(a,\n b)\nint attr void(void) { struct Kept { int n; }; return 0; }"
+                        .to_vec(),
+                ..Default::default()
+            };
+            let parsed = declarations(&mut file, full);
+            assert!(parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"));
+            assert!(parsed.entities.iter().any(|e| e.name == "Kept"));
+            assert!(parsed.entities.iter().all(|e| e.kind != "function"));
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_prefix_does_not_bind_a_keyword() {
+        for decl in ["int attr void(void)", "int (void)"] {
+            for full in [false, true] {
+                let mut file = File {
+                    language: "C".into(),
+                    path: "bad.c".into(),
+                    content: format!("BAD_API()\n{decl} {{ return 0; }}").into_bytes(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert!(
+                    parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR"),
+                    "{decl}"
+                );
+                assert!(parsed.entities.is_empty(), "{decl}");
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_skips_ordinary_fast_signatures() {
+        for decl in [
+            "static bool f(void)",
+            "static size_t f(void)",
+            "static inline uint32_t f(void)",
+            "static Result f(void)",
+            "static struct foo *f(void)",
+            "const char *f(void)",
+            "static const unsigned long f",
+            "static const struct foo",
+            "static inline Result",
+        ] {
+            assert!(!attributes::candidate(decl, "f"), "{decl}");
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_survives_conditionals_and_split_headers() {
+        for header in [
+            "static int __init helper(void)",
+            "static int __init helper\n(void)",
+            "static int __init\nhelper(void)",
+        ] {
+            for full in [false, true] {
+                let signature = |decl: &str| {
+                    let mut file = File {
+                        path: "sample.c".into(),
+                        language: "C".into(),
+                        content: format!("#ifdef CONFIG_X\n{decl} {{ return 1; }}\n#endif\n")
+                            .into_bytes(),
+                        ..Default::default()
+                    };
+                    let parsed = declarations(&mut file, full);
+                    assert!(parsed.failures.is_empty(), "{decl}: {:?}", parsed.failures);
+                    assert_eq!(parsed.entities.len(), 1);
+                    assert_eq!(parsed.entities[0].name, "helper");
+                    parsed.entities[0].signature.clone()
+                };
+                assert_eq!(signature(header), signature(&header.replace(" __init", "")));
+            }
+        }
+    }
+
+    #[test]
+    fn c_keyword_recovery_keeps_body_declarations() {
+        let parsed = raw(
+            "C",
+            "int attr void(void) { struct Kept { int value; }; return 0; }",
+        );
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.kind == "struct" && e.name == "Kept"));
+        assert!(parsed
+            .entities
+            .iter()
+            .all(|e| e.name != "void" && e.name != "attr"));
+    }
+
+    #[test]
+    fn c_function_attribute_does_not_hide_other_errors() {
+        for src in [
+            "int attr helper(void { return 0; }",
+            "int attr helper(void) { return 0 }",
+            "int attr void(void) {}",
+            "int attr + helper(void) {}",
+        ] {
+            let parsed = raw("C", src);
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR", "{src}");
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .all(|e| e.name != "attr" && e.name != "void"),
+                "{src}"
+            );
+        }
+        for decl in [
+            "unsigned long count(void)",
+            "struct Result make(void)",
+            "int (actual)(int)",
+        ] {
+            let parsed = raw("C", &format!("{decl} {{ return 0; }}"));
+            assert!(parsed.failures.is_empty());
+            assert_eq!(parsed.entities[0].signature, decl);
+        }
+    }
+
+    #[test]
+    fn name_lines_follow_declarator_bindings_only() {
+        use super::super::tests::lookup;
+        // A tab after typedef makes the Go extractor recover the tag name.
+        // It names the struct but does not bind the typedef.
+        let src = "typedef\tstruct Tag { int n; } Alias;\ntypedef int\n *\n First,\n Last;\nint (((f)))(void) {return 1;}";
+        for language in ["C", "C++"] {
+            let p = raw(language, src);
+            assert_eq!(lookup(&p, "type", "Tag").name_line, 0);
+            assert_eq!(lookup(&p, "struct", "Tag").name_line, 1);
+            assert_eq!(lookup(&p, "type", "First").name_line, 4);
+            assert_eq!(lookup(&p, "type", "Last").name_line, 5);
+            assert_eq!(lookup(&p, "function", "f").name_line, 0);
+        }
+    }
+    #[test]
+    fn cpp_method_declarators_preserve_the_operator_token_line() {
+        let parsed = raw("C++", "class C {\n bool\n operator ==(const C& c) { return true; }\n int (*callback)(int);\n void Start(), Stop();\n};");
+        assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+        let named = |name| parsed.entities.iter().find(|e| e.name == name).unwrap();
+        assert_eq!(named("C.operator ==").kind, "method");
+        assert_eq!(named("C.operator ==").name_line, 3);
+        assert_eq!(named("C.callback").kind, "field");
+        assert_eq!(named("C.Stop").signature, "void Stop()");
+        assert!(named("C.Start").bodyless);
+    }
+
+    #[test]
+    fn cpp_typedef_of_a_function_like_macro_parses_like_c() {
+        // tree-sitter's own array.h: the C grammar accepts the macro in type
+        // position, the C++ grammar needs its argument list masked.
+        let src = "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#define Array(T) struct { T *contents; }\ntypedef Array(void) Array;\nstatic inline void grow(Array *self) {}\n#ifdef __cplusplus\n}\n#endif\n";
+        let names = |p: &Parsed| -> Vec<(String, String)> {
+            p.entities
+                .iter()
+                .map(|e| (e.kind.clone(), e.name.clone()))
+                .collect()
+        };
+        let c = raw("C", src);
+        let cpp = raw("C++", src);
+        assert!(c.failures.is_empty(), "{:?}", c.failures);
+        assert!(cpp.failures.is_empty(), "{:?}", cpp.failures);
+        assert_eq!(names(&cpp), names(&c));
+        assert!(names(&cpp).contains(&("function".into(), "grow".into())));
+        // A typedef that is a real declarator, and a genuine syntax error
+        // beside the macro typedef, keep their meaning.
+        assert!(raw("C++", "typedef int (fn_t)(void);\n")
+            .failures
+            .is_empty());
+        // Type operators are not macros: their arguments stay.
+        let decltype = raw("C++", "typedef decltype(nullptr) nullptr_t;\n");
+        assert!(decltype.failures.is_empty(), "{:?}", decltype.failures);
+        let src = b"typedef decltype(nullptr) nullptr_t;\ntypedef __typeof__(x) T;\n";
+        assert_eq!(mask::mask(src, true), src);
+        let broken = raw("C++", "typedef Array(void) Array;\nint f( {\n");
+        assert_eq!(broken.failures[0].code, "E_PARSE_ERROR");
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn parse(file: &File) -> Parsed {
+    let mut copy = File {
+        language: file.language.clone(),
+        path: file.path.clone(),
+        content: file.content.clone(),
+        ..Default::default()
+    };
+    declarations(&mut copy, true)
 }

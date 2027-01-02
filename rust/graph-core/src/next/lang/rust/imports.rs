@@ -2,18 +2,6 @@
 // its module. Workspaces may contain many crates with identical module names.
 use super::*;
 
-impl File {
-    // The Rattle adapter projects a .rt file to a Rust lookup path for the
-    // shared link pass. Its immutable ID still identifies the input family.
-    pub(crate) fn use_rust_resolver(&self) -> bool {
-        let projected = self
-            .id
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("rt"));
-        crate::next::use_family(if projected { "Rattle" } else { "Rust" })
-    }
-}
-
 #[path = "../rattle/roots.rs"]
 mod rattle_roots;
 
@@ -919,15 +907,12 @@ impl Registry {
         // distinct namespaces even if they declare the same child name.
         if !manifests.iter().any(|(path, _)| *path == "Cargo.toml") {
             for path in ["lib.rs", "main.rs"] {
-                if index
-                    .get(path)
-                    .is_some_and(|&i| inv.files[i].use_rust_resolver())
-                {
+                if index.contains_key(path) {
                     declared.push(("#rustc".to_owned(), path.to_owned()));
                 }
             }
         }
-        if manifests.is_empty() && crate::next::selected("Rattle") {
+        if manifests.is_empty() {
             rattle_roots::standalone(inv, &mut declared);
         }
         let mut walks = Walks::default();
@@ -1668,4 +1653,378 @@ fn cargo_visibility_limits_unbound_calls_and_tracks_dependency_edits() {
         assert!(linked.visible_package("app/src/lib.rs", "other/src/lib.rs"));
         assert_ne!(alone.fingerprint(&Inventory::default()), linked.fingerprint(&Inventory::default()));
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rust_item_bindings_expand_complete_statements() {
+        let source = "pub(crate) use crate::{\n util::trace::{self, blocking_task}, runtime::Id as TaskId,\n};\n// use fake::x;\nuse core::*;";
+        let mut names = vec![];
+        rust_bindings(source, &mut |local, path| {
+            names.push(format!("{local}={path}"))
+        });
+        assert_eq!(
+            names,
+            [
+                "trace=crate::util::trace",
+                "blocking_task=crate::util::trace::blocking_task",
+                "TaskId=crate::runtime::Id"
+            ]
+        );
+    }
+    #[test]
+    fn import_edges_follow_production_line_scanning() {
+        let inv = Inventory::default();
+        let modules = Modules::new(&inv);
+        let file = File {
+            path: "drivers/block/example.rs".into(),
+            language: "Rust".into(),
+            ..Default::default()
+        };
+        let mut edges = vec![];
+        imports::scan(
+            &file,
+            "use kernel::{\n    block,\n    error,\n};\nuse core::{fmt, mem};",
+            &modules,
+            &mut |r| edges.push(r.to_id),
+        );
+        assert_eq!(edges, ["external:import:core::{fmt, mem}"]);
+    }
+
+    #[test]
+    fn files_are_placed_in_their_crate_and_crates_named_by_their_manifests() {
+        let inputs = [
+            ("Cargo.toml", "[package]\nname = \"app\""),
+            ("src/lib.rs", ""),
+            ("src/a/mod.rs", ""),
+            ("src/a/b.rs", ""),
+            ("src/bin/tool.rs", ""),
+            ("tests/it.rs", ""),
+            (
+                "core/Cargo.toml",
+                "[package]\nname = 'my-core'\n[lib]\nname = 'kernel'\npath = 'lib.rs'",
+            ),
+            ("core/lib.rs", ""),
+            ("core/config.rs", ""),
+            ("twin/one/Cargo.toml", "[package]\nname = \"twin\""),
+            ("twin/one/src/lib.rs", ""),
+            ("twin/two/Cargo.toml", "[package]\nname = \"twin\""),
+            ("twin/two/src/lib.rs", ""),
+            ("loose/x.rs", ""),
+        ];
+        let inv = Inventory {
+            files: inputs
+                .into_iter()
+                .map(|(path, content)| File {
+                    path: path.into(),
+                    content: content.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let registry = Registry::new(&inv);
+        let place = |path: &str| {
+            registry
+                .place(path)
+                .map(|(krate, module)| format!("{krate}::{}", module.join("::")))
+        };
+        assert_eq!(place("src/lib.rs").as_deref(), Some("app::"));
+        assert_eq!(place("src/a/mod.rs").as_deref(), Some("app::a"));
+        assert_eq!(place("src/a/b.rs").as_deref(), Some("app::a::b"));
+        assert_eq!(
+            place("src/bin/tool.rs").as_deref(),
+            Some("app#src/bin/tool::")
+        );
+        assert_eq!(place("tests/it.rs").as_deref(), Some("app#tests/it::"));
+        assert_eq!(place("core/config.rs").as_deref(), Some("my_core::config"));
+        // Two manifests declare `twin`; a file no manifest owns is a crate
+        // root of its own.
+        assert_eq!(place("twin/one/src/lib.rs"), None);
+        assert_eq!(place("loose/x.rs").as_deref(), Some("loose/x.rs::"));
+        let named = |head: &str| registry.crate_named("src/lib.rs", head);
+        assert_eq!(named("my_core").as_deref(), Some("my_core"));
+        assert_eq!(named("kernel").as_deref(), Some("my_core"));
+        assert_eq!(named("app").as_deref(), Some("app"));
+        assert_eq!(named("twin"), None);
+        assert_eq!(named("serde"), None);
+        let declared = |head: &str| registry.declares_crate("src/lib.rs", head);
+        assert!(declared("kernel") && declared("twin") && !declared("serde"));
+    }
+
+    #[test]
+    fn nearest_workspaces_aliases_and_use_trees() {
+        let inputs = [
+            ("Cargo.toml", "[package]\nname = \"app\""),
+            (
+                "core/Cargo.toml",
+                "[package]\nname = 'my-core'\n[lib]\npath = 'lib.rs'",
+            ),
+            ("core/config.rs", "pub struct Config;"),
+            ("core/lib.rs", "pub use crate::config::Config as Alias;"),
+            ("src/config/mod.rs", "pub struct Config;"),
+            ("src/generated/db.rs", "pub struct Data;"),
+            (
+                "src/lib.rs",
+                "#[path = \"generated/db.rs\"]\npub mod storage;",
+            ),
+            ("src/tools/entry.rs", ""),
+        ];
+        let inv = Inventory {
+            files: inputs
+                .into_iter()
+                .map(|(path, content)| File {
+                    path: path.into(),
+                    content: content.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let registry = Registry::new(&inv);
+        for (spec, expected) in [
+            ("my_core::Alias", Some(2)),
+            ("crate::config::{Config, Values}", Some(4)),
+            ("super::super::config::Config", Some(4)),
+            ("crate::storage::Data as D", Some(5)),
+            ("std::sync::Mutex", None),
+        ] {
+            assert_eq!(
+                registry.resolve("src/tools/entry.rs", spec),
+                expected,
+                "{spec}"
+            );
+        }
+        assert_eq!(
+            registry.resolve("core/lib.rs", "crate::config::Config"),
+            Some(2)
+        );
+    }
+}
+
+#[cfg(test)]
+mod macro_tests {
+    use super::*;
+    #[test]
+    fn codegen_templates_do_not_contribute_calls() {
+        let block =
+            r#"a(); quote_block! { "}" /* } */ if x { generated(); } } b(); quote![c()]; d();"#;
+        let masked = mask_codegen(block).unwrap();
+        assert_eq!(block.len(), masked.len());
+        assert_eq!(block.find("b();"), masked.find("b();"));
+        assert!(!masked.contains("generated"));
+        assert!(!masked.contains("c()"));
+        assert!(mask_codegen("parse_quote! { unclosed()").is_none());
+    }
+}
+
+#[cfg(test)]
+mod mod_decl_tests {
+    use super::*;
+
+    fn decl(name: &str, path: Option<&str>, nested: bool) -> ModDecl {
+        ModDecl {
+            conditional: false,
+            name: name.into(),
+            path: path.map(str::to_owned),
+            nested,
+        }
+    }
+
+    #[test]
+    fn declarations_skip_comments_and_strings_and_read_attributes_on_their_own_lines() {
+        let source = "// #[path = \"old.rs\"] mod util;\nmod util;\n/* mod gone; */\nconst S: &str = \"mod fake;\";\n#[path = \"generated/db.rs\"]\n#[cfg(feature = \"db\")]\npub(crate) mod storage;\n#[cfg(test)]\nmod tests;\npub(in crate::a) mod scoped;\nmod outer {\n    mod inner;\n}\nfn f() { mod local; }\nmod inline { }\n";
+        assert_eq!(
+            rust_mod_decls(source),
+            [
+                decl("util", None, false),
+                ModDecl {
+                    conditional: true,
+                    ..decl("storage", Some("generated/db.rs"), false)
+                },
+                ModDecl {
+                    conditional: true,
+                    ..decl("tests", None, false)
+                },
+                decl("scoped", None, false),
+                decl("inner", None, true),
+                decl("local", None, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn rust_literals_and_comments_never_open_a_block() {
+        let source = "const A: &str = r#\"{ \"quoted\" {\n{\"#;\nconst B: &str = \"multi {\nline\";\nconst C: char = '{';\nconst D: char = '\\'';\nfn nl() -> char {'\\n'}\nfn bs() -> char {'\\\\'}\nfn u() -> char {'\\u{7B}'}\nfn w(c: char) -> bool { if c == '\\n'{ true } else { false } }\nfn f<'a>(x: &'a str) -> &'a str { x }\n/* outer /* inner { */ still { */\nconst E: &[u8] = br\"{\";\n#[path = \"actual.rs\"]\nmod util;\n";
+        assert_eq!(
+            rust_mod_decls(source),
+            [decl("util", Some("actual.rs"), false)]
+        );
+    }
+
+    #[test]
+    fn an_unclosed_inline_module_ending_in_a_multibyte_character() {
+        let inline = rust_inline_modules("mod a {\n fn é");
+        assert_eq!(inline.len(), 1);
+        assert_eq!(inline[0].span, 6.."mod a {\n fn é".len());
+    }
+
+    #[test]
+    fn inline_modules_are_read_in_linear_time() {
+        let inline =
+            rust_inline_modules("mod a {\n    mod b {\n    }\n    fn f() { mod local; }\n}\n");
+        let tops: Vec<_> = inline.iter().map(|m| (m.name.as_str(), m.top)).collect();
+        assert_eq!(tops, [("a", true), ("b", false)]);
+        // Unclosed, deeply nested modules stay bounded.
+        let deep = "mod a{".repeat(20_000);
+        assert_eq!(rust_inline_modules(&deep).len(), INLINE_MODULES);
+    }
+
+    #[test]
+    fn a_path_attribute_applies_only_to_the_next_item() {
+        let source = "#[path = \"a.rs\"]\nuse x::y;\nmod plain;\n#[path = \"cli.rs\"]\nmod a;\n";
+        assert_eq!(
+            rust_mod_decls(source),
+            [decl("plain", None, false), decl("a", Some("cli.rs"), false)]
+        );
+    }
+
+    fn inventory(files: &[(&str, &str)]) -> (Inventory, HashMap<String, usize>) {
+        let inv = Inventory {
+            files: files
+                .iter()
+                .map(|(path, content)| File {
+                    path: (*path).into(),
+                    content: content.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let index = inv
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.path.clone(), i))
+            .collect();
+        (inv, index)
+    }
+
+    fn walk(files: &[(&str, &str)]) -> ModuleWalk {
+        let (inv, index) = inventory(files);
+        let index: HashMap<&str, usize> = index.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        declared_modules(&inv, &index, &mut Walks::default(), 0, "demo#root")
+    }
+
+    #[test]
+    fn walks_share_parses_and_skip_repeated_paths() {
+        // One path declared by a thousand targets is walked once, and roots
+        // mounting one file share its parse.
+        let mut manifest = String::from("[package]\nname = \"demo\"\n");
+        for k in 0..1_000 {
+            manifest += &format!("[[bin]]\nname = \"b{k}\"\npath = \"tools/cli.rs\"\n");
+        }
+        let mount = "#[path = \"big.rs\"]\nmod big;\n";
+        let mut files = vec![
+            ("Cargo.toml".to_owned(), manifest),
+            ("tools/cli.rs".to_owned(), mount.to_owned()),
+            (
+                "tools/big.rs".to_owned(),
+                (0..100).map(|k| format!("mod x{k};\n")).collect(),
+            ),
+        ];
+        for k in 0..50 {
+            files[0].1 += &format!("[[bin]]\nname = \"r{k}\"\npath = \"tools/r{k}.rs\"\n");
+            files.push((format!("tools/r{k}.rs"), mount.to_owned()));
+        }
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        let (inv, index) = inventory(&files);
+        let registry = Registry::new(&inv);
+        // cli.rs and the fifty roots, each walked once.
+        assert_eq!(registry.explicit.len(), 51);
+        assert_eq!(registry.explicit_dirs.len(), 51);
+        // Two roots mounting big.rs parse it once between them.
+        let index: HashMap<&str, usize> = index.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        let mut walks = Walks::default();
+        for root in ["tools/cli.rs", "tools/r0.rs"] {
+            declared_modules(&inv, &index, &mut walks, index[root], "demo#root");
+        }
+        assert_eq!((walks.parsed.len(), walks.declarations), (3, 2 * 101));
+    }
+
+    fn counts(w: &ModuleWalk) -> (usize, usize, usize) {
+        (w.modules.len(), w.files, w.declarations)
+    }
+
+    #[test]
+    fn each_file_is_entered_once_per_root() {
+        // A root that includes itself: its own file is already entered.
+        let w = walk(&[("tools/cli.rs", "#[path = \"cli.rs\"]\nmod a;\n")]);
+        assert_eq!(counts(&w), (0, 1, 1));
+        // Two files that include each other.
+        let w = walk(&[
+            ("tools/cli.rs", "#[path = \"b.rs\"]\nmod b;\n"),
+            ("tools/b.rs", "#[path = \"cli.rs\"]\nmod a;\n"),
+        ]);
+        assert_eq!(counts(&w), (1, 2, 2));
+        // A file mounted under a second module path stays unresolved there.
+        let w = walk(&[
+            ("tools/cli.rs", "mod a;\n#[path = \"a.rs\"]\nmod b;\n"),
+            ("tools/a.rs", "#[path = \"a.rs\"]\nmod again;\n"),
+        ]);
+        assert_eq!(counts(&w), (1, 2, 3));
+    }
+
+    #[test]
+    fn mutual_path_declarations_cost_linear_work() {
+        // Two files of N `#[path]` declarations naming each other: each file
+        // is entered once and each declaration read once.
+        for n in [1_500, 10_000] {
+            let decls = |target: &str| {
+                (0..n)
+                    .map(|k| format!("#[path = \"{target}\"]\nmod m{k};\n"))
+                    .collect::<String>()
+            };
+            let (a, b) = (decls("b.rs"), decls("a.rs"));
+            let w = walk(&[("tools/a.rs", a.as_str()), ("tools/b.rs", b.as_str())]);
+            assert_eq!(counts(&w), (1, 2, 2 * n), "{n}");
+        }
+        // Past the declaration bound the walk stops.
+        let many: String = (0..MODULE_DECLS + 10)
+            .map(|k| format!("mod m{k};\n"))
+            .collect();
+        let w = walk(&[("tools/a.rs", many.as_str())]);
+        assert_eq!((w.files, w.declarations), (1, MODULE_DECLS));
+    }
+
+    #[test]
+    fn the_walk_is_bounded_in_depth() {
+        let files: Vec<(String, String)> = (0..100)
+            .map(|i| {
+                (
+                    format!("deep/m{i}.rs"),
+                    format!("#[path = \"m{}.rs\"]\nmod next;\n", i + 1),
+                )
+            })
+            .collect();
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        // The root and MODULE_DEPTH levels below it.
+        assert_eq!(walk(&files).files, MODULE_DEPTH + 1);
+    }
+}
+
+#[cfg(test)]
+pub(super) fn rust_inline_modules(source: &str) -> Vec<InlineMod> {
+    if !source.contains("mod") {
+        return vec![];
+    }
+    inline_modules(&rust_masked(source))
 }

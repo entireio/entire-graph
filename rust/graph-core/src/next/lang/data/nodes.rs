@@ -49,13 +49,7 @@ fn cue_field(n: Node, src: &[u8], context: &mut Context, out: &mut Declarations)
     if n.ty() != b"field" {
         return Enter::Continue;
     }
-    if !crate::next::use_family("CUE") {
-        // The original reader treats the first label as a flat declaration.
-        if let Some(label) = n.text(src).split(|&b| b == b':').next() {
-            out.emit(n, Field, context.owner, trim(label), 0);
-        }
-        return Enter::Children;
-    }
+
     // CUE's "a: b: value" has two labels on the same field node.
     // Each label establishes a scope for the next one and the expression.
     for label in n.children().into_iter().filter(|c| c.ty() == b"label") {
@@ -115,9 +109,6 @@ fn cue_repeated_child_names_belong_to_their_declared_fields() {
 
 #[test]
 fn phase1_data_cue_definition_and_conjunction_have_distinct_paths() {
-    if !crate::next::selected("CUE") {
-        return;
-    }
     let mut inv = crate::model::Inventory {
         full: true,
         files: vec![crate::model::File {
@@ -148,9 +139,6 @@ fn phase1_data_cue_definition_and_conjunction_have_distinct_paths() {
 
 #[test]
 fn phase1_data_sql_trigger_body_and_next_statement() {
-    if !crate::next::selected("SQL") {
-        return;
-    }
     let mut inv = crate::model::Inventory {
         full: true,
         files: vec![crate::model::File {

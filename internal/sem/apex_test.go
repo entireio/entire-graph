@@ -9,28 +9,23 @@ import (
 )
 
 func TestApexEngineRouting(t *testing.T) {
-	for _, engine := range []string{"", "rust", "go"} {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			caps := Capabilities()
-			want := engine != "go"
-			if slices.Contains(caps.SemanticLanguages, "Apex") != want || slices.Contains(caps.SupportedLanguages, "Apex") != want {
-				t.Fatalf("%s: unexpected Apex capability", engine)
-			}
-			for _, relation := range []string{"CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"} {
-				if slices.Contains(caps.RelationSupportByLanguage["Apex"], relation) != want {
-					t.Errorf("%s: unexpected Apex relation support for %s", engine, relation)
-				}
-			}
-			for _, ext := range []string{".cls", ".trigger"} {
-				spec, ok := languageForPath("Example" + ext)
-				if ok != want || ok && spec.language != "Apex" || slices.Contains(caps.SupportedFileExtensions, ext) != want {
-					t.Errorf("%s: unexpected routing for %s", engine, ext)
-				}
-			}
-		})
+	caps := Capabilities()
+	const want = true
+	if slices.Contains(caps.SemanticLanguages, "Apex") != want || slices.Contains(caps.SupportedLanguages, "Apex") != want {
+		t.Fatalf("%s: unexpected Apex capability", "rust")
 	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, relation := range []string{"CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"} {
+		if slices.Contains(caps.RelationSupportByLanguage["Apex"], relation) != want {
+			t.Errorf("%s: unexpected Apex relation support for %s", "rust", relation)
+		}
+	}
+	for _, ext := range []string{".cls", ".trigger"} {
+		spec, ok := languageForPath("Example" + ext)
+		if ok != want || ok && spec.language != "Apex" || slices.Contains(caps.SupportedFileExtensions, ext) != want {
+			t.Errorf("%s: unexpected routing for %s", "rust", ext)
+		}
+	}
+
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
 	if _, ok := languageForPath("Example.cls"); !ok || !slices.Contains(Capabilities().SemanticLanguages, "Apex") {
 		t.Fatal("missing override changed Apex routing")
@@ -41,9 +36,6 @@ func TestApexEngineRouting(t *testing.T) {
 }
 
 func TestRustApexFixture(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Apex requires the Rust companion")
-	}
 	repo := t.TempDir()
 	if err := os.CopyFS(repo, os.DirFS("testdata/langmatrix/apex")); err != nil {
 		t.Fatal(err)
@@ -87,9 +79,6 @@ func TestRustApexFixture(t *testing.T) {
 }
 
 func TestRustApexChangeParser(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Apex requires the Rust companion")
-	}
 	parser, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -110,9 +99,6 @@ func TestRustApexChangeParser(t *testing.T) {
 }
 
 func TestRustApexSharedClassExtension(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Apex requires the Rust companion")
-	}
 	repo := t.TempDir()
 	other := map[string]string{
 		"article.cls": "% a class heading\n\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesClass{article}\n",
@@ -151,9 +137,6 @@ func TestRustApexSharedClassExtension(t *testing.T) {
 }
 
 func TestRustApexRelationCapabilities(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Apex requires the Rust companion")
-	}
 	repo := t.TempDir()
 	if err := os.CopyFS(repo, os.DirFS("testdata/langmatrix/apex")); err != nil {
 		t.Fatal(err)
@@ -177,9 +160,6 @@ func TestRustApexRelationCapabilities(t *testing.T) {
 }
 
 func TestRustApexClassChangesFollowContent(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Apex requires the Rust companion")
-	}
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")

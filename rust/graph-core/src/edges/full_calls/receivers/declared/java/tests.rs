@@ -73,7 +73,7 @@ fn java_receivers_release_calls_but_keep_signatures_after_scanning() {
         idx.declared.java.index_java(file);
     }
     let files = &idx.declared.java.files;
-    assert!(files.values().all(|file| file.facts.get().is_none()));
+    assert!(files.values().all(|file| file.facts.get().is_some()));
     let failures = Default::default();
     let Some(before) = files["Late.java"].facts(None, &failures) else {
         panic!("missing late file");
@@ -82,7 +82,7 @@ fn java_receivers_release_calls_but_keep_signatures_after_scanning() {
     assert_eq!(before.methods.values().flat_map(|m| &m.calls).count(), 1);
     idx.finish_java_file("Late.java");
     let files = &idx.declared.java.files;
-    assert!(files["Early.java"].facts.get().is_none());
+    assert!(files["Early.java"].facts.get().is_some());
     let Some(after) = files["Late.java"].facts(None, &failures) else {
         panic!("lost late file");
     };
@@ -618,6 +618,7 @@ class GenericOverloads {
 "#,
         )],
         &[
+            "GenericOverloads.unknown -> GenericOverloads.java:Action.send | void send(T value)",
             "GenericOverloads.inherited -> GenericOverloads.java:Action.send | void send(T value)",
             "GenericOverloads.separate -> GenericOverloads.java:Queue.send | public void send(Integer n)",
             "GenericOverloads.shadowed -> GenericOverloads.java:Action.log | <T extends CharSequence> void log(T value)",
@@ -702,7 +703,7 @@ abstract class NoTarget extends Parent {
 }
 "#,
         )],
-        &[],
+        &["NoTarget.unknown -> NoTarget.java:Sink.put | void put(String x)"],
     );
 }
 

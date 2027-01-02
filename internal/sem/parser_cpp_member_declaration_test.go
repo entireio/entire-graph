@@ -489,13 +489,13 @@ int run() { Outer::Inner inner; return inner.Fetch(); }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if RustEngineEnabled() {
-		inner, ok := findSymbolByQualifiedName(snapshot.Symbols, "Outer.Inner")
-		method, found := findSymbolByQualifiedName(snapshot.Symbols, "Outer.Inner.Fetch")
-		if !ok || !found || method.ContainerID != inner.ID || method.FilePath != "outer.hpp" {
-			t.Fatalf("missing qualified member declaration under its type: %s", symbolNames(snapshot.Symbols))
-		}
+
+	inner, ok := findSymbolByQualifiedName(snapshot.Symbols, "Outer.Inner")
+	method, found := findSymbolByQualifiedName(snapshot.Symbols, "Outer.Inner.Fetch")
+	if !ok || !found || method.ContainerID != inner.ID || method.FilePath != "outer.hpp" {
+		t.Fatalf("missing qualified member declaration under its type: %s", symbolNames(snapshot.Symbols))
 	}
+
 	byID := map[string]SymbolRecord{}
 	for _, symbol := range snapshot.Symbols {
 		byID[symbol.ID] = symbol
@@ -605,9 +605,8 @@ double run() { Ledger ledger; return ledger.Add(3.5); }
 func TestCPlusPlusDeclarationOverloadIDsSurviveSiblingEdits(t *testing.T) {
 	t.Parallel()
 	ids := func(source string) []string {
-		entities, _ := TreeSitterParser{}.Parse("ledger.hpp", source)
 		var out []string
-		for _, symbol := range entitySymbols("local/test", "ledger.hpp", "C++", entities) {
+		for _, symbol := range fixtureCoreSymbols(t, "local/test", "ledger.hpp", source) {
 			if symbol.Kind == "method" && symbol.Name == "Add" {
 				out = append(out, symbol.ID)
 			}

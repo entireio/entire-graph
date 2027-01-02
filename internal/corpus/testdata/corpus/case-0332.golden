@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=8 relations=16 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=8 relations=15 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "a.cjs.js" JavaScript
 file "b.js" JavaScript
@@ -15,7 +15,6 @@ symbol JavaScript:d.js:method:rd 1-1 "rd()"
 symbol JavaScript:e.js:method:re 1-1 "re()"
 symbol JavaScript:main.js:function:loadRules 5-5 "function loadRules()"
 symbol JavaScript:main.js:function:register 6-6 "function register(x)"
-CALLS JavaScript:b.js:method:module.exports -> JavaScript:b.js:function:rb exact 0.92 file/symbol
 CALLS file:main.js -> JavaScript:main.js:function:register exact 0.8 file/symbol
 DEFINES file:a.cjs.js -> JavaScript:a.cjs.js:function:ra exact 1 file/symbol
 DEFINES file:b.js -> JavaScript:b.js:function:rb exact 1 file/symbol
@@ -31,4 +30,4 @@ IMPORTS file:main.js -> file:c.js import_resolved 0.95 module/file
 IMPORTS file:main.js -> file:d.js import_resolved 0.95 module/file
 IMPORTS file:main.js -> file:e.js import_resolved 0.95 module/file
 SIMILAR_TO JavaScript:b.js:function:rb -> JavaScript:b.js:method:module.exports pattern 1 workspace/symbol
-records sha256 67de55d0c9f56b05d61fcf3311819e21767596d68b6b0b05b39086b86ff67c39
+records sha256 98242fb4e532852e9186d3714fc1ab3602d583cfbfcd2fa451081c3658280fdf

@@ -86,7 +86,7 @@ func TestStatsCodexSameReportForEitherEngineWithoutCompanion(t *testing.T) {
 		codexExec("b", "entire graph impact --symbol B"), codexOutput("b", "Process exited with code 0\nOutput:\nb.go:2"),
 		codexExec("c", "cat b.go"), codexOutput("c", "body"),
 		`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":5}}}}`)
-	// Stats is a host report: it must not need the companion under either engine.
+	// Stats is a host report: it must not need the companion even with retired settings.
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
 	args := []string{"--sessions-dir", dir, "--since", "all", "--format", "json", "--no-cache"}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")

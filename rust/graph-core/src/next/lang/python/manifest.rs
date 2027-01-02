@@ -3,7 +3,7 @@ use super::*;
 /// The distribution name and the rest of a PEP 508 requirement: version
 /// specifiers, a direct reference and environment markers. Extras are not
 /// part of the name.
-fn pep508(requirement: &str) -> Option<(&str, &str)> {
+pub(super) fn pep508(requirement: &str) -> Option<(&str, &str)> {
     let requirement = requirement.trim();
     let end = requirement
         .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))

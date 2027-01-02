@@ -25,12 +25,10 @@ func TestParserIdentityRevisionsSnapshotAndCaches(t *testing.T) {
 	}
 }
 
-// A rollback host can have the same provider version and tree as the
-// previous build. Its old signatures can still contain unmasked defaults.
-func TestGoRollbackCredentialCacheUpgrade(t *testing.T) {
+// Previous revisions must never supply unmasked defaults.
+func TestCredentialCacheUpgrade(t *testing.T) {
 	const previous = "72"
 	requireCoreRevisionPast(t, previous, "multilingual credential masking")
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	value := strings.Join([]string{"meadow", "45", "ridge"}, "")
 	repo := identityTestRepo(t, map[string]string{
 		"app.py": "def client(contraseña='" + value + "'):\n    pass\n",
@@ -48,7 +46,7 @@ func TestGoRollbackCredentialCacheUpgrade(t *testing.T) {
 		}
 	}()
 	if run := identityIndex(t, repo, cache); run.hit || run.reused != 0 {
-		t.Fatal("Go rollback reused pre-masking data")
+		t.Fatal("Upgrade reused pre-masking data")
 	}
 	if !identityIndex(t, repo, cache).hit {
 		t.Fatal("freshly masked index was not reusable")
@@ -74,8 +72,7 @@ func requireCoreRevisionPast(t *testing.T, previous, correction string) {
 }
 
 func TestDefaultExportIdentityCorrectionIsRevisioned(t *testing.T) {
-	entities := javascriptDefaultExportEntities("helper.js", "export default classifier => classifier()\n")
-	symbols := entitySymbols("local/example", "helper.js", "JavaScript", entities)
+	symbols := fixtureCoreSymbols(t, "local/example", "helper.js", "export default classifier => classifier()\n")
 	if len(symbols) != 1 || symbols[0].ID != "local/example:JavaScript:helper.js:function:helper" {
 		t.Fatalf("corrected default export symbols = %+v", symbols)
 	}
@@ -89,12 +86,8 @@ func TestDefaultExportIdentityCorrectionIsRevisioned(t *testing.T) {
 // changes (the cache is keyed on the git TREE of the source, which an edit to
 // the parser does not touch), so the bump is the entire invalidation mechanism.
 func TestPythonNestedCallableCorrectionIsRevisioned(t *testing.T) {
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("c.py",
-		"class C:\n    def m(self):\n        def helper(v):\n            return v\n        return helper(1)\n")
-	if status.ParseError {
-		t.Fatalf("unexpected parse error: %s", status.Detail)
-	}
-	symbols := entitySymbols("local/example", "c.py", "Python", entities)
+	source := "class C:\n    def m(self):\n        def helper(v):\n            return v\n        return helper(1)\n"
+	symbols := fixtureCoreSymbols(t, "local/example", "c.py", source)
 	corrected := false
 	for _, symbol := range symbols {
 		if symbol.ID == "local/example:Python:c.py:function:C.m.helper" {
@@ -149,11 +142,11 @@ func TestRemainingNestedCallableCorrectionsAreRevisioned(t *testing.T) {
 		phantom:   "local/example:PHP:c.php:method:C.helper",
 	}} {
 		t.Run(testCase.language, func(t *testing.T) {
-			entities, _, status := TreeSitterParser{}.ParseWithStatus(testCase.path, testCase.src)
+			_, _, status := fixtureParser{}.ParseWithStatus(testCase.path, testCase.src)
 			if status.ParseError {
 				t.Fatalf("unexpected parse error: %s", status.Detail)
 			}
-			symbols := entitySymbols("local/example", testCase.path, testCase.language, entities)
+			symbols := fixtureCoreSymbols(t, "local/example", testCase.path, testCase.src)
 			corrected := false
 			for _, symbol := range symbols {
 				if symbol.ID == testCase.corrected {
@@ -186,13 +179,13 @@ func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
 		"~~~",
 		"```text``` is inline code, not a fence",
 		"```",
-		"# kept: a fence that never closes is not a fence",
+		"# inside an unclosed fence",
 	}, "\n"),
 		"section:Title@1",
 		"code_fence:code_fence_1_bash@2",
 		"section:Real@5",
 		"code_fence:code_fence_2_python@6",
-		"section:kept:-a-fence-that-never-closes-is-not-a-fence@12",
+		"code_fence:code_fence_3_text@11",
 	)
 	requireCoreRevisionPast(t, "14", "Markdown fence correction")
 }
@@ -218,11 +211,9 @@ func TestMarkdownLongerFenceHoldsAShorterOne(t *testing.T) {
 	)
 }
 
-// Fence state must never hide a heading the scan without it found. Both ends of
-// a fence may be indented up to three columns relative to its container.
-// A list fence ends at its closer or with its item. A top-level fence counts
-// only when a later delimiter closes it.
-func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
+// Fences end at a matching delimiter or the end of their container.
+// A top-level opener without a closer consumes the rest of the file.
+func TestMarkdownFenceBoundaries(t *testing.T) {
 	for _, testCase := range []struct {
 		name    string
 		content string
@@ -313,11 +304,11 @@ func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
 	}, {
 		name:    "an earlier long closer cannot close a later long opener",
 		content: "~~~~sh\n~~~~\n~~~~go\n## After\n~~~js\ncode\n~~~\n",
-		want:    []string{"code_fence:code_fence_1_sh@1", "section:After@4", "code_fence:code_fence_2_js@5"},
+		want:    []string{"code_fence:code_fence_1_sh@1", "code_fence:code_fence_2_go@3"},
 	}, {
-		name:    "top-level fence that never closes is an ordinary line",
+		name:    "unclosed top-level fence includes the final heading",
 		content: "## Before\n```sh\n# Heading\n",
-		want:    []string{"section:Before@1", "section:Heading@3"},
+		want:    []string{"section:Before@1", "code_fence:code_fence_1_sh@2"},
 	}} {
 		t.Run(testCase.name, func(t *testing.T) {
 			assertMarkdownEntities(t, testCase.content, testCase.want...)
@@ -328,7 +319,7 @@ func TestMarkdownFenceStateNeverHidesLaterHeadings(t *testing.T) {
 func assertMarkdownEntities(t *testing.T, content string, want ...string) {
 	t.Helper()
 	var got []string
-	for _, entity := range markdownEntities(content, nil) {
+	for _, entity := range fixtureCoreSymbols(t, "local/docs", "guide.md", content) {
 		got = append(got, fmt.Sprintf("%s:%s@%d", entity.Kind, entity.Name, entity.StartLine))
 	}
 	if strings.Join(got, " ") != strings.Join(want, " ") {

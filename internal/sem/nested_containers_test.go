@@ -5,108 +5,6 @@ import (
 	"testing"
 )
 
-// TestLexicalEntityParents pins the stack walk that resolves a lexical parent, including the
-// cases that decide whether a containment level is real: equal ranges (not a nesting), siblings
-// (no parent), and a grandchild whose nearest STRICT encloser sits under an equal-range record.
-func TestLexicalEntityParents(t *testing.T) {
-	t.Parallel()
-	for _, testCase := range []struct {
-		name     string
-		entities []Entity
-		want     []int
-	}{
-		{
-			name:     "top level declaration has no parent",
-			entities: []Entity{{Name: "A", StartLine: 1, EndLine: 10}},
-			want:     []int{-1},
-		},
-		{
-			name: "nested declaration takes the enclosing declaration",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 20},
-				{Name: "Ops", StartLine: 5, EndLine: 12},
-			},
-			want: []int{-1, 0},
-		},
-		{
-			name: "grandchild takes the nearest encloser, not the outermost",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 20},
-				{Name: "Ops", StartLine: 5, EndLine: 12},
-				{Name: "PLUS", StartLine: 6, EndLine: 8},
-			},
-			want: []int{-1, 0, 1},
-		},
-		{
-			name: "siblings do not contain each other",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 20},
-				{Name: "a", StartLine: 2, EndLine: 4},
-				{Name: "b", StartLine: 6, EndLine: 9},
-			},
-			want: []int{-1, 0, 0},
-		},
-		{
-			name: "an equal range is not a nesting",
-			entities: []Entity{
-				{Name: "head", StartLine: 3, EndLine: 7},
-				{Name: "body", StartLine: 3, EndLine: 7},
-			},
-			want: []int{-1, -1},
-		},
-		{
-			name: "an equal-range record still shelters what is nested inside it",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 9},
-				{Name: "head", StartLine: 1, EndLine: 9},
-				{Name: "inner", StartLine: 4, EndLine: 6},
-			},
-			want: []int{-1, -1, 1},
-		},
-		{
-			name: "a following sibling closes the previous subtree",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 30},
-				{Name: "Ops", StartLine: 5, EndLine: 12},
-				{Name: "PLUS", StartLine: 6, EndLine: 8},
-				{Name: "after", StartLine: 20, EndLine: 25},
-			},
-			want: []int{-1, 0, 1, 0},
-		},
-		{
-			name: "records with no line range are skipped",
-			entities: []Entity{
-				{Name: "Outer", StartLine: 1, EndLine: 9},
-				{Name: "broken", StartLine: 0, EndLine: 0},
-				{Name: "inner", StartLine: 3, EndLine: 5},
-			},
-			want: []int{-1, -1, 0},
-		},
-		{
-			name: "an out-of-order record simply finds no parent",
-			entities: []Entity{
-				{Name: "inner", StartLine: 3, EndLine: 5},
-				{Name: "Outer", StartLine: 1, EndLine: 9},
-			},
-			want: []int{-1, -1},
-		},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			got := lexicalEntityParents(testCase.entities)
-			if len(got) != len(testCase.want) {
-				t.Fatalf("got %d parents, want %d", len(got), len(testCase.want))
-			}
-			for index := range got {
-				if got[index] != testCase.want[index] {
-					t.Fatalf("entity %d (%s): got parent %d, want %d\nall: %v",
-						index, testCase.entities[index].Name, got[index], testCase.want[index], got)
-				}
-			}
-		})
-	}
-}
-
 // TestNestedTypesGetLexicalContainer is the regression this change exists for: a nested
 // declaration whose qualified name names no owner must still be a MEMBER of the declaration it
 // sits in, in every language that writes one.
@@ -123,8 +21,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 		// name of the container it must be linked to.
 		source string
 		want   map[string]string
-		// The frozen Go engine still emits the former short names.
-		wantGo map[string]string
 	}{
 		{
 			name: "java private nested enum, inner class and interface",
@@ -168,12 +64,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Shape":         "Outer",
 				"Outer.Shape.area":    "Outer.Shape",
 			},
-			wantGo: map[string]string{
-				"Ops":        "Outer",
-				"Helper":     "Outer",
-				"Shape":      "Outer",
-				"Ops.lookup": "Ops",
-			},
 		},
 		{
 			name: "c# nested enum, class and struct",
@@ -211,13 +101,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Pair":          "Outer",
 				"Outer.Pair.A":        "Outer.Pair",
 			},
-			wantGo: map[string]string{
-				"Ops":           "Outer",
-				"Helper":        "Outer",
-				"Helper.Assist": "Helper",
-				"Pair":          "Outer",
-				"Pair.A":        "Pair",
-			},
 		},
 		{
 			name: "kotlin nested enum class and inner class",
@@ -240,11 +123,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Helper":        "Outer",
 				"Outer.Helper.assist": "Outer.Helper",
 			},
-			wantGo: map[string]string{
-				"Ops":           "Outer",
-				"Helper":        "Outer",
-				"Helper.assist": "Helper",
-			},
 		},
 		{
 			name: "python inner classes at two levels",
@@ -266,12 +144,6 @@ func TestNestedTypesGetLexicalContainer(t *testing.T) {
 				"Outer.Inner.assist":      "Outer.Inner",
 				"Outer.Inner.Deepest":     "Outer.Inner",
 				"Outer.Inner.Deepest.dig": "Outer.Inner.Deepest",
-			},
-			wantGo: map[string]string{
-				"Inner":        "Outer",
-				"Inner.assist": "Inner",
-				"Deepest":      "Inner",
-				"Deepest.dig":  "Deepest",
 			},
 		},
 		{
@@ -402,9 +274,6 @@ export const handlers = {
 				byID[symbol.ID] = symbol
 			}
 			want := testCase.want
-			if testCase.wantGo != nil && !RustEngineEnabled() {
-				want = testCase.wantGo
-			}
 			for qualified, wantContainer := range want {
 				symbol, ok := findSymbolByQualifiedName(snapshot.Symbols, qualified)
 				if !ok {
@@ -459,8 +328,8 @@ func TestContainmentReasonDistinguishesLexicalFromQualified(t *testing.T) {
 		symbol SymbolRecord
 		want   string
 	}{
-		{name: "local type is inferred from line ranges", symbol: nested, want: containmentReasonLexical},
-		{name: "member is named by its qualified name", symbol: member, want: containmentReasonQualified},
+		{name: "local type is inferred from line ranges", symbol: nested, want: "symbol is lexically nested in container"},
+		{name: "member is named by its qualified name", symbol: member, want: "symbol qualified name is nested in container"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			got := ""
@@ -476,46 +345,34 @@ func TestContainmentReasonDistinguishesLexicalFromQualified(t *testing.T) {
 	}
 }
 
-// TestLexicalContainerScope pins both sides of the fallback's scope at the point where it is
-// decided. It fires for a declaration whose qualified name names NO owner, and never for one
-// that names an owner the file did not define — such an owner may legitimately live in another
-// file (a Go receiver type, a C# partial class, a reopened Ruby class) and resolving it is the
-// cross-file container resolver's job, not a line-range guess.
+// Nested types and methods belong to their owner. An out-of-line method
+// naming an absent receiver must not attach to a nearby declaration.
 func TestLexicalContainerScope(t *testing.T) {
-	t.Parallel()
-	outer := Entity{Kind: "class", Name: "Outer", StartLine: 1, EndLine: 20, Signature: "class Outer"}
-	for _, testCase := range []struct {
-		name          string
-		nested        Entity
-		wantContained bool
-	}{
-		{
-			name:          "unqualified nested declaration takes the encloser",
-			nested:        Entity{Kind: "enum", Name: "Ops", StartLine: 5, EndLine: 9},
-			wantContained: true,
-		},
-		{
-			name:          "declaration naming an owner the file lacks stays unattached",
-			nested:        Entity{Kind: "method", Name: "Missing.member", StartLine: 5, EndLine: 9},
-			wantContained: false,
-		},
-		{
-			name:          "declaration naming an owner the file HAS resolves by name",
-			nested:        Entity{Kind: "method", Name: "Outer.member", StartLine: 5, EndLine: 9},
-			wantContained: true,
-		},
+	for _, tc := range []struct{ path, source, name, owner string }{
+		{"Outer.java", "class Outer { enum Ops { ONE } }", "Outer.Ops", "Outer"},
+		{"Outer.java", "class Outer { void member(){} }", "Outer.member", "Outer"},
+		{"outer.go", "package example\ntype Outer struct{}\nfunc (m Missing) member() {}", "Missing.member", ""},
 	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			symbols := entitySymbols("local/x", "Outer.java", "Java", []Entity{outer, testCase.nested})
-			if len(symbols) != 2 {
-				t.Fatalf("got %d symbols, want 2", len(symbols))
+		t.Run(tc.name, func(t *testing.T) {
+			symbols := fixtureCoreSymbols(t, "local/x", tc.path, tc.source)
+			var owner string
+			for _, sym := range symbols {
+				if sym.Name == tc.owner {
+					owner = sym.ID
+				}
 			}
-			contained := symbols[1].ContainerID == symbols[0].ID
-			if contained != testCase.wantContained {
-				t.Fatalf("%s container = %q (contained=%v), want contained=%v",
-					testCase.nested.Name, symbols[1].ContainerID, contained, testCase.wantContained)
+			if tc.owner != "" && owner == "" {
+				t.Fatalf("missing owner: %+v", symbols)
 			}
+			for _, sym := range symbols {
+				if sym.QualifiedName == tc.name {
+					if sym.ContainerID != owner {
+						t.Fatalf("container %q, want %q", sym.ContainerID, owner)
+					}
+					return
+				}
+			}
+			t.Fatalf("missing %q: %+v", tc.name, symbols)
 		})
 	}
 }

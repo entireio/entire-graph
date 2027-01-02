@@ -387,3 +387,1132 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
         .map(|((endpoint, handler), registration)| registration.into_relation(endpoint, handler))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::file;
+    use super::*;
+    fn php_routes(files: &[(&str, &str)]) -> Inventory {
+        let mut inv = Inventory::default();
+        for &(path, src) in files {
+            inv.files.push(file(path, "PHP", &format!("<?php\n{src}")));
+        }
+        inv.files.push(file(
+            "C.php",
+            "PHP",
+            r#"<?php
+class C {
+    function index() {}
+    function create() {}
+    function store() {}
+    function show() {}
+    function edit() {}
+    function update() {}
+    function destroy() {}
+    function __invoke() {}
+}"#,
+        ));
+        inv
+    }
+
+    fn assert_routes(inv: &Inventory, expected: &[&str]) {
+        let mut failures = Vec::new();
+        let rows = laravel(inv, &mut failures);
+        assert!(failures.is_empty(), "{failures:?}");
+        let mut actual: Vec<_> = rows.iter().map(|r| r.evidence[0].detail.as_str()).collect();
+        actual.sort();
+        let mut expected = expected.to_vec();
+        expected.sort();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn laravel_parenthesized_receivers_keep_the_fluent_chain() {
+        let inv = php_routes(&[(
+            "web.php",
+            r"
+(Route::get('x', [C::class, 'show']))->middleware('auth');
+Route::get('plain', [C::class, 'index'])->middleware('auth');
+((Route::prefix('api'))->name('api.'))->group(function () {
+    ((/* handler */ Route::get('nested', 'C@show')))->name('nested')->middleware('auth');
+});
+(Other::get('other', [C::class, 'index']))->name('other');
+($flag ? Route::get('maybe', 'C@index') : $other)->middleware('auth');",
+        )]);
+        assert_routes(
+            &inv,
+            &["/x -> C.show", "/plain -> C.index", "/api/nested -> C.show"],
+        );
+    }
+
+    #[test]
+    fn laravel_merged_namespace_resets_before_matching_legacy_handlers() {
+        let inv = php_routes(&[
+            ("app.php", r"namespace App; class C { function show() {} }"),
+            (
+                "web.php",
+                r"
+Route::middleware('web')->group(function () {
+    Route::namespace('\App')->group(function () {
+        Route::get('x', 'App\C@show');
+    });
+});
+Route::namespace('Outer')->group(function () {
+    Route::group(['namespace'=>'\App'], function () {
+        Route::get('reset', 'C@show');
+        Route::get('absolute', '\App\C@show');
+    });
+});
+Route::namespace('\App')->group(function () {
+    Route::get('unmerged', 'App\C@show');
+    Route::get('relative', 'C@show');
+});",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        assert_eq!(
+            rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>(),
+            [
+                "external:route:/absolute",
+                "external:route:/relative",
+                "external:route:/reset",
+                "external:route:/x",
+            ]
+        );
+        assert!(rows.iter().all(|r| r.from_id.ends_with(":App.C.show")));
+    }
+
+    #[test]
+    fn laravel_merged_namespace_and_parenthesized_mount_preserve_method_sources() {
+        let inv = php_routes(&[
+            ("app.php", r"namespace App; class C { function show() {} }"),
+            (
+                "doubled.php",
+                r"namespace App\App; class C { function show() {} }",
+            ),
+            (
+                "outer.php",
+                r"namespace Outer\App; class C { function show() {} }",
+            ),
+            (
+                "web.php",
+                r"
+Route::namespace('Outer')->prefix('v')->group('one.php');
+Route::namespace($provider)->group(function () {
+    Route::namespace('\App')->prefix('v')->group(function () {
+        Route::match(['patch'], 'item', 'App\C@show');
+    });
+});
+(Route::middleware('web'))->prefix('v')->group('two.php');",
+            ),
+            (
+                "one.php",
+                r"Route::namespace('\App')->group(function () {
+    Route::match(['get'], 'item', 'App\C@show');
+});",
+            ),
+            (
+                "two.php",
+                r"Route::group(['namespace'=>'\App'], function () {
+    ((Route::match(['post'], 'item', 'App\C@show')))->name('item');
+});",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].to_id, "external:route:/v/item");
+        assert!(rows[0].from_id.ends_with(":App.C.show"));
+        let methods: Vec<_> = rows[0]
+            .evidence
+            .iter()
+            .filter(|e| e.kind == "laravel_http_methods")
+            .map(|e| (e.file_path.as_str(), e.detail.as_str()))
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                ("one.php", "GET"),
+                ("two.php", "POST"),
+                ("web.php", "PATCH")
+            ]
+        );
+    }
+
+    #[test]
+    fn laravel_group_scope_and_comments() {
+        let inv = php_routes(&[(
+            "routes/web.php",
+            r#"
+Route::middleware('auth')->prefix('o')->name('o.')->group(function () use ($x): void {
+    Route::group(['prefix' => 'in'], function () {
+        Route::get('i', [C::class, 'index']);
+    });
+    other(function () {});
+    Route::post('after', 'C@store')->name('after')->middleware('auth');
+});
+Route::name('v.')->prefix('v')->middleware('api')->controller(C::class)->group(function () {
+    Route::prefix('nested')->group(function () { Route::get('view', 'show'); });
+    Route::get('list', 'index');
+});
+Route::get('outside', [C::class, 'index']);
+Route::get('no-owner', 'show');
+// Route::get('comment', [C::class, 'show']);
+/* Route::get('block', 'C@store'); */
+$s = "Route::get('string', 'C@store');";
+Other::get('other', [C::class, 'index']);
+"#,
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/o/in/i -> C.index",
+                "/o/after -> C.store",
+                "/v/nested/view -> C.show",
+                "/v/list -> C.index",
+                "/outside -> C.index",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_resource_actions_match_and_invokable() {
+        let inv = php_routes(&[(
+            "web.php",
+            r#"
+Route::resource("photos", C::class);
+Route::apiResource("articles", C::class);
+Route::prefix('api')->group(function () {
+    Route::resource('categories', C::class)->only(['show','index']);
+    Route::apiResource('tasks', C::class)->except(['store','destroy','update','show']);
+});
+Route::match(['get','post'], 'search', [C::class, 'index']);
+Route::get('run', C::class);
+class PartialController { function store() {} }
+Route::resource('partial', PartialController::class);
+Route::get('missing', PartialController::class);
+Route::match([], 'empty', [C::class, 'index']);
+Route::resource('empty', C::class)->only([]);
+"#,
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/photos -> C.index",
+                "/photos/create -> C.create",
+                "/photos -> C.store",
+                "/photos/{photo} -> C.show",
+                "/photos/{photo}/edit -> C.edit",
+                "/photos/{photo} -> C.update",
+                "/photos/{photo} -> C.destroy",
+                "/articles -> C.index",
+                "/articles -> C.store",
+                "/articles/{article} -> C.show",
+                "/articles/{article} -> C.update",
+                "/articles/{article} -> C.destroy",
+                "/api/categories -> C.index",
+                "/api/categories/{category} -> C.show",
+                "/api/tasks -> C.index",
+                "/search -> C.index",
+                "/run -> C.__invoke",
+                "/partial -> PartialController.store",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_resource_and_match_verbs() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::resource('photos', C::class);
+Route::match(['get', 'post'], 'search', C::class);
+",
+        )]);
+        let rows = laravel(&inv, &mut Vec::new());
+        let verbs = rows
+            .iter()
+            .map(|r| (r.evidence[0].detail.as_str(), r.evidence[1].detail.as_str()))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            verbs,
+            BTreeSet::from([
+                ("/photos -> C.index", "GET"),
+                ("/photos -> C.store", "POST"),
+                ("/photos/create -> C.create", "GET"),
+                ("/photos/{photo} -> C.show", "GET"),
+                ("/photos/{photo}/edit -> C.edit", "GET"),
+                ("/photos/{photo} -> C.update", "PUT|PATCH"),
+                ("/photos/{photo} -> C.destroy", "DELETE"),
+                ("/search -> C.__invoke", "GET|POST")
+            ])
+        );
+    }
+
+    #[test]
+    fn laravel_match_merges_distinct_method_evidence_per_handler_and_path() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::match(['get'], 'search', [C::class, 'index']);
+Route::match(['post'], 'search', [C::class, 'index']);
+Route::match(['GET'], 'search', [C::class, 'index']);
+Route::match(['patch'], 'search', [C::class, 'store']);
+Route::match(['put'], 'other', [C::class, 'index']);",
+        )]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        let actual: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let methods: Vec<_> = row
+                    .evidence
+                    .iter()
+                    .filter(|e| e.kind == "laravel_http_methods")
+                    .map(|e| e.detail.as_str())
+                    .collect();
+                (row.evidence[0].detail.as_str(), methods)
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("/other -> C.index", vec!["PUT"]),
+                ("/search -> C.index", vec!["GET", "POST"]),
+                ("/search -> C.store", vec!["PATCH"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn laravel_match_evidence_survives_an_earlier_plain_route() {
+        let inv = php_routes(&[
+            ("a.php", "Route::get('lookup', [C::class, 'show']);"),
+            (
+                "b.php",
+                "Route::match(['post', 'put'], 'lookup', [C::class, 'show']);",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].evidence[0].detail, "/lookup -> C.show");
+        let methods: Vec<_> = rows[0]
+            .evidence
+            .iter()
+            .filter(|e| e.kind == "laravel_http_methods")
+            .map(|e| (e.file_path.as_str(), e.detail.as_str()))
+            .collect();
+        assert_eq!(methods, [("b.php", "POST|PUT")]);
+    }
+
+    #[test]
+    fn laravel_qualified_handlers() {
+        let inv = php_routes(&[
+            (
+                "a.php",
+                r"namespace One\Http; class Page { function show() {} }",
+            ),
+            ("b.php", r"namespace Two; class Page { function show() {} }"),
+            (
+                "web.php",
+                r"
+use One\Http\Page as First;
+use Two\Page;
+Route::get('a', [First::class, 'show']);
+Route::get('b', [Page::class, 'show']);
+Route::get('c', [\One\Http\Page::class, 'show']);
+Route::get('d', 'Two\Page@show');
+Route::get('absent', [\Missing\Page::class, 'show']);
+Route::get('ambiguous', 'Page@show');",
+            ),
+        ]);
+        let rows = laravel(&inv, &mut Vec::new());
+        let ids: Vec<_> = rows
+            .iter()
+            .map(|r| (r.to_id.as_str(), r.from_id.rsplit(':').next().unwrap()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("external:route:/a", "One.Http.Page.show"),
+                ("external:route:/b", "Two.Page.show"),
+                ("external:route:/c", "One.Http.Page.show"),
+                ("external:route:/d", "Two.Page.show")
+            ]
+        );
+    }
+
+    #[test]
+    fn laravel_included_files_inherit_unique_mounts() {
+        let mut inv = php_routes(&[
+            (
+                "app/routes/shared.php",
+                r"Route::get('users', [C::class,'index']);
+Route::prefix('more')->group(__DIR__ . '/extra.php');",
+            ),
+            ("app/routes/extra.php", r"Route::post('users', 'C@store');"),
+            (
+                "app/routes/web.php",
+                r#"
+Route::prefix("admin")->group(base_path("routes/shared.php"));
+Route::prefix('admin')->group(__DIR__ . "/shared.php");
+Route::prefix("member")->group("shared.php");
+Route::prefix("staff")->controller(C::class)->group("routes/staff.php");
+Route::get('root', 'C@show');"#,
+            ),
+            ("app/routes/staff.php", "Route::get('all', 'index');"),
+        ]);
+        for path in ["composer.json", "app/artisan"] {
+            inv.files.push(File {
+                path: path.into(),
+                ..Default::default()
+            });
+        }
+        assert_routes(
+            &inv,
+            &[
+                "/admin/users -> C.index",
+                "/member/users -> C.index",
+                "/admin/more/users -> C.store",
+                "/member/more/users -> C.store",
+                "/staff/all -> C.index",
+                "/root -> C.show",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_controller_prefix_and_method() {
+        let inv=Inventory{files:vec![
+            file("routes/web.php","PHP","<?php\nRoute::controller(TaskController::class)->prefix('api')->group(function () {\n Route::get('/tasks','index');\n});\n"),
+            file("TaskController.php","PHP","<?php\nclass TaskController { public function index() {} }"),
+        ],..Default::default()};
+        let rows = laravel(&inv, &mut Vec::new());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].to_id, "external:route:/api/tasks");
+        assert_eq!(rows[0].evidence[0].kind, "laravel_route_controller_group");
+        assert_eq!(rows[0].evidence[0].file_path, "routes/web.php");
+        assert_eq!(
+            rows[0].evidence[0].detail,
+            "/api/tasks -> TaskController.index"
+        );
+    }
+
+    #[test]
+    fn laravel_does_not_guess_unresolved_or_recursive_mounts() {
+        let inv = php_routes(&[
+            (
+                "web.php",
+                r#"
+Route::prefix('a')->group('dup.php');
+Route::prefix('b')->group(base_path('missing-root.php'));
+Route::prefix('c')->group($dir . '/dynamic.php');
+Route::prefix('private')->group("{$dir}/hidden.php");
+Route::group(base_path("$dir/nested/base.php"));
+Route::group(__DIR__ . "/$dir/extra.php");
+Route::prefix($unknown)->group(__DIR__ . '/unknown.php');
+Route::prefix('d')->group('missing.php');
+Route::prefix('custom')->group(resolve_path('opaque.php'));
+Route::prefix($unknown)->group(function () { Route::get('skipped', 'C@index'); });
+Route::get('ok', 'C@index');
+"#,
+            ),
+            ("a/dup.php", "Route::get('first', 'C@index');"),
+            ("b/dup.php", "Route::get('second', 'C@index');"),
+            ("missing-root.php", "Route::get('bad', 'C@index');"),
+            ("opaque.php", "Route::get('bad', 'C@index');"),
+            ("dynamic.php", "Route::get('bad', 'C@index');"),
+            (
+                "routes/hidden.php",
+                "Route::get('hidden', [C::class, 'index']);",
+            ),
+            ("nested/base.php", "Route::get('bad-base', 'C@index');"),
+            ("routes/extra.php", "Route::get('bad-extra', 'C@index');"),
+            ("unknown.php", "Route::get('bad', 'C@index');"),
+            (
+                "loop.php",
+                "Route::prefix('loop')->group('loop.php'); Route::get('bad', 'C@index');",
+            ),
+            ("standalone.php", "Route::get('alone', 'C@index');"),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(
+            rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>(),
+            ["external:route:/alone", "external:route:/ok"]
+        );
+        assert_eq!(
+            failures
+                .iter()
+                .map(|f| f.file_path.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "a/dup.php",
+                "b/dup.php",
+                "dynamic.php",
+                "loop.php",
+                "missing-root.php",
+                "nested/base.php",
+                "opaque.php",
+                "routes/extra.php",
+                "routes/hidden.php",
+                "unknown.php",
+                "web.php"
+            ]
+        );
+        assert!(failures
+            .iter()
+            .all(|f| f.code == "E_LARAVEL_ROUTE_NOT_DERIVED"));
+    }
+
+    #[test]
+    fn laravel_legacy_strings_and_modifiers() {
+        let inv = php_routes(&[
+            (
+                "app.php",
+                r"namespace App\Http\Controllers;
+class TaskController { function index() {} }
+class Page { function show() {} }",
+            ),
+            (
+                "admin.php",
+                r"namespace Admin; class Page { function show() {} }",
+            ),
+            (
+                "web.php",
+                r"
+Route::domain('x')->as('app.')->scopeBindings()->prefix('v')->group(function () {
+    Route::get('tasks','TaskController@index');
+    Route::controller('TaskController')->group(function () { Route::get('group','index'); });
+    Route::get('ambiguous','Page@show');
+    Route::get('missing',[TaskController::class, 'index']);
+    Route::get('absent','Wrong\TaskController@index');
+});
+Route::namespace('Admin')->group(function () {
+    Route::get('admin', 'Page@show');
+    Route::get('array', [C::class,'show']);
+});
+Route::group(['namespace'=>'App\Http\Controllers'], function () {
+    Route::get('page','Page@show');
+});
+Route::domain('api')->withoutScopedBindings()->prefix('files')->group('child.php');",
+            ),
+            (
+                "child.php",
+                "Route::get('included','TaskController@index');",
+            ),
+        ]);
+        assert_routes(
+            &inv,
+            &[
+                "/v/tasks -> TaskController.index",
+                "/v/group -> TaskController.index",
+                "/admin -> Page.show",
+                "/array -> C.show",
+                "/page -> Page.show",
+                "/files/included -> TaskController.index",
+            ],
+        );
+        let rows = laravel(&inv, &mut Vec::new());
+        assert!(rows
+            .iter()
+            .any(|r| r.to_id.ends_with("/admin") && r.from_id.ends_with(":Admin.Page.show")));
+    }
+
+    #[test]
+    fn laravel_nested_resources() {
+        let inv = php_routes(&[(
+            "web.php",
+            r"
+Route::prefix('api')->group(function () {
+    Route::resource('photos.comments', C::class)->only(['index','edit','show']);
+    Route::apiResource('statuses.boxes', C::class)->only(['show']);
+    Route::resource('news', C::class)->only(['show']);
+});",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/api/photos/{photo}/comments -> C.index",
+                "/api/photos/{photo}/comments/{comment} -> C.show",
+                "/api/photos/{photo}/comments/{comment}/edit -> C.edit",
+                "/api/statuses/{status}/boxes/{box} -> C.show",
+                "/api/news/{news} -> C.show",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_dynamic_mount_keeps_loader_location() {
+        let inv = php_routes(&[
+            (
+                "a/web.php",
+                "Route::prefix($x)->group(__DIR__ . '/shared.php');",
+            ),
+            ("a/shared.php", "Route::get('hidden','C@index');"),
+            ("b/shared.php", "Route::get('visible','C@index');"),
+            ("direct.php", "Route::prefix($x)->get('bad','C@index');"),
+            (
+                "resource.php",
+                "Route::controller($x)->resource('photos', C::class);",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(
+            rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>(),
+            ["external:route:/visible"]
+        );
+        assert_eq!(
+            failures
+                .iter()
+                .map(|f| f.file_path.as_str())
+                .collect::<Vec<_>>(),
+            ["a/shared.php", "a/web.php", "direct.php", "resource.php"]
+        );
+    }
+
+    #[test]
+    fn laravel_timeout_only_affects_known_route_targets() {
+        let inv = php_routes(&[
+            ("ordinary.php", ""),
+            ("child.php", ""),
+            ("web.php", "Route::group('child.php');"),
+        ]);
+        for file in &inv.files[..2] {
+            file.namespace_sites
+                .set(Err(Box::new(Diagnostic {
+                    code: "E_PARSE_TIMEOUT".into(),
+                    ..Default::default()
+                })))
+                .unwrap();
+        }
+        let mut failures = Vec::new();
+        assert!(laravel(&inv, &mut failures).is_empty());
+        assert_eq!(
+            failures
+                .iter()
+                .map(|f| f.file_path.as_str())
+                .collect::<Vec<_>>(),
+            ["child.php"]
+        );
+    }
+
+    #[test]
+    fn laravel_include_depth_limit() {
+        let mut inv = php_routes(&[("65.php", "Route::get('too-deep','C@index');")]);
+        for i in 0..65 {
+            let next = i + 1;
+            let source = format!(
+                "<?php Route::group(__DIR__ . '/{next}.php');
+                Route::get('ok-{i}','C@index');"
+            );
+            inv.files.push(file(&format!("{i}.php"), "PHP", &source));
+        }
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(rows.len(), 65);
+        assert!(rows.iter().any(|r| r.to_id.ends_with("/ok-64")));
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].file_path, "65.php");
+    }
+
+    #[test]
+    fn laravel_branching_mounts_are_bounded() {
+        let mut inv = php_routes(&[
+            ("9.php", "Route::get('leaf','C@index');"),
+            ("plain.php", "Route::get('plain','C@show');"),
+        ]);
+        for i in 0..9 {
+            let next = i + 1;
+            let source = format!(
+                "<?php Route::prefix('a')->group(__DIR__ . '/{next}.php');
+                Route::prefix('b')->group(__DIR__ . '/{next}.php');"
+            );
+            inv.files.push(file(&format!("{i}.php"), "PHP", &source));
+        }
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(rows.len(), 257);
+        assert!(rows.iter().any(|r| r.to_id.ends_with("/plain")));
+        assert!(failures.iter().any(|f| f.file_path == "9.php"));
+    }
+
+    #[test]
+    fn laravel_resource_parameters() {
+        let inv = php_routes(&[(
+            "web.php",
+            r"
+Route::resource('photos', C::class)->parameters(['photos'=>'image'])->only(['show']);
+Route::apiResource('photos.comments', C::class)->parameters(['photos'=>'image', 'comments'=>'reply'])->only(['index','show']);
+Route::resource('posts', C::class)->parameter('posts','entry')->only(['edit']);
+Route::resource('photos', C::class)->only(['edit']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/photos/{image} -> C.show",
+                "/photos/{image}/comments -> C.index",
+                "/photos/{image}/comments/{reply} -> C.show",
+                "/posts/{entry}/edit -> C.edit",
+                "/photos/{photo}/edit -> C.edit",
+            ],
+        );
+        let inv = php_routes(&[(
+            "bad.php",
+            "Route::resource('photos', C::class)->parameters($map);",
+        )]);
+        let mut failures = Vec::new();
+        assert!(laravel(&inv, &mut failures).is_empty());
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].file_path, "bad.php");
+    }
+
+    #[test]
+    fn laravel_short_mount_wins() {
+        let mut inv = php_routes(&[
+            ("z.php", "Route::group('1.php');"),
+            ("a.php", "Route::group('64.php');"),
+            ("64.php", "Route::group('leaf.php');"),
+            ("leaf.php", "Route::get('leaf','C@index');"),
+        ]);
+        for i in 1..64 {
+            let src = format!("<?php Route::group('{}.php');", i + 1);
+            inv.files.push(file(&format!("{i}.php"), "PHP", &src));
+        }
+        assert_routes(&inv, &["/leaf -> C.index"]);
+    }
+
+    #[test]
+    fn laravel_nested_prefix_leaves_sibling_routes_unchanged() {
+        let inv = php_routes(&[(
+            "web.php",
+            r"
+Route::prefix('shared')->group(function () {
+    Route::get('a','C@index');
+    Route::prefix('inner')->get('b','C@index');
+    Route::get('c','C@index');
+});",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/shared/a -> C.index",
+                "/shared/inner/b -> C.index",
+                "/shared/c -> C.index",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_dynamic_namespace_mount() {
+        let mut inv = php_routes(&[
+            (
+                "Provider.php",
+                r"Route::middleware('web')->namespace($this->namespace)->group(base_path('routes/web.php'));
+            Route::group(['prefix'=>'api','namespace'=>$ns],function(){ Route::get('users','UserController@index'); });",
+            ),
+            (
+                "routes/web.php",
+                r"Route::get('users','UserController@index');
+            Route::get('literal',[C::class,'index']);
+            Route::get('ambiguous','Page@index');",
+            ),
+            (
+                "User.php",
+                r"namespace App\Http\Controllers; class UserController {function index(){}} class Page {function index(){}}",
+            ),
+            (
+                "Other.php",
+                r"namespace Other; class Page {function index(){}}",
+            ),
+        ]);
+        inv.manifests.insert("artisan".into(), Default::default());
+        assert_routes(
+            &inv,
+            &[
+                "/users -> UserController.index",
+                "/literal -> C.index",
+                "/api/users -> UserController.index",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_legacy_namespace_preserves_qualified_handlers() {
+        let inv = php_routes(&[
+            ("app.php", r"namespace App; class C { function show() {} }"),
+            (
+                "other.php",
+                r"namespace Other; class C { function show() {} }",
+            ),
+            (
+                "tools.php",
+                r"namespace AppTools; class C { function show() {} }",
+            ),
+            (
+                "routes.php",
+                r"
+Route::namespace('App')->group(function () {
+    Route::get('x', 'App\C@show');
+    Route::get('tools', 'AppTools\C@show');
+    Route::get('relative', 'C@show');
+    Route::get('absolute', '\Other\C@show');
+    Route::get('missing', 'App\Missing@show');
+    Route::get('constant', [C::class, 'show']);
+});",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        let actual: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.to_id.as_str(),
+                    row.from_id.rsplit(':').next().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("external:route:/absolute", "Other.C.show"),
+                ("external:route:/constant", "C.show"),
+                ("external:route:/relative", "App.C.show"),
+                ("external:route:/tools", "AppTools.C.show"),
+                ("external:route:/x", "App.C.show"),
+            ]
+        );
+    }
+
+    #[test]
+    fn laravel_legacy_namespace_distinguishes_nested_groups_from_controller_strings() {
+        let inv = php_routes(&[
+            (
+                "page.php",
+                r"namespace App; class Page { function show() {} }",
+            ),
+            (
+                "nested.php",
+                r"namespace App\App; class Page { function show() {} }",
+            ),
+            (
+                "routes.php",
+                r"
+Route::namespace('App')->group(function () {
+    Route::get('qualified', 'App\Page@show');
+    Route::namespace('App')->group(function () {
+        Route::get('nested', 'Page@show');
+    });
+});",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].to_id, "external:route:/nested");
+        assert!(rows[0].from_id.ends_with(":App.App.Page.show"));
+        assert_eq!(rows[1].to_id, "external:route:/qualified");
+        assert!(rows[1].from_id.ends_with(":App.Page.show"));
+    }
+
+    #[test]
+    fn laravel_relative_legacy_namespace() {
+        let inv = php_routes(&[
+            (
+                "A.php",
+                r"namespace App\Http\Controllers\Admin; class UserController {function index(){}} class Page {function index(){}}",
+            ),
+            (
+                "B.php",
+                r"namespace Other\Admin; class Page {function show(){}}",
+            ),
+            (
+                "C2.php",
+                r"namespace Other\NotAdmin; class UserController {function index(){}}",
+            ),
+            (
+                "web.php",
+                r"
+Route::get('direct','Admin\UserController@index');
+Route::namespace('Admin')->group(fn() => Route::get('arrow','UserController@index'));
+Route::group(['namespace'=>'Admin'],function(){Route::get('array','UserController@index');});
+Route::get('ambiguous','Admin\Page@index');
+Route::get('absolute','\Admin\UserController@index');
+Route::get('constant',[Admin\UserController::class,'index']);",
+            ),
+        ]);
+        assert_routes(
+            &inv,
+            &[
+                "/direct -> UserController.index",
+                "/arrow -> UserController.index",
+                "/array -> UserController.index",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_empty_prefix_segments_preserve_the_parent_path() {
+        let inv = php_routes(&[(
+            "web.php",
+            r"
+Route::prefix('a')->group(function () {
+    Route::prefix('/')->group(function () {
+        Route::prefix('b')->get('x', 'C@index');
+    });
+    Route::group(['prefix' => ''], function () {
+        Route::prefix('/c/')->get('y', 'C@show');
+    });
+    Route::prefix('d')->get('z', 'C@index');
+});",
+        )]);
+        assert_routes(
+            &inv,
+            &["/a/b/x -> C.index", "/a/c/y -> C.show", "/a/d/z -> C.index"],
+        );
+    }
+
+    #[test]
+    fn laravel_prefix_limit_preserves_valid_siblings() {
+        let prefix = "a".repeat(4096);
+        let source = format!(
+            r"
+Route::prefix('{prefix}')->group(function () {{
+    Route::prefix('')->get('ok','C@index');
+    Route::prefix('b')->group(function () {{ Route::get('overflow','C@index'); }});
+    Route::controller(C::class)->get('sibling','show');
+}});
+Route::get('root','C@index');"
+        );
+        let inv = php_routes(&[("web.php", &source)]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].file_path, "web.php");
+        assert_eq!(failures[0].code, "E_LARAVEL_ROUTE_NOT_DERIVED");
+        assert_eq!(rows.len(), 3);
+        for path in [
+            format!("/{prefix}/ok"),
+            format!("/{prefix}/sibling"),
+            "/root".into(),
+        ] {
+            assert!(rows
+                .iter()
+                .any(|r| r.to_id == format!("external:route:{path}")));
+        }
+    }
+
+    #[test]
+    fn laravel_prefix_limit_excludes_oversized_mounts_and_routes() {
+        let prefix = "a".repeat(4097);
+        let web = format!(
+            r"
+Route::prefix('{prefix}')->group(function () {{
+    Route::controller(C::class)->get('hidden','index');
+    Route::prefix('x')->group('blocked.php');
+}});
+Route::prefix('api')->group('child.php');"
+        );
+        let child = format!(
+            r"
+Route::prefix('{}')->get('hidden','C@index');
+Route::prefix('{}')->group('grandchild.php');
+Route::get('ok','C@index');",
+            &prefix[..4093],
+            &prefix[..4093]
+        );
+        let inv = php_routes(&[
+            ("web.php", &web),
+            ("blocked.php", "Route::get('blocked','C@index');"),
+            ("child.php", &child),
+            ("grandchild.php", "Route::get('deep','C@index');"),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].to_id, "external:route:/api/ok");
+        assert_eq!(
+            failures
+                .iter()
+                .map(|f| f.file_path.as_str())
+                .collect::<Vec<_>>(),
+            ["blocked.php", "child.php", "grandchild.php", "web.php"]
+        );
+        assert!(failures
+            .iter()
+            .all(|f| f.code == "E_LARAVEL_ROUTE_NOT_DERIVED" && f.effect_scope == "file"));
+    }
+
+    #[test]
+    fn laravel_namespace_relative_class_bypasses_imports() {
+        let inv = php_routes(&[
+            ("app.php", r"namespace App; class C {function show(){}}"),
+            ("other.php", r"namespace Other; class C {function show(){}}"),
+            (
+                "routes.php",
+                r"namespace App;
+use Other\C;
+\Route::get('relative', [namespace\C::class, 'show']);
+\Route::get('alias', [C::class, 'show']);
+\Route::get('absent', [namespace\Missing::class, 'show']);",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        assert_eq!(rows.len(), 2);
+        for (path, action) in [("relative", ":App.C.show"), ("alias", ":Other.C.show")] {
+            assert!(rows.iter().any(
+                |r| r.to_id == format!("external:route:/{path}") && r.from_id.ends_with(action)
+            ));
+        }
+    }
+
+    #[test]
+    fn laravel_resource_movies_and_regular_plurals() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::resource('movies', C::class)->only(['show']);
+Route::apiResource('categories.movies', C::class)->only(['show']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/movies/{movie} -> C.show",
+                "/categories/{category}/movies/{movie} -> C.show",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_resource_ie_stems_and_y_plurals() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::resource('cookies', C::class)->only(['show']);
+Route::resource('pies', C::class)->only(['show']);
+Route::apiResource('zombies', C::class)->only(['show']);
+Route::resource('copies', C::class)->only(['show']);
+Route::resource('entries.apple-pies', C::class)->only(['edit']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/cookies/{cookie} -> C.show",
+                "/pies/{pie} -> C.show",
+                "/zombies/{zombie} -> C.show",
+                "/copies/{copy} -> C.show",
+                "/entries/{entry}/apple-pies/{apple_pie}/edit -> C.edit",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_shallow_members_keep_collection_and_group_prefixes() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::resource('photos.comments', C::class)->shallow()->only(['show']);
+Route::prefix('v1')->group(function () {
+    Route::resource('admin/accounts.photos.reviews', C::class)
+        ->parameter('reviews', 'note')->shallow();
+});
+Route::resource('users.posts', C::class)->only(['show']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/comments/{comment} -> C.show",
+                "/v1/admin/accounts/{account}/photos/{photo}/reviews -> C.index",
+                "/v1/admin/accounts/{account}/photos/{photo}/reviews/create -> C.create",
+                "/v1/admin/accounts/{account}/photos/{photo}/reviews -> C.store",
+                "/v1/admin/reviews/{note} -> C.show",
+                "/v1/admin/reviews/{note}/edit -> C.edit",
+                "/v1/admin/reviews/{note} -> C.update",
+                "/v1/admin/reviews/{note} -> C.destroy",
+                "/users/{user}/posts/{post} -> C.show",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_shallow_options_and_overrides() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::apiResource('users.notes', C::class, ['shallow'=>true])->only(['index','show','edit']);
+Route::resource('users', C::class, ['shallow'=>true])->only(['show']);
+Route::resource('posts.tags', C::class, ['shallow'=>true])->shallow(false)->only(['edit']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/users/{user}/notes -> C.index",
+                "/notes/{note} -> C.show",
+                "/users/{user} -> C.show",
+                "/posts/{post}/tags/{tag}/edit -> C.edit",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_resource_options_filter_before_expansion() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::resource('photos', C::class, ['only'=>['index']]);
+Route::apiResource('posts', C::class, ['except'=>['store','update','destroy'], 'parameters'=>['posts'=>'entry']]);
+Route::resource('users', C::class, ['only'=>['show','edit']])->except(['edit']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/photos -> C.index",
+                "/posts -> C.index",
+                "/posts/{entry} -> C.show",
+                "/users/{user} -> C.show",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_unsupported_resource_options_exclude_only_their_routes() {
+        let inv = php_routes(&[
+            (
+                "dynamic.php",
+                "Route::resource('photos', C::class, $options);",
+            ),
+            (
+                "unknown.php",
+                "Route::resource('users', C::class, ['unknown'=>true]);",
+            ),
+            (
+                "shallow.php",
+                "Route::resource('users.posts', C::class)->shallow($flag);",
+            ),
+            ("control.php", "Route::get('visible','C@index');"),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].to_id, "external:route:/visible");
+        assert_eq!(
+            failures
+                .iter()
+                .map(|f| f.file_path.as_str())
+                .collect::<Vec<_>>(),
+            ["dynamic.php", "shallow.php", "unknown.php"]
+        );
+    }
+}

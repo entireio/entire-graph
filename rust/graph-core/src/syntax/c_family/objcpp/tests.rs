@@ -139,8 +139,7 @@ int use(Reader *reader, Display *panel) { return reader->read(panel); }
     ];
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     assert_eq!(calls(&inv), expected);
-    inv.files[0].cached = true;
-    inv.files[0].objcpp = None;
+    crate::provider::round_trip(&mut inv.files[0]);
     crate::populate(&mut inv);
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     assert_eq!(calls(&inv), expected);

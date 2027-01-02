@@ -1,17 +1,16 @@
-# Family engine
+# Rust graph core
 
-The binary selects one engine before reading a request. With
-`ENTIRE_GRAPH_NEXT` unset or set to `off`, it calls the production library.
-Set it to `all` or a comma-separated set of family names such as `go,python`
-to use this tree. The Go host verifies the companion's registry before
-starting an opt-in request and keeps explicit indexes separate by route.
+The Go host and the standalone executable both use this library for all
+66 registered languages. The [host](../../../../internal/sem/core_identity.go)
+checks the companion's identity before sending it source. An incompatible
+worker fails the request. To roll back, use the previous release.
 
 ## Ownership
 
 * `internal/identity/families.txt` maps every revisioned language to one
   family. The Rust build generates the extraction, symbol and call dispatch
   tables from that mapping. Inventory-only formats use the document reader.
-* `input/` and the provider read and classify files. `inventory.rs` schedules
+* `input/` and the provider read and classify files. `scheduler.rs` schedules
   extraction and commits diagnostics in inventory order. A worker owns the
   tree until it has produced the file's projections.
 * `lang/<family>/extract.rs` registers source views and selects the family's
@@ -26,14 +25,11 @@ starting an opt-in request and keeps explicit indexes separate by route.
   indexes and commits results in order. Observers consume contributions
   before the writer applies the output format.
 
-A mixed request uses the same family readers for declarations throughout.
-Selected families provide their projections and binding policy. Unselected
-families use the compatibility binding policy in `link/adapter.rs`. All
-files participate in the same project passes. The production engine never
-runs as a second resolver inside the request.
+Each language supplies its projections and binding policy. All files
+participate in the same project passes.
 
 Explicit committed-tree indexes can restore unchanged declarations and
-file-local facts from a previous build of the same route. Source bytes
+file-local facts from a matching cache entry. Source bytes
 still arrive for every file. On the full profile the
 [resolution plan](incremental.rs) rebuilds workspace dependencies and
 checks each file's prior answers against them. A validated file replays

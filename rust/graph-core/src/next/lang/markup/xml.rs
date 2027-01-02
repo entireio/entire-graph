@@ -51,16 +51,6 @@ fn attribute(tag: &BytesStart<'_>, key: Option<&str>) -> Result<Option<String>, 
     Ok(value)
 }
 
-// The production inventory records the first matching name per line,
-// independently of mapper syntax. Reuse the document line sink for it.
-pub(crate) fn line_elements(text: &str, out: &mut Vec<Entity>) {
-    super::lines(text, out, |line, sink| {
-        if let Some(c) = re!(r"<\s*([A-Za-z_][A-Za-z0-9_.:-]*)\b").captures(line) {
-            sink.add("element", &c[1], format!("xml element {}", &c[1]), true);
-        }
-    });
-}
-
 // Only the document element and its immediate children can declare names.
 // A later parse error invalidates the whole batch, including closed statements.
 pub(crate) fn statements(
@@ -141,11 +131,7 @@ pub(crate) fn statements(
                     attribute(&tag, None)?;
                     // MyBatis registers a direct selectKey child as a
                     // separate mapped statement using the parent's id.
-                    if depth == 2
-                        && plain
-                        && tag_name.as_ref() == "selectKey"
-                        && crate::next::use_family("XML")
-                    {
+                    if depth == 2 && plain && tag_name.as_ref() == "selectKey" {
                         if let Some(parent) = &pending {
                             budget = budget.checked_sub(parent.name.len()).ok_or(
                                 "mapper namespace expansion exceeds the file budget; statement bindings omitted"
@@ -216,4 +202,210 @@ fn mybatis_select_key_uses_its_own_span_and_parent_statement_id() {
         .find(|s| s.name == "store.Writer.save")
         .expect("parent statement");
     assert_eq!((parent.start_line, parent.end_line), (2, 8));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mapper_statements_use_direct_children_and_complete_source_ranges() {
+        let text = r#"<?xml version="1.0"?>
+<!DOCTYPE mapper SYSTEM "unused.dtd">
+<mapper namespace="sample.Catalog">
+  <!-- <select id="comment"/> -->
+  <select
+    id="get&#49;"><if test="ok">1</if><![CDATA[<insert id="text"/>]]></select>
+  <select id='get2'/><insert id='add'><selectKey id='key'/></insert>
+  <update id="set"/><delete id="drop"/>
+  <sql id="piece"><select id="nested"/></sql>
+  <select id="other.name"/><select id="${dynamic}"/><select id="by-key"/><select/>
+  <select xmlns="urn:other" id="foreign"/>
+</mapper>"#;
+        let symbols = statements(text, |_, _, _| {}).expect("valid mapper");
+        assert_eq!(
+            symbols.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            [
+                "sample.Catalog.get1",
+                "sample.Catalog.get2",
+                "sample.Catalog.add!selectKey",
+                "sample.Catalog.add",
+                "sample.Catalog.set",
+                "sample.Catalog.drop"
+            ]
+        );
+        assert_eq!((symbols[0].start_line, symbols[0].end_line), (5, 6));
+        let blocks: Vec<_> = symbols
+            .iter()
+            .map(|s| &text[s.source_start_byte..s.source_end_byte])
+            .collect();
+        assert!(blocks[0].starts_with("<select\n"));
+        assert!(blocks[0].ends_with("</select>"));
+        assert_eq!(blocks[1], "<select id='get2'/>");
+        assert_eq!(blocks[2], "<selectKey id='key'/>");
+        assert_eq!(blocks[3], "<insert id='add'><selectKey id='key'/></insert>");
+    }
+
+    #[test]
+    fn mapper_bom_preserves_original_ranges_lines_and_hashes() {
+        for (owner, body) in [
+            ("p.É", "<select id='get'/>"),
+            ("p.M", "<select id='café'/>"),
+            ("p.M", "\n<select id='get'>\n value\n</select>"),
+        ] {
+            let plain = format!("<mapper namespace='{owner}'>{body}</mapper>");
+            let marked = format!("\u{feff}{plain}");
+            let expected = statements(&plain, |_, _, _| {}).expect("plain XML");
+            let actual = statements(&marked, |_, _, _| {}).expect("XML with BOM");
+            assert_eq!(actual.len(), 1);
+            let (a, b) = (&actual[0], &expected[0]);
+            assert_eq!(&marked[a.source_start_byte..a.source_end_byte], body.trim());
+            assert_eq!((a.start_line, a.end_line), (b.start_line, b.end_line));
+            assert_eq!(a.body_hash, b.body_hash);
+            assert_eq!(a.fingerprint, b.fingerprint);
+        }
+    }
+
+    #[test]
+    fn mapper_accepts_escaped_attribute_values() {
+        let text = "<mapper namespace='p.M'><select id='get' test='a &lt; b'/></mapper>";
+        assert_eq!(
+            statements(text, |_, _, _| {}).expect("valid XML")[0].name,
+            "p.M.get"
+        );
+        for test in [
+            "left &amp;&amp; right",
+            "a &amp;#0; b",
+            "a &#38; &#x26; b",
+            "&lt;&gt;&quot;&apos;&amp;",
+            &"&amp;".repeat(129),
+            "&#9;&#10;&#13;&#x20;&#xD7FF;&#xE000;&#xFFFD;&#x10000;&#x10FFFF;",
+        ] {
+            let text = format!(
+                "<mapper namespace='p.&#77;'><select id='r&#x65;ad'><if test='{test}'>1</if></select></mapper>"
+            );
+            assert_eq!(
+                statements(&text, |_, _, _| {}).expect("valid XML")[0].name,
+                "p.M.read"
+            );
+        }
+    }
+
+    #[test]
+    fn mapper_rejects_invalid_attribute_references() {
+        for test in [
+            "left && right",
+            "a &#0; b",
+            "&",
+            "&;",
+            "&unknown;",
+            "&amp",
+            "&amp;&",
+            "&#;",
+            "&#x;",
+            "&#38",
+            "&#x26",
+            "&#-1;",
+            "&#+1;",
+            "&#x+41;",
+            "&# 38;",
+            "&#X41;",
+            "&#xGG;",
+            "&#x0;",
+            "&#1;",
+            "&#xB;",
+            "&#x1F;",
+            "&#xD800;",
+            "&#xFFFE;",
+            "&#65535;",
+            "&#x110000;",
+            "&#4294967296;",
+        ] {
+            let text = format!(
+                "<mapper namespace='p.M'><select id='first'/><select id='read'><if test='{test}'>1</if></select></mapper>"
+            );
+            assert!(
+                matches!(statements(&text, |_, _, _| {}), Err(INVALID)),
+                "{test}"
+            );
+        }
+        for text in [
+            "<mapper namespace='p.M' hint='&amp'><select id='read'/></mapper>",
+            "<mapper namespace='p.&#1;'><select id='read'/></mapper>",
+            r#"<!DOCTYPE mapper [<!ENTITY local "value">]>
+               <mapper namespace="p.M"><select id="read" hint="&local;"/></mapper>"#,
+        ] {
+            assert!(
+                matches!(statements(text, |_, _, _| {}), Err(INVALID)),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn mapper_rejects_nonliteral_or_unrelated_namespaces() {
+        for root in [
+            "mapper",
+            "mapper namespace=''",
+            "mapper namespace='a..B'",
+            "mapper namespace='${type}'",
+            "mapper namespace='a.B' xmlns='urn:other'",
+            "other namespace='a.B'",
+            "x:mapper xmlns:x='urn:other' namespace='a.B'",
+        ] {
+            let tag = root.split_whitespace().next().expect("tag");
+            let text = format!("<{root}><select id='get'/></{tag}>");
+            assert!(
+                statements(&text, |_, _, _| {})
+                    .expect("valid XML")
+                    .is_empty(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn mapper_bounds_repeated_names_without_diagnosing_unrelated_documents() {
+        let large = format!(
+            "<mapper namespace='{}'>{}</mapper>",
+            "A".repeat(2048),
+            "<select id='x'/>".repeat(40)
+        );
+        assert!(statements(&large, |_, _, _| {}).is_err());
+        for text in ["ordinary text", "<Project><broken", "<![CDATA[<mapper/>]]>"] {
+            assert!(statements(text, |_, _, _| {})
+                .expect("unrelated XML")
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn mapper_errors_retract_earlier_statements_and_report_the_file() {
+        for tail in [
+            "",
+            "</wrong>",
+            "</mapper><mapper/>",
+            "</mapper>trailing",
+            "<select id='a' id='b'/></mapper>",
+            "<select id='&unknown;'/></mapper>",
+            "<select id='bad' test='a < b'/></mapper>",
+            "<sql id='extra'><if test='a < b'/></sql></mapper>",
+            "<select id='read'><if test='left && right'>1</if></select></mapper>",
+            "<select id='read'><if test='a &#0; b'>1</if></select></mapper>",
+            "<select id='read' hint='&amp'/></mapper>",
+            "<sql hint='&#xD800;'/></mapper>",
+        ] {
+            let text = format!("<mapper namespace='a.B'><select id='get'/>{tail}");
+            let parsed = crate::parse(&crate::model::File {
+                path: "b.xml".into(),
+                language: "XML".into(),
+                content: text.into_bytes(),
+                ..Default::default()
+            });
+            assert!(parsed.entities.iter().all(|e| e.kind != "statement"));
+            assert_eq!(parsed.failures.len(), 1, "{tail}");
+            assert_eq!(parsed.failures[0].file_path, "b.xml");
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        }
+    }
 }

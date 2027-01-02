@@ -123,7 +123,6 @@ func checkSCIPSymbolSites(t *testing.T, index *scippb.Index, path, symbol string
 // TestSCIPDirectCallLanguages runs as one full snapshot so mixed-language
 // resolution and file ownership are tested along with the private transport.
 func TestSCIPDirectCallLanguages(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	type fixture struct {
 		target string
@@ -196,7 +195,6 @@ func TestSCIPDirectCallLanguages(t *testing.T) {
 }
 
 func TestSCIPCallSiteRevisionAndByteColumns(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
@@ -223,7 +221,6 @@ func TestSCIPCallSiteRevisionAndByteColumns(t *testing.T) {
 }
 
 func TestSCIPCallSiteRepetitionLimit(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	const limit = 4096
 	src, want := scipMarkedSource("package p\nfunc TARGET() {}\nfunc caller() {\n"+strings.Repeat(" @TARGET()\n", limit+11)+"}\n", "work")
@@ -236,7 +233,6 @@ func TestSCIPCallSiteRepetitionLimit(t *testing.T) {
 }
 
 func TestSCIPScriptCallAndRender(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	src, want := scipMarkedSource("function TARGET() { return null; }\nfunction View() {\n @TARGET();\n return <div><@TARGET/><@TARGET/></div>;\n}\n", "Icon")
 	write(t, repo, "View.jsx", src)
@@ -246,7 +242,6 @@ func TestSCIPScriptCallAndRender(t *testing.T) {
 }
 
 func TestSCIPImportedAliasAndReceiver(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	write(t, repo, "lib.ts", "export function compute() {}\n")
 	source, want := scipMarkedSource("import { compute as TARGET } from './lib';\nfunction run() {\n @TARGET();\n if (true) { @TARGET(); }\n}\n", "exec")
@@ -267,7 +262,6 @@ func TestSCIPImportedAliasAndReceiver(t *testing.T) {
 }
 
 func TestSCIPShadowedAndQualifiedCalls(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	rust, run := scipMarkedSource(`fn run() {}
 fn another() { @run(); let run = || {}; run(); }
@@ -277,10 +271,9 @@ fn receiver() { @target(); z::target(); /* target() */ }
 `, "run")
 	rust, target := scipMarkedSource(rust, "target")
 	write(t, repo, "a.rs", rust)
-	// The native graph resolves wrap -> inner doIt. The outer calls in
-	// wrap have no matching edge. Do not attach them to the inner binding.
+	// Both calls outside the block use the module binding.
 	ts, calls := scipMarkedSource(`function doIt() {}
-function wrap() { doIt(); { const doIt = () => {}; @doIt() }; doIt() }
+function wrap() { @doIt(); { const doIt = () => {}; @doIt() }; @doIt() }
 function pass(doIt: ()=> void){ doIt(); }
 function next(){ const z=/doIt()/; @doIt() }
 `, "doIt")
@@ -307,17 +300,15 @@ function next(){ const z=/doIt()/; @doIt() }
 	if byLine[0] == "" || byLine[1] == "" || byLine[0] == byLine[1] {
 		t.Fatalf("expected distinct doIt definitions: %v", byLine)
 	}
-	checkSCIPSymbolSites(t, index, "c.ts", byLine[1], calls[:1])
-	checkSCIPSymbolSites(t, index, "c.ts", byLine[0], calls[1:])
-	// Count the two Rust and three TypeScript binding mismatches. The
-	// regex, comment and qualified call aren't candidates for direct calls.
-	if note.EmittedReferences != 4 || note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 5 {
-		t.Errorf("got %d references and sites %+v, want 4 emitted and 5 omitted", note.EmittedReferences, note.ReferenceSites)
+	checkSCIPSymbolSites(t, index, "c.ts", byLine[1], calls[1:2])
+	checkSCIPSymbolSites(t, index, "c.ts", byLine[0], append(calls[:1:1], calls[2:]...))
+	// A shadowed parameter has no matching direct call site.
+	if note.EmittedReferences != 6 || note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 1 {
+		t.Errorf("got %d references and sites %+v, want 6 emitted and 1 omitted", note.EmittedReferences, note.ReferenceSites)
 	}
 }
 
 func TestSCIPNamespaceCallSites(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	write(t, repo, "first.hpp", "namespace first { int value() { return 1; } }\n")
 	write(t, repo, "second.hpp", "namespace second { int value() { return 2; } }\n")
@@ -367,17 +358,10 @@ func TestSCIPPositionProfiles(t *testing.T) {
 			}
 		})
 	}
-	t.Run("rollback", func(t *testing.T) {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-		_, note := exportSCIPSites(t, repo, "--profile", "full", "--worktree")
-		if note.Version != "entire-graph-scip-omissions/v1" || note.ReferenceSites != nil || note.EmittedReferences != 1 {
-			t.Fatalf("unexpected rollback export: %+v", note)
-		}
-	})
+
 }
 
 func TestSCIPDecodedSourcePositions(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	for _, encoding := range []string{"Windows-1252", "UTF-16LE", "UTF-32BE"} {
 		t.Run(encoding, func(t *testing.T) {
 			repo := t.TempDir()
@@ -448,7 +432,7 @@ func TestSCIPWholeLineRangesStopAtSnapshotEOF(t *testing.T) {
 	write(t, repo, "bytes.go", prefix+last+"\r\n")
 
 	for _, tc := range []struct{ engine, profile string }{
-		{"rust", "full"}, {"rust", "fast"}, {"rust", "syntax-only"}, {"go", "full"},
+		{"rust", "full"}, {"rust", "fast"}, {"rust", "syntax-only"},
 	} {
 		t.Run(tc.engine+"/"+tc.profile, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
@@ -480,9 +464,6 @@ func TestSCIPWholeLineRangesStopAtSnapshotEOF(t *testing.T) {
 			check("body.go", 1, true, true, scippb.Position{Line: 3, Character: 1})
 			check(".gitignore", 0, true, true, scippb.Position{Line: 2})
 			check("empty.html", 0, true, false, scippb.Position{})
-			if tc.engine == "go" {
-				check("bytes.go", 2, false, false, eof)
-			}
 			index, _ = exportSCIPSites(t, repo, "--profile", tc.profile, "--worktree")
 			check("bytes.go", 2, true, false, scippb.Position{Line: 3})
 		})

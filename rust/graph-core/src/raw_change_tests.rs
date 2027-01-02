@@ -206,7 +206,7 @@ const CASES: &[Case] = &[
         base: "package p\n\na: {\n\tx: 1\n}\n\nb: {\n\ty: 2\n}\n",
         comment: &[("\tx: 1", "\t// note\n\tx: 1"), ("\nb: {", "\n// between\n\nb: {")],
         whitespace: &[("x: 1", "x:  1"), ("b: {", "b:{")],
-        edit: ("x: 1", "x: 3"), edited: "x" },
+        edit: ("x: 1", "x: 3"), edited: "a.x" },
     Case { language: "Clojure", path: "a.clj",
         base: "(ns demo.core)\n\n(defn m []\n  1)\n\n(defn f []\n  2)\n",
         comment: &[("  1)", "  ; note\n  1)"), ("\n(defn f", "\n;; between\n\n(defn f")],
@@ -2305,8 +2305,8 @@ fn change_keys_reuse_the_declaration_parse_tree() {
     );
     assert_eq!(count("Python", "a.py", "def f():\n    return 1\n"), 0);
     assert_eq!(count("Lua", "a.lua", "function f()\n  return 1\nend\n"), 0);
-    // C is declared by its own parser, which keeps no tree.
-    assert_eq!(count("C", "a.c", "int f(void) {\n    return 1;\n}\n"), 1);
+    // The C declaration walk also hands its tree to the change-key pass.
+    assert_eq!(count("C", "a.c", "int f(void) {\n    return 1;\n}\n"), 0);
 }
 
 #[test]

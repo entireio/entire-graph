@@ -383,11 +383,7 @@ impl<'a> Project<'a> {
                 let current = before.rsplit('\n').next().unwrap_or_default();
                 let path = shadow(&lines, line, current, qualifier);
                 let caller = self.scopes.get(from.id.as_str()).map_or("", String::as_str);
-                let member = if self.full
-                    && crate::next::use_family("F#")
-                    && callable(from)
-                    && !qualifier.contains('.')
-                {
+                let member = if self.full && callable(from) && !qualifier.contains('.') {
                     self.member_scope(
                         from,
                         name,
@@ -584,4 +580,94 @@ fn shadow(lines: &[&str], line: usize, current: &str, qualifier: &str) -> Option
         }
     }
     Some(qualifier.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn opened_modules_enable_application_but_qualified_calls_use_the_named_module() {
+        let file = |path: &str, text: &str| File {
+            path: path.into(),
+            language: "F#".into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let mut inv=Inventory{
+            key:"local/unit".into(), full:true,
+            files:vec![
+                file("Json.fs", "module Json\nlet serialize (x: int) = x + 1\nlet add n = n + 2\n"),
+                file("Use.fs", "module Use\nopen Json\nlet serialize (x: int) = x * 2\nlet run (x: int) =\n    let Json = Json.serialize(x) in Json\nlet apply n = add n\n"),
+                file("Silent.fs", "module Silent\nlet quiet n = add n\n"),
+            ],..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "DATA_FLOWS") {
+                edges.push((r.kind, r.from_id, r.to_id));
+            }
+        });
+        let destinations = |kind: &str, name: &str| {
+            edges
+                .iter()
+                .filter(|(k, f, _)| k == kind && f.ends_with(name))
+                .map(|(_, _, t)| t.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            destinations("CALLS", ":run"),
+            ["local/unit:F#:Json.fs:function:serialize"]
+        );
+        assert_eq!(
+            destinations("DATA_FLOWS", ":run"),
+            ["local/unit:F#:Use.fs:function:serialize"]
+        );
+        assert_eq!(
+            destinations("CALLS", ":apply"),
+            ["local/unit:F#:Json.fs:function:add"]
+        );
+        assert!(destinations("CALLS", ":quiet").is_empty());
+    }
+    #[test]
+    fn masks_nested_comments_and_strings_independently() {
+        let text = "let token = \"(*\"\n(* outer (* nested *) ignored *)\nlet run x = M.send x";
+        let masked = mask(text);
+        assert_eq!(text.len(), masked.len());
+        assert_eq!(masked.lines().count(), 3);
+        assert!(!masked.contains("ignored"));
+        assert!(masked.ends_with("M.send x"));
+    }
+    #[test]
+    fn quotes_inside_characters_and_comments_do_not_hide_later_calls() {
+        let source = r####"// "
+let quote = '"'
+let token = "(*"
+v |> other
+let raw = """a " (* b"""
+v |> other
+(* outer (* nested *) " *)
+v |> other"####;
+        let masked = mask(source);
+        assert_eq!(source.len(), masked.len());
+        assert_eq!(masked.matches("v |> other").count(), 3);
+        assert!(!masked.contains("(*"));
+    }
+
+    #[test]
+    fn interpolation_keeps_pipelines_separate_from_plain_calls() {
+        let source = r#"let s = $"{{text}} {pair(v, v) |> normalize} {(* } *) v |> other}""#;
+        let masked = mask(source);
+        assert!(masked.contains("|> normalize"));
+        assert!(masked.contains("|> other"));
+        assert!(!masked.contains("text"));
+        assert!(!crate::syntax::fsharp_direct(source).contains("pair"));
+    }
+
+    #[test]
+    fn only_a_visible_binding_shadows_a_module() {
+        let lines = ["let f x =", "    let M = M.read x", "    M.write x"];
+        assert_eq!(shadow(&lines, 1, "    let M = ", "M").as_deref(), Some("M"));
+        assert_eq!(shadow(&lines, 2, "    ", "M"), None);
+    }
 }

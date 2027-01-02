@@ -72,3 +72,60 @@ pub(crate) fn scripts(text: &str) -> Vec<Script> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(text: &str) -> Vec<String> {
+        scripts(text).into_iter().map(|s| s.path).collect()
+    }
+
+    #[test]
+    fn literal_scripts_and_their_runners() {
+        let found =
+            scripts("set -e\n./scripts/a.sh --flag\nbash tools/b.sh\npython3 tools/c.py x\n");
+        let want = [
+            ("./scripts/a.sh", None, false, 2),
+            ("tools/b.sh", None, true, 3),
+            ("tools/c.py", Some("Python"), false, 4),
+        ];
+        assert_eq!(
+            found
+                .iter()
+                .map(|s| (s.path.as_str(), s.language, s.shell, s.line))
+                .collect::<Vec<_>>(),
+            want
+        );
+    }
+
+    #[test]
+    fn computed_or_unsure_paths_give_none() {
+        for text in [
+            "bash \"$DIR/a.sh\"\n",
+            "./scripts/*.sh\n",
+            "bash $(pwd)/a.sh\n",
+            "build.sh\n",
+            "# ./scripts/a.sh\necho ./scripts/a.sh\n",
+            "cat <<EOF\n./scripts/a.sh\nEOF\n",
+        ] {
+            assert_eq!(paths(text), Vec::<String>::new(), "{text}");
+        }
+        for text in [
+            "cd sub\n./scripts/a.sh\n",
+            "eval \"$X\"\n./scripts/a.sh\n",
+            "$CMD\n./scripts/a.sh\n",
+            "bash() { :; }\nbash tools/b.sh\n",
+            // The search path, the working directory or an alias changes
+            // what a later path names.
+            "export PATH=bin:$PATH\n./scripts/a.sh\n",
+            "PWD=/x\n./scripts/a.sh\n",
+            "CDPATH=/x\n./scripts/a.sh\n",
+            "alias x=y\n./scripts/a.sh\n",
+        ] {
+            assert_eq!(paths(text), Vec::<String>::new(), "{text}");
+        }
+        // The control: the same script with no context change is linked.
+        assert_eq!(paths("echo start\n./scripts/a.sh\n"), ["./scripts/a.sh"]);
+    }
+}

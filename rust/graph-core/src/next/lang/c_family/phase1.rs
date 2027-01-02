@@ -141,10 +141,9 @@ fn phase1_c_family_invoke() {
     );
     let has = |kind: &str, from, to| rows.contains(&(kind.to_owned(), from, to));
     assert!(has("CALLS", 4, 2));
-    let legacy = !crate::next::selected("C++");
-    assert_eq!(has("CALLS", 4, 3), legacy);
+    assert!(!has("CALLS", 4, 3));
     assert!(has("CALLS", 7, 5));
-    assert_eq!(has("CALLS", 7, 6), legacy);
+    assert!(!has("CALLS", 7, 6));
 }
 
 #[test]
@@ -189,8 +188,8 @@ struct Value : std::string {
         )],
     );
     let has = |kind: &str, from, to| rows.contains(&(kind.to_owned(), from, to));
-    assert_eq!(has("EXTENDS", 5, 2), !crate::next::use_family("C++"));
-    assert_eq!(has("OVERRIDES", 6, 3), !crate::next::use_family("C++"));
+    assert!(!has("EXTENDS", 5, 2));
+    assert!(!has("OVERRIDES", 6, 3));
 }
 
 #[test]
@@ -235,10 +234,9 @@ void emit(int x) {CALL(x);}"#,
         ],
     );
     let has = |kind: &str, from, to| rows.contains(&(kind.to_owned(), from, to));
-    let expands = crate::next::selected("C");
-    assert_eq!(has("CALLS", 6, 1), expands);
-    assert_eq!(has("CALLS", 7, 1), expands);
-    assert_eq!(has("CALLS", 8, 1), expands);
+    assert!(has("CALLS", 6, 1));
+    assert!(has("CALLS", 7, 1));
+    assert!(has("CALLS", 8, 1));
 }
 
 #[test]
@@ -271,9 +269,8 @@ fn phase1_c_family_objc() {
         )],
     );
     let has = |kind: &str, from, to| rows.contains(&(kind.to_owned(), from, to));
-    let messages = crate::next::selected("Objective-C");
-    assert_eq!(has("CALLS", 17, 10), messages);
-    assert_eq!(has("CALLS", 17, 11), messages);
+    assert!(has("CALLS", 17, 10));
+    assert!(has("CALLS", 17, 11));
 }
 
 #[test]
@@ -295,10 +292,9 @@ struct Packet {
         )],
     );
     let has = |kind: &str, from, to| rows.contains(&(kind.to_owned(), from, to));
-    if crate::next::selected("C++") {
-        assert!(has("PARAM_TYPE", 5, 3), "{rows:?}");
-        assert!(!has("CONSTRUCTS", 4, 2));
-    }
+
+    assert!(has("PARAM_TYPE", 5, 3), "{rows:?}");
+    assert!(!has("CONSTRUCTS", 4, 2));
 }
 
 #[test]
@@ -384,9 +380,6 @@ API_END_NAMESPACE"#,
 
 #[test]
 fn phase1_c_family_warning_diagnostics() {
-    if !crate::next::selected("C++") {
-        return;
-    }
     let prefix = r#"#define FMT_MSC_WARNING(...)
 #define FMT_GCC_PRAGMA(...)
 FMT_GCC_PRAGMA("GCC push_options")

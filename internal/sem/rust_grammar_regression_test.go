@@ -145,7 +145,7 @@ fn main() {}
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			entities, language, status := TreeSitterParser{}.ParseWithStatus("regression.rs", tc.source)
+			entities, language, status := fixtureParser{}.ParseWithStatus("regression.rs", tc.source)
 			if language != "Rust" || status.ParseError || status.Code != "" {
 				t.Fatalf("language=%q status=%+v", language, status)
 			}
@@ -172,36 +172,10 @@ func TestRustSplitInnerAttributeAfterTrivia(t *testing.T) {
 		"/* outer /* nested */ end */\n", "// #!\n/* note */ ",
 	} {
 		source := prefix + "#!\n[allow(dead_code)]\nfn keep() {}\n"
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("attr.rs", source)
+		entities, _, status := fixtureParser{}.ParseWithStatus("attr.rs", source)
 		if status.ParseError || status.Code != "" || len(entities) != 1 || entities[0].Name != "keep" ||
 			entities[0].StartLine != strings.Count(prefix, "\n")+3 {
 			t.Errorf("prefix %q: status=%+v entities=%+v", prefix, status, entities)
 		}
-	}
-}
-
-// A real shebang must stay a shebang: only whitespace may separate "#!" from
-// the "[" that makes it an inner attribute.
-func TestRustShebangMaskLeavesShebangsAlone(t *testing.T) {
-	for _, source := range []string{
-		"#!/usr/bin/env run-cargo-script\n[allow(dead_code)]\nfn main() {}\n",
-		"#!/usr/bin/env cargo\n\nfn main() {}\n",
-		"#![allow(dead_code)]\nfn main() {}\n",
-		"/* #!\n[allow(dead_code)] */\nfn main() {}\n",
-		"// comment\n#!/usr/bin/env cargo\nfn main() {}\n",
-		"/* unterminated #!\n[allow(dead_code)]\n",
-		"#!",
-		"#!\n",
-		"fn main() {}\n#!\n[allow(dead_code)]\n",
-	} {
-		if got := maskRustUnsupportedSyntax(t.Context(), source); got != source {
-			t.Errorf("mask rewrote %q to %q", source, got)
-		}
-	}
-	source := "#!\n\t[allow(dead_code)]\nfn main() {}\n"
-	want := "\n\t#![allow(dead_code)]\nfn main() {}\n"
-	got := maskRustUnsupportedSyntax(t.Context(), source)
-	if got != want {
-		t.Errorf("mask = %q, want %q", got, want)
 	}
 }

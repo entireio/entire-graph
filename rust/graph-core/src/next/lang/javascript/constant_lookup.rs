@@ -40,6 +40,8 @@ pub(super) fn skip_string(text: &[u8], start: usize) -> usize {
 pub(super) fn template(text: &[u8], masked: &mut [u8], start: usize, depth: usize) -> usize {
     let mut i = start + 1;
     while i < text.len() {
+        #[cfg(test)]
+        super::TEMPLATE_STEPS.with(|s| s.set(s.get() + 1));
         match text[i] {
             b'\\' => i += 2,
             b'`' => return i + 1,

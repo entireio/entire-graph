@@ -57,9 +57,6 @@ fn calls(files: &[(&str, &str)], language: &str, full: bool) -> Vec<String> {
 
 #[test]
 fn elixir_sibling_modules_and_precise_local_lines() {
-    if !crate::next::selected("Elixir") {
-        return;
-    }
     let src = r#"defmodule A do
   def go(x) do
     process(x)
@@ -96,9 +93,6 @@ end
 
 #[test]
 fn elixir_punctuation_current_module_and_overloads() {
-    if !crate::next::selected("Elixir") {
-        return;
-    }
     let src = r#"defmodule Foo do
   def get(x), do: x
   def get!(x), do: x
@@ -130,9 +124,6 @@ end
 
 #[test]
 fn erlang_remote_capture_and_recursion_observe_arity() {
-    if !crate::next::selected("Erlang") {
-        return;
-    }
     let srv = r#"-module(srv).
 -export([start/0, sum/1]).
 -define(MAX, 3).

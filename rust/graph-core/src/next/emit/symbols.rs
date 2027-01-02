@@ -445,3 +445,135 @@ pub(crate) fn syntax_only(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cpp_specialization_aliases_do_not_rekey_the_container_or_its_members() {
+        let file = File {
+            language: "C".into(),
+            path: "fmt.h".into(),
+            ..Default::default()
+        };
+        let class = Entity {
+            kind: "struct".into(),
+            name: "formatter".into(),
+            signature: "struct formatter<const detail::join_view<It, Char>&, Char> {".into(),
+            start_line: 1,
+            end_line: 8,
+            ..Default::default()
+        };
+        let member = Entity {
+            kind: "method".into(),
+            name: "formatter.parse".into(),
+            start_line: 2,
+            end_line: 4,
+            ..Default::default()
+        };
+        let records = records("local/test", &file, vec![class, member]);
+        assert_eq!(records[0].id, "local/test:C:fmt.h:struct:formatter");
+        assert_eq!(
+            records[0].aliases.as_ref(),
+            ["join_view", "formatter<join_view>"]
+        );
+        assert_eq!(records[1].aliases, records[0].aliases);
+        assert_eq!(records[1].container_id, records[0].id);
+        for signature in [
+            "struct formatter<T, Char>",
+            "struct formatter : detail::fallback_formatter<T, Char>",
+            "struct formatter<formatter>",
+            "struct formatter<num",
+        ] {
+            let decl = Entity {
+                kind: "struct".into(),
+                name: "formatter".into(),
+                signature: signature.into(),
+                ..Default::default()
+            };
+            let symbols = super::records("local/test", &file, vec![decl]);
+            assert!(symbols[0].aliases.is_empty(), "{signature}");
+        }
+    }
+
+    #[test]
+    fn shares_file_and_parent_strings_without_changing_symbol_bytes() {
+        let file = File {
+            language: "Go".into(),
+            path: "pkg/a.go".into(),
+            ..Default::default()
+        };
+        let entity = |kind: &str, name: &str| Entity {
+            kind: kind.into(),
+            name: name.into(),
+            body_hash: "hash".into(),
+            ..Default::default()
+        };
+        let mut rows = records(
+            "repo",
+            &file,
+            vec![
+                entity("struct", "A"),
+                entity("field", "A.x"),
+                entity("field", "A.y"),
+            ],
+        );
+        let (x, y) = (&rows[1], &rows[2]);
+        for (a, b) in [
+            (&x.file_path, &y.file_path),
+            (&x.kind, &y.kind),
+            (&x.language, &y.language),
+            (&x.container_id, &y.container_id),
+        ] {
+            assert!(!a.is_empty());
+            assert!(std::ptr::eq(a.as_str(), b.as_str()));
+        }
+        assert_eq!(
+            serde_json::to_string(&rows[0]).unwrap(),
+            r#"{"record_type":"symbol","id":"repo:Go:pkg/a.go:struct:A","stable_id_version":"compound-v1","kind":"struct","name":"A","qualified_name":"A","file_path":"pkg/a.go","start_line":0,"end_line":0,"signature":"","body_hash":"hash","language":"Go"}"#
+        );
+        rows[1].aliases = [rows[1].aliases.to_vec(), vec!["alias".to_owned()]]
+            .concat()
+            .into_boxed_slice();
+        assert_eq!(
+            serde_json::to_string(&rows[1]).unwrap(),
+            r#"{"record_type":"symbol","id":"repo:Go:pkg/a.go:field:A.x","stable_id_version":"compound-v1","kind":"field","name":"x","qualified_name":"A.x","file_path":"pkg/a.go","start_line":0,"end_line":0,"signature":"","body_hash":"hash","language":"Go","container_id":"repo:Go:pkg/a.go:struct:A","aliases":["alias"]}"#
+        );
+        rows[1].release_wire_fields();
+        assert!(rows[1].body_hash.is_empty() && rows[1].aliases.is_empty());
+        assert_eq!(rows[1].container_id, rows[0].id);
+    }
+
+    #[test]
+    fn overloads_and_nested() {
+        let file = File {
+            language: "TypeScript".into(),
+            path: "a.ts".into(),
+            ..Default::default()
+        };
+        let mut e = Entity {
+            kind: "function".into(),
+            name: "fn".into(),
+            start_line: 1,
+            end_line: 1,
+            bodyless: true,
+            ..Default::default()
+        };
+        let first = e.clone();
+        e.bodyless = false;
+        e.end_line = 10;
+        let inner = Entity {
+            name: "inside".into(),
+            start_line: 2,
+            end_line: 3,
+            ..e.clone()
+        };
+        let out = records("local/test", &file, vec![first, e, inner]);
+        assert!(out[0].id.ends_with("#sig:e3b0c44298fc1c14"));
+        assert_eq!(out[1].id, "local/test:TypeScript:a.ts:function:fn");
+        assert_eq!(out[2].container_id, out[1].id);
+    }
+}
+
+#[cfg(test)]
+pub(crate) use crate::next::structural;

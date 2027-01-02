@@ -73,9 +73,7 @@ func TestFastProfileKeepsOnlyTestScopeMarkers(t *testing.T) {
 }
 
 func TestFastJavaScriptValueReferences(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("JavaScript value references require the Rust companion")
-	}
+
 	fast := resolveProfile(ProfileFast)
 	for _, tc := range []struct {
 		path string

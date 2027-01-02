@@ -65,14 +65,8 @@ fn prepare(src: &[u8]) -> (Vec<u8>, Vec<u8>, bool) {
             }
         }
     }
-    let descriptors = crate::next::use_family("Protocol Buffers");
-    if !legacy && !descriptors {
-        return (entity, masked, syntax.is_none());
-    }
     let structure = crate::c::strip(&entity);
-    if descriptors {
-        descriptor_clauses(&entity, &structure, &mut masked, legacy);
-    }
+    descriptor_clauses(&entity, &structure, &mut masked, legacy);
     if legacy {
         for m in LABEL.find_iter(&structure) {
             masked[m.range()].copy_from_slice(b"repeated");
@@ -219,4 +213,22 @@ message Value {}"#;
         .any(|e| e.name == "Schema.Mode" && e.start_line == 7));
     let bad = br#"syntax = "proto2"; message X { extensions 5 to ; }"#;
     assert!(!parse("bad.proto", bad).failures.is_empty());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn synthetic_declaration_does_not_move_nested_symbols() {
+        let p = parse(
+            "api.proto",
+            b"message Outer {\n message Inner { required string name = 1; }\n}\n",
+        );
+        assert!(p.failures.is_empty(), "{:?}", p.failures);
+        assert_eq!(p.entities.len(), 2);
+        assert_eq!(
+            (&*p.entities[1].name, p.entities[1].start_line),
+            ("Outer.Inner", 2)
+        );
+    }
 }

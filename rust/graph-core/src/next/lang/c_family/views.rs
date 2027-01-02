@@ -29,6 +29,13 @@ impl Views {
     }
 
     pub(super) fn tree(&self, file: &File, cpp: bool) -> Option<&Tree> {
+        #[cfg(test)]
+        {
+            PROBES.set(PROBES.get() + 1);
+            if REFUSE_TREE.get() == Some(cpp) {
+                return None;
+            }
+        }
         let slot = if cpp { &self.cpp } else { &self.c };
         slot.get_or_init(|| {
             let projected = cpp
@@ -121,4 +128,10 @@ pub(super) fn read(src: &[u8], cpp: bool, project: Option<&[u8]>, raw: bool) -> 
         original,
         directives: source_tree.filter(|_| raw),
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static REFUSE_TREE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    pub(super) static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

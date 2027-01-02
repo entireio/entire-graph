@@ -10,6 +10,7 @@ from unittest import TestCase, main, mock
 import compare
 
 from gate import (
+    REFERENCE_COMMIT,
     check_profile,
     check_repositories,
     load_ledger,
@@ -17,6 +18,7 @@ from gate import (
     repository_key,
     selector_keys,
 )
+from repos import environment
 from summary import PROFILES, STAGES, events
 from summary_test import stream
 
@@ -51,15 +53,30 @@ class ReplayParts(TestCase):
             caller = Path(directory).resolve()
             worker = caller / "worker"
             worker.touch()
+            (caller / "replay").touch()
+            (caller / "standalone-graph").touch()
             previous = Path.cwd()
             try:
                 os.chdir(caller)
-                with mock.patch.object(sys, "argv", ["compare", "--worker", "worker", "--core", "worker",
+                with mock.patch.object(sys, "argv", ["compare", "--reference", ".", "--worker", "worker", "--core", "worker",
                                                     "--output", "out", "--input", "corpus"]), \
                      mock.patch.object(compare, "corpus", return_value=[{"id": "one"}]), \
+                     mock.patch.object(compare.subprocess, "Popen") as start, \
                      mock.patch.object(compare.subprocess, "run") as run:
+                    child = start.return_value.__enter__.return_value
+                    child.wait.return_value = 0
                     compare.main()
-                self.assertEqual([call.args[0] for call in run.call_args_list], [[worker]])
+                start.assert_called_once()
+                self.assertEqual(start.call_args.args[0], [caller / "replay", "--reference"])
+                self.assertEqual(start.call_args.kwargs["env"]["ENTIRE_GRAPH_RUST_BINARY"],
+                                 str(caller / "standalone-graph"))
+                self.assertIs(start.call_args.kwargs["stdin"], start.call_args.kwargs["stdout"])
+                run.assert_called_once()
+                fd, = run.call_args.kwargs["pass_fds"]
+                self.assertGreaterEqual(fd, 0)
+                self.assertEqual(run.call_args.args[0], [worker, "--reference-fd", str(fd)])
+                self.assertEqual(run.call_args.kwargs["env"]["ENTIRE_GRAPH_RUST_BINARY"], str(worker))
+                child.wait.assert_called_once_with()
                 self.assertTrue((caller / "out/complete").exists())
             finally:
                 os.chdir(previous)
@@ -110,15 +127,42 @@ class Ledger(TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected"):
                 check_profile(entry, {"python"}, reviewed)
 
+    def test_explicit_replay_routes_preserve_legacy_reference_keys(self):
+        with mock.patch.dict(os.environ, ENTIRE_GRAPH_NEXT="python"):
+            for route in ("off", "all"):
+                env = environment(Path("."), "companion", route)
+                self.assertEqual(env["ENTIRE_GRAPH_NEXT"], route)
+
+        entry = sample()
+        entry["Selectors"]["fresh"]["python"] = "unset"
+        keys, selectors = review(entry)
+        self.assertEqual(selectors["fresh"]["python"], "unset")
+        check_profile(entry, {"python"}, (keys, selectors))
+        entry["Cached"]["unset-warm"] = entry["Runs"]["fresh"]
+        with self.assertRaisesRegex(ValueError, "unset-warm.*ENTIRE_GRAPH_NEXT=off"):
+            check_profile(entry, {"python"}, (keys, selectors))
+
     def test_no_selector_or_cache_escape(self):
         entry = sample()
         reviewed = review(entry)
         entry["Selectors"]["fresh"]["python"] = "unset"
-        with self.assertRaisesRegex(ValueError, "selectors"):
+        with self.assertRaisesRegex(ValueError, "selectors.*unset.*ENTIRE_GRAPH_NEXT=off"):
             check_profile(entry, {"python"}, reviewed)
         entry["Cached"]["all-edit"] = entry["Runs"]["fresh"]
         with self.assertRaisesRegex(ValueError, "cache differ"):
             check_profile(entry, {"python"}, reviewed)
+
+    def test_independent_reference_keeps_reviewed_events(self):
+        entry = sample()
+        expected = review(entry)
+        entry["Reference"] = REFERENCE_COMMIT
+        with self.assertRaisesRegex(ValueError, "invalid reference"):
+            check_profile(entry, {"python"}, expected)
+        del entry["Selectors"]
+        check_profile(entry, {"python"}, expected)
+        entry["Reference"] = "candidate"
+        with self.assertRaisesRegex(ValueError, "invalid reference"):
+            check_profile(entry, {"python"}, expected)
 
     def test_stale_selectors(self):
         entry = sample()

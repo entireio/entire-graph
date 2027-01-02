@@ -1,4 +1,2 @@
-Try the experimental Rust graph engine by setting `ENTIRE_GRAPH_NEXT=all`
-or select specific language families with a comma-separated list such as
-`ENTIRE_GRAPH_NEXT=go,python`. Leave the variable unset to keep using the
-default engine.
+The new Rust graph core shares language analysis across the command line,
+background service and parser workers. All 66 languages use it automatically.

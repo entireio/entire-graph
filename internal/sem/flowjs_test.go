@@ -2,7 +2,6 @@ package sem
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -85,7 +84,7 @@ export default beginWork;
 // (facebook/react lost beginWork, createContext, forwardRef, ...). The
 // language label must stay "JavaScript".
 func TestTreeSitterParserFlowTypedJavaScript(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("ReactFiberBeginWork.js", flowTypedJavaScriptSample)
+	entities, language, status := fixtureParser{}.ParseWithStatus("ReactFiberBeginWork.js", flowTypedJavaScriptSample)
 	if language != "JavaScript" {
 		t.Fatalf("language = %q, want JavaScript", language)
 	}
@@ -126,18 +125,6 @@ func TestTreeSitterParserFlowTypedJavaScript(t *testing.T) {
 	}
 }
 
-// The Flow mask must preserve every byte offset: same length, same line
-// structure, and no changes at all outside masked Flow-only constructs.
-func TestFlowJavaScriptMaskPositionPreserving(t *testing.T) {
-	masked := maskFlowJavaScriptUnsupportedSyntax(flowTypedJavaScriptSample)
-	if len(masked) != len(flowTypedJavaScriptSample) {
-		t.Fatalf("mask changed length: %d -> %d", len(flowTypedJavaScriptSample), len(masked))
-	}
-	if strings.Count(masked, "\n") != strings.Count(flowTypedJavaScriptSample, "\n") {
-		t.Fatalf("mask changed line count")
-	}
-}
-
 const plainJavaScriptSample = `import {helper} from './helper';
 
 export function renderApp(container, props) {
@@ -170,10 +157,8 @@ export default Store;
 // tree-sitter-javascript grammar, and must extract byte-identically to the
 // pre-routing behavior.
 func TestTreeSitterParserPlainJavaScriptUnchangedByFlowRouting(t *testing.T) {
-	if looksLikeFlowJavaScript(plainJavaScriptSample) {
-		t.Fatalf("plain JavaScript sniffed as Flow")
-	}
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("store.js", plainJavaScriptSample)
+
+	entities, language, status := fixtureParser{}.ParseWithStatus("store.js", plainJavaScriptSample)
 	if language != "JavaScript" {
 		t.Fatalf("language = %q, want JavaScript", language)
 	}
@@ -204,7 +189,7 @@ func TestTreeSitterParserPlainJavaScriptUnchangedByFlowRouting(t *testing.T) {
 	}
 	// The mask must be a no-op on plain JavaScript except for the arrow
 	// parameter rewrite, which never runs because the file is not routed.
-	again, _, _ := TreeSitterParser{}.ParseWithStatus("store.js", plainJavaScriptSample)
+	again, _, _ := fixtureParser{}.ParseWithStatus("store.js", plainJavaScriptSample)
 	if !reflect.DeepEqual(entities, again) {
 		t.Fatalf("plain JavaScript extraction not deterministic")
 	}
@@ -218,7 +203,7 @@ export function createRoot(container: Element): {render: () => void} {
   return {render: () => {}};
 }
 `
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("root.ts", tsSample)
+	entities, language, status := fixtureParser{}.ParseWithStatus("root.ts", tsSample)
 	if language != "TypeScript" {
 		t.Fatalf(".ts language = %q, want TypeScript", language)
 	}
@@ -239,7 +224,7 @@ export function createRoot(container: Element): {render: () => void} {
   return <div>{title}</div>;
 }
 `
-	entities, language, status = TreeSitterParser{}.ParseWithStatus("App.tsx", tsxSample)
+	entities, language, status = fixtureParser{}.ParseWithStatus("App.tsx", tsxSample)
 	if language != "TypeScript" {
 		t.Fatalf(".tsx language = %q, want TypeScript", language)
 	}
@@ -270,7 +255,7 @@ export function Banner(props: Props): React$Node {
   return <header>{props.title}</header>;
 }
 `
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("Banner.jsx", sample)
+	entities, language, status := fixtureParser{}.ParseWithStatus("Banner.jsx", sample)
 	if language != "JavaScript" {
 		t.Fatalf("language = %q, want JavaScript", language)
 	}

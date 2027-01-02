@@ -12,76 +12,60 @@ import (
 // each engine against its own expected output instead of relaxing parity.
 func TestPascalEngineSnapshots(t *testing.T) {
 	dir := filepath.Join("testdata", "langmatrix", "pascal")
-	for _, engine := range []string{"", "rust", "go"} {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			snap, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(snap.Header.PartialFailures) != 0 {
-				t.Fatalf("unexpected failures %v", snap.Header.PartialFailures)
-			}
-			if engine == "go" {
-				if len(snap.Files) != 3 || len(snap.Symbols) != 3 || snap.Header.LanguageTiers["Pascal"] != "inventory-only" || snap.Header.LanguageTiers["Puppet"] != "inventory-only" {
-					t.Fatalf("unexpected Go files %v, symbols %v, tiers %v", snap.Files, snap.Symbols, snap.Header.LanguageTiers)
-				}
-				for _, s := range snap.Symbols {
-					if s.Kind != "document" {
-						t.Errorf("Go symbol %s is not an inventory document", s.ID)
-					}
-				}
-				return
-			}
-			health := snap.Header.Completeness.Health
-			if snap.Header.LanguageTiers["Pascal"] != "semantic" || health.Status != "ok" || health.Languages["Pascal"].SourceFiles != 9 {
-				t.Fatalf("Rust tiers %v, health %+v", snap.Header.LanguageTiers, health)
-			}
-			// Check every advertised relation against real fixture evidence.
-			advertised := Capabilities().RelationSupportByLanguage["Pascal"]
-			for _, kind := range advertised {
-				if snap.Header.Completeness.Relations[kind] == 0 {
-					t.Errorf("advertised Pascal relation %q absent from fixture", kind)
-				}
-			}
-			for kind := range snap.Header.Completeness.Relations {
-				if !slices.Contains(advertised, kind) {
-					t.Errorf("missing Pascal capability %q", kind)
-				}
-			}
-			names := map[string]string{}
-			for _, f := range snap.Files {
-				names[f.ID] = f.Path
-			}
-			for _, s := range snap.Symbols {
-				names[s.ID] = s.QualifiedName
-			}
-			edges := map[string]bool{}
-			for _, r := range snap.Relations {
-				to, ok := names[r.ToID]
-				if !ok {
-					to = r.ToID
-				}
-				edges[names[r.FromID]+" "+r.Type+" "+to] = true
-			}
-			for _, want := range []string{
-				"Main.pas IMPORTS Services.pp", "Main.pas IMPORTS Metrics.pas", "Main.pas IMPORTS external:import:Vcl.Forms",
-				"Desk.dpr IMPORTS Main.pas", "TMain EXTENDS TBase", "TMain IMPLEMENTS IView",
-				"TMain.Click CALLS TService.Run", "TMain.Click CALLS TMain.Show", "TMain.Click CALLS Refresh", "TMain.Show CALLS Refresh",
-				"Mobile CALLS TService.Run", "Desk CALLS Refresh", "Refresh CALLS Value",
-				"MainForm USES_TYPE TMain", "MainForm CALLS TMain.Click", "OtherForm USES_TYPE TMain", "OtherForm CALLS TMain.Show",
-				"Extra.inc DEFINES Extra",
-			} {
-				if !edges[want] {
-					t.Errorf("missing %q from %v", want, edges)
-				}
-			}
-		})
+	snap, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Header.PartialFailures) != 0 {
+		t.Fatalf("unexpected failures %v", snap.Header.PartialFailures)
+	}
+
+	health := snap.Header.Completeness.Health
+	if snap.Header.LanguageTiers["Pascal"] != "semantic" || health.Status != "ok" || health.Languages["Pascal"].SourceFiles != 9 {
+		t.Fatalf("Rust tiers %v, health %+v", snap.Header.LanguageTiers, health)
+	}
+	// Check every advertised relation against real fixture evidence.
+	advertised := Capabilities().RelationSupportByLanguage["Pascal"]
+	for _, kind := range advertised {
+		if snap.Header.Completeness.Relations[kind] == 0 {
+			t.Errorf("advertised Pascal relation %q absent from fixture", kind)
+		}
+	}
+	for kind := range snap.Header.Completeness.Relations {
+		if !slices.Contains(advertised, kind) {
+			t.Errorf("missing Pascal capability %q", kind)
+		}
+	}
+	names := map[string]string{}
+	for _, f := range snap.Files {
+		names[f.ID] = f.Path
+	}
+	for _, s := range snap.Symbols {
+		names[s.ID] = s.QualifiedName
+	}
+	edges := map[string]bool{}
+	for _, r := range snap.Relations {
+		to, ok := names[r.ToID]
+		if !ok {
+			to = r.ToID
+		}
+		edges[names[r.FromID]+" "+r.Type+" "+to] = true
+	}
+	for _, want := range []string{
+		"Main.pas IMPORTS Services.pp", "Main.pas IMPORTS Metrics.pas", "Main.pas IMPORTS external:import:Vcl.Forms",
+		"Desk.dpr IMPORTS Main.pas", "TMain EXTENDS TBase", "TMain IMPLEMENTS IView",
+		"TMain.Click CALLS TService.Run", "TMain.Click CALLS TMain.Show", "TMain.Click CALLS Refresh", "TMain.Show CALLS Refresh",
+		"Mobile CALLS TService.Run", "Desk CALLS Refresh", "Refresh CALLS Value",
+		"MainForm USES_TYPE TMain", "MainForm CALLS TMain.Click", "OtherForm USES_TYPE TMain", "OtherForm CALLS TMain.Show",
+		"Extra.inc DEFINES Extra",
+	} {
+		if !edges[want] {
+			t.Errorf("missing %q from %v", want, edges)
+		}
 	}
 }
 
 func TestPascalChangeParserRouting(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	p, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +94,6 @@ func TestPascalChangeParserRouting(t *testing.T) {
 }
 
 func TestPascalSharedExtensions(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	dir := t.TempDir()
 	for path, src := range map[string]string{
 		"alias.pp":   "type UserId = String;",
@@ -135,7 +118,6 @@ func TestPascalSharedExtensions(t *testing.T) {
 }
 
 func TestPascalSkippedIncludes(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	for path, prefix := range map[string]string{
@@ -167,7 +149,6 @@ func TestPascalSkippedIncludes(t *testing.T) {
 }
 
 func TestPascalIncludeNeedsSourceEvidence(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	const path = "unknown.inc"
 	if _, ok := languageForPath(path); ok {
 		t.Fatal("a filename alone must not identify Pascal")
@@ -176,14 +157,13 @@ func TestPascalIncludeNeedsSourceEvidence(t *testing.T) {
 		read:     func(string) (string, bool) { return "", false },
 		oversize: func(string) (oversizeFile, bool) { return oversizeFile{Bytes: 2048}, true },
 	}
-	got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, path, true)
+	got := readProviderFile(t.Context(), sc, profileSpec{}, 64, 0, path)
 	if got.file != nil || len(got.failures) != 1 || got.failures[0].Code != "E_FILE_READ" {
 		t.Fatalf("unavailable prefix: file=%v failures=%v", got.file, got.failures)
 	}
 }
 
 func TestPascalIncludeDiffUsesCompanionClassification(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
@@ -234,7 +214,6 @@ func TestPascalIncludeDiffUsesCompanionClassification(t *testing.T) {
 }
 
 func TestPascalFormDiffSkipsOnlyAbsentSides(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")

@@ -28,14 +28,12 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: mergebasecompare collect|report|run|families [flags]")
+		fmt.Fprintln(os.Stderr, "usage: mergebasecompare collect|report|run [flags]")
 		return 2
 	}
 	var err error
 	code := 0
 	switch args[0] {
-	case "families":
-		code, err = familiesCommand(args[1:])
 	case "collect":
 		err = collectCommand(args[1:])
 	case "report":
@@ -43,7 +41,7 @@ func run(args []string) int {
 	case "run":
 		code, err = runCommand(args[1:])
 	default:
-		err = fmt.Errorf("unknown command %q: want collect, report, run or families", args[0])
+		err = fmt.Errorf("unknown command %q: want collect, report or run", args[0])
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mergebasecompare:", err)

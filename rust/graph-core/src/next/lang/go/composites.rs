@@ -177,3 +177,7 @@ impl<'a> Index<'a> {
         result
     }
 }
+
+#[cfg(test)]
+#[path = "../../../edges/full_go/composites/tests.rs"]
+mod tests;

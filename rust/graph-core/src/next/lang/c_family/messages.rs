@@ -183,11 +183,8 @@ impl<'a> Methods<'a> {
         }
         // Declarations answer sends only when that side has no definition.
         // Keep competing definitions for the usual ambiguity checks.
-        let factories =
-            crate::next::selected("Objective-C") || crate::next::selected("Objective-C++");
         for (&name, candidates) in &mut out.methods {
-            if factories
-                && !name.contains(':')
+            if !name.contains(':')
                 && returns_instance(
                     candidates
                         .iter()
@@ -336,7 +333,7 @@ impl Calls<'_> {
                         "message to self resolved to the enclosing class",
                     )
                 }
-                Receiver::Allocated(name) if crate::next::selected(&from.language) => {
+                Receiver::Allocated(name) if crate::next::registered(&from.language) => {
                     let class = match name.as_str() {
                         "self" | "self.class" => {
                             let Some((class, side)) = facts.method(at) else {
@@ -362,7 +359,7 @@ impl Calls<'_> {
                         "instance message to the result of a class allocation",
                     )
                 }
-                Receiver::Factory(name, selector) if crate::next::selected(&from.language) => {
+                Receiver::Factory(name, selector) if crate::next::registered(&from.language) => {
                     if facts.binding(name, at).is_some()
                         || !idx.objc.classes.contains(name.as_str())
                         || !idx
@@ -379,7 +376,7 @@ impl Calls<'_> {
                         "message to an instance returned by a class method",
                     )
                 }
-                Receiver::Super if crate::next::selected(&from.language) => {
+                Receiver::Super if crate::next::registered(&from.language) => {
                     let Some((class, side)) = facts.method(at) else {
                         continue;
                     };
@@ -393,7 +390,7 @@ impl Calls<'_> {
                         "message to super resolved from the direct superclass",
                     )
                 }
-                Receiver::SelfClass if crate::next::selected(&from.language) => {
+                Receiver::SelfClass if crate::next::registered(&from.language) => {
                     let Some((class, _)) = facts.method(at) else {
                         continue;
                     };
@@ -487,4 +484,617 @@ fn objc_factory_requires_an_explicit_instancetype_contract() {
     assert!(!returns_instance(
         [("- (instancetype)shared", true)].into_iter()
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{File, Inventory};
+
+    /// The CALLS edges between the given files' symbols, by qualified name
+    /// and, for a method, its side.
+    fn calls(files: &[(&str, &str)]) -> Vec<(String, String)> {
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            full: true,
+            files: files
+                .iter()
+                .map(|(path, text)| File {
+                    path: (*path).into(),
+                    language: if path.ends_with(".swift") {
+                        "Swift"
+                    } else {
+                        "Objective-C"
+                    }
+                    .into(),
+                    content: text.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let names: std::collections::HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| {
+                let side = match s.kind.as_str() {
+                    _ if s.language != "Objective-C" => "",
+                    "method" if super::class_method(s) => "+",
+                    "method" => "-",
+                    _ => "",
+                };
+                (s.id.clone(), format!("{side}{}", s.qualified_name))
+            })
+            .collect();
+        let mut out = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                if let (Some(from), Some(to)) = (names.get(&r.from_id), names.get(&r.to_id)) {
+                    out.push((from.clone(), to.clone()));
+                }
+            }
+        });
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn pairs(want: &[(&str, &str)]) -> Vec<(String, String)> {
+        let mut want: Vec<_> = want
+            .iter()
+            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .collect();
+        want.sort();
+        want
+    }
+
+    const ONE_FILE: &str = "#import <Foundation/Foundation.h>
+@interface Cache : NSObject
+@end
+@implementation Cache
+- (void)refresh { }
++ (void)refresh { }
+- (void)moveLayout:(int)a intoGroupType:(int)b {}
+- (void)moveLayout:(int)a intoOther:(int)b {}
+- (void)rec { [self rec]; }
+@end
+void classSend(void) { [Cache refresh]; }
+void instSend(Cache *c) { [c refresh]; }
+void selA(Cache *c) { [c moveLayout:1 intoGroupType:2]; }
+void selB(Cache *c) { [c moveLayout:1 intoOther:2]; }
+";
+
+    #[test]
+    fn sends_bind_by_side_and_full_selector_in_one_file() {
+        assert_eq!(
+            calls(&[("C.m", ONE_FILE)]),
+            pairs(&[
+                ("classSend", "+Cache.refresh"),
+                ("instSend", "-Cache.refresh"),
+                ("selA", "-Cache.moveLayout:intoGroupType:"),
+                ("selB", "-Cache.moveLayout:intoOther:"),
+            ])
+        );
+    }
+
+    #[test]
+    fn sends_bind_to_declarations_without_borrowing_protocol_requirements() {
+        let header = "EXPOSE(Thing)\n@interface Thing\n- (int)value renamed(value());\n+ (int)value;\n- (int)add:(int)x to:(int)y renamed(add(_:to:));\n@end\n@protocol Thing\n- (int)missing;\n@end\n";
+        let user = "#import \"Thing.h\"\nint use(Thing *t) { [t missing]; return [t value] + [Thing value] + [t add:1 to:2]; }\n";
+        assert_eq!(
+            calls(&[("Thing.h", header), ("Use.m", user)]),
+            pairs(&[
+                ("use", "-Thing.value"),
+                ("use", "+Thing.value"),
+                ("use", "-Thing.add:to:")
+            ])
+        );
+    }
+
+    #[test]
+    fn sends_bind_to_conditional_header_declarations() {
+        assert_eq!(
+            calls(&[
+                (
+                    "Thing.h",
+                    "@interface Thing\n#if TARGET_OS_IOS\n- (void)bar;\n#endif\n@end\n"
+                ),
+                (
+                    "Use.m",
+                    "#import \"Thing.h\"\nvoid use(Thing *t) { [t bar]; }\n"
+                ),
+            ]),
+            pairs(&[("use", "-Thing.bar")])
+        );
+    }
+
+    #[test]
+    fn sends_bind_across_a_header_and_an_implementation() {
+        let header = "#import <Foundation/Foundation.h>
+@interface Cache : NSObject
++ (void)refresh;
+- (void)refresh;
+- (void)moveLayout:(int)a intoGroupType:(int)b;
+- (void)moveLayout:(int)a intoOther:(int)b;
+@end
+@interface Sub : Cache
+@end
+";
+        let implementation = "#import \"Cache.h\"
+void classHelper(void) {}
+void instHelper(void) {}
+@implementation Cache
+- (void)refresh { instHelper(); }
++ (void)refresh { classHelper(); }
+- (void)moveLayout:(int)a intoGroupType:(int)b {}
+- (void)moveLayout:(int)a intoOther:(int)b {}
+@end
+void user(Cache *c) { [Cache refresh]; [c refresh]; }
+";
+        let user = "#import \"Cache.h\"
+void selA(Cache *c) { [c moveLayout:1 intoGroupType:2]; }
+void selB(Cache *c) { [c moveLayout:1 intoOther:2]; }
+void inherited(Sub *s) { [s refresh]; [Sub refresh]; }
+";
+        assert_eq!(
+            calls(&[
+                ("Cache.h", header),
+                ("Cache.m", implementation),
+                ("Use.m", user)
+            ]),
+            pairs(&[
+                ("+Cache.refresh", "classHelper"),
+                ("-Cache.refresh", "instHelper"),
+                ("user", "+Cache.refresh"),
+                ("user", "-Cache.refresh"),
+                ("selA", "-Cache.moveLayout:intoGroupType:"),
+                ("selB", "-Cache.moveLayout:intoOther:"),
+                ("inherited", "-Cache.refresh"),
+                ("inherited", "+Cache.refresh"),
+            ])
+        );
+    }
+
+    #[test]
+    fn self_binds_on_the_side_of_the_enclosing_method() {
+        let src = "@implementation Cache
+- (void)reload { }
++ (void)reload { }
+- (void)instance { [self reload]; }
++ (void)shared { [self reload]; }
+@end
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[
+                ("-Cache.instance", "-Cache.reload"),
+                ("+Cache.shared", "+Cache.reload"),
+            ])
+        );
+    }
+
+    #[test]
+    fn undecidable_receivers_and_missing_sides_get_no_edge() {
+        let src = "@implementation Cache
+- (void)onlyInstance { }
++ (void)onlyClass { }
+- (void)go { [super onlyInstance]; }
+@end
+void wrongSide(Cache *c) { [Cache onlyInstance]; [c onlyClass]; }
+void untyped(id o) { [o onlyInstance]; }
+void shadowed(void) { NSString *Cache = nil; [Cache onlyClass]; }
+void unknownClass(void) { [Other onlyClass]; }
+void chained(void) { [[Cache alloc] onlyInstance]; }
+void prefix(Cache *c) { [c onlyInstance:1]; }
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[("chained", "-Cache.onlyInstance")])
+        );
+    }
+
+    #[test]
+    fn comments_inside_a_send_or_a_selector_do_not_hide_it() {
+        let src = "@implementation Cache
+- (void)refresh { }
+- (void)move:(int)a /* first */ to:(int)b { }
+@end
+void user(Cache *c) { [c /* why */ refresh]; [/* who */ c move:1 /* then */ to:2]; }
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[("user", "-Cache.refresh"), ("user", "-Cache.move:to:")])
+        );
+    }
+
+    #[test]
+    fn a_catch_parameter_is_bound_only_in_its_catch_body() {
+        let src = "@implementation Worker
+- (void)hit { }
+@end
+@implementation Wrong
+- (void)hit { }
+@end
+void inside(Worker *item) { @try { [item hit]; } @catch (Wrong *item) { [item hit]; } }
+void after(Worker *item) { @try { } @catch (Wrong *item) { } [item hit]; }
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[
+                ("inside", "-Worker.hit"),
+                ("inside", "-Wrong.hit"),
+                ("after", "-Worker.hit"),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_declaration_is_visible_in_its_own_initializer_and_a_loop_variable_only_in_its_body() {
+        let src = "@implementation Worker
+- (void)hit { }
+- (Worker *)items { return nil; }
+@end
+@implementation Wrong
+- (void)hit { }
+- (Wrong *)items { return nil; }
+@end
+void initializer(Worker *item) { Wrong *item = [item hit]; }
+void later(Worker *item) { Wrong *other = nil, *item = [other hit]; }
+void loop(Worker *item) { for (Wrong *item in [item items]) { [item hit]; } }
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[
+                ("initializer", "-Wrong.hit"),
+                ("later", "-Wrong.hit"),
+                ("loop", "-Worker.items"),
+                ("loop", "-Wrong.hit"),
+            ])
+        );
+    }
+
+    #[test]
+    fn an_unlabeled_part_after_an_identifier_argument_keeps_the_selector() {
+        let src = "@implementation Cache
+- (void)a:(int)x :(int)y { }
+@end
+void user(Cache *c, int x, int y) { [c a:x :y]; }
+";
+        assert_eq!(calls(&[("C.m", src)]), pairs(&[("user", "-Cache.a::")]));
+    }
+
+    #[test]
+    fn a_loop_variable_of_any_type_hides_an_outer_binding() {
+        let src = "@implementation Worker
+- (void)hit { }
+@end
+void untyped(Worker *item, id items) { for (id item in items) { [item hit]; } }
+void reused(Worker *item, id items) { for (item in items) { [item hit]; } }
+";
+        // An `id` element hides the typed parameter, so its send gets no
+        // edge; an element without a type is the parameter itself.
+        assert_eq!(calls(&[("C.m", src)]), pairs(&[("reused", "-Worker.hit")]));
+    }
+
+    #[test]
+    fn a_declaration_inside_a_preprocessor_conditional_outlives_it() {
+        let src = "@implementation Worker
+- (void)hit { }
+@end
+void conditional(void) {
+#if 1
+    Worker *item = nil;
+#endif
+    [item hit];
+}
+void otherwise(void) {
+#ifdef FAST
+    Worker *item = nil;
+#else
+    Worker *item = nil;
+#endif
+    [item hit];
+}
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[("conditional", "-Worker.hit"), ("otherwise", "-Worker.hit")])
+        );
+    }
+
+    #[test]
+    fn a_declaration_after_a_case_label_stays_visible_through_later_labels() {
+        let src = "@implementation Worker
+- (void)hit { }
+@end
+@implementation Wrong
+- (void)hit { }
+@end
+void cases(Worker *item, int n) { switch (n) { case 0:; Wrong *item = nil; case 1: [item hit]; } }
+void after(Worker *item, int n) { switch (n) { case 0: { Wrong *item = nil; } } [item hit]; }
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[("cases", "-Wrong.hit"), ("after", "-Worker.hit")])
+        );
+    }
+
+    const BRIDGE: &str = "import Foundation
+@objc class Bridge: NSObject {
+    @objc func run(_ a: Int, other b: Int) {}
+    @objc func load(x: Int) {}
+    @objc(custom:name:) func f(_ a: Int, b: Int) {}
+    @objc func put(_ a: Int) {}
+    @objc init(x: Int) {}
+    @objc func move(_ a: Int, to b: Int) {}
+    @objc static func refresh() {}
+    @objc func reload() {}
+    @objc func t() throws {}
+    @objc(fetch:error:) func fetch(_ a: Int) throws {}
+    @objc func wait() async {}
+    @objc func signIn() {}
+    @objc func keep(_ value: NSObject?) throws {}
+}
+class Hidden: NSObject {
+    func reload() {}
+    func plain(_ a: Int) {}
+}
+";
+
+    #[test]
+    fn a_send_to_swift_binds_only_by_the_full_selector_swift_derives() {
+        let user = "void sends(Bridge *s, Hidden *h, NSError **e) {
+    [s run:1 other:2];
+    [s loadWithX:3];
+    [s custom:1 name:2];
+    [s put:1];
+    [s initWithX:1];
+    [s move:1 to:2];
+    [Bridge refresh];
+    [s reload];
+    [s fetch:1 error:e];
+    [s tAndReturnError:e];
+    [s signIn];
+    [s keep:nil error:e];
+}
+void wrong(Bridge *s, Hidden *h, NSError **e) {
+    [s run:1 with:2];
+    [s load:3];
+    [s f:1 b:2];
+    [s init:1];
+    [s move:1];
+    [s refresh];
+    [Bridge reload];
+    [s t];
+    [s wait];
+    [s keep:nil];
+    [h reload];
+    [h plain:1];
+}
+";
+        assert_eq!(
+            calls(&[("Bridge.swift", BRIDGE), ("Use.m", user)]),
+            pairs(&[
+                ("sends", "Bridge.run"),
+                ("sends", "Bridge.load"),
+                ("sends", "Bridge.f"),
+                ("sends", "Bridge.put"),
+                ("sends", "Bridge.init"),
+                ("sends", "Bridge.move"),
+                ("sends", "Bridge.refresh"),
+                ("sends", "Bridge.reload"),
+                ("sends", "Bridge.fetch"),
+                ("sends", "Bridge.t"),
+                ("sends", "Bridge.signIn"),
+                ("sends", "Bridge.keep"),
+            ])
+        );
+    }
+
+    #[test]
+    fn sends_to_nested_swift_classes_use_their_exported_names() {
+        let swift = "import Foundation
+class Outer {
+    @objc(Bridge) class Bridge: NSObject {
+        @objc func run() {}
+        @objc static func ping() {}
+    }
+    @objc(Wire) class Adapter: NSObject {
+        @objc func open() {}
+    }
+    @objcMembers @objc(Door) class Implicit: NSObject {
+        func close() {}
+    }
+}";
+        let extra = "extension Outer.Adapter { @objc func load() {} }";
+        let user = "void use(Bridge *b, Wire *w, Door *i) {
+    [b run]; [Bridge ping]; [w open]; [w load]; [i close];
+}
+void wrong(Bridge *b, Adapter *a, Implicit *i) {
+    [i close]; [b ping]; [Bridge run]; [a open]; [a load];
+}";
+        let mut files = [
+            ("Main.swift", swift),
+            ("More.swift", extra),
+            ("Use.m", user),
+        ];
+        let want = pairs(&[
+            ("use", "Outer.Bridge.run"),
+            ("use", "Outer.Bridge.ping"),
+            ("use", "Outer.Adapter.open"),
+            ("use", "Outer.Adapter.load"),
+            ("use", "Outer.Implicit.close"),
+        ]);
+        assert_eq!(calls(&files), want);
+        files.reverse();
+        assert_eq!(calls(&files), want);
+    }
+
+    #[test]
+    fn members_of_an_objc_members_class_answer_their_derived_selector() {
+        let swift = "import Foundation
+@objcMembers class Bridge: NSObject {
+    func reload() {}
+    func load(x: Int) {}
+    private func secret() {}
+}
+class Plain: NSObject {
+    func reload() {}
+}
+";
+        let user = "void sends(Bridge *b) { [b reload]; [b loadWithX:1]; }
+void wrong(Bridge *b, Plain *p) { [b load:1]; [b secret]; [p reload]; }
+";
+        assert_eq!(
+            calls(&[("Bridge.swift", swift), ("Use.m", user)]),
+            pairs(&[("sends", "Bridge.reload"), ("sends", "Bridge.load")])
+        );
+    }
+
+    #[test]
+    fn swift_selectors_follow_the_naming_rule_or_the_explicit_name() {
+        use crate::syntax::objc::swift_selector;
+        let selector = |decl: &str| swift_selector(decl.as_bytes(), false);
+        assert_eq!(
+            selector("@objc func run(_ a: Int, other b: Int) {}"),
+            Some(("run:other:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func load(x: Int) {}"),
+            Some(("loadWithX:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc(custom:name:) func f(_ a: Int, b: Int) {}"),
+            Some(("custom:name:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc init(x: Int) {}"),
+            Some(("initWithX:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc init(_ x: Int) {}"),
+            Some(("init:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc static func refresh() {}"),
+            Some(("refresh".into(), true))
+        );
+        assert_eq!(
+            selector("@objc class func make() {}"),
+            Some(("make".into(), true))
+        );
+        assert_eq!(selector("func plain(_ a: Int) {}"), None);
+        assert_eq!(
+            selector("@objc func t() throws {}"),
+            Some(("tAndReturnError:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func load(_ a: Int) throws {}"),
+            Some(("load:error:".into(), false))
+        );
+        assert_eq!(selector("@objc func move(to x: Int) {}"), None);
+        assert_eq!(selector("@objc func update(with x: Int) {}"), None);
+        assert_eq!(selector("@objc func moveTo(x: Int) {}"), None);
+        // Without a first label the base name is kept as written.
+        assert_eq!(
+            selector("@objc func signIn() {}"),
+            Some(("signIn".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func scrollTo(_ x: Int) {}"),
+            Some(("scrollTo:".into(), false))
+        );
+        // A throwing method's error part goes before a trailing closure.
+        assert_eq!(
+            selector("@objc func run(_ value: Int, completion: @escaping () -> Void) throws {}"),
+            Some(("run:error:completion:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func go(_ c: @escaping () -> Void) throws {}"),
+            None
+        );
+        // An optional object is no closure: the error part goes at the end.
+        assert_eq!(
+            selector("@objc func load(_ value: NSObject?) throws {}"),
+            Some(("load:error:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func save(_ x: Int, name: String?) throws {}"),
+            Some(("save:name:error:".into(), false))
+        );
+        // An optional trailing closure is not derived.
+        assert_eq!(
+            selector("@objc func run(_ x: Int, done: (() -> Void)?) throws {}"),
+            None
+        );
+        assert_eq!(
+            selector("@objc func reloadData(x: Int) {}"),
+            Some(("reloadDataWithX:".into(), false))
+        );
+        // A member of an `@objcMembers` class needs no `@objc` of its own,
+        // unless it is private or `@nonobjc`.
+        assert_eq!(
+            swift_selector(b"func reload() {}", true),
+            Some(("reload".into(), false))
+        );
+        assert_eq!(swift_selector(b"private func reload() {}", true), None);
+        assert_eq!(swift_selector(b"@nonobjc func reload() {}", true), None);
+        assert_eq!(selector("@objc func wait() async {}"), None);
+    }
+
+    #[test]
+    fn a_file_whose_sends_cannot_be_parsed_in_time_reports_it_and_binds_none() {
+        let src = format!(
+            "@implementation Cache\n+ (void)refresh {{ }}\n@end\nvoid user(void) {{\n{}}}\n",
+            "[Cache refresh];\n".repeat(4000)
+        );
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            full: true,
+            files: vec![File {
+                path: "C.m".into(),
+                language: "Objective-C".into(),
+                content: src.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        inv.files[0].facts = None;
+        inv.scope_timeout = Some((1, "1µs".into()));
+        let mut sends = 0;
+        let failures = crate::edges::resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" && r.from_id.ends_with(":function:user") {
+                    sends += 1;
+                }
+            },
+            &Default::default(),
+            &Default::default(),
+        );
+        assert_eq!(sends, 0);
+        let failure = failures
+            .iter()
+            .find(|f| f.code == "E_PARSE_TIMEOUT" && f.file_path == "C.m")
+            .unwrap_or_else(|| panic!("{failures:?}"));
+        assert!(
+            failure
+                .effect_on_semantic_completeness
+                .contains("Objective-C message sends in this file get no edge"),
+            "{failure:?}"
+        );
+    }
+
+    #[test]
+    fn a_selector_two_files_implement_binds_only_to_the_callers_own() {
+        let a = "@implementation Cache\n+ (void)refresh { }\n@end\nvoid local(void) { [Cache refresh]; }\n";
+        let b = "@implementation Cache\n+ (void)refresh { }\n@end\n";
+        let user = "void other(void) { [Cache refresh]; }\n";
+        assert_eq!(
+            calls(&[("A.m", a), ("B.m", b), ("U.m", user)]),
+            pairs(&[("local", "+Cache.refresh")])
+        );
+    }
 }

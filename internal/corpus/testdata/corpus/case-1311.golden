@@ -1,4 +1,4 @@
-stats files=16 parsed=16 symbols=53 relations=120 partial_failures=0 completeness=ok
+stats files=16 parsed=16 symbols=54 relations=121 partial_failures=0 completeness=ok
 languages C#=semantic C++=semantic C=semantic Dart=semantic Go Module=inventory-only Go=semantic Java=semantic YAML=semantic
 file "c/main.c" C
 file "c/util.c" C
@@ -53,6 +53,7 @@ symbol Dart:dart/lib/widgets.dart:method:Button.Button 5-5 "Button(this.label)" 
 symbol Dart:dart/lib/widgets.dart:method:Button.build 7-7 "String build()" qualified "Button.build" in Dart:dart/lib/widgets.dart:class:Button
 symbol Dart:dart/lib/widgets.dart:type:Shout 9-9 "extension Shout on String"
 symbol Dart:dart/lib/widgets.dart:method:Shout.shout 9-9 "String shout()" qualified "Shout.shout" in Dart:dart/lib/widgets.dart:type:Shout
+symbol YAML:dart/pubspec.yaml:section:name 1-2 "section name"
 symbol Go Module:go/go.mod:module:ex 1-1 "module ex"
 symbol Go:go/main.go:function:main 5-8 "func main()"
 symbol Go:go/util/util.go:type:Store 3-3 "Store struct{ n int }"
@@ -148,6 +149,7 @@ DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:method:Shout.sh
 DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:method:Widget.build exact 1 file/symbol
 DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:trait:Loggable exact 1 file/symbol
 DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:type:Shout exact 1 file/symbol
+DEFINES file:dart/pubspec.yaml -> YAML:dart/pubspec.yaml:section:name exact 1 file/symbol
 DEFINES file:go/go.mod -> Go Module:go/go.mod:module:ex exact 1 file/symbol
 DEFINES file:go/main.go -> Go:go/main.go:function:main exact 1 file/symbol
 DEFINES file:go/util/util.go -> Go:go/util/util.go:field:Store.n exact 1 file/symbol
@@ -189,4 +191,4 @@ USES_TYPE C++:cpp/shape.hpp:method:geo.Shape.~Shape -> C++:cpp/shape.hpp:class:g
 USES_TYPE Go:go/util/util.go:function:NewStore -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
 USES_TYPE Go:go/util/util.go:method:Store.Read -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
 WRITES_FIELD Java:java/com/ex/Circle.java:method:Circle.Circle -> Java:java/com/ex/Circle.java:field:Circle.r type_inferred 0.9 file/symbol
-records sha256 19143c7b814673e46e3813d26d9740be1e5d62f33dd4356f8667cf2ae8cbf2ac
+records sha256 9bfd2bf1dee3147d1bfefa1ae427aeeecec4daff612197e2343cbdea1c331f58

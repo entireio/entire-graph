@@ -378,3 +378,73 @@ fn similarity_releases_sources_in_stable_page_order() {
     assert!(inv.files.iter().all(|f| f.content.capacity() == 0));
     assert_eq!(inv.files[0].symbols[0].id, "id128");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shingles_are_case_insensitive_and_ignore_literals_and_comments() {
+        assert_eq!(
+            signature("return sum(a,b) + helper(c) + 'note';"),
+            signature("return SUM(a,b) + helper(c) + 'X'; // noise")
+        );
+        assert!(signature("return x;").is_none());
+    }
+    #[test]
+    fn orders_endpoints_and_skips_overfull_buckets() {
+        let body = b"function a(v) { return combine(v, v) + helper(v); }";
+        let mut inv = Inventory::default();
+        for i in 0..65 {
+            inv.files.push(File {
+                path: format!("{i:02}"),
+                content: body.to_vec(),
+                symbols: vec![Symbol {
+                    id: format!("s{}", 100 - i),
+                    kind: "function".into(),
+                    start_line: 1,
+                    end_line: 1,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+        let mut rows = vec![];
+        resolve(&inv, &mut |r| rows.push(r));
+        assert!(rows.is_empty());
+        inv.files.truncate(2);
+        resolve(&inv, &mut |r| rows.push(r));
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].from_id < rows[0].to_id);
+        assert_eq!(rows[0].confidence, 1.);
+
+        // Owned input must emit the same pairs in the same order, including
+        // with unsorted, empty and ineligible files in the stream.
+        inv.files.push(File {
+            path: "middle".into(),
+            content: body.to_vec(),
+            symbols: vec![
+                Symbol {
+                    id: "another".into(),
+                    kind: "method".into(),
+                    start_line: 1,
+                    end_line: 1,
+                    ..Default::default()
+                },
+                Symbol::default(),
+            ],
+            ..Default::default()
+        });
+        inv.files.push(File::default());
+        inv.files.reverse();
+        rows.clear();
+        resolve(&inv, &mut |r| rows.push(r));
+        let mut owned = Vec::new();
+        inv.workers = 4;
+        resolve_owned(&mut inv, &mut |r| owned.push(r));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            serde_json::to_vec(&rows).unwrap(),
+            serde_json::to_vec(&owned).unwrap()
+        );
+    }
+}

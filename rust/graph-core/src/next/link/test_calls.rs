@@ -148,3 +148,92 @@ impl Calls {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{test_path, Calls, Relation, TEST_CALL};
+
+    fn call(from: &str, to: &str, resolution: &str) -> Relation {
+        Relation {
+            from_id: from.into(),
+            to_id: to.into(),
+            kind: "CALLS".into(),
+            resolution: resolution.into(),
+            target_kind: "symbol".into(),
+            ..Default::default()
+        }
+    }
+
+    // A test links what it calls through a resolved import, directly or
+    // through a helper of its own file; a Go test also what it calls in its
+    // own package. A call resolved by name only, a same-directory guess of
+    // another language, a self-call and a call of test code link nothing.
+    #[test]
+    fn observer_links_only_resolved_calls() {
+        let mut calls = Calls::default();
+        for (test, path) in [("go_test", "a_test.go"), ("py_test", "tests/test_a.py")] {
+            calls.ids.insert(test.into(), calls.entries.len() as u32);
+            calls.entries.push(super::Entry {
+                test: Some((path.into(), 1, 3)),
+                go: test == "go_test",
+                helper: false,
+            });
+        }
+        for name in ["helper", "fixture"] {
+            calls.ids.insert(name.into(), calls.entries.len() as u32);
+            calls.entries.push(super::Entry {
+                helper: name == "helper",
+                ..Default::default()
+            });
+        }
+        for r in [
+            call("py_test", "add", "import_resolved"),
+            call("py_test", "helper", "exact"),
+            call("helper", "mul", "import_resolved"),
+            call("py_test", "guess", "name_only"),
+            call("py_test", "near", "package"),
+            call("py_test", "fixture", "import_resolved"),
+            call("go_test", "sum", "package"),
+            call("other", "div", "import_resolved"),
+        ] {
+            calls.observe(&r);
+        }
+        let mut rows = vec![];
+        calls.finish(&mut |r| rows.push(r));
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                assert_eq!(
+                    (r.kind.as_str(), r.evidence[0].kind.as_str()),
+                    ("TESTS", TEST_CALL)
+                );
+                format!("{} {} {}", r.from_id, r.to_id, r.evidence[0].detail)
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "go_test sum direct",
+                "py_test add direct",
+                "py_test mul helper"
+            ]
+        );
+    }
+
+    #[test]
+    fn conventional_test_paths_match_the_host_rule() {
+        for path in [
+            "tests/test_math.py",
+            "pkg/calc_test.go",
+            "src/test/java/CalcTest.java",
+            "web/a.spec.ts",
+            "lib/x_spec.rb",
+            "CalcTests.cs",
+        ] {
+            assert!(test_path(path), "{path}");
+        }
+        for path in ["calc.go", "src/latest.py", "contest/app.py", "Testing.java"] {
+            assert!(!test_path(path), "{path}");
+        }
+    }
+}

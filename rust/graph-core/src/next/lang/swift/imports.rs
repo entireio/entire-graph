@@ -97,3 +97,35 @@ pub(super) fn exported_name(candidate: &Symbol) -> Option<&str> {
     }
     .then_some(candidate.name.as_str())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_exported_swift_names_are_visible() {
+        for (signature, exposed) in [
+            ("class Ledger", false),
+            ("class Ledger: NSObject", true),
+            (
+                "@available(iOS 15, *) @objc(Ledger) class Ledger: NSObject",
+                true,
+            ),
+            ("@objc(Other) class Ledger: NSObject", false),
+            ("@objc(2Ledger) class Ledger: NSObject", false),
+            ("@objc(Ledger:) class Ledger: NSObject", false),
+            (
+                "@available(*, message: \")\") @objcMembers class Ledger",
+                true,
+            ),
+            ("@unknown(x) @objc class Ledger: NSObject", false),
+        ] {
+            let candidate = Symbol {
+                name: "Ledger".into(),
+                kind: "class".into(),
+                signature: signature.into(),
+                ..Default::default()
+            };
+            assert_eq!(visible(&candidate), exposed, "{signature}");
+        }
+    }
+}

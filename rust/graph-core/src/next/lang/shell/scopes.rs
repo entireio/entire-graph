@@ -1149,6 +1149,8 @@ fn place_of(e: &Event) -> Place {
 // What every site of a file looks up, worked out once, so that deciding all
 // of them takes time in proportion to the file.
 struct Facts<'a> {
+    #[cfg(test)]
+    steps: std::cell::Cell<usize>,
     loops: &'a [Range<usize>],
     // Code the engine does not follow, or a redefined `dirname`, `pwd` or
     // `cd`, anywhere: then no form computes what it seems to.
@@ -1166,6 +1168,8 @@ struct Facts<'a> {
 impl<'a> Facts<'a> {
     fn new(events: &'a Events) -> Self {
         let mut facts = Facts {
+            #[cfg(test)]
+            steps: Default::default(),
             loops: &events.loops,
             blocked: false,
             moves: None,
@@ -1211,6 +1215,8 @@ impl<'a> Facts<'a> {
     // in the flow or, with `loops`, later in a loop around both.
     fn before(&self, a: Place, q: Place, loops: bool) -> bool {
         let looped = |a: usize, q: usize| {
+            #[cfg(test)]
+            self.steps.set(self.steps.get() + self.loops.len());
             loops && (self.loops.iter()).any(|l| l.start <= a && a <= l.end && l.contains(&q))
         };
         match (a, q) {
@@ -1224,6 +1230,8 @@ impl<'a> Facts<'a> {
     // `cd`, `pushd` or `popd`, in a child shell or not, or later in a loop
     // around `q`.
     fn moved(&self, q: Place) -> bool {
+        #[cfg(test)]
+        self.steps.set(self.steps.get() + self.looped_moves.len());
         match q {
             Place::Onward(_) => self.moves.is_some(),
             Place::At(q) => {
@@ -1236,6 +1244,8 @@ impl<'a> Facts<'a> {
     // The `source` commands that may run before `q`, which starts at `at`:
     // every one before it, and every one later in a loop around it.
     fn sources_before(&self, q: Place, at: usize) -> Vec<usize> {
+        #[cfg(test)]
+        self.steps.set(self.steps.get() + self.sources.len());
         (self.sources.iter().enumerate())
             .filter(|(_, (s, span))| !span.contains(&at) && self.before(*s, q, true))
             .map(|(i, _)| i)
@@ -1252,6 +1262,8 @@ impl<'a> Facts<'a> {
         let q = place(at, &e.scope);
         let on_name = || {
             let events = self.names.get(name).map_or(&[][..], Vec::as_slice);
+            #[cfg(test)]
+            self.steps.set(self.steps.get() + events.len());
             events.iter().copied()
         };
         let captures: Vec<_> = on_name()
@@ -1802,9 +1814,7 @@ fn own_dir(value: Node, src: &str) -> Option<Form> {
 /// options and escapes inside double quotes need different semantics.
 pub(super) fn compound_command(text: &str) -> Option<String> {
     // Bash and Zsh are opted in together through the shell family.
-    if !crate::next::use_family("Bash") {
-        return None;
-    }
+
     if !text.contains(['\\', '\'', '"']) {
         return None;
     }
@@ -1854,5 +1864,39 @@ fn shell_command_word_joins_only_proven_fragments() {
         r"'sou'rce",
     ] {
         assert_eq!(compound_command(source), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The work of deciding every site of a script with `functions`
+    // functions, each of which calls twenty others, moves and runs a
+    // sibling: the shape on which placing each body at its calls once grew
+    // faster than the file.
+    fn steps(functions: usize) -> usize {
+        let mut script = String::from("here=$(dirname \"$0\")\n");
+        for i in 0..functions {
+            let calls: Vec<_> = (1..=20)
+                .map(|k| format!("f{}", (i * 7 + k * 13) % functions))
+                .collect();
+            let calls = calls.join("; ");
+            script.push_str(&format!("f{i}() {{ {calls}; cd x; \"$here/b.sh\"; }}\n"));
+        }
+        for i in (0..functions).step_by(10) {
+            script.push_str(&format!("f{i}\n\"$here/b.sh\"\n"));
+        }
+        let events = Events::parse(&script).expect("the script parses");
+        let facts = Facts::new(&events);
+        let sites = events.evaluate(&facts);
+        assert_eq!(sites.len(), functions + functions / 10);
+        facts.steps.get()
+    }
+
+    #[test]
+    fn deciding_the_sites_grows_with_the_script() {
+        let (one, two) = (steps(500), steps(1000));
+        assert!(two <= 2 * one + one / 10, "{one} steps, then {two}");
     }
 }

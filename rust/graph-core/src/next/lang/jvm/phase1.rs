@@ -225,9 +225,6 @@ fn phase1_jvm_result_varargs() {
 
 #[test]
 fn phase1_jvm_annotation_element() {
-    if !crate::next::enabled() {
-        return;
-    }
     let edges = relations(&[(
         "ann.java",
         r#"@interface Spec {
@@ -241,7 +238,7 @@ class Reader {
 }"#,
     )]);
     let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
-    assert_eq!(has("CALLS", 8, 2), crate::next::selected("Java"));
+    assert!(has("CALLS", 8, 2));
 }
 
 #[test]
@@ -278,19 +275,15 @@ fun overloaded() { val Fallback = pick(1); Fallback.icon() }"#,
         ),
     ]);
     let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
-    let typed = crate::next::selected("Kotlin");
-    assert_eq!(has("CALLS", 5, 3), typed);
-    assert_eq!(has("CALLS", 5, 4), !typed);
-    assert_eq!(has("CALLS", 12, 2), typed);
-    assert_eq!(has("CALLS", 12, 5), !typed);
+    assert!(has("CALLS", 5, 3));
+    assert!(!has("CALLS", 5, 4));
+    assert!(has("CALLS", 12, 2));
+    assert!(!has("CALLS", 12, 5));
     assert!(has("CALLS", 15, 5));
 }
 
 #[test]
 fn phase1_jvm_nested_annotation_declarations() {
-    if !crate::next::selected("Java") {
-        return;
-    }
     let edges = relations(&[(
         "Outer.java",
         r#"@interface Outer {
@@ -316,9 +309,6 @@ class User {
 
 #[test]
 fn phase1_jvm_annotation_visibility() {
-    if !crate::next::selected("Java") {
-        return;
-    }
     let edges = relations(&[
         (
             "other/String.java",
@@ -366,11 +356,7 @@ public class $Guard {
         ),
     ]);
     let has = |kind: &str, from, to| edges.contains(&(kind.to_owned(), from, to));
-    assert_eq!(
-        has("IMPORTS", 1, 2),
-        crate::next::use_family("Java"),
-        "{edges:?}"
-    );
+    assert_eq!(has("IMPORTS", 1, 2), true, "{edges:?}");
 }
 
 #[test]
@@ -614,9 +600,6 @@ class Pipeline {
 
 #[test]
 fn phase1_jvm_annotation_classes() {
-    if !crate::next::selected("Java") {
-        return;
-    }
     let rows = relations(&[(
         "Example.java",
         r#"@interface Flag {
@@ -643,9 +626,6 @@ fn phase1_jvm_annotation_classes() {
 
 #[test]
 fn phase1_jvm_annotation_static_import() {
-    if !crate::next::selected("Java") {
-        return;
-    }
     let mut inv = Inventory {
         full: true,
         files: vec![File {

@@ -268,9 +268,9 @@ func HeadKeyWithoutGit(repo string, maxParseBytes int) (key string, unborn, ok b
 // full path. A release keys on the engine's name alone, as every cache key
 // does (see writeCacheEngine).
 func writeHeadEngineKey(hash io.Writer) bool {
-	if err := writeNextRoute(hash); err != nil {
-		return false
-	}
+	// The status shortcut has no inventory to scope revisions by language.
+	// Recheck the real index after an upgrade, even with an unchanged HEAD.
+	writeCacheKeyString(hash, "identity", IdentityRevision())
 	if writeExtensionAliasesKey(hash) != nil {
 		return false
 	}

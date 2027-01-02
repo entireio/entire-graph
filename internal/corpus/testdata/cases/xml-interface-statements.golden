@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=31 relations=55 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=34 relations=60 partial_failures=0 completeness=ok
 languages Java=semantic XML=inventory-only
 file "Entries.java" Java
 file "Other.java" Java
@@ -10,6 +10,7 @@ external external:config:xml/if config "xml/if"
 external external:config:xml/insert config "xml/insert"
 external external:config:xml/mapper config "xml/mapper"
 external external:config:xml/select config "xml/select"
+external external:config:xml/selectKey config "xml/selectKey"
 external external:config:xml/sql config "xml/sql"
 external external:config:xml/update config "xml/update"
 symbol Java:Entries.java:interface:Entries 2-10 "public interface Entries"
@@ -26,13 +27,15 @@ symbol Java:Other.java:method:Entries.save 4-4 "int save(String label)" qualifie
 symbol Java:Other.java:class:Store 6-8 "class Store"
 symbol Java:Other.java:method:Store.reserve 7-7 "int reserve()" qualified "Store.reserve" in Java:Other.java:class:Store
 symbol XML:entries.xml:element:mapper 2-2 "xml element mapper"
-symbol XML:entries.xml:element:select 3-3 "xml element select"
 symbol XML:entries.xml:element:sql 4-4 "xml element sql"
+symbol XML:entries.xml:element:select 5-5 "xml element select"
 symbol XML:entries.xml:element:if 6-6 "xml element if"
 symbol XML:entries.xml:element:insert 7-7 "xml element insert"
+symbol XML:entries.xml:element:selectKey 7-7 "xml element selectKey"
 symbol XML:entries.xml:element:update 8-8 "xml element update"
 symbol XML:entries.xml:element:delete 9-9 "xml element delete"
 symbol XML:entries.xml:statement:catalog.Entries.find 5-6 "xml select catalog.Entries.find" qualified "catalog.Entries.find"
+symbol XML:entries.xml:statement:catalog.Entries.save!selectKey 7-7 "xml selectKey catalog.Entries.save!selectKey" qualified "catalog.Entries.save!selectKey"
 symbol XML:entries.xml:statement:catalog.Entries.save 7-7 "xml insert catalog.Entries.save" qualified "catalog.Entries.save"
 symbol XML:entries.xml:statement:catalog.Entries.change 8-8 "xml update catalog.Entries.change" qualified "catalog.Entries.change"
 symbol XML:entries.xml:statement:catalog.Entries.remove 9-9 "xml delete catalog.Entries.remove" qualified "catalog.Entries.remove"
@@ -42,11 +45,13 @@ symbol XML:other.xml:element:mapper 1-1 "xml element mapper"
 symbol XML:other.xml:element:select 2-2 "xml element select"
 symbol XML:other.xml:statement:archive.Store.reserve 2-2 "xml select archive.Store.reserve" qualified "archive.Store.reserve"
 symbol XML:unknown.xml:element:mapper 1-1 "xml element mapper"
+symbol XML:unknown.xml:element:select 1-1 "xml element select"
 symbol XML:unknown.xml:statement:missing.Entries.find 1-1 "xml select missing.Entries.find" qualified "missing.Entries.find"
 CONFIGURES XML:entries.xml:element:delete -> external:config:xml/delete pattern 0.65 external/config
 CONFIGURES XML:entries.xml:element:if -> external:config:xml/if pattern 0.65 external/config
 CONFIGURES XML:entries.xml:element:insert -> external:config:xml/insert pattern 0.65 external/config
 CONFIGURES XML:entries.xml:element:mapper -> external:config:xml/mapper pattern 0.65 external/config
+CONFIGURES XML:entries.xml:element:selectKey -> external:config:xml/selectKey pattern 0.65 external/config
 CONFIGURES XML:entries.xml:element:select -> external:config:xml/select pattern 0.65 external/config
 CONFIGURES XML:entries.xml:element:sql -> external:config:xml/sql pattern 0.65 external/config
 CONFIGURES XML:entries.xml:element:update -> external:config:xml/update pattern 0.65 external/config
@@ -57,6 +62,7 @@ CONFIGURES XML:entries.xml:statement:catalog.Entries.save -> Java:Entries.java:m
 CONFIGURES XML:other.xml:element:mapper -> external:config:xml/mapper pattern 0.65 external/config
 CONFIGURES XML:other.xml:element:select -> external:config:xml/select pattern 0.65 external/config
 CONFIGURES XML:unknown.xml:element:mapper -> external:config:xml/mapper pattern 0.65 external/config
+CONFIGURES XML:unknown.xml:element:select -> external:config:xml/select pattern 0.65 external/config
 CONTAINS Java:Entries.java:interface:Entries -> Java:Entries.java:method:Entries.change exact 1 file/symbol
 CONTAINS Java:Entries.java:interface:Entries -> Java:Entries.java:method:Entries.find exact 1 file/symbol
 CONTAINS Java:Entries.java:interface:Entries -> Java:Entries.java:method:Entries.lookup#sig:b238091a6058fdd4 exact 1 file/symbol
@@ -85,6 +91,7 @@ DEFINES file:entries.xml -> XML:entries.xml:element:if exact 1 file/symbol
 DEFINES file:entries.xml -> XML:entries.xml:element:insert exact 1 file/symbol
 DEFINES file:entries.xml -> XML:entries.xml:element:mapper exact 1 file/symbol
 DEFINES file:entries.xml -> XML:entries.xml:element:select exact 1 file/symbol
+DEFINES file:entries.xml -> XML:entries.xml:element:selectKey exact 1 file/symbol
 DEFINES file:entries.xml -> XML:entries.xml:element:sql exact 1 file/symbol
 DEFINES file:entries.xml -> XML:entries.xml:element:update exact 1 file/symbol
 DEFINES file:entries.xml -> XML:entries.xml:statement:catalog.Entries.change exact 1 file/symbol
@@ -92,10 +99,12 @@ DEFINES file:entries.xml -> XML:entries.xml:statement:catalog.Entries.find exact
 DEFINES file:entries.xml -> XML:entries.xml:statement:catalog.Entries.lookup exact 1 file/symbol
 DEFINES file:entries.xml -> XML:entries.xml:statement:catalog.Entries.remove exact 1 file/symbol
 DEFINES file:entries.xml -> XML:entries.xml:statement:catalog.Entries.save exact 1 file/symbol
+DEFINES file:entries.xml -> XML:entries.xml:statement:catalog.Entries.save!selectKey exact 1 file/symbol
 DEFINES file:entries.xml -> XML:entries.xml:statement:catalog.Entries.unknown exact 1 file/symbol
 DEFINES file:other.xml -> XML:other.xml:element:mapper exact 1 file/symbol
 DEFINES file:other.xml -> XML:other.xml:element:select exact 1 file/symbol
 DEFINES file:other.xml -> XML:other.xml:statement:archive.Store.reserve exact 1 file/symbol
 DEFINES file:unknown.xml -> XML:unknown.xml:element:mapper exact 1 file/symbol
+DEFINES file:unknown.xml -> XML:unknown.xml:element:select exact 1 file/symbol
 DEFINES file:unknown.xml -> XML:unknown.xml:statement:missing.Entries.find exact 1 file/symbol
-records sha256 3220af8f168f008578e7f44035e44131a291af2221b9fbe0d1d738b4760343be
+records sha256 6accd166fc2826918b2d3336586ddde789ba110f51e902415a12b1f1db983037

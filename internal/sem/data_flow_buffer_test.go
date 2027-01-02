@@ -166,21 +166,21 @@ func TestDataFlowRelationScanSpillsAndFlushesMissingSource(t *testing.T) {
 		ID: strings.Repeat("z", dataFlowBufferBudget/callers), Kind: "function",
 		Name: "Sink", QualifiedName: "Sink", FilePath: "z.go", Language: "Go", StartLine: 2, EndLine: 2,
 	}
-	files := []FileRecord{{Path: "a.go", Language: "Go"}, {Path: "z.go", Language: "Go"}}
-	records := map[string][]SymbolRecord{"z.go": {target}}
-	var source strings.Builder
-	source.WriteString("package p\n")
-	for i := range callers {
-		name := fmt.Sprintf("Caller%d", i)
-		fmt.Fprintf(&source, "func %s() int { return Sink() }\n", name)
-		records["a.go"] = append(records["a.go"], SymbolRecord{
-			ID: name, Kind: "function", Name: name, QualifiedName: name, FilePath: "a.go",
-			Language: "Go", StartLine: i + 2, EndLine: i + 2,
-		})
+	scan := func(emit func(RelationRecord)) (err error) {
+		b := dataFlowBuffer{budget: dataFlowBufferBudget}
+		defer func() { err = errors.Join(err, b.close()) }()
+		for i := range callers {
+			r := testFlow(target.ID, "return")
+			r.Evidence[0].FilePath = "a.go"
+			r.ToID = fmt.Sprintf("Caller%d", i)
+			if err := b.add(t.Context(), 1, r); err != nil {
+				return err
+			}
+		}
+		return b.flush(t.Context(), 1, nil, emit)
 	}
-	read := mapReader(map[string]string{"a.go": source.String()})
 	count := 0
-	err := forEachRelation(t.Context(), "test", files, records, read, nil, resolveProfile(ProfileFull), 2, nil, func(edge RelationRecord) {
+	err := scan(func(edge RelationRecord) {
 		if edge.Type != "DATA_FLOWS" {
 			return
 		}
@@ -194,7 +194,7 @@ func TestDataFlowRelationScanSpillsAndFlushesMissingSource(t *testing.T) {
 			t.Errorf("unexpected edge at %d to %s", count, edge.ToID)
 		}
 		count++
-	}, nil)
+	})
 	if err != nil || count != callers {
 		t.Fatalf("missing source: emitted %d flows, want %d, err=%v", count, callers, err)
 	}
@@ -206,7 +206,7 @@ func TestDataFlowRelationScanSpillsAndFlushesMissingSource(t *testing.T) {
 	for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
 		t.Setenv(key, filepath.Join(tmp, "missing"))
 	}
-	err = forEachRelation(t.Context(), "test", files, records, read, nil, resolveProfile(ProfileFull), 2, nil, func(RelationRecord) {}, nil)
+	err = scan(func(RelationRecord) {})
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected spill directory creation failure, got %v", err)
 	}

@@ -4,7 +4,7 @@ use super::*;
 use std::path::Path;
 
 pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
-    parse_view(path, src, crate::next::selected("QML"))
+    parse_view(path, src, true)
 }
 
 fn parse_view(path: &str, src: &[u8], bind: bool) -> Parsed {

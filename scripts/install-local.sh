@@ -27,7 +27,7 @@ entire plugin install "./entire-graph$suffix" --force
 entire graph version
 
 # Verify an actual parse through the installed launcher, without overrides.
-unset ENTIRE_GRAPH_ENGINE ENTIRE_GRAPH_RUST_BINARY
+unset ENTIRE_GRAPH_RUST_BINARY
 git init -q "$work/smoke"
 printf 'package smoke\nfunc LocalInstallProbe() {}\n' > "$work/smoke/probe.go"
 entire graph symbols --repo "$work/smoke" --worktree --format ndjson > "$work/probe.ndjson"

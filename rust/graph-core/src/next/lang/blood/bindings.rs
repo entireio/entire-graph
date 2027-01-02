@@ -3451,11 +3451,7 @@ impl<'a> BloodIndex<'a> {
                     }
                     (lhs, rhs) => (infer(lhs)?, infer(rhs)?),
                 };
-                if !compare
-                    && integer(&left)
-                    && left.peel_view() == right.peel_view()
-                    && crate::next::use_family("Blood")
-                {
+                if !compare && integer(&left) && left.peel_view() == right.peel_view() {
                     return Some(left.peel_view().clone());
                 }
                 if !compare && !bitwise {
@@ -4159,6 +4155,1551 @@ fn unknown(n: u64) -> u32 { (n + x).to_u32() }
                 .iter()
                 .any(|(from, _)| from.ends_with(&format!(":std.{name}"))),
             "{edges:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::blood::parse;
+
+    fn make_inv(files: &[(&str, &str)], full: bool) -> Inventory {
+        let mut inv = Inventory {
+            full,
+            ..Default::default()
+        };
+        for &(path, src) in files {
+            let parsed = parse(path, src.as_bytes());
+            let symbols = parsed
+                .entities
+                .iter()
+                .enumerate()
+                .map(|(i, e)| Symbol {
+                    id: format!("{path}::{}:{i}", e.name),
+                    kind: e.kind.clone().into(),
+                    name: e.name.clone(),
+                    qualified_name: e.name.clone(),
+                    file_path: path.into(),
+                    start_line: e.start_line,
+                    end_line: e.end_line,
+                    source_start_byte: e.source_start_byte,
+                    source_end_byte: e.source_end_byte,
+                    ..Default::default()
+                })
+                .collect();
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "Blood".into(),
+                content: src.as_bytes().to_vec(),
+                symbols,
+                blood: parsed.blood,
+                ..Default::default()
+            });
+        }
+        inv
+    }
+
+    fn run(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
+        let inv = make_inv(files, full);
+        let mut out = Vec::new();
+        resolve(&inv, &mut |r| out.push(r));
+        out
+    }
+
+    #[test]
+    fn resolves_workspace_and_transitive_receiver_home_only() {
+        let ws = r#"Workspace { members: ["pkg_a", "pkg_b", "pkg_c"] }"#;
+        let pa = r#"Package { name: "blood", deps: [Dep { name: "b", source: .Path { path: "../pkg_b" } }] }"#;
+        let pb = r#"Package { name: "blood", deps: [Dep { name: "c", source: .Path { path: "../pkg_c" } }] }"#;
+        let pc = r#"Package { name: "c", deps: [] }"#;
+        let c_src = r#"
+namespace c
+struct Token { val: i32 }
+fn Token.read(self: Token) -> i32 { self.val }
+fn secret_free() -> i32 { 7 }
+"#;
+        let b_src = r#"
+namespace b
+fn make_token() -> c.Token { c.Token { val: 1 } }
+"#;
+        let a_src = r#"
+namespace a
+fn use_it() -> i32 {
+    let t = b.make_token()
+    let _ = c.secret_free()
+    t.read()
+}
+"#;
+        let rels = run(
+            &[
+                ("workspace.blood", ws),
+                ("pkg_a/package.blood", pa),
+                ("pkg_b/package.blood", pb),
+                ("pkg_c/package.blood", pc),
+                ("pkg_c/lib.blood", c_src),
+                ("pkg_b/lib.blood", b_src),
+                ("pkg_a/main.blood", a_src),
+            ],
+            true,
+        );
+        let calls: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.contains("use_it"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert!(
+            calls.iter().any(|t| t.contains("make_token")),
+            "calls: {calls:?}"
+        );
+        assert!(
+            calls.iter().any(|t| t.contains("Token.read")),
+            "expected transitive receiver-home call Token.read, got {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|t| t.contains("secret_free")),
+            "transitive free function must NOT resolve: {calls:?}"
+        );
+    }
+
+    #[test]
+    fn expands_bundle_and_restricts_service_eq_layer_provide() {
+        let src = r#"
+namespace app
+service S1 { fn a() -> i32; }
+service S2 { fn b() -> i32; }
+layer L1: S1 { fn a() -> i32 { 1 } }
+layer L2: S1, S2 {
+    fn a() -> i32 { 2 }
+    fn b() -> i32 { 3 }
+}
+bundle Core = { L1, L2 }
+
+fn needs_bundle() -> i32 needs { Core } { 0 }
+fn provides_one() -> i32 {
+    provide { S1 = L2 } {
+        0
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let needs: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "RESOURCE_DEPENDS_ON" && r.from_id.contains("needs_bundle"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert!(
+            needs.iter().any(|t| t.contains("::app.S1:")),
+            "needs: {needs:?}"
+        );
+        assert!(
+            needs.iter().any(|t| t.contains("::app.S2:")),
+            "needs: {needs:?}"
+        );
+
+        let configs: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CONFIGURES" && r.from_id.contains("provides_one"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert!(
+            configs.iter().any(|t| t.contains("::app.S1:")),
+            "configs: {configs:?}"
+        );
+        assert!(
+            !configs.iter().any(|t| t.contains("::app.S2:")),
+            "S1 = L2 must expose ONLY S1, got {configs:?}"
+        );
+    }
+
+    #[test]
+    fn tests_fast_emits_only_marker_full_emits_covering() {
+        let src = r#"
+namespace app
+fn prod() -> i32 { 1 }
+test "calls prod" {
+    let _ = prod()
+}
+"#;
+        let fast = run(&[("app/main.blood", src)], false);
+        let fast_tests: Vec<_> = fast.iter().filter(|r| r.kind == "TESTS").collect();
+        assert_eq!(fast_tests.len(), 1, "fast TESTS: {fast_tests:?}");
+        assert_eq!(fast_tests[0].target_kind, "file");
+
+        let full = run(&[("app/main.blood", src)], true);
+        let full_tests: Vec<_> = full.iter().filter(|r| r.kind == "TESTS").collect();
+        assert_eq!(full_tests.len(), 2, "full TESTS: {full_tests:?}");
+        assert!(full_tests
+            .iter()
+            .any(|r| r.target_kind == "symbol" && r.to_id.contains("::app.prod:")));
+    }
+
+    #[test]
+    fn respects_priv_and_paren_field_call() {
+        let a = r#"
+namespace app
+priv fn hidden() -> i32 { 1 }
+struct Holder { run: fn() -> i32 }
+"#;
+        let b = r#"
+namespace app
+fn caller(h: Holder) -> i32 {
+    let _ = app.hidden()
+    (h.run)()
+}
+"#;
+        let rels = run(&[("app/a.blood", a), ("app/b.blood", b)], true);
+        let calls: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.contains("caller"))
+            .collect();
+        assert!(
+            calls.is_empty(),
+            "expected no CALLS for sibling qualified priv or (h.run)(), got {calls:?}"
+        );
+    }
+
+    #[test]
+    fn self_referential_local_method_call_terminates() {
+        let src = r#"
+namespace app
+fn loop_it() -> i32 {
+    let x = x.next().next()
+    0
+}
+"#;
+        let _ = run(&[("app/selfref.blood", src)], true);
+    }
+
+    #[test]
+    fn std_qualified_companion_resolves_and_accumulates_evidence() {
+        let std_pkg = r#"Package { name: "std", deps: [] }"#;
+        let std_bytes = r#"
+namespace std
+pub struct std.bytes.Bytes {
+    len: u64,
+}
+pub fn std.bytes.Bytes.new() -> std.bytes.Bytes {
+    std.bytes.Bytes { len: 0 }
+}
+"#;
+        let app = r#"
+namespace app
+fn use_bytes() -> u64 {
+    let a = std.bytes.Bytes.new()
+    let b = std.bytes.Bytes.new()
+    let c = std.bytes.Bytes.new()
+    a.len + b.len + c.len
+}
+"#;
+        let rels = run(
+            &[
+                ("std/package.blood", std_pkg),
+                ("std/bytes.blood", std_bytes),
+                ("app/main.blood", app),
+            ],
+            true,
+        );
+        let call = rels
+            .iter()
+            .find(|r| r.kind == "CALLS" && r.to_id.contains("Bytes.new"))
+            .expect("expected std.bytes.Bytes.new() CALLS edge");
+        assert_eq!(
+            call.evidence.len(),
+            3,
+            "expected 3 accumulated evidence items, got {:?}",
+            call.evidence
+        );
+    }
+
+    #[test]
+    fn glob_match_dir_handles_repeated_doublestars_in_polynomial_time() {
+        let pat = format!(
+            "{}/nope",
+            std::iter::repeat_n("**", 30).collect::<Vec<_>>().join("/")
+        );
+        assert!(!glob_match_dir(&pat, "a/b/c/d/e/f/g/h/i/j/k"));
+        assert!(glob_match_dir("apps/**/core", "apps/x/y/core"));
+        assert!(glob_match_dir("apps/**/core", "apps/core"));
+        assert!(!glob_match_dir("apps/**/core", "apps/x/other"));
+    }
+
+    #[test]
+    fn resolves_self_return_type_and_receiverless_call() {
+        let src = r#"
+namespace app
+struct Widget { val: i32 }
+fn Widget.make() -> Self { Widget { val: 1 } }
+fn Widget.of(v: i32) -> Widget { Widget { val: v } }
+fn Widget.pub_m(self: Widget) -> i32 { self.val }
+
+fn caller() -> i32 {
+    let w = Widget.make()
+    let x: Widget = .of(2)
+    w.pub_m() + x.pub_m()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let calls: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.contains("::app.caller:"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert!(
+            calls.iter().any(|t| t.contains("Widget.make")),
+            "calls: {calls:?}"
+        );
+        assert!(
+            calls.iter().any(|t| t.contains("Widget.of")),
+            "expected receiverless .of(2) to resolve to Widget.of, got {calls:?}"
+        );
+        assert!(
+            calls.iter().any(|t| t.contains("Widget.pub_m")),
+            "expected Self-returning make().pub_m() to resolve to Widget.pub_m, got {calls:?}"
+        );
+    }
+
+    #[test]
+    fn call_argument_binds_implicit_enum_variant() {
+        let src = r#"
+namespace app
+enum State { Ready, Busy }
+fn consume(s: State) -> i32 { 0 }
+fn caller() -> i32 {
+    consume(.Ready)
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("caller")
+                && r.to_id.contains("State.Ready")),
+            "expected consume(.Ready) to emit USES_TYPE to State.Ready, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn same_named_services_in_independent_packages_do_not_leak_overrides() {
+        let ws = r#"Workspace { members: ["pkg_a", "pkg_b"] }"#;
+        let pa = r#"Package { name: "a", deps: [] }"#;
+        let pb = r#"Package { name: "b", deps: [] }"#;
+        let a_src = r#"
+namespace shared
+service Store { fn put() -> i32; }
+layer MemStore: Store { fn put() -> i32 { 1 } }
+"#;
+        let b_src = r#"
+namespace shared
+service Store { fn put() -> i32; }
+"#;
+        let rels = run(
+            &[
+                ("workspace.blood", ws),
+                ("pkg_a/package.blood", pa),
+                ("pkg_b/package.blood", pb),
+                ("pkg_a/lib.blood", a_src),
+                ("pkg_b/lib.blood", b_src),
+            ],
+            true,
+        );
+        let overrides: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "OVERRIDES")
+            .map(|r| (r.from_id.as_str(), r.to_id.as_str()))
+            .collect();
+        assert_eq!(
+            overrides.len(),
+            1,
+            "expected 1 OVERRIDES, got {overrides:?}"
+        );
+        assert!(
+            overrides[0].0.starts_with("pkg_a/") && overrides[0].1.starts_with("pkg_a/"),
+            "OVERRIDES leaked across packages: {overrides:?}"
+        );
+    }
+
+    #[test]
+    fn deep_bundle_chain_expands_iteratively_without_stack_overflow() {
+        let mut src = String::from("namespace app\nservice S { fn go() -> i32; }\n");
+        src.push_str("layer L0: S { fn go() -> i32 { 1 } }\n");
+        src.push_str("bundle B0 = { L0 }\n");
+        for i in 1..500 {
+            src.push_str(&format!("bundle B{i} = {{ B{} }}\n", i - 1));
+        }
+        src.push_str("fn run() -> i32 needs { B499 } { 0 }\n");
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let rels = run(&[("app/main.blood", &src)], false);
+                assert!(
+                    rels.iter().any(|r| r.kind == "RESOURCE_DEPENDS_ON"
+                        && r.from_id.contains("run")
+                        && r.to_id.contains("::app.S:")),
+                    "expected B499 to expand to S"
+                );
+            })
+            .expect("spawn 2 MiB thread");
+        handle.join().expect("deep bundle chain panicked");
+    }
+
+    #[test]
+    fn local_self_and_view_self_params_resolve_companion_methods() {
+        let src = r#"
+namespace app
+struct Widget { v: i32 }
+fn Widget.read(self: Self) -> i32 { self.v }
+fn Widget.forward(self: Self, other: Self, v: view Self) -> i32 {
+    other.read() + v.read()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let call = rels
+            .iter()
+            .find(|r| {
+                r.kind == "CALLS"
+                    && r.from_id.contains("Widget.forward")
+                    && r.to_id.contains("Widget.read")
+            })
+            .expect("expected Widget.forward to CALL Widget.read");
+        assert_eq!(
+            call.evidence.len(),
+            2,
+            "expected 2 evidence entries for other.read() and v.read(), got {:?}",
+            call.evidence
+        );
+    }
+
+    #[test]
+    fn shadowed_local_does_not_rebind_earlier_alias_type() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.run(self: A) -> i32 { 1 }
+struct B {}
+fn B.run(self: B) -> i32 { 2 }
+fn caller() -> i32 {
+    let a = A {}
+    let b = a
+    {
+        let a = B {}
+        let _ = a
+        b.run()
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let calls: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.contains("::app.caller:"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert!(
+            calls.iter().any(|t| t.contains("A.run")),
+            "expected b.run() to resolve to A.run, got {calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|t| t.contains("B.run")),
+            "shadowed local a must not rebind b.run() to B.run, got {calls:?}"
+        );
+    }
+
+    #[test]
+    fn struct_field_initializer_binds_implicit_enum_variant() {
+        let src = r#"
+namespace app
+enum State { Ready, Busy }
+struct Holder { state: State }
+fn make() -> Holder {
+    let _ = Holder { state: .Ready }
+    let h: Holder = .{ state: .Busy }
+    h
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.make:")
+                && r.to_id.contains("State.Ready")),
+            "expected Holder {{ state: .Ready }} to emit USES_TYPE to State.Ready, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.make:")
+                && r.to_id.contains("State.Busy")),
+            "expected contextual .{{ state: .Busy }} to emit USES_TYPE to State.Busy, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn root_package_parent_path_dep_does_not_escape_into_repo_package() {
+        assert_eq!(norm_rel_path("../core"), "../core");
+        assert_eq!(norm_rel_path("a/b/../../core"), "core");
+        assert_eq!(norm_rel_path("../../core"), "../../core");
+        let root_pkg = r#"Package { name: "root", deps: [Dep { name: "core", source: .Path { path: "../core" } }] }"#;
+        let core_pkg = r#"Package { name: "core", deps: [] }"#;
+        let rels = run(
+            &[
+                ("package.blood", root_pkg),
+                ("core/package.blood", core_pkg),
+            ],
+            true,
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "IMPORTS"
+                && r.from_id == "file:package.blood"
+                && r.to_id == "file:core/package.blood"),
+            "root ../core path dep must not import in-repo core/package.blood: {rels:?}"
+        );
+    }
+
+    #[test]
+    fn typed_closure_return_binds_implicit_enum_variant() {
+        let src = r#"
+namespace app
+enum State { Ready, Busy }
+fn caller() -> fn() -> State {
+    || -> State { .Ready }
+}
+fn caller_with_param() -> fn(i32) -> State {
+    |x: i32| -> State { .Busy }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("State.Ready")),
+            "expected typed closure body .Ready to emit USES_TYPE to State.Ready, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.caller_with_param:")
+                && r.to_id.contains("State.Busy")),
+            "expected typed closure body .Busy to emit USES_TYPE to State.Busy, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn shadowing_callable_param_blocks_global_return_type_inference() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.run(self: A) -> i32 { 1 }
+struct B {}
+fn B.run(self: B) -> i32 { 2 }
+fn make() -> A { A {} }
+fn caller(make: fn() -> B) -> i32 {
+    let x = make()
+    x.run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("A.run")),
+            "shadowing param make must not infer global make() -> A and call A.run: {rels:?}"
+        );
+    }
+
+    #[test]
+    fn cross_package_same_namespace_preserves_receiver_package_identity() {
+        let pkg_a = r#"Package {
+    name: "a",
+    deps: [
+        Dep { name: "b", source: .Path { path: "../b" } },
+    ],
+}"#;
+        let pkg_b = r#"Package { name: "b", deps: [] }"#;
+        let b_src = r#"
+namespace shared
+struct Token {}
+fn Token.run(self: Token) -> i32 { 1 }
+fn make() -> shared.Token { Token {} }
+fn make_opt() -> Option<shared.Token> { .None }
+"#;
+        let a_src = r#"
+namespace shared
+struct Token {}
+fn Token.run(self: Token) -> i32 { 2 }
+fn caller() -> i32 {
+    let t = make()
+    t.run()
+}
+fn caller_opt() -> i32 {
+    if make_opt() is .Some(t) {
+        t.run()
+    } else {
+        0
+    }
+}
+"#;
+        let rels = run(
+            &[
+                ("a/package.blood", pkg_a),
+                ("a/main.blood", a_src),
+                ("b/package.blood", pkg_b),
+                ("b/main.blood", b_src),
+            ],
+            true,
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.starts_with("a/main.blood::shared.caller:")
+                && r.to_id.starts_with("b/main.blood::shared.Token.run:")),
+            "expected a/main.blood caller to bind t.run() to b's Token.run, got {rels:?}"
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.starts_with("a/main.blood::shared.caller:")
+                && r.to_id.starts_with("a/main.blood::shared.Token.run:")),
+            "caller must not bind b.make().run() to a's Token.run: {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.starts_with("a/main.blood::shared.caller_opt:")
+                && r.to_id.starts_with("b/main.blood::shared.Token.run:")),
+            "expected a/main.blood caller_opt to bind t.run() to b's Token.run, got {rels:?}"
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.starts_with("a/main.blood::shared.caller_opt:")
+                && r.to_id.starts_with("a/main.blood::shared.Token.run:")),
+            "caller_opt must not bind b.make_opt() unwrap to a's Token.run: {rels:?}"
+        );
+    }
+
+    #[test]
+    fn callable_type_retains_parameter_types_for_param_and_uses_edges() {
+        let src = r#"
+namespace app
+struct User {}
+struct Resp {}
+fn register(cb: fn(User) -> Resp) -> i32 { 0 }
+fn register_closure(cb: (u: User) -> Resp, cb2: User -> Resp, cb3: |User| -> Resp) -> i32 { 0 }
+struct Holder {
+    handler: fn(User) -> Resp,
+}
+type Handler = fn(User) -> Resp
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("PARAM_TYPE", "::app.register:", "::app.User:"),
+            "expected fn_type param User PARAM_TYPE on register, got {rels:?}"
+        );
+        assert!(
+            has_rel("PARAM_TYPE", "::app.register:", "::app.Resp:"),
+            "expected fn_type return Resp PARAM_TYPE on register, got {rels:?}"
+        );
+        assert!(
+            has_rel("PARAM_TYPE", "::app.register_closure:", "::app.User:"),
+            "expected closure type param User PARAM_TYPE on register_closure, got {rels:?}"
+        );
+        assert!(
+            has_rel("PARAM_TYPE", "::app.register_closure:", "::app.Resp:"),
+            "expected closure type return Resp PARAM_TYPE on register_closure, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.Holder.handler:", "::app.User:"),
+            "expected Holder.handler field USES_TYPE User, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.Holder.handler:", "::app.Resp:"),
+            "expected Holder.handler field USES_TYPE Resp, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.Handler:", "::app.User:"),
+            "expected Handler alias USES_TYPE User, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.Handler:", "::app.Resp:"),
+            "expected Handler alias USES_TYPE Resp, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn typed_closure_return_expr_and_expected_fn_type_context() {
+        let src = r#"
+namespace app
+enum State { Ready, Busy }
+enum Other { Idle }
+fn outer() -> Other {
+    let f = || -> State { .Ready }
+    let g = || -> State { return .Ready }
+    let h: fn() -> State = || { .Busy }
+    let b = { () -> State => return .Ready }
+    .Idle
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let ready_rel = rels.iter().find(|r| {
+            r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.outer:")
+                && r.to_id.contains("State.Ready")
+        });
+        let ready_ev_count = ready_rel.map_or(0, |r| r.evidence.len());
+        assert!(
+            ready_ev_count >= 3,
+            "expected at least 3 State.Ready evidence items (closure tail, closure return, typed block return), got {ready_ev_count}: {ready_rel:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.outer:")
+                && r.to_id.contains("State.Busy")),
+            "expected expected fn() -> State closure to bind .Busy to State.Busy, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.outer:")
+                && r.to_id.contains("Other.Idle")),
+            "expected outer tail .Idle to bind to Other.Idle, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn namespace_qualified_enum_variant_emits_uses_type_in_expr_and_pattern() {
+        let state_src = r#"
+namespace app
+enum State {
+    Ready,
+    Payload { x: i32 },
+    Wrap(i32),
+}
+"#;
+        let consumer_src = r#"
+namespace consumer
+fn check() -> i32 {
+    let s = app.State.Ready
+    let _p = app.State.Payload { x: 1 }
+    match s {
+        app.State.Ready => 1,
+        app.State.Payload { x } => x,
+        app.State.Wrap(n) => n,
+    }
+}
+"#;
+        let rels = run(
+            &[
+                ("app/state.blood", state_src),
+                ("consumer/main.blood", consumer_src),
+            ],
+            true,
+        );
+        let has_rel = |kind: &str, to: &str| {
+            rels.iter().any(|r| {
+                r.kind == kind && r.from_id.contains("::consumer.check:") && r.to_id.contains(to)
+            })
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.State.Ready:"),
+            "expected namespace-qualified app.State.Ready USES_TYPE, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.State.Payload:"),
+            "expected namespace-qualified app.State.Payload USES_TYPE, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.State.Wrap:"),
+            "expected namespace-qualified app.State.Wrap USES_TYPE, got {rels:?}"
+        );
+        assert!(
+            has_rel("CONSTRUCTS", "::app.State.Payload:"),
+            "expected namespace-qualified app.State.Payload CONSTRUCTS, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn type_alias_expands_for_receiver_method_field_and_terminates_on_cycles() {
+        let src = r#"
+namespace app
+struct Inner {}
+fn Inner.ping(self: Inner) -> i32 { 7 }
+struct Widget { inner: Inner }
+fn Widget.run(self: Widget) -> i32 { 1 }
+type Alias = Widget
+type Alias2 = Alias
+type LoopA = LoopB
+type LoopB = LoopA
+fn caller(x: Alias2, y: LoopA) -> i32 {
+    let _ = x.run()
+    let _ = x.inner.ping()
+    let _ = y.run()
+    0
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("::app.Widget.run:")),
+            "expected Alias2 receiver x.run() to resolve to Widget.run, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("::app.Inner.ping:")),
+            "expected Alias2 field chain x.inner.ping() to resolve to Inner.ping, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn multi_fails_clause_resolves_unique_variant_and_rejects_ambiguous() {
+        let src = r#"
+namespace app
+enum ErrA { Bad, Detail { code: i32 }, Shared }
+enum ErrB { Other, Shared }
+fn f_unique() -> i32 fails { ErrA, ErrB } {
+    fail .Bad
+}
+fn f_detail() -> i32 fails { ErrA, ErrB } {
+    fail .Detail { code: 1 }
+}
+fn f_ambig() -> i32 fails { ErrA, ErrB } {
+    fail .Shared
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.f_unique:", "::app.ErrA.Bad:"),
+            "expected unique fail .Bad to emit USES_TYPE to ErrA.Bad, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.f_detail:", "::app.ErrA.Detail:"),
+            "expected unique fail .Detail to emit USES_TYPE to ErrA.Detail, got {rels:?}"
+        );
+        assert!(
+            has_rel("CONSTRUCTS", "::app.f_detail:", "::app.ErrA.Detail:"),
+            "expected unique fail .Detail to emit CONSTRUCTS to ErrA.Detail, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_ambig:", "Shared"),
+            "ambiguous fail .Shared must not emit USES_TYPE, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn non_fail_implicit_variant_does_not_fall_back_to_fails_clause() {
+        let src = r#"
+namespace app
+enum ErrA { Bad, Detail { code: i32 }, Shared }
+enum ErrB { Other, Shared }
+enum OuterErr { Bad }
+fn inner_ab() -> i32 fails { ErrA, ErrB } { 1 }
+fn inner_a() -> i32 fails { ErrA } { 1 }
+fn inner_b() -> i32 fails { ErrB } { 1 }
+fn f_catch() -> i32 fails { OuterErr } {
+    try { inner_ab() } catch { .Bad => 0 }
+}
+fn f_catch_no_callees() -> i32 fails { OuterErr } {
+    try { 1 } catch { .Bad => 0 }
+}
+fn f_catch_ambig() -> i32 fails { OuterErr } {
+    try { inner_a() + inner_b() } catch { .Shared => 0 }
+}
+fn f_unknown_arg() -> i32 fails { ErrA, ErrB } {
+    let _ = unknown_fn(.Bad)
+    let _ = unknown_fn(.Detail { code: 1 })
+    0
+}
+fn f_wrong_expected() -> i32 fails { ErrA, ErrB } {
+    let _x: ErrB = .Bad
+    0
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.f_catch:", "::app.ErrA.Bad:"),
+            "expected catch .Bad to resolve from inner_ab's fails clause ErrA.Bad, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_catch:", "::app.OuterErr.Bad:"),
+            "catch .Bad must not resolve to enclosing function's OuterErr.Bad, got {rels:?}"
+        );
+        assert!(
+            !has_rel(
+                "USES_TYPE",
+                "::app.f_catch_no_callees:",
+                "::app.OuterErr.Bad:"
+            ),
+            "catch .Bad with non-failing try body must not use OuterErr.Bad, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_catch_ambig:", "Shared"),
+            "ambiguous catch .Shared across inner_a and inner_b must not emit USES_TYPE, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_unknown_arg:", "::app.ErrA.Bad:"),
+            "non-fail unknown_fn(.Bad) must not fall back to fails clause, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_unknown_arg:", "::app.ErrA.Detail:"),
+            "non-fail unknown_fn(.Detail) must not fall back to fails clause, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CONSTRUCTS", "::app.f_unknown_arg:", "::app.ErrA.Detail:"),
+            "non-fail unknown_fn(.Detail) must not emit CONSTRUCTS via fails clause, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.f_wrong_expected:", "::app.ErrA.Bad:"),
+            "resolved expected type ErrB without .Bad must not fall back to fails clause, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn qualified_owner_member_respects_direct_vs_transitive_package_visibility() {
+        let ws = r#"Workspace { members: ["pkg_a", "pkg_b", "pkg_c"] }"#;
+        let pa = r#"Package { name: "a", deps: [Dep { name: "b", source: .Path { path: "../pkg_b" } }] }"#;
+        let pb = r#"Package { name: "b", deps: [Dep { name: "c", source: .Path { path: "../pkg_c" } }] }"#;
+        let pc = r#"Package { name: "c", deps: [] }"#;
+        let b_src = r#"
+namespace b
+struct Tool {}
+fn Tool.run() -> i32 { 1 }
+"#;
+        let c_src = r#"
+namespace c
+struct Hidden {}
+fn Hidden.run() -> i32 { 2 }
+"#;
+        let a_src = r#"
+namespace a
+fn caller() -> i32 {
+    let _ = b.Tool.run()
+    let _ = c.Hidden.run()
+    0
+}
+"#;
+        let rels = run(
+            &[
+                ("workspace.blood", ws),
+                ("pkg_a/package.blood", pa),
+                ("pkg_b/package.blood", pb),
+                ("pkg_c/package.blood", pc),
+                ("pkg_b/lib.blood", b_src),
+                ("pkg_c/lib.blood", c_src),
+                ("pkg_a/main.blood", a_src),
+            ],
+            true,
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::a.caller:")
+                && r.to_id.contains("::b.Tool.run:")),
+            "expected direct dep b.Tool.run() to resolve, got {rels:?}"
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::a.caller:")
+                && r.to_id.contains("::c.Hidden.run:")),
+            "transitive-only c.Hidden.run() must not resolve from pkg_a, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn enum_variant_receiver_infers_parent_enum_for_method_calls() {
+        let src = r#"
+namespace app
+enum State {
+    Ready,
+    Wrap(i32),
+    Payload { x: i32 },
+}
+fn State.check(self: State) -> i32 { 1 }
+fn caller() -> i32 {
+    let s1 = State.Ready
+    let s2 = app.State.Ready
+    let s3 = State.Wrap(1)
+    let s4 = State.Payload { x: 1 }
+    s1.check() + s2.check() + s3.check() + s4.check()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let call_rel = rels.iter().find(|r| {
+            r.kind == "CALLS"
+                && r.from_id.contains("::app.caller:")
+                && r.to_id.contains("::app.State.check:")
+        });
+        let ev_count = call_rel.map_or(0, |r| r.evidence.len());
+        assert_eq!(
+            ev_count, 4,
+            "expected all 4 variant receiver forms to call State.check, got {call_rel:?}"
+        );
+    }
+
+    #[test]
+    fn top_level_constant_receiver_infers_const_type_unless_shadowed() {
+        let src = r#"
+namespace app
+struct Widget {}
+fn Widget.run(self: Widget) -> i32 { 1 }
+struct Other {}
+fn Other.run(self: Other) -> i32 { 2 }
+const DEFAULT: Widget = Widget {}
+fn use_const() -> i32 {
+    DEFAULT.run()
+}
+fn shadowed_const(DEFAULT: Other) -> i32 {
+    DEFAULT.run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.use_const:")
+                && r.to_id.contains("::app.Widget.run:")),
+            "expected unshadowed DEFAULT.run() to call Widget.run, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.shadowed_const:")
+                && r.to_id.contains("::app.Other.run:")),
+            "expected shadowed DEFAULT.run() to call Other.run, got {rels:?}"
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.contains("::app.shadowed_const:")
+                && r.to_id.contains("::app.Widget.run:")),
+            "shadowed DEFAULT.run() must not call Widget.run, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn conditional_let_else_uses_pre_pattern_local_scope() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.run(self: A) -> i32 { 1 }
+struct B {}
+fn B.run(self: B) -> i32 { 2 }
+fn check_else(x: A, maybe: Option<B>) -> i32 {
+    let .Some(x) = maybe else { return x.run() }
+    0
+}
+fn check_after(x: A, maybe: Option<B>) -> i32 {
+    let .Some(x) = maybe else { return 0 }
+    x.run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CALLS", "::app.check_else:", "::app.A.run:"),
+            "expected let-else fallback x.run() to use outer A binding, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.check_else:", "::app.B.run:"),
+            "let-else fallback x.run() must not see pattern-bound B, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.check_after:", "::app.B.run:"),
+            "expected post-let-else x.run() to use pattern-bound B, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.check_after:", "::app.A.run:"),
+            "post-let-else x.run() must not resolve to shadowed outer A, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn deeply_dotted_unresolved_type_path_does_not_stack_overflow() {
+        let mut path = String::from("a");
+        for i in 0..5000 {
+            path.push_str(".\ns");
+            path.push_str(&i.to_string());
+        }
+        let src = format!("fn f(x: {path}) -> i32 {{ 0 }}\n");
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let rels = run(&[("deep.blood", &src)], true);
+                assert!(
+                    rels.is_empty(),
+                    "unresolved dotted path must not emit spurious edges: {rels:?}"
+                );
+            })
+            .expect("spawn 2 MiB worker");
+        handle
+            .join()
+            .expect("deeply dotted type path must not overflow stack");
+    }
+
+    #[test]
+    fn enclosing_trait_and_impl_type_params_bind_bound_method_calls() {
+        let src = r#"
+namespace app
+trait Op {
+    fn op(self: Self) -> i32;
+}
+trait Container<T: Op> {
+    fn run(x: T) -> i32 {
+        x.op()
+    }
+}
+struct Boxed<T> { val: T }
+impl<T: Op> Container<T> for Boxed<T> {
+    fn run(x: T) -> i32 {
+        x.op()
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let calls_to_op: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.to_id.contains("::app.Op.op:"))
+            .map(|r| r.from_id.as_str())
+            .collect();
+        assert!(
+            calls_to_op.len() >= 2,
+            "expected CALLS to Op.op from both trait default method and impl method, got {calls_to_op:?} (all: {rels:?})"
+        );
+    }
+
+    #[test]
+    fn try_body_local_receiver_resolves_catch_variant_over_namespace() {
+        let ns_c = r#"
+namespace c
+enum OtherErr { Timeout }
+fn send() -> i32 fails { OtherErr } { 0 }
+"#;
+        let app = r#"
+namespace app
+enum ClientErr { Timeout }
+struct Client {}
+fn Client.send(self: Client) -> i32 fails { ClientErr } { 0 }
+fn run() -> i32 {
+    try {
+        let c = Client {}
+        c.send()
+    } catch {
+        .Timeout => 1,
+    }
+}
+"#;
+        let rels = run(&[("c/mod.blood", ns_c), ("app/main.blood", app)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.run:", "::app.ClientErr.Timeout:"),
+            "expected try-local c.send() catch .Timeout to bind to ClientErr.Timeout, got {rels:?}"
+        );
+        assert!(
+            !has_rel("USES_TYPE", "::app.run:", "::c.OtherErr.Timeout:"),
+            "try-local c.send() catch .Timeout must not bind to namespace c.OtherErr.Timeout, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn dot_call_skips_non_self_companion_receiver_for_arg_expected_type() {
+        let std_bytes = r#"
+namespace std.bytes
+enum Mode { Ready, Busy }
+fn choose(b: [u8], mode: Mode) -> i32 { 0 }
+"#;
+        let app = r#"
+namespace app
+service Store {
+    fn save(m: std.bytes.Mode) -> i32;
+}
+fn caller(bytes: [u8]) -> i32 {
+    bytes.choose(.Ready)
+}
+fn call_svc(s: Store) -> i32 {
+    s.save(.Busy)
+}
+"#;
+        let rels = run(
+            &[("std/bytes.blood", std_bytes), ("app/main.blood", app)],
+            true,
+        );
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("USES_TYPE", "::app.caller:", "::std.bytes.Mode.Ready:"),
+            "expected bytes.choose(.Ready) to skip non-self receiver param b and bind .Ready to Mode.Ready, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.call_svc:", "::std.bytes.Mode.Busy:"),
+            "expected s.save(.Busy) service op to keep arg 0 at Mode and bind .Busy to Mode.Busy, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn local_shadowing_blocks_explicit_variant_expr_but_not_pattern() {
+        let src = r#"
+namespace app
+enum State { Ready }
+struct Holder { Ready: i32 }
+fn shadowed_expr(State: Holder) -> i32 {
+    State.Ready
+}
+fn unshadowed_expr() -> State {
+    State.Ready
+}
+fn pattern_not_shadowed(State: Holder, s: State) -> i32 {
+    match s {
+        State.Ready => 1,
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            !has_rel("USES_TYPE", "::app.shadowed_expr:", "::app.State.Ready:"),
+            "shadowed param State.Ready must not resolve as enum variant, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.unshadowed_expr:", "::app.State.Ready:"),
+            "unshadowed State.Ready must resolve as enum variant, got {rels:?}"
+        );
+        assert!(
+            has_rel(
+                "USES_TYPE",
+                "::app.pattern_not_shadowed:",
+                "::app.State.Ready:"
+            ),
+            "pattern State.Ready must still resolve as enum variant despite local State, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn call_result_receiver_does_not_collapse_to_namespace_function() {
+        let ns_client = r#"
+namespace client
+fn run() -> i32 { 1 }
+"#;
+        let app = r#"
+namespace app
+enum Mode { Ready }
+struct Widget {}
+fn Widget.run(self: Widget) -> i32 { 2 }
+fn Widget.choose(self: Widget, m: Mode) -> i32 { 3 }
+fn client() -> Widget { Widget {} }
+fn caller() -> i32 {
+    client().run()
+}
+fn caller_arg() -> i32 {
+    client().choose(.Ready)
+}
+"#;
+        let rels = run(
+            &[("client/mod.blood", ns_client), ("app/main.blood", app)],
+            true,
+        );
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CALLS", "::app.caller:", "::app.Widget.run:"),
+            "expected client().run() to resolve to Widget.run via return type, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.caller:", "::client.run:"),
+            "client().run() must not collapse to namespace client.run, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.caller_arg:", "::app.Mode.Ready:"),
+            "expected client().choose(.Ready) to resolve arg to Mode.Ready, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn provide_constructor_call_emits_configures_and_calls() {
+        let src = r#"
+namespace app
+service S1 { fn a() -> i32; }
+layer L1: S1 { fn a() -> i32 { 1 } }
+fn make_layer() -> L1 { L1 }
+fn make_generic<T>() -> L1 { L1 }
+fn use_direct_layer_call() -> i32 {
+    provide { L1() } {
+        0
+    }
+}
+fn use_direct_call() -> i32 {
+    provide { make_layer() } {
+        0
+    }
+}
+fn use_assigned_generic_call() -> i32 {
+    provide { S1 = make_generic<i32>() } {
+        0
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CONFIGURES", "::app.use_direct_layer_call:", "::app.S1:"),
+            "expected provide {{ L1() }} to emit CONFIGURES to S1, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.use_direct_layer_call:", "::app.L1:"),
+            "expected provide {{ L1() }} to emit CALLS to L1, got {rels:?}"
+        );
+        assert!(
+            has_rel("CONFIGURES", "::app.use_direct_call:", "::app.S1:"),
+            "expected provide {{ make_layer() }} to emit CONFIGURES to S1, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.use_direct_call:", "::app.make_layer:"),
+            "expected provide {{ make_layer() }} to emit CALLS to make_layer, got {rels:?}"
+        );
+        assert!(
+            has_rel(
+                "CONFIGURES",
+                "::app.use_assigned_generic_call:",
+                "::app.S1:"
+            ),
+            "expected provide {{ S1 = make_generic<i32>() }} to emit CONFIGURES to S1, got {rels:?}"
+        );
+        assert!(
+            has_rel(
+                "CALLS",
+                "::app.use_assigned_generic_call:",
+                "::app.make_generic:"
+            ),
+            "expected provide {{ S1 = make_generic<i32>() }} to emit CALLS to make_generic, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn where_clause_bounds_merge_with_type_params_for_method_calls() {
+        let src = r#"
+namespace app
+trait Op {
+    fn op(self: Self) -> i32;
+}
+fn free_where<T>(x: T) -> i32 where T: Op {
+    x.op()
+}
+trait C<T> {
+    fn run(x: T) -> i32 where T: Op {
+        x.op()
+    }
+}
+struct Boxed<T> { val: T }
+impl<T> C<T> for Boxed<T> {
+    fn run(x: T) -> i32 where T: Op {
+        x.op()
+    }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let calls_to_op: Vec<_> = rels
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.to_id.contains("::app.Op.op:"))
+            .map(|r| r.from_id.as_str())
+            .collect();
+        assert!(
+            calls_to_op.iter().any(|f| f.contains("::app.free_where:")),
+            "expected free_where<T> where T: Op to call Op.op, got {calls_to_op:?}"
+        );
+        assert!(
+            calls_to_op.iter().any(|f| f.contains("::app.C.run:")),
+            "expected trait C<T> where T: Op default method to call Op.op, got {calls_to_op:?}"
+        );
+        assert!(
+            calls_to_op.iter().any(|f| f.contains("impl C for Boxed")),
+            "expected impl<T> C<T> for Boxed<T> where T: Op method to call Op.op, got {calls_to_op:?}"
+        );
+    }
+
+    #[test]
+    fn is_condition_and_chain_exposes_bindings_to_rhs_only() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.ok(self: A) -> bool { true }
+struct B {}
+fn B.ok(self: B) -> bool { true }
+fn check_and(x: A, opt: Option<B>) -> i32 {
+    if opt is .Some(x) && x.ok() { 1 } else { 0 }
+}
+fn check_or(x: A, opt: Option<B>) -> bool {
+    opt is .Some(x) || x.ok()
+}
+fn check_else(x: A, opt: Option<B>) -> bool {
+    if opt is .Some(x) && x.ok() { true } else { x.ok() }
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CALLS", "::app.check_and:", "::app.B.ok:"),
+            "expected RHS x.ok() of `opt is .Some(x) && x.ok()` to call B.ok, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.check_and:", "::app.A.ok:"),
+            "RHS x.ok() of `opt is .Some(x) && x.ok()` must not bind to outer A, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.check_or:", "::app.A.ok:"),
+            "expected RHS x.ok() of `opt is .Some(x) || x.ok()` to use outer A.ok, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.check_or:", "::app.B.ok:"),
+            "`||` must not expose left-side `is` binding to RHS, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.check_else:", "::app.B.ok:"),
+            "expected condition RHS in check_else to call B.ok, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.check_else:", "::app.A.ok:"),
+            "expected else branch in check_else to call outer A.ok after restoring env, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn generic_type_param_does_not_resolve_to_global_type_during_canonicalization() {
+        let src = r#"
+namespace app
+struct T {}
+fn T.run(self: T) -> i32 { 1 }
+struct Other {}
+fn identity<T>(x: T) -> T { x }
+fn make_t() -> T { T {} }
+struct Wrap<T> { inner: T }
+type Id<T> = T
+fn caller_generic(o: Other, w: Wrap<Other>, a: Id<Other>) -> i32 {
+    let _ = identity(o).run()
+    let _ = w.inner.run()
+    let _ = a.run()
+    0
+}
+fn caller_concrete() -> i32 {
+    make_t().run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            !has_rel("CALLS", "::app.caller_generic:", "::app.T.run:"),
+            "generic T in identity<T> and Wrap<T>.inner must not resolve to global T.run, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.caller_concrete:", "::app.T.run:"),
+            "concrete make_t().run() must still resolve to T.run, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn root_manifest_preserves_std_package_and_prelude() {
+        let root_pkg = r#"Package { name: "app", deps: [] }"#;
+        let std_src = r#"
+namespace std
+@prelude
+enum Option<T> { Some(T), None }
+fn std_fn() -> i32 { app_secret() }
+"#;
+        let app_src = r#"
+namespace app
+fn app_secret() -> i32 { 1 }
+fn use_opt(o: Option<i32>) -> i32 { 0 }
+"#;
+        let rels = run(
+            &[
+                ("package.blood", root_pkg),
+                ("std/option.blood", std_src),
+                ("app/main.blood", app_src),
+            ],
+            true,
+        );
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("PARAM_TYPE", "::app.use_opt:", "::std.Option:"),
+            "expected app.use_opt PARAM_TYPE to std.Option via prelude under root manifest, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::std.std_fn:", "::app.app_secret:"),
+            "std.std_fn must not resolve app.app_secret under root manifest, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn while_is_condition_binds_body_and_restores_outer_scope() {
+        let src = r#"
+namespace app
+struct A {}
+fn A.run(self: A) -> i32 { 1 }
+struct B {}
+fn B.run(self: B) -> i32 { 2 }
+fn B.ok(self: B) -> bool { true }
+fn in_while(x: A, opt: Option<B>) -> i32 {
+    while opt is .Some(x) {
+        let _ = x.run()
+        break
+    }
+    0
+}
+fn after_while(x: A, opt: Option<B>) -> i32 {
+    while opt is .Some(x) && x.ok() {
+        let _ = x.run()
+        break
+    }
+    x.run()
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("CALLS", "::app.in_while:", "::app.B.run:"),
+            "expected while opt is .Some(x) body to call B.run, got {rels:?}"
+        );
+        assert!(
+            !has_rel("CALLS", "::app.in_while:", "::app.A.run:"),
+            "while opt is .Some(x) body must not bind to outer A, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.after_while:", "::app.B.ok:"),
+            "expected while condition RHS to call B.ok, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.after_while:", "::app.B.run:"),
+            "expected while body in after_while to call B.run, got {rels:?}"
+        );
+        assert!(
+            has_rel("CALLS", "::app.after_while:", "::app.A.run:"),
+            "expected x.run() after while loop to restore outer A.run, got {rels:?}"
         );
     }
 }

@@ -182,9 +182,6 @@ end"##
 
 #[test]
 fn ruby_kernel_output_commands_require_the_current_instance_method() {
-    if !crate::next::selected("Ruby") {
-        return;
-    }
     let mut inv = Inventory {
         full: true,
         files: vec![File {

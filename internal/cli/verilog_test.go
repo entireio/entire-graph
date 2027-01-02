@@ -9,9 +9,7 @@ import (
 )
 
 func TestRustVerilogModuleNeighbors(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "cpu.v", "module cpu; endmodule\n")
 	write(t, repo, "board.sv", "module board; cpu u_cpu(); endmodule\n")
@@ -23,9 +21,7 @@ func TestRustVerilogModuleNeighbors(t *testing.T) {
 }
 
 func TestRustVerilogModulePortsAndImpact(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "adder.v", "module adder32(input [31:0] a, b, output [31:0] sum); assign sum = a + b; endmodule\n")
 	write(t, repo, "top.v", "module top(input [31:0] x, y, output [31:0] result); adder32 u_add(x, y, result); endmodule\n")
@@ -69,9 +65,7 @@ func TestRustVerilogModulePortsAndImpact(t *testing.T) {
 }
 
 func TestRustVerilogNestedModuleImpact(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "nested.sv", `module Outer;
   module Inner(input logic d); endmodule

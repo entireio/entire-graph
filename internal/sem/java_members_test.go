@@ -209,13 +209,11 @@ enum Mode {
 		t.Fatalf("constant-specific override not scoped to its constant: %v", javaSortedKeys(byQualified))
 	}
 	slow, ok := byQualified["Mode.SLOW"]
-	if RustEngineEnabled() {
-		if !ok || slow.Kind != "field" || slow.ContainerID != fast.ContainerID {
-			t.Fatalf("expected Mode.SLOW as a field of Mode, got %+v", slow)
-		}
-	} else if ok {
-		t.Fatalf("rollback engine unexpectedly emitted Mode.SLOW: %+v", slow)
+
+	if !ok || slow.Kind != "field" || slow.ContainerID != fast.ContainerID {
+		t.Fatalf("expected Mode.SLOW as a field of Mode, got %+v", slow)
 	}
+
 }
 
 func TestJavaEnumReadCapabilityMatchesSnapshot(t *testing.T) {
@@ -229,7 +227,7 @@ class Access { Role pick() { return Role.Viewer; } }`)
 		}
 	}
 	advertised := slices.Contains(Capabilities().EnumMemberReadLanguages, "Java")
-	if observed != advertised || RustEngineEnabled() && !observed {
+	if observed != advertised || (Capabilities().Engine == "rust") && !observed {
 		t.Fatalf("Java enum reads advertised=%t observed=%t", advertised, observed)
 	}
 }

@@ -227,3 +227,102 @@ impl<'a> Files<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, language: &str, text: &str) -> File {
+        let mut file = File {
+            id: format!("test:file:{path}"),
+            path: path.into(),
+            language: language.into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        if language == "YAML" {
+            file.symbols = crate::symbols::records("test", &file, entities(path, text));
+        }
+        file
+    }
+
+    #[test]
+    fn run_steps_link_jobs_to_literal_repository_scripts() {
+        let workflow = r#"defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    steps:
+      - run: ./scripts/build.sh
+      - name: tools
+        run: |
+          set -e
+          # ./scripts/comment.sh
+          bash scripts/lint.sh "${{ inputs.mode }}"
+          python tools/report.py
+          echo ./scripts/echoed.sh
+      - run: ./build.sh
+        working-directory: app
+      - run: bash "$DIR/build.sh"
+      - run: ./scripts/*.sh
+      - run: ${{ inputs.script }}
+      - run: python tools/lint.sh
+      - run: ./scripts/missing.sh
+      - run: ./scripts/build.sh
+        working-directory: ${{ inputs.dir }}
+  windows:
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: ./scripts/build.sh
+  folded:
+    steps:
+      - run: >
+          ./scripts/build.sh
+      - run: |
+          cd app
+          ./build.sh
+"#;
+        let mut files = vec![file(".github/workflows/ci.yml", "YAML", workflow)];
+        for (path, language) in [
+            ("scripts/build.sh", "Bash"),
+            ("scripts/lint.sh", "Bash"),
+            ("scripts/comment.sh", "Bash"),
+            ("scripts/echoed.sh", "Bash"),
+            ("scripts/a.sh", "Bash"),
+            ("tools/report.py", "Python"),
+            ("tools/lint.sh", "Bash"),
+            ("app/build.sh", "Bash"),
+        ] {
+            files.push(file(path, language, "true\n"));
+        }
+        let inv = Inventory {
+            files,
+            ..Default::default()
+        };
+        let mut edges = vec![];
+        crate::yaml::resolve(&inv, &mut |e| {
+            if e.kind == "CALLS" {
+                let line = e.evidence[0].start_line;
+                edges.push((
+                    e.from_id.rsplit(':').next().unwrap().to_owned(),
+                    e.to_id,
+                    line,
+                ));
+            }
+        });
+        let want = [
+            ("jobs.build", "test:file:scripts/build.sh", 7),
+            ("jobs.build", "test:file:scripts/lint.sh", 12),
+            ("jobs.build", "test:file:tools/report.py", 13),
+            ("jobs.build", "test:file:app/build.sh", 15),
+        ];
+        let want: Vec<_> = want
+            .iter()
+            .map(|&(from, to, line)| (from.to_owned(), to.to_owned(), line))
+            .collect();
+        assert_eq!(edges, want);
+    }
+}

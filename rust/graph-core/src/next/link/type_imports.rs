@@ -413,11 +413,7 @@ impl Scope {
                 root.namespace = c[1].to_owned();
             }
             if file.language == "Java" {
-                let imports = if crate::next::use_family("Java") {
-                    re!(r"\bimport\s+(?:static\s+)?([\w.$]+(?:\.\*)?)\s*;")
-                } else {
-                    re!(r"\bimport\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;")
-                };
+                let imports = { re!(r"\bimport\s+(?:static\s+)?([\w.$]+(?:\.\*)?)\s*;") };
                 for c in imports.captures_iter(&text) {
                     root.add_import(&c[1], false, None);
                 }
@@ -964,10 +960,7 @@ impl<'a> Index<'a> {
                     format!("{prefix}.{}", ty.name)
                 };
                 owners.push((ty, name.clone()));
-                if ty.kind == "annotation"
-                    && file.language == "Java"
-                    && crate::next::selected("Java")
-                {
+                if ty.kind == "annotation" && file.language == "Java" {
                     this.java_annotations.entry(&ty.name).or_default().push(ty);
                 }
                 if file.language == "PHP" {
@@ -1678,3 +1671,7 @@ use self::swift_import_paths::swift_target;
 #[path = "../lang/python/import_paths.rs"]
 mod python_import_paths;
 use self::python_import_paths::python_module_matches;
+
+#[cfg(test)]
+#[path = "../../edges/type_imports/tests.rs"]
+mod tests;

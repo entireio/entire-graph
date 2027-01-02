@@ -522,3 +522,7 @@ impl Calls<'_> {
             .map(|set| set.contains(&target))
     }
 }
+
+#[cfg(test)]
+#[path = "../../edges/reach/tests.rs"]
+mod tests;

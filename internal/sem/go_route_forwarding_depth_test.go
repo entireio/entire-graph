@@ -29,7 +29,7 @@ func TestGoRouteParameterTaintTraversesLongForwardingChain(t *testing.T) {
 			}
 			found := false
 			for _, relation := range snapshot.Relations {
-				if relation.Type == "HANDLES_ROUTE" && relation.ToID == externalID("route", "/leaf") {
+				if relation.Type == "HANDLES_ROUTE" && relation.ToID == expectedExternalID("route", "/leaf") {
 					found = true
 				}
 			}

@@ -49,6 +49,7 @@ fn read_in(module: Option<&[&str]>, src: &str) -> Vec<(String, String, String)> 
         .filter_map(|c| {
             let built = match c.built {
                 Built::Literal => "{}".to_owned(),
+                Built::TupleField(index) => format!(".{index}"),
                 Built::Call(f) => format!("::{f}()"),
                 Built::Tried(f) => format!("::{f}()?"),
             };
@@ -733,6 +734,7 @@ fn g() { let y = Foo::open().unwrap(); let z = Foo::open().expect(\"z\"); let w 
         facts.bound(at).map(|b| {
             let built = match &b.built {
                 Built::Literal => "{}".to_owned(),
+                Built::TupleField(index) => format!(".{index}"),
                 Built::Call(f) => format!("::{f}()"),
                 Built::Tried(f) => format!("::{f}()?"),
             };

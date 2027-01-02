@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
@@ -23,7 +22,7 @@ func TestPostgresSemicolonInStringDoesNotDropFollowingEntities(t *testing.T) {
 	src := "CREATE TABLE before_tbl (id int);\n" +
 		"CREATE POLICY pol ON t USING (note = 'has ; embedded semicolon');\n" +
 		"CREATE TABLE after_tbl (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("schema.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("schema.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -43,7 +42,7 @@ func TestPostgresSemicolonInStringDoesNotDropFollowingEntities(t *testing.T) {
 func TestPostgresSemicolonInDollarQuotedBodyDoesNotDropEntities(t *testing.T) {
 	src := "CREATE FUNCTION f() RETURNS void AS $$ BEGIN PERFORM 1; PERFORM 2; END $$ LANGUAGE plpgsql;\n" +
 		"CREATE TABLE tail_tbl (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("schema.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("schema.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -60,7 +59,7 @@ func TestPostgresCommentedDDLNotExtracted(t *testing.T) {
 	src := "-- CREATE FUNCTION commented_fn() RETURNS void AS $$ BEGIN END $$ LANGUAGE plpgsql;\n" +
 		"/* CREATE POLICY commented_pol ON t USING (true); */\n" +
 		"CREATE TABLE real_tbl (id int);\n"
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("schema.sql", src)
+	entities, _, _ := fixtureParser{}.ParseWithStatus("schema.sql", src)
 	if countEntity(entities, "function", "commented_fn") != 0 {
 		t.Errorf("phantom function from line comment: %+v", entities)
 	}
@@ -78,7 +77,7 @@ func TestPostgresRealEntitiesSurviveCommentStrip(t *testing.T) {
 	src := "-- here we CREATE FUNCTION things\n" +
 		"CREATE FUNCTION audit() RETURNS trigger AS $$ BEGIN RETURN NEW; END $$ LANGUAGE plpgsql;\n" +
 		"CREATE POLICY p ON t USING (true);\n"
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("schema.sql", src)
+	entities, _, _ := fixtureParser{}.ParseWithStatus("schema.sql", src)
 	if countEntity(entities, "function", "audit") != 1 {
 		t.Errorf("real function audit should be extracted exactly once: %+v", entities)
 	}
@@ -92,20 +91,6 @@ func TestPostgresRealEntitiesSurviveCommentStrip(t *testing.T) {
 	}
 }
 
-func TestStripSQLCommentsPreservesLiteralsAndLength(t *testing.T) {
-	in := "x = '-- not a comment'; -- real\n/* blk */ y\n"
-	out := stripSQLComments(in)
-	if len(out) != len(in) {
-		t.Fatalf("length changed: %d vs %d", len(out), len(in))
-	}
-	if !strings.Contains(out, "-- not a comment") {
-		t.Errorf("comment marker inside a string literal was wrongly stripped: %q", out)
-	}
-	if strings.Contains(out, "real") || strings.Contains(out, "blk") {
-		t.Errorf("real comments not stripped: %q", out)
-	}
-}
-
 // PostgreSQL statements the SQL grammar cannot parse (EXPLAIN option lists,
 // ALTER OPERATOR FAMILY/CLASS, COMMENT ON non-table objects) must be masked so
 // they do not raise parse errors or drop surrounding real entities.
@@ -115,7 +100,7 @@ func TestPostgresUnparseableStatementsMaskedWithoutDroppingEntities(t *testing.T
 		"ALTER OPERATOR FAMILY int4_ops USING gin ADD OPERATOR 1 = (int4, int4);\n" +
 		"COMMENT ON ACCESS METHOD bloom IS 'bloom index';\n" +
 		"CREATE TABLE after_tbl (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("ext.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("ext.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error after masking: %s", status.Detail)
 	}
@@ -137,7 +122,7 @@ func TestPostgresForeignAndOperatorDDLMasked(t *testing.T) {
 		"ALTER TEXT SEARCH DICTIONARY intdict (MAXLEN = 8);\n" +
 		"ALTER OPERATOR >= (citext, citext) SET (RESTRICT = scalargesel);\n" +
 		"CREATE TABLE after_tbl (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("ddl.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("ddl.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error after masking: %s", status.Detail)
 	}
@@ -154,7 +139,7 @@ func TestPostgresDomainCastProcedureAndPlaceholders(t *testing.T) {
 		"CREATE CAST (hstore AS jsonb) WITH FUNCTION hstore_to_jsonb(hstore);\n" +
 		"CREATE PROCEDURE p1() LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;\n" +
 		"CREATE TABLE after_tbl (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("ext.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("ext.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error after masking: %s", status.Detail)
 	}
@@ -173,28 +158,9 @@ func TestPostgresUnicodeLowercaseDoesNotPanic(t *testing.T) {
 		"CREATE TABLE t (id int, CONSTRAINT pk PRIMARY KEY (id));\n" +
 		"CREATE POLICY İpol ON t USING (true);\n"
 	// Must not panic.
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("schema.sql", src)
+	entities, _, _ := fixtureParser{}.ParseWithStatus("schema.sql", src)
 	if countEntity(entities, "table", "t") != 1 {
 		t.Errorf("table t missing after unicode-laden comment: %+v", entities)
-	}
-}
-
-func TestAsciiLowerStringPreservesByteLength(t *testing.T) {
-	cases := []string{
-		"PRIMARY KEY",
-		strings.Repeat("İ", 200),
-		"ß DROP TABLE Ω",
-		"plain ascii",
-		"",
-	}
-	for _, in := range cases {
-		out := asciiLowerString(in)
-		if len(out) != len(in) {
-			t.Errorf("length changed for %q: %d -> %d", in, len(in), len(out))
-		}
-	}
-	if asciiLowerString("CREATE Policy İ") != "create policy İ" {
-		t.Errorf("ASCII not lowercased / non-ASCII altered: %q", asciiLowerString("CREATE Policy İ"))
 	}
 }
 
@@ -207,7 +173,7 @@ func TestPostgresDeclarativePartitioningParses(t *testing.T) {
 	src := "CREATE TABLE measurement (city_id int, logdate date) PARTITION BY RANGE (logdate);\n" +
 		"CREATE TABLE measurement_y2026 PARTITION OF measurement FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');\n" +
 		"CREATE TABLE after_tbl (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("schema.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("schema.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error on partitioned tables: %s", status.Detail)
 	}
@@ -224,7 +190,7 @@ func TestPostgresDeclarativePartitioningParses(t *testing.T) {
 func TestPostgresCopyFromStdinParses(t *testing.T) {
 	src := "COPY users (id, name) FROM stdin;\n1\tAlice\n2\tBob\n\\.\n" +
 		"CREATE TABLE after_tbl (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("schema.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("schema.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error on COPY block: %s", status.Detail)
 	}
@@ -257,9 +223,9 @@ func TestPostgresCopyDataIsNotLexedAsSQL(t *testing.T) {
 				"GRANT ALL ON TABLE before_tbl TO app;\n" +
 				"DO $$ BEGIN CREATE TABLE do_tbl (id int); END $$;\n" +
 				"CREATE TABLE after_tbl (id int);\n"
-			entities, _, status := TreeSitterParser{}.ParseWithStatus("dump.sql", src)
+			entities, _, status := fixtureParser{}.ParseWithStatus("dump.sql", src)
 			if status.ParseError {
-				t.Fatalf("parse error: %s\n%s", status.Detail, maskPostgresUnsupportedSyntax(context.Background(), src))
+				t.Fatalf("parse error: %s", status.Detail)
 			}
 			for _, table := range []string{"before_tbl", "do_tbl", "after_tbl"} {
 				if countEntity(entities, "table", table) != 1 {
@@ -269,10 +235,7 @@ func TestPostgresCopyDataIsNotLexedAsSQL(t *testing.T) {
 			if countEntity(entities, "table", "phantom") != 0 {
 				t.Errorf("COPY row became a declaration: %+v", entities)
 			}
-			masked := maskPostgresUnsupportedSyntax(context.Background(), src)
-			if len(masked) != len(src) || strings.Count(masked, "\n") != strings.Count(src, "\n") {
-				t.Fatal("changed source width or line count")
-			}
+
 		})
 	}
 }
@@ -281,15 +244,13 @@ func TestPostgresCopyDataIsNotLexedAsSQL(t *testing.T) {
 // text, and an unterminated block keeps its diagnostics instead of vanishing.
 func TestPostgresCopyStdinBoundaries(t *testing.T) {
 	src := "COPY t (a) FROM STDIN WITH (FORMAT csv, DELIMITER ';');\n1;\"x\n\\.\nCREATE TABLE after_tbl (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("opts.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("opts.sql", src)
 	if status.ParseError || countEntity(entities, "table", "after_tbl") != 1 {
 		t.Errorf("quoted delimiter: %+v %+v", status, entities)
 	}
 	src = "CREATE FUNCTION f() RETURNS void AS $$\nBEGIN\nCOPY t FROM stdin;\n\\.\nEND $$ LANGUAGE plpgsql;\nCREATE TABLE after_tbl (id int);\n"
-	if got := stripSQLComments(src); got != src {
-		t.Errorf("COPY text in a function body changed:\n%s", got)
-	}
-	_, _, status = TreeSitterParser{}.ParseWithStatus("open.sql", "CREATE TABLE t (a text);\nCOPY t (a) FROM stdin;\n1\tx y z\n")
+
+	_, _, status = fixtureParser{}.ParseWithStatus("open.sql", "CREATE TABLE t (a text);\nCOPY t (a) FROM stdin;\n1\tx y z\n")
 	if !status.ParseError {
 		t.Error("unterminated COPY data accepted")
 	}
@@ -315,7 +276,7 @@ func TestPostgresCreateProcedureExtracted(t *testing.T) {
 		") AS '@MODULE_PATHNAME@', 'ts_rebuild_columnstore' LANGUAGE C;\n" +
 		"\n" +
 		"CREATE OR REPLACE PROCEDURE plpgsql_proc() LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;\n"
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("ddl_api.sql", src)
+	entities, _, _ := fixtureParser{}.ParseWithStatus("ddl_api.sql", src)
 	for _, name := range []string{
 		"@extschema@.refresh_continuous_aggregate",
 		"_timescaledb_functions.rebuild_columnstore",
@@ -359,7 +320,7 @@ func TestPostgresFunctionBodyWithSetSearchPathSuffix(t *testing.T) {
 		"        RETURN QUERY SELECT 1::bigint;\n" +
 		"END;\n" +
 		"$BODY$ SET search_path TO pg_catalog, pg_temp;\n"
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("size_utils.sql", src)
+	entities, _, _ := fixtureParser{}.ParseWithStatus("size_utils.sql", src)
 	for _, name := range []string{
 		"_timescaledb_functions.chunk_constraint_add_table_constraint",
 		"@extschema@.hypertable_detailed_size",
@@ -391,7 +352,7 @@ func TestPostgresDollarBodyAfterExternalFunctionsNotSwallowed(t *testing.T) {
 		"$body$\n" +
 		"LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE\n" +
 		"SET search_path TO pg_catalog, pg_temp;\n"
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("time_bucket.sql", src)
+	entities, _, _ := fixtureParser{}.ParseWithStatus("time_bucket.sql", src)
 	if countEntity(entities, "function", "_timescaledb_functions.align_to_bucket") != 1 {
 		t.Errorf("align_to_bucket missing/duplicated (swallowed by cross-statement match): %+v", entities)
 	}
@@ -408,7 +369,7 @@ func TestPostgresSetSearchPathToListMasked(t *testing.T) {
 	src := "CREATE SCHEMA IF NOT EXISTS repo;\n" +
 		"SET search_path TO repo, public;\n" +
 		"CREATE TABLE repos (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("001_init.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("001_init.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -421,7 +382,7 @@ func TestPostgresSetSearchPathToListMasked(t *testing.T) {
 func TestPostgresAlterDefaultPrivilegesMasked(t *testing.T) {
 	src := "ALTER DEFAULT PRIVILEGES IN SCHEMA repo GRANT SELECT, INSERT, UPDATE ON TABLES TO repo_rw;\n" +
 		"CREATE TABLE t (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("grants.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("grants.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -438,7 +399,7 @@ func TestPostgresKeyColumnNameParses(t *testing.T) {
 		"    key            TEXT NOT NULL,\n" +
 		"    label          TEXT NOT NULL\n" +
 		");\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("042.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("042.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -458,7 +419,7 @@ func TestPostgresMultiNameDropMasked(t *testing.T) {
 		"DROP COLLATION IF EXISTS natural_sort, numeric_sort;\n" +
 		"DROP STATISTICS IF EXISTS users_stats, repos_stats;\n" +
 		"CREATE TABLE survivor (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("down.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("down.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -477,11 +438,8 @@ func TestPostgresDDLTextInsideStringDoesNotTriggerMasks(t *testing.T) {
 		"    escaped text DEFAULT E'it\\'s DROP TYPE mood, status'\n" +
 		");\n" +
 		"CREATE TABLE survivor (id int);\n"
-	masked := maskPostgresUnsupportedSyntax(context.Background(), src)
-	if !strings.Contains(masked, "'DROP TABLE a, b'") || !strings.Contains(masked, "E'it\\'s DROP TYPE mood, status'") {
-		t.Fatalf("DDL text inside string was masked:\n%s", masked)
-	}
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("templates.sql", src)
+
+	entities, _, status := fixtureParser{}.ParseWithStatus("templates.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -505,7 +463,7 @@ func TestPostgresCommentProseDoesNotTriggerMasks(t *testing.T) {
 		"    repo_id ulid NOT NULL,\n" +
 		"    pr_number INT NOT NULL\n" +
 		");\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("023.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("023.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -530,7 +488,7 @@ func TestPostgresDollarBodyStringDDLNotRemasked(t *testing.T) {
 		"END;\n" +
 		"$$ LANGUAGE plpgsql;\n" +
 		"CREATE TABLE tail_tbl (id int);\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("partitions.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("partitions.sql", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}

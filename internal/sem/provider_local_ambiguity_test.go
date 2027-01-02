@@ -10,10 +10,10 @@ import (
 // advertise proximity as proof, even when it happens to select the real callee.
 func TestSameFileOverloadCandidateIsNotExact(t *testing.T) {
 	for _, tc := range []struct {
-		name, declarations, nearestSignature string
+		name, declarations string
 	}{
-		{"wrong nearest overload", "constexpr int choose(double x) { return 2; }\nconstexpr int choose(int x) { return 1; }\n", "int x"},
-		{"right nearest overload by coincidence", "constexpr int choose(int x) { return 1; }\nconstexpr int choose(double x) { return 2; }\n", "double x"},
+		{"wrong nearest overload", "constexpr int choose(double x) { return 2; }\nconstexpr int choose(int x) { return 1; }\n"},
+		{"right nearest overload by coincidence", "constexpr int choose(int x) { return 1; }\nconstexpr int choose(double x) { return 2; }\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -26,23 +26,25 @@ constexpr int uniqueCaller() { return unique(1.5); }
 			if err != nil {
 				t.Fatal(err)
 			}
-			var nearest, unique SymbolRecord
+			var inferred, unique SymbolRecord
 			for _, symbol := range snapshot.Symbols {
-				if symbol.FilePath == "overload.cpp" && symbol.StartLine == 2 && symbol.Name == "choose" {
-					nearest = symbol
+				if symbol.FilePath == "overload.cpp" && strings.Contains(symbol.Signature, "double x") && symbol.Name == "choose" {
+					inferred = symbol
 				}
 				if symbol.Name == "unique" {
 					unique = symbol
 				}
 			}
-			if nearest.ID == "" || !strings.Contains(nearest.Signature, tc.nearestSignature) || unique.ID == "" {
-				t.Fatalf("missing expected overload/control symbols: nearest=%#v unique=%#v", nearest, unique)
+			if inferred.ID == "" || unique.ID == "" {
+				t.Fatalf("missing expected overload/control symbols: inferred=%#v unique=%#v", inferred, unique)
 			}
 			calls := runCallsFrom(snapshot, "caller")
-			if len(calls) != 1 || calls[0].ToID != nearest.ID {
-				t.Fatalf("candidate cardinality/identity changed: got %#v, want only %s", calls, nearest.ID)
+			if len(calls) != 1 || calls[0].ToID != inferred.ID {
+				t.Fatalf("candidate cardinality/identity changed: got %#v, want only %s", calls, inferred.ID)
 			}
-			assertAmbiguousLocalCall(t, calls[0], "file")
+			if edge := calls[0]; edge.Resolution != "type_inferred" || edge.RelationScope != "file" || edge.Confidence != 0.92 {
+				t.Fatalf("wrong literal inference: %#v", edge)
+			}
 			uniqueCalls := runCallsFrom(snapshot, "uniqueCaller")
 			if len(uniqueCalls) != 1 || uniqueCalls[0].ToID != unique.ID || uniqueCalls[0].Resolution != "exact" || uniqueCalls[0].Confidence != 0.92 || uniqueCalls[0].RelationScope != "file" {
 				t.Errorf("unique same-file call lost proven metadata: %#v, want %s", uniqueCalls, unique.ID)

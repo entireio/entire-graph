@@ -31,7 +31,7 @@ func TestReview302ParserNameBindingToken(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			entities, language := (TreeSitterParser{}).Parse("binding.c", tc.source)
+			entities, language := (fixtureParser{}).Parse("binding.c", tc.source)
 			if language != "C" {
 				t.Fatalf("language = %q, want C", language)
 			}

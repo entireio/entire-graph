@@ -510,18 +510,18 @@ impl<'a> Project<'a> {
             result: Option<String>,
         }
         let mut overloads = HashMap::<String, Vec<&Symbol>>::new();
-        if crate::next::use_family("Pascal") {
-            for s in &f.symbols {
-                if matches!(s.kind.as_str(), "function" | "procedure")
-                    && !s.qualified_name.contains('.')
-                {
-                    let key = s.qualified_name.to_lowercase();
-                    if matches!(self.names[f.path.as_str()].get(&key), Some(None)) {
-                        overloads.entry(key).or_default().push(s);
-                    }
+
+        for s in &f.symbols {
+            if matches!(s.kind.as_str(), "function" | "procedure")
+                && !s.qualified_name.contains('.')
+            {
+                let key = s.qualified_name.to_lowercase();
+                if matches!(self.names[f.path.as_str()].get(&key), Some(None)) {
+                    overloads.entry(key).or_default().push(s);
                 }
             }
         }
+
         let mut scopes = Vec::<Scope>::new();
         for (from, start, end) in bodies {
             while scopes.last().is_some_and(|scope| scope.end <= start) {

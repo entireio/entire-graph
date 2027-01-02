@@ -1,7 +1,8 @@
-stats files=1 parsed=1 symbols=8 relations=13 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=16 partial_failures=0 completeness=ok
 languages OCaml=semantic
 file "a.ml" OCaml
-symbol OCaml:a.ml:function:even 1-2 "let rec even n = if n = 0 then true else odd (n - 1) and odd n = if n = 0 then false else even (n - 1)"
+symbol OCaml:a.ml:function:even 1-1 "let rec even n = if n = 0 then true else odd (n - 1)"
+symbol OCaml:a.ml:function:odd 2-2 "and odd n = if n = 0 then false else even (n - 1)"
 symbol OCaml:a.ml:function:even2 4-4 "let rec even2 n = if n = 0 then true else even (n - 1)"
 symbol OCaml:a.ml:type:a 6-7 "type a = A | B and b = C of a"
 symbol OCaml:a.ml:type:c 9-9 "type c = D"
@@ -10,16 +11,19 @@ symbol OCaml:a.ml:method:M.inner 12-12 "let inner y = even y" qualified "M.inner
 symbol OCaml:a.ml:function:use 15-15 "let use z = M.inner z"
 symbol OCaml:a.ml:function:use2 16-16 "let use2 z = even z"
 CALLS OCaml:a.ml:function:even2 -> OCaml:a.ml:function:even exact 0.92 file/symbol
+CALLS OCaml:a.ml:function:even -> OCaml:a.ml:function:odd exact 0.92 file/symbol
+CALLS OCaml:a.ml:function:odd -> OCaml:a.ml:function:even exact 0.92 file/symbol
 CALLS OCaml:a.ml:function:use2 -> OCaml:a.ml:function:even exact 0.92 file/symbol
 CALLS OCaml:a.ml:function:use -> OCaml:a.ml:method:M.inner exact 0.92 file/symbol
 CALLS OCaml:a.ml:method:M.inner -> OCaml:a.ml:function:even exact 0.92 file/symbol
 CONTAINS OCaml:a.ml:module:M -> OCaml:a.ml:method:M.inner exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:function:even exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:function:even2 exact 1 file/symbol
+DEFINES file:a.ml -> OCaml:a.ml:function:odd exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:function:use exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:function:use2 exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:method:M.inner exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:module:M exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:type:a exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:type:c exact 1 file/symbol
-records sha256 da076dd8e9bb5fd9d73f09d3918d0746bdb6f05a4ab3507f71bc5c9ae79b34b5
+records sha256 03ce0313ddea873af04f9cf5be54b923286090c6b2c4aad205401bed29313b9b

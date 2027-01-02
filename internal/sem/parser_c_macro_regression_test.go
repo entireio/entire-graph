@@ -1,9 +1,6 @@
 package sem
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 // Regression tests for the C macro-recovery masks surfaced by clustering
 // curl/curl parse failures (161 .c files with E_PARSE_ERROR). Each family uses
@@ -13,7 +10,7 @@ import (
 
 func parseC(t *testing.T, src string) []Entity {
 	t.Helper()
-	entities, lang, status := TreeSitterParser{}.ParseWithStatus("sample.c", src)
+	entities, lang, status := fixtureParser{}.ParseWithStatus("sample.c", src)
 	if lang != "C" {
 		t.Fatalf("expected C, got %s", lang)
 	}
@@ -257,13 +254,7 @@ int tail_fn(void)
 	if countEntity(entities, "struct", "Curl_addrinfo") == 0 {
 		t.Errorf("struct Curl_addrinfo missing: %+v", entities)
 	}
-	// `struct FOO bar` names a tag, it does not define one, so it is correctly
-	// not a symbol. Assert the mask guard directly on the masked source instead:
-	// the declarator heuristics must not mistake the tag for an attribute macro
-	// and blank it.
-	if masked := maskCUnsupportedSyntax(src); !strings.Contains(masked, "struct FOO bar") {
-		t.Errorf("struct tag FOO must not be blanked:\n%s", masked)
-	}
+
 	if countEntity(entities, "function", "tail_fn") != 1 {
 		t.Errorf("tail_fn missing: %+v", entities)
 	}

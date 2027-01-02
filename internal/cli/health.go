@@ -44,6 +44,7 @@ type healthCategory struct {
 
 type healthResponse struct {
 	indexResponse
+	Engine           string                    `json:"engine"`
 	CacheFreshness   string                    `json:"cache_freshness"`
 	Categories       map[string]healthCategory `json:"diagnostic_categories"`
 	IntentionalSkips []sem.PartialFailure      `json:"intentional_skips"`
@@ -55,7 +56,7 @@ type healthResponse struct {
 const healthInterpretation = "Parser diagnostics describe analysis limitations; they do not establish that source code is invalid. Diagnostic locations, when available, are in detail."
 
 func writeHealth(out io.Writer, index indexResponse, text, refresh bool) error {
-	r := healthResponse{
+	r := healthResponse{Engine: "rust",
 		indexResponse:    index,
 		CacheFreshness:   "built",
 		Categories:       make(map[string]healthCategory),
@@ -101,6 +102,7 @@ func writeHealth(out io.Writer, index indexResponse, text, refresh bool) error {
 	fmt.Fprintf(out, "  Cache freshness: %s (%d ms)\n", r.CacheFreshness, r.IndexLatencyMS)
 	fmt.Fprintf(out, "  Intentional source skips: %d\n", h.IntentionalSkippedFiles)
 	fmt.Fprintf(out, "  Skipped paths: %d%s\n", r.SkippedPaths.Total, skipReasonCounts(r.SkippedPaths))
+	fmt.Fprintln(out, "  Engine: rust")
 	fmt.Fprintln(out, "Languages (eligible source files):")
 	languages := make([]string, 0, len(h.Languages))
 	for language := range h.Languages {

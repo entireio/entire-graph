@@ -82,21 +82,18 @@ func binarySource(text string) bool {
 // and the single snapshot reducer. More parse products are added by the
 // provider without changing the scheduling contract.
 type providerFileResult struct {
-	scipBounds            *scipSourceBounds   // nil outside SCIP
-	source                string              // only held until transferred to the Rust worker
-	searchContent         *string             // held through the ordered reducer of a complete index only
-	prepared              *preparedSearchText // worker result until ordered publication
-	index                 int
-	path                  string
-	file                  *FileRecord
-	language              string
-	symbols               []SymbolRecord
-	headers               rollbackHeaders
-	precomputedImports    []string
-	hasPrecomputedImports bool
-	reused                bool
-	parsed                bool
-	failures              []PartialFailure
+	scipBounds    *scipSourceBounds   // nil outside SCIP
+	source        string              // only held until transferred to the Rust worker
+	searchContent *string             // held through the ordered reducer of a complete index only
+	prepared      *preparedSearchText // worker result until ordered publication
+	index         int
+	path          string
+	file          *FileRecord
+	language      string
+	symbols       []SymbolRecord
+	reused        bool
+	parsed        bool
+	failures      []PartialFailure
 	// warnings are per-file diagnostics that are not coverage failures (a Go
 	// grammar gap). The reducer replays them in path order like failures.
 	warnings []ProviderWarning
@@ -143,22 +140,7 @@ func boundedProviderWorkerCount(maxProcs int) int {
 	return maxProcs
 }
 
-// processProviderFile is the intentionally narrow per-file seam. It owns the
-// content read, classification, and parse, but no shared graph state and no
-// emission; a later content-reuse layer can replace the read at this boundary
-// without changing the deterministic reducer.
-func processProviderFile(
-	ctx context.Context,
-	sc sourceContext,
-	spec profileSpec,
-	maxParseBytes int,
-	index int,
-	path string,
-) providerFileResult {
-	return readProviderFile(ctx, sc, spec, maxParseBytes, index, path, false)
-}
-
-func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, maxParseBytes, index int, path string, forRust bool) (result providerFileResult) {
+func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, maxParseBytes, index int, path string) (result providerFileResult) {
 	result = providerFileResult{index: index, path: path}
 	// Preserve the inventory even on a panic before the content is available.
 	// Never send partially populated symbols or resolver inputs to the reducer.
@@ -194,17 +176,17 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	// diagnostic. Keep it in the listing and skip only the probe.
 	// For oversized Git blobs, use the prefix captured while streaming
 	// the digest if the bounded prefix reader cannot supply one.
-	pathSpec, pathKnown := languageForPathWithEngine(path, func() bool { return forRust })
+	pathSpec, pathKnown := routeLanguage(path)
 	file.Language = pathSpec.language
 	if !pathKnown && !sc.emptyFiles[path] {
 		if sc.readPrefix != nil {
 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
-				routedLanguage, routedLanguageOK = languageForShebangWithEngine(decodeSourcePrefix(prefix), forRust)
+				routedLanguage, routedLanguageOK = languageForShebang(decodeSourcePrefix(prefix))
 			}
 		}
 		if !routedLanguageOK {
 			if over, isOversize := sc.oversizeAt(path); isOversize && over.Prefix != "" {
-				routedLanguage, routedLanguageOK = languageForShebangWithEngine(decodeSourcePrefix(over.Prefix), forRust)
+				routedLanguage, routedLanguageOK = languageForShebang(decodeSourcePrefix(over.Prefix))
 				if routedLanguageOK {
 					routedOversize = &over
 				}
@@ -291,7 +273,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				// reason the read above was refused (Git blob reads are
 				// all-or-nothing); reuse the prefix already captured while
 				// streaming this blob's digest instead of retrying it.
-				langSpec, langOK = languageForShebangWithEngine(decodeSourcePrefix(over.Prefix), forRust)
+				langSpec, langOK = languageForShebang(decodeSourcePrefix(over.Prefix))
 			}
 			if !langOK {
 				result.failures = append(result.failures, PartialFailure{
@@ -357,7 +339,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	}
 	langSpec, ok := pathSpec, pathKnown
 	if !ok {
-		langSpec, ok = languageForShebangWithEngine(view, forRust)
+		langSpec, ok = languageForShebang(view)
 	}
 	if !ok {
 		result.failures = append(result.failures, PartialFailure{
@@ -402,13 +384,6 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		}}
 		return result
 	}
-	if !forRust && skipFastProfilePerSymbolScan(spec, language) {
-		if stop() {
-			return providerFileResult{index: index, path: path}
-		}
-		result.precomputedImports = importsFor(path, content)
-		result.hasPrecomputedImports = true
-	}
 	if maxParseBytes > 0 && len(contentBytes) > maxParseBytes {
 		if pascalInclude(path, language) {
 			result.source = content[:min(len(content), shebangSniffLimit)]
@@ -429,9 +404,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if stop() {
 		return providerFileResult{index: index, path: path}
 	}
-	if forRust {
-		result.source = content
-	}
+	result.source = content
 	if spec.scipEOF {
 		// Rust measures UTF-8 positions in the decoded source. Native file
 		// records keep their on-disk byte and line counts.
@@ -448,9 +421,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 			result.scipBounds.column = int32(len(view) - 1 - strings.LastIndexByte(view, '\n'))
 		}
 	}
-	if looksMinified(view) && !nextBladeStyleOnly(forRust, language, view) {
+	if looksMinified(view) && !bladeStyleOnly(language, view) {
 		// The host checks shared script extensions. The companion checks .inc.
-		if forRust && !scriptContentMatches(path, language, view) {
+		if !scriptContentMatches(path, language, view) {
 			return providerFileResult{index: index, path: path}
 		}
 		result.language = language
@@ -468,75 +441,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if sc.overlay != nil && sc.overlay.reuse(&result, file, content) {
 		return result
 	}
-	if forRust {
-		result.file, result.language, result.parsed = &file, language, true
-		return result
-	}
-	entities, parsedLanguage, parseStatus := parseWithProfile(ctx, TreeSitterParser{}, spec, langSpec, path, content)
-	// The parse and the entity walk both observe ctx, so a cancellation that
-	// lands mid-file returns a PARTIAL entity set. Drop the file entirely rather
-	// than hand the reducer a file record with a silently short symbol list.
-	if stop() {
-		return providerFileResult{index: index, path: path}
-	}
-	if parsedLanguage == "" {
-		result.failures = append(result.failures, PartialFailure{
-			Code:                 "E_UNSUPPORTED_LANGUAGE",
-			Severity:             "warning",
-			FilePath:             path,
-			EffectOnCompleteness: "file omitted because no parser is available",
-		})
-		return result
-	}
-	// Partial is included so a status whose output is valid but incomplete is
-	// still reported. It reaches completeness as a COUNTED failure: unlike
-	// E_FILE_TOO_LARGE/E_MINIFIED, which are in intentionalSkipFailureCodes
-	// because the parser never opened the file, a partial result means the graph
-	// tried, succeeded in part, and is missing declarations it should have had.
-	if parseStatus.GrammarGap {
-		// Valid source the bundled grammar could not fully parse: a warning,
-		// not a partial failure, so it neither counts against completeness nor
-		// claims that this file failed to parse.
-		result.warnings = append(result.warnings, goGrammarGapWarning(path, parseStatus))
-	} else if parseStatus.ParseError || parseStatus.Partial {
-		code := parseStatus.Code
-		if code == "" {
-			code = "E_PARSE_ERROR"
-		}
-		effect := "file parsed with syntax errors; semantic facts may be incomplete"
-		switch code {
-		case "E_UNSUPPORTED_LANGUAGE":
-			effect = "component inventory retained, but script declarations and relations are unavailable"
-		case "E_PARSE_TIMEOUT":
-			effect = "file record emitted but symbol parsing skipped because parser time budget was exceeded"
-		case "E_PARSE_DEPTH_EXCEEDED":
-			effect = "file record and symbols above the parser depth limit emitted; more deeply nested declarations were not walked, so this file counts against completeness"
-		}
-		result.failures = append(result.failures, PartialFailure{
-			Code:                 code,
-			Severity:             "warning",
-			FilePath:             path,
-			EffectOnCompleteness: effect,
-			Detail:               parseStatus.Detail,
-		})
-	}
-	file.Language = parsedLanguage
-	result.language = parsedLanguage
-	result.file = &file
-	result.parsed = true
-	result.symbols = entitySymbols(sc.key, path, parsedLanguage, entities)
-	result.headers.capture(parsedLanguage, path, content, entities, false)
-	// syntheticBoundarySymbols visits every already-parsed symbol
-	// (route/tool/workflow boundary detection), which grows with a file's
-	// symbol count. stop is polled inside its loop, so
-	// a cancellation landing mid-scan is caught within one poll stride rather
-	// than only after the whole pass finishes. A stop here drops the file whole,
-	// like the post-parse check above.
-	synthetic, truncated := syntheticBoundarySymbols(sc.key, path, parsedLanguage, content, result.symbols, stop)
-	if truncated {
-		return providerFileResult{index: index, path: path}
-	}
-	result.symbols = append(result.symbols, synthetic...)
+	result.file, result.language, result.parsed = &file, language, true
 	return result
 }
 
@@ -697,19 +602,4 @@ func runIndexedPipeline[T any](
 		}
 	}
 	return nil
-}
-
-// goGrammarGapWarning is the snapshot's diagnostic for a Go file go/parser
-// accepts but the bundled tree-sitter grammar recovered from errors. It names no
-// remedy because the file needs none.
-func goGrammarGapWarning(path string, status ParseStatus) ProviderWarning {
-	return ProviderWarning{
-		Code:     GoGrammarGapCode,
-		Severity: "warning",
-		FilePath: path,
-		EffectOnCompleteness: "the file is valid Go (go/parser accepts it) that the bundled tree-sitter Go grammar cannot fully parse; " +
-			"symbols and relations inside the construct the grammar could not parse may be missing, and the rest of the file " +
-			"was extracted from the grammar's recovered tree",
-		Detail: status.Detail,
-	}
 }

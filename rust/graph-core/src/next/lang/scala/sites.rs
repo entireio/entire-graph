@@ -1,7 +1,7 @@
 //! Facts from the same Scala tree as declarations, including cached restores.
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Facts {
@@ -13,14 +13,15 @@ pub(crate) struct Facts {
     // parameterless declarations are retained after lexical shadow checks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bare: Vec<(usize, usize, Range<usize>)>,
-    aliases: HashMap<String, Vec<LocalAlias>>,
-    locals: HashMap<String, Vec<LocalReceiver>>,
+    // Keep private fact frames byte-stable across a cache round trip.
+    aliases: BTreeMap<String, Vec<LocalAlias>>,
+    locals: BTreeMap<String, Vec<LocalReceiver>>,
     shadows: Bindings,
-    factories: HashMap<String, Vec<(usize, LocalReceiver)>>,
+    factories: BTreeMap<String, Vec<(usize, LocalReceiver)>>,
     // Opening parenthesis to selected method name, for Factory.make().run().
-    pub qualified_factories: HashMap<usize, usize>,
-    constructors: HashMap<String, Vec<usize>>,
-    qualified_constructors: HashMap<usize, (String, usize)>,
+    pub qualified_factories: BTreeMap<usize, usize>,
+    constructors: BTreeMap<String, Vec<usize>>,
+    qualified_constructors: BTreeMap<usize, (String, usize)>,
     packages: Vec<(Range<usize>, String)>,
 }
 
@@ -864,7 +865,7 @@ fn qualified(prefix: &str, name: String) -> String {
 // A binding is visible only in its own lexical region. Keep the regions
 // independently of the current caller: a nested def can close over a value.
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Bindings(HashMap<String, Vec<(Range<usize>, Form)>>);
+struct Bindings(BTreeMap<String, Vec<(Range<usize>, Form)>>);
 
 impl Bindings {
     fn collect(&mut self, n: Node, scope: Node, local: bool, src: &[u8]) {
@@ -924,7 +925,7 @@ impl Bindings {
 }
 
 pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Declarations>) {
-    collect_view(root, src, crate::next::selected("Scala"))
+    collect_view(root, src, true)
 }
 
 fn collect_view(root: Node, src: &[u8], routed: bool) -> (Exclusions, Box<Declarations>) {

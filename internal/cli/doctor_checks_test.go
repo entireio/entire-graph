@@ -56,9 +56,9 @@ func TestDoctorFailsOnABadRustBinary(t *testing.T) {
 		writeExecutableForTest(t, echo, "#!/bin/sh\ncat\n")
 		cases = append(cases,
 			struct{ name, binary, want string }{"not executable", notExecutable, "is not executable"},
-			struct{ name, binary, want string }{"exits at once", exits, "failed to start a provider exchange (exit status 3)"},
-			struct{ name, binary, want string }{"exits 0 without answering", silent, "without completing a version 2 provider exchange"},
-			struct{ name, binary, want string }{"not the companion", echo, "without completing a version 2 provider exchange"},
+			struct{ name, binary, want string }{"exits at once", exits, "cannot read core identity"},
+			struct{ name, binary, want string }{"exits 0 without answering", silent, "core identity"},
+			struct{ name, binary, want string }{"not the companion", echo, "core identity"},
 		)
 	}
 	for _, tc := range cases {
@@ -91,11 +91,11 @@ func TestDoctorFailsOnABadRustBinary(t *testing.T) {
 			t.Fatalf("doctor did not report the engine\n%s", out)
 		}
 	})
-	t.Run("control: the go engine needs no companion", func(t *testing.T) {
+	t.Run("retired selector cannot bypass companion check", func(t *testing.T) {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(dir, "missing"))
-		if out, err := runDoctorForTest(t, Options{Env: EntireEnv{RepoRoot: t.TempDir()}}); err != nil {
-			t.Fatalf("doctor failed with the go engine selected: %v\n%s", err, out)
+		if out, err := runDoctorForTest(t, Options{Env: EntireEnv{RepoRoot: t.TempDir()}}); err == nil {
+			t.Fatalf("doctor accepted missing companion: %s", out)
 		}
 	})
 }

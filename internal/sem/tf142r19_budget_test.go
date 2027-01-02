@@ -1,41 +1,41 @@
 package sem
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
-// TestTF142R19GraphQLOperationRootAliasScanStopsMidSymbol reproduces the
-// finding at provider.go:2789: the GraphQL operation-root alias pre-pass
-// polled only once per file while its inner symbol loop could scan many
-// graphql_schema_field records, so a generated file kept the relation phase
-// running well after a cancellation.
-func TestTF142R19GraphQLOperationRootAliasScanStopsMidSymbol(t *testing.T) {
+// Interrupt a large schema while the companion is streaming its declarations.
+// A stopped consumer must never receive later symbols or a complete summary.
+func TestTF142R19GraphQLStreamStopsBetweenFields(t *testing.T) {
 	t.Parallel()
-	const symbolsPerFile = stopPollStride*3 + 5
-	files := []FileRecord{{RecordType: "file", ID: "file:schema.graphql", Path: "schema.graphql"}}
-	recordsByFile := map[string][]SymbolRecord{"schema.graphql": make([]SymbolRecord, symbolsPerFile)}
-	for i := range symbolsPerFile {
-		recordsByFile["schema.graphql"][i] = SymbolRecord{
-			RecordType:    "symbol",
-			Kind:          "graphql_schema_field",
-			Name:          fmt.Sprintf("field%d", i),
-			QualifiedName: fmt.Sprintf("RootQuery.field%d", i),
-			Signature:     "GraphQL schema query field",
-			FilePath:      "schema.graphql",
+	repo := t.TempDir()
+	var source strings.Builder
+	source.WriteString("schema { query: RootQuery }\ntype RootQuery {\n")
+	for i := range stopPollStride*3 + 5 {
+		fmt.Fprintf(&source, "field%d: String\n", i)
+	}
+	source.WriteString("}\n")
+	writeFile(t, repo, "schema.graphql", source.String())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	fields := 0
+	err := StreamSnapshot(ctx, repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull}, func(record any) error {
+		if ctx.Err() != nil {
+			t.Fatal("stream continued after cancellation")
 		}
-	}
-
-	calls := 0
-	stop := func() bool {
-		calls++
-		return calls >= 2
-	}
-	got := buildGraphQLOperationRootAliases(files, recordsByFile, stop)
-	if len(got) != 0 {
-		t.Fatalf("stopping inside the symbol loop must retain zero aliases, got %d", len(got))
-	}
-	if calls > stopPollStride*2 {
-		t.Fatalf("buildGraphQLOperationRootAliases polled shouldStop %d times before stopping: want an inner-loop poll, not only a per-file poll", calls)
+		if sym, ok := record.(SymbolRecord); ok && sym.Kind == "graphql_schema_field" {
+			fields++
+			if fields == 2 {
+				cancel()
+			}
+		}
+		return nil
+	})
+	if fields != 2 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("fields=%d err=%v", fields, err)
 	}
 }

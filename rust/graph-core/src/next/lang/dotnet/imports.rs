@@ -149,3 +149,36 @@ impl Registry {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn project_prefixes_and_ambiguous_namespaces() {
+        let inv = Inventory {
+            files: [
+                ("A.cs", "namespace Core;"),
+                ("B.cs", "namespace Shared { class B {} }"),
+                ("C.cs", "namespace Shared;"),
+                (
+                    "Worker.csproj",
+                    "<RootNamespace>Org.App</RootNamespace><AssemblyName>Lib</AssemblyName>",
+                ),
+            ]
+            .into_iter()
+            .map(|(path, content)| File {
+                path: path.into(),
+                content: content.into(),
+                ..Default::default()
+            })
+            .collect(),
+            ..Default::default()
+        };
+        let registry = Registry::new(&inv, &type_imports::Index::new(&inv));
+        assert_eq!(registry.resolve("Core").unwrap().1, 0.86);
+        assert_eq!(registry.resolve("Org.App.Core").unwrap().1, 0.87);
+        assert_eq!(registry.resolve("Lib.Core").unwrap().0, 0);
+        assert!(registry.resolve("Shared").is_none());
+        assert!(registry.resolve("Lib.Shared").is_none());
+    }
+}

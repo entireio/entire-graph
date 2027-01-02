@@ -137,7 +137,6 @@ func (p positions) recover(read lineReader, file, token string, start, end int, 
 }
 
 func TestAgentSitesStudy(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	src := siteProgram
 	for n := 0; n < 64; n++ {

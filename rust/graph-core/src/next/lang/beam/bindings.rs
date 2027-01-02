@@ -502,3 +502,23 @@ fn erlang_comments_keep_one_function_and_the_first_clause_identity() {
     }
     assert_eq!(collect(""), collect(" % handled above\n% second clause"));
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn strip_non_calls() {
+        let sites=super::sites("f(X) -> ?MODULE:g(X), other : h(X), ?macro(X), $%, local(X), \"hidden(X)\". % missing()\n");
+        assert_eq!(
+            {
+                let mut names = sites.into_keys().collect::<Vec<_>>();
+                names.sort();
+                names
+            },
+            [
+                ("".into(), "g".into()),
+                ("".into(), "local".into()),
+                ("other".into(), "h".into())
+            ]
+        );
+    }
+}

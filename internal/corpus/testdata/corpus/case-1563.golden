@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=9 relations=21 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=9 relations=20 partial_failures=0 completeness=ok
 languages Java=semantic
 file "App.java" Java
 file "Greeter.java" Java
@@ -11,8 +11,7 @@ symbol Java:App.java:class:App.Nested 9-9 "static class Nested" qualified "App.N
 symbol Java:App.java:method:App.Nested.greet 9-9 "String greet()" qualified "App.Nested.greet" in Java:App.java:class:App.Nested
 symbol Java:Greeter.java:interface:Greeter 1-1 "public interface Greeter"
 symbol Java:Greeter.java:method:Greeter.greet 1-1 "String greet()" qualified "Greeter.greet" in Java:Greeter.java:interface:Greeter
-CALLS Java:App.java:method:App.make -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6 name_only 0.62 file/symbol
-CALLS Java:App.java:method:App.use -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6 type_inferred 0.9 file/symbol
+CALLS Java:App.java:method:App.use -> Java:App.java:method:App.greet#sig:0d89bd15906c967b type_inferred 0.9 file/symbol
 CONSTRUCTS Java:App.java:method:App.make -> Java:Greeter.java:interface:Greeter name_only 0.68 workspace/symbol
 CONTAINS Java:App.java:class:App.Nested -> Java:App.java:method:App.Nested.greet exact 1 file/symbol
 CONTAINS Java:App.java:class:App -> Java:App.java:class:App.Nested exact 1 file/symbol
@@ -32,4 +31,4 @@ DEFINES file:Greeter.java -> Java:Greeter.java:interface:Greeter exact 1 file/sy
 DEFINES file:Greeter.java -> Java:Greeter.java:method:Greeter.greet exact 1 file/symbol
 RETURNS_TYPE Java:App.java:method:App.make -> Java:Greeter.java:interface:Greeter name_only 0.75 module/symbol
 USES_TYPE Java:App.java:method:App.make -> Java:Greeter.java:interface:Greeter name_only 0.75 module/symbol
-records sha256 28779ad8fb2aa4517744335d59a087400d94aa6d7bf7e6e97277330bc67ea8cf
+records sha256 69255ff3553a9558761b57610422f9a2d4ca0ebb2f5b633dbe260ac6827d4577

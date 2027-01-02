@@ -510,3 +510,11 @@ impl<'a> Index<'a> {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "../../../edges/full_go/element_tests.rs"]
+mod element_tests;
+
+#[cfg(test)]
+#[path = "../../../edges/full_go/tests.rs"]
+mod tests;

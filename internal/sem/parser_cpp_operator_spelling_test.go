@@ -75,34 +75,3 @@ func TestCPlusPlusOperatorNameKeepsDistinctOperatorsApart(t *testing.T) {
 		}
 	}
 }
-
-// TestCanonicalOperatorNameFoldsOnlyOptionalWhitespace pins the helper itself,
-// including the cases no C++ fixture in this package reaches. A space is
-// dropped only when dropping it cannot fuse two identifier tokens, and bytes
-// >= 0x80 count as identifier bytes so an extended (UTF-8) type name keeps the
-// space that separates it from `operator`.
-func TestCanonicalOperatorNameFoldsOnlyOptionalWhitespace(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"operator const char*", "operator const char*"},
-		{"operator const char *", "operator const char*"},
-		{"operator  const  char  *", "operator const char*"},
-		{"operator const char **", "operator const char**"},
-		{"operator new", "operator new"},
-		{"operator  new", "operator new"},
-		{"operator new[]", "operator new[]"},
-		{"operator new []", "operator new[]"},
-		{"operator delete []", "operator delete[]"},
-		{"operator unsigned long", "operator unsigned long"},
-		{"operator long long", "operator long long"},
-		{"operator ns :: Thing", "operator ns::Thing"},
-		{"operator decltype(Value::v)", "operator decltype(Value::v)"},
-		// An extended identifier: the space before it separates two identifier
-		// tokens exactly as an ASCII one would, so it must survive.
-		{"operator Ünit", "operator Ünit"},
-		{"operator  Ünit *", "operator Ünit*"},
-	} {
-		if got := canonicalOperatorName(tc.in); got != tc.want {
-			t.Errorf("canonicalOperatorName(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}

@@ -11,7 +11,7 @@ import "testing"
 // method's local frame when the method runs and is gone when it returns.
 //
 // It then shared a base compound-v1 ID with a real same-named member, so the
-// disambiguation branch in entitySymbols fired for BOTH and the real method's
+// disambiguation branch in the core fired for BOTH and the real method's
 // published ID moved during an ordinary edit to an unrelated method body
 // (reproduced on the released binary before this fix):
 //
@@ -27,11 +27,11 @@ import "testing"
 func TestPythonNestedCallableIsNotAClassMember(t *testing.T) {
 	symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 		t.Helper()
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("widget.py", src)
+		_, _, status := fixtureParser{}.ParseWithStatus("widget.py", src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
-		return entitySymbols("local/r", "widget.py", "Python", entities)
+		return fixtureCoreSymbols(t, "local/r", "widget.py", src)
 	}
 	findOne := func(t *testing.T, symbols []SymbolRecord, name string) SymbolRecord {
 		t.Helper()
@@ -186,11 +186,11 @@ func TestPythonClassMembersSurviveTheNestedCallableFix(t *testing.T) {
 		"        def f(self):\n" +
 		"            return 3\n"
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("widget.py", src)
+	_, _, status := fixtureParser{}.ParseWithStatus("widget.py", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
-	symbols := entitySymbols("local/r", "widget.py", "Python", entities)
+	symbols := fixtureCoreSymbols(t, "local/r", "widget.py", src)
 
 	byID := map[string]SymbolRecord{}
 	for _, symbol := range symbols {
@@ -202,12 +202,9 @@ func TestPythonClassMembersSurviveTheNestedCallableFix(t *testing.T) {
 		{"local/r:Python:widget.py:method:Widget.render", "Widget.render", "method"},
 		{"local/r:Python:widget.py:method:Widget.size", "Widget.size", "method"},
 		{"local/r:Python:widget.py:method:Widget.build", "Widget.build", "method"},
-		// A nested class scopes its own members. Python nested classes are not
-		// qualified by the outer class today (pre-existing behaviour, untouched
-		// here); what matters is that `f` is a member of `Inner` and that this
-		// fix did not move either ID.
-		{"local/r:Python:widget.py:class:Inner", "Inner", "class"},
-		{"local/r:Python:widget.py:method:Inner.f", "Inner.f", "method"},
+		// The nested class and its method retain both scopes.
+		{"local/r:Python:widget.py:class:Widget.Inner", "Widget.Inner", "class"},
+		{"local/r:Python:widget.py:method:Widget.Inner.f", "Widget.Inner.f", "method"},
 		// The nested helper is still findable as itself, one level down too.
 		{"local/r:Python:widget.py:function:Widget.render.helper", "Widget.render.helper", "function"},
 		{"local/r:Python:widget.py:function:Widget.render.helper.deeper", "Widget.render.helper.deeper", "function"},
@@ -233,11 +230,11 @@ func TestPythonNestedCallableInTopLevelFunctionIsUnchanged(t *testing.T) {
 		"        return 1\n" +
 		"    return inner()\n"
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("widget.py", src)
+	_, _, status := fixtureParser{}.ParseWithStatus("widget.py", src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
-	symbols := entitySymbols("local/r", "widget.py", "Python", entities)
+	symbols := fixtureCoreSymbols(t, "local/r", "widget.py", src)
 
 	var inner []SymbolRecord
 	for _, symbol := range symbols {
@@ -273,11 +270,11 @@ func TestPythonNestedCallableIDSurvivesAnUnrelatedClass(t *testing.T) {
 
 	symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 		t.Helper()
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("widget.py", src)
+		_, _, status := fixtureParser{}.ParseWithStatus("widget.py", src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
-		return entitySymbols("local/r", "widget.py", "Python", entities)
+		return fixtureCoreSymbols(t, "local/r", "widget.py", src)
 	}
 
 	const wantA = "local/r:Python:widget.py:function:A.m.helper"

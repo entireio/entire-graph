@@ -89,6 +89,8 @@ pub(crate) struct ModuleImports {
 
 /// None means the parse failed or exceeded `timeout_us`.
 pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<ModuleImports> {
+    #[cfg(test)]
+    FROM_IMPORT_PARSES.with(|n| n.set(n.get() + 1));
     let mut parser = Parser::new(unsafe { tree_sitter_python() });
     // Tree-sitter interprets zero as unlimited, even for an expired budget.
     if let Some(micros) = timeout_us {
@@ -1997,7 +1999,7 @@ impl<'a> Walker<'a> {
                     self.frames[scope].conditional_end.max(n.end());
             }
             match n.ty() {
-                b"interpolation" if crate::next::use_family("Python") => {
+                b"interpolation" => {
                     self.frames[scope].attributes.push((n, scope));
                 }
                 b"if_statement" | b"elif_clause" => {
@@ -2344,4 +2346,133 @@ fn star_imports(imports: &ModuleImports) -> Vec<(usize, String)> {
         .iter()
         .filter_map(|(module, names, at)| names.is_none().then(|| (*at, module.clone())))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn synthetic_class_scan_keeps_original_decorator_and_body_positions() {
+        let source = "@factory\r\nclass Box:\r\n    # 🐍 factory()\r\n    value = factory()\r\n";
+        let class = Symbol {
+            id: "Box".into(),
+            name: "Box".into(),
+            kind: "class".into(),
+            source_start_byte: source.find("class").unwrap(),
+            start_line: 2,
+            end_line: 4,
+            ..Default::default()
+        };
+        let scopes = Scopes::new_with_sites(source, std::slice::from_ref(&class), true);
+        assert!(scopes.class_bodies.contains_key(&class.id));
+        let mut sites: Vec<_> = scopes.direct_sites(Some(&class), "factory", None).collect();
+        sites.sort_unstable();
+        assert_eq!(sites, [1, source.rfind("factory").unwrap()]);
+        assert!(scopes.direct_sites(None, "factory", None).next().is_none());
+    }
+
+    #[test]
+    fn direct_sites_follow_each_alias_binding_and_skip_non_calls() {
+        let source = concat!(
+            "from one import first as call\r\n",
+            "s = '🐍 call()'; call(); call()\r\n",
+            "from two import second as call\r\n",
+            "call() # call()\r\n",
+        );
+        let sites = Scopes::new_with_sites(source, &[], true);
+        let starts: Vec<_> = source.match_indices("call()").map(|(i, _)| i).collect();
+        for (binding, (member, _)) in sites.targets(None, "call").iter().enumerate() {
+            let expected = match member.as_str() {
+                "first" => &starts[1..3],
+                "second" => &starts[3..4],
+                _ => panic!("unexpected imported target {member}"),
+            };
+            assert_eq!(
+                sites
+                    .direct_sites(None, "call", Some(binding))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert_eq!(sites.targets(None, "call").len(), 2);
+        assert!(sites.direct_sites(None, "call", None).next().is_none());
+        assert!(Scopes::new(source, &[]).sites.is_none());
+    }
+
+    #[test]
+    fn parameter_blocks_workspace_fallback_but_declaration_is_not_a_call() {
+        let source =
+            "def check(compare, arg):\n    def nested(arg): pass\n    return compare(arg)\n";
+        let symbol = Symbol {
+            id: "check".into(),
+            name: "check".into(),
+            kind: "function".into(),
+            start_line: 1,
+            end_line: 3,
+            ..Default::default()
+        };
+        let scopes = Scopes::new(source, std::slice::from_ref(&symbol));
+        assert!(!scopes.generic_allowed(Some(&symbol), "compare"));
+        assert!(scopes.generic_allowed(Some(&symbol), "nested"));
+    }
+    fn target(body: &str) -> Option<String> {
+        let source = format!("from helper import compute as call\ndef f():\n    {body}\n");
+        let symbol = Symbol {
+            id: "f".into(),
+            kind: "function".into(),
+            name: "f".into(),
+            start_line: 2,
+            end_line: source.lines().count(),
+            ..Default::default()
+        };
+        let scopes = Scopes::new(&source, std::slice::from_ref(&symbol));
+        scopes
+            .targets(Some(&symbol), "call")
+            .first()
+            .map(|(target, _)| target.to_owned())
+    }
+    #[test]
+    fn lexical_bindings_and_comprehension_order() {
+        for body in [
+            "return call()",
+            "return (lambda call=call(): call)()",
+            "return [v for call in call()]",
+        ] {
+            assert_eq!(target(body).as_deref(), Some("compute"), "{body}");
+        }
+        for body in [
+            "call = call()",
+            "call: int\n    return call()",
+            "return [call() for call in values]",
+            "return (lambda call: call())(1)",
+            "with ctx() as (call, other):\n        return call()",
+            "match value:\n        case call:\n            return call()",
+        ] {
+            assert_eq!(target(body), None, "{body}");
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Parses made by from_imports on this thread, for cache tests.
+    pub(crate) static FROM_IMPORT_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl Scopes {
+    fn new(source: &str, symbols: &[crate::model::Symbol]) -> Self {
+        Self::new_with_sites(source, symbols, false)
+    }
+    fn new_with_sites(source: &str, symbols: &[crate::model::Symbol], sites: bool) -> Self {
+        Self::read(
+            &crate::model::File {
+                symbols: symbols.to_vec(),
+                ..Default::default()
+            },
+            source,
+            sites,
+            |_, _, _| {},
+        )
+    }
 }

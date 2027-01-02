@@ -163,3 +163,60 @@ pub fn append(key: &str, file: &File, symbols: &mut Vec<Symbol>) {
     }
     symbols.extend(derived);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn path_boundaries() {
+        for (path, route) in [
+            ("app/routes/users.$id.tsx", "/users/{id}"),
+            (
+                "demo/src/app/(group)/projects/[id]/route.ts",
+                "/projects/{id}",
+            ),
+            (
+                "src/routes/posts/[[...slug]]/+page.svelte",
+                "/posts/{...slug}",
+            ),
+        ] {
+            assert_eq!(web_route(path).as_deref(), Some(route));
+        }
+        assert!(web_route("src/app/components/card.tsx").is_none());
+    }
+    #[test]
+    fn handler_type_is_not_a_tool_boundary() {
+        for (kind, name, expected) in [
+            ("class", "ToolHandler", false),
+            ("class", "ToolExecutor", true),
+            ("function", "searchToolHandler", true),
+        ] {
+            let s = Symbol {
+                qualified_name: name.into(),
+                name: name.into(),
+                kind: kind.into(),
+                ..Default::default()
+            };
+            assert_eq!(is_tool(&s), expected);
+        }
+    }
+
+    #[test]
+    fn only_handler_identifiers() {
+        for (name, expected) in [
+            ("handleMCPToolCall", true),
+            ("isToolHandler", false),
+            ("parseToolCall", false),
+            ("SearchTool.execute", true),
+            ("ToolServer.handle", false),
+        ] {
+            let s = Symbol {
+                qualified_name: name.into(),
+                name: name.rsplit('.').next().unwrap().into(),
+                kind: "method".into(),
+                ..Default::default()
+            };
+            assert_eq!(is_tool(&s), expected, "{name}");
+        }
+    }
+}

@@ -108,15 +108,9 @@ var languageMatrix = []languageFixture{
 	{dir: "kotlin", symbols: []string{"class:Ledger", "field:total", "method:add", "function:ledgerDouble"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS"}},
 	{dir: "lua", symbols: []string{"function:new", "function:add", "function:ledger_double"}, relations: []string{"DEFINES", "CALLS"}},
 	{
-		dir:     "objc",
-		symbols: []string{"class:Ledger", "method:add", "function:LedgerDouble"},
-		// The Rust full profile uses the declared local type to resolve
-		// [ledger add:amount]. Go still lacks that receiver inference.
-		relations: []string{"DEFINES", "CONTAINS"},
-		callsGap:  "the Go engine does not infer the Objective-C local's declared type",
-		callsGapHolds: func(languageMatrixResult) bool {
-			return os.Getenv("ENTIRE_GRAPH_ENGINE") == "go"
-		},
+		dir:       "objc",
+		symbols:   []string{"class:Ledger", "method:add", "function:LedgerDouble"},
+		relations: []string{"DEFINES", "CONTAINS", "CALLS"},
 	},
 	{dir: "ocaml", symbols: []string{"type:ledger", "module:Ledgers", "function:add", "function:double", "function:identity"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"}},
 	{dir: "perl", symbols: []string{"module:Ledger", "function:new", "function:add", "function:ledger_double"}, relations: []string{"DEFINES", "CALLS"}},
@@ -160,81 +154,79 @@ var languageMatrixLanguages = map[string]string{
 }
 
 func engineLanguageMatrix() []languageFixture {
-	if RustEngineEnabled() {
-		return append(slices.Clone(languageMatrix), languageFixture{
-			dir: "ejs", symbols: []string{"function:formatTotal", "function:showTotal"}, relations: []string{"DEFINES"},
-		}, languageFixture{
-			dir: "gherkin", symbols: []string{"feature:Ledger balances", "scenario:Post an entry", "scenario:Show a total"}, relations: []string{"DEFINES", "CONTAINS"},
-		}, languageFixture{
-			dir: "qml", symbols: []string{"component:Ledger", "property:total", "function:post", "component:Badge", "property:label"}, relations: []string{"DEFINES", "CONTAINS"},
-		}, languageFixture{
-			dir: "objcpp", symbols: []string{"class:Scale", "method:apply", "class:Display", "method:render", "method:refresh", "function:increment"},
-			relations: []string{"DEFINES", "CONTAINS", "CALLS"},
-		}, languageFixture{
-			dir: "vbnet", symbols: []string{"module:Runner", "method:Run", "class:Worker", "interface:IWorker", "struct:Item", "enum:State", "property:Count"},
-			relations: []string{"DEFINES", "IMPORTS", "CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS"},
-		}, languageFixture{
-			dir: "xaml", symbols: []string{"document:View", "method:OnClick"}, relations: []string{"DEFINES", "USES_TYPE", "CALLS"},
-		}, languageFixture{
-			dir: "msbuild", symbols: []string{"solution:App", "project:App", "project:Library"}, relations: []string{"DEFINES", "IMPORTS"},
-		}, languageFixture{
-			dir: "cobol", symbols: []string{"program:LEDGER", "section:MAIN", "paragraph:POST-ENTRY", "program:CHECKER", "copybook:ENTRY"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
-		}, languageFixture{
-			dir: "fortran", symbols: []string{"module:ledger", "program:main", "subroutine:post", "function:amount", "type:entry", "interface:check", "subroutine:audit"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
-		}, languageFixture{
-			dir: "pascal", symbols: []string{"unit:Main", "program:Desk", "package:Widgets", "class:TMain", "record:TPoint", "interface:IView", "procedure:Refresh", "function:Value", "method:Click", "form:MainForm"},
-			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS", "EXTENDS", "IMPLEMENTS", "USES_TYPE"},
-		}, languageFixture{
-			dir: "common-lisp", symbols: []string{"package:ledger", "function:add", "macro:twice", "generic:total", "method:total", "class:account", "struct:entry", "system:ledger", "function:double", "function:report"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
-		}, languageFixture{
-			dir: "dreammaker", symbols: []string{"type:/datum/ledger", "proc:add", "verb:show", "proc:double"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-		}, languageFixture{
-			dir: "robot", symbols: []string{"test:Ledger Balance", "keyword:Double Value"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
-		}, languageFixture{
-			dir: "gdscript", symbols: []string{"class:Ledger", "class:Balance", "function:double", "signal:changed"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-		}, languageFixture{
-			dir: "matlab", symbols: []string{"class:Ledger", "property:Total", "method:post", "class:Base", "method:audit", "function:twice", "script:report", "function:open_ledger"},
-			relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"},
-		}, languageFixture{
-			dir: "svelte", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
-		}, languageFixture{
-			dir: "astro", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
-		}, languageFixture{
-			dir: "verilog", symbols: []string{"module:core", "module:top", "function:increment"},
-			relations: []string{"DEFINES", "CALLS", "CONSTRUCTS", "IMPORTS"},
-		}, languageFixture{
-			dir: "systemverilog", symbols: []string{"package:protocol", "task:send", "interface:bus", "class:Base", "class:Client", "function:encode", "task:drive"},
-			relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS"},
-		}, languageFixture{
-			dir: "blade", symbols: []string{"document:home", "document:card"}, relations: []string{"DEFINES", "CALLS"},
-		}, languageFixture{
-			dir: "liquid", symbols: []string{"document:home", "document:card"}, relations: []string{"DEFINES", "CALLS"},
-		}, languageFixture{
-			dir: "razor", symbols: []string{"document:Home", "method:Refresh", "method:Load"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
-		}, languageFixture{
-			dir: "apex", symbols: []string{"class:Ledger", "interface:Book", "enum:State", "property:Total", "method:add", "trigger:AccountChange"},
-			relations: []string{"DEFINES", "CONTAINS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE", "CALLS", "CONSTRUCTS"},
-		}, languageFixture{
-			dir: "rattle", symbols: []string{"function:reserve", "ghost:Budget", "ghost:cap", "logic:l"}, relations: []string{"DEFINES", "CALLS", ContractReference, ProofReference, GhostUse},
-		}, languageFixture{
-			dir: "markdown", symbols: []string{"section:Ledger", "section:Débits"},
-			relations: []string{"DEFINES", "X-ENTIRE:REFERENCES"},
-		}, languageFixture{
-			dir: "powershell", symbols: []string{"function:Invoke-Deploy", "function:Select-Ready", "function:Get-State", "function:Send-Job", "class:Runner", "method:Run", "enum:Stage"},
-			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
-		}, languageFixture{
-			dir: "solidity", symbols: []string{
-				"contract:Vault", "interface:Sink", "library:Numbers", "struct:Entry", "enum:Status", "event:Saved", "error:Empty", "modifier:active", "field:sink", "method:deposit", "function:check",
-			},
-			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
-		}, languageFixture{
-			dir: "blood", symbols: []string{
-				"namespace:app", "struct:Ledger", "field:total", "enum:Status", "variant:Ok", "trait:Addable", "impl:app.impl Addable for Ledger", "service:Store", "layer:MemStore", "bundle:Env", "method:add", "function:ledger_double", "test:ledger works",
-			},
-			relations: []string{"DEFINES", "CONTAINS", "CALLS", "IMPLEMENTS", "OVERRIDES", "PARAM_TYPE", "RETURNS_TYPE", "RESOURCE_DEPENDS_ON", "CONFIGURES", "TESTS", "USES_TYPE", "CONSTRUCTS"},
-		})
-	}
-	return languageMatrix
+	return append(slices.Clone(languageMatrix), languageFixture{
+		dir: "ejs", symbols: []string{"function:formatTotal", "function:showTotal"}, relations: []string{"DEFINES"},
+	}, languageFixture{
+		dir: "gherkin", symbols: []string{"feature:Ledger balances", "scenario:Post an entry", "scenario:Show a total"}, relations: []string{"DEFINES", "CONTAINS"},
+	}, languageFixture{
+		dir: "qml", symbols: []string{"component:Ledger", "property:total", "function:post", "component:Badge", "property:label"}, relations: []string{"DEFINES", "CONTAINS"},
+	}, languageFixture{
+		dir: "objcpp", symbols: []string{"class:Scale", "method:apply", "class:Display", "method:render", "method:refresh", "function:increment"},
+		relations: []string{"DEFINES", "CONTAINS", "CALLS"},
+	}, languageFixture{
+		dir: "vbnet", symbols: []string{"module:Runner", "method:Run", "class:Worker", "interface:IWorker", "struct:Item", "enum:State", "property:Count"},
+		relations: []string{"DEFINES", "IMPORTS", "CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS"},
+	}, languageFixture{
+		dir: "xaml", symbols: []string{"document:View", "method:OnClick"}, relations: []string{"DEFINES", "USES_TYPE", "CALLS"},
+	}, languageFixture{
+		dir: "msbuild", symbols: []string{"solution:App", "project:App", "project:Library"}, relations: []string{"DEFINES", "IMPORTS"},
+	}, languageFixture{
+		dir: "cobol", symbols: []string{"program:LEDGER", "section:MAIN", "paragraph:POST-ENTRY", "program:CHECKER", "copybook:ENTRY"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+	}, languageFixture{
+		dir: "fortran", symbols: []string{"module:ledger", "program:main", "subroutine:post", "function:amount", "type:entry", "interface:check", "subroutine:audit"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+	}, languageFixture{
+		dir: "pascal", symbols: []string{"unit:Main", "program:Desk", "package:Widgets", "class:TMain", "record:TPoint", "interface:IView", "procedure:Refresh", "function:Value", "method:Click", "form:MainForm"},
+		relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS", "EXTENDS", "IMPLEMENTS", "USES_TYPE"},
+	}, languageFixture{
+		dir: "common-lisp", symbols: []string{"package:ledger", "function:add", "macro:twice", "generic:total", "method:total", "class:account", "struct:entry", "system:ledger", "function:double", "function:report"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
+	}, languageFixture{
+		dir: "dreammaker", symbols: []string{"type:/datum/ledger", "proc:add", "verb:show", "proc:double"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+	}, languageFixture{
+		dir: "robot", symbols: []string{"test:Ledger Balance", "keyword:Double Value"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
+	}, languageFixture{
+		dir: "gdscript", symbols: []string{"class:Ledger", "class:Balance", "function:double", "signal:changed"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+	}, languageFixture{
+		dir: "matlab", symbols: []string{"class:Ledger", "property:Total", "method:post", "class:Base", "method:audit", "function:twice", "script:report", "function:open_ledger"},
+		relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"},
+	}, languageFixture{
+		dir: "svelte", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
+	}, languageFixture{
+		dir: "astro", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
+	}, languageFixture{
+		dir: "verilog", symbols: []string{"module:core", "module:top", "function:increment"},
+		relations: []string{"DEFINES", "CALLS", "CONSTRUCTS", "IMPORTS"},
+	}, languageFixture{
+		dir: "systemverilog", symbols: []string{"package:protocol", "task:send", "interface:bus", "class:Base", "class:Client", "function:encode", "task:drive"},
+		relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS"},
+	}, languageFixture{
+		dir: "blade", symbols: []string{"document:home", "document:card"}, relations: []string{"DEFINES", "CALLS"},
+	}, languageFixture{
+		dir: "liquid", symbols: []string{"document:home", "document:card"}, relations: []string{"DEFINES", "CALLS"},
+	}, languageFixture{
+		dir: "razor", symbols: []string{"document:Home", "method:Refresh", "method:Load"}, relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+	}, languageFixture{
+		dir: "apex", symbols: []string{"class:Ledger", "interface:Book", "enum:State", "property:Total", "method:add", "trigger:AccountChange"},
+		relations: []string{"DEFINES", "CONTAINS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE", "CALLS", "CONSTRUCTS"},
+	}, languageFixture{
+		dir: "rattle", symbols: []string{"function:reserve", "ghost:Budget", "ghost:cap", "logic:l"}, relations: []string{"DEFINES", "CALLS", ContractReference, ProofReference, GhostUse},
+	}, languageFixture{
+		dir: "markdown", symbols: []string{"section:Ledger", "section:Débits"},
+		relations: []string{"DEFINES", "X-ENTIRE:REFERENCES"},
+	}, languageFixture{
+		dir: "powershell", symbols: []string{"function:Invoke-Deploy", "function:Select-Ready", "function:Get-State", "function:Send-Job", "class:Runner", "method:Run", "enum:Stage"},
+		relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "CALLS"},
+	}, languageFixture{
+		dir: "solidity", symbols: []string{
+			"contract:Vault", "interface:Sink", "library:Numbers", "struct:Entry", "enum:Status", "event:Saved", "error:Empty", "modifier:active", "field:sink", "method:deposit", "function:check",
+		},
+		relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+	}, languageFixture{
+		dir: "blood", symbols: []string{
+			"namespace:app", "struct:Ledger", "field:total", "enum:Status", "variant:Ok", "trait:Addable", "impl:app.impl Addable for Ledger", "service:Store", "layer:MemStore", "bundle:Env", "method:add", "function:ledger_double", "test:ledger works",
+		},
+		relations: []string{"DEFINES", "CONTAINS", "CALLS", "IMPLEMENTS", "OVERRIDES", "PARAM_TYPE", "RETURNS_TYPE", "RESOURCE_DEPENDS_ON", "CONFIGURES", "TESTS", "USES_TYPE", "CONSTRUCTS"},
+	})
+
 }
 
 type languageMatrixResult struct {
@@ -332,7 +324,7 @@ func TestLanguageExtractionMatrix(t *testing.T) {
 func TestLanguageMatrixCallsGapsAreExactlyAsAudited(t *testing.T) {
 	t.Parallel()
 	claimsCalls := map[string]bool{}
-	for language, relations := range relationSupportByLanguage() {
+	for language, relations := range Capabilities().RelationSupportByLanguage {
 		for _, relation := range relations {
 			if relation == "CALLS" {
 				claimsCalls[language] = true
@@ -400,33 +392,24 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 
 func TestObjectiveCppLanguageTier(t *testing.T) {
 	const language = "Objective-C++"
-	for _, engine := range []string{"rust", "go"} {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			semantic := engine == "rust"
-			report := Capabilities()
-			if slices.Contains(report.SemanticLanguages, language) != semantic ||
-				slices.Contains(report.InventoryOnlyLanguages, language) == semantic ||
-				slices.Contains(report.RelationSupportByLanguage[language], "CALLS") != semantic ||
-				InventoryOnlyLanguage(language) == semantic {
-				t.Fatalf("%s reports inconsistent %s coverage", engine, language)
-			}
-			tiers := languageTiersForEngine(map[string]struct{}{language: {}}, semantic)
-			want := "inventory-only"
-			if semantic {
-				want = "semantic"
-			}
-			if tiers[language] != want {
-				t.Fatalf("tier = %q, want %q", tiers[language], want)
-			}
-		})
+	const semantic = true
+	report := Capabilities()
+	if slices.Contains(report.SemanticLanguages, language) != semantic ||
+		slices.Contains(report.InventoryOnlyLanguages, language) == semantic ||
+		slices.Contains(report.RelationSupportByLanguage[language], "CALLS") != semantic ||
+		InventoryOnlyLanguage(language) == semantic {
+		t.Fatalf("%s reports inconsistent %s coverage", "rust", language)
+	}
+	tiers := languageTiers(map[string]struct{}{language: {}})
+	want := "semantic"
+	if tiers[language] != want {
+		t.Fatalf("tier = %q, want %q", tiers[language], want)
 	}
 }
 
 // The public profile filter runs after native resolution. Checking only the
 // engine's call candidates would miss a change to what fast actually emits.
 func TestObjectiveCppCallProfiles(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	const source = `static int tick() { return 1; }
 struct Dial {
     int read() { return tick(); }
@@ -472,7 +455,6 @@ struct Dial {
 }
 
 func TestObjectiveCppChangeParser(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	p, err := newChangeParser(t.Context(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -502,25 +484,19 @@ func TestObjectiveCppChangeParser(t *testing.T) {
 }
 
 func TestGoModuleRoutingAndCapabilities(t *testing.T) {
-	for _, engine := range []string{"", "go", "rust"} {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		if engine == "" {
-			engine = "rust"
-		}
-		want := engine == "rust"
-		if spec, ok := languageForPath("sub/go.mod"); ok != want || ok && spec.language != "Go Module" {
-			t.Fatalf("%s go.mod routing = %q, %t", engine, spec.language, ok)
-		}
-		if _, ok := languageForPath("other.mod"); ok {
-			t.Fatalf("%s treated unrelated .mod file as a manifest", engine)
-		}
-		if _, eligible := sourceFileLanguage("sub/go.mod", ""); eligible {
-			t.Fatalf("%s counted go.mod as source in graph health", engine)
-		}
-		report := Capabilities()
-		if report.Engine != engine || slices.Contains(report.InventoryOnlyLanguages, "Go Module") != want {
-			t.Fatalf("%s Go Module capability disagrees with routing", engine)
-		}
+	const want = true
+	if spec, ok := languageForPath("sub/go.mod"); ok != want || ok && spec.language != "Go Module" {
+		t.Fatalf("%s go.mod routing = %q, %t", "rust", spec.language, ok)
+	}
+	if _, ok := languageForPath("other.mod"); ok {
+		t.Fatalf("%s treated unrelated .mod file as a manifest", "rust")
+	}
+	if _, eligible := sourceFileLanguage("sub/go.mod", ""); eligible {
+		t.Fatalf("%s counted go.mod as source in graph health", "rust")
+	}
+	report := Capabilities()
+	if report.Engine != "rust" || slices.Contains(report.InventoryOnlyLanguages, "Go Module") != want {
+		t.Fatalf("%s Go Module capability disagrees with routing", "rust")
 	}
 }
 
@@ -542,55 +518,6 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 		{"## Inventory-Only Languages", capabilities.InventoryOnlyLanguages},
 	} {
 		documented := documentedLanguages(t, tier.heading)
-		if capabilities.Engine != "rust" && tier.heading == "## Inventory-Only Languages" {
-			documented["Arduino"] = true
-			documented["Metal"] = true
-			delete(documented, "Go Module") // Rust-only filename support.
-		}
-		if !RustEngineEnabled() {
-			if tier.heading == "## Semantic Languages" {
-				delete(documented, "COBOL")
-				delete(documented, "Fortran")
-				delete(documented, "Visual Basic .NET")
-				delete(documented, "MSBuild Project")
-				delete(documented, "XAML")
-				delete(documented, "Astro")
-				delete(documented, "Svelte")
-				delete(documented, "Markdown")
-				delete(documented, "Objective-C++")
-				delete(documented, "Verilog")
-				delete(documented, "SystemVerilog")
-				delete(documented, "Apex")
-				delete(documented, "PowerShell")
-				delete(documented, "Razor")
-				delete(documented, "Blade")
-				delete(documented, "Liquid")
-				delete(documented, "Solidity")
-				delete(documented, "Rattle")
-				delete(documented, "Blood")
-				delete(documented, "Pascal")
-				delete(documented, "MATLAB")
-				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework", "EJS", "Gherkin", "QML"} {
-					delete(documented, language)
-				}
-			} else {
-				documented["Visual Basic .NET"], documented["MSBuild Project"] = true, true
-				documented["Astro"], documented["Svelte"] = true, true
-				documented["COBOL"] = true
-				documented["Markdown"] = true
-				documented["Objective-C++"] = true
-				documented["Solidity"] = true
-				documented["Blood"] = true
-				documented["Pascal"] = true
-				documented["MATLAB"] = true
-				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true
-				documented["Blade"], documented["Razor"] = true, true
-				// Rust-only names and languages selected from content.
-				for _, language := range append([]string{"Literate Haskell", "PLSQL", "BitBake"}, rustContentLanguages...) {
-					delete(documented, language)
-				}
-			}
-		}
 		if len(documented) == 0 {
 			t.Fatalf("docs/language-support.md has no %q list", tier.heading)
 		}

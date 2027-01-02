@@ -172,13 +172,6 @@ func requireEngine(t *testing.T) {
 		t.Fatal("set ENTIRE_GRAPH_RUST_BINARY to the absolute path of the standalone-graph companion (mise run build:rust builds it)")
 	}
 	engineOnce.Do(func() {
-		// The reference output comes from the maintained Rust engine. The
-		// shards run in parallel, so this is set once for the process rather
-		// than with t.Setenv.
-		if err := os.Setenv("ENTIRE_GRAPH_ENGINE", "rust"); err != nil {
-			engineErr = err
-			return
-		}
 		engineErr = probeEngine(t.TempDir())
 	})
 	if engineErr != nil {

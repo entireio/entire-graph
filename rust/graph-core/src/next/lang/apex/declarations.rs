@@ -389,3 +389,89 @@ pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declarations_retain_qualified_names_and_original_spans() {
+        let source = b"// class Fake {}\npublic inherited sharing class C {\n class Inner { /* } */ String Label { get; set; } }\n @AuraEnabled(cacheable=true)\n public static List<Account> load() { return [SELECT Id FROM Account]; }\n public C() {}\n}";
+        let result = parse("C.cls", source);
+        assert!(result.failures.is_empty());
+        let spans = result
+            .entities
+            .iter()
+            .map(|e| (e.kind.as_str(), e.name.as_str(), e.start_line, e.end_line))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            spans,
+            [
+                ("class", "C", 2, 7),
+                ("class", "C.Inner", 3, 3),
+                ("property", "C.Inner.Label", 3, 3),
+                ("method", "C.load", 4, 5),
+                ("constructor", "C.C", 6, 6)
+            ]
+        );
+        let method = &result.entities[3];
+        assert_eq!(method.name_line, 5);
+        assert_eq!(&source[method.source_start_byte..method.source_end_byte],b"@AuraEnabled(cacheable=true)\n public static List<Account> load() { return [SELECT Id FROM Account]; }");
+    }
+
+    #[test]
+    fn field_groups_distinguish_generic_types_from_comparisons() {
+        let source = b"class C {
+            Type t = Map<String, Integer>.class, other = Map<Id, List<Account>>.class;
+            Boolean before = a < b, after = c > d, last;
+            Boolean matched = item instanceof Map<String, Object>, pending;
+        }";
+        let result = parse("C.cls", source);
+        assert!(result.failures.is_empty());
+        let fields: Vec<_> = result
+            .entities
+            .iter()
+            .filter(|e| e.kind == "field")
+            .map(|e| (e.name.as_str(), e.signature.as_str()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                ("C.t", "Type t = Map<String, Integer>.class"),
+                ("C.other", "Type other = Map<Id, List<Account>>.class"),
+                ("C.before", "Boolean before = a < b"),
+                ("C.after", "Boolean after = c > d"),
+                ("C.last", "Boolean last"),
+                (
+                    "C.matched",
+                    "Boolean matched = item instanceof Map<String, Object>"
+                ),
+                ("C.pending", "Boolean pending"),
+            ]
+        );
+    }
+
+    #[test]
+    fn broken_apex_has_a_file_diagnostic() {
+        for source in [
+            "public class X {",
+            "trigger T on Account {}",
+            "public interface { }",
+            "class C { String s='oops; }",
+            "/* unclosed",
+            "class C { void f(] {} }",
+            "class C { Worker a, ; }",
+            "class C { @(x) }",
+            "class C { @[] Integer x; }",
+            "class C { @{} }",
+            "class C { @Valid(value=true) @() void f() {} }",
+            "class C { @ }",
+            "garbage",
+        ] {
+            let result = parse("Broken.cls", source.as_bytes());
+            assert_eq!(result.failures.len(), 1, "{source}");
+            assert_eq!(result.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(result.failures[0].file_path, "Broken.cls");
+        }
+    }
+}

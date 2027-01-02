@@ -242,7 +242,7 @@ class Queue {
         None,
     );
     calls.sort();
-    if crate::next::selected("TypeScript") {
+    {
         assert_eq!(
             calls,
             [
@@ -250,16 +250,11 @@ class Queue {
                 ("Queue.first".into(), "Job.run".into())
             ]
         );
-    } else {
-        assert!(calls.is_empty());
     }
 }
 
 #[test]
 fn typescript_captured_receiver_respects_nearest_binding() {
-    if !crate::next::selected("TypeScript") {
-        return;
-    }
     let mut inv = Inventory {
         full: true,
         files: vec![File {

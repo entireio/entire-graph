@@ -30,6 +30,11 @@ var errInvalidOverlay = errors.New("worktree inputs cannot reuse committed parse
 // capped evidence to reconstruct a producer. Replay all producers through
 // the normal ordered, spillable reducers instead.
 type bodyOverlay struct {
+	// Search records alone cannot reconstruct private import sites,
+	// receiver facts or lexical scopes. Read the matching index pack
+	// for unchanged files, without publishing a worktree generation.
+	frames          *indexExtraction
+	diagnosticReads int
 	// The companion's verdict for each .m file of this run, and of the head
 	// tree the cached records were read from.
 	mVerdicts     map[string]mVerdict
@@ -52,7 +57,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 	base := p.options
 	base.Profile = resolveProfile(opts.Profile).name
 	base.OnlyFiles = nil
-	engine, err := routedRustEnginePath(ctx)
+	engine, err := verifiedCorePath(ctx)
 	if err != nil {
 		return ProviderSnapshot{}, false
 	}
@@ -80,6 +85,15 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 	if h.RepoRoot != abs && cache.RepoScope != cacheCheckoutScope(abs, ctx) {
 		return ProviderSnapshot{}, false
 	}
+	var frames *indexExtraction
+	if base.Profile != ProfileSyntaxOnly {
+		frames = newIndexExtraction(ctx, cacheDir, abs, key, base)
+		if frames == nil {
+			return ProviderSnapshot{}, false
+		}
+		frames.start()
+		defer frames.fragments.close()
+	}
 	base.OnlyFiles = opts.OnlyFiles
 	head, err := prepareSource(ctx, abs, base)
 	if err != nil {
@@ -93,7 +107,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 	}
 
 	o := bodyOverlay{
-		proof: p, engine: engine, head: head,
+		proof: p, engine: engine, head: head, frames: frames,
 		files: map[string]FileRecord{}, symbols: map[string][]SymbolRecord{},
 		failures: map[string][]PartialFailure{}, warnings: map[string][]ProviderWarning{},
 		before: map[string]string{}, after: map[string]string{},
@@ -189,24 +203,9 @@ func (o *bodyOverlay) bind(sc *sourceContext, engine string) bool {
 	return true
 }
 
-func (o *bodyOverlay) aliasCounts(aliases map[string][]string) map[string]int {
-	if len(aliases) == 0 {
-		return nil
-	}
-	counts := map[string]int{}
-	for _, path := range o.head.paths {
-		for _, s := range o.symbols[path] {
-			if len(aliases[s.Name]) > 0 && registrationBindableKind(s.Kind) {
-				counts[s.Name]++
-			}
-		}
-	}
-	return counts
-}
-
 func (o *bodyOverlay) reuse(r *providerFileResult, file FileRecord, content string) bool {
 	// The cache cannot restore private component and store declarations.
-	// Never send these records to either resolver. An unchanged file that
+	// Never send these records to the resolver. An unchanged file that
 	// needs parsing makes accept reject the overlay and rebuild the snapshot.
 	if (file.Language == "Vue" || file.Language == "JavaScript" || file.Language == "TypeScript") && mayHaveVueDeclarations(r.path, content) {
 		return false
@@ -227,10 +226,19 @@ func (o *bodyOverlay) reuse(r *providerFileResult, file FileRecord, content stri
 			return false
 		}
 	}
+	// Index packs deliberately omit files with diagnostics. Their public
+	// symbols cannot substitute for binding facts in either relation profile.
+	if o.recheck(r.path) {
+		return false
+	}
 	r.file, r.language, r.parsed, r.reused = &cached, cached.Language, true, true
 	r.symbols = slices.Clone(o.symbols[r.path])
 	r.failures, r.warnings = o.failures[r.path], o.warnings[r.path]
 	return true
+}
+
+func (o *bodyOverlay) recheck(path string) bool {
+	return o.frames != nil && (len(o.failures[path]) != 0 || len(o.warnings[path]) != 0)
 }
 
 func (o *bodyOverlay) accept(r providerFileResult) bool {
@@ -240,6 +248,11 @@ func (o *bodyOverlay) accept(r providerFileResult) bool {
 	}
 	next, edited := o.after[r.path]
 	if !edited {
+		if r.parsed && o.recheck(r.path) {
+			o.stats.FilesReparsed++
+			o.diagnosticReads++
+			return true
+		}
 		for _, failure := range r.failures {
 			if failure.Code == "E_FILE_READ" {
 				return false

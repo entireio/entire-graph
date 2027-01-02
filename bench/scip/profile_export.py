@@ -157,7 +157,7 @@ def export(repo, env, build, label, instrumented):
 
 def run(root, builds):
     env = dict(HOME=str(root), PATH=os.environ["PATH"], GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_CONFIG_SYSTEM=os.devnull, GIT_NO_LAZY_FETCH="1", ENTIRE_GRAPH_ENGINE="rust",
+               GIT_CONFIG_SYSTEM=os.devnull, GIT_NO_LAZY_FETCH="1",
                GOMAXPROCS="4", LANG="C", TZ="UTC")
     repo = root / "fixture"
     make_fixture(repo, env)

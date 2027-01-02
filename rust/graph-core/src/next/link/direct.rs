@@ -413,6 +413,13 @@ impl Calls<'_> {
                     }
                 }
                 if !sites.imported {
+                    if !self.bindings.contains_key(name) {
+                        if let Some((to, c, reason, _, resolution)) =
+                            self.alias_edge(from, name, None)
+                        {
+                            add(to, c, reason, resolution);
+                        }
+                    }
                     continue;
                 }
             }

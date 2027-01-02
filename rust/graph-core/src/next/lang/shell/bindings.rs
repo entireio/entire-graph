@@ -303,3 +303,21 @@ pub fn scan<'a>(
     }
     state.flush(source, source.len(), out, tokens);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sites_only_include_shell_command_words() {
+        let source = "echo '🐍 run'; run run; run # run\r\n";
+        let mut tokens = scip::Tokens::default();
+        let mut measured = BTreeMap::new();
+        scan(source, &mut measured, Some(&mut tokens));
+        let mut native = BTreeMap::new();
+        scan(source, &mut native, None);
+        assert_eq!(measured, native);
+        let starts: Vec<_> = source.match_indices("run").map(|(i, _)| i).collect();
+        assert_eq!(tokens.offsets("run"), &[starts[1], starts[3]]);
+    }
+}

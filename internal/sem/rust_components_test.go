@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// The Go engine keeps the original Svelte component and Astro document.
 // The companion adds script declarations without replacing either identity.
 func TestComponentScriptEngines(t *testing.T) {
 	for _, tc := range []struct{ language, ext, open, close, inventory string }{
@@ -24,80 +23,74 @@ func TestComponentScriptEngines(t *testing.T) {
 				writeFile(t, repo, importer, "import Panel from './"+path+"'\n")
 			}
 			var inventoryID string
-			for _, engine := range []string{"go", "", "rust"} {
-				t.Run(engine, func(t *testing.T) {
-					t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-					semantic := engine != "go" || tc.language == "Vue"
-					caps := Capabilities()
-					for _, relation := range []string{"IMPORTS", "CALLS"} {
-						if slices.Contains(caps.RelationSupportByLanguage[tc.language], relation) != semantic {
-							t.Fatalf("%s capabilities: %v", tc.language, caps.RelationSupportByLanguage[tc.language])
+			const semantic = true
+			caps := Capabilities()
+			for _, relation := range []string{"IMPORTS", "CALLS"} {
+				if slices.Contains(caps.RelationSupportByLanguage[tc.language], relation) != semantic {
+					t.Fatalf("%s capabilities: %v", tc.language, caps.RelationSupportByLanguage[tc.language])
+				}
+			}
+			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+				s, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if s.Header.Completeness.Health.Status != "ok" || len(s.Header.PartialFailures) > 0 || (s.Header.LanguageTiers[tc.language] == "semantic") != semantic {
+					t.Fatalf("health=%+v failures=%+v tiers=%v", s.Header.Completeness.Health, s.Header.PartialFailures, s.Header.LanguageTiers)
+				}
+				ids := map[string]string{}
+				for _, f := range s.Files {
+					ids[f.Path] = f.ID
+				}
+				for _, sym := range s.Symbols {
+					ids[sym.FilePath+":"+sym.Kind+":"+sym.Name] = sym.ID
+					if sym.FilePath == path && sym.Name == "load" && (sym.StartLine != 4 || sym.EndLine != 4 || sym.Language != tc.language) {
+						t.Fatalf("wrong script source: %+v", sym)
+					}
+				}
+				inventory := ids[path+":"+tc.inventory+":Panel"]
+				if inventory == "" || inventoryID != "" && inventory != inventoryID {
+					t.Fatalf("inventory identity changed: %q -> %q", inventoryID, inventory)
+				}
+				inventoryID = inventory
+				if (ids[path+":function:load"] != "") != semantic {
+					t.Fatalf("%s: symbols %v", profile, ids)
+				}
+				if profile == ProfileSyntaxOnly {
+					continue
+				}
+				wantEdge := func(kind, from, to string) RelationRecord {
+					t.Helper()
+					for _, r := range s.Relations {
+						if r.Type == kind && r.FromID == ids[from] && r.ToID == ids[to] {
+							return r
 						}
 					}
-					for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-						s, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
-						if err != nil {
-							t.Fatal(err)
-						}
-						if s.Header.Completeness.Health.Status != "ok" || len(s.Header.PartialFailures) > 0 || (s.Header.LanguageTiers[tc.language] == "semantic") != semantic {
-							t.Fatalf("health=%+v failures=%+v tiers=%v", s.Header.Completeness.Health, s.Header.PartialFailures, s.Header.LanguageTiers)
-						}
-						ids := map[string]string{}
-						for _, f := range s.Files {
-							ids[f.Path] = f.ID
-						}
-						for _, sym := range s.Symbols {
-							ids[sym.FilePath+":"+sym.Kind+":"+sym.Name] = sym.ID
-							if sym.FilePath == path && sym.Name == "load" && (sym.StartLine != 4 || sym.EndLine != 4 || sym.Language != tc.language) {
-								t.Fatalf("wrong script source: %+v", sym)
-							}
-						}
-						inventory := ids[path+":"+tc.inventory+":Panel"]
-						if inventory == "" || inventoryID != "" && inventory != inventoryID {
-							t.Fatalf("inventory identity changed: %q -> %q", inventoryID, inventory)
-						}
-						inventoryID = inventory
-						if (ids[path+":function:load"] != "") != semantic {
-							t.Fatalf("%s: symbols %v", profile, ids)
-						}
-						if profile == ProfileSyntaxOnly || !semantic {
-							continue
-						}
-						wantEdge := func(kind, from, to string) RelationRecord {
-							t.Helper()
-							for _, r := range s.Relations {
-								if r.Type == kind && r.FromID == ids[from] && r.ToID == ids[to] {
-									return r
-								}
-							}
-							t.Fatalf("%s missing %s %s -> %s, got %+v", profile, kind, from, to, s.Relations)
-							return RelationRecord{}
-						}
-						for _, importer := range []string{"index.ts", "index.js"} {
-							wantEdge("IMPORTS", importer, path)
-						}
-						imported := wantEdge("IMPORTS", path, child)
-						if profile == ProfileFull && tc.language != "Vue" && (len(imported.Evidence) != 1 || imported.Evidence[0].FilePath != path || imported.Evidence[0].StartLine != 2) {
-							t.Fatalf("wrong import site: %+v", imported)
-						}
-						wantEdge("IMPORTS", path, "api.ts")
-						call := wantEdge("CALLS", path+":function:load", "api.ts:function:fetchRows")
-						if call.Resolution != "import_resolved" {
-							t.Fatalf("wrong call resolution: %+v", call)
-						}
-						render := wantEdge("CALLS", path+":component:Panel", child+":component:Child")
-						if profile == ProfileFull && (len(render.Evidence) != 1 || render.Evidence[0].Kind != "render_site" || render.Evidence[0].StartLine != 6 || render.Evidence[0].FilePath != path) {
-							t.Fatalf("wrong render site: %+v", render)
-						}
-					}
-				})
+					t.Fatalf("%s missing %s %s -> %s, got %+v", profile, kind, from, to, s.Relations)
+					return RelationRecord{}
+				}
+				for _, importer := range []string{"index.ts", "index.js"} {
+					wantEdge("IMPORTS", importer, path)
+				}
+				imported := wantEdge("IMPORTS", path, child)
+				if profile == ProfileFull && tc.language != "Vue" && (len(imported.Evidence) != 1 || imported.Evidence[0].FilePath != path || imported.Evidence[0].StartLine != 2) {
+					t.Fatalf("wrong import site: %+v", imported)
+				}
+				wantEdge("IMPORTS", path, "api.ts")
+				call := wantEdge("CALLS", path+":function:load", "api.ts:function:fetchRows")
+				if call.Resolution != "import_resolved" {
+					t.Fatalf("wrong call resolution: %+v", call)
+				}
+				render := wantEdge("CALLS", path+":component:Panel", child+":component:Child")
+				if profile == ProfileFull && (len(render.Evidence) != 1 || render.Evidence[0].Kind != "render_site" || render.Evidence[0].StartLine != 6 || render.Evidence[0].FilePath != path) {
+					t.Fatalf("wrong render site: %+v", render)
+				}
 			}
 		})
 	}
 }
 
 func TestComponentCapabilitiesFollowSelectedEngine(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", t.TempDir())
 	caps := Capabilities()
 	for _, lang := range []string{"Vue", "Verilog", "Solidity"} {

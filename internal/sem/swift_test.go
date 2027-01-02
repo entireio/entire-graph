@@ -190,211 +190,6 @@ final class Processor {
 	}
 }
 
-func TestSwiftParameterVarTypes(t *testing.T) {
-	cases := []struct {
-		signature string
-		name      string
-		want      map[string]string
-	}{
-		{
-			signature: "mutating func finishProcessing(remainder buffer: inout ByteBuffer)",
-			name:      "finishProcessing",
-			want:      map[string]string{"buffer": "ByteBuffer"},
-		},
-		{
-			signature: "func drain(_ buffer: ByteBuffer)",
-			name:      "drain",
-			want:      map[string]string{"buffer": "ByteBuffer"},
-		},
-		{
-			signature: "func write(to target: ByteBuffer = ByteBuffer(), flush: Bool)",
-			name:      "write",
-			want:      map[string]string{"target": "ByteBuffer", "flush": "Bool"},
-		},
-		{
-			// Attributes and ownership modifiers are skipped; function-type
-			// parameters yield nothing.
-			signature: "@inlinable public func process(_ body: (inout ByteBuffer) throws -> Void, on loop: EventLoop, count: Int) rethrows",
-			name:      "process",
-			want:      map[string]string{"loop": "EventLoop", "count": "Int"},
-		},
-		{
-			// Qualified and generic types collapse to the terminal segment.
-			signature: "func enqueue(state: B2MDBuffer.BufferAvailability, buffers: CircularBuffer<ByteBuffer>)",
-			name:      "enqueue",
-			want:      map[string]string{"state": "BufferAvailability", "buffers": "CircularBuffer"},
-		},
-		{
-			signature: "init(wrapping buffer: ByteBuffer)",
-			name:      "init",
-			want:      map[string]string{"buffer": "ByteBuffer"},
-		},
-		{
-			// The parens belonging to an attribute before the func keyword must
-			// not be mistaken for the parameter list.
-			signature: "@available(*, deprecated) func flush(buffer b: ByteBuffer)",
-			name:      "flush",
-			want:      map[string]string{"b": "ByteBuffer"},
-		},
-	}
-	for _, tc := range cases {
-		got := swiftParameterVarTypes(tc.signature, tc.name)
-		if len(got) != len(tc.want) {
-			t.Fatalf("swiftParameterVarTypes(%q) = %#v, want %#v", tc.signature, got, tc.want)
-		}
-		for name, typeName := range tc.want {
-			if got[name] != typeName {
-				t.Fatalf("swiftParameterVarTypes(%q)[%s] = %q, want %q", tc.signature, name, got[name], typeName)
-			}
-		}
-	}
-}
-
-func TestSwiftLocalVarTypes(t *testing.T) {
-	payloads := map[string]string{"available": "ByteBuffer"}
-	block := `
-        var pending: ByteBuffer? = nil
-        let loop: EventLoop
-        switch self.buffer.startProcessing() {
-        case .available(var buffer):
-            buffer.discardReadBytes()
-        case .nothingAvailable:
-            break
-        }
-        if case let .available(remainder) = state {
-            remainder.discardReadBytes()
-        }
-        // A name bound to two different types is dropped.
-        let twice: ByteBuffer? = nil
-        let twice: EventLoop? = nil
-        // Non-capitalized annotations never bind.
-        let flag: eventKind = .none
-`
-	got := swiftLocalVarTypes(block, payloads)
-	want := map[string]string{
-		"pending":   "ByteBuffer",
-		"loop":      "EventLoop",
-		"buffer":    "ByteBuffer",
-		"remainder": "ByteBuffer",
-	}
-	if len(got) != len(want) {
-		t.Fatalf("swiftLocalVarTypes = %#v, want %#v", got, want)
-	}
-	for name, typeName := range want {
-		if got[name] != typeName {
-			t.Fatalf("swiftLocalVarTypes[%s] = %q, want %q", name, got[name], typeName)
-		}
-	}
-}
-
-func TestSwiftFileTypeInfo(t *testing.T) {
-	content := `struct B2MDBuffer {
-    enum BufferAvailability {
-        case bufferAlreadyBeingProcessed
-        case nothingAvailable
-        case available(ByteBuffer)
-    }
-
-    enum Wrapped {
-        case labeled(buffer: ByteBuffer)
-        case pair(ByteBuffer, Int)
-    }
-
-    internal private(set) var _buffer: ByteBuffer?
-    weak var delegate: ByteDecoder?
-    private var buffers = CircularBuffer<ByteBuffer>(initialCapacity: 4)
-    // No modifier: could be a method-body local, so it never binds.
-    var state: State = .ready
-
-    func startProcessing() -> BufferAvailability {
-        // A switch pattern spells the case with a leading dot and never
-        // registers as a payload declaration.
-        let local: Int = 0
-        return .nothingAvailable
-    }
-}
-
-final class Other {
-    // Same property name with a different type: dropped, not guessed.
-    internal var _buffer: EventLoop?
-
-    // Computed property in a type body: the brace body marks it a
-    // property even without modifiers.
-    var mediaType: HTTPMediaType {
-        return .plainText
-    }
-}
-
-extension Request {
-    // Computed property in an extension block.
-    public var fileio: FileIO {
-        return .init(request: self)
-    }
-}
-
-protocol RequestProvider {
-    // Protocol property requirement.
-    var currentRequest: Request { get }
-}
-`
-	info := swiftFileTypeInfo(content)
-	if info.props["delegate"] != "ByteDecoder" || info.props["buffers"] != "CircularBuffer" {
-		t.Fatalf("props = %#v", info.props)
-	}
-	if info.props["mediaType"] != "HTTPMediaType" || info.props["fileio"] != "FileIO" || info.props["currentRequest"] != "Request" {
-		t.Fatalf("computed properties not collected: %#v", info.props)
-	}
-	if _, ok := info.props["_buffer"]; ok {
-		t.Fatalf("conflicting property type not dropped: %#v", info.props)
-	}
-	if _, ok := info.props["state"]; ok {
-		t.Fatalf("unmodified declaration bound as property: %#v", info.props)
-	}
-	if _, ok := info.props["local"]; ok {
-		t.Fatalf("method-body local bound as property: %#v", info.props)
-	}
-	if info.enumPayloads["available"] != "ByteBuffer" || info.enumPayloads["labeled"] != "ByteBuffer" {
-		t.Fatalf("enumPayloads = %#v", info.enumPayloads)
-	}
-	if _, ok := info.enumPayloads["pair"]; ok {
-		t.Fatalf("multi-payload case bound: %#v", info.enumPayloads)
-	}
-	if _, ok := info.enumPayloads["nothingAvailable"]; ok {
-		t.Fatalf("payload-less case bound: %#v", info.enumPayloads)
-	}
-}
-
-func TestSwiftReceiverCallsOperators(t *testing.T) {
-	block := `
-        self._buffer!.discardReadBytes()
-        delegate?.didDecode(message: "done")
-        buffer.write(bytes)
-        let text = """
-            masked.leakedCall()
-            """
-`
-	calls := swiftReceiverCalls(block)
-	byKey := map[string]receiverCall{}
-	for _, c := range calls {
-		byKey[c.Receiver+"."+c.Method] = c
-	}
-	if _, ok := byKey["_buffer.discardReadBytes"]; !ok {
-		t.Fatalf("force-unwrapped receiver missed: %#v", calls)
-	}
-	if _, ok := byKey["delegate.didDecode"]; !ok {
-		t.Fatalf("optional-chained receiver missed: %#v", calls)
-	}
-	if _, ok := byKey["buffer.write"]; !ok {
-		t.Fatalf("plain receiver missed: %#v", calls)
-	}
-	if _, ok := byKey["masked.leakedCall"]; ok {
-		t.Fatalf("multiline string body leaked a call site: %#v", calls)
-	}
-	if strings.Contains(stripSwiftCodeText(block), "leakedCall") {
-		t.Fatalf("stripSwiftCodeText left multiline string body intact")
-	}
-}
-
 // Swift property-chain receivers (evidence: on vapor/vapor the focus method
 // FileIO.streamFile resolved 0/5 inbound CALLS edges): every caller spells
 // `request.fileio.streamFile(...)` / `req.fileio.streamFile(...)`, where
@@ -619,24 +414,21 @@ struct Holder {
 		t.Fatalf("static call on named type not resolved: %#v", calls)
 	}
 	// The element type of ranges distinguishes two identically named methods.
-	if RustEngineEnabled() {
-		const want = "HTTPFields.Range.Value.serialize"
-		const other = "HTTPFields.ContentRange.Value.serialize"
-		for _, name := range []string{want, other} {
-			if _, ok := findSymbolByQualifiedName(snapshot.Symbols, name); !ok {
-				t.Fatalf("missing nested method %s", name)
-			}
+
+	const want = "HTTPFields.Range.Value.serialize"
+	const other = "HTTPFields.ContentRange.Value.serialize"
+	for _, name := range []string{want, other} {
+		if _, ok := findSymbolByQualifiedName(snapshot.Symbols, name); !ok {
+			t.Fatalf("missing nested method %s", name)
 		}
-		if r, ok := calls["FileIO.streamFile->"+want]; !ok || r.Resolution != "type_inferred" || r.Reason != "method call resolved via nested-type property-chain local receiver" {
-			t.Fatalf("nested element method not resolved: %#v", calls)
-		}
-		if _, ok := calls["FileIO.streamFile->"+other]; ok {
-			t.Fatalf("resolved to a different nested Value: %#v", calls)
-		}
-	} else if _, ok := calls["FileIO.streamFile->Value.serialize"]; ok {
-		// The Go rollback engine still has two ambiguous short names.
-		t.Fatalf("ambiguous nested-type method guessed: %#v", calls)
 	}
+	if r, ok := calls["FileIO.streamFile->"+want]; !ok || r.Resolution != "type_inferred" || r.Reason != "method call resolved via nested-type property-chain local receiver" {
+		t.Fatalf("nested element method not resolved: %#v", calls)
+	}
+	if _, ok := calls["FileIO.streamFile->"+other]; ok {
+		t.Fatalf("resolved to a different nested Value: %#v", calls)
+	}
+
 	// A typed base whose type does not declare the property never falls back
 	// to the workspace-unique property name.
 	if _, ok := calls["FileTests.testWrongBase->FileIO.streamFile"]; ok {
@@ -666,10 +458,10 @@ struct Outer {
     func module(_ x: App.Outer.Inner) { x.child.work() }
 }
 `)
-	if RustEngineEnabled() {
-		// Both spellings also exist under a different owner. Only the
-		// maintained engine distinguishes the two sets of type names.
-		writeFile(t, repo, "Other.swift", `struct OtherWorker {
+
+	// Both spellings also exist under a different owner. Only the
+	// maintained engine distinguishes the two sets of type names.
+	writeFile(t, repo, "Other.swift", `struct OtherWorker {
     func work() {}
 }
 struct Other {
@@ -678,22 +470,22 @@ struct Other {
     func run(_ x: Inner) { x.child.work() }
 }
 `)
-		// The SwiftPM module name distinguishes two otherwise identical
-		// owner paths. The annotation must select the correct field.
-		writeFile(t, repo, "Sources/Kit/Model.swift", `struct Model {
+	// The SwiftPM module name distinguishes two otherwise identical
+	// owner paths. The annotation must select the correct field.
+	writeFile(t, repo, "Sources/Kit/Model.swift", `struct Model {
     struct Inner { let child: Worker }
 }
 `)
-		writeFile(t, repo, "Sources/Twin/Model.swift", `struct Model {
+	writeFile(t, repo, "Sources/Twin/Model.swift", `struct Model {
     struct Inner { let child: OtherWorker }
 }
 `)
-		writeFile(t, repo, "Sources/App/Client.swift", `import Kit
+	writeFile(t, repo, "Sources/App/Client.swift", `import Kit
 import Twin
 func kit(_ x: Kit.Model.Inner) { x.child.work() }
 func twin(_ x: Twin.Model.Inner) { x.child.work() }
 `)
-		writeFile(t, repo, "Owners.swift", `struct Inner { let child: Worker }
+	writeFile(t, repo, "Owners.swift", `struct Inner { let child: Worker }
 struct State { let child: Worker }
 struct Store { struct Record {} }
 extension Store.Record {
@@ -708,7 +500,7 @@ protocol Alternate { var child: OtherWorker? { get set } }
 func requiredChild(_ x: Holder) { x.child.work() }
 func optionalChild(_ x: Alternate) { x.child?.work() }
 `)
-	}
+
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
@@ -719,26 +511,23 @@ func optionalChild(_ x: Alternate) { x.child?.work() }
 		"Outer.full":    "Worker.work",
 		"Outer.module":  "Worker.work",
 	}
-	if RustEngineEnabled() {
-		want["Other.run"] = "OtherWorker.work"
-		want["kit"] = "Worker.work"
-		want["twin"] = "OtherWorker.work"
-		want["top"] = "Worker.work"
-		want["extended"] = "OtherWorker.work"
-		want["local"] = "Worker.work"
-		want["unrelated"] = "" // Foo is neither a known target nor an import.
-		want["requiredChild"] = "Worker.work"
-		want["optionalChild"] = "OtherWorker.work"
-	}
+
+	want["Other.run"] = "OtherWorker.work"
+	want["kit"] = "Worker.work"
+	want["twin"] = "OtherWorker.work"
+	want["top"] = "Worker.work"
+	want["extended"] = "OtherWorker.work"
+	want["local"] = "Worker.work"
+	want["unrelated"] = "" // Foo is neither a known target nor an import.
+	want["requiredChild"] = "Worker.work"
+	want["optionalChild"] = "OtherWorker.work"
+
 	for name, target := range want {
 		caller, ok := findSymbolByQualifiedName(snapshot.Symbols, name)
 		if !ok {
 			t.Fatalf("missing caller %s", name)
 		}
 		for _, method := range []string{"Worker.work", "OtherWorker.work"} {
-			if method == "OtherWorker.work" && !RustEngineEnabled() {
-				continue
-			}
 			worker, ok := findSymbolByQualifiedName(snapshot.Symbols, method)
 			if !ok {
 				t.Fatalf("missing method %s", method)
@@ -750,52 +539,12 @@ func optionalChild(_ x: Alternate) { x.child?.work() }
 	}
 }
 
-func TestSwiftChainedReceiverCalls(t *testing.T) {
-	block := `
-        return try await request
-            .fileio
-            .streamFile(at: absPath, advancedETagComparison: comparison)
-            .cachePolicy(cachePolicy)
-        req.fileio?.streamFile { result in }
-        socket!.channel.close(promise: nil)
-        res.body.string.contains(test)
-        f().handler.run()
-        let text = """
-            masked.prop.leakedCall()
-            """
-`
-	chains := swiftChainedReceiverCalls(block)
-	byDetail := map[string]swiftChainedCall{}
-	for _, c := range chains {
-		byDetail[c.Detail] = c
-	}
-	if _, ok := byDetail["request.fileio.streamFile"]; !ok {
-		t.Fatalf("multi-line chain missed: %#v", chains)
-	}
-	if _, ok := byDetail["req.fileio.streamFile"]; !ok {
-		t.Fatalf("optional-chained trailing-closure chain missed: %#v", chains)
-	}
-	if _, ok := byDetail["socket.channel.close"]; !ok {
-		t.Fatalf("force-unwrapped chain missed: %#v", chains)
-	}
-	for detail := range byDetail {
-		switch {
-		case strings.Contains(detail, "contains"):
-			t.Fatalf("deep chain tail bound as a chain: %#v", chains)
-		case strings.Contains(detail, "run"):
-			t.Fatalf("call-result receiver bound as a chain base: %#v", chains)
-		case strings.Contains(detail, "leakedCall"):
-			t.Fatalf("multiline string body leaked a chain site: %#v", chains)
-		}
-	}
-}
-
 // Swift Testing's freestanding macros (`#expect`, `#require`) are Swift 5.9
 // macro expansions. The tree-sitter-swift 0.5.0 grammar bundled with
 // go-tree-sitter rejected them, so nearly every swift-testing test file
 // surfaced as an E_PARSE_ERROR partial failure.
 func TestSwiftTestingMacrosParse(t *testing.T) {
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("ParserTests.swift", `import Testing
+	entities, language, status := fixtureParser{}.ParseWithStatus("ParserTests.swift", `import Testing
 
 struct ParserTests {
     @Test func parsesValue() throws {
@@ -825,7 +574,7 @@ struct ParserTests {
 // for the 0.5.0 grammar. The blanking also removed the closing parens on that
 // line, which the 0.7.4 grammar then reports as a missing `)`.
 func TestSwiftLeadingOperatorContinuationParses(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("ExclusionTests.swift", `struct ExclusionTests {
+	_, language, status := fixtureParser{}.ParseWithStatus("ExclusionTests.swift", `struct ExclusionTests {
     @Test func rejectsAmbiguousName() {
         #expect(resolve(["a"], in: paths)
             == .ambiguous(["a": ["x/a", "y/a"]]))
@@ -844,7 +593,7 @@ func TestSwiftLeadingOperatorContinuationParses(t *testing.T) {
 // parameter list. Masking empty attribute calls (`@Option()`) for the 0.5.0
 // grammar also stripped that `()`, leaving an invalid parameter type.
 func TestSwiftAttributeBeforeEmptyFunctionTypeParses(t *testing.T) {
-	_, language, status := TreeSitterParser{}.ParseWithStatus("TestUtils.swift", `public func assertNil<T>(block: @autoclosure() -> T?, _ message: String? = nil) {
+	_, language, status := fixtureParser{}.ParseWithStatus("TestUtils.swift", `public func assertNil<T>(block: @autoclosure() -> T?, _ message: String? = nil) {
     XCTAssert(block() == nil, message ?? "")
 }
 `)

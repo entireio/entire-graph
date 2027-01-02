@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=5 relations=8 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "n.ts" TypeScript
 symbol TypeScript:n.ts:function:outer 1-6 "function outer()"
@@ -7,6 +7,8 @@ symbol TypeScript:n.ts:function:arrow 3-3 "arrow = () =>" in TypeScript:n.ts:fun
 symbol TypeScript:n.ts:function:top 7-7 "function top()"
 symbol TypeScript:n.ts:function:ctl 8-8 "function ctl()"
 CALLS TypeScript:n.ts:function:ctl -> TypeScript:n.ts:function:top exact 0.92 file/symbol
+CALLS TypeScript:n.ts:function:outer -> TypeScript:n.ts:function:arrow exact 0.92 file/symbol
+CALLS TypeScript:n.ts:function:outer -> TypeScript:n.ts:function:inner exact 0.92 file/symbol
 CONTAINS TypeScript:n.ts:function:outer -> TypeScript:n.ts:function:arrow exact 1 file/symbol
 CONTAINS TypeScript:n.ts:function:outer -> TypeScript:n.ts:function:inner exact 1 file/symbol
 DEFINES file:n.ts -> TypeScript:n.ts:function:arrow exact 1 file/symbol
@@ -14,4 +16,4 @@ DEFINES file:n.ts -> TypeScript:n.ts:function:ctl exact 1 file/symbol
 DEFINES file:n.ts -> TypeScript:n.ts:function:inner exact 1 file/symbol
 DEFINES file:n.ts -> TypeScript:n.ts:function:outer exact 1 file/symbol
 DEFINES file:n.ts -> TypeScript:n.ts:function:top exact 1 file/symbol
-records sha256 c0891b83199258b0b3cd221c0246c810e14a910a4fa900089bbf16b603199edd
+records sha256 20765ac64274f77d907b89eecae7c397dd8daed316934d11ee88c22d07aecee1

@@ -5,11 +5,7 @@ import (
 	"testing"
 )
 
-// The listed names map to their language on the Rust engine. The frozen Go
-// engine keeps its routing, so each path stays unrecognized there.
 func TestListedNamesRouteToTheirLanguageOnTheRustEngine(t *testing.T) {
-	rust := func() bool { return true }
-	legacy := func() bool { return false }
 	for path, want := range map[string]string{
 		"Jenkinsfile":            "Groovy",
 		"ci/deploy.Jenkinsfile":  "Groovy",
@@ -23,50 +19,38 @@ func TestListedNamesRouteToTheirLanguageOnTheRustEngine(t *testing.T) {
 		"views/page.phtml":       "PHP",
 		"meta-app/conf/local.bb": "BitBake",
 	} {
-		spec, ok := languageForPathWithEngine(path, rust)
+		spec, ok := routeLanguage(path)
 		if !ok || spec.language != want {
 			t.Errorf("%s: rust language=%q ok=%t, want %q", path, spec.language, ok, want)
 		}
-		if spec, ok := languageForPathWithEngine(path, legacy); ok {
-			t.Errorf("%s: the Go engine now routes it to %q", path, spec.language)
-		}
+
 	}
-	// Controls: names main already read keep their language on both engines.
+	// Controls: names main already read keep their language in the shared table.
 	for path, want := range map[string]string{
 		"a.js": "JavaScript", "a.hs": "Haskell", "a.php": "PHP", "a.sql": "SQL",
 		"a.vhdl": "VHDL", "a.md": "Markdown", "build.groovy": "Groovy", "Dockerfile": "Dockerfile",
 	} {
-		for _, engine := range []func() bool{rust, legacy} {
-			if spec, ok := languageForPathWithEngine(path, engine); !ok || spec.language != want {
+		{
+			if spec, ok := routeLanguage(path); !ok || spec.language != want {
 				t.Errorf("%s: language=%q ok=%t, want %q", path, spec.language, ok, want)
 			}
 		}
 	}
 	for _, path := range []string{"Jenkinsfile.bak", "notes.jenkins", "a.lhs.orig", "a.bbappend.txt"} {
-		if spec, ok := languageForPathWithEngine(path, rust); ok {
+		if spec, ok := routeLanguage(path); ok {
 			t.Errorf("%s: routed to %q", path, spec.language)
 		}
 	}
 }
 
-// Rake files are Ruby on the Rust engine (trail #3480); the frozen Go engine
-// keeps a Rakefile as inventory-only Rake and does not list *.rake.
 func TestRakeFilesRouteToRubyOnTheRustEngine(t *testing.T) {
-	rust := func() bool { return true }
-	legacy := func() bool { return false }
 	for _, path := range []string{"Rakefile", "lib/tasks/ops.rake"} {
-		if spec, ok := languageForPathWithEngine(path, rust); !ok || spec.language != "Ruby" || spec.inventoryOnly {
+		if spec, ok := routeLanguage(path); !ok || spec.language != "Ruby" || spec.inventoryOnly {
 			t.Errorf("%s: rust language=%q ok=%t", path, spec.language, ok)
 		}
 	}
-	if spec, ok := languageForPathWithEngine("Rakefile", legacy); !ok || spec.language != "Rake" {
-		t.Errorf("Rakefile: legacy language=%q ok=%t", spec.language, ok)
-	}
-	if spec, ok := languageForPathWithEngine("lib/tasks/ops.rake", legacy); ok {
-		t.Errorf("ops.rake: the Go engine now routes it to %q", spec.language)
-	}
 	// Control: a name that merely contains "rake" is not routed.
-	if spec, ok := languageForPathWithEngine("rakefile.txt.bak", rust); ok && spec.language == "Ruby" {
+	if spec, ok := routeLanguage("rakefile.txt.bak"); ok && spec.language == "Ruby" {
 		t.Errorf("rakefile.txt.bak routed to Ruby")
 	}
 }
@@ -78,27 +62,17 @@ func TestRscriptShebangRoutesToROnlyOnTheRustEngine(t *testing.T) {
 		"#!/usr/bin/env python3\nprint(1)\n":         "Python",
 		"#!/bin/sh\necho hi\n":                       "Bash",
 	} {
-		spec, ok := languageForShebangWithEngine(content, true)
+		spec, ok := languageForShebang(content)
 		if !ok || spec.language != want {
 			t.Errorf("%q: language=%q ok=%t, want %q", content, spec.language, ok, want)
 		}
 	}
-	// The frozen Go engine's table is unchanged.
-	if spec, ok := languageForShebangWithEngine("#!/usr/bin/env Rscript\n", false); ok {
-		t.Errorf("the Go engine routes Rscript to %q", spec.language)
-	}
-	if _, ok := shebangInterpreterExtensions["rscript"]; ok {
-		t.Error("Rscript is in the shebang table the Go engine uses")
-	}
-	if spec, ok := languageForShebangWithEngine("#!/usr/bin/env Rscripts\n", true); ok {
+	if spec, ok := languageForShebang("#!/usr/bin/env Rscripts\n"); ok {
 		t.Errorf("a different interpreter routed to %q", spec.language)
 	}
 }
 
-// Under the Go engine an extensionless Rscript file is left out, as main
-// leaves it: no file record, no diagnostic.
-func TestRscriptFileUnderTheGoEngineMatchesMain(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+func TestRscriptFileInSnapshot(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
@@ -114,7 +88,7 @@ func TestRscriptFileUnderTheGoEngineMatchesMain(t *testing.T) {
 	for _, file := range snapshot.Files {
 		paths = append(paths, file.Path+"="+file.Language)
 	}
-	if !slices.Equal(paths, []string{"tool.py=Python"}) {
+	if !slices.Equal(paths, []string{"bin/analyze=R", "tool.py=Python"}) {
 		t.Fatalf("files = %v", paths)
 	}
 	for _, failure := range snapshot.Header.PartialFailures {

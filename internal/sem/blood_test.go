@@ -21,88 +21,68 @@ func TestBloodCapabilitiesAndProfiles(t *testing.T) {
 		t.Fatalf("missing Blood identity revision file %s: %v", revPath, err)
 	}
 
-	for _, engine := range []string{"", "go", "rust"} {
-		t.Run("engine="+engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			caps := Capabilities()
-			wantTier := "inventory-only"
-			wantRels := []string{"CONTAINS", "DEFINES"}
-			if engine != "go" {
-				wantTier = "semantic"
-				wantRels = []string{
-					"CALLS", "CONFIGURES", "CONSTRUCTS", "CONTAINS", "DEFINES",
-					"IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE",
-					"RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE",
-				}
-			}
-			if got := caps.RelationSupportByLanguage["Blood"]; !slices.Equal(got, wantRels) {
-				t.Fatalf("Blood capability relations mismatch:\n got: %v\nwant: %v", got, wantRels)
-			}
-			if engine != "go" {
-				if !slices.Contains(caps.SemanticLanguages, "Blood") {
-					t.Fatalf("expected Blood in semantic_languages, got %v", caps.SemanticLanguages)
-				}
-			} else if slices.Contains(caps.SemanticLanguages, "Blood") {
-				t.Fatalf("expected Blood NOT in Go semantic_languages")
-			}
+	caps := Capabilities()
+	wantTier := "semantic"
+	wantRels := []string{
+		"CALLS", "CONFIGURES", "CONSTRUCTS", "CONTAINS", "DEFINES",
+		"IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE",
+		"RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE",
+	}
+	if got := caps.RelationSupportByLanguage["Blood"]; !slices.Equal(got, wantRels) {
+		t.Fatalf("Blood capability relations mismatch:\n got: %v\nwant: %v", got, wantRels)
+	}
+	if !slices.Contains(caps.SemanticLanguages, "Blood") {
+		t.Fatalf("expected Blood in semantic_languages, got %v", caps.SemanticLanguages)
+	}
 
-			for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
-				snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
-				if err != nil {
-					t.Fatalf("%s: %v", profile, err)
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		if err != nil {
+			t.Fatalf("%s: %v", profile, err)
+		}
+		if got := snap.Header.LanguageTiers["Blood"]; got != wantTier {
+			t.Fatalf("%s: tier = %q, want %q", profile, got, wantTier)
+		}
+
+		var hasFastTests, hasCoveringTests, hasFullType bool
+		for _, r := range snap.Relations {
+			if r.Type == "TESTS" {
+				if r.TargetKind == "file" {
+					hasFastTests = true
 				}
-				if got := snap.Header.LanguageTiers["Blood"]; got != wantTier {
-					t.Fatalf("%s: tier = %q, want %q", profile, got, wantTier)
-				}
-				if engine == "go" {
-					if len(snap.Symbols) != 1 || snap.Symbols[0].Kind != "document" {
-						t.Fatalf("%s: Go engine expected 1 document symbol, got %v", profile, snap.Symbols)
-					}
-					continue
-				}
-				var hasFastTests, hasCoveringTests, hasFullType bool
-				for _, r := range snap.Relations {
-					if r.Type == "TESTS" {
-						if r.TargetKind == "file" {
-							hasFastTests = true
-						}
-						if r.TargetKind == "symbol" {
-							hasCoveringTests = true
-						}
-					}
-					if r.Type == "PARAM_TYPE" || r.Type == "RETURNS_TYPE" || r.Type == "IMPLEMENTS" || r.Type == "CONSTRUCTS" {
-						hasFullType = true
-					}
-				}
-				switch profile {
-				case ProfileSyntaxOnly:
-					if hasFastTests || hasCoveringTests || hasFullType {
-						t.Fatalf("syntax-only emitted unexpected semantic edges")
-					}
-				case ProfileFast:
-					if !hasFastTests {
-						t.Fatalf("fast profile missing self-file TESTS test_scope marker")
-					}
-					if hasCoveringTests {
-						t.Fatalf("fast profile must NOT emit symbol-to-symbol covering TESTS edges")
-					}
-					if hasFullType {
-						t.Fatalf("fast profile must NOT emit full-only type/impl/construct edges")
-					}
-				case ProfileFull:
-					if !hasFastTests || !hasCoveringTests || !hasFullType {
-						t.Fatalf("full profile missing expected edges: marker=%v covering=%v fullType=%v", hasFastTests, hasCoveringTests, hasFullType)
-					}
+				if r.TargetKind == "symbol" {
+					hasCoveringTests = true
 				}
 			}
-		})
+			if r.Type == "PARAM_TYPE" || r.Type == "RETURNS_TYPE" || r.Type == "IMPLEMENTS" || r.Type == "CONSTRUCTS" {
+				hasFullType = true
+			}
+		}
+		switch profile {
+		case ProfileSyntaxOnly:
+			if hasFastTests || hasCoveringTests || hasFullType {
+				t.Fatalf("syntax-only emitted unexpected semantic edges")
+			}
+		case ProfileFast:
+			if !hasFastTests {
+				t.Fatalf("fast profile missing self-file TESTS test_scope marker")
+			}
+			if hasCoveringTests {
+				t.Fatalf("fast profile must NOT emit symbol-to-symbol covering TESTS edges")
+			}
+			if hasFullType {
+				t.Fatalf("fast profile must NOT emit full-only type/impl/construct edges")
+			}
+		case ProfileFull:
+			if !hasFastTests || !hasCoveringTests || !hasFullType {
+				t.Fatalf("full profile missing expected edges: marker=%v covering=%v fullType=%v", hasFastTests, hasCoveringTests, hasFullType)
+			}
+		}
 	}
 }
 
 func TestBloodResolveRulesPositiveAndNegative(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("semantic Blood requires the Rust companion")
-	}
+
 	repo := t.TempDir()
 
 	// Multi-package workspace where pkg_a and pkg_b BOTH have name "blood"
@@ -465,9 +445,7 @@ fn test_helper() -> i32 needs { harness.TestClock } fails { harness.TestErr } {
 }
 
 func TestBloodFocusHopLanguageAndKindScoping(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("semantic Blood requires the Rust companion")
-	}
+
 	t.Setenv(searchStoreEnv, "1")
 	repo := filepath.Join(t.TempDir(), "blood-focus")
 	writeFile(t, repo, "app.blood", `

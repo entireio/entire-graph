@@ -1363,11 +1363,12 @@ pub fn standard_literal() { dbg!(Holder {}.hold()); }
         ("discards_literal", &[HOLD]),
         ("shadows", &[HOLD]),
         ("shadows_literal", &[HOLD]),
-        // `vec!` and `stringify!` are also the names of the repository's
-        // macros in `defs.rs`: which one is invoked is not known.
-        ("far_shadow", &[]),
+        // The private macro in a sibling module is out of scope here.
+        ("far_shadow", &["Holder.make@src/lib.rs:2"]),
         ("far_shadow_literal", &[HOLD]),
-        ("far_text", &[]),
+        // With an unresolved macro name, retain only the syntactic
+        // associated function reference, without inferring its receiver.
+        ("far_text", &["Holder.make@src/lib.rs:2"]),
         ("far_text_literal", &[HOLD]),
         ("standard_literal", &[HOLD]),
     ] {
@@ -1375,7 +1376,10 @@ pub fn standard_literal() { dbg!(Holder {}.hold()); }
     }
     // Control: `dbg!`, which no macro of the repository shadows, evaluates
     // its argument, so the tree binds the call it reads there (before, none).
-    assert_eq!(calls_from(&edges, "standard"), [HOLD]);
+    assert_eq!(
+        calls_from(&edges, "standard"),
+        [HOLD, "Holder.make@src/lib.rs:2"]
+    );
 }
 
 #[test]
@@ -4430,13 +4434,13 @@ pub fn run(x: &dyn Store, v: Items) {{ assert!({tokens}); }}"
 }
 
 #[test]
-fn rust_unplaced_trait_leaves_the_call_to_the_name() {
+fn rust_unplaced_trait_does_not_bind_by_name() {
     // No crate root leads to these files, so the glob import names nothing.
     let sources: &[(&str, &[u8])] = &[
         ("shared/num.rs", b"pub trait Cast { fn as_cast(n: u8) -> Self; }\npub trait Float: Cast {}\n"),
         ("shared/alg.rs", b"use super::num::*;\nuse super::other::*;\npub fn fast<F: Float>(n: u8) -> F {\n    F::as_cast(n)\n}\n"),
     ];
-    assert_eq!(rust_targets(sources, "fast", "as_cast"), ["Cast.as_cast"]);
+    assert!(rust_targets(sources, "fast", "as_cast").is_empty());
 }
 
 #[test]

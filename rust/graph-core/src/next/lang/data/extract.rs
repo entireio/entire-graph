@@ -51,9 +51,8 @@ pub(super) const CUE: Backend = Backend::new(
 
 const PROTO_STAGES: Stages = Stages {
     walk: |v, out| {
-        if crate::next::selected("Protocol Buffers") {
-            out.proto = Some(Box::new(syntax::references::from_tree(v.root, v.src)));
-        }
+        out.proto = Some(Box::new(syntax::references::from_tree(v.root, v.src)));
+
         syntax::proto::walk(v.root, v.src)
     },
     ..Stages::DEFAULT

@@ -169,9 +169,6 @@ fn csharp_fixed_overloads_follow_parsed_arguments() {
 
 #[test]
 fn csharp_map_calls_require_same_owner_without_shadowing() {
-    if !crate::next::selected("C#") {
-        return;
-    }
     for full in [false, true] {
         let mut inv = Inventory {
             full,

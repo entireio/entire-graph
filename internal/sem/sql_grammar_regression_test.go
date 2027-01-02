@@ -52,7 +52,7 @@ CREATE VIEW "public"."Ages" AS
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			entities, _, status := TreeSitterParser{}.ParseWithStatus("migration.sql", tc.source)
+			entities, _, status := fixtureParser{}.ParseWithStatus("migration.sql", tc.source)
 			if status.ParseError {
 				t.Fatalf("valid PostgreSQL flagged as a parse error: %s", status.Detail)
 			}
@@ -94,7 +94,7 @@ func TestSQLGrammarPreservesIdentifiers(t *testing.T) {
 		"SELECT 1 FROM t refresh",
 		"SELECT 1 FROM t while",
 	} {
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("migration.sql", "CREATE VIEW v AS "+query+";")
+		entities, _, status := fixtureParser{}.ParseWithStatus("migration.sql", "CREATE VIEW v AS "+query+";")
 		if status.ParseError || countEntity(entities, "view", "v") != 1 {
 			t.Errorf("%s: status=%+v, entities=%v", query, status, entityNames(entities))
 		}
@@ -112,14 +112,14 @@ SELECT id FROM t QUALIFY (ranked) ORDER BY id;
 SELECT id FROM t QUALIFY offset = 1;
 SELECT qualify.id FROM qualify WHERE qualify.id > 0;
 CREATE VIEW w AS SELECT * FROM u qualify;`
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("mixed.sql", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("mixed.sql", src)
 	if status.ParseError || countEntity(entities, "view", "v") != 1 || countEntity(entities, "view", "w") != 1 {
 		t.Fatalf("mixed aliases and filters: status=%+v, entities=%v", status, entityNames(entities))
 	}
 
 	// Broadening the grammar to accept arbitrary keywords as aliases can
 	// make USING look like an alias with a column list after a NATURAL JOIN.
-	_, _, status = TreeSitterParser{}.ParseWithStatus("bad.sql", src+"SELECT * FROM a NATURAL JOIN b USING (id);")
+	_, _, status = fixtureParser{}.ParseWithStatus("bad.sql", src+"SELECT * FROM a NATURAL JOIN b USING (id);")
 	if !status.ParseError {
 		t.Error("accepted USING after NATURAL JOIN")
 	}

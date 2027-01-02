@@ -61,6 +61,8 @@ pub struct Modules<'a> {
     python_exports: HashMap<usize, std::sync::OnceLock<PythonExports>>,
     // Which own-directory paths of each shell file hold that directory, by
     // site, worked out when first needed.
+    #[cfg(test)]
+    shell_evaluations: std::sync::atomic::AtomicUsize,
     shell_sites: HashMap<usize, std::sync::OnceLock<Vec<bool>>>,
     // The functions and aliases each shell file and the files it sources
     // define, worked out when first needed.
@@ -141,6 +143,8 @@ impl<'a> Modules<'a> {
             packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
+            #[cfg(test)]
+            shell_evaluations: Default::default(),
             shell_sites: HashMap::new(),
             shell_defines: HashMap::new(),
             python_suffixes: HashSet::new(),
@@ -281,5 +285,118 @@ impl<'a> Modules<'a> {
     }
     pub fn id(&self, i: usize) -> &'a str {
         &self.inv.files[i].id
+    }
+}
+
+#[test]
+fn python_exports_only_scan_requested_packages_outside_call_resolution() {
+    let inv = Inventory {
+        files: ["pkg/__init__.py", "other/__init__.pyi"]
+            .into_iter()
+            .map(|path| File {
+                path: path.into(),
+                language: "Python".into(),
+                content: b"value = 1\n".to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let modules = Modules::new(&inv);
+    assert!(modules
+        .python_exports
+        .values()
+        .all(|slot| slot.get().is_none()));
+    assert!(modules.python_attribute(0, "value"));
+    assert!(modules.python_exports[&0].get().is_some());
+    assert!(modules.python_exports[&1].get().is_none());
+
+    let calls = Modules::new(&inv);
+    assert_eq!(calls.python_initializers(false).len(), 2);
+    assert!(calls
+        .python_exports
+        .values()
+        .all(|slot| slot.get().is_some()));
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use crate::model::*;
+
+    fn imports(aliases: &[(&str, &str)]) -> Vec<String> {
+        let mut inv = Inventory::default();
+        for (path, src) in [
+            (
+                "app.ts",
+                "import { target } from \"./pkg/link\";\nexport function use() { return target() }\n",
+            ),
+            ("src/real.ts", "export function target() { return 1 }\n"),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "TypeScript".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        inv.aliases = aliases
+            .iter()
+            .map(|(link, target)| (link.to_string(), target.to_string()))
+            .collect();
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut out = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" {
+                out.push(r.to_id)
+            }
+        });
+        out
+    }
+
+    #[test]
+    fn symlink_alias_keeps_c_include_suffix_unambiguous() {
+        let mut inv = Inventory::default();
+        for (path, language, src) in [
+            ("src/include/foo.h", "C", "int foo(void);\n"),
+            (
+                "main.c",
+                "C",
+                "#include <include/foo.h>\nint main(void) { return foo(); }\n",
+            ),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: language.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        inv.aliases
+            .insert("mirror/include/foo.h".into(), "src/include/foo.h".into());
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut out = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" {
+                out.push(r.to_id)
+            }
+        });
+        assert_eq!(out, ["file:src/include/foo.h"]);
+    }
+
+    #[test]
+    fn symlink_alias_resolves_import_to_target() {
+        assert_eq!(
+            imports(&[("pkg/link.ts", "src/real.ts")]),
+            ["file:src/real.ts"]
+        );
+        // Control: without the alias the import names no file.
+        assert_eq!(imports(&[]), ["external:import:./pkg/link"]);
+        // An alias to a file that was not sent resolves nothing.
+        assert_eq!(
+            imports(&[("pkg/link.ts", "src/missing.ts")]),
+            ["external:import:./pkg/link"]
+        );
     }
 }

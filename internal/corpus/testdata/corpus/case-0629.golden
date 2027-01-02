@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=13 relations=31 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=13 relations=32 partial_failures=0 completeness=ok
 languages Elixir=semantic
 file "lib/app/accounts.ex" Elixir
 file "lib/repo.ex" Elixir
@@ -19,6 +19,7 @@ symbol Elixir:lib/svc.ex:method:Svc.e 33-35 "def e(conn)" qualified "Svc.e" in E
 CALLS Elixir:lib/svc.ex:method:Svc.a -> Elixir:lib/app/accounts.ex:method:App.Accounts.get_user import_resolved 0.9 module/symbol
 CALLS Elixir:lib/svc.ex:method:Svc.b -> Elixir:lib/app/accounts.ex:method:App.Accounts.get_user import_resolved 0.9 module/symbol
 CALLS Elixir:lib/svc.ex:method:Svc.c -> Elixir:lib/app/accounts.ex:method:App.Accounts.get_user import_resolved 0.9 module/symbol
+CALLS Elixir:lib/svc.ex:method:Svc.d -> Elixir:lib/svc.ex:method:Svc.insert exact 0.92 file/symbol
 CALLS Elixir:lib/svc.ex:method:Svc.save -> Elixir:lib/repo.ex:method:Repo.insert import_resolved 0.9 module/symbol
 CONTAINS Elixir:lib/app/accounts.ex:module:App.Accounts -> Elixir:lib/app/accounts.ex:method:App.Accounts.get_user exact 1 file/symbol
 CONTAINS Elixir:lib/repo.ex:module:Repo -> Elixir:lib/repo.ex:method:Repo.insert exact 1 file/symbol
@@ -47,4 +48,4 @@ DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.save exact 1 file/symbol
 DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.upd exact 1 file/symbol
 DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:module:Svc exact 1 file/symbol
 IMPORTS file:lib/svc.ex -> file:lib/app/accounts.ex import_resolved 0.9 module/file
-records sha256 fe691ff111a79a509347e70e93496580286763b4e76f9702be8f43c54fff0068
+records sha256 41176ff51847314f24673d82ac4690ffb316af9288491ff1d6b5239a2ba9c4bc

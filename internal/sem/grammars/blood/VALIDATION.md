@@ -10,7 +10,7 @@ Because upstream ignores `src/parser.c`, `cmd/grammar-refresh` regenerates
 `parser.c` at ABI 14 using `tree-sitter-cli@0.25.3` (matching upstream's sync
 workflow CLI version). Blood has no `binding.go`; `rust/graph-core/build.rs`
 compiles `parser.c` and `scanner.c` directly into `grammar_blood` for the Rust
-engine only (the Go engine treats `.blood` as inventory-only).
+engine.
 
 ## Upstream corpus run (ABI 14)
 

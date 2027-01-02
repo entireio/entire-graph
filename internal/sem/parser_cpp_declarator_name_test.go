@@ -13,7 +13,7 @@ import "testing"
 
 func parseCPlusPlus(t *testing.T, src string) map[string]string {
 	t.Helper()
-	entities, lang, status := TreeSitterParser{}.ParseWithStatus("sample.cpp", src)
+	entities, lang, status := fixtureParser{}.ParseWithStatus("sample.cpp", src)
 	if lang != "C++" {
 		t.Fatalf("expected C++, got %s", lang)
 	}

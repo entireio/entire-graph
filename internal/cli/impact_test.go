@@ -451,9 +451,7 @@ func TestImpactBundlePathNamesOnlyGeneratedOutput(t *testing.T) {
 }
 
 func TestImpactRattleSeparatesContractsAndProofs(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("Rattle uses the Rust companion")
-	}
+
 	src, err := os.ReadFile("../sem/testdata/langmatrix/rattle/ledger.rt")
 	if err != nil {
 		t.Fatal(err)
@@ -486,9 +484,7 @@ func TestImpactRattleSeparatesContractsAndProofs(t *testing.T) {
 }
 
 func TestImpactRattleAllDepthTextLimit(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("Rattle uses the Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "limits.rt", "fn target() {}\n"+
 		"fn first() ghost x: { target } requires { target } { prove! { target } }\n"+
@@ -514,9 +510,7 @@ func TestImpactRattleAllDepthTextLimit(t *testing.T) {
 }
 
 func TestImpactRattleGhostOnly(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("Rattle uses the Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "spec.rt", "ghost Budget = { ℕ };\nfn reserve() ghost cap: { Budget } {}\n")
 	for _, depth := range []string{"2", "all"} {

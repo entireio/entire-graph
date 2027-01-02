@@ -384,3 +384,115 @@ pub(super) use self::jvm_lexical::java_node;
 #[path = "../lang/rust/lexical.rs"]
 mod rust_lexical;
 use self::rust_lexical::rust_node;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn scopes_of(lang: &str, path: &str, src: &str) -> Scopes {
+        let file = File {
+            path: path.into(),
+            language: lang.into(),
+            ..Default::default()
+        };
+        scopes(&file, src, None).unwrap()
+    }
+
+    #[test]
+    fn csharp_locals_parameters_and_types() {
+        let src = "namespace N { partial class Outer : Base<int>, IThing { class Inner { void Go(int p) { var x = 1; foreach (var y in z) {} Func<int,int> f = q => q; void L() {} Write(); } } } }";
+        let s = scopes_of("C#", "a.cs", src);
+        let at = src.find("Write();").unwrap();
+        for name in ["p", "x", "f", "L"] {
+            assert!(s.declares(name, at), "{name}");
+        }
+        assert!(!s.declares("Write", at));
+        let src = "class C { int M(object o) { if (o is Other c) { return c.Max; } return 0; } }";
+        let s2 = scopes_of("C#", "b.cs", src);
+        assert!(s2.declares("c", src.find("c.Max").unwrap()));
+        // A switch expression arm's variable stays in its arm.
+        let src = "class C { int M(object o) { var r = o switch { Other c => c.Max, _ => 0 }; return c.Max; } }";
+        let s3 = scopes_of("C#", "c.cs", src);
+        assert!(s3.declares("c", src.find("c.Max").unwrap()));
+        assert!(!s3.declares("c", src.rfind("c.Max").unwrap()));
+        let names: Vec<_> = s
+            .enclosing(at)
+            .map(|c| {
+                let bases: Vec<String> = c
+                    .bases
+                    .iter()
+                    .filter_map(|b| b.last())
+                    .map(str::to_owned)
+                    .collect();
+                (c.name.clone(), bases)
+            })
+            .collect();
+        assert_eq!(names[0].0, "Inner");
+        assert_eq!(
+            names[1],
+            ("Outer".into(), vec!["Base".into(), "IThing".into()])
+        );
+    }
+
+    #[test]
+    fn java_static_methods_come_from_their_modifiers() {
+        let src = "class A {\n    public static int s() { return 1; }\n    int i() { return 2; }\n    @Deprecated static synchronized int t() { Runnable r = new Runnable() { public void run() {} }; return 3; }\n    String doc = \"static\";\n}\ninterface I { static int u() { return 4; } default int v() { return 5; } int w(); private static int p() { return 6; } }\n";
+        let s = scopes_of("Java", "A.java", src);
+        for (name, want) in [
+            ("s()", true),
+            ("i()", false),
+            ("t()", true),
+            ("run()", false),
+            ("u()", true),
+            ("v()", false),
+            ("w()", false),
+        ] {
+            assert_eq!(
+                s.java_method(src.find(name).unwrap()).unwrap().is_static,
+                want,
+                "{name}"
+            );
+        }
+        let private = |name: &str| s.java_method(src.find(name).unwrap()).unwrap().is_private;
+        assert!(!private("s()") && !private("u()"));
+        assert!(private("p()"));
+    }
+
+    #[test]
+    fn rust_glob_imports_raw_names_and_file_modules_come_from_the_tree() {
+        let src = "mod child;\npub(crate) mod r#other { }\n#[cfg(test)] mod o1 {\n    pub(crate) use super::*;\n    mod r#inner {\n        fn t1() { child::f1(); }\n    }\n    mod glob {\n        use super :: * ;\n        fn t2() { child::f1(); }\n    }\n    // use super::*;\n}\n";
+        let s = scopes_of("Rust", "a.rs", src);
+        assert!(s.top_module("child") && s.top_module("other") && s.top_module("o1"));
+        assert!(!s.top_module("inner"));
+        let t1 = src.find("child::f1(); }\n    }\n    mod glob").unwrap();
+        assert!(
+            !s.parent_names_visible(t1),
+            "r#inner has no glob of its own"
+        );
+        let t2 = src.rfind("child::f1").unwrap();
+        assert!(
+            s.parent_names_visible(t2),
+            "o1 and glob both import their parent"
+        );
+        let names: Vec<_> = s.enclosing(t1).map(|c| c.name.clone()).collect();
+        assert_eq!(names, ["inner", "o1"]);
+    }
+
+    #[test]
+    fn rust_type_namespace_items_generics_and_modules() {
+        let src = "mod m { mod jobs; struct Job; fn f() {} }\nimpl<'a, W: Default> Holder<W> { fn run<T>(a: u32) { let d = 1; struct S; fn h() {} use x::Y; Wrapper::build(); } }\nfn other() { Wrapper::build(); }";
+        let s = scopes_of("Rust", "a.rs", src);
+        let at = src.find("Wrapper::build();").unwrap();
+        for name in ["W", "T", "S"] {
+            assert!(s.declares(name, at), "{name}");
+        }
+        // Values and use bindings live elsewhere.
+        for name in ["a", "d", "h", "Y", "Wrapper", "'a"] {
+            assert!(!s.declares(name, at), "{name}");
+        }
+        let in_mod = src.find("fn f").unwrap();
+        assert!(s.declares("jobs", in_mod) && s.declares("Job", in_mod));
+        assert_eq!(s.enclosing(in_mod).filter(|c| c.module).count(), 1);
+        let other = src.rfind("Wrapper::build").unwrap();
+        assert!(!s.declares("S", other) && !s.declares("jobs", other));
+    }
+}

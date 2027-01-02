@@ -51,7 +51,7 @@ func releaseHostForTest(t *testing.T, version string, digest []byte) (setVersion
 	releaseCompanion = func() (string, error) { return binary, nil }
 	buildVersion = version
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", "")
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+
 	return func(v string) { buildVersion = v }, func(d []byte) { releaseDigest = d }
 }
 
@@ -60,7 +60,7 @@ func releaseHostForTest(t *testing.T, version string, digest []byte) (setVersion
 // and the identity revisions, not on the companion's bytes, so a release
 // whose companion differs only by another language's revision keeps the
 // caches that language did not produce. A development build keys on the
-// companion's bytes. The Rust and Go engines never share an entry.
+// companion's bytes. Retired selectors cannot affect the key.
 func TestReleaseKeysOnEngineNameAlone(t *testing.T) {
 	first := sha256.Sum256([]byte("release companion A"))
 	second := sha256.Sum256([]byte("release companion B"))
@@ -116,33 +116,8 @@ func TestReleaseKeysOnEngineNameAlone(t *testing.T) {
 		t.Fatalf("release upgrade with unchanged revisions: hit=%v reused=%d misses=%v, want every file reused", run.hit, run.reused, run.misses)
 	}
 
-	// The frozen Go engine never reads what a release's Rust engine wrote,
-	// nor the reverse, although neither keys on a companion digest.
-	setVersion("v9.0.0")
-	write(t, goOnly, "engine.go", "package app\n\nfunc Delta() int { return 4 }\n")
-	ancestorTestCommit(t, goOnly, "engine switch")
-	if run := identityIndex(t, goOnly, cacheDir); run.hit {
-		t.Fatal("release Rust engine: unexpected hit on a new commit")
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	if run := identityIndex(t, goOnly, cacheDir); run.hit {
-		t.Fatal("rollback to the Go engine was served a release Rust engine's snapshot")
-	}
-	write(t, goOnly, "engine2.go", "package app\n\nfunc Epsilon() int { return 5 }\n")
-	ancestorTestCommit(t, goOnly, "engine switch back")
-	if run := identityIndex(t, goOnly, cacheDir); run.hit {
-		t.Fatal("Go engine: unexpected hit on a new commit")
-	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	if run := identityIndex(t, goOnly, cacheDir); run.hit {
-		t.Fatal("a release Rust engine was served the Go engine's snapshot")
-	}
 }
 
-// TestReleaseHeadKeyNamesItsEngine: the status line's head key, like every
-// cache key, names the engine. A release's Rust key carries no companion
-// digest, so the engine term is all that separates it from the Go engine's
-// key, which writes none; a development build keys on its companion too.
 func TestReleaseHeadKeyNamesItsEngine(t *testing.T) {
 	digest := sha256.Sum256([]byte("release companion"))
 	setVersion, _ := releaseHostForTest(t, "v9.0.0", digest[:])
@@ -156,59 +131,12 @@ func TestReleaseHeadKeyNamesItsEngine(t *testing.T) {
 		}
 		return value
 	}
-	releaseRust, releaseGo := key("rust"), key("go")
-	if releaseRust == releaseGo {
-		t.Fatal("a release's Rust and Go engines share a status-line head key")
-	}
-	if key("") != releaseRust {
-		t.Fatal("the default engine's head key differs from the Rust engine's")
+	releaseRust := key("rust")
+	if key("go") != releaseRust || key("") != releaseRust {
+		t.Fatal("retired selection changed cache key")
 	}
 	setVersion("dev")
-	if developmentRust := key("rust"); developmentRust == releaseRust || developmentRust == releaseGo {
-		t.Fatal("a development build's Rust head key equals a release's")
+	if key("rust") == releaseRust {
+		t.Fatal("development key did not include the companion")
 	}
-	if key("go") != releaseGo {
-		t.Fatal("the Go engine's head key depends on the build version")
-	}
-}
-
-// A bundled release keeps the stable cache across companion rebuilds. An
-// experimental family selection always depends on the exact companion, for
-// both whole snapshots and reusable per-file frames.
-func TestReleaseFamilyCacheIsolation(t *testing.T) {
-	first := sha256.Sum256([]byte("first"))
-	second := sha256.Sum256([]byte("second"))
-	_, setDigest := releaseHostForTest(t, "v9.0.0", first[:])
-	dir := t.TempDir()
-	repo := identityTestRepo(t, map[string]string{"app.go": identityTestGo})
-	check := func(route string, hit bool) string {
-		t.Helper()
-		t.Setenv(nextEnv, route)
-		run := identityIndex(t, repo, dir)
-		if run.hit != hit || !hit && run.reused != 0 {
-			t.Fatalf("route %q hit=%v reused=%d, want hit=%v and isolated misses", route, run.hit, run.reused, hit)
-		}
-		key, _, ok := HeadKeyWithoutGit(repo, 0)
-		if !ok {
-			t.Fatalf("no head key for route %q", route)
-		}
-		return key
-	}
-	stable := check("", false)
-	goKey := check("go", false)
-	all := check("all", false)
-	if stable == goKey || stable == all || goKey == all {
-		t.Fatal("family selections shared a head key")
-	}
-	check("go", true)
-	setDigest(second[:])
-	if check("off", true) != stable {
-		t.Fatal("a companion rebuild changed the default release key")
-	}
-	if check("go", false) == goKey || check("all", false) == all {
-		t.Fatal("a companion rebuild retained a routed head key")
-	}
-	setDigest(first[:])
-	check("go", true)
-	check("all", true)
 }

@@ -125,9 +125,7 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         let s = &text[pos..];
         let token = s.as_bytes()[0];
         if token == b'@' {
-            pos += directive(s, crate::next::selected("Blade"), |name| {
-                visit(pos, Site::View(name))
-            });
+            pos += directive(s, true, |name| visit(pos, Site::View(name)));
         } else if let Some(rest) = s.strip_prefix("{{--") {
             pos += 4 + after(rest, "--}}");
         } else if s.starts_with("{{") {

@@ -190,7 +190,7 @@ protocol DiagnosticProtocol {
     var value: Int { get }
 }
 `,
-			want: []string{"Diagnostics", "Diagnostics.run", "Child", "DiagnosticEnum", "DiagnosticProtocol"},
+			want: []string{"Diagnostics", "Diagnostics.run", "Diagnostics.Child", "DiagnosticEnum", "DiagnosticProtocol"},
 		},
 		{
 			name: "consume switch with later declarations",
@@ -212,7 +212,7 @@ extension Machine {
     static var closed: Self { .init(state: .closed) }
 }
 `,
-			want: []string{"Machine", "Machine.state", "Machine.advance", "Machine.after", "Result", "Machine.active", "Machine.closed"},
+			want: []string{"Machine", "Machine.state", "Machine.advance", "Machine.after", "Machine.Result", "Machine.active", "Machine.closed"},
 		},
 		{
 			name: "copy and contextual identifiers",
@@ -398,7 +398,7 @@ func other() {}
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			entities, language, status := TreeSitterParser{}.ParseWithStatus("Regression.swift", tc.source)
+			entities, language, status := fixtureParser{}.ParseWithStatus("Regression.swift", tc.source)
 			if language != "Swift" || status.ParseError {
 				t.Fatalf("language=%q status=%+v", language, status)
 			}
@@ -481,7 +481,7 @@ func TestSwiftGrammarStillReportsMalformedSource(t *testing.T) {
 		"#if hasFeature(\nstruct Broken {}\n#endif",
 		"protocol Broken { associatedtype Items where Items.Index == }",
 	} {
-		_, _, status := TreeSitterParser{}.ParseWithStatus("Broken.swift", source)
+		_, _, status := fixtureParser{}.ParseWithStatus("Broken.swift", source)
 		if !status.ParseError {
 			t.Errorf("malformed Swift silently accepted: %q", source)
 		}
@@ -489,7 +489,7 @@ func TestSwiftGrammarStillReportsMalformedSource(t *testing.T) {
 }
 
 func TestSwiftGrammarConditionalExtensionIsNotAType(t *testing.T) {
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("Extension.swift", `struct Thing {}
+	entities, _, status := fixtureParser{}.ParseWithStatus("Extension.swift", `struct Thing {}
 #if DEBUG
 @available(*, deprecated)
 #endif

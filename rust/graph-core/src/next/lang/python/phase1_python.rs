@@ -53,9 +53,6 @@ fn records(files: &[(&str, &str)]) -> Vec<String> {
 
 #[test]
 fn imported_calls_in_formatted_expressions() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[(
         "case.py",
         r#"import shlex
@@ -86,9 +83,6 @@ def shadowed(shlex, x):
 
 #[test]
 fn examples_do_not_claim_receivers() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[(
         "case.py",
         r#"class Reader:
@@ -131,9 +125,6 @@ def factory():
 
 #[test]
 fn import_alias_after_python_comment() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[
         ("lib.py", "def test_it(): pass\n"),
         (
@@ -151,9 +142,6 @@ fn import_alias_after_python_comment() {
 }
 #[test]
 fn local_receiver_beats_comment_spelling() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[(
         "case.py",
         r#"class Reader:
@@ -178,9 +166,6 @@ class Child(Reader):
 
 #[test]
 fn comment_delimiters_do_not_hide_real_calls() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[
         (
             "lib.py",
@@ -221,9 +206,6 @@ def shell(x):
 
 #[test]
 fn unrelated_examples_are_not_invocations() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[
         ("lib.py", "class Reader:\n    def read(self): pass\n"),
         (
@@ -244,9 +226,6 @@ def doc():
 
 #[test]
 fn commented_constructor_is_not_the_executable_receiver() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[(
         "case.py",
         r#"class Reader:
@@ -263,9 +242,6 @@ def run():
 }
 #[test]
 fn nested_method_owns_its_example_call() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[(
         "case.py",
         r#"class Reader:
@@ -299,9 +275,6 @@ def example():
 
 #[test]
 fn single_line_formatted_imports() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[
         (
             "case.py",
@@ -326,9 +299,6 @@ def run(x):
 
 #[test]
 fn interpolation_rejects_partial_module_suffix() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[
         (
             "case.py",
@@ -347,9 +317,6 @@ def run(x):
 
 #[test]
 fn top_level_alias_skips_a_partial_module_suffix() {
-    if !crate::next::selected("Python") {
-        return;
-    }
     let rows = records(&[
         (
             "case.py",

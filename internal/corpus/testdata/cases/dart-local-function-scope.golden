@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=29 relations=58 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=30 relations=59 partial_failures=0 completeness=ok
 languages Dart=semantic YAML=semantic
 file "lib/accessors/accessors.dart" Dart
 file "lib/blocks/blocks.dart" Dart
@@ -37,6 +37,7 @@ symbol Dart:lib/nested/nested.dart:function:other 6-8 "void other()"
 symbol Dart:lib/parts/library.dart:function:owner 3-6 "void owner()"
 symbol Dart:lib/parts/library.dart:function:tool 4-4 "void tool()" in Dart:lib/parts/library.dart:function:owner
 symbol Dart:lib/parts/piece.dart:function:stranger 3-5 "void stranger()"
+symbol YAML:pubspec.yaml:section:name 1-2 "section name"
 CALLS Dart:lib/accessors/accessors.dart:method:Gauge.Gauge -> Dart:lib/accessors/accessors.dart:method:Gauge.seed exact 0.92 file/symbol
 CALLS Dart:lib/accessors/accessors.dart:method:Gauge.level -> Dart:lib/accessors/accessors.dart:method:Gauge.read exact 0.92 file/symbol
 CALLS Dart:lib/blocks/blocks.dart:function:inside -> Dart:lib/blocks/blocks.dart:function:inner exact 0.92 file/symbol
@@ -91,8 +92,9 @@ DEFINES file:lib/nested/nested.dart -> Dart:lib/nested/nested.dart:function:oute
 DEFINES file:lib/parts/library.dart -> Dart:lib/parts/library.dart:function:owner exact 1 file/symbol
 DEFINES file:lib/parts/library.dart -> Dart:lib/parts/library.dart:function:tool exact 1 file/symbol
 DEFINES file:lib/parts/piece.dart -> Dart:lib/parts/piece.dart:function:stranger exact 1 file/symbol
+DEFINES file:pubspec.yaml -> YAML:pubspec.yaml:section:name exact 1 file/symbol
 IMPORTS file:lib/parts/library.dart -> file:lib/parts/piece.dart import_resolved 0.9 module/file
 IMPORTS file:lib/parts/piece.dart -> file:lib/parts/library.dart import_resolved 0.9 module/file
 PARAM_TYPE Dart:lib/members/box.dart:function:use -> Dart:lib/members/box.dart:class:Box exact 0.85 file/symbol
 USES_TYPE Dart:lib/members/box.dart:function:use -> Dart:lib/members/box.dart:class:Box exact 0.85 file/symbol
-records sha256 7900739355532debc711871c5af847ec9227af4e540714a5c38d627c85b504c0
+records sha256 1556d0983bfbe2f10c2f010bd3ac27685a1b1c48788d1446f9d4a87a5156c088

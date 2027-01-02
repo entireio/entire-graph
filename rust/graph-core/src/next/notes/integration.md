@@ -2,24 +2,15 @@
 
 ## Request ownership
 
-The [entry point](../../main.rs) chooses the production library unless
-`ENTIRE_GRAPH_NEXT` selects family mode. The [Go host](../../../../../internal/sem/next.go)
-checks the manifest against the companion and separates cache keys
-by selection and companion digest. A bundled release keeps its production
-cache when only the experimental implementation changes. The experimental
-route always includes the exact companion digest, even in releases.
-Keep the same public IDs on both paths.
-
-A mixed request builds one inventory, uses family declaration readers for
-every file and shares the [ordered link transaction](../link/mod.rs).
-Unselected families use the [compatibility policy](../link/adapter.rs)
-for call binding. Only selected readers eagerly project their source trees.
-Never combine finished graphs or reorder duplicate edges before observers
-finish.
+The [entry point](../../main.rs) starts one graph library. The
+[Go host](../../../../../internal/sem/core_identity.go) checks the
+companion identity before sending source. A request builds one inventory
+and shares the [ordered link transaction](../link/mod.rs). Preserve every
+contribution and its order through the last observer.
 
 ## Module boundaries
 
-The [companion entry point](../engine.rs) compiles a separate crate root.
+The [companion entry point](../engine.rs) belongs to the same library as the host protocol.
 The [input reader](../input/mod.rs) owns Git and file classification,
 including the Blade style exception. The [scheduler](../scheduler.rs)
 only distributes extraction work. Its tasks never run Git.
@@ -30,8 +21,8 @@ and `crate::edges` to [workspace resolution](../link/workspace.rs).
 `crate::inventory` names the input reader. The document adapter is
 [`crate::fallback`](../extract/documents.rs) and the native header classifier
 is [`crate::c`](../lang/c_family/headers.rs). These names resolve within the
-selected crate. The [signature masking policy](../../syntax/secrets.rs)
-and its tests compile against each crate's own parser and entity types.
+library. The [signature masking policy](../../syntax/secrets.rs)
+and its tests compile against the shared parser and entity types.
 
 ## Signature types
 
@@ -42,26 +33,12 @@ and C# share a test runtime, while a C# signature cannot bind a Visual Basic
 type by name alone. Preserve the directional C, Objective-C and Swift rules
 in the [native policy](../lang/c_family/type_policy.rs).
 
-## Comparing the two routes
+## Independent comparison
 
-Run `go run ./tools/mergebasecompare families` from the root after building
-the matching host and companion. The [comparison tool](../../../../../tools/mergebasecompare/families.go)
-checks complete ordered streams for syntax-only, fast and full. It rejects
-a host that silently ignores the switch. Four invalid ignore-file fixtures
-produce whole-input refusals. These count as one result per profile, with
-no preceding output. Other nonzero exits and missing summaries fail the run.
-
-The [pull request parity job](../../../../../.github/workflows/family-parity.yml)
-runs fresh, cached and one-file edit comparisons. The
-[local instructions](../../../../../tools/mergebasecompare/README.md#pull-request-family-parity)
-explain how to run a subset and how to interpret per-family counts for
-mixed fixtures. To exercise multiple selected families together, run
-
-```sh
-go run ./tools/mergebasecompare families --next c_family,go,javascript,python \
-  sem/multilang-relations cases/desktop-bridge-invoke-command \
-  cases/matlab-objc-mixed cases/objcpp-mixed cases/test-link-cross-language
-```
+The [public replay](../../../../../tools/phase1/README.md) uses a separately
+built historical reference and the current executable. Compare ordered
+streams and diagnostics in all three profiles, cold and cached, before and
+after a one-file edit. Every difference needs its exact reviewed key.
 
 ## Incremental indexing
 
@@ -80,12 +57,11 @@ additional inputs depend on the reader.
 
 * Go and Rust check candidate buckets, including empty answers and inferred
   test names. Go checks package and initializer references. Rust checks the
-  current module registry. With the Rust family selected, each lookup
+  current module registry. Each macro lookup
   also checks the files defining that macro name and whether each definition
   can shadow a call outside its block. This includes names inside functions.
   Changing unrelated code in a macro's file preserves these answers.
-  Unselected Rust files and failed projections retain the whole-source
-  check for potential macro definitions.
+  If projection fails, check the entire source for potential macro definitions.
 * Declaration readers check the ordered set of paths, IDs, signatures,
   owners and positions. Some also check module projections such as Lua
   exports, Dart library membership or shell imports. A body-only edit can
@@ -125,18 +101,12 @@ a new tree, a whole-index miss, and positive file reuse. Verify the index
 replay against a cache-free build. A whole-index hit on an exact revert
 exercises another path.
 
-Each family selection publishes its SQLite store under its own cache key.
-Resolve the descriptor for the current selection on every operation, then
-check the entry digest on the open connection as specified in the
+Resolve the SQLite descriptor on every operation and check the entry
+digest on the open connection as specified in the
 [store contract](../../../../../docs/store-contract.md). Even identical
 snapshots can have different paths.
 
-The [comparison tools](../../../../../tools/phase2/README.md) exercise the
-restored accuracy changes. These can intentionally change records on the
-selected route relative to production. The parity guard still reports such
-differences. Replay within a route must preserve the fresh stream exactly.
-
-## Compiler observations on the opt-in route
+## Compiler observations
 
 * C++, C#, Kotlin and Swift use family-specific primitive types to distinguish
   numeric literal overloads. C# and Kotlin also recognize ordinary quoted
@@ -154,6 +124,6 @@ differences. Replay within a route must preserve the fresh stream exactly.
   script environments when joining local calls.
 
 The [reference probes](../../../../../tools/phase2/oracles/README.md)
-record disagreements on both routes. Public snapshots and replay retain
+record historical disagreements. Public snapshots and replay retain
 record order. The fixtures are independent of the provider and run only
 when explicitly requested.

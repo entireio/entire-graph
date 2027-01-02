@@ -1,6 +1,12 @@
 # Rust graph engine
 
-Rust is the default and the only maintained parser and relation resolver.
+Rust is the only graph parser and relation resolver for all 66 languages.
+The host checks the companion's compiled identity before passing it source.
+A missing or incompatible companion fails explicitly. Family and engine
+settings no longer select an implementation. To roll back, reinstall the
+previous release with its matching companion. The core revision change
+isolates existing snapshots, extracted records and indexes.
+
 Make engine changes in `rust/graph-core`. The Go CLI still selects the
 repository view, enforces input policy, reads Git history, handles the
 public formats, and manages search, storage and caching.
@@ -30,15 +36,13 @@ versions are no longer running.
 ## Intentional call and import differences
 
 Rust recognizes `.mjs`, `.cjs`, `.mts`, `.cts` and `.pyi` files and
-follows import aliases and package exports. These files and some
-`IMPORTS` and `CALLS` targets can differ under the Go fallback.
+follows import aliases and package exports.
 The Rust snapshot fixtures pin these targets and their evidence.
 
 Rust takes TypeScript and JavaScript path aliases from the nearest
 `tsconfig.json` or `jsconfig.json`, reads them as JSON with comments,
 follows solution-config `references` and reports an unparseable config as
-`E_TSCONFIG_PARSE`. The Go fallback still uses only the repository-root
-config.
+`E_TSCONFIG_PARSE`.
 
 The Rust engine uses the importing TypeScript file's project to select
 `customConditions` for workspace package `exports` and private `#` imports.
@@ -254,8 +258,7 @@ against pinned snapshots in all three profiles.
 ## Rust declaration coverage
 
 Rust indexes Go package variables, Swift protocol requirements, Kotlin
-constructors and TypeScript mixin classes. The Go fallback retains its
-previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
+constructors and TypeScript mixin classes. `TestRustMixedLanguageWorkerOrder` verifies these
 records in the Rust stream.
 
 For file-based TypeScript routes, Rust derives a `route` from the path and
@@ -263,13 +266,13 @@ keeps the handler's source span and ID when available. A path alone does
 not declare a `workflow`. Workflow declarations in YAML files are independent
 of route names.
 
-Both engines read the same identity revisions: one per language and one
+The host and companion share identity revisions, one per language and one
 core revision in `internal/identity/revisions`, which `build.rs` turns into
 constants for the companion. Before they were split, global revision 23
 changed method ownership and revision 24 qualified Perl subroutines by
 package and Dart methods by owner; each invalidated every snapshot and search
-cache. Now a bump invalidates only the caches of the language it names.
-The selected engine also forms part of the cache key. A released engine's
+cache. A language bump affects caches that contain that language. A core bump invalidates all of them.
+The engine name also forms part of the cache key. A released engine's
 output for a language may change only together with that language's
 revision or the core revision, because a release does not key its caches
 on the companion's bytes (see `writeCacheEngine` and AGENTS.md).
@@ -322,17 +325,15 @@ existing IDs.
 ## Syntax recovery
 
 Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension
-types. The Go fallback can report syntax errors for these inputs.
+types.
 
 ## Full-profile receiver calls
 
 Rust infers receiver types in the full profile. Calls through declared fields, constructors, parameters, imports and
 returned values can have different targets and evidence. Rust marks those
 edges `type_inferred` and omits a Rust method call when the returned receiver
-is unknown and the only evidence is a unique method name. The Go engine keeps
-its existing behavior. Inspect differences against the
-[receiver fixtures](../rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs)
-and the host tests `TestTypeScriptAbstractBaseMethodNeighborhood` and
+is unknown and the only evidence is a unique method name. Inspect differences against the
+host tests `TestTypeScriptAbstractBaseMethodNeighborhood` and
 `TestRustTokioStyleBlockingSpawnEdges`. Worker-order tests compare complete Rust streams against the checked-in fixtures.
 
 ## Build and verify
@@ -353,8 +354,7 @@ and `tree-sitter-luau` 1.2.0 (ABI 14), which only locate dialect syntax
 before it is rewritten for the TypeScript and Lua grammars. The release
 includes the Luau grammar's
 [upstream license](../rust/graph-core/licenses/tree-sitter-luau-1.2.0.LICENSE).
-`TestPowerShellEngineProfiles` checks PowerShell extraction in Rust and
-the Go fallback's exclusion of these files.
+`TestPowerShellEngineProfiles` checks PowerShell extraction in each profile.
 
 ```sh
 mise run build
@@ -393,11 +393,7 @@ subtests of a selected root.
 
 For a local edit, run a named regression, for example
 `mise run test:focus -- ./internal/sem TestCacheEngineTracksCompanionContents`.
-Go is the host for both engines. Many Go tests run the default Rust
-companion through real searches or corpus fixtures. Tests that exercise the
-frozen parser directly include `TestGoDeclarationsLostAgreesWithCleanParses`
-and the subprocess crash check `TestRAssignmentChainIsBoundedNotFatal`.
-Both stay in the full suite.
+Go hosts the CLI and exercises the companion through searches and corpus fixtures.
 
 On macOS and Linux the full mise Go tasks give the CLI and semantic test
 binaries a private, read-only copy of the companion. Each binary hashes its
@@ -511,9 +507,8 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/corpus \
 
 ## Component support
 
-Rust indexes Svelte scripts and Astro front matter by default. The Go
-fallback retains their inventory. Both engines parse Vue scripts.
-`TestComponentScriptEngines` checks both engines across analysis profiles.
+Rust indexes Svelte scripts, Astro front matter and Vue scripts.
+`TestComponentScriptEngines` checks component extraction across analysis profiles.
 
 Rust preserves the Svelte component and Astro document IDs. It adds an
 Astro component symbol, script declarations and relations, including links
@@ -531,9 +526,8 @@ appear in the graph.
 
 ## Script language coverage
 
-The default Rust engine adds semantic support for Common Lisp, DreamMaker,
-Robot Framework and GDScript. The Go fallback keeps `.lisp`, `.dm` and
-`.gd` in inventory and labels `.dm` as DM. Rust uses DreamMaker for
+The Rust engine adds semantic support for Common Lisp, DreamMaker,
+Robot Framework and GDScript. Rust uses DreamMaker for
 both `.dm` and `.dme`. See [language support](language-support.md) for
 shared extension handling and extraction details.
 
@@ -543,27 +537,17 @@ engine profiles, shared file extensions, CRLF and platform paths.
 
 ## Rollback and caches
 
-With `ENTIRE_GRAPH_ENGINE` unset, empty or set to `rust`, analysis requires
-a working companion. An explicit `ENTIRE_GRAPH_RUST_BINARY` takes
-precedence over sibling discovery and the embedded copy. Set `ENTIRE_GRAPH_ENGINE=go`
-to select the frozen Go implementation explicitly. It works without a
-companion and receives no new graph features. Unset the variable to return
-to Rust.
+The CLI, service and parser workers use the same core for all 66 languages.
+The companion reports its compiled identity before the host sends source.
+An explicit `ENTIRE_GRAPH_RUST_BINARY` takes precedence over sibling discovery
+and the embedded copy. Missing and incompatible executables fail the request.
 
-The engines use separate cache keys, including for SQLite stores: every
-key names the engine that wrote it. A release running the companion it
-bundles keys on that name and the identity revisions alone, so upgrading
-keeps the caches no moved revision covers. Development builds and an
-`ENTIRE_GRAPH_RUST_BINARY` companion also key on a digest of the
-executable, so replacing it with different bytes causes a cold lookup.
-Changing engines always does. Rebuild the
-selected engine's committed index before using `store` or `context`.
-Switching back requires no deletion or migration.
-
-Record the selected engine alongside the identity revision when comparing
-snapshots from different builds. The revision is shared by both engines.
-For example, Rust qualifies a Perl subroutine as `Org::Tools.ping`, while
-the Go fallback retains `ping`. Rebuild references when switching engines.
+Core revision 98 separates snapshots, records, extraction packs and stores
+from releases that could use the retired engines. A release with its bundled
+companion keys on the engine name and applicable identity revisions.
+Development builds and binary overrides also key on the executable digest.
+Run `entire graph index --head --profile full` after upgrading. To roll back,
+reinstall the previous release with its companion and rebuild the index.
 
 ## Release targets
 

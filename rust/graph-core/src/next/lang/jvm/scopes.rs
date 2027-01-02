@@ -898,7 +898,7 @@ impl<'s> JavaBindings<'s> {
                         Some(ty),
                     )
                 }
-                b"cast_expression" if crate::next::use_family("Java") => {
+                b"cast_expression" => {
                     // An intersection has several bounds. Choosing just its
                     // first type could hide an overload from another bound.
                     if obj.all_children().iter().any(|c| c.ty() == b"&") {

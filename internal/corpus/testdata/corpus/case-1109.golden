@@ -1,9 +1,14 @@
-stats files=1 parsed=1 symbols=2 relations=2 partial_failures=1 completeness=unsafe
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
 languages SQL=semantic
-failure E_PARSE_ERROR "s.sql"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 1 near \"CREATE TRIGGER trg_after AFTER INSERT ON users\\nFOR EACH ROW\\nBEGIN\\n  UPDATE stats...\""
 file "s.sql" SQL
 symbol SQL:s.sql:table:users 1-1 "CREATE TABLE users (id INT)"
 symbol SQL:s.sql:table:stats 2-2 "CREATE TABLE stats (cnt INT)"
+symbol SQL:s.sql:trigger:trg_after 3-7 "CREATE TRIGGER trg_after AFTER INSERT ON users"
+symbol SQL:s.sql:table:after_t 8-8 "CREATE TABLE after_t (id INT)"
+DEFINES file:s.sql -> SQL:s.sql:table:after_t exact 1 file/symbol
 DEFINES file:s.sql -> SQL:s.sql:table:stats exact 1 file/symbol
 DEFINES file:s.sql -> SQL:s.sql:table:users exact 1 file/symbol
-records sha256 83183d0794ae013e80029b840b687858427751e8bd05cbd208e3af959ed4d617
+DEFINES file:s.sql -> SQL:s.sql:trigger:trg_after exact 1 file/symbol
+USES_TYPE SQL:s.sql:trigger:trg_after -> SQL:s.sql:table:stats name_only 0.8 file/symbol
+USES_TYPE SQL:s.sql:trigger:trg_after -> SQL:s.sql:table:users name_only 0.8 file/symbol
+records sha256 49e1e6998b5b72b197b77c9a89ba734a2813035940018dd961a4762a8096e0ed

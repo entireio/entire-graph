@@ -568,3 +568,130 @@ pub(super) fn nest(
     }
     Some(paths)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture(files: &[(&str, &str)]) -> Inventory {
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            ..Default::default()
+        };
+        for &(name, source) in files {
+            let mut f = File {
+                path: name.into(),
+                language: if name.ends_with(".ts") {
+                    "TypeScript"
+                } else {
+                    "JavaScript"
+                }
+                .into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            f.symbols = crate::symbols::records(&inv.key, &f, crate::parse(&f).entities);
+            inv.files.push(f);
+        }
+        inv
+    }
+
+    #[test]
+    fn direct_registration_and_shadowed_literals() {
+        let inv = fixture(&[(
+            "server.js",
+            r#"const express = require("express");
+const app = express();
+function home(req, res) { res.send("ok"); }
+function install() { app.get("/hello", home); }
+"#,
+        )]);
+        let mut rows = Vec::new();
+        let mut emit = |r| rows.push(r);
+        let reg = crate::syntax::registrations::resolve(&inv, &mut emit);
+        crate::edges::resolve_masked(&inv, &mut emit, &reg.masks, &reg.handled);
+        rows.retain(|r| r.kind == "HANDLES_ROUTE");
+        assert!(reg.handled.contains("/hello"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].reason, DIRECT);
+        assert_eq!(rows[0].confidence, 0.82);
+        assert_eq!(rows[0].resolution, "exact");
+        assert!(rows[0].from_id.ends_with(":function:home"));
+        assert_eq!(rows[0].to_id, "external:route:/hello");
+        assert_eq!(rows[0].evidence[0].kind, "js_direct_route");
+        assert_eq!(rows[0].evidence[0].detail, "app./hello -> home");
+    }
+
+    #[test]
+    fn mounted_local_import_alias_default_namespace_and_plugin() {
+        let inv=fixture(&[
+            ("server.ts",r#"
+import { users as userRoutes } from './users';
+import * as services from './users';
+import plugin from './plugin';
+const admin = require('./admin');
+const base = '/v1';
+const version = path.join(base, 'api');
+app.use(version, userRoutes);
+app.use('/admin', admin);
+app.use('/ns',services.users);
+app.register(plugin, { prefix: '/books' });
+function list() {}
+router.get('/all', list);
+app.use('/local',router);
+"#),
+            ("users.ts","export const users = Router();\nfunction load() {}\nusers.get('/[id]',load);\n"),
+            ("admin.js","const auth = Router();\nmodule.exports = auth;\nfunction login() {}\nauth.post('/login', login);\n"),
+            ("plugin.ts","function find() {}\nfunction books(server){\nserver.get('/list',find);\n}\nexport default books;\n"),
+        ]);
+        let mut rows = Vec::new();
+        mounted(&inv, &mut |r| rows.push(r));
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.to_id.as_str(), r.reason.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("external:route:/admin/login", IMPORTED),
+                ("external:route:/books/list", PLUGIN),
+                ("external:route:/local/all", LOCAL),
+                ("external:route:/ns/{id}", IMPORTED),
+                ("external:route:/v1/api/{id}", IMPORTED),
+            ]
+        );
+        assert_eq!(rows[2].resolution, "exact");
+        assert_eq!(rows[3].resolution, "import_resolved");
+    }
+
+    #[test]
+    fn constructor_prefix_and_nested_composition() {
+        let block = "const prefix = ['/v2','staff'].join('/');\nconst api = new Router({prefix});\nroot.use('/root', v1);\nv1.use('/more', api);\napi.get('/list', list);";
+        let values = constants(block);
+        let mut seen = BTreeSet::new();
+        composed(block, || &values, &mut seen);
+        assert_eq!(seen, BTreeSet::from(["/root/more/v2/staff/list".into()]));
+    }
+
+    #[test]
+    fn nest_method_prefix_and_controller_suppression() {
+        let src = "@Controller({path:'users'})\nclass Users {\n@Get(':id')\nfind() {}\n}\n";
+        let offsets = std::iter::once(0)
+            .chain(src.match_indices('\n').map(|(i, _)| i + 1))
+            .collect::<Vec<_>>();
+        let owner = Symbol {
+            kind: "class".into(),
+            id: "controller".into(),
+            start_line: 2,
+            ..Default::default()
+        };
+        let method = Symbol {
+            kind: "method".into(),
+            container_id: owner.id.as_str().into(),
+            start_line: 4,
+            ..Default::default()
+        };
+        assert_eq!(nest(src, &owner, &[], &offsets), Some(BTreeSet::new()));
+        assert_eq!(
+            nest(src, &method, &[owner], &offsets),
+            Some(BTreeSet::from(["/users/:id".into()]))
+        );
+    }
+}

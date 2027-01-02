@@ -113,3 +113,242 @@ impl Calls<'_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_unique_directory_function_or_constructor_can_win() {
+        let symbol = |kind: &str, path: &str| Symbol {
+            kind: kind.into(),
+            file_path: path.into(),
+            ..Default::default()
+        };
+        let target = symbol("class", "lib/src/request.dart");
+        let external = symbol("class", "other/lib/src/request.dart");
+        let method = symbol("method", "lib/src/other.dart");
+        let caller = "lib/src/client.dart";
+        assert_eq!(
+            sibling(caller, [&target, &external, &method].into_iter())
+                .unwrap()
+                .file_path,
+            target.file_path
+        );
+        let conflict = symbol("function", "lib/src/other.dart");
+        assert!(sibling(caller, [&target, &conflict].into_iter()).is_none());
+    }
+
+    /// Calls of one Dart file as `caller -> callee` qualified names and
+    /// lines, with each call's resolution, for both profiles.
+    fn calls(src: &str) -> [Vec<String>; 2] {
+        relations(src, &["CALLS", "ASYNC_CALLS"])
+    }
+
+    fn relations(src: &str, kinds: &[&str]) -> [Vec<String>; 2] {
+        files_relations(&[("a.dart", src)], kinds).map(|rows| {
+            let mut rows: Vec<_> = rows
+                .into_iter()
+                .map(|row| row.replace("a.dart:", ""))
+                .collect();
+            rows.sort();
+            rows
+        })
+    }
+
+    /// Relations of several Dart files, each end named `path:name@line`.
+    fn files_relations(files: &[(&str, &str)], kinds: &[&str]) -> [Vec<String>; 2] {
+        [false, true].map(|full| {
+            let mut inv = Inventory {
+                full,
+                key: "local/unit".into(),
+                files: files
+                    .iter()
+                    .map(|(path, src)| File {
+                        id: format!("file:{path}"),
+                        path: (*path).into(),
+                        language: "Dart".into(),
+                        content: src.as_bytes().to_vec(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let line = |id: &str| {
+                let s = inv
+                    .files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .find(|s| s.id == id)
+                    .unwrap();
+                format!("{}:{}@{}", s.file_path, s.qualified_name, s.start_line)
+            };
+            let mut rows = Vec::new();
+            resolve(&inv, &mut |r| {
+                if kinds.contains(&r.kind.as_str()) {
+                    rows.push(format!(
+                        "{}{} -> {} {}",
+                        match r.kind.as_str() {
+                            "CALLS" => "",
+                            "ASYNC_CALLS" => "async ",
+                            _ => "flow ",
+                        },
+                        line(&r.from_id),
+                        line(&r.to_id),
+                        r.resolution
+                    ))
+                }
+            });
+            rows.sort();
+            rows.dedup();
+            rows
+        })
+    }
+
+    fn expect(src: &str, want: &[&str]) {
+        for (full, rows) in [false, true].into_iter().zip(calls(src)) {
+            assert_eq!(rows, want, "full={full}");
+        }
+    }
+
+    #[test]
+    fn a_local_function_is_out_of_scope_in_another_function() {
+        expect(
+            "void outer() {\n  void helper() {}\n  helper();\n}\n\nvoid other() {\n  helper();\n}\n",
+            &["outer@1 -> helper@2 exact"],
+        );
+    }
+
+    #[test]
+    fn a_local_function_shadows_a_top_level_one_only_in_its_scope() {
+        expect(
+            "void helper() {}\n\nvoid outer() {\n  void helper() {}\n  helper();\n}\n\nvoid other() {\n  helper();\n}\n",
+            &["other@8 -> helper@1 exact", "outer@3 -> helper@4 exact"],
+        );
+    }
+
+    #[test]
+    fn a_local_function_binds_only_inside_its_block_and_after_it() {
+        expect(
+            concat!(
+                "void inside(bool a) {\n  if (a) {\n    void inner() {}\n    inner();\n  }\n}\n",
+                "void after(bool a) {\n  if (a) {\n    void gone() {}\n  }\n  gone();\n}\n",
+                "void early() {\n  late0();\n  void late0() {}\n}\n",
+                "void twice(bool a) {\n  if (a) {\n    void same() {}\n    same();\n  } else {\n",
+                "    void same() {}\n    same();\n  }\n}\n",
+            ),
+            &[
+                "inside@1 -> inner@3 exact",
+                "twice@17 -> same@19 exact",
+                "twice@17 -> same@22 exact",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_local_function_in_a_method_is_no_member_of_its_class() {
+        expect(
+            concat!(
+                "void step() {}\n",
+                "class Box {\n  void run() {\n    void step() {}\n    step();\n  }\n\n",
+                "  void walk() {\n    step();\n  }\n}\n",
+                "class Bag {\n  void run() {\n    void hop() {}\n    hop();\n  }\n\n",
+                "  void walk() {\n    hop();\n  }\n}\n",
+                "void use(Bag b) {\n  b.hop();\n}\n",
+                "class Cup {\n  void run() {\n    void sip() {}\n    sip();\n  }\n\n",
+                "  void again() {\n    this.sip();\n  }\n}\n",
+            ),
+            &[
+                "Bag.run@13 -> Bag.hop@14 exact",
+                "Box.run@3 -> Box.step@4 exact",
+                "Box.walk@8 -> step@1 exact",
+                "Cup.run@26 -> Cup.sip@27 exact",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_local_function_in_a_closure_is_out_of_scope_after_it() {
+        expect(
+            concat!(
+                "void inner() {\n  final f = () {\n    void deep() {}\n    deep();\n  };\n  f();\n}\n",
+                "void outer() {\n  final g = () {\n    void gone() {}\n  };\n  gone();\n  g();\n}\n",
+            ),
+            &["inner@1 -> deep@3 exact"],
+        );
+    }
+
+    #[test]
+    fn a_local_function_flows_into_its_caller_only_in_scope() {
+        let [fast, full] = relations(
+            concat!(
+                "int f() {\n  int inF() => 1;\n  return inF();\n}\n",
+                "class Box {\n  int m() {\n    int inM() => 1;\n    return inM();\n  }\n\n",
+                "  int get g {\n    int inG() => 2;\n    return inG();\n  }\n\n",
+                "  int w() {\n    return inM();\n  }\n}\n",
+            ),
+            &["DATA_FLOWS"],
+        );
+        assert!(fast.is_empty(), "{fast:?}");
+        assert_eq!(
+            full,
+            [
+                "flow Box.inG@12 -> Box.g@11 exact",
+                "flow Box.inM@7 -> Box.m@6 exact",
+                "flow inF@2 -> f@1 exact",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_awaited_local_function_is_out_of_scope_in_another_function() {
+        let [fast, full] = calls(concat!(
+            "Future<void> later() async {\n  Future<void> job() async {}\n  await job();\n}\n",
+            "Future<void> elsewhere() async {\n  await job();\n}\n",
+        ));
+        assert_eq!(fast, ["later@1 -> job@2 exact"]);
+        assert_eq!(
+            full,
+            ["async later@1 -> job@2 exact", "later@1 -> job@2 exact"]
+        );
+    }
+
+    #[test]
+    fn a_local_function_binds_only_in_its_own_file() {
+        // Each file declares its local at the same byte span as the other.
+        let body =
+            |name: &str| format!("int {name}() {{\n  int helper() => 1;\n  return helper();\n}}\n");
+        let twins = [("a.dart", body("outer")), ("b.dart", body("other"))];
+        let lib = format!("part    'p.dart';\n{}", body("outer"));
+        let part = format!("part of 'l.dart';\n{}", body("other"));
+        let library = [("l.dart", lib), ("p.dart", part)];
+        for (files, (a, b), line) in [(twins, ("a", "b"), 1), (library, ("l", "p"), 2)] {
+            let files: Vec<_> = files.iter().map(|(p, s)| (*p, s.as_str())).collect();
+            let [fast, full] = files_relations(&files, &["CALLS", "DATA_FLOWS"]);
+            let calls = [
+                format!(
+                    "{a}.dart:outer@{line} -> {a}.dart:helper@{} exact",
+                    line + 1
+                ),
+                format!(
+                    "{b}.dart:other@{line} -> {b}.dart:helper@{} exact",
+                    line + 1
+                ),
+            ];
+            assert_eq!(fast, calls);
+            let flows = [
+                format!(
+                    "flow {a}.dart:helper@{} -> {a}.dart:outer@{line} exact",
+                    line + 1
+                ),
+                format!(
+                    "flow {b}.dart:helper@{} -> {b}.dart:other@{line} exact",
+                    line + 1
+                ),
+            ];
+            let mut want = [&calls[..], &flows[..]].concat();
+            want.sort();
+            assert_eq!(full, want);
+        }
+    }
+}

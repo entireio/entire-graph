@@ -38,10 +38,8 @@ impl Extraction<'_> {
             return Outcome::default();
         }
         let mut tree = None;
-        // Unselected producers in a mixed request retain the same
-        // declarations but leave secondary projections to the adapter.
         let backend = crate::syntax::families::lookup(&file.language).map(|(_, b)| b);
-        let keep = super::selected(&file.language).then_some(&mut tree);
+        let keep = crate::next::registered(&file.language).then_some(&mut tree);
         let parsed = crate::grouped_declarations(defer_timeout, file, |file| match backend {
             Some(backend) => {
                 backend.declarations(file, self.full || package.is_some(), self.sites, keep)
@@ -248,9 +246,7 @@ fn extract(inv: &mut Inventory, syntax_only: bool, sites: bool) {
         .iter_mut()
         .zip(&mut outcomes)
         .filter(|(file, _)| !file.skip);
-    let group = !syntax_only
-        && super::selected("Go")
-        && crate::syntax::default_budget(inv.scope_timeout.as_ref());
+    let group = !syntax_only && crate::syntax::default_budget(inv.scope_timeout.as_ref());
     if inv.workers > 1 && crate::syntax::default_budget(inv.scope_timeout.as_ref()) {
         let batches = if group {
             packages(jobs)
@@ -305,7 +301,7 @@ pub(crate) fn prepare(inv: &mut Inventory, workers: usize, syntax_only: bool, si
 }
 
 // Re-sample after classification and again after extraction. The OS probe
-// accounts for the live source, both engines' facts, the host and other
+// accounts for the live source, syntax facts, the host and other
 // jobs. Never increase the worker reservation supplied by the host.
 fn worker_limit(requested: usize) -> usize {
     extern "C" {

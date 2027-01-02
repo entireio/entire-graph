@@ -5,20 +5,6 @@ import (
 	"testing"
 )
 
-func TestVueNumericReferenceBounds(t *testing.T) {
-	for ref, want := range map[string]string{
-		"&#x10ffff;":    "\U0010ffff",
-		"&#1114112;":    "&#1114112;",
-		"&#xD800;":      "&#xD800;",
-		"&#x80000041;":  "&#x80000041;",
-		"&#4294967361;": "&#4294967361;",
-	} {
-		if got := vueAttributeValue(ref); got != want {
-			t.Errorf("vueAttributeValue(%q) = %q, want %q", ref, got, want)
-		}
-	}
-}
-
 func TestVueTemplateRelations(t *testing.T) {
 	repo := t.TempDir()
 	copyFixtureTree(t, "testdata/vue-template", repo)
@@ -212,38 +198,6 @@ import BaseTransition from './BaseTransition.vue'
 	}
 	for k := range want {
 		t.Errorf("missing %s", k)
-	}
-}
-
-func TestVueRegistriesShareScriptReads(t *testing.T) {
-	files := []FileRecord{{Path: "Badge.vue", Language: "Vue"}, {Path: "boot.js", Language: "JavaScript"}, {Path: "util.ts", Language: "TypeScript"}}
-	reads := map[string]int{}
-	templates := vueTemplates{files: map[string]bool{"Badge.vue": true}, records: map[string][]SymbolRecord{"Badge.vue": {{ID: "badge", Kind: "component"}}}, read: func(path string) (string, bool) {
-		reads[path]++
-		if path == "boot.js" {
-			return "import Badge from './Badge.vue'\napp.component('Badge',Badge)", true
-		}
-		return "", true
-	}}
-	if templates.buildRegistries(t.Context(), files, nil) != nil || templates.globals["badge"].ID != "badge" {
-		t.Fatalf("unexpected global registration: %v", templates.globals)
-	}
-	for _, file := range files {
-		if reads[file.Path] != 1 {
-			t.Errorf("%s read %d times", file.Path, reads[file.Path])
-		}
-	}
-}
-
-func TestVueRegistryRetainsAmbiguity(t *testing.T) {
-	for _, ids := range [][]string{{"a", "b", "a"}, {"", "a"}, {"a", "", "a"}} {
-		registry := vueRegistry{}
-		for _, id := range ids {
-			registry.add("child", SymbolRecord{ID: id})
-		}
-		if item, present := registry["child"]; !present || item.ID != "" {
-			t.Errorf("after %q expected an unresolved key, got %+v", ids, registry)
-		}
 	}
 }
 

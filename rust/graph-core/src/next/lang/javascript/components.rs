@@ -425,10 +425,7 @@ fn astro_expression(
 ) -> Option<usize> {
     let mut sites = AstroSites::default();
     let (end, _) = template_end(src, b'}', Some(&mut sites), None)?;
-    if !crate::next::selected("Astro")
-        || src[..end].contains("=>")
-        || src[..end].contains("function")
-    {
+    if src[..end].contains("=>") || src[..end].contains("function") {
         sites.calls.clear();
     }
     if sites.tags.is_empty() && sites.calls.is_empty() {
@@ -706,7 +703,7 @@ pub(crate) fn view(file: &File) -> View {
     } else {
         front_matter(&text, &mut v)
     };
-    let capture_calls = !svelte && pos != 0 && crate::next::selected("Astro");
+    let capture_calls = !svelte && pos != 0;
     let (mut line, mut counted) = (1, 0);
     let mut parents = Vec::new();
     let mut locals = TemplateLocals::default();
@@ -833,7 +830,6 @@ pub(crate) fn view(file: &File) -> View {
                     && name == "script"
                     && attrs.trim().is_empty()
                     && matches!(text, std::borrow::Cow::Borrowed(_))
-                    && crate::next::selected("Astro")
                 {
                     v.client.push(end..close.start);
                 }
@@ -1016,12 +1012,906 @@ function normalizeImageUrl(src: string) { return src }
     .expect("text");
     let end = text.find("\n---\n").expect("front matter");
     expected.replace_range(4..end, &text[4..end]);
-    if crate::next::selected("Astro") {
-        for expression in ["{getHtml()}", "{normalizeImageUrl(og.image.src)}"] {
-            let start = text.find(expression).expect("expression");
-            let call = &expression[1..expression.len() - 1];
-            expected.replace_range(start..start + expression.len(), &format!(";{call};"));
+
+    for expression in ["{getHtml()}", "{normalizeImageUrl(og.image.src)}"] {
+        let start = text.find(expression).expect("expression");
+        let call = &expression[1..expression.len() - 1];
+        expected.replace_range(start..start + expression.len(), &format!(";{call};"));
+    }
+
+    assert_eq!(projection, expected);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, language: &str, text: &str) -> File {
+        File {
+            path: path.into(),
+            language: language.into(),
+            id: path.into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
         }
     }
-    assert_eq!(projection, expected);
+
+    #[test]
+    fn markup_and_styles_never_become_scripts_or_render_sites() {
+        let input = file(
+            "Page.svelte",
+            "Svelte",
+            concat!(
+                "<!-- <script>function fake() {}</script> <Ghost/> -->\r\n",
+                "<script context='module'>export function setup() {}</script>\r\n",
+                "<style>body {content:'<Ghost/>'}</style>\r\n",
+                "<script lang='ts'>\r\nfunction start(v: string) { setup() }\r\n</script>\r\n",
+                "<div data-note='<Ghost/>'>{'<Ghost/>'}</div>\r\n",
+                "<Card show={count > 0}/>"
+            ),
+        );
+        let (result, v) = parse(&input);
+        assert!(result.failures.is_empty(), "{:?}", result.failures);
+        assert_eq!(v.script.len(), input.content.len());
+        assert_eq!(v.tags.len(), 1);
+        assert_eq!(v.tags[0].1, 8);
+        assert_eq!(v.tags[0].2, "Card");
+        assert_eq!(
+            result
+                .entities
+                .iter()
+                .map(|e| (e.name.as_str(), e.start_line))
+                .collect::<Vec<_>>(),
+            [("Page", 1), ("setup", 2), ("start", 5)]
+        );
+        let astro = file(
+            "Page.astro",
+            "Astro",
+            "<script>function fake() {}</script>\n---\nfunction fake2() {}\n---",
+        );
+        assert!(view(&astro).script.trim_ascii().is_empty());
+    }
+
+    #[test]
+    fn broken_blocks_keep_component_inventory_and_report_the_original_path() {
+        for (input, code) in [
+            (
+                file("A.svelte", "Svelte", "<script lang='coffee'>x = 1</script>"),
+                "E_UNSUPPORTED_LANGUAGE",
+            ),
+            (
+                file("A.astro", "Astro", "---\nconst x = 1"),
+                "E_PARSE_ERROR",
+            ),
+            (
+                file("A.svelte", "Svelte", "<script>function bad() {"),
+                "E_PARSE_ERROR",
+            ),
+            (
+                file("A.astro", "Astro", "---\nfunction broken( {\n---\n"),
+                "E_PARSE_ERROR",
+            ),
+        ] {
+            let parsed = crate::parse(&input);
+            assert!(parsed.entities.iter().any(|e| e.kind == "component"));
+            assert!(
+                parsed
+                    .failures
+                    .iter()
+                    .any(|d| d.file_path == input.path && d.code == code),
+                "{:?}",
+                parsed.failures
+            );
+        }
+    }
+
+    #[test]
+    fn only_top_level_svelte_javascript_is_component_code() {
+        let page = file("Page.svelte","Svelte",concat!(
+            "<svelte:head><meta charset='utf-8'><script>function analytics() {}</script></svelte:head>\n",
+            "<div><script lang='coffee'>broken(</script></div>\n",
+            "<script type='application/ld+json'>{\"name\":\"Page\"}</script>\n",
+            "{#if enabled}<script>function injected() {}</script>{/if}\n",
+            "<script type='text/javascript; charset=utf-8'>function actual() {}</script>\n"
+        ));
+        let (result, _) = parse(&page);
+        assert!(result.failures.is_empty(), "{:?}", result.failures);
+        assert_eq!(
+            result
+                .entities
+                .iter()
+                .map(|e| (e.name.as_str(), e.start_line))
+                .collect::<Vec<_>>(),
+            [("Page", 1), ("actual", 5)]
+        );
+    }
+
+    #[test]
+    fn markup_truncation_before_script_is_a_partial_failure() {
+        for malformed in [
+            "<div title='open>",
+            "{unclosed",
+            r#"{`outer ${`inner`} }"#,
+            r#"{`outer ${`inner` `}"#,
+            r#"{`outer ${`inner ${foo}`}"#,
+            r#"{`outer ${`inner`)`}"#,
+        ] {
+            let page = file(
+                "Page.svelte",
+                "Svelte",
+                &format!("{malformed}\n<script>function lost() {{}}</script>"),
+            );
+            let (result, _) = parse(&page);
+            assert!(!result.entities.iter().any(|s| s.name == "lost"));
+            assert!(result
+                .failures
+                .iter()
+                .any(|d| d.code == "E_PARSE_ERROR" && d.file_path == "Page.svelte"));
+        }
+    }
+
+    #[test]
+    fn module_and_instance_scripts_resolve_their_own_bindings() {
+        let page = concat!(
+            "<script module>\n",
+            "import { run } from './server'\n",
+            "import Card from './Server.svelte'\n",
+            "export function server() { run() }\n",
+            "run()\n</script>\n",
+            "<script lang='ts'>\n",
+            "import { run } from './client'\n",
+            "import Card from './Client.svelte'\n",
+            "function browser(n: number) { run() }\n",
+            "run()\n</script>\n",
+            "<Card/>"
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.svelte", "Svelte", page),
+                    file("server.ts", "TypeScript", "export function run() {}"),
+                    file("client.ts", "TypeScript", "export function run() {}"),
+                    file("Server.svelte", "Svelte", "<span/>"),
+                    file("Client.svelte", "Svelte", "<span/>"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r)
+                }
+            });
+            assert_eq!(calls.len(), 5, "{calls:?}");
+            for (from, to, line) in [
+                ("function:server", "server.ts:function:run", 4),
+                ("function:browser", "client.ts:function:run", 10),
+                ("component:Page", "server.ts:function:run", 5),
+                ("component:Page", "client.ts:function:run", 11),
+                ("component:Page", "Client.svelte:component:Client", 13),
+            ] {
+                let edge = calls
+                    .iter()
+                    .find(|r| r.from_id.ends_with(from) && r.to_id.ends_with(to))
+                    .unwrap_or_else(|| panic!("{from} -> {to}: {calls:?}"));
+                assert_eq!(edge.resolution, "import_resolved");
+                if full {
+                    assert_eq!(edge.evidence[0].start_line, line);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nested_templates_keep_script_calls_and_render_locations() {
+        let source = concat!(
+            "<script>\nimport Card from './Card.svelte'\n",
+            "import { run } from './api'\nfunction save() { run() }\n</script>\n",
+            r#"<p>{`outer ${`{`}`}</p>"#,
+            "\n",
+            r#"<div title={`é ${`<Card/> ${run()}`}`}></div>"#,
+            "\n",
+            "<Card/>",
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.svelte", "Svelte", source),
+                    file("Card.svelte", "Svelte", "<p/>"),
+                    file("api.ts", "TypeScript", "export function run() {}"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let page = &inv.files[0];
+            assert!(page
+                .symbols
+                .iter()
+                .any(|s| s.name == "save" && s.start_line == 4));
+            assert_eq!(
+                page.template_tags,
+                [(source.rfind('<').unwrap(), 8, "Card".into())]
+            );
+            let mut calls = vec![];
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r)
+                }
+            });
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            for (from, to, line) in [
+                (":function:save", ":function:run", 4),
+                (":component:Page", ":component:Card", 8),
+            ] {
+                let call = calls
+                    .iter()
+                    .find(|r| r.from_id.ends_with(from) && r.to_id.ends_with(to))
+                    .unwrap();
+                if full {
+                    assert_eq!(call.evidence.len(), 1);
+                    assert_eq!(call.evidence[0].start_line, line);
+                    assert_eq!(call.evidence[0].file_path, "Page.svelte");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn literals_and_optional_end_tags_do_not_hide_component_scripts() {
+        for markup in [
+            r#"{`a ${`b ${`{`}`}`}"#,
+            r#"{`a ${`b ${/[}`]/.test(x) ? "}" : '{'}`}`}"#,
+            r#"{`a ${`b ${({ value: 1 /* ` } */ }).value}`}`}"#,
+            r#"{`escaped \${ and \` ${`}`}`}"#,
+            r#"<p>{/"/.test(value)}</p>"#,
+            r#"<p>{typeof /"/}</p>"#,
+            r#"<p>{void /["}]/.test(value)}</p>"#,
+            r#"<p>{(() => { return /"/.test(value) })()}</p>"#,
+            "<p>{obj.typeof / 2 + sometypeof / 3}</p>",
+            r#"<div class:active={/["}/]/.test(value)}></div>"#,
+            r#"{#if ready}<p>content</p>{/if}"#,
+            r#"{#if /"/.test(value)}<p>x{/if}"#,
+            "{#if a}<p>x{/if}",
+            "<ul>{#each xs as x}<li>{x}{/each}</ul>",
+            "{#if a}{#if b}<p>x{/if}{/if}",
+            "<p>text",
+            "<ul><li>one<li>two</ul>",
+            "<li>item",
+        ] {
+            let page = file(
+                "Page.svelte",
+                "Svelte",
+                &format!("{markup}\n<script>function alive() {{}}</script>"),
+            );
+            let (parsed, _) = parse(&page);
+            assert!(
+                parsed.failures.is_empty(),
+                "{markup}: {:?}",
+                parsed.failures
+            );
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .any(|e| e.name == "alive" && e.start_line == 2),
+                "{markup}"
+            );
+        }
+    }
+
+    #[test]
+    fn astro_native_raw_text_in_expressions_preserves_only_real_renders() {
+        let src = concat!(
+            "---\nimport Card from './Card.astro'; import Next from './Next.astro'\n---\n",
+            "{true && <script is:inline>window.html = '<Card />';</script>}\n",
+            "{show && <section>{ready && <style>.a{content:'<Card/>'}</style>}<Next/></section>}\n",
+            "{items.map(Next => <><script>const raw = 'é { <Card/>';</script><Next/></>)}\n",
+            "{show && <><script is:raw>let tag = '<script><Card/>';</script><Next/></>}\n",
+            "<div is:raw><script>let text = '</div>';</script><Card/></div>\n",
+            "<Next/>"
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.astro", "Astro", src),
+                    file("Card.astro", "Astro", "<div/>"),
+                    file("Next.astro", "Astro", "<div/>"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r);
+                }
+            });
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            assert!(calls[0].to_id.ends_with(":component:Next"), "{calls:?}");
+            if full {
+                let lines: Vec<_> = calls[0].evidence.iter().map(|e| e.start_line).collect();
+                assert_eq!(lines, [5, 7, 9]);
+            }
+        }
+    }
+
+    #[test]
+    fn astro_raw_text_uses_native_tag_boundaries_inside_and_outside_expressions() {
+        for name in [
+            "script", "style", "textarea", "title", "iframe", "noscript", "xmp", "noembed",
+            "noframes",
+        ] {
+            let close = name.to_ascii_uppercase();
+            let markup = format!(
+                "<{name} data-limit={{a > b}}></{name}More>{{'<Ghost/>'</{close} ><{name}/><Live/>"
+            );
+            for src in [markup.clone(), format!("{{ready && <>{markup}</>}}")] {
+                let v = view(&file("Page.astro", "Astro", &src));
+                assert!(!v.unterminated, "{src}");
+                assert_eq!(
+                    v.tags,
+                    [(src.find("<Live").unwrap(), 1, "Live".into())],
+                    "{src}"
+                );
+            }
+        }
+        let src = "{ready && <><Script><Card/></Script><Style/><UI.Title/></>}";
+        let v = view(&file("Page.astro", "Astro", src));
+        assert_eq!(
+            v.tags
+                .iter()
+                .map(|(_, _, name)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["Script", "Card", "Style", "UI.Title"]
+        );
+    }
+
+    #[test]
+    fn astro_raw_children_do_not_render_or_disrupt_following_expressions() {
+        let src = concat!(
+            "---\nimport Card from './Card.astro'; import Ghost from './Ghost.astro'\n---\n",
+            "<div is:raw><Ghost /></div>\n",
+            "<div class='x' is:raw><div data-end='</div>'><Card/></div>\n",
+            "<!-- </div> --><div/><Card/> {</div>\n",
+            "<Card />\n",
+            "{show && <><pre is:raw>é { <Card/></pre><Card/></>}\n",
+            "{items.map(Card => <><code is:raw>{</code><Card/></>)}\n",
+            "<Card is:raw><Ghost /></Card>\n",
+            "<div is:raw/><Card />\n",
+            "<br is:raw><Card />"
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.astro", "Astro", src),
+                    file("Card.astro", "Astro", "<div/>"),
+                    file("Ghost.astro", "Astro", "<div/>"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    assert!(r.to_id.ends_with(":component:Card"));
+                    calls.push(r);
+                }
+            });
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            if full {
+                let lines: Vec<_> = calls[0].evidence.iter().map(|e| e.start_line).collect();
+                assert_eq!(lines, [7, 8, 10, 11, 12]);
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_astro_directive_makes_children_raw() {
+        for attrs in [
+            r#"title="sample is:raw here""#,
+            "title='is:raw'",
+            "title= is:raw",
+            "data-is:raw is:rawish",
+            r#"title={test ? " is:raw " : other}"#,
+            "title={value /* is:raw */}",
+            "title=`sample is:raw here`",
+        ] {
+            let text = format!("<div {attrs}><Card/></div>");
+            let result = view(&file("Page.astro", "Astro", &text));
+            assert_eq!(
+                result.tags,
+                [(text.find("<Card").unwrap(), 1, "Card".into())],
+                "{attrs}"
+            );
+        }
+        let text = "<div is:raw><Card/></div>";
+        let result = view(&file("Page.svelte", "Svelte", text));
+        assert_eq!(
+            result.tags,
+            [(text.find("<Card").unwrap(), 1, "Card".into())]
+        );
+    }
+
+    #[test]
+    fn astro_template_literal_text_is_not_a_render_site() {
+        let src = r#"{`outer ${`<Fake/> { ${value // } `
+        }`}`}
+<Card/>"#;
+        let result = view(&file("Page.astro", "Astro", src));
+        assert_eq!(result.tags, [(src.rfind('<').unwrap(), 3, "Card".into())]);
+    }
+
+    #[test]
+    fn unterminated_astro_markup_reports_partial_coverage_and_keeps_front_matter() {
+        for tail in [
+            "{visible && <Card />",
+            "<Card value={visible}",
+            "</Card",
+            "<div is:raw><Card/>",
+            "<script is:inline>let card = '<Card/>';",
+            "{ready && <style>.card { content: '<Card/>' }</styleMore>}",
+        ] {
+            let src = format!("---\nfunction save() {{}}\n---\n<Other/>\n{tail}");
+            let (parsed, view) = parse(&file("Page.astro", "Astro", &src));
+            assert!(parsed.entities.iter().any(|s| s.name == "save"));
+            assert_eq!(parsed.failures.len(), 1, "{tail}");
+            assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(parsed.failures[0].file_path, "Page.astro");
+            assert_eq!(view.tags, [(src.find('<').unwrap(), 4, "Other".into())]);
+        }
+    }
+
+    #[test]
+    fn incomplete_astro_bindings_keep_front_matter_and_sibling_renders() {
+        let src = format!(
+            "---\nfunction save() {{}}\n---\n{{{}<Card/>{}}}\n<Other/>",
+            "(".repeat(5100),
+            ")".repeat(5100),
+        );
+        let (parsed, view) = parse(&file("Page.astro", "Astro", &src));
+        assert!(parsed.entities.iter().any(|s| s.name == "save"));
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].code, "E_PARSE_DEPTH_EXCEEDED");
+        assert_eq!(view.tags, [(src.rfind('<').unwrap(), 5, "Other".into())]);
+    }
+
+    #[test]
+    fn astro_expression_bindings_shadow_only_their_own_render_sites() {
+        let shadowed = concat!(
+            "---\nimport Card from './Card.astro'\n---\n",
+            "{items.map(Card => <Card />)}\n",
+            "{items.map(({ renderer: Card }) => <div><Card /></div>)}\n",
+            "{items.map(function (Card) { return <Card /> })}\n",
+            "{items.map(item => { const Card = item.view; return <Card /> })}\n",
+            "{items.map((Card: Widget) => other.map(x => <Card />))}\n",
+        );
+        let mixed = concat!(
+            "<Card />\n",
+            "{items.map(Card => <Card />).concat(items.map(item => <Card />))}\n",
+            "{items.map(({ Card: Other }) => <><Other /><Card /></>)}\n",
+            "{items.map(item => <div>{item.views.map(Card => <Card />)}<Card /></div>)}\n",
+            "<Card />",
+        );
+        for full in [false, true] {
+            for body in ["", mixed] {
+                let mut inv = Inventory {
+                    full,
+                    files: vec![
+                        file("Page.astro", "Astro", &format!("{shadowed}{body}")),
+                        file("Card.astro", "Astro", "<span/>"),
+                    ],
+                    ..Default::default()
+                };
+                crate::populate(&mut inv);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let mut calls = vec![];
+                crate::edges::resolve(&inv, &mut |r| {
+                    if r.kind == "CALLS" {
+                        calls.push(r)
+                    }
+                });
+                if body.is_empty() {
+                    assert!(calls.is_empty(), "{calls:?}");
+                    continue;
+                }
+                assert_eq!(calls.len(), 1, "{calls:?}");
+                assert!(calls[0].to_id.ends_with(":component:Card"));
+                assert_eq!(calls[0].resolution, "import_resolved");
+                if full {
+                    let lines: Vec<_> = calls[0].evidence.iter().map(|e| e.start_line).collect();
+                    assert_eq!(lines, [9, 10, 11, 12, 13]);
+                }
+            }
+        }
+        let dotted = "{items.map(UI => <UI.Card />)}{items.map(item => <UI.Card />)}";
+        let result = view(&file("Page.astro", "Astro", dotted));
+        assert_eq!(
+            result.tags,
+            [(dotted.rfind('<').unwrap(), 1, "UI.Card".into())]
+        );
+    }
+
+    #[test]
+    fn astro_expression_renders_exclude_strings_comments_and_expression_calls() {
+        let src = concat!(
+            "---\nimport Card from './Card.astro'\nimport { visible } from './api'\n---\n",
+            "{visible() && <Card />}\n",
+            "{true ? (<Card />) : null}\n",
+            "{\"<Card />\"}\n{/* <Card /> */}\n",
+            "{/\\<Card/.test(name)}\n",
+            "{visible() && <p>Don't</p>}\n",
+            "<Card />\n",
+            "{visible() && <><p title='text'>Don't // <Card /></p></>}\n",
+            "{visible() && <section>It's {true && <Card />}</section>}\n",
+            "{visible() && <p>Don't {\"<Card />\"}</p>}\n",
+            "<Card />"
+        );
+        let mut inv = Inventory {
+            full: true,
+            files: vec![
+                file("Page.astro", "Astro", src),
+                file("Card.astro", "Astro", "<div/>"),
+                file(
+                    "api.ts",
+                    "TypeScript",
+                    "export function visible() {return true}",
+                ),
+            ],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut calls = vec![];
+        crate::edges::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push(r)
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].to_id.ends_with(":component:Card"));
+        assert_eq!(
+            calls[0]
+                .evidence
+                .iter()
+                .map(|e| e.start_line)
+                .collect::<Vec<_>>(),
+            [5, 6, 11, 12, 13, 15]
+        );
+    }
+
+    #[test]
+    fn instance_resolves_module_declarations_with_lexical_shadowing() {
+        let module = concat!(
+            "<script module>\n",
+            "function helper() {}\n",
+            "export const factory = () => {}\n",
+            "class Model {}\n",
+            "function replaced() {}\n",
+            "function overridden() {}\n",
+            "function onlyModule() { function nested() {} helper(); instanceOnly() }\n",
+            "</script>\n",
+        );
+        let instance = concat!(
+            "<script lang='ts'>\n",
+            "import { run as replaced } from './client'\n",
+            "function overridden() {}\n",
+            "helper()\n",
+            "function use() { helper(); factory(); new Model(); replaced(); overridden(); nested() }\n",
+            "function shadow(helper: () => void) { helper() }\n",
+            "function instanceOnly() {}\n",
+            "</script>\n",
+        );
+        for full in [false, true] {
+            for module_first in [false, true] {
+                let src = if module_first {
+                    format!("{module}{instance}")
+                } else {
+                    format!("{instance}{module}")
+                };
+                let mut inv = Inventory {
+                    full,
+                    files: vec![
+                        file("Page.svelte", "Svelte", &src),
+                        file("client.ts", "TypeScript", "export function run() {}"),
+                        file("unrelated.js", "JavaScript", "function helper() {}"),
+                    ],
+                    ..Default::default()
+                };
+                crate::populate(&mut inv);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let mut calls = Vec::new();
+                crate::edges::resolve(&inv, &mut |r| {
+                    if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                        calls.push(r)
+                    }
+                });
+                let instance_line = if module_first { 9 } else { 1 };
+                let symbols = &inv.files[0].symbols;
+                let local = |name: &str, line| {
+                    &symbols
+                        .iter()
+                        .find(|s| s.name == name && s.start_line == line)
+                        .unwrap_or_else(|| panic!("{name} on {line}: {symbols:?}"))
+                        .id
+                };
+                let module_line = if module_first { 1 } else { 9 };
+                let helper = local("helper", module_line + 1);
+                let factory = local("factory", module_line + 2);
+                let model = local("Model", module_line + 3);
+                let overridden = local("overridden", instance_line + 2);
+                for (from, target, line) in [
+                    ("component:Page", helper, instance_line + 3),
+                    ("function:use", helper, instance_line + 4),
+                    ("function:use", factory, instance_line + 4),
+                    ("function:use", model, instance_line + 4),
+                    ("function:use", overridden, instance_line + 4),
+                    ("function:onlyModule", helper, module_line + 6),
+                ] {
+                    let edge = calls
+                        .iter()
+                        .find(|r| r.from_id.ends_with(from) && &r.to_id == target)
+                        .unwrap_or_else(|| panic!("{from} -> {target}, full={full}: {calls:?}"));
+                    assert_eq!(edge.resolution, "exact");
+                    assert_eq!(edge.relation_scope, "file");
+                    if full {
+                        assert_eq!(edge.evidence[0].start_line, line);
+                    }
+                }
+                assert!(calls.iter().any(|r| r.from_id.ends_with("function:use")
+                    && r.to_id.ends_with("client.ts:function:run")
+                    && r.resolution == "import_resolved"));
+                assert!(
+                    !calls
+                        .iter()
+                        .any(|r| r.to_id.ends_with(":function:instanceOnly")),
+                    "module saw an instance declaration, full={full}"
+                );
+                assert_eq!(calls.len(), 7, "{calls:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn instance_can_use_unshadowed_aliases_from_the_module() {
+        let src = concat!(
+            "<script context='module'>\nimport { execute as run } from './api'\nimport Alias from './Card.svelte'\n</script>\n",
+            "<script>\nrun()\nfunction handler() { run() }\n</script>\n<Alias/>"
+        );
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![
+                    file("Page.svelte", "Svelte", src),
+                    file("Card.svelte", "Svelte", "<span/>"),
+                    file("api.ts", "TypeScript", "export function execute() {}"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            let mut calls = vec![];
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r)
+                }
+            });
+            assert_eq!(calls.len(), 3, "{calls:?}");
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|edge| edge.to_id.ends_with(":component:Card"))
+                    .count(),
+                1
+            );
+            assert!(calls
+                .iter()
+                .all(|edge| edge.to_id.ends_with(":component:Card")
+                    || edge.to_id.ends_with("api.ts:function:execute")
+                        && edge.resolution == "import_resolved"));
+        }
+    }
+
+    #[test]
+    fn render_only_template_needs_no_script_calls() {
+        let mut inv = Inventory {
+            files: vec![
+                file(
+                    "Page.astro",
+                    "Astro",
+                    "---\nimport Item from './Item.svelte'\n---\n<Item />",
+                ),
+                file("Item.svelte", "Svelte", "<span/>"),
+            ],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut calls = vec![];
+        crate::edges::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push(r)
+            }
+        });
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].to_id.ends_with(":component:Item"));
+    }
+
+    #[test]
+    fn nested_svelte_bindings_hide_only_the_active_roots() {
+        let src = concat!(
+            "{#each values as [UI, {component: Card}]}<UI.Card/><Card/><Other/>{/each}\n",
+            "{#each values as Card (Card.id + ' as ')}<Card/>{/each}\n",
+            "{#await promise then Card}<Card/>{:catch UI}<UI.Card/><Card/>{/await}\n",
+            "{#await promise}<Card/>{:then Card}<Card/>{/await}\n",
+            "{#snippet row(Card, UI)}<UI.Card/><Card/>{/snippet}\n",
+            "<UI.Card/><Card/>",
+        );
+        let result = view(&file("Page.svelte", "Svelte", src));
+        assert!(!result.unterminated);
+        let sites: Vec<_> = result
+            .tags
+            .iter()
+            .map(|(_, line, tag)| (*line, tag.as_str()))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                (1, "Other"),
+                (3, "Card"),
+                (4, "Card"),
+                (6, "UI.Card"),
+                (6, "Card")
+            ]
+        );
+    }
+
+    #[test]
+    fn svelte_const_and_slot_bindings_end_with_their_parent() {
+        for body in [
+            "<Slot>{@const Card = cond ? A : B}<Card/></Slot>",
+            "<Slot>{@const { render: Card = fallback } = item}<Card/></Slot>",
+            "<Slot let:Card><Card/></Slot>",
+            "<Slot let:item={Card}><Card/></Slot>",
+            "<Slot let:item={{ render: Card }}><Card/></Slot>",
+            "<Slot let:Card><div>{@const Card = other}<Card/></div><Card/></Slot>",
+            "<Slot let:Card><svelte:fragment><Card/></svelte:fragment></Slot>",
+        ] {
+            let src = format!("{body}<Card/>");
+            let result = view(&file("Page.svelte", "Svelte", &src));
+            assert!(!result.unterminated);
+            let sites: Vec<_> = result
+                .tags
+                .iter()
+                .map(|(pos, _, tag)| (*pos, tag.as_str()))
+                .collect();
+            assert_eq!(sites, [(0, "Slot"), (body.len(), "Card")], "{body}");
+        }
+        let src = "<Card let:Card><Card/></Card><Slot title='let:Card'><Card/></Slot>";
+        let result = view(&file("Page.svelte", "Svelte", src));
+        let tags: Vec<_> = result
+            .tags
+            .iter()
+            .map(|(_, _, name)| name.as_str())
+            .collect();
+        assert_eq!(tags, ["Card", "Slot", "Card"]);
+    }
+
+    #[test]
+    fn svelte_template_locals_shadow_imported_render_sites() {
+        let src = concat!(
+            "<script>\nimport Card from './Card.svelte'\n</script>\n",
+            "{#each cards as Card}<Card/>{/each}\n",
+        );
+        let nested = concat!(
+            "<Card/>\n",
+            "{#each cards as Card, i (Card.id)}\n",
+            "{#if ready}<Card/>{:else}<Card/>{/if}\n",
+            "{#each others as Card}<Card/>{:else}<Card/>{/each}\n",
+            "<p><Card/>\n",
+            "{:else}<Card/>{/each}\n",
+            "{#each cards as {Card: Alias}}<Card/>{/each}\n",
+            "{#each cards as {component: Card}}<Card/>{/each}\n",
+            "{#each cards as item, Card}<Card/>{/each}\n",
+            "<Card/>\n",
+            "{#if ready}{@const Card = cond ? A : B}{#if show}<Card/>{/if}\n",
+            "{:else}<Card/>{/if}\n",
+            "<Card/>\n",
+            "{#each cards as item}{@const Card = item.render}<Card/>{/each}\n",
+            "<Card/>",
+        );
+        for full in [false, true] {
+            for body in [
+                "",
+                "{#if ok}{@const Card = cond ? A : B}<Card/>{/if}",
+                nested,
+            ] {
+                let mut inv = Inventory {
+                    full,
+                    files: vec![
+                        file("Page.svelte", "Svelte", &format!("{src}{body}")),
+                        file("Card.svelte", "Svelte", "<span/>"),
+                    ],
+                    ..Default::default()
+                };
+                crate::populate(&mut inv);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let mut calls = Vec::new();
+                crate::edges::resolve(&inv, &mut |r| {
+                    if r.kind == "CALLS" {
+                        calls.push(r)
+                    }
+                });
+                if body != nested {
+                    assert!(calls.is_empty(), "{calls:?}");
+                    continue;
+                }
+                assert_eq!(calls.len(), 1, "{calls:?}");
+                assert!(calls[0].to_id.ends_with(":component:Card"));
+                assert_eq!(calls[0].resolution, "import_resolved");
+                let lines: Vec<_> = calls[0].evidence.iter().map(|e| e.start_line).collect();
+                if full {
+                    assert_eq!(lines, [5, 10, 11, 14, 16, 17, 19]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn template_imports_use_jsx_binding_and_evidence_rules() {
+        for (lang, ext, open, close) in [
+            ("Astro", "astro", "---", "---"),
+            ("Svelte", "svelte", "<script lang='ts'>", "</script>"),
+        ] {
+            let page = format!("Page.{ext}");
+            let src = format!("{open}\nimport Alias from './Child.svelte'\nimport type Fake from './Fake.svelte'\nimport {{ run as invoke }} from './helpers'\nfunction save() {{\n invoke()\n}}\ninvoke()\n{close}\n<Alias/><Fake/><Alias/>\n<style>body {{content:'<Alias/>'}}</style>");
+            let mut inv = Inventory {
+                full: true,
+                files: vec![
+                    file(&page, lang, &src),
+                    file("Child.svelte", "Svelte", "<span/>"),
+                    file("Fake.svelte", "Svelte", "<span/>"),
+                    file("helpers.ts", "TypeScript", "export function run() {}"),
+                    file("other.ts", "TypeScript", "export function run() {}"),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut edges = vec![];
+            crate::edges::resolve(&inv, &mut |r| edges.push(r));
+            let calls = edges
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .collect::<Vec<_>>();
+            assert_eq!(calls.len(), 3, "{edges:?}");
+            for (owner, line) in [(":component:Page", 8), (":function:save", 6)] {
+                let call = calls
+                    .iter()
+                    .find(|r| {
+                        r.from_id.ends_with(owner) && r.to_id.ends_with("helpers.ts:function:run")
+                    })
+                    .unwrap();
+                assert_eq!(call.resolution, "import_resolved");
+                assert_eq!(call.evidence[0].start_line, line);
+                assert_eq!(call.evidence[0].end_line, line);
+            }
+            let tag = calls
+                .iter()
+                .find(|r| r.to_id.ends_with(":component:Child"))
+                .unwrap();
+            assert!(tag.from_id.ends_with(":component:Page"));
+            assert_eq!(tag.resolution, "import_resolved");
+            assert_eq!(tag.evidence.len(), 2);
+            assert!(tag.evidence.iter().all(|e| e.kind == "render_site"
+                && e.start_line == 10
+                && e.file_path == page
+                && e.detail == "Alias"));
+        }
+    }
 }

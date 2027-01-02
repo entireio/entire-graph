@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"testing"
+	"time"
 )
 
 // A command verb reaches its implementation only through a registration table
@@ -60,27 +61,27 @@ func TestBridgeRegistrationHandlerFilesIsInert(t *testing.T) {
 		},
 	}
 
-	got := bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 4)
+	got := new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 4)
 	want := []string{"src/commands/substr.json", "src/t_string.go"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("bridged = %v, want %v", got, want)
 	}
 
 	// No registration table in the selection: nothing to bridge.
-	got = bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/other.go"}, 4)
+	got = new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/other.go"}, 4)
 	if fmt.Sprint(got) != fmt.Sprint([]string{"src/other.go"}) {
 		t.Fatalf("bridged without a command table = %v", got)
 	}
 
 	// No budget left: an explicit MaxIndexedFiles is an exact ceiling, so the
 	// bridge must add nothing rather than exceed it.
-	got = bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 0)
+	got = new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 0)
 	if fmt.Sprint(got) != fmt.Sprint([]string{"src/commands/substr.json"}) {
 		t.Fatalf("bridged with no budget = %v", got)
 	}
 
 	// Already selected: no duplicate.
-	got = bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json", "src/t_string.go"}, 4)
+	got = new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json", "src/t_string.go"}, 4)
 	if fmt.Sprint(got) != fmt.Sprint([]string{"src/commands/substr.json", "src/t_string.go"}) {
 		t.Fatalf("bridged with the handler already selected = %v", got)
 	}
@@ -148,7 +149,7 @@ func TestBridgeRegistrationHandlerFilesOutlastsManyCallers(t *testing.T) {
 		},
 	}
 
-	got := bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 4)
+	got := new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 4)
 	want := []string{"src/commands/substr.json", "src/t_string.go"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("bridged = %v, want %v", got, want)
@@ -178,7 +179,7 @@ func TestBridgeRegistrationHandlerFilesPrefersTheDefinition(t *testing.T) {
 		},
 	}
 
-	got := bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 4)
+	got := new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 4)
 	want := []string{"src/commands/substr.json", "src/t_string.go"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("bridged = %v, want %v", got, want)
@@ -188,22 +189,28 @@ func TestBridgeRegistrationHandlerFilesPrefersTheDefinition(t *testing.T) {
 // topLevelFunctionNames is what separates a handler's definition from a call
 // site, and from a method or closure that merely shares its name.
 func TestTopLevelFunctionNames(t *testing.T) {
-	defining := topLevelFunctionNames("src/t_string.go", "package src\n\nfunc getrangeCommand() {}\n")
+	ctx := t.Context()
+	parser, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parser.abort()
+	defining := new(searchFileSelection).topLevelFunctionNames(ctx, parser, "src/t_string.go", "package src\n\nfunc getrangeCommand() {}\n")
 	if !defining["getrangeCommand"] {
 		t.Fatalf("definition not reported: %v", defining)
 	}
-	calling := topLevelFunctionNames("src/caller.go", "package src\n\nfunc Caller() { getrangeCommand() }\n")
+	calling := new(searchFileSelection).topLevelFunctionNames(ctx, parser, "src/caller.go", "package src\n\nfunc Caller() { getrangeCommand() }\n")
 	if calling["getrangeCommand"] {
 		t.Fatalf("call site reported as a definition: %v", calling)
 	}
 	if !calling["Caller"] {
 		t.Fatalf("caller's own definition missing: %v", calling)
 	}
-	method := topLevelFunctionNames("src/store.go", "package src\n\ntype Store struct{}\n\nfunc (s Store) getrangeCommand() {}\n")
+	method := new(searchFileSelection).topLevelFunctionNames(ctx, parser, "src/store.go", "package src\n\ntype Store struct{}\n\nfunc (s Store) getrangeCommand() {}\n")
 	if method["getrangeCommand"] {
 		t.Fatalf("method reported as a top-level function: %v", method)
 	}
-	nested := topLevelFunctionNames("src/nested.js", "function outer() {\n  function getrangeCommand() {}\n  return getrangeCommand\n}\n")
+	nested := new(searchFileSelection).topLevelFunctionNames(ctx, parser, "src/nested.js", "function outer() {\n  function getrangeCommand() {}\n  return getrangeCommand\n}\n")
 	if nested["getrangeCommand"] {
 		t.Fatalf("nested function reported as top level: %v", nested)
 	}
@@ -226,7 +233,7 @@ func TestBridgeRegistrationHandlerFilesSkipsSameNamedMethod(t *testing.T) {
 		},
 	}
 
-	got := bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 4)
+	got := new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, []string{"src/commands/substr.json"}, 4)
 	want := []string{"src/commands/substr.json", "src/t_string.go"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("bridged = %v, want %v", got, want)
@@ -278,13 +285,13 @@ func TestBridgeRegistrationHandlerFilesHonoursAPartialBudget(t *testing.T) {
 
 	// Handlers are chased in sorted name order: appendCommand before
 	// getrangeCommand.
-	got := bridgeRegistrationHandlerFiles(t.Context(), source, selected, 1)
+	got := new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, selected, 1)
 	want := []string{"src/commands/append.json", "src/commands/substr.json", "src/t_append.go"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("bridged with budget 1 = %v, want %v", got, want)
 	}
 
-	got = bridgeRegistrationHandlerFiles(t.Context(), source, selected, 2)
+	got = new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, selected, 2)
 	want = []string{"src/commands/append.json", "src/commands/substr.json", "src/t_append.go", "src/t_string.go"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("bridged with budget 2 = %v, want %v", got, want)
@@ -313,7 +320,7 @@ func TestBridgeRegistrationHandlerFilesSkipsAlreadyCoveredHandlers(t *testing.T)
 	// single slot must go to getrangeCommand.
 	selected := []string{"src/commands/append.json", "src/commands/substr.json", "src/t_append.go"}
 
-	got := bridgeRegistrationHandlerFiles(t.Context(), source, selected, 1)
+	got := new(searchFileSelection).bridgeRegistrationHandlerFiles(t.Context(), source, selected, 1)
 	want := append(append([]string(nil), selected...), "src/t_string.go")
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("bridged = %v, want %v", got, want)
@@ -323,6 +330,12 @@ func TestBridgeRegistrationHandlerFilesSkipsAlreadyCoveredHandlers(t *testing.T)
 // placedRegistrationHandlers reads only the definitions the selection already
 // carries, not its call sites.
 func TestPlacedRegistrationHandlers(t *testing.T) {
+	ctx := t.Context()
+	parser, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parser.abort()
 	contents := map[string]string{
 		"src/t_append.go": "package src\n\nfunc appendCommand() {}\n",
 		"src/caller.go":   "package src\n\nfunc Caller() {\n\tgetrangeCommand()\n}\n",
@@ -334,7 +347,7 @@ func TestPlacedRegistrationHandlers(t *testing.T) {
 		content, ok := contents[path]
 		return content, ok
 	}
-	placed := placedRegistrationHandlers(
+	placed := new(searchFileSelection).placedRegistrationHandlers(ctx, parser,
 		[]string{"appendCommand", "getrangeCommand"},
 		[]string{"docs/notes.md", "src/caller.go", "src/doc.go", "src/t_append.go"},
 		read,
@@ -344,5 +357,31 @@ func TestPlacedRegistrationHandlers(t *testing.T) {
 	}
 	if placed["getrangeCommand"] {
 		t.Fatalf("a call site or a quoted declaration reported as covered: %v", placed)
+	}
+}
+
+func TestRegistrationBridgeDiagnostics(t *testing.T) {
+	const table = "src/commands/start.json"
+	const path = "src/actions.go"
+	for _, missing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("missing=%v", missing), func(t *testing.T) {
+			if missing {
+				t.Setenv("ENTIRE_GRAPH_RUST_BINARY", t.TempDir()+"/absent")
+			}
+			contents := map[string]string{table: `{"function":"startCommand"}`, path: "package src\nfunc startCommand() {\n"}
+			src := sourceContext{paths: []string{table, path}, read: mapReader(contents)}
+			var selection searchFileSelection
+			got := selection.bridgeRegistrationHandlerFiles(t.Context(), src, []string{table}, 1)
+			if len(got) != 1 || got[0] != table {
+				t.Fatalf("unverified handler: %v", got)
+			}
+			w := selection.withBridgeWarning([]ProviderWarning{{Code: "other"}})
+			if len(w) != 2 || w[0].Code != "W_REGISTRATION_BRIDGE_INCOMPLETE" || w[1].Code != "other" || w[0].EffectOnCompleteness == "" || (!missing && w[0].FilePath != path) {
+				t.Fatalf("warnings: %+v", w)
+			}
+			if (searchFileSelection{}).withBridgeWarning(nil) != nil {
+				t.Fatal("another query inherited a warning")
+			}
+		})
 	}
 }

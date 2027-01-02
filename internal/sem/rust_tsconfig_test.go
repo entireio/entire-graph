@@ -9,7 +9,6 @@ import (
 // Every package config resolves its own alias, whatever form the config
 // takes, and no call fans out by name to the other package's copy.
 func TestRustTSConfigAliasesResolvePerPackage(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	const (
 		format = "export function formatMoney(v: number): string { return v.toFixed(2); }\n"
 		page   = "import { formatMoney } from \"@/lib/format\";\nexport function render(): string { return formatMoney(1); }\n"
@@ -80,7 +79,6 @@ func TestRustTSConfigAliasesResolvePerPackage(t *testing.T) {
 
 // A config that cannot be parsed is named, and its aliases are not guessed.
 func TestRustTSConfigUnreadableConfigIsAPartialFailure(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	writeFile(t, repo, "packages/web/tsconfig.json", `{ "compilerOptions": { "paths": { "@/*": ["./src/*"] }`)
 	writeFile(t, repo, "packages/web/src/lib/format.ts", "export function formatMoney() {}\n")
@@ -107,7 +105,6 @@ func TestRustTSConfigUnreadableConfigIsAPartialFailure(t *testing.T) {
 // sources the project lists, so the broken project is named and its aliases
 // are not guessed. This is the create-vite react-ts layout.
 func TestRustTSConfigUnreadableReferencedProjectIsAPartialFailure(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	for _, tc := range []struct {
 		name, app string
 		broken    bool
@@ -162,7 +159,6 @@ func TestRustTSConfigUnreadableReferencedProjectIsAPartialFailure(t *testing.T) 
 // hands Rust every config the sources depend on, including JSONC parents
 // without an extension and referenced projects.
 func TestRustTSConfigSelectiveBuildReceivesConfigs(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	writeFile(t, repo, "tsconfig.json", `{ "files": [], /* solution */ "references": [ { "path": "./packages/admin/tsconfig.app.json" }, ], }`)
 	writeFile(t, repo, "config/base.json", `{ "compilerOptions": { "paths": { "@/*": ["${configDir}/src/*"] } } }`)
@@ -207,7 +203,7 @@ func TestExtensionAliasTSConfigWorktreeReuse(t *testing.T) {
 
 func checkTSConfigWorktreeReuse(t *testing.T, ext string) {
 	t.Helper()
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+
 	const config = "packages/web/tsconfig.json"
 	for _, tracked := range []bool{true, false} {
 		repo, cache := cacheTestRepo(t), t.TempDir()

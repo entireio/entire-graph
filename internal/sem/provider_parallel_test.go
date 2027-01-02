@@ -462,7 +462,7 @@ func TestProviderFilePipelineIsolatesPanic(t *testing.T) {
 					}
 					return "export function f() {}", true
 				}}
-				return readProviderFile(t.Context(), sc, profileSpec{}, 512, i, path, true)
+				return readProviderFile(t.Context(), sc, profileSpec{}, 512, i, path)
 			},
 			func(r providerFileResult) error {
 				if r.index != len(seen) {
@@ -548,25 +548,17 @@ func TestSnapshotHashMatchesSingleWorkerAcrossRuns(t *testing.T) {
 	}
 }
 
-func TestNextBladeLiteralStylesOnly(t *testing.T) {
+func TestBladeLiteralStylesOnly(t *testing.T) {
 	css := string(bytes.Repeat([]byte("h1{color:red}"), 500))
 	doc := "<style>\n" + css + "\n</style>\n@yield('body')"
 	if !looksMinified(doc) {
 		t.Fatal("fixture must trigger the general test")
 	}
-	for _, route := range []string{"all", "php", "python,php", "python", "off"} {
-		t.Setenv(nextEnv, route)
-		want := route == "all" || route == "php" || route == "python,php"
-		if nextBladeStyleOnly(true, "Blade", doc) != want {
-			t.Errorf("route %q", route)
-		}
-		if nextBladeStyleOnly(false, "Blade", doc) || nextBladeStyleOnly(true, "PHP", doc) {
-			t.Error("unexpected exemption outside routed Blade")
-		}
+	if !bladeStyleOnly("Blade", doc) || bladeStyleOnly("PHP", doc) {
+		t.Fatal("only literal Blade styles should be exempt")
 	}
-	t.Setenv(nextEnv, "all")
 	for _, src := range []string{css, "<style>\n" + css, doc + "\n" + css, "<style>\n</style>" + css + "\n</style>", "<script>\n" + css + "\n</script>"} {
-		if nextBladeStyleOnly(true, "Blade", src) {
+		if bladeStyleOnly("Blade", src) {
 			t.Error("nonliteral, malformed, or outside style")
 		}
 	}
@@ -592,4 +584,27 @@ func TestProviderMaskWindowBoundsPendingFiles(t *testing.T) {
 	if m.used.Load() != 0 {
 		t.Fatal("leaked mask reservation")
 	}
+}
+
+// Keep the candidate census regression tests independent of the parallel
+// provider. The public provider sends file bodies to the same Rust core.
+func processProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, limit, index int, path string) providerFileResult {
+	result := readProviderFile(ctx, sc, spec, limit, index, path)
+	if !result.parsed {
+		return result
+	}
+	parser, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		panic(err)
+	}
+	defer parser.abort()
+	entities, _, _, err := parser.parse(ctx, path, result.source)
+	if err != nil {
+		panic(err)
+	}
+	// The registration census consumes only the declaration name and kind.
+	for _, e := range entities {
+		result.symbols = append(result.symbols, SymbolRecord{Name: e.Name, Kind: e.Kind})
+	}
+	return result
 }

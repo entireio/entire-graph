@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=8 relations=21 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=8 relations=22 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/a.rs" Rust
@@ -16,6 +16,7 @@ symbol Rust:src/a.rs:field:Thing.x 1-1 "x i32" qualified "Thing.x" in Rust:src/a
 symbol Rust:src/b.rs:method:Thing.make 3-3 "pub fn make() -> Thing" qualified "Thing.make"
 symbol Rust:src/b.rs:method:Thing.run 4-4 "pub fn run(&self)" qualified "Thing.run"
 symbol Rust:src/c.rs:function:user 2-5 "pub fn user(t: Thing)"
+CALLS Rust:src/c.rs:function:user -> Rust:src/b.rs:method:Thing.make type_inferred 0.81 module/symbol
 CALLS Rust:src/c.rs:function:user -> Rust:src/b.rs:method:Thing.run type_inferred 0.83 module/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
@@ -37,4 +38,4 @@ PARAM_TYPE Rust:src/c.rs:function:user -> Rust:src/a.rs:struct:Thing import_reso
 RETURNS_TYPE Rust:src/b.rs:method:Thing.make -> Rust:src/a.rs:struct:Thing import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/b.rs:method:Thing.make -> Rust:src/a.rs:struct:Thing import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/c.rs:function:user -> Rust:src/a.rs:struct:Thing import_resolved 0.85 module/symbol
-records sha256 3ed787fc7e9836e8cabaafa05929f178e91d247a6b5ad98fa0e76f10be59eb79
+records sha256 9212a921e2afbbbad2e58a17ec1b94747b69af01c8e248b597631bc291153a97

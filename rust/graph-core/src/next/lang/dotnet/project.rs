@@ -412,3 +412,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../dotnet/tests.rs"]
+mod tests;

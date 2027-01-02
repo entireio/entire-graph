@@ -243,7 +243,7 @@ can load the records into memory to answer the query.
 Interactive queries default to the working tree. Graph compares the provider's
 file list and hashes the raw bytes of each input against a pinned HEAD tree.
 It also checks ignore policy and manifests used for import resolution. A match
-uses the committed cache and store for the selected engine and options.
+uses the committed cache and store for the matching core and options.
 
 For body-only edits, Graph can reuse parsed declarations from a complete
 committed entry. It verifies the edited files’ signatures, owners, imports,
@@ -252,7 +252,11 @@ sources. The overlay lasts for one request. Graph never stores working-tree
 bytes in the committed cache. A changed interface, inventory or policy,
 missing parser metadata, an edit outside the selected corpus, or uncertain
 verification triggers a fresh build. The overlay accepts up to 32 edited
-files and 4 MiB of combined old and new source.
+files and 4 MiB of combined old and new source. Fast and full resolution
+also require matching file-local facts in the committed extraction pack.
+Files excluded from the pack because of parse diagnostics are read again
+and count towards `files_reparsed`. Missing or damaged facts for an
+otherwise reusable file trigger a fresh build.
 
 An overlay reports a cache miss and carries the usual working-tree warning.
 JSON responses report execution separately under `stats.worktree_overlay`
@@ -944,6 +948,15 @@ download with the GitHub CLI:
 ```sh
 gh attestation verify entire-graph_<version>_linux_amd64.tar.gz --repo entireio/entire-graph
 ```
+
+## Graph engine and upgrades
+
+The CLI, service and workers use the same Rust core. `health --json` reports
+`"engine":"rust"` even on an index hit. Retired engine and family settings
+have no effect. The first index after upgrading rebuilds the graph under
+core revision 98. Rebuild with `entire graph index --head --profile full`
+before using `store` or `context`. To roll back, install the previous release
+with its matching companion and rebuild the index for that version.
 
 ## Graph health
 

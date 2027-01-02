@@ -148,6 +148,8 @@ impl Value {
     // shared set when no identities change, including a copy into a fresh
     // binding. Even one possible receiver is not a definite assignment.
     fn include(&mut self, value: Option<&Self>) -> bool {
+        #[cfg(test)]
+        INCLUSIONS.with(|count| count.set(count.get() + 1));
         let Some(value) = value else { return false };
         if matches!(self, Self::TooMany) {
             return false;
@@ -1630,4 +1632,144 @@ pub(in crate::syntax) fn modules(
         out.rows.sort_by_key(|r| r.node.start());
     }
     (bindings.owners, exports)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lua_computed_writes_bound_repeated_branch_restores() {
+        let mut bindings = Bindings {
+            remaining_undo: Some(8),
+            ..Default::default()
+        };
+        let root = bindings.table(None);
+        let key = FieldKey::named(b"ping");
+        bindings.insert_member(root, key.clone(), Value::Function(1));
+        bindings.scopes.push(Scope {
+            branches: Some(Branches::default()),
+            ..Default::default()
+        });
+        for _ in 0..2 {
+            bindings.invalidate(root, None, &Value::Unknown);
+            bindings.next_branch();
+            assert!(matches!(
+                bindings.tables[root].get(&key),
+                Value::Function(1)
+            ));
+        }
+        bindings.invalidate(root, None, &Value::Unknown);
+        bindings.next_branch();
+        assert!(bindings.remaining_undo.is_none());
+        assert!(bindings.tables[root].members.is_empty());
+        // A partly restored state must never establish a call.
+        bindings.insert_member(root, key, Value::Function(1));
+        bindings.exits = Some(Exits {
+            table: Some(root),
+            ..Default::default()
+        });
+        bindings.terminal = true;
+        assert!(bindings.returned_exports(false).is_empty());
+    }
+
+    #[test]
+    fn lua_computed_reads_only_join_distinct_table_receivers() {
+        let mut bindings = Bindings::default();
+        let root = bindings.table(None);
+        let child = bindings.table(None);
+        for i in 0..128 {
+            bindings.insert_member(
+                root,
+                FieldKey::named(format!("f{i}").as_bytes()),
+                Value::Function(i),
+            );
+            bindings.insert_member(
+                root,
+                FieldKey::named(format!("a{i}").as_bytes()),
+                Value::Table(child),
+            );
+        }
+        INCLUSIONS.with(|count| count.set(0));
+        for _ in 0..16 {
+            let value = bindings.select(Value::Table(root), &[None]);
+            assert!(matches!(value, Value::Possible(_)));
+            assert_eq!(value.tables(), &[child]);
+        }
+        let visits = INCLUSIONS.with(|count| count.get());
+        assert!(visits <= 32, "{visits} joins for 16 computed reads");
+        assert_eq!(bindings.tables[root].child_refs.len(), 1);
+        bindings.invalidate(root, None, &Value::Unknown);
+        for i in 0..128 {
+            assert_eq!(bindings.tables[root].children().tables(), &[child]);
+            bindings.insert_member(
+                root,
+                FieldKey::named(format!("a{i}").as_bytes()),
+                Value::Unknown,
+            );
+        }
+        assert!(matches!(bindings.tables[root].children(), Value::Unknown));
+    }
+
+    #[test]
+    fn lua_computed_receivers_recover_after_oversized_fields_are_replaced() {
+        let mut bindings = Bindings::default();
+        let root = bindings.table(None);
+        for i in 0..=MAX_RECEIVERS {
+            let child = bindings.table(None);
+            bindings.insert_member(
+                root,
+                FieldKey::named(format!("a{i}").as_bytes()),
+                Value::Table(child),
+            );
+            bindings.invalidate(
+                root,
+                Some(&FieldKey::named(b"choice")),
+                &Value::Table(child),
+            );
+        }
+        assert!(matches!(bindings.tables[root].children(), Value::TooMany));
+        bindings.insert_member(root, FieldKey::named(b"a0"), Value::Unknown);
+        assert!(matches!(bindings.tables[root].children(), Value::TooMany));
+        bindings.insert_member(root, FieldKey::named(b"choice"), Value::Function(1));
+        assert_eq!(
+            bindings.tables[root].children().tables().len(),
+            MAX_RECEIVERS
+        );
+        bindings.invalidate(root, None, &Value::Table(1));
+        assert!(matches!(bindings.tables[root].children(), Value::TooMany));
+    }
+
+    #[test]
+    fn lua_alias_joins_share_unchanged_sets_and_bound_growth() {
+        let mut source = Value::Unknown;
+        for id in 0..MAX_RECEIVERS {
+            assert!(source.include(Some(&Value::Table(id))));
+        }
+        let mut copy = Value::Unknown;
+        assert!(copy.include(Some(&source)));
+        assert!(!copy.include(Some(&source)));
+        assert!(!copy.include(Some(&Value::Table(0))));
+        let (Value::Possible(a), Value::Possible(b)) = (&source, &copy) else {
+            panic!("expected bounded possible receivers");
+        };
+        assert!(Rc::ptr_eq(a, b));
+        assert_eq!(a.len(), MAX_RECEIVERS);
+        let mut subset = Value::Unknown;
+        assert!(subset.include(Some(&Value::Table(0))));
+        assert!(subset.include(Some(&source)));
+        assert!(std::ptr::eq(subset.tables(), source.tables()));
+        assert!(copy.include(Some(&Value::Table(MAX_RECEIVERS))));
+        assert!(matches!(copy, Value::TooMany));
+        assert!(!copy.include(Some(&source)));
+        assert_eq!(source.tables().len(), MAX_RECEIVERS);
+        let mut forwarded = Value::Unknown;
+        assert!(forwarded.include(Some(&copy)));
+        assert!(matches!(forwarded, Value::TooMany));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static INCLUSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

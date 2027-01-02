@@ -10,7 +10,7 @@ import (
 
 func requireNoTSParseError(t *testing.T, path, src string) []Entity {
 	t.Helper()
-	entities, _, status := TreeSitterParser{}.ParseWithStatus(path, src)
+	entities, _, status := fixtureParser{}.ParseWithStatus(path, src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -60,9 +60,7 @@ func TestTypeScriptUniqueIdentifierAfterLessThanParses(t *testing.T) {
 // The mask must not touch a real `unique symbol` type operator.
 func TestTypeScriptUniqueSymbolTypeUnmasked(t *testing.T) {
 	src := "declare const s: unique symbol\ntype M = Map<unique symbol, string>\n"
-	if got := maskTypeScriptCommonSyntax(src); got != src {
-		t.Errorf("unique symbol should be untouched:\n%s", got)
-	}
+
 	requireNoTSParseError(t, "sym.ts", src)
 }
 
@@ -97,9 +95,7 @@ func TestTSXRuntimeTypeofDynamicImportWithNestedCallUnmasked(t *testing.T) {
 	src := "export function moduleKind() {\n" +
 		"  return typeof import(resolveSpecifier())\n" +
 		"}\n"
-	if got := maskTypeScriptCommonSyntax(src); got != src {
-		t.Fatalf("runtime dynamic import should be untouched:\n%s", got)
-	}
+
 	entities := requireNoTSParseError(t, "runtime.tsx", src)
 	found := false
 	for _, e := range entities {
@@ -135,27 +131,6 @@ func TestTSXInPrefixedPropertyParses(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("SystemStatus missing: %+v", entities)
-	}
-}
-
-// Every rewrite must be byte-length-preserving: entity offsets are computed on
-// the masked source but sliced from the original.
-func TestTypeScriptMasksPreserveLength(t *testing.T) {
-	for _, src := range []string{
-		"export type * from \"./schema\"\n",
-		"const x: import(\"./t\").Foo[\"k\"] = load()\n",
-		"const n = 1 < unique.length\n",
-		"const a = await importOriginal<typeof import(\"@x/y\")>()\n",
-		"type T = typeof import(\n  \"@x/y\"\n)\n",
-	} {
-		if got := maskTypeScriptCommonSyntax(src); len(got) != len(src) {
-			t.Errorf("length drift %d -> %d for %q", len(src), len(got), src)
-		} else if strings.Count(got, "\n") != strings.Count(src, "\n") {
-			t.Errorf("line-count drift for %q:\n%s", src, got)
-		}
-		if got := maskTSXUnsupportedSyntax(src); len(got) != len(src) {
-			t.Errorf("tsx length drift %d -> %d for %q", len(src), len(got), src)
-		}
 	}
 }
 
@@ -221,9 +196,8 @@ func TestTypeScriptOverloadSignaturesEachEmitSymbol(t *testing.T) {
 	// on an overload set collapses back to a single target.
 	// See TestNeighborsExactSymbolIDDisambiguatesSameFileOverloads in
 	// internal/cli for the consumer side of this contract.
-	entities, _, _ := TreeSitterParser{}.ParseWithStatus("renderList.ts", src)
 	ids := map[string]bool{}
-	for _, symbol := range entitySymbols("gh/vuejs/core", "src/renderList.ts", "TypeScript", entities) {
+	for _, symbol := range fixtureCoreSymbols(t, "local/tsrepo", "src/renderList.ts", src) {
 		if ids[symbol.ID] {
 			t.Errorf("duplicate symbol ID %q across overloads", symbol.ID)
 		}
@@ -288,7 +262,7 @@ func TestTypeScriptBodylessDeclarationCoverage(t *testing.T) {
 // compound-v1 symbol IDs are a published contract: they are stable across
 // ordinary edits, and `stable_id_version` is the only signal a consumer gets
 // when that changes. Emitting overload signatures made the shared base ID
-// non-unique, so the disambiguation branch in entitySymbols fired for the
+// non-unique, so the disambiguation branch in the core fired for the
 // IMPLEMENTATION too and every pinned ID silently moved:
 //
 //	before: local/tsrepo:TypeScript:src/renderList.ts:function:renderList
@@ -301,12 +275,12 @@ func TestTypeScriptBodylessDeclarationCoverage(t *testing.T) {
 func TestTypeScriptOverloadSignaturesKeepImplementationSymbolIDStable(t *testing.T) {
 	bareID := func(t *testing.T, path, src string) []string {
 		t.Helper()
-		entities, _, status := TreeSitterParser{}.ParseWithStatus(path, src)
+		_, _, status := fixtureParser{}.ParseWithStatus(path, src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
 		var bare []string
-		for _, symbol := range entitySymbols("local/tsrepo", path, "TypeScript", entities) {
+		for _, symbol := range fixtureCoreSymbols(t, "local/tsrepo", path, src) {
 			if !strings.Contains(symbol.ID, "#sig:") {
 				bare = append(bare, symbol.ID)
 			}
@@ -422,82 +396,6 @@ func TestTypeScriptOverloadedImportedCallResolvesToImplementation(t *testing.T) 
 			}
 			if call.ToID != wantTarget {
 				t.Errorf("call target = %s, want the implementation %s", call.ToID, wantTarget)
-			}
-		})
-	}
-}
-
-// The overload collapse must never resolve a call the tool cannot actually
-// resolve, so its guard is pinned directly: only a set that is one
-// implementation plus its OWN bodyless declarations collapses. Everything else
-// — two real definitions, candidates in different files or under different
-// qualified names, a set with no implementation at all — stays ambiguous and
-// takes the existing downgrade.
-func TestBodylessOverloadImplementationRefusesGenuineAmbiguity(t *testing.T) {
-	target := func(file, qualified, kind string, bodyless bool) resolvedCallTarget {
-		return resolvedCallTarget{
-			SymbolRecord: SymbolRecord{
-				ID:       file + ":" + qualified + ":" + kind + map[bool]string{true: ":decl", false: ":def"}[bodyless],
-				FilePath: file, QualifiedName: qualified, Name: qualified, Kind: kind,
-				Language: "TypeScript", bodyless: bodyless,
-			},
-			Confidence: 0.86, Resolution: "import_resolved",
-		}
-	}
-	for _, testCase := range []struct {
-		name    string
-		targets []resolvedCallTarget
-		want    string // "" means: refuse to collapse
-	}{{
-		name: "overload set collapses to the implementation",
-		targets: []resolvedCallTarget{
-			target("a.ts", "renderList", "function", true),
-			target("a.ts", "renderList", "function", true),
-			target("a.ts", "renderList", "function", false),
-		},
-		want: "a.ts:renderList:function:def",
-	}, {
-		name: "two real definitions stay ambiguous",
-		targets: []resolvedCallTarget{
-			target("a.ts", "renderList", "function", false),
-			target("a.ts", "renderList", "function", false),
-		},
-	}, {
-		name: "declarations with no implementation stay ambiguous",
-		targets: []resolvedCallTarget{
-			target("a.d.ts", "amb", "function", true),
-			target("a.d.ts", "amb", "function", true),
-		},
-	}, {
-		name: "candidates in different files stay ambiguous",
-		targets: []resolvedCallTarget{
-			target("a.ts", "renderList", "function", true),
-			target("b.ts", "renderList", "function", false),
-		},
-	}, {
-		name: "candidates under different qualified names stay ambiguous",
-		targets: []resolvedCallTarget{
-			target("a.ts", "Worker.run", "method", true),
-			target("a.ts", "Other.run", "method", false),
-		},
-	}} {
-		t.Run(testCase.name, func(t *testing.T) {
-			got, ok := bodylessOverloadImplementation(testCase.targets)
-			if testCase.want == "" {
-				if ok {
-					t.Fatalf("collapsed to %s; must stay ambiguous", got.ID)
-				}
-				return
-			}
-			if !ok {
-				t.Fatalf("refused to collapse; want %s", testCase.want)
-			}
-			if got.ID != testCase.want {
-				t.Errorf("collapsed to %s, want %s", got.ID, testCase.want)
-			}
-			if got.Resolution != "import_resolved" || got.Confidence != 0.86 {
-				t.Errorf("target = %s conf %.2f, want the original import_resolved/0.86",
-					got.Resolution, got.Confidence)
 			}
 		})
 	}

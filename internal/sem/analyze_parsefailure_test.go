@@ -158,7 +158,7 @@ func TestAnalyzeGitRange_PartialRecoveryKeepsDiffWithWarning(t *testing.T) {
 	// Guard the fixture: the corruption must actually yield a partial recovery
 	// (ParseError with a non-empty entity set) on this parser, or the test
 	// would silently exercise the wrong branch.
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("svc.ts", pfPartialHeadTS)
+	entities, _, status := fixtureParser{}.ParseWithStatus("svc.ts", pfPartialHeadTS)
 	if !status.ParseError || len(entities) == 0 {
 		t.Fatalf("fixture must parse as partial recovery, got ParseError=%v entities=%#v", status.ParseError, entities)
 	}

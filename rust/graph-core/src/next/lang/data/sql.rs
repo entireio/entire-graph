@@ -838,3 +838,37 @@ fn mask_constraints(masked: &mut [u8], search: &[u8]) {
         replacement(&mut masked[start..end], b"constraint_dummy text");
     }
 }
+
+#[cfg(test)]
+mod call_tests {
+    use super::calls;
+
+    #[test]
+    fn preserve_routine_bodies_and_hide_their_literals() {
+        for sql in [
+            "CREATE FUNCTION run() RETURNS int AS $f$ SELECT $$fake()$$, real() $f$ LANGUAGE SQL;",
+            "CREATE FUNCTION run() RETURNS int AS 'SELECT ''fake()'', real()' LANGUAGE SQL;",
+            "DO LANGUAGE plpgsql $$ BEGIN /* fake() */ PERFORM real(); END $$;",
+            "DO $$ BEGIN /* fake() */ PERFORM real(); END $$;",
+            "SELECT real(), 'fake()é",
+        ] {
+            let code = calls(sql);
+            assert_eq!(code.len(), sql.len());
+            assert!(
+                code.contains("real()") && !code.contains("fake()"),
+                "{code}"
+            );
+        }
+    }
+}
+
+#[test]
+fn valid_postgres_tokens_survive_dialect_recovery() {
+    for src in [
+        "CREATE VIEW v AS SELECT\n go\n FROM t;",
+        "CREATE VIEW v AS SELECT items [idx] FROM t;",
+        "CREATE VIEW v AS SELECT cardinality(ARRAY [foo]) FROM t;",
+    ] {
+        assert_eq!(prepare(src.as_bytes()).masked, src.as_bytes(), "{src}");
+    }
+}

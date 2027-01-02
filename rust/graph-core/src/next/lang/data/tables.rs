@@ -108,6 +108,60 @@ fn reference_timeout(path: &str) -> Diagnostic {
     failure
 }
 
+fn project_values<N: Copy>(
+    root: N,
+    masked: &mut [u8],
+    has_error: impl Fn(N) -> bool,
+    children: impl Fn(N) -> Vec<N>,
+    token: impl Fn(N) -> (&'static [u8], usize, usize),
+) -> bool {
+    if !has_error(root) {
+        return false;
+    }
+    // Recovery can split adjacent CTEs across nested error nodes. Walk
+    // those nodes in source order, keeping valid subtrees opaque.
+    let mut tokens = Vec::new();
+    let mut todo = vec![root];
+    while let Some(node) = todo.pop() {
+        let (kind, start, end) = token(node);
+        if has_error(node) {
+            let parts = children(node);
+            if !parts.is_empty() {
+                todo.extend(parts.into_iter().rev());
+                continue;
+            }
+        }
+        if !matches!(kind, b"comment" | b"marginalia") {
+            tokens.push((kind, start, end));
+        }
+    }
+    let mut changed = false;
+    let mut in_with = false;
+    for (i, &(kind, _, _)) in tokens.iter().enumerate() {
+        match kind {
+            b"keyword_with" => in_with = true,
+            b";" => in_with = false,
+            b"keyword_as" if in_with => {
+                let span = match &tokens[i + 1..] {
+                    [(b"(", _, _), (b"ERROR", start, end), (b"(", _, _), ..] => *start..*end,
+                    [(b"(", _, start), (b"(", end, _), ..] => *start..*end,
+                    _ => continue,
+                };
+                let Some(bytes) = masked.get_mut(span) else {
+                    continue;
+                };
+                if bytes.trim_ascii().eq_ignore_ascii_case(b"values") {
+                    let start = bytes.len() - bytes.trim_ascii_start().len();
+                    bytes[start..start + 6].copy_from_slice(b"SELECT");
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
 pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Diagnostic> {
     let mut src = without_copy_data(&f.content);
     for s in f.symbols.iter().filter(|s| s.kind == "function") {
@@ -118,41 +172,41 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
     let mut parser = Parser::new(unsafe { tree_sitter_sql() });
     // Parse the identifier-masked copy; names are read from src.
     let mut masked = src.clone();
-    if crate::next::use_family("SQL") {
-        let code = scan(&src, Mask::Literals);
-        // The ON table is a dependency even for a trigger whose body
-        // mentions only another table. Its header is absent from the DML tree.
-        let (mut cursor, mut line) = (0, 1);
-        dialects::sqlite_schema(&code, &mut masked, |_, _, _, table| {
-            line += src[cursor..table.start]
-                .iter()
-                .filter(|b| **b == b'\n')
-                .count();
-            cursor = table.start;
-            let Ok(name) = std::str::from_utf8(&src[table]) else {
-                return;
-            };
-            let name = if name.starts_with('"') {
-                name[1..name.len() - 1].replace("\"\"", "\"")
-            } else {
-                name.to_ascii_lowercase()
-            };
-            visit(Site {
-                offset: cursor,
-                line,
-                table: vec![name],
-                kind: "sql_trigger_table",
-                alter: None,
-            });
+
+    let code = scan(&src, Mask::Literals);
+    // The ON table is a dependency even for a trigger whose body
+    // mentions only another table. Its header is absent from the DML tree.
+    let (mut cursor, mut line) = (0, 1);
+    dialects::sqlite_schema(&code, &mut masked, |_, _, _, table| {
+        line += src[cursor..table.start]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count();
+        cursor = table.start;
+        let Ok(name) = std::str::from_utf8(&src[table]) else {
+            return;
+        };
+        let name = if name.starts_with('"') {
+            name[1..name.len() - 1].replace("\"\"", "\"")
+        } else {
+            name.to_ascii_lowercase()
+        };
+        visit(Site {
+            offset: cursor,
+            line,
+            table: vec![name],
+            kind: "sql_trigger_table",
+            alter: None,
         });
-    }
+    });
+
     if !masked.is_ascii() {
         crate::syntax::mask::identifiers(&mut masked, crate::syntax::mask::Names::Sql);
     }
     let Some(tree) = parser.parse(&masked) else {
         return Err(reference_timeout(&f.path));
     };
-    let tree = if graph_core::project_sql_values(
+    let tree = if project_values(
         unsafe { ts_tree_root_node(tree.0) },
         &mut masked,
         Node::has_error,
@@ -246,4 +300,30 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reference_timeout_identifies_the_missing_dependencies() {
+        let d = reference_timeout("schema.sql");
+        assert_eq!(d.file_path, "schema.sql");
+        assert_eq!(d.language, "SQL");
+        assert_eq!(d.code, "E_PARSE_TIMEOUT");
+        assert_eq!(d.effect_scope, "file");
+        assert!(d.effect_on_semantic_completeness.contains("dependencies"));
+    }
+
+    #[test]
+    fn unfinished_body_is_hidden_and_plain_sql_is_preserved() {
+        let mut broken = b"CREATE FUNCTION f() RETURNS int AS $$ SELECT * FROM phantom;".to_vec();
+        project_routine(&mut broken);
+        assert!(broken.trim_ascii().is_empty());
+        let sql = b"BEGIN ATOMIC SELECT id FROM items; END";
+        let mut block = sql.to_vec();
+        project_routine(&mut block);
+        assert_eq!(&block, sql);
+    }
 }

@@ -79,7 +79,7 @@ func TestFunctionValueBindingIsOneSymbol(t *testing.T) {
 		testCase := testCase
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			entities, _ := TreeSitterParser{}.Parse(testCase.path, testCase.source)
+			entities, _ := fixtureParser{}.Parse(testCase.path, testCase.source)
 			matches := make([]Entity, 0, 2)
 			for _, entity := range entities {
 				if entity.Name == testCase.symbol {
@@ -111,7 +111,7 @@ func TestFunctionValueBindingIsOneSymbol(t *testing.T) {
 func TestExportedNonFunctionVariableSurvives(t *testing.T) {
 	t.Parallel()
 	source := "export const fn = () => 1;\n\nexport const LIMIT = 42;\n"
-	entities, _ := TreeSitterParser{}.Parse("consts.ts", source)
+	entities, _ := fixtureParser{}.Parse("consts.ts", source)
 	var limit *Entity
 	for index := range entities {
 		if entities[index].Name == "LIMIT" {
@@ -126,166 +126,6 @@ func TestExportedNonFunctionVariableSurvives(t *testing.T) {
 	}
 	if limit.StartLine != 3 {
 		t.Fatalf("LIMIT start line = %d, want 3", limit.StartLine)
-	}
-}
-
-// TestJavascriptExportedVariableEntityLines pins the regex recovery pass directly: its
-// leading indentation match must not be allowed to consume the newline of a preceding blank
-// line, which is what made every reported line number one too high.
-func TestJavascriptExportedVariableEntityLines(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name   string
-		source string
-		want   map[string]int
-	}{
-		{
-			name:   "blank line before declaration",
-			source: "const a = 1;\n\nexport const target = 5;\n",
-			want:   map[string]int{"target": 3},
-		},
-		{
-			name:   "several blank lines before declaration",
-			source: "const a = 1;\n\n\n\nexport const target = 5;\n",
-			want:   map[string]int{"target": 5},
-		},
-		{
-			name:   "indented declaration keeps its own line",
-			source: "const a = 1;\n\n  export const target = 5;\n",
-			want:   map[string]int{"target": 3},
-		},
-		{
-			name:   "trailing whitespace line before declaration",
-			source: "const a = 1;\n   \nexport const target = 5;\n",
-			want:   map[string]int{"target": 3},
-		},
-		{
-			name:   "consecutive declarations",
-			source: "export const one = 1;\n\nexport const two = 2;\n\nexport const three = 3;\n",
-			want:   map[string]int{"one": 1, "two": 3, "three": 5},
-		},
-	}
-	for _, testCase := range cases {
-		testCase := testCase
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			entities := javascriptExportedVariableEntities(testCase.source, nil)
-			got := make(map[string]int, len(entities))
-			for _, entity := range entities {
-				if entity.StartLine != entity.EndLine {
-					t.Fatalf("%q span = %d-%d, want a single line",
-						entity.Name, entity.StartLine, entity.EndLine)
-				}
-				got[entity.Name] = entity.StartLine
-			}
-			if len(got) != len(testCase.want) {
-				t.Fatalf("names = %v, want %v", got, testCase.want)
-			}
-			for name, line := range testCase.want {
-				if got[name] != line {
-					t.Fatalf("%q start line = %d, want %d", name, got[name], line)
-				}
-			}
-		})
-	}
-}
-
-func TestCollapseFunctionValueBindings(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name  string
-		input []Entity
-		want  []string
-	}{
-		{
-			name: "binding one line above its function collapses",
-			input: []Entity{
-				{Kind: "variable", Name: "f", StartLine: 4, EndLine: 4},
-				{Kind: "function", Name: "f", StartLine: 5, EndLine: 9, Signature: "f = () =>"},
-			},
-			want: []string{"function:f:5-9"},
-		},
-		{
-			name: "binding on the function's own line collapses",
-			input: []Entity{
-				{Kind: "variable", Name: "f", StartLine: 5, EndLine: 5},
-				{Kind: "function", Name: "f", StartLine: 5, EndLine: 5, Signature: "f = () =>"},
-			},
-			want: []string{"function:f:5-5"},
-		},
-		{
-			name: "binding inside the function body collapses",
-			input: []Entity{
-				{Kind: "function", Name: "f", StartLine: 5, EndLine: 9, Signature: "f = () =>"},
-				{Kind: "constant", Name: "f", StartLine: 7, EndLine: 7},
-			},
-			want: []string{"function:f:5-9"},
-		},
-		{
-			name: "unrelated same-name variable elsewhere survives",
-			input: []Entity{
-				{Kind: "function", Name: "f", StartLine: 5, EndLine: 9, Signature: "f = () =>"},
-				{Kind: "variable", Name: "f", StartLine: 40, EndLine: 40},
-			},
-			want: []string{"function:f:5-9", "variable:f:40-40"},
-		},
-		{
-			name: "different names never collapse",
-			input: []Entity{
-				{Kind: "variable", Name: "g", StartLine: 4, EndLine: 4},
-				{Kind: "function", Name: "f", StartLine: 5, EndLine: 9},
-			},
-			want: []string{"variable:g:4-4", "function:f:5-9"},
-		},
-		{
-			name: "qualified names keep scopes apart",
-			input: []Entity{
-				{Kind: "variable", Name: "Outer.f", StartLine: 4, EndLine: 4},
-				{Kind: "function", Name: "f", StartLine: 5, EndLine: 9},
-			},
-			want: []string{"variable:Outer.f:4-4", "function:f:5-9"},
-		},
-		{
-			name: "class value binding is not collapsed",
-			input: []Entity{
-				{Kind: "variable", Name: "S", StartLine: 5, EndLine: 5},
-				{Kind: "class", Name: "S", StartLine: 5, EndLine: 9},
-			},
-			want: []string{"variable:S:5-5", "class:S:5-9"},
-		},
-		{
-			name: "field with a method of the same name is untouched",
-			input: []Entity{
-				{Kind: "field", Name: "A.run", StartLine: 5, EndLine: 5},
-				{Kind: "method", Name: "A.run", StartLine: 5, EndLine: 9},
-			},
-			want: []string{"field:A.run:5-5", "method:A.run:5-9"},
-		},
-		{
-			name:  "no bindings is a no-op",
-			input: []Entity{{Kind: "function", Name: "f", StartLine: 1, EndLine: 2}},
-			want:  []string{"function:f:1-2"},
-		},
-	}
-	for _, testCase := range cases {
-		testCase := testCase
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			got := collapseFunctionValueBindings(append([]Entity(nil), testCase.input...))
-			keys := make([]string, 0, len(got))
-			for _, entity := range got {
-				keys = append(keys, fmt.Sprintf("%s:%s:%d-%d",
-					entity.Kind, entity.Name, entity.StartLine, entity.EndLine))
-			}
-			if len(keys) != len(testCase.want) {
-				t.Fatalf("entities = %v, want %v", keys, testCase.want)
-			}
-			for index := range keys {
-				if keys[index] != testCase.want[index] {
-					t.Fatalf("entities = %v, want %v", keys, testCase.want)
-				}
-			}
-		})
 	}
 }
 
@@ -314,7 +154,7 @@ func TestFunctionValueBindingLanguageSurvey(t *testing.T) {
 		testCase := testCase
 		t.Run(testCase.path, func(t *testing.T) {
 			t.Parallel()
-			entities, _ := TreeSitterParser{}.Parse(testCase.path, testCase.source)
+			entities, _ := fixtureParser{}.Parse(testCase.path, testCase.source)
 			count := 0
 			for _, entity := range entities {
 				if entity.Name == testCase.symbol {
@@ -345,7 +185,7 @@ func describeEntities(entities []Entity) string {
 // `Widget.render()` inherited the class scope and was emitted as the method
 // `Widget.handler` — a symbol naming a member the class does not have. It then
 // shared a base compound-v1 ID with the real `Widget.handler`, so the
-// disambiguation branch in entitySymbols fired for BOTH and the real method's
+// disambiguation branch in the core fired for BOTH and the real method's
 // published ID moved during an ordinary edit to an unrelated method body:
 //
 //	before: local/r:JavaScript:widget.js:method:Widget.handler
@@ -371,11 +211,11 @@ func TestJavaScriptNestedCallableIsNotAClassMember(t *testing.T) {
 
 	symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 		t.Helper()
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("widget.js", src)
+		_, _, status := fixtureParser{}.ParseWithStatus("widget.js", src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
-		return entitySymbols("local/r", "widget.js", "JavaScript", entities)
+		return fixtureCoreSymbols(t, "local/r", "widget.js", src)
 	}
 
 	// Control: with no nested callable the class member owns the bare ID.
@@ -475,7 +315,7 @@ func TestJavaScriptNestedCallableIsNotAClassMember(t *testing.T) {
 // original defect (it names a member the class does not have). Dropping the
 // qualification entirely is a second defect wearing the first one's clothes:
 // `helper` in `A.m` and `helper` in `B.m` then share the base ID
-// local/r:JavaScript:w.js:function:helper, so entitySymbols' disambiguation
+// local/r:JavaScript:w.js:function:helper, so symbol disambiguation
 // fires for BOTH and the one that existed first moves
 //
 //	before: local/r:JavaScript:w.js:function:helper
@@ -536,11 +376,11 @@ func TestNestedCallableIDSurvivesAnUnrelatedClass(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			idOfAHelper := func(t *testing.T, src string) string {
 				t.Helper()
-				entities, _, status := TreeSitterParser{}.ParseWithStatus(testCase.path, src)
+				_, _, status := fixtureParser{}.ParseWithStatus(testCase.path, src)
 				if status.ParseError {
 					t.Fatalf("unexpected parse error: %s", status.Detail)
 				}
-				symbols := entitySymbols("local/r", testCase.path, testCase.language, entities)
+				symbols := fixtureCoreSymbols(t, "local/r", testCase.path, src)
 				var found []SymbolRecord
 				for _, symbol := range symbols {
 					if symbol.Name == "helper" && symbol.StartLine <= 4 {
@@ -652,11 +492,11 @@ func TestNestedCallableInsideAnUnqualifiedCallableKeepsTheEnclosingScope(t *test
 		t.Run(testCase.name, func(t *testing.T) {
 			symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 				t.Helper()
-				entities, _, status := TreeSitterParser{}.ParseWithStatus(testCase.path, src)
+				_, _, status := fixtureParser{}.ParseWithStatus(testCase.path, src)
 				if status.ParseError {
 					t.Fatalf("unexpected parse error: %s", status.Detail)
 				}
-				return entitySymbols("local/r", testCase.path, testCase.language, entities)
+				return fixtureCoreSymbols(t, "local/r", testCase.path, src)
 			}
 			// Class A occupies the first nine lines in both sources, so a helper
 			// declared there is the one whose ID must not move.
@@ -715,11 +555,11 @@ func TestNestedCallableInsideAnUnqualifiedCallableKeepsTheEnclosingScope(t *test
 func TestNestedCallableQualificationOnlyReplacesATypeScope(t *testing.T) {
 	symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 		t.Helper()
-		entities, _, status := TreeSitterParser{}.ParseWithStatus("w.js", src)
+		_, _, status := fixtureParser{}.ParseWithStatus("w.js", src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
-		return entitySymbols("local/r", "w.js", "JavaScript", entities)
+		return fixtureCoreSymbols(t, "local/r", "w.js", src)
 	}
 
 	// A callable nested in a TOP-LEVEL function never carried a type scope, so
@@ -828,27 +668,6 @@ func TestNestedCallableQualificationOnlyReplacesATypeScope(t *testing.T) {
 //   - Go and C# never reach the shape: a Go closure is a `:=` binding and a C#
 //     local function emits no symbol at all.
 func TestNestedCallableScopeResetIsGatedByLanguage(t *testing.T) {
-	for _, testCase := range []struct {
-		language string
-		want     bool
-	}{
-		{"JavaScript", true},
-		{"TypeScript", true},
-		{"Python", true},
-		{"Swift", true},
-		{"Kotlin", true},
-		{"Rust", true},
-		{"PHP", true},
-		{"Java", false},
-		{"Ruby", false},
-		{"Go", false},
-		{"C#", false},
-	} {
-		if got := functionLocalScopeResets(testCase.language); got != testCase.want {
-			t.Errorf("functionLocalScopeResets(%q) = %v, want %v", testCase.language, got, testCase.want)
-		}
-	}
-
 	// Behavioural half, Ruby: a helper defined inside a method keeps the class
 	// qualification, because in Ruby that member genuinely comes into being.
 	const rubySrc = "class C\n" +
@@ -859,7 +678,7 @@ func TestNestedCallableScopeResetIsGatedByLanguage(t *testing.T) {
 		"    helper(1)\n" +
 		"  end\n" +
 		"end\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("c.rb", rubySrc)
+	entities, _, status := fixtureParser{}.ParseWithStatus("c.rb", rubySrc)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
@@ -891,11 +710,11 @@ func TestStaticBlockCallbackKeepsClassScope(t *testing.T) {
 			const classB = "class B { static { const cb = () => { function helper() {} }; } }\n"
 			parse := func(src string) []SymbolRecord {
 				t.Helper()
-				entities, _, status := TreeSitterParser{}.ParseWithStatus(tc.path, src)
+				_, _, status := fixtureParser{}.ParseWithStatus(tc.path, src)
 				if status.ParseError {
 					t.Fatalf("parse error: %s", status.Detail)
 				}
-				return entitySymbols("local/r", tc.path, tc.language, entities)
+				return fixtureCoreSymbols(t, "local/r", tc.path, src)
 			}
 			var before string
 			for _, src := range []string{classA, classA + classB} {
@@ -936,11 +755,11 @@ func TestAnonymousClassCallableHelpersAreLocalFunctions(t *testing.T) {
 			"static { (() => { function helper() {} })(); }",
 		} {
 			t.Run(tc.language+"/"+body, func(t *testing.T) {
-				entities, _, status := TreeSitterParser{}.ParseWithStatus(tc.path, "class A { helper() {} "+body+" }")
+				_, _, status := fixtureParser{}.ParseWithStatus(tc.path, "class A { helper() {} "+body+" }")
 				if status.ParseError {
 					t.Fatalf("parse error: %s", status.Detail)
 				}
-				symbols := entitySymbols("local/r", tc.path, tc.language, entities)
+				symbols := fixtureCoreSymbols(t, "local/r", tc.path, "class A { helper() {} "+body+" }")
 				prefix := "local/r:" + tc.language + ":" + tc.path + ":"
 				method, local := false, false
 				wantLocal := prefix + "function:A.helper"

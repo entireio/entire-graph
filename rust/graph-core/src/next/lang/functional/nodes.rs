@@ -70,9 +70,6 @@ fn haskell_adjacent(n: Node, next: bool) -> Option<Node> {
 // Prefix signatures and infix equations have different grammar shapes.
 // Use the operator token for both, including a backticked variable.
 fn haskell_binder(n: Node) -> Option<Node> {
-    if !crate::next::use_family("Haskell") {
-        return n.field(b"name");
-    }
     let id = n.field(b"name").or_else(|| {
         if n.ty() != b"function" {
             return None;
@@ -110,7 +107,7 @@ fn ocaml(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
         // `let () = main ()` and `let _ = f ()` bind no name: they are
         // top-level code, not declarations.
         b"value_definition" if !ocaml_binds_name(n, src) => return None,
-        b"value_definition" if crate::next::use_family("OCaml") => {
+        b"value_definition" => {
             // Attribute payloads can contain value names before the binder,
             // for example let[@inline never] exchange r v = ...
             if let Some(pattern) = n

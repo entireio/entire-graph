@@ -100,7 +100,7 @@ fn clojure(n: Node, src: &[u8], _local: bool) -> Option<(Kind, &[u8])> {
                 b"defprotocol" | b"definterface" => Interface,
                 _ => return None,
             };
-            if crate::next::use_family("Clojure") && clojure_data(n, src) {
+            if clojure_data(n, src) {
                 return None;
             }
             Some((kind, clojure_symbol(*values.get(1)?, src)?))

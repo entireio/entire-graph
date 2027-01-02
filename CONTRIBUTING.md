@@ -26,8 +26,8 @@ external contributions are a meaningful share of what lands here.
   installing MinGW-w64 before the repository compiles at all.
 - **Stable Rust, Cargo, a C++ compiler and Python 3.9 or later.** The
   [Rust engine guide](docs/rust-engine.md) covers native builds and goldens.
-  Make parser and resolution changes in `rust/graph-core`. The Go engine
-  is frozen for explicit rollback.
+  Make parser and resolution changes in `rust/graph-core`. The Go host
+  handles input, commands, storage and caching.
 - **Git 2.36 or later** on `PATH`, which is also the runtime requirement.
 
 ```sh

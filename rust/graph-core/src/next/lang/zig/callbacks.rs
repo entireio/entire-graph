@@ -88,7 +88,6 @@ fn local_methods(body: Node, src: &[u8]) -> LocalMethods<'_> {
 
 pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     let src = view.src;
-    let typed = crate::next::use_family("Zig");
     if view.root.has_error()
         || (!src.windows(7).any(|s| s == b"anytype") && !src.windows(8).any(|s| s == b"comptime"))
     {
@@ -120,8 +119,7 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
         for (pos, p) in params.iter().enumerate() {
             if !p.field(b"type").is_some_and(|ty| {
                 ty.text(src) == b"anytype"
-                    || (typed
-                        && ty.ty() == b"function_signature"
+                    || (ty.ty() == b"function_signature"
                         && p.all_children().iter().any(|n| n.ty() == b"comptime"))
             }) {
                 continue;
@@ -155,11 +153,7 @@ pub(super) fn collect(view: &View, parsed: &mut Parsed) {
     }
     let mut seen = HashSet::new();
     for body in bodies {
-        let methods = if typed {
-            local_methods(body, src)
-        } else {
-            LocalMethods::default()
-        };
+        let methods = local_methods(body, src);
         calls(body, |site, head, args| {
             let Some(generic) = functions.get(head.text(src)) else {
                 return;

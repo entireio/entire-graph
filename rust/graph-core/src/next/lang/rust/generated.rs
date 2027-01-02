@@ -167,7 +167,7 @@ fn helper_calls(
 
 pub(super) fn declarations(language: &str, view: &View<'_>, parsed: &mut Parsed) {
     let src = view.src;
-    if !crate::next::use_family(language)
+    if !crate::next::registered(language)
         || view.root.has_error()
         || !src.windows(11).any(|w| w == b"macro_rules")
     {
@@ -372,7 +372,7 @@ fn macro_declarations_follow_the_source_family_in_mixed_snapshots() {
     );
     for (language, name) in [("Rust", "rust_generated"), ("Rattle", "rattle_generated")] {
         let file = inv.files.iter().find(|f| f.language == language).unwrap();
-        let enabled = crate::next::use_family(language);
+        let enabled = crate::next::registered(language);
         assert_eq!(
             file.symbols.iter().any(|s| s.name == name),
             enabled,

@@ -6,9 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	sitter "github.com/smacker/go-tree-sitter"
-	"github.com/smacker/go-tree-sitter/c"
-
 	"github.com/entireio/entire-graph/internal/identity"
 )
 
@@ -55,7 +52,7 @@ func TestParserNameLineIsTheNameToken(t *testing.T) {
 		{"protobuf-synthetic-offset", "a/x.proto", "service S {\n  rpc Run(Req) returns (Res);\n}\n", "Run", "rpc", 2},
 	}
 	for _, c := range cases {
-		entities, _ := TreeSitterParser{}.Parse(c.path, c.src)
+		entities, _ := fixtureParser{}.Parse(c.path, c.src)
 		var got []string
 		matched := false
 		for _, entity := range entities {
@@ -63,7 +60,7 @@ func TestParserNameLineIsTheNameToken(t *testing.T) {
 				continue
 			}
 			matched = true
-			if line := entityNameLineWithin(entity); line != c.want {
+			if line := entity.nameLine; line != c.want {
 				t.Errorf("%s: %s %s name line = %d (start %d); want %d", c.name, entity.Kind, entity.Name, line, entity.StartLine, c.want)
 			}
 		}
@@ -72,26 +69,6 @@ func TestParserNameLineIsTheNameToken(t *testing.T) {
 				got = append(got, entity.Kind+" "+entity.Name)
 			}
 			t.Errorf("%s: no %q entity among %v", c.name, c.symbol, got)
-		}
-	}
-}
-
-// A name line outside the symbol's own span is parse-metadata disagreement, not a name line.
-func TestEntityNameLineWithinSpan(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		entity Entity
-		want   int
-	}{
-		{Entity{StartLine: 3, EndLine: 9, nameLine: 5}, 5},
-		{Entity{StartLine: 3, EndLine: 9, nameLine: 3}, 3},
-		{Entity{StartLine: 3, EndLine: 9, nameLine: 9}, 9},
-		{Entity{StartLine: 3, EndLine: 9, nameLine: 2}, 0},
-		{Entity{StartLine: 3, EndLine: 9, nameLine: 10}, 0},
-		{Entity{StartLine: 3, EndLine: 9}, 0},
-	} {
-		if got := entityNameLineWithin(c.entity); got != c.want {
-			t.Errorf("%+v: %d, want %d", c.entity, got, c.want)
 		}
 	}
 }
@@ -326,30 +303,6 @@ func TestSyntheticSymbolsNameLines(t *testing.T) {
 			names = append(names, symbol.Kind+" "+symbol.Name)
 		}
 		t.Fatalf("fixture produced %d routes, %d tools: %v", routes, tools, names)
-	}
-}
-
-// A C-family declaration whose declarators do not bind the name has no name line, whatever else
-// in it is spelled like the name: here a struct tag in the return type spells `other`, and the
-// only binding is `item`.
-func TestNameLineUnboundDeclaratorIsUnknown(t *testing.T) {
-	t.Parallel()
-	src := []byte("struct other\nitem(void) {\n  return (struct other){0};\n}\n")
-	parser := sitter.NewParser()
-	parser.SetLanguage(c.GetLanguage())
-	tree, err := parser.ParseCtx(t.Context(), nil, src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	function := tree.RootNode().NamedChild(0)
-	if function.Type() != "function_definition" {
-		t.Fatalf("fixture parsed as %s", function.Type())
-	}
-	if got := declarationNameLine(function, src, "item"); got != 2 {
-		t.Fatalf("control: item's name line %d, want 2", got)
-	}
-	if got := declarationNameLine(function, src, "other"); got != 0 {
-		t.Fatalf("a name no declarator binds got line %d from its spelling in the type", got)
 	}
 }
 

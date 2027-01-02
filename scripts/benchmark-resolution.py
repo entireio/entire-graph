@@ -14,7 +14,7 @@ BINARY = ROOT / ("entire-graph.exe" if os.name == "nt" else "entire-graph")
 
 
 def index(cache, workers, commit):
-    env = dict(os.environ, GOMAXPROCS=str(workers), ENTIRE_GRAPH_ENGINE="rust")
+    env = dict(os.environ, GOMAXPROCS=str(workers))
     env.pop("ENTIRE_GRAPH_RUST_BINARY", None)
     result = json.loads(subprocess.check_output([
         BINARY, "index", "--repo", ROOT, "--head", "--profile", "full",

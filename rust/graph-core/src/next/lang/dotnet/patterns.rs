@@ -71,3 +71,36 @@ pub(super) fn declares(n: Node) -> Vec<Node> {
 pub(super) fn arm(n: Node) -> bool {
     matches!(n.ty(), b"switch_expression_arm" | b"query_expression")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_form_declares_its_variables() {
+        let src = "class C { object Q(int[] xs, int[] ys) => from S in xs let T = S join U in ys on S equals U into V group S by T into W select W;\n void M(object o, (int, int) t) {\n if (o is int A) {}\n if (o is Point { X: 1 } B) {}\n if (o is Point { X: 1 }) {}\n if (o is var D) {}\n if (o is (int E, var F)) {}\n Try(out var G);\n Try(out int H);\n var (I, (J, _)) = t;\n (var K, int L) = t;\n var r = o switch { int N => N, Point { X: var P } => P, _ => 0 };\n foreach (var (Q, R) in xs) {}\n} }";
+        let file = File {
+            path: "a.cs".into(),
+            language: "C#".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let tree = local_bindings::tree(&file, None).unwrap();
+        let mut names = Vec::new();
+        let mut stack = vec![unsafe { ts_tree_root_node(tree.0) }];
+        while let Some(n) = stack.pop() {
+            names.extend(
+                declares(n)
+                    .into_iter()
+                    .map(|d| src[d.start()..d.end()].to_string()),
+            );
+            stack.extend(n.children());
+        }
+        names.sort();
+        let want = [
+            "A", "B", "D", "E", "F", "G", "H", "I", "J", "K", "L", "N", "P", "Q", "R", "S", "T",
+            "U", "V", "W",
+        ];
+        assert_eq!(names, want);
+    }
+}

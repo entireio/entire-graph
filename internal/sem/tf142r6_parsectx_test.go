@@ -25,7 +25,6 @@ import (
 // TestCheckoutScopeLookupHonorsCallerCancellation and
 // TestRecordsCacheLoadHonorsCallerCancellation verify the cache call paths.
 var unbudgetedParseAllowlist = map[string]string{
-	"parser.go.ParseWithStatus":                "return TreeSitterParser{}.ParseWithStatusCtx(context.Background(), path, content)",
 	"search_cache.go.cacheCheckoutScope":       "ctx := context.Background()",
 	"search_cache.go.bindCachedSearchSnapshot": "ctx := context.Background()", // the post-load chain, shared by the full and focused loads
 	// The sidecar read main factored out of loadCachedSearchSnapshot. Like

@@ -11,53 +11,45 @@ func TestVerilogEngineRouting(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "main.v", "module main\nfn main() { println('module chip; endmodule') }\n")
 	writeFile(t, repo, "chip.v", "module chip; endmodule\n")
-	for _, engine := range []string{"", "rust", "go"} {
-		t.Run(engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-			rust := engine != "go"
-			for _, ext := range []string{".sv", ".SVH", ".vh"} {
-				if Supported("chip"+ext) != rust {
-					t.Fatalf("unexpected support for %s", ext)
-				}
-			}
-			caps := Capabilities()
-			if enabled, present := caps.OptionalLocalOnlyFeatures["rust_verilog"]; enabled != rust || present != rust {
-				t.Fatalf("rust_verilog enabled=%v present=%v for %s", enabled, present, engine)
-			}
-			for _, lang := range []string{"Verilog", "SystemVerilog"} {
-				var want []string
-				if rust {
-					want = []string{"CALLS", "CONSTRUCTS", "CONTAINS", "DEFINES", "EXTENDS", "IMPORTS"}
-					if lang == "SystemVerilog" {
-						want = append(want, "USES_TYPE")
-					}
-				}
-				if got := caps.RelationSupportByLanguage[lang]; !slices.Equal(got, want) {
-					t.Errorf("%s relations = %v, want %v", lang, got, want)
-				}
-				if slices.Contains(caps.SemanticLanguages, lang) != rust {
-					t.Fatalf("incorrect tier for %s", lang)
-				}
-			}
-			snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(snapshot.Symbols) != 2 {
-				t.Fatalf("symbols: %#v", snapshot.Symbols)
-			}
-			for _, s := range snapshot.Symbols {
-				if rust && s.FilePath == "chip.v" {
-					if s.Language != "Verilog" || s.Kind != "module" || s.Name != "chip" {
-						t.Fatalf("incorrect Verilog symbol: %+v", s)
-					}
-				} else if s.Language != "V" || s.Kind != "document" {
-					t.Fatalf("incorrect V inventory: %+v", s)
-				}
-			}
-		})
+	const rust = true
+	for _, ext := range []string{".sv", ".SVH", ".vh"} {
+		if Supported("chip"+ext) != rust {
+			t.Fatalf("unexpected support for %s", ext)
+		}
 	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	caps := Capabilities()
+	if enabled, present := caps.OptionalLocalOnlyFeatures["rust_verilog"]; enabled != rust || present != rust {
+		t.Fatalf("rust_verilog enabled=%v present=%v for %s", enabled, present, "rust")
+	}
+	for _, lang := range []string{"Verilog", "SystemVerilog"} {
+		want := []string{"CALLS", "CONSTRUCTS", "CONTAINS", "DEFINES", "EXTENDS", "IMPORTS"}
+		if lang == "SystemVerilog" {
+			want = append(want, "USES_TYPE")
+		}
+		if got := caps.RelationSupportByLanguage[lang]; !slices.Equal(got, want) {
+			t.Errorf("%s relations = %v, want %v", lang, got, want)
+		}
+		if slices.Contains(caps.SemanticLanguages, lang) != rust {
+			t.Fatalf("incorrect tier for %s", lang)
+		}
+	}
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Symbols) != 2 {
+		t.Fatalf("symbols: %#v", snapshot.Symbols)
+	}
+	for _, s := range snapshot.Symbols {
+		if s.FilePath == "chip.v" {
+			if s.Language != "Verilog" || s.Kind != "module" || s.Name != "chip" {
+				t.Fatalf("incorrect Verilog symbol: %+v", s)
+			}
+		} else if s.Language != "V" || s.Kind != "document" {
+			t.Fatalf("incorrect V inventory: %+v", s)
+		}
+	}
+
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(repo, "missing"))
 	if !Supported("chip.sv") || !Capabilities().OptionalLocalOnlyFeatures["rust_verilog"] || !slices.Contains(Capabilities().SemanticLanguages, "Verilog") {
 		t.Fatal("binary availability changed the selected engine’s HDL capabilities")
@@ -68,16 +60,13 @@ func TestVerilogUsesSnapshotEngine(t *testing.T) {
 	// A worker must not re-read the selector after a scan chose its engine.
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	sc := sourceContext{key: "repo", read: func(string) (string, bool) { return "module chip; endmodule", true }}
-	file := readProviderFile(t.Context(), sc, resolveProfile(ProfileFull), defaultMaxParseBytes, 0, "chip.sv", true)
+	file := readProviderFile(t.Context(), sc, resolveProfile(ProfileFull), defaultMaxParseBytes, 0, "chip.sv")
 	if file.file == nil || file.language != "SystemVerilog" {
 		t.Fatalf("lost scan selection: %+v", file)
 	}
 }
 
 func TestRustVerilogSnapshot(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
 	repo := t.TempDir()
 	for _, dir := range []string{"verilog", "systemverilog"} {
 		data := filepath.Join("testdata", "langmatrix", dir)
@@ -136,9 +125,6 @@ func TestRustVerilogSnapshot(t *testing.T) {
 }
 
 func TestRustVerilogBodyOverlay(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("requires Rust companion")
-	}
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "chip.v", "module chip; function integer size; size = 1; endfunction endmodule\n")
 	write(t, repo, "board.sv", `interface bus; endinterface

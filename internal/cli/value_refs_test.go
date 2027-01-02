@@ -102,9 +102,9 @@ func TestNeighborsGoValueReferences(t *testing.T) {
 	}
 	sort.Strings(names)
 	want := ""
-	if sem.RustEngineEnabled() {
-		want = "assignsLocal,passesArg,storesMap,storesStruct"
-	}
+
+	want = "assignsLocal,passesArg,storesMap,storesStruct"
+
 	if files != 1 || strings.Join(names, ",") != want {
 		t.Fatalf("expected one file and functions %q, got %s", want, output)
 	}
@@ -331,9 +331,7 @@ func TestCompletenessBannerDoesNotCountTheDisclosure(t *testing.T) {
 }
 
 func TestImpactJavaScriptFunctionValues(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("JavaScript value references require the Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "use.js", `
 function fn() {}
@@ -391,9 +389,7 @@ function outer() { const cb = () => {}; register(cb); }
 }
 
 func TestImpactScriptFunctionValues(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("script value references require the Rust companion")
-	}
+
 	for _, tc := range []struct{ path, open, close string }{
 		{"use.ts", "", ""},
 		{"Panel.vue", "<script setup lang='ts'>", "</script>"},
@@ -420,9 +416,7 @@ function store() { return { handler: local } }
 }
 
 func TestImpactSvelteScriptFunctionValues(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("Svelte script references require the Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "lib.ts", "export function common() {}\nexport function outer() {}")
 	write(t, repo, "other.ts", "export function inner() {}")
@@ -445,9 +439,7 @@ function hidden(common, helper) { register(common, helper) }
 }
 
 func TestImpactPythonFunctionValues(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("Python value references require the Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "lib.py", "def transform(x): return x\n")
 	write(t, repo, "use.py", `from lib import transform as fn
@@ -485,9 +477,7 @@ func checkFunctionImpact(t *testing.T, repo, profile, name, caller, ref string) 
 }
 
 func TestImpactJavaScriptImportedValues(t *testing.T) {
-	if !sem.RustEngineEnabled() {
-		t.Skip("JavaScript value references require the Rust companion")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "lib.js", `function callback() {}
 function unused() {}
@@ -579,9 +569,7 @@ func TestValueReferenceProfileWarningForSeveralFunctions(t *testing.T) {
 // "Callers: none" to be read as "unused".
 func TestLookupsPointAtValueReferences(t *testing.T) {
 	t.Parallel()
-	if !sem.RustEngineEnabled() {
-		t.Skip("the Go engine records no script or Java value references")
-	}
+
 	repo := t.TempDir()
 	write(t, repo, "App.tsx", `function handle() { return 1; }
 export function One() { return <button onClick={handle} />; }

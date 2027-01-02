@@ -185,11 +185,7 @@ pub(in crate::syntax) fn named_invocations(
         return;
     };
     let src = view.src;
-    if !crate::next::use_family("Erlang")
-        || facts.conditional
-        || view.root.has_error()
-        || !src.windows(3).any(|w| w == b"fun")
-    {
+    if facts.conditional || view.root.has_error() || !src.windows(3).any(|w| w == b"fun") {
         return;
     }
     let mut targets = HashMap::new();
@@ -239,7 +235,7 @@ pub(in crate::syntax) fn named_invocations(
                 continue;
             }
             let site = match expr.ty() {
-                b"remote" if crate::next::use_family("Erlang") => applied(expr, src),
+                b"remote" => applied(expr, src),
                 b"call" => expr.field(b"expr").zip(
                     arguments(expr, src)
                         .filter(|args| args.pending.is_none())
@@ -253,7 +249,7 @@ pub(in crate::syntax) fn named_invocations(
             let candidate = match callee.ty() {
                 b"var" => bindings.get(callee.text(src)).copied(),
                 b"paren_expr" => callee.field(b"expr").filter(|n| n.ty() == b"internal_fun"),
-                b"internal_fun" if crate::next::use_family("Erlang") => Some(callee),
+                b"internal_fun" => Some(callee),
                 _ => None,
             };
             let Some(fun) = candidate else { continue };

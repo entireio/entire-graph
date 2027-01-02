@@ -117,7 +117,7 @@ CALLS Kotlin:Factories.kt:function:nestedRedeclared -> Kotlin:Factories.kt:metho
 CALLS Kotlin:Factories.kt:function:nestedRedeclared -> Kotlin:Factories.kt:method:Third.icon type_inferred 0.77 file/symbol
 CALLS Kotlin:Factories.kt:function:nullable -> Kotlin:Factories.kt:function:maybe exact 0.92 file/symbol
 CALLS Kotlin:Factories.kt:function:nullable -> Kotlin:Factories.kt:method:Other.icon type_inferred 0.77 file/symbol
-CALLS Kotlin:Factories.kt:function:overloaded -> Kotlin:Factories.kt:function:pick#sig:16686e3aa5905efe name_only 0.62 file/symbol
+CALLS Kotlin:Factories.kt:function:overloaded -> Kotlin:Factories.kt:function:pick#sig:5d63af9a58586a42 type_inferred 0.83 file/symbol
 CALLS Kotlin:Factories.kt:function:qualifiedFactory -> Kotlin:Factories.kt:method:Factory.create exact 0.82 file/symbol
 CALLS Kotlin:Factories.kt:function:qualifiedFactory -> Kotlin:Factories.kt:method:Other.icon type_inferred 0.77 file/symbol
 CALLS Kotlin:Factories.kt:function:twoLocals -> Kotlin:Factories.kt:function:makeOther exact 0.92 file/symbol
@@ -320,4 +320,4 @@ USES_TYPE Kotlin:Factories.kt:method:Factory.create -> Kotlin:Factories.kt:class
 USES_TYPE Kotlin:Factories.kt:method:InvokesParameter.constructor -> Kotlin:Factories.kt:class:Fallback exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:method:OtherFactory.create -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:lib/Lib.kt:function:makeLibOther -> Kotlin:lib/Lib.kt:class:Other exact 0.85 file/symbol
-records sha256 fe71cbd26993e695442ffa5bd19707dae0e5a93acdd1c19838e5b0c1024ac80f
+records sha256 7010eb5d3fc834e52239e8bd865f0edf78a76241cf61a572a58cacb423b4be14

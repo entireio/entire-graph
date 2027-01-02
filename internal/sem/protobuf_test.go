@@ -19,7 +19,7 @@ message Test {
    }
 }
 `
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("test.proto", content)
+	entities, language, status := fixtureParser{}.ParseWithStatus("test.proto", content)
 	if language != "Protocol Buffers" {
 		t.Fatalf("language = %q", language)
 	}
@@ -63,15 +63,8 @@ func TestProtocolBuffersProto2GroupsRequireCanonicalNameAndPositiveIntLiteral(t 
 	} {
 		t.Run("valid_"+test.name, func(t *testing.T) {
 			content := "syntax = \"proto2\";\nmessage Outer {\n  optional group " + test.name + " = " + test.tag + " {\n    required string value = 2;\n  }\n}\n"
-			parseSource, entitySource, offset := prepareProtocolBuffersParseSource(content)
-			if offset != 0 || entitySource != content || len(parseSource) != len(content) {
-				t.Fatalf("compatibility view changed source binding: offset=%d parse=%q entity=%q", offset, parseSource, entitySource)
-			}
-			if strings.Contains(parseSource, "group "+test.name) {
-				t.Fatalf("valid group %s=%s was not rewritten: %q", test.name, test.tag, parseSource)
-			}
 
-			entities, _, status := TreeSitterParser{}.ParseWithStatus("valid.proto", content)
+			entities, _, status := fixtureParser{}.ParseWithStatus("valid.proto", content)
 			if status.ParseError {
 				t.Fatalf("valid group %s=%s reported a parse failure: %+v", test.name, test.tag, status)
 			}
@@ -102,14 +95,8 @@ func TestProtocolBuffersProto2GroupsRequireCanonicalNameAndPositiveIntLiteral(t 
 	} {
 		t.Run("invalid_"+test.name, func(t *testing.T) {
 			content := "syntax = \"proto2\";\nmessage Outer { optional group " + test.name + " = " + test.tag + " { required string value = 2; } }\n"
-			parseSource, entitySource, offset := prepareProtocolBuffersParseSource(content)
-			if offset != 0 || entitySource != content || len(parseSource) != len(content) {
-				t.Fatalf("invalid declaration changed source binding: offset=%d parse=%q entity=%q", offset, parseSource, entitySource)
-			}
-			if !strings.Contains(parseSource, "group "+test.name) {
-				t.Fatalf("invalid group was compatibility-rewritten: %q", parseSource)
-			}
-			_, _, status := TreeSitterParser{}.ParseWithStatus("invalid.proto", content)
+
+			_, _, status := fixtureParser{}.ParseWithStatus("invalid.proto", content)
 			if !status.ParseError || status.Code != "E_PARSE_ERROR" {
 				t.Fatalf("invalid group %s=%s failure = %+v, want visible E_PARSE_ERROR", test.name, test.tag, status)
 			}
@@ -124,14 +111,8 @@ message Request { required string token = 1; }
 message Reply { optional bool valid = 1 [default = true]; }
 service Auth { rpc Validate(Request) returns (Reply); }
 `
-	parseSource, entitySource, offset := prepareProtocolBuffersParseSource(content)
-	if offset != 0 || entitySource != content {
-		t.Fatalf("explicit proto2 source binding changed: offset=%d source=%q", offset, entitySource)
-	}
-	if !strings.Contains(parseSource, `syntax = "proto3";`) || !strings.Contains(parseSource, "repeated string token") {
-		t.Fatalf("proto3 compatibility view missing expected substitutions: %q", parseSource)
-	}
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("auth.proto", content)
+
+	entities, _, status := fixtureParser{}.ParseWithStatus("auth.proto", content)
 	if status.ParseError {
 		t.Fatalf("valid explicit proto2 reported a parse failure: %+v", status)
 	}
@@ -175,18 +156,8 @@ func TestProtocolBuffersSingleQuotedSyntaxNormalizesOnlyParseView(t *testing.T) 
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			parseSource, entitySource, offset := prepareProtocolBuffersParseSource(test.content)
-			if offset != 0 || entitySource != test.content || len(parseSource) != len(test.content) {
-				t.Fatalf("single-quoted syntax changed source binding: offset=%d parse=%q entity=%q", offset, parseSource, entitySource)
-			}
-			if !strings.HasPrefix(parseSource, `syntax = "proto3";`) {
-				t.Fatalf("single-quoted syntax was not canonicalized for proto3 parser: %q", parseSource)
-			}
-			if test.wantLegacy && !strings.Contains(parseSource, "repeated string value") {
-				t.Fatalf("single-quoted proto2 did not enable legacy compatibility: %q", parseSource)
-			}
 
-			entities, _, status := TreeSitterParser{}.ParseWithStatus("quoted.proto", test.content)
+			entities, _, status := fixtureParser{}.ParseWithStatus("quoted.proto", test.content)
 			if status.ParseError {
 				t.Fatalf("valid single-quoted %s syntax reported a parse failure: %+v", test.name, status)
 			}
@@ -222,18 +193,8 @@ message Outer {
   }
 }
 `
-	parseSource, entitySource, offset := prepareProtocolBuffersParseSource(content)
-	if offset != 0 || entitySource != content {
-		t.Fatalf("trivia-rich explicit proto2 source changed: offset=%d source=%q", offset, entitySource)
-	}
-	if len(parseSource) != len(content) || strings.Contains(parseSource, "\uFEFF") {
-		t.Fatalf("parse view did not preserve offsets while masking BOM: len=%d want=%d source=%q", len(parseSource), len(content), parseSource)
-	}
-	if !strings.Contains(parseSource, `"proto3"`) {
-		t.Fatalf("multiline proto2 syntax literal was not rewritten: %q", parseSource)
-	}
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("legacy.proto", content)
+	entities, _, status := fixtureParser{}.ParseWithStatus("legacy.proto", content)
 	if status.ParseError {
 		t.Fatalf("valid trivia-rich proto2 reported a parse failure: %+v", status)
 	}
@@ -249,7 +210,7 @@ message Outer {
 	}
 
 	omitted := "\uFEFFmessage Legacy { required string value = 1; }\n"
-	omittedEntities, _, omittedStatus := TreeSitterParser{}.ParseWithStatus("omitted.proto", omitted)
+	omittedEntities, _, omittedStatus := fixtureParser{}.ParseWithStatus("omitted.proto", omitted)
 	if omittedStatus.ParseError {
 		t.Fatalf("BOM-prefixed omitted-syntax proto2 reported a parse failure: %+v", omittedStatus)
 	}
@@ -268,11 +229,8 @@ message Broken { optional group Legacy = 1 { string value = 2; } }
 `,
 	} {
 		t.Run(name, func(t *testing.T) {
-			parseSource, entitySource, offset := prepareProtocolBuffersParseSource(content)
-			if offset != 0 || parseSource != content || entitySource != content {
-				t.Fatalf("explicit proto3 was compatibility-rewritten: offset=%d parse=%q entity=%q", offset, parseSource, entitySource)
-			}
-			_, _, status := TreeSitterParser{}.ParseWithStatus("broken.proto", content)
+
+			_, _, status := fixtureParser{}.ParseWithStatus("broken.proto", content)
 			if !status.ParseError || status.Code != "E_PARSE_ERROR" {
 				t.Fatalf("invalid explicit proto3 failure = %+v, want visible E_PARSE_ERROR", status)
 			}
@@ -362,14 +320,8 @@ message Note {
   optional string text = 1 [default = "required optional group"];
 }
 `
-	parseSource, _, _ := prepareProtocolBuffersParseSource(content)
-	if !strings.Contains(parseSource, "optional group CommentOnly") {
-		t.Fatalf("comment text was rewritten: %q", parseSource)
-	}
-	if !strings.Contains(parseSource, `"required optional group"`) {
-		t.Fatalf("string option was rewritten: %q", parseSource)
-	}
-	_, _, status := TreeSitterParser{}.ParseWithStatus("note.proto", content)
+
+	_, _, status := fixtureParser{}.ParseWithStatus("note.proto", content)
 	if status.ParseError {
 		t.Fatalf("valid proto2 string option reported a parse failure: %+v", status)
 	}
@@ -380,7 +332,7 @@ func TestProtocolBuffersCompatibilityStillReportsMalformedProto2(t *testing.T) {
 message Broken {
   required string value = 1;
 `
-	_, _, status := TreeSitterParser{}.ParseWithStatus("broken.proto", content)
+	_, _, status := fixtureParser{}.ParseWithStatus("broken.proto", content)
 	if !status.ParseError || status.Code != "E_PARSE_ERROR" {
 		t.Fatalf("malformed proto2 failure = %+v, want visible E_PARSE_ERROR", status)
 	}

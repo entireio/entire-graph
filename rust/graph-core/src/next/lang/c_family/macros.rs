@@ -733,3 +733,152 @@ pub(in crate::syntax) fn apply(masked: &mut [u8], ranges: &[Range<usize>]) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TYPE: &str = "#define D(name, t) static t *name\n";
+
+    fn steps(grammar: *const c_void, src: &str) -> usize {
+        let tree = Parser::new(grammar).parse(src.as_bytes()).unwrap();
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        replay(root, src.as_bytes(), grammar, None).1
+    }
+
+    #[test]
+    fn declaration_positions() {
+        // Whether the call to D stands where a declaration may, in the
+        // tree the grammar gives the source with its error.
+        let both = [
+            ("D(p, int *);", true),
+            ("D(p, int *) = 0;", true),
+            ("int f(void) { D(p, int *); return 0; }", true),
+            ("int f(int x) { if (x) { D(p, int *); } return 0; }", true),
+            ("int f(void) { D(a, int *); D(p, char *); return 0; }", true),
+            ("#ifndef H\n#define H\nD(p, int *);\n#endif", true),
+            ("#if A\n#elif B\n#else\nD(p, int *);\n#endif", true),
+            ("struct S { D(p, int *); int y; };", true),
+            ("union U { D(p, int *); };", true),
+            ("int f(void) { return D(p, int *); }", false),
+            ("int x = D(p, int *);", false),
+            ("int f(void) { g(D(p, int *)); return 0; }", false),
+            (
+                "int f(void) { if (D(p, int *)) return 1; return 0; }",
+                false,
+            ),
+            ("int f(void) { return sizeof(D(p, int *)); }", false),
+            ("int f(void) { D(p, int *) + 1; return 0; }", false),
+            ("int f(void) { D(p, int *) += 1; return 0; }", false),
+            ("int a[D(p, int *)];", false),
+            ("int f(void) { for (;;) D(p, int *); }", false),
+            (
+                "int f(int x) { switch (x) { case 1: D(p, int *); } return 0; }",
+                false,
+            ),
+        ];
+        let objc = [
+            ("@interface A : B\nD(p, int *);\n@end", true),
+            ("@interface A (C)\nD(p, int *);\n@end", true),
+            ("@interface A : B { D(p, int *); }\n@end", true),
+            ("@implementation A\nD(p, int *);\n@end", true),
+            ("@protocol P\nD(p, int *);\n@end", true),
+            ("@implementation A\n- (void)m { D(p, int *); }\n@end", true),
+            (
+                "@implementation A\n- (int)m { return D(p, int *); }\n@end",
+                false,
+            ),
+        ];
+        let c = (unsafe { tree_sitter_c() }, &both[..]);
+        let o = (
+            unsafe { tree_sitter_objc() },
+            &[&both[..], &objc[..]].concat()[..],
+        );
+        for (grammar, cases) in [c, o] {
+            for (body, expected) in cases {
+                let src = format!("{TYPE}{body}\n");
+                let tree = Parser::new(grammar).parse(src.as_bytes()).unwrap();
+                let root = unsafe { ts_tree_root_node(tree.0) };
+                let at = src.rfind("D(p").unwrap();
+                assert_eq!(declaration_calls(root).contains(&at), *expected, "{body}");
+            }
+        }
+    }
+
+    #[test]
+    fn replay_steps_grow_linearly() {
+        // Each shape with twice the directives takes at most twice the
+        // steps, plus a constant.
+        let repeat = |n: usize, f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<String>();
+        let shapes: [(&str, &dyn Fn(usize) -> String); 8] = [
+            ("redefined under #ifdef", &|n| {
+                format!(
+                    "{TYPE}{}D(p, int *);\nint x = ;\n",
+                    repeat(n, &|i| format!("#ifdef X{i}\n{TYPE}#endif\n"))
+                )
+            }),
+            ("defined in one branch", &|n| {
+                format!(
+                    "#ifdef A\n{}#endif\nD(p, int *);\n",
+                    repeat(n, &|_| TYPE.into())
+                )
+            }),
+            ("nested #if", &|n| {
+                format!(
+                    "{}{TYPE}{}D(p, int *);\n",
+                    repeat(n, &|i| format!("#ifdef X{i}\n")),
+                    repeat(n, &|_| "#endif\n".into())
+                )
+            }),
+            ("nested #if, defined at each level", &|n| {
+                format!(
+                    "{}{}D(p, int *);\n",
+                    repeat(n, &|i| format!("#ifdef X{i}\n{TYPE}")),
+                    repeat(n, &|_| "#endif\n".into())
+                )
+            }),
+            ("#undef", &|n| {
+                format!(
+                    "{TYPE}{}{}D(p, int *);\n",
+                    repeat(n, &|_| format!("#undef D\n{TYPE}")),
+                    repeat(n, &|i| format!(
+                        "#ifdef X{i}\n#undef D\n#else\n{TYPE}#endif\n"
+                    ))
+                )
+            }),
+            ("many names in nested conditionals", &|n| {
+                format!(
+                    "{}{}{}",
+                    repeat(n, &|i| format!("#ifdef X{i}\n")),
+                    repeat(n, &|i| format!("#define D{i}(name, t) static t *name\n")),
+                    repeat(n, &|_| "#endif\n".into())
+                )
+            }),
+            ("many names under one conditional", &|n| {
+                format!(
+                    "#ifdef A\n{}#endif\n",
+                    repeat(n, &|i| format!(
+                        "#ifdef X{i}\n#define D{i}(name, t) static t *name\n#endif\n"
+                    ))
+                )
+            }),
+            ("many calls", &|n| {
+                format!(
+                    "{TYPE}{}{}",
+                    repeat(15, &|i| format!("#ifdef X{i}\n{TYPE}#endif\n")),
+                    repeat(n, &|i| format!("D(p{i}, int *);\n"))
+                )
+            }),
+        ];
+        for grammar in unsafe { [tree_sitter_c(), tree_sitter_objc()] } {
+            for (shape, src) in &shapes {
+                let (small, large) = (steps(grammar, &src(4000)), steps(grammar, &src(8000)));
+                assert!(small > 4000, "{shape}: the replay ran ({small} steps)");
+                assert!(
+                    large <= 2 * small + 1000,
+                    "{shape}: {small} steps for 4000, {large} for 8000"
+                );
+            }
+        }
+    }
+}

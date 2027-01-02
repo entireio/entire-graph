@@ -11,14 +11,9 @@ import (
 	"testing"
 )
 
-// TestQueryRanksAsIfAnnotationTypesWereAbsent pins that Java annotation types,
-// now symbols of kind "annotation" with edges from what they annotate, never
-// move a search answer. testdata/search-annotation-types/main-results.json is
-// the `results` array the build before them returned for each profile and
-// query, with marker files such as lombok's NonNull beside the handler that
-// implements them: "cold" without a cache, and "warm" from the second query
-// against a cache directory, which reads the search store and its lazy graph.
-// Candidates, order and scores must match exactly.
+// Annotation declarations stay excluded from ranking. Their callable
+// elements are methods and remain searchable. Pin the complete results,
+// including snippets, scores and order, for cold and cached queries.
 func TestQueryRanksAsIfAnnotationTypesWereAbsent(t *testing.T) {
 	t.Parallel()
 	queryRanksAsRecorded(t, "search-annotation-types")
@@ -68,6 +63,13 @@ func queryRanksAsRecorded(t *testing.T, fixture string) {
 		}
 		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 			t.Fatalf("%s: %v\n%s", key, err, out.String())
+		}
+		if fixture == "search-annotation-types" {
+			for _, entry := range got.Results.([]any) {
+				if entry.(map[string]any)["kind"] == "annotation" {
+					t.Errorf("%s: declaration entered ranking", key)
+				}
+			}
 		}
 		if !reflect.DeepEqual(got.Results, results) {
 			t.Errorf("%s: results moved: %s", key, firstResultDifference(got.Results, results))

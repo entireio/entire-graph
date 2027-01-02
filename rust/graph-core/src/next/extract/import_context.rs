@@ -653,3 +653,95 @@ impl<'a> Script<'a> {
 #[path = "../lang/javascript/loader.rs"]
 mod javascript_loader;
 use self::javascript_loader::{import_callback, loader_bindings, loader_value};
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{File, Inventory};
+
+    #[test]
+    fn import_sites_survive_cached_declaration_recovery() {
+        for (path, language, source) in [
+            (
+                "src.py",
+                "Python",
+                "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from . import item\n",
+            ),
+            (
+                "src.js",
+                "JavaScript",
+                "const load = () => require('./item');",
+            ),
+            (
+                "src.ts",
+                "TypeScript",
+                "function load() { return import('./item').then(pick); }",
+            ),
+            (
+                "mixed.ts",
+                "TypeScript",
+                "const value = require('dual'); async function load() { const value = await import('dual'); value.run(); }",
+            ),
+            (
+                "src.vue",
+                "Vue",
+                "<script setup>\nconst load = () => import('./item');\n</script>",
+            ),
+            (
+                "src.svelte",
+                "Svelte",
+                "<script>\nconst load = () => import('./item');\n</script>",
+            ),
+            (
+                "src.astro",
+                "Astro",
+                "---\nconst load = () => import('./item');\n---\n",
+            ),
+            (
+                "src.php",
+                "PHP",
+                "<?php function get() { require_once './item.php'; }",
+            ),
+        ] {
+            let mut file = File {
+                path: path.into(),
+                language: language.into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let cold = crate::parse(&file).import_sites;
+            if path == "mixed.ts" {
+                let sites = cold.as_ref().unwrap();
+                assert_eq!(sites.loaders.len(), 2);
+                assert_eq!(sites.ts_loaders.len(), 2);
+                let mut loaders = sites.ts_loaders.values();
+                let first = loaders.next().unwrap();
+                assert!(first.require);
+                let second = loaders.next().unwrap();
+                assert!(!second.require);
+                let local = source.find("value = await").unwrap();
+                let open = source.find("run(").unwrap() + 3;
+                assert_eq!(second.bindings[0].declaration, Some(local));
+                assert_eq!(sites.ts_receivers.get(&open), Some(&Some(local)));
+                let binding = &first.bindings[0];
+                assert_eq!(&source[binding.local.clone()], "value");
+            }
+            assert_eq!(
+                cold.as_ref().unwrap().locations.values().flatten().count(),
+                1,
+                "{path}"
+            );
+            file.import_sites = crate::parse(&file).import_sites;
+            crate::provider::round_trip(&mut file);
+            assert_eq!(cold, file.import_sites, "{path}");
+            let mut inv = Inventory {
+                files: vec![file],
+                full: true,
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let warm = &inv.files[0];
+
+            assert_eq!(cold, warm.import_sites, "{path}");
+        }
+    }
+}

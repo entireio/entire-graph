@@ -34,17 +34,15 @@ type changeParser struct {
 }
 
 func newChangeParser(ctx context.Context, deadline time.Time) (*changeParser, error) {
-	binary, err := routedRustEnginePath(ctx)
+	binary, err := verifiedCorePath(ctx)
 	if err != nil {
 		return nil, err
 	}
 	p := &changeParser{binary: binary, parent: ctx}
-	if binary != "" {
-		if deadline.IsZero() {
-			p.ctx, p.cancel = context.WithCancel(ctx)
-		} else {
-			p.ctx, p.cancel = context.WithDeadline(ctx, deadline)
-		}
+	if deadline.IsZero() {
+		p.ctx, p.cancel = context.WithCancel(ctx)
+	} else {
+		p.ctx, p.cancel = context.WithDeadline(ctx, deadline)
 	}
 	return p, nil
 }
@@ -57,12 +55,8 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 // its repository or folder decided is read in that language, exactly as a
 // snapshot of that tree reads it.
 func (p *changeParser) parseIn(ctx context.Context, path, content string, verdicts map[string]mVerdict) ([]Entity, string, ParseStatus, error) {
-	if p.binary == "" {
-		entities, language, status := (TreeSitterParser{}).ParseWithStatus(path, content)
-		return entities, language, status, nil
-	}
 	// The companion is already selected for this pipeline.
-	spec, ok := rawParserLanguageWithEngine(path, content, func() bool { return true })
+	spec, ok := rawParserLanguage(path, content)
 	if !ok {
 		return nil, "", ParseStatus{}, nil
 	}
@@ -86,7 +80,7 @@ func (p *changeParser) parseIn(ctx context.Context, path, content string, verdic
 	requested, wire := spec.language, spec.language
 	if strings.EqualFold(filepath.Ext(path), ".h") {
 		// Let the companion inspect the header after decoding, just as it
-		// does for snapshots. The rollback parser sniffs unstripped text.
+		// does for snapshots.
 		requested, wire = "C", "C"
 	} else if v, ok := verdicts[path]; ok {
 		requested, wire = v.Language, "="+v.Language

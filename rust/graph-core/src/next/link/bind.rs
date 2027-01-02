@@ -182,26 +182,15 @@ impl Rules {
 mod families {
     use super::{Extent, FilePass, Names, Receivers, Recursion, Rules, Script, Sibling, Stage};
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
-    pub(super) use dotnet::candidate as constructor_candidate;
-    pub(super) use javascript::{candidate as typescript_candidate, stubs as script_stubs};
     pub(in crate::edges) use javascript::{js_import_extension, js_importer};
-    pub(super) use python::mask as python_mask;
-    pub(super) use python::stubs as python_stubs;
-    pub(super) use ruby::{augment as ruby_augment, mask as ruby_mask};
     pub(in crate::edges) use rust::generic_sites;
-    pub(super) use rust::{augment as rust_augment, mask as rust_mask};
-    pub(super) use shell::augment as shell_augment;
     pub(in crate::edges) use swift::swift_labels;
-    pub(super) use zig::mask as zig_mask;
 }
-
-#[path = "adapter.rs"]
-mod adapter;
 
 pub(super) fn policy(language: &str) -> (bool, Rules) {
     match next::backend(language) {
         Some(backend) => (backend.scans, families::rules(language)),
-        None => adapter::policy(language),
+        None => (false, Rules::default()),
     }
 }
 
@@ -508,8 +497,7 @@ mod literal_overloads {
     use super::{families, syntax, File};
     use crate::edges::overloads::select;
 
-    // Invoke the registered family policy directly so these tests are
-    // independent of the process-wide ENTIRE_GRAPH_NEXT selection.
+    // Exercise the registered binding policy directly.
     fn assert_targets(
         path: &str,
         language: &str,

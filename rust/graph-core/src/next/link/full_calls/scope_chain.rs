@@ -38,6 +38,13 @@ impl Calls<'_> {
         }
         let scopes = file.and_then(|f| {
             let source = String::from_utf8_lossy(&f.content);
+            #[cfg(test)]
+            parse_counter::count(path);
+            #[cfg(test)]
+            let starved = parse_counter::starved(path).then(|| (1, "1µs".to_owned()));
+            #[cfg(test)]
+            let budget = starved.as_ref().or(self.scope_timeout);
+            #[cfg(not(test))]
             let budget = self.scope_timeout;
             match lexical::shared(f, &source, budget) {
                 Ok(scopes) => Some(scopes),
@@ -58,5 +65,33 @@ impl Calls<'_> {
         };
         cache.borrow_mut().insert(path.to_owned(), scopes.clone());
         scopes
+    }
+}
+
+#[cfg(test)]
+pub(in crate::edges) mod parse_counter {
+    use std::cell::RefCell;
+    use std::collections::{HashMap, HashSet};
+
+    thread_local! {
+        static PARSES: RefCell<HashMap<String, usize>> = RefCell::default();
+        static STARVED: RefCell<HashSet<String>> = RefCell::default();
+    }
+
+    pub(in crate::edges) fn starve(paths: &[&str]) {
+        STARVED.with(|s| *s.borrow_mut() = paths.iter().map(|p| (*p).to_owned()).collect());
+    }
+
+    pub(in crate::edges) fn starved(path: &str) -> bool {
+        STARVED.with(|s| s.borrow().contains(path))
+    }
+
+    pub(in crate::edges) fn count(path: &str) {
+        PARSES.with(|p| *p.borrow_mut().entry(path.to_owned()).or_default() += 1);
+    }
+
+    /// The counts since the last call, which resets them.
+    pub(in crate::edges) fn take() -> HashMap<String, usize> {
+        PARSES.with(|p| std::mem::take(&mut *p.borrow_mut()))
     }
 }

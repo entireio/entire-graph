@@ -201,7 +201,7 @@ func Broken( {
 `)
 	var src strings.Builder
 	src.WriteString("package many\ntype Sender interface { Send() }\nfunc Many(s Sender) { s.Send() }\n")
-	for i := 0; i < goInterfaceImplementationFanoutCap+1; i++ {
+	for i := 0; i < 9; i++ {
 		fmt.Fprintf(&src, "type T%d struct{}\nfunc (T%d) Send() {}\n", i, i)
 	}
 	writeFile(t, repo, "dispatch/many/send.go", src.String())
@@ -278,7 +278,7 @@ func TestGoDispatch(t *testing.T) {
 	want[edge{"Primary", "Runner"}] = "Primary implements Runner"
 	want[edge{"Backup", "Runner"}] = "*Backup implements Runner"
 	want[edge{"Primary", "Both"}] = "*Primary implements Both"
-	for i := 0; i < goInterfaceImplementationFanoutCap+1; i++ {
+	for i := 0; i < 9; i++ {
 		name := fmt.Sprintf("T%d", i)
 		want[edge{name, "Sender"}] = name + " implements Sender"
 	}
@@ -316,19 +316,19 @@ func Unresolved() { x, err := ext.New(); if err == nil { x.M() } }
 `
 
 func TestGoDispatchUnresolvedFirstResult(t *testing.T) {
-	// No factory declaration exists, so only flat lookup can see x.M.
-	// Inspect the plan directly: an eligible call need not yield an edge.
-	const path = "use.go"
-	files := []FileRecord{{Path: path, Language: "Go"}}
-	records := map[string][]SymbolRecord{path: {
-		{ID: "Other.M", FilePath: path, Kind: "method", sourceStartByte: strings.Index(unresolvedFirstResult, "func (Other)")},
-		{ID: "Unresolved", FilePath: path, Kind: "function", sourceStartByte: strings.Index(unresolvedFirstResult, "func Unresolved")},
-	}}
-	index := newGoFileImports(func(string) (string, bool) { return unresolvedFirstResult, true }, files, goModuleIndex{})
-	index.indexDispatch(t.Context(), 1, files, records, nil, nil, nil, func(RelationRecord) {}, nil)
-	plan := index.dispatch.plans["Unresolved"]
-	if !plan.flat["x.M"] || len(plan.calls) != 0 {
-		t.Fatalf("unresolved first result should only enter flat lookup: %+v", plan)
+	// An unrelated method cannot supply a receiver for an unresolved factory.
+	snap := relationFixture(t, map[string]string{"use.go": unresolvedFirstResult})
+	names := map[string]bool{}
+	for _, symbol := range snap.Symbols {
+		names[symbol.QualifiedName] = true
+	}
+	if !names["Other.M"] || !names["Unresolved"] {
+		t.Fatalf("missing definitions: %v", names)
+	}
+	for _, edge := range runCallsFrom(snap, "Unresolved") {
+		if strings.HasSuffix(edge.ToID, ":Other.M") {
+			t.Fatalf("invented receiver binding: %+v", edge)
+		}
 	}
 }
 

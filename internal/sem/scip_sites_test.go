@@ -40,7 +40,6 @@ func TestSCIPSiteCancellation(t *testing.T) {
 }
 
 func TestSCIPDiskEncoding(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	for _, tc := range []struct {
 		name, extra string
 		want        scippb.TextEncoding
@@ -215,7 +214,6 @@ func TestSCIPSiteProjectionAccounting(t *testing.T) {
 }
 
 func TestSCIPSitesPreserveNativeRecords(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	writeFile(t, repo, "a.go", "package p\nfunc work() {}\nfunc run() { work(); go work() }\n")
 	writeFile(t, repo, "b.rs", "fn task() {}\nfn run() { task(); task() }\n")
@@ -482,7 +480,6 @@ func TestSCIPLegacyCoincidentEvidence(t *testing.T) {
 // Exercise the wire consumer as well as the resolver. A Rust lookup path in
 // a site frame can invalidate an otherwise correct snapshot at this boundary.
 func TestSCIPRattleSourcePath(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
 	writeFile(t, repo, "src/lib.rt", "fn target() {}\nfn run() { target(); }\n")
 	var out bytes.Buffer

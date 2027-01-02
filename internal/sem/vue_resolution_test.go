@@ -1,9 +1,7 @@
 package sem
 
 import (
-	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 )
 
@@ -121,26 +119,6 @@ func TestVueJSResolution(t *testing.T) {
 			opts.Profile = profile
 			assertSnapshotWorkerOrder(t, repo, opts)
 		})
-	}
-}
-
-func TestVueAsyncBindings(t *testing.T) {
-	for _, tc := range []struct{ file, local, spec string }{
-		{"src/Pane.vue", "LazyDialog", "@/Dialog.vue"},
-		{"src/Options.vue", "Popup", "./Dialog.vue"},
-	} {
-		read := func(path string) (string, bool) {
-			body, err := os.ReadFile(filepath.Join(vueResolutionRoot, path))
-			return string(body), err == nil
-		}
-		content, _ := read(tc.file)
-		files := []FileRecord{{Path: "src/Dialog.vue"}, {Path: tc.file}}
-		resolver := buildManifestImportResolver(files, read, nil)
-		resolved := resolvedImportedNameModules(tc.file, importedJavaScriptNames(content), resolver, map[string]bool{"src/Dialog.vue": true}, read)
-		got := resolved[tc.local]
-		if !slices.Contains(got, tc.spec) || !slices.Contains(got, resolvedImportPathPrefix+"src/Dialog.vue") {
-			t.Errorf("%s: %s = %q", tc.file, tc.local, got)
-		}
 	}
 }
 

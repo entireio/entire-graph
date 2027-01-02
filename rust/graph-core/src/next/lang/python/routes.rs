@@ -323,3 +323,57 @@ pub(crate) fn mounted(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         emit(row);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture(files: &[(&str, &str)]) -> Inventory {
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            ..Default::default()
+        };
+        for &(name, source) in files {
+            let mut f = File {
+                path: name.into(),
+                language: "Python".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            f.symbols = crate::symbols::records(&inv.key, &f, crate::parse(&f).entities);
+            inv.files.push(f);
+        }
+        inv
+    }
+    #[test]
+    fn django_included_views_emit_only_composed_paths() {
+        let inv=fixture(&[
+            ("project/urls.py","from users import urls as patterns\nurlpatterns = [path('api/',include(patterns))]\n"),
+            ("users/urls.py","from . import views\nurlpatterns = [path('users/<int:id>/', views.UserView.as_view())]\n"),
+            ("users/views.py","class UserView:\n    pass\n")
+        ]);
+        let routes = django(&inv);
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].to_id, "external:route:/api/users/{id}");
+        assert!(routes[0].from_id.ends_with(":class:UserView"));
+        assert_eq!(routes[0].confidence, 0.84);
+        assert_eq!(routes[0].evidence[0].kind, "django_include");
+    }
+    #[test]
+    fn direct_handlers_and_blueprint_aliases() {
+        let inv=fixture(&[
+            ("app.py","from .routes import bp as routes\napp.register_blueprint(routes,url_prefix='/v1')\ndef home():\n    pass\napp.add_url_rule('/home',view_func=home)\napp.add_api_route('/api', home)\n"),
+            ("routes.py","@bp.route('/<id>')\ndef user():\n    pass\n"),
+        ]);
+        let routes = direct(&inv);
+        assert_eq!(
+            routes.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>(),
+            ["external:route:/api", "external:route:/home"]
+        );
+        let mut rows = Vec::new();
+        mounted(&inv, &mut |r| rows.push(r));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].to_id, "external:route:/v1/{id}");
+        assert_eq!(rows[0].resolution, "import_resolved");
+        assert_eq!(rows[0].evidence[0].kind, "python_router_mount");
+    }
+}

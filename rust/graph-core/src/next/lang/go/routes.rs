@@ -2749,6 +2749,8 @@ impl<'a> Resolver<'a> {
     }
 
     fn visible(&self, name: &str) -> Option<(BindingId, usize)> {
+        #[cfg(test)]
+        tests::LOOKUP_PROBES.set(tests::LOOKUP_PROBES.get() + 1);
         self.names.current.get(name).copied()
     }
 
@@ -7101,6 +7103,10 @@ fn analyze<'a>(
     let mut remaining = Vec::with_capacity(files.len());
     for unit in files {
         let mut left = (1usize << 21).saturating_add(64usize.saturating_mul(unit.src.len()));
+        #[cfg(test)]
+        if let Some(limit) = TEST_LIMIT.get() {
+            left = limit;
+        }
         let mut spans = Vec::new();
         let local = collect_fields_and_embedded(unit, &mut spans, &mut left)
             .ok_or(Exhausted::Scan(unit.slot))?;
@@ -7357,3 +7363,2330 @@ fn analyze<'a>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The large-input tests run one at a time: the parser's per-parse time
+    /// limit is wall-clock, and parallel large parses can exceed it.
+    static LARGE_INPUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    thread_local! {
+        pub(super) static LOOKUP_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        pub(super) static ROUTE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn selector_name_probes_do_not_grow_with_block_depth() {
+        fn probes(depth: usize) -> usize {
+            let mut src = String::from(
+                r#"package files
+import "github.com/go-chi/chi/v5"
+type Shelf struct { Mux *chi.Mux }
+const path = "/outer"
+func page() {}
+func register(s *Shelf, active, spare *chi.Mux) {
+"#,
+            );
+            src.push_str(&"{\n".repeat(depth));
+            src.push_str(&"s.Mux = spare\npeer.Mux = spare\n".repeat(12));
+            src.push_str(
+                r#"
+    const path = "/inner"
+    local := active
+    local, extra := active, 1
+    _ = extra
+    s.Mux.Get(path, page)
+    local.Get("/local", page)
+"#,
+            );
+            src.push_str(&"}\n".repeat(depth));
+            src.push_str("s.Mux.Get(path, page)\n}\n");
+            LOOKUP_PROBES.set(0);
+            let (reg, rows) = resolve_source(src);
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            let mut paths: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+            paths.sort_unstable();
+            assert_eq!(
+                paths,
+                [
+                    "external:route:/inner",
+                    "external:route:/local",
+                    "external:route:/outer"
+                ]
+            );
+            let probes = LOOKUP_PROBES.get();
+            eprintln!("block depth {depth}, {probes} name probes");
+            probes
+        }
+
+        let shallow = probes(1);
+        assert!(shallow >= 24);
+        assert_eq!(probes(80), shallow);
+    }
+
+    #[test]
+    fn parsed_calls_bound_cold_route_parses_and_replay() {
+        let resolve_package = |body: &str, fallback_reads: usize| {
+            let source = format!(
+                r#"package example
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+func page(http.ResponseWriter, *http.Request) {{}}
+func bind(r *chi.Mux) {{
+    {body}
+}}
+"#
+            );
+            let mut inv = Inventory::default();
+            inv.files.push(File {
+                path: "app.go".into(),
+                language: "Go".into(),
+                content: source.into_bytes(),
+                ..Default::default()
+            });
+            crate::populate_with_options(&mut inv, 1, false);
+            crate::incremental::prepare(&inv, Default::default()).apply(&mut inv, 1 << 20);
+            let resolve = || {
+                let mut paths = Vec::new();
+                ROUTE_PARSES.set(0);
+                let reg = super::super::resolve(&inv, &mut |r| {
+                    if r.kind == "HANDLES_ROUTE" {
+                        paths.push(r.to_id)
+                    }
+                });
+                assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+                (ROUTE_PARSES.get(), paths)
+            };
+            let cold = resolve();
+            let replay = resolve();
+            // The declaration worker prepared a single-use projection.
+            // Consuming it requires no second read. With the projection
+            // consumed, test the independent path and count its reads.
+            assert_eq!(cold.0, fallback_reads, "package: {body}");
+            assert_eq!(cold.1, replay.1);
+            replay
+        };
+        let run = |body: &str| resolve_package(body, 0);
+        let positive = (1, vec!["external:route:/view".to_owned()]);
+        assert_eq!(run(r#"(r.Get)("/view", page)"#), positive);
+        assert_eq!(run(r#"r.Get /* gap */ ("/view", page)"#), positive);
+        assert_eq!(
+            run(
+                r#"r.Use(func(h http.Handler) http.Handler { return http.StripPrefix("/v", h) })
+    r.Get("/view", page)"#
+            ),
+            (1, vec![])
+        );
+        // A recovered declaration tree is ineligible for package
+        // preparation. Both passes must use the ordinary resolver.
+        assert_eq!(resolve_package("var broken =", 1), (1, vec![]));
+        assert_eq!(run(r#"_ = http.StripPrefix("/v", r)"#), (1, vec![]));
+        assert_eq!(run("_ = http.StripPrefix"), (0, vec![]));
+        assert_eq!(run("_ = r.Get"), (0, vec![]));
+        for invoke in [
+            r#"get:=r.Get; get("/view",page)"#,
+            r#"var get = (*chi.Mux).Get; get(r,"/view",page)"#,
+            r#"var get func(string,http.HandlerFunc); get=r.Get; get("/view",page)"#,
+            r#"type Local = http.ServeMux; m:=http.NewServeMux(); f:=(*Local).HandleFunc; f(m,"/view",page)"#,
+            r#"f:=http.HandleFunc; f("/view",page)"#,
+        ] {
+            assert_eq!(run(invoke), positive, "{invoke}");
+        }
+        let interface = r#"type Routes interface {
+        Get(string, http.HandlerFunc)
+        Store([len("key")]byte)
+    }"#;
+        assert_eq!(
+            run(&format!("{interface}\n    (r.Get)(\"/view\", page)")),
+            positive
+        );
+        assert_eq!(run(interface), (0, vec![]));
+        assert_eq!(
+            run("type Sizes interface { Read([unsafe.Sizeof(store.Get(0))]byte) }"),
+            (1, vec![])
+        );
+        let ordinary = run("r.NotFound(page)");
+        assert_eq!(
+            run(r#"println("Get(") // r.Get("/view", page)"#),
+            (0, vec![])
+        );
+        assert_eq!(ordinary, (0, vec![]));
+        // A caller with no retained declaration facts cannot skip parsing.
+        ROUTE_PARSES.set(0);
+        assert!(route_ids("package example\nfunc boot() { println() }").is_empty());
+        assert_eq!(ROUTE_PARSES.get(), 1);
+    }
+
+    fn resolve_source(content: String) -> (Registered, Vec<Relation>) {
+        let mut parser = Parser::new(unsafe { tree_sitter_go() });
+        let tree = parser.parse(content.as_bytes()).expect("parse Go source");
+        let mut symbols = Vec::new();
+        for node in unsafe { ts_tree_root_node(tree.0) }.children() {
+            if matches!(node.ty(), b"function_declaration" | b"method_declaration") {
+                if let Some(name) = node.field(b"name") {
+                    let s = &content[name.start()..name.end()];
+                    symbols.push(Symbol {
+                        id: format!("sym:{s}"),
+                        name: s.into(),
+                        qualified_name: s.into(),
+                        kind: "function".into(),
+                        start_line: unsafe { ts_node_start_point(node).row } as usize + 1,
+                        end_line: content[..node.end()].lines().count() + 1,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        let f = File {
+            path: "p.go".into(),
+            language: "Go".into(),
+            content: content.into_bytes(),
+            symbols,
+            ..Default::default()
+        };
+        // Check the resolver's own registration order before the global
+        // relation sort and deduplication, as the single-file tests do.
+        let mut reg = Registered::default();
+        let mut named = Vec::new();
+        let mut inline = Vec::new();
+        resolve_packages(
+            &Inventory {
+                files: vec![f],
+                ..Default::default()
+            },
+            &mut reg,
+            &mut named,
+            &mut inline,
+            &mut Vec::new(),
+        );
+        named.extend(inline);
+        (reg, named)
+    }
+
+    fn route_ids(src: &str) -> Vec<String> {
+        let (_, rows) = resolve_source(src.to_owned());
+        rows.into_iter().map(|r| r.to_id).collect()
+    }
+
+    #[test]
+    fn positional_and_unused_arguments_preserve_router_placement() {
+        let src = r#"package report
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+type Stamp struct{}
+type View struct {
+    Stamp
+    Start, End int
+    First, Second *chi.Mux
+    Files *http.ServeMux
+}
+func page(http.ResponseWriter, *http.Request) {}
+func trim(h http.Handler) http.Handler { return http.StripPrefix("/docs", h) }
+
+func mount(a, b *View) {
+    {
+        type View struct { Second, First *chi.Mux }
+        nested := View{a.Second, a.First}
+        nested.Second.Get("/hidden", page)
+        nested.First.Get("/inside", page)
+    }
+    hide(&View{Stamp{}, 1, 5, a.First, /* shared */ a.Second, a.Files})
+    a.First.Get("/public", page)
+    a.Second.Get("/private", page)
+    http.ListenAndServe(":8080", a.Files)
+    a.touch()
+    a.Files.HandleFunc("/served", page)
+    b.touch()
+    b.Files.HandleFunc("/local", page)
+}
+func hide(s *View) { s.Second.Use(trim) }
+func (*View) touch() {}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut routes: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.to_id.as_str(),
+                    r.from_id.as_str(),
+                    r.warning_codes.is_empty(),
+                )
+            })
+            .collect();
+        routes.sort_unstable();
+        assert_eq!(
+            routes,
+            [
+                ("external:route:/inside", "sym:page", false),
+                ("external:route:/local", "sym:page", false),
+                ("external:route:/public", "sym:page", false),
+                ("external:route:/served", "sym:page", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn aliased_arguments_observe_writes_in_call_order() {
+        let src = r#"package docs
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+type Folder struct { Index *chi.Mux }
+func page(http.ResponseWriter, *http.Request) {}
+func cut(h http.Handler) http.Handler { return http.StripPrefix("/docs", h) }
+
+func (dst *Folder) install(view *Folder) {
+    dst.Index = chi.NewRouter()
+    view.Index.Use(cut)
+}
+func reset(dst *Folder, saved *chi.Mux) {
+    dst.Index = chi.NewRouter()
+    saved.Use(cut)
+}
+func register(s, first, second, changed *Folder) {
+    saved := s.Index
+    s.install(s)
+    s.Index.Get("/private", page)
+    saved.Get("/saved", page)
+
+    first.install(second)
+    first.Index.Get("/public", page)
+    second.Index.Get("/separate", page)
+
+    old := changed.Index
+    reset(changed, changed.Index)
+    changed.Index.Get("/fresh", page)
+    old.Get("/old", page)
+}
+"#;
+        let mut ids = route_ids(src);
+        ids.sort();
+        assert_eq!(
+            ids,
+            [
+                "external:route:/fresh",
+                "external:route:/public",
+                "external:route:/saved"
+            ]
+        );
+    }
+
+    #[test]
+    fn helper_field_outputs_use_the_inputs_at_each_call() {
+        let src = r#"package docs
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+type Site struct { Index *chi.Mux }
+func page(http.ResponseWriter, *http.Request) {}
+func cut(h http.Handler) http.Handler { return http.StripPrefix("/docs", h) }
+func install(dst, src *Site) { dst.Index = src.Index }
+func forward(d, s *Site) { install(d, s) }
+func maybe(s *Site, change bool) {
+    if change {
+        s.Index = chi.NewRouter()
+        s.Index.Use(cut)
+    }
+}
+func routes(a, b, private, public *Site, change bool) {
+    private.Index.Use(cut)
+    forward(a, private)
+    forward(b, public)
+    a.Index.Get("/hidden", page)
+    saved := *b
+    maybe(b, change)
+    b.Index.Get("/conditional", page)
+    saved.Index.Get("/open", page)
+    local := new(Site)
+    local.Index = chi.NewRouter()
+    alias := local
+    alias.Index.Use(cut)
+    local.Index.Get("/alias", page)
+}
+"#;
+        assert_eq!(route_ids(src), ["external:route:/open"]);
+    }
+
+    #[test]
+    fn copied_router_pointers_and_shared_field_storage_have_different_lifetimes() {
+        let src = r#"package docs
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+type Site struct { Index *chi.Mux }
+func page(http.ResponseWriter, *http.Request) {}
+func cut(h http.Handler) http.Handler { return http.StripPrefix("/docs", h) }
+func (s Site) filter() { s.Index.Use(cut) }
+func (s Site) list() { s.Index.Get("/open", page) }
+func publish(s *Site) { s.Index.Get("/changed", page) }
+func read(s *Site) { s.Index.Get("/ambiguous", page) }
+type Shop struct { Root chi.Mux }
+func (s *Shop) filter() { s.Root.Use(cut) }
+func (s *Shop) register() { s.Root.Get("/bare", page) }
+func condition(s *Site, replace bool) {
+    linked := Site{Index:s.Index}
+    linked.filter()
+    if replace { s.Index = chi.NewRouter() }
+    s.Index.Get("/conditional", page)
+    var shop Shop
+    shop.filter()
+    shop.register()
+}
+func configure(a, b, c *Site) {
+    Site{Index:chi.NewRouter()}.filter()
+    Site{Index:chi.NewRouter()}.list()
+    publish(a)
+    func(){ a.Index = chi.NewRouter() }()
+    b.Index.Use(cut)
+    read(b)
+    read(c)
+    c.Index.Get("/clean", page)
+    copy := *c
+    replacement := chi.NewRouter()
+    copy.Index = replacement
+    copy.Index.Use(cut)
+    other := *c
+    other = Site{Index:chi.NewRouter()}
+    other.Index.Use(cut)
+}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut paths: Vec<_> = rows
+            .iter()
+            .map(|r| (r.to_id.as_str(), r.from_id.as_str()))
+            .collect();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [
+                ("external:route:/clean", "sym:page"),
+                ("external:route:/open", "sym:page")
+            ]
+        );
+    }
+
+    #[test]
+    fn router_fields_and_captured_middleware_keep_their_owners() {
+        let src = r#"package service
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+type Service struct { Mux *chi.Mux; Files *http.ServeMux }
+func health(http.ResponseWriter, *http.Request) {}
+func cut(next http.Handler) http.Handler { return http.StripPrefix("/prefix", next) }
+func pass(next http.Handler) http.Handler { return next }
+
+func (s *Service) register() {
+    s.Mux.Get("/wrapped", health)
+    s.Files.HandleFunc("/served", health)
+}
+func (host *Service) run() {
+    host.Mux.Use(cut)
+    http.ListenAndServe(":8080", host.Files)
+}
+func enable(s *Service) { s.Mux.Use(cut) }
+func bind(a, b *Service, x, y, z, plain *chi.Mux) {
+    enable(a)
+    a.Mux.Get("/closed", health)
+    b.Mux.Get("/public", health)
+    local := &Service{Mux: chi.NewRouter()}
+    local.Mux.Get("/past", health)
+    alias := local
+    func() { alias.Mux = chi.NewRouter() }()
+
+    add := x.Use
+    setup := func() { add(cut) }
+    add = y.Use
+    setup()
+    y.Get("/moved", health)
+    filter := pass
+    factory := func() func(http.Handler) http.Handler { return filter }
+    filter = cut
+    z.Use(factory())
+    z.Get("/changed", health)
+    func(q *chi.Mux) { q.Use(pass) }(plain)
+    plain.Get("/control", health)
+}
+func configure(x, y, z, plain *chi.Mux) {
+    closed := &Service{Mux: chi.NewRouter(), Files: http.NewServeMux()}
+    open := &Service{Mux: chi.NewRouter()}
+    closed.register()
+    closed.run()
+    bind(closed, open, x, y, z, plain)
+}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut got: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.to_id.as_str(),
+                    r.from_id.as_str(),
+                    r.warning_codes.is_empty(),
+                )
+            })
+            .collect();
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                ("external:route:/control", "sym:health", false),
+                ("external:route:/public", "sym:health", false),
+                ("external:route:/served", "sym:health", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn unresolved_callables_keep_routes_but_not_non_router_calls() {
+        let src = r#"package site
+import "net/http"
+type Routes interface { Get(string, http.HandlerFunc) }
+type Records struct{}
+func (*Records) Get(string, http.HandlerFunc) {}
+func health(http.ResponseWriter, *http.Request) {}
+
+func bind(routes Routes, db *Records, cb *http.HandlerFunc, path string) {
+    routes.Get("/local", health)
+    routes.Get("/other", list)
+    http.HandleFunc("/pointer", *cb)
+    db.Get("/record", *cb)
+    routes.Get(path, *cb)
+    http.HandleFunc("/nil", nil)
+}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut owners: Vec<_> = rows
+            .iter()
+            .map(|r| (r.to_id.as_str(), r.from_id.as_str()))
+            .collect();
+        owners.sort_unstable();
+        assert_eq!(
+            owners,
+            [
+                ("external:route:/local", "sym:health"),
+                ("external:route:/other", "sym:bind"),
+                ("external:route:/pointer", "sym:bind"),
+            ]
+        );
+    }
+
+    #[test]
+    fn stored_helpers_reach_fields_and_package_variables_to_a_fixed_point() {
+        let src = r#"package site
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+type Stage struct { apply func(http.Handler) http.Handler }
+type Other struct { apply func(http.Handler) http.Handler }
+type Stack struct { outer func(http.Handler) http.Handler }
+var stage Stage
+var other Other
+var stack Stack
+var global = relay
+func trim(h http.Handler) http.Handler { return http.StripPrefix("/assets", h) }
+func pass(h http.Handler) http.Handler { return h }
+func relay(h http.Handler) http.Handler { f := stage.apply; return f(h) }
+func stored(h http.Handler) http.Handler { return global(h) }
+func open(h http.Handler) http.Handler { return other.apply(h) }
+func shadow(h http.Handler) http.Handler { global := pass; return global(h) }
+func serve(http.ResponseWriter, *http.Request) {}
+func register(a,b,c,d,e,f *chi.Mux) {
+    a.Use(stack.outer)
+    a.Get("/field", serve)
+    b.Use(global)
+    b.Get("/global", serve)
+    c.Use(relay)
+    c.Get("/direct", serve)
+    d.Use(open)
+    d.Get("/other", serve)
+    e.Use(shadow)
+    e.Get("/shadow", serve)
+    f.Get("/health", serve)
+}
+func init() { stack.outer = stored; other.apply = pass; stage.apply = trim }
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            [
+                "external:route:/health",
+                "external:route:/other",
+                "external:route:/shadow"
+            ]
+        );
+    }
+
+    #[test]
+    fn captured_handler_reads_keep_only_stable_targets() {
+        let src = r#"package site
+import "github.com/gin-gonic/gin"
+func initial(*gin.Context) {}
+func next(*gin.Context) {}
+
+func install() {
+    r := gin.New()
+    current := initial
+    copyNow := current
+    r.GET("/early", current)
+    register := func() {
+        saved := current
+        r.GET("/moved", current)
+        r.GET("/copy", saved)
+        r.GET("/stable", copyNow)
+        func() { r.GET("/nested", saved) }()
+        { current := next; r.GET("/shadow", current) }
+    }
+    current = next
+    register()
+    r.GET("/late", current)
+}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut owners: Vec<_> = rows
+            .iter()
+            .map(|r| (r.to_id.as_str(), r.from_id.as_str()))
+            .collect();
+        owners.sort_unstable();
+        assert_eq!(
+            owners,
+            [
+                ("external:route:/copy", "sym:install"),
+                ("external:route:/early", "sym:initial"),
+                ("external:route:/late", "sym:next"),
+                ("external:route:/moved", "sym:install"),
+                ("external:route:/nested", "sym:install"),
+                ("external:route:/shadow", "sym:next"),
+                ("external:route:/stable", "sym:initial"),
+            ]
+        );
+    }
+
+    #[test]
+    fn imported_options_and_shadowed_arguments_keep_callable_values_opaque() {
+        let ids = route_ids(
+            r#"package example
+import (
+    "net/http"
+    "time"
+    "github.com/go-chi/chi/v5"
+    "example.test/filter"
+)
+func view(http.ResponseWriter, *http.Request) {}
+func crop(next http.Handler) http.Handler { return http.StripPrefix("/docs", next) }
+const delay = time.Minute
+type Limits struct { Delay time.Duration }
+type Hooks struct { Delay func(http.Handler) http.Handler }
+var limits Limits
+var safe = filter.New(filter.Options{Delay: /* units */ delay, Idle: limits.Delay, Methods: []string{"GET"}})
+var indirect = filter.New(filter.Options{Wrap: crop})
+var fromArgument, fromField, opaque func(http.Handler) http.Handler
+func configure(delay func(http.Handler) http.Handler, h Hooks, unknown any) {
+    fromArgument = filter.Wrap(delay)
+    fromField = filter.Wrap(h.Delay)
+    opaque = filter.Wrap(unknown)
+}
+func routes(a, b, c, d, e *chi.Mux) {
+    a.Use(safe)
+    a.Get("/ok", view)
+    b.Use(indirect)
+    b.Get("/literal", view)
+    c.Use(fromArgument)
+    c.Get("/shadow", view)
+    d.Use(fromField)
+    d.Get("/selector", view)
+    e.Use(opaque)
+    e.Get("/unknown", view)
+}
+"#,
+        );
+        assert_eq!(ids, ["external:route:/ok"]);
+    }
+
+    #[test]
+    fn middleware_field_calls_follow_the_bound_alias_and_handler() {
+        let ids = route_ids(
+            r#"package example
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+func view(http.ResponseWriter, *http.Request) {}
+type Adapt func(http.Handler) http.Handler
+type Static struct { wrap Adapt }
+type Pages struct { wrap Adapt }
+func crop(next http.Handler) http.Handler { return http.StripPrefix("/docs", next) }
+func keep(next http.Handler) http.Handler { return next }
+func routes(a, b, c, d, e *chi.Mux) {
+    files := Static{wrap:crop}
+    pages := Pages{wrap:keep}
+    a.Use(func(next http.Handler) http.Handler {
+        var wrap Adapt
+        wrap = files.wrap
+        target := next
+        return wrap(target)
+    })
+    a.Get("/assigned", view)
+    relay := files.wrap
+    b.Use(func(next http.Handler) http.Handler { f := relay; return f(next) })
+    b.Get("/captured", view)
+    c.Use(func(next http.Handler) http.Handler {
+        relay := pages.wrap
+        return relay(next)
+    })
+    c.Get("/shadow", view)
+    d.Use(func(next http.Handler) http.Handler {
+        _ = files.wrap(http.NotFoundHandler())
+        return next
+    })
+    d.Get("/unrelated", view)
+    e.Use(func(next http.Handler) http.Handler {
+        apply := files.wrap
+        apply = pages.wrap
+        return apply(next)
+    })
+    e.Get("/replaced", view)
+}
+"#,
+        );
+        assert_eq!(
+            ids,
+            [
+                "external:route:/shadow",
+                "external:route:/unrelated",
+                "external:route:/replaced"
+            ]
+        );
+    }
+
+    #[test]
+    fn helper_and_mux_calls_through_function_fields_use_the_receiver_type() {
+        let ids = route_ids(
+            r#"package docs
+import (
+ "net/http"
+ "github.com/go-chi/chi/v5"
+)
+type Endpoint struct{ build func(http.Handler) http.Handler }
+type Public struct{ build func(http.Handler) http.Handler }
+func serve(http.ResponseWriter, *http.Request) {}
+func remove(h http.Handler) http.Handler {return http.StripPrefix("/v2", h)}
+func allow(h http.Handler) http.Handler {return h}
+func configure(a *Endpoint,p *Public) { a.build = remove; p.build = allow }
+func (e *Endpoint) layer(h http.Handler) http.Handler { f := e.build; return f(h) }
+func (p *Public) layer(h http.Handler) http.Handler { f := p.build; return f(h) }
+func register(a, b *chi.Mux, e *Endpoint, p *Public) {
+ a.Use(e.layer)
+ a.Get("/trap",serve)
+ b.Use(p.layer)
+ b.Get("/open",serve)
+ f := http.NewServeMux()
+ f.HandleFunc("/direct", serve)
+ http.ListenAndServe(":2", e.build(f))
+ g := http.NewServeMux()
+ g.HandleFunc("/via", serve)
+ wrap := e.build
+ http.ListenAndServe(":3", wrap(g))
+}
+"#,
+        );
+        assert_eq!(ids, ["external:route:/open"]);
+    }
+
+    #[test]
+    fn chi_mount_uses_only_visible_direct_prefixes() {
+        let src = r#"package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func h() {}
+func mount() {
+	root := chi.NewRouter()
+	api := chi.NewRouter()
+	api.Get("/x", h)
+	root.Mount("/api", api)
+	http.ListenAndServe(":80", root)
+}
+func multi() {
+	root := chi.NewRouter()
+	sub := chi.NewRouter()
+	sub.Get("/y", h)
+	root.Mount("/a", sub)
+	root.Mount("/b", sub)
+	http.ListenAndServe(":80", root)
+}
+"#;
+        assert_eq!(route_ids(src), vec!["external:route:/api/x"]);
+    }
+
+    #[test]
+    fn many_package_variables_and_function_literals_stay_linear() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        // 50,000 package variables and 50,000 function-literal assignments.
+        // Limit: 10 seconds in a release build.
+        let mut src = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\n",
+        );
+        for i in 0..50_000 {
+            src.push_str(&format!("var v{i} int\n"));
+        }
+        src.push_str("func main() {\n\tr := chi.NewRouter()\n");
+        for i in 0..50_000 {
+            src.push_str(&format!(
+                "\tf{i} := func(n http.Handler) http.Handler {{ return n }}\n\t_ = f{i}\n"
+            ));
+        }
+        src.push_str("\tr.Get(\"/x\", h)\n\thttp.ListenAndServe(\":1\", r)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    #[test]
+    fn closure_naming_one_local_many_times_used_many_times() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        // A stored closure naming one local 200,000 times, used by 50,000
+        // `Use` lines: one observer per captured binding per use.
+        // Limit: 10 seconds in a release build.
+        let mut src = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc main() {\n\tr := chi.NewRouter()\n\tx := 0\n\tf := func(n http.Handler) http.Handler {\n",
+        );
+        for _ in 0..200_000 {
+            src.push_str("\t\t_ = x\n");
+        }
+        src.push_str("\t\treturn n\n\t}\n");
+        for _ in 0..50_000 {
+            src.push_str("\tr.Use(f)\n");
+        }
+        src.push_str("\tr.Get(\"/x\", h)\n\thttp.ListenAndServe(\":1\", r)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    fn many_captures_source(captures: usize, aliases: usize, used: bool) -> String {
+        let mut src = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc main() {\n\tr := chi.NewRouter()\n",
+        );
+        for i in 0..captures {
+            src.push_str(&format!("\tc{i} := 0\n"));
+        }
+        src.push_str("\tf0 := func(n http.Handler) http.Handler {\n");
+        for i in 0..captures {
+            src.push_str(&format!("\t\t_ = c{i}\n"));
+        }
+        src.push_str("\t\treturn n\n\t}\n");
+        for i in 1..=aliases {
+            src.push_str(&format!("\tf{i} := f{}\n", i - 1));
+            if used {
+                src.push_str(&format!("\tr.Use(f{i})\n"));
+            }
+        }
+        src.push_str("\tr.Get(\"/x\", h)\n\thttp.ListenAndServe(\":1\", r)\n}\n");
+        src
+    }
+
+    #[test]
+    fn capture_set_is_shared_by_fifty_thousand_aliases() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        // 50,000 captures and 50,000 aliases of the closure: the set is
+        // shared, never copied. Limit: 10 seconds in a release build.
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(many_captures_source(50_000, 50_000, false));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    #[test]
+    fn fifty_thousand_aliases_each_passed_to_use() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        // 50,000 aliases of a closure with one capture, each passed to
+        // `Use`. Limit: 10 seconds in a release build.
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(many_captures_source(1, 50_000, true));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    fn closure_chain_source(n: usize, use_each: bool) -> String {
+        let mut src = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc main() {\n\tr := chi.NewRouter()\n\tf0 := func(n http.Handler) http.Handler { return n }\n",
+        );
+        for i in 1..=n {
+            src.push_str(&format!(
+                "\tf{i} := func(n http.Handler) http.Handler {{ return f{}(n) }}\n",
+                i - 1
+            ));
+            if use_each {
+                src.push_str(&format!("\tr.Use(f{i})\n"));
+            }
+        }
+        if !use_each {
+            src.push_str(&format!("\tr.Use(f{n})\n"));
+        }
+        src.push_str("\tr.Get(\"/x\", h)\n\thttp.ListenAndServe(\":1\", r)\n}\n");
+        src
+    }
+
+    #[test]
+    fn chain_of_twenty_thousand_closures_used_once() {
+        // Each closure stores its one direct capture; the one `Use` walks
+        // the chain once, one budget unit per edge. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(closure_chain_source(20_000, false));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    #[test]
+    fn five_thousand_chained_closures_each_used() {
+        // Each `Use` walks its chain: quadratic edges in total, every one
+        // charged, so the file either finishes or stops on the budget with
+        // the machine-readable failure. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(closure_chain_source(5_000, true));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let budget_stop = reg
+            .failures
+            .iter()
+            .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED");
+        if budget_stop {
+            assert!(rows.is_empty(), "{rows:?}");
+        } else {
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            assert_eq!(rows.len(), 1, "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn two_thousand_helpers_in_reverse_call_order_do_not_mask_the_file() {
+        // h0 strips; h{i} calls h{i-1}; declared last-first, so a fixpoint
+        // over the file would re-walk every body per level. The worklist
+        // walks each body a bounded number of times. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut src = String::from(
+            "package p\nimport \"net/http\"\nfunc x(w http.ResponseWriter, r *http.Request) {}\n",
+        );
+        for i in (1..2000).rev() {
+            src.push_str(&format!(
+                "func h{i}(n http.Handler) http.Handler {{ return h{}(n) }}\n",
+                i - 1
+            ));
+        }
+        src.push_str(
+            "func h0(n http.Handler) http.Handler { return http.StripPrefix(\"/api\", n) }\n",
+        );
+        src.push_str("func main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/x\", x)\n\thttp.ListenAndServe(\":1\", h1999(m))\n\to := http.NewServeMux()\n\to.HandleFunc(\"/y\", x)\n\thttp.ListenAndServe(\":2\", o)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    #[test]
+    fn twenty_thousand_stripping_methods_and_many_calls() {
+        // 20,000 stripping methods and 100,000 calls through an unknown
+        // receiver: each lookup reads the by-name table once, so doubling
+        // the input at most about doubles the time. Limit: 30 seconds at
+        // full size, and a growth ratio below 3 from half size.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let run = |methods: usize, calls: usize| {
+            let mut src = String::from("package p\nimport \"net/http\"\nfunc x(w http.ResponseWriter, r *http.Request) {}\n");
+            for i in 0..methods {
+                src.push_str(&format!(
+                    "type T{i} struct{{}}\nfunc (T{i}) W{i}(n http.Handler) http.Handler {{ return http.StripPrefix(\"/a\", n) }}\n"
+                ));
+            }
+            src.push_str("func main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", x)\n");
+            for i in 0..calls {
+                src.push_str(&format!("\t_ = q.W{}(nil)\n", i % methods));
+            }
+            src.push_str("\thttp.ListenAndServe(\":1\", m)\n}\n");
+            let start = std::time::Instant::now();
+            let (reg, rows) = resolve_source(src);
+            let took = start.elapsed();
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+            assert_eq!(ids, ["external:route:/y"]);
+            took
+        };
+        let half = run(10_000, 50_000);
+        let full = run(20_000, 100_000);
+        assert!(full < std::time::Duration::from_secs(30), "took {full:?}");
+        assert!(
+            full.as_secs_f64() < 3.0 * half.as_secs_f64().max(0.001),
+            "half {half:?}, full {full:?}"
+        );
+    }
+
+    #[test]
+    fn deeply_nested_slice_literal_is_not_followed() {
+        // `x := []T{[]T{…}}` nested 50,000 levels: the strip analysis does
+        // not descend into nested literals, so nothing recurses per level.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let depth = 50_000;
+        let mut lit = String::new();
+        for _ in 0..depth {
+            lit.push_str("[]T{");
+        }
+        for _ in 0..depth {
+            lit.push('}');
+        }
+        let src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc main() {{\n\tx := {lit}\n\t_ = x\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}}\n"
+        );
+        let start = std::time::Instant::now();
+        let (_, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    fn nested_middleware_source(inner: &str) -> String {
+        format!(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc pass(n http.Handler) http.Handler {{ return n }}\nfunc main() {{\n\tr := chi.NewRouter()\n\tmws := {inner}\n\tr.Use(mws...)\n\tr.Get(\"/x\", h)\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", r)\n\thttp.ListenAndServe(\":2\", m)\n}}\n"
+        )
+    }
+
+    #[test]
+    fn append_nested_fifty_thousand_deep_is_capped() {
+        // Past the strip analysis' depth cap the answer is "may strip": the
+        // chi route goes, the separate mux route stays. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = String::from("[]func(http.Handler) http.Handler{}");
+        for _ in 0..50_000 {
+            inner = format!("append({inner}, pass)");
+        }
+        let start = std::time::Instant::now();
+        let (_, rows) = resolve_source(nested_middleware_source(&inner));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    #[test]
+    fn parenthesised_literals_nested_fifty_thousand_deep() {
+        // A slice literal whose element is a literal in 50,000 parentheses:
+        // unwrapped, then skipped as a nested literal. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut el = String::from("pass");
+        for _ in 0..50_000 {
+            el = format!("({el})");
+        }
+        let inner = format!("[]func(http.Handler) http.Handler{{{el}}}");
+        let start = std::time::Instant::now();
+        let (_, rows) = resolve_source(nested_middleware_source(&inner));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let mut ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["external:route:/x", "external:route:/y"]);
+    }
+
+    #[test]
+    fn constructor_with_five_thousand_fields_keeps_its_route() {
+        // `&Server{f0: a0, …}` with 5,000 elements from parameters: each
+        // name is looked up in the function's local index once, no walk per
+        // element. Limit: 10 seconds, no budget failure.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let n = 5_000;
+        let mut src = String::from("package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {}\ntype Server struct{ mux *http.ServeMux }\nfunc New(");
+        src.push_str(
+            &(0..n)
+                .map(|i| format!("a{i} int"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        src.push_str(") *Server {\n\treturn &Server{");
+        src.push_str(
+            &(0..n)
+                .map(|i| format!("f{i}: a{i}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        src.push_str("}\n}\nfunc main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    #[test]
+    fn constructor_fields_from_parameters_beside_a_stripping_helper() {
+        // 5,000 fields written from parameters (unknown writes) in a file
+        // with one stripping helper: a field passed to `Use` may strip, so
+        // its router gives no route; the plain mux keeps its route.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let n = 5_000;
+        let mut src = String::from("package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc stripAPI(n http.Handler) http.Handler { return http.StripPrefix(\"/api\", n) }\ntype Server struct{ f0 func(http.Handler) http.Handler }\nfunc New(");
+        src.push_str(
+            &(0..n)
+                .map(|i| format!("a{i} func(http.Handler) http.Handler"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        src.push_str(") *Server {\n\treturn &Server{");
+        src.push_str(
+            &(0..n)
+                .map(|i| format!("f{i}: a{i}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        src.push_str("}\n}\nfunc (s *Server) routes(r *chi.Mux) {\n\tr.Use(s.f0)\n\tr.Get(\"/x\", h)\n}\nfunc main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    fn nested_literals_source(depth: usize) -> String {
+        let mut body = String::from("_ = 0");
+        for _ in 0..depth {
+            body = format!("_ = func() {{ {body} }}");
+        }
+        format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc main() {{\n\t{body}\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}}\n"
+        )
+    }
+
+    fn assert_route_or_budget_stop(depth: usize) {
+        // Either the exact route or the machine-readable budget failure, no
+        // crash. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(nested_literals_source(depth));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        if reg
+            .failures
+            .iter()
+            .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED")
+        {
+            assert!(ids.is_empty(), "{ids:?}");
+        } else {
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            assert_eq!(ids, ["external:route:/y"]);
+        }
+    }
+
+    #[test]
+    fn literals_nested_twenty_thousand_deep() {
+        assert_route_or_budget_stop(20_000);
+    }
+
+    #[test]
+    fn literals_nested_fifty_thousand_deep() {
+        assert_route_or_budget_stop(50_000);
+    }
+
+    #[test]
+    fn unknown_receiver_dispatch_to_many_methods_is_shared() {
+        // 5,000 types with `Reg(*http.ServeMux)` and 10,000 calls through an
+        // unknown receiver: each call stores its argument once under the
+        // shared receiver, judged once per round. Limit: 10 seconds; the
+        // plain route stays or the budget stops cleanly.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut src = String::from(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {}\n",
+        );
+        for i in 0..5_000 {
+            src.push_str(&format!("type T{i} struct{{}}\nfunc (T{i}) Reg(m *http.ServeMux) {{ m.HandleFunc(\"/t\", h) }}\n"));
+        }
+        src.push_str("func main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\treceiver := regs[0]\n");
+        for _ in 0..10_000 {
+            src.push_str("\treceiver.Reg(m)\n");
+        }
+        src.push_str("\thttp.ListenAndServe(\":1\", m)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        if reg
+            .failures
+            .iter()
+            .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED")
+        {
+            assert!(ids.is_empty(), "{ids:?}");
+        } else {
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            assert!(ids.contains(&"external:route:/y"), "{ids:?}");
+        }
+    }
+
+    #[test]
+    fn field_literal_with_twenty_thousand_nested_scopes_and_uses() {
+        // A literal written to a field with 20,000 nested blocks and 20,000
+        // uses of a name: each use is a constant-time lookup. Limit: 10 s;
+        // the route stays or the budget stops cleanly.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let depth = 20_000;
+        let mut body = String::from("a := 0\n");
+        for _ in 0..depth {
+            body.push('{');
+        }
+        for _ in 0..depth {
+            body.push_str("_ = a\n");
+        }
+        for _ in 0..depth {
+            body.push('}');
+        }
+        let src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\ntype S struct{{ f func() }}\nfunc (s *S) init() {{ s.f = func() {{ {body} }} }}\nfunc main() {{\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}}\n"
+        );
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        if reg
+            .failures
+            .iter()
+            .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED")
+        {
+            assert!(ids.is_empty(), "{ids:?}");
+        } else {
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            assert_eq!(ids, ["external:route:/y"]);
+        }
+    }
+
+    #[test]
+    fn written_package_vars_scan_with_nested_blocks_is_linear() {
+        // 20,000 nested blocks each assigning a name: the written-names scan
+        // tests membership in constant time. Limit: 10 seconds; exact route.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let depth = 20_000;
+        let mut body = String::from("x := 0\n");
+        for _ in 0..depth {
+            body.push_str("{ x = 1\n");
+        }
+        for _ in 0..depth {
+            body.push('}');
+        }
+        let src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc f() {{\n{body}\n}}\nfunc main() {{\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}}\n"
+        );
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    #[test]
+    fn hundred_thousand_parameter_names_stay_linear() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        // A declaration with 100,000 names beside a function with a router
+        // parameter. Limit: 10 seconds in a release build.
+        let names: Vec<String> = (0..100_000).map(|i| format!("a{i}")).collect();
+        let src = format!(
+            "package p\nimport \"github.com/go-chi/chi/v5\"\nfunc h() {{}}\nfunc register(m *chi.Mux) {{ m.Get(\"/x\", h) }}\nfunc big({} int) {{}}\nfunc main() {{ r := chi.NewRouter(); register(r) }}\n",
+            names.join(", ")
+        );
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    fn alias_chain_source(aliases: usize, routes: &[(usize, &str)]) -> String {
+        let mut src = String::from(
+            "package p\nimport \"github.com/go-chi/chi/v5\"\nfunc h() {}\nfunc main() {\n\ta0 := chi.NewRouter()\n",
+        );
+        for i in 1..=aliases {
+            src.push_str(&format!("\ta{i} := a{}\n", i - 1));
+        }
+        for (alias, path) in routes {
+            src.push_str(&format!("\ta{alias}.Get(\"{path}\", h)\n"));
+        }
+        src.push_str("}\n");
+        src
+    }
+
+    #[test]
+    fn long_alias_chain_keeps_its_routes() {
+        let (_, rows) = resolve_source(alias_chain_source(130, &[(120, "/in"), (130, "/out")]));
+        let mut ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["external:route:/in", "external:route:/out"]);
+    }
+
+    #[test]
+    fn two_thousand_routes_on_the_last_of_two_thousand_aliases() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        // Provenance is carried per binding state, so neither the aliases nor
+        // the routes walk the chain. Limit: 10 seconds in a release build.
+        let paths: Vec<String> = (0..2000).map(|i| format!("/n{i}")).collect();
+        let routes: Vec<(usize, &str)> = paths.iter().map(|p| (2000, p.as_str())).collect();
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(alias_chain_source(2000, &routes));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        assert_eq!(rows.len(), 2000);
+    }
+
+    #[test]
+    fn fifty_thousand_aliases_then_one_route() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        // Limit: 10 seconds in a release build.
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(alias_chain_source(50_000, &[(50_000, "/end")]));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/end"]);
+    }
+
+    #[test]
+    fn forwarding_preserves_served_or_opaque_placement() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {}
+func reg(m *http.ServeMux) { m.HandleFunc("/x", h) }
+func ok() { m := http.NewServeMux(); reg(m); http.ListenAndServe(":80", m) }
+"#
+            .to_owned(),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].to_id, "external:route:/x");
+        assert!(rows[0].warning_codes.is_empty());
+
+        let (_, rows) = resolve_source(
+            r#"package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {}
+func reg(m *http.ServeMux) { m.HandleFunc("/x", h) }
+func bad() { m := http.NewServeMux(); reg(m); http.Handle("/a/", http.StripPrefix("/a", m)) }
+"#
+            .to_owned(),
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/a/"]);
+    }
+
+    #[test]
+    fn malformed_file_masks_unsafe_routes_and_reports_failure() {
+        let src = r#"package p
+import (
+	"net/http"
+	"github.com/gin-gonic/gin"
+)
+func h(w http.ResponseWriter, r *http.Request) {}
+func ok() {
+	http.HandleFunc("/ok", h)
+}
+func other() {
+	r := gin.New()
+	r.GET("/bad", h)
+}
+func broken( {
+	r.GET("/broken", h)
+}
+"#;
+        let (reg, rows) = resolve_source(src.to_owned());
+        assert!(reg.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+        assert_eq!(reg.masks.get("p.go"), Some(&vec![(0, src.len())]));
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn routes_respect_function_scope_and_named_handler_order() {
+        let src = r#"package p
+import "net/http"
+type Server struct { mux *http.ServeMux }
+// top-level comment
+var (
+	// nested var comment
+	_ = 0
+)
+type T struct {
+	// nested struct comment
+	x int
+}
+func h(w http.ResponseWriter, r *http.Request) {}
+func (s *Server) routes() {
+	s.mux.HandleFunc("/inline-first", func(w http.ResponseWriter, r *http.Request) {})
+	s.mux.HandleFunc("/named-second", h)
+}
+"#;
+        let (reg, rows) = resolve_source(src.to_owned());
+        assert!(rows.len() == 2, "got {rows:?}");
+        assert_eq!(rows[0].to_id, "external:route:/named-second");
+        assert_eq!(rows[0].warning_codes, vec!["ROUTE_PREFIX_UNRESOLVED"]);
+        assert_eq!(rows[1].to_id, "external:route:/inline-first");
+        assert_eq!(rows[1].warning_codes, vec!["ROUTE_PREFIX_UNRESOLVED"]);
+        let masks = reg.masks.get("p.go").expect("expected mask spans");
+        for needle in [
+            "// top-level comment",
+            "// nested var comment",
+            "// nested struct comment",
+        ] {
+            let start = src.find(needle).expect("comment present");
+            let end = start + needle.len();
+            assert!(
+                masks.iter().any(|&(s, e)| s <= start && end <= e),
+                "comment {needle:?} not masked in {masks:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn deep_expr_does_not_trip_budget_or_drop_routes() {
+        let mut expr = String::from("\"a\"");
+        for _ in 0..140 {
+            expr.push_str(" + \"b\"");
+        }
+        let src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc deep() {{ _ = {expr}; http.HandleFunc(\"/ok\", h) }}\n"
+        );
+        let (reg, rows) = resolve_source(src);
+        assert!(
+            !reg.failures
+                .iter()
+                .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"),
+            "unexpected budget failure: {:?}",
+            reg.failures
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn multibyte_const_verb_does_not_panic() {
+        let src = r#"package p
+import "net/http"
+const 路径 = "GET /x"
+func h(w http.ResponseWriter, r *http.Request) {}
+func reg() { http.HandleFunc(路径, h) }
+"#;
+        let (_, rows) = resolve_source(src.to_owned());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].to_id, "external:route:/x");
+        assert_eq!(rows[0].evidence[0].detail, "GET /x -> h");
+    }
+
+    #[test]
+    fn pkg_var_initializer_registers_route() {
+        let src = r#"package p
+import (
+	"net/http"
+	"github.com/gin-gonic/gin"
+)
+var globalPrefix = "/v1"
+var _ = func() int {
+	http.HandleFunc("/a", h)
+	globalPrefix = "/mut"
+	return 0
+}()
+var app = func() *gin.Engine {
+	r := gin.New()
+	r.GET("/b", h)
+	return r
+}()
+var mux = func() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("/omitted", h)
+	return m
+}()
+func h(w http.ResponseWriter, r *http.Request) {}
+func useGlobal() {
+	r := gin.New()
+	r.Group(globalPrefix).GET("/stale", h)
+}
+"#;
+        let ids = route_ids(src);
+        assert!(ids.contains(&"external:route:/a".to_owned()), "got {ids:?}");
+        assert!(ids.contains(&"external:route:/b".to_owned()), "got {ids:?}");
+        // A returned ServeMux keeps its unplaced route, as on main.
+        assert!(
+            ids.contains(&"external:route:/omitted".to_owned()),
+            "got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"external:route:/v1/stale".to_owned()),
+            "got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn closure_rewrite_suppresses_group_route() {
+        let ids = route_ids(
+            r#"package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func h(w http.ResponseWriter, r *http.Request) {}
+func rewritten() {
+	r := chi.NewRouter()
+	api := r.Group("/api")
+	wrap := func() { api = r.Group("/other") }
+	wrap()
+	api.Get("/rewritten", h)
+	http.ListenAndServe(":80", r)
+}
+"#,
+        );
+        assert!(!ids.contains(&"external:route:/rewritten".to_owned()));
+    }
+
+    #[test]
+    fn deferred_middleware_mutation_suppresses_route() {
+        let ids = route_ids(
+            r#"package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func h(w http.ResponseWriter, r *http.Request) {}
+func deferred_mw() {
+	r := chi.NewRouter()
+	mw := func(next http.Handler) http.Handler { return next }
+	r.Use(func(next http.Handler) http.Handler { return mw(next) })
+	mw = func(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+	r.Get("/bad-mw", h)
+	http.ListenAndServe(":80", r)
+}
+"#,
+        );
+        assert!(!ids.contains(&"external:route:/bad-mw".to_owned()));
+    }
+
+    #[test]
+    fn shadowed_middleware_preserves_route() {
+        let ids = route_ids(
+            r#"package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func h(w http.ResponseWriter, r *http.Request) {}
+func shadowed_mw() {
+	r := chi.NewRouter()
+	mw := func(next http.Handler) http.Handler { return next }
+	r.Use(func(next http.Handler) http.Handler {
+		mw := func(h http.Handler) http.Handler { return h }
+		return mw(next)
+	})
+	mw = func(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+	r.Get("/ok-shadow", h)
+	http.ListenAndServe(":80", r)
+}
+"#,
+        );
+        assert_eq!(ids, vec!["external:route:/ok-shadow"]);
+    }
+
+    #[test]
+    fn range_select_and_type_switch_shadow_pkg_const() {
+        let ids = route_ids(
+            r#"package p
+import "github.com/gin-gonic/gin"
+const k = "/k"
+func h() {}
+func shadows(xs []string, ch chan string, v any) {
+	r := gin.New()
+	for _, k := range xs {
+		r.GET(k, h)
+	}
+	select {
+	case k := <-ch:
+		r.GET(k, h)
+	}
+	switch k := v.(type) {
+	case string:
+		r.GET(k, h)
+	}
+}
+"#,
+        );
+        assert!(ids.is_empty(), "got {ids:?}");
+    }
+
+    #[test]
+    fn type_switch_alias_does_not_taint_pkg_var() {
+        let ids = route_ids(
+            r#"package p
+import "github.com/gin-gonic/gin"
+var prefix = "/v1"
+var mutPrefix = "/v2"
+func h() {}
+func switches(v any) {
+	switch prefix := v.(type) {
+	case string:
+		prefix = prefix + "x"
+		_ = prefix
+	}
+	switch mutPrefix = "/mut"; x := v.(type) {
+	default:
+		_ = x
+	}
+}
+func ok() {
+	r := gin.New()
+	r.Group(prefix).GET("/ok", h)
+	r.Group(mutPrefix).GET("/bad", h)
+}
+"#,
+        );
+        assert_eq!(ids, vec!["external:route:/v1/ok"]);
+    }
+
+    #[test]
+    fn field_alias_stripprefix_and_use_and_pkg_holder_var() {
+        let ids = route_ids(
+            r#"package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+type S struct {
+	stripped *chi.Mux
+	used     *chi.Mux
+	mux      *http.ServeMux
+}
+var srv = &S{mux: http.NewServeMux()}
+func h(w http.ResponseWriter, r *http.Request) {}
+func reg(s *S) {
+	a := s.stripped
+	http.Handle("/a/", http.StripPrefix("/a", a))
+	s.stripped.Get("/bad-strip", h)
+
+	b := s.used
+	b.Use(func(n http.Handler) http.Handler { return http.StripPrefix("/b", n) })
+	s.used.Get("/bad-use", h)
+
+	srv.mux.HandleFunc("/ok-pkg", h)
+	unknownSrv.mux.HandleFunc("/bad-undecl", h)
+}
+"#,
+        );
+        assert!(
+            ids.contains(&"external:route:/ok-pkg".to_owned()),
+            "got {ids:?}"
+        );
+        assert!(
+            ids.contains(&"external:route:/a/".to_owned()),
+            "got {ids:?}"
+        );
+        for bad in [
+            "external:route:/bad-strip",
+            "external:route:/bad-use",
+            "external:route:/bad-undecl",
+        ] {
+            assert!(
+                !ids.contains(&bad.to_owned()),
+                "unexpected {bad} in {ids:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strip_helper_method_receiver_types_embedded_and_interface() {
+        let ids = route_ids(
+            r#"package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+type A struct{}
+type B struct{}
+type C struct{ A }
+type Wrapper interface{ Wrap(http.Handler) http.Handler }
+func (A) Wrap(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+func (B) Wrap(h http.Handler) http.Handler { return h }
+func (A) MW() func(http.Handler) http.Handler {
+	return func(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+}
+func (B) MW() func(http.Handler) http.Handler {
+	return func(h http.Handler) http.Handler { return h }
+}
+func h(w http.ResponseWriter, r *http.Request) {}
+func reg() {
+	m1 := http.NewServeMux(); m1.HandleFunc("/ok-lit", h); http.ListenAndServe(":1", B{}.Wrap(m1))
+	var b B
+	m2 := http.NewServeMux(); m2.HandleFunc("/ok-var", h); http.ListenAndServe(":2", b.Wrap(m2))
+	m3 := http.NewServeMux(); m3.HandleFunc("/bad-a", h); http.ListenAndServe(":3", A{}.Wrap(m3))
+	var c C
+	m4 := http.NewServeMux(); m4.HandleFunc("/bad-embed", h); http.ListenAndServe(":4", c.Wrap(m4))
+	var w Wrapper = A{}
+	m5 := http.NewServeMux(); m5.HandleFunc("/bad-iface", h); http.ListenAndServe(":5", w.Wrap(m5))
+	r1 := chi.NewRouter(); r1.Use(b.MW()); r1.Get("/ok-mw", h)
+	r2 := chi.NewRouter(); r2.Use(A{}.MW()); r2.Get("/bad-mw", h)
+}
+"#,
+        );
+        for want in [
+            "external:route:/ok-lit",
+            "external:route:/ok-var",
+            "external:route:/ok-mw",
+        ] {
+            assert!(ids.contains(&want.to_owned()), "missing {want} in {ids:?}");
+        }
+        for bad in [
+            "external:route:/bad-a",
+            "external:route:/bad-embed",
+            "external:route:/bad-iface",
+            "external:route:/bad-mw",
+        ] {
+            assert!(
+                !ids.contains(&bad.to_owned()),
+                "unexpected {bad} in {ids:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn grouped_var_unicode_escape_and_concat_cap() {
+        let mut src = String::from(
+            "package p\nimport \"github.com/go-chi/chi/v5\"\nvar (\n\tbase = \"/caf\\u00e9\"\n\ta0 = \"/xxxxxxx\"\n)\n",
+        );
+        for i in 1..=40 {
+            src.push_str(&format!("const a{i} = a{} + a{}\n", i - 1, i - 1));
+        }
+        src.push_str("func h() {}\nfunc reg() {\n\tr := chi.NewRouter()\n\tr.Get(base, h)\n\tr.Get(a40, h)\n}\n");
+        assert_eq!(route_ids(&src), vec!["external:route:/café"]);
+    }
+
+    #[test]
+    fn embedded_router_and_var_routers_and_nethttp_alias() {
+        let ids = route_ids(
+            r#"package p
+import (
+	nethttp "net/http"
+	"github.com/gin-gonic/gin"
+	"github.com/labstack/echo/v4"
+	"github.com/go-chi/chi/v5"
+)
+var pe *echo.Echo
+type Router struct{ *gin.Engine }
+type Client struct{ name string }
+func h() {}
+func (r *Router) regRouter() { r.GET("/embedded", h) }
+func (c *Client) regClient() { c.Get("/bad-client", h) }
+func vars() {
+	var le *gin.Engine
+	le.GET("/le", h)
+	pe.GET("/pe", h)
+	var cr = chi.NewRouter()
+	cr.Get("/cr", h)
+	nethttp.HandleFunc("/nh", h)
+}
+"#,
+        );
+        for want in [
+            "external:route:/embedded",
+            "external:route:/le",
+            "external:route:/pe",
+            "external:route:/cr",
+            "external:route:/nh",
+        ] {
+            assert!(ids.contains(&want.to_owned()), "missing {want} in {ids:?}");
+        }
+        assert!(
+            !ids.contains(&"external:route:/bad-client".to_owned()),
+            "got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn param_and_block_shadows_preserve_outer_router() {
+        let ids = route_ids(
+            r#"package p
+import (
+	"github.com/gin-gonic/gin"
+	"example.com/other"
+)
+var router = gin.Default()
+func setup() any { return nil }
+func h() {}
+func paramShadow(router *gin.RouterGroup) {
+	router.GET("/bad-param", h)
+	router.Group("/sub").GET("/bad-param-grp", h)
+}
+func blockShadows() {
+	r := gin.New()
+	{
+		var r *other.T
+		_ = r
+	}
+	{
+		r := setup()
+		_ = r
+	}
+	r.GET("/outer-ok", h)
+}
+"#,
+        );
+        assert_eq!(ids, vec!["external:route:/outer-ok"]);
+    }
+
+    fn check_served(case: &str, src: String, path: Option<&str>) {
+        let (reg, rows) = resolve_source(src);
+        assert!(reg.failures.is_empty(), "{case}");
+        let actual: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.to_id.as_str(),
+                    r.from_id.as_str(),
+                    r.warning_codes.is_empty(),
+                )
+            })
+            .collect();
+        let expected: Vec<_> = path.into_iter().map(|id| (id, "sym:page", true)).collect();
+        assert_eq!(actual, expected, "{case}");
+    }
+
+    #[test]
+    fn method_arguments_reach_only_the_written_holder() {
+        let template = r#"package site
+import "net/http"
+type Desk struct { M *http.ServeMux }
+func page(http.ResponseWriter, *http.Request) {}
+func private(http.ResponseWriter, *http.Request) {}
+func (d RECEIVER) set(_ int, keep, next *http.ServeMux) { d.M = next }
+func assign(d *Desk, r *http.ServeMux) { (*Desk).set(d, 1, nil, r) }
+func register(unknown func() *http.ServeMux) {
+    public, hidden := http.NewServeMux(), http.NewServeMux()
+    a, b := Desk{public}, Desk{public}
+    INVOKE
+    b.M.HandleFunc("/index", page)
+    a.M.HandleFunc("/secret", private)
+    http.ListenAndServe(":80", public)
+    http.ListenAndServe(":81", http.StripPrefix("/account", hidden))
+}
+"#;
+        for (case, receiver, invoke) in [
+            ("explicit", "*Desk", "(*Desk).set(&a, 1, public, hidden)"),
+            (
+                "saved",
+                "*Desk",
+                "p:=&a; set:=p.set; p=&b; set(1, public, hidden)",
+            ),
+            (
+                "expression",
+                "*Desk",
+                "set:=(*Desk).set; write:=set; write(&a, 1, public, hidden)",
+            ),
+            (
+                "separate callers",
+                "*Desk",
+                "assign(&a, hidden); assign(&b, public)",
+            ),
+            ("copy", "*Desk", "a = b; p:=&a; p.set(1, public, hidden)"),
+            (
+                "value receiver",
+                "Desk",
+                "a.M=hidden; b.set(1, public, hidden)",
+            ),
+            ("nil", "*Desk", "a.set(1, public, nil)"),
+            ("unknown", "*Desk", "a.set(1, public, unknown())"),
+        ] {
+            let src = template
+                .replace("RECEIVER", receiver)
+                .replace("INVOKE", invoke);
+            check_served(case, src, Some("external:route:/index"));
+        }
+    }
+
+    #[test]
+    fn stripping_reads_the_same_argument_through_saved_methods() {
+        let template = r#"package site
+import "net/http"
+type Desk struct{}
+func page(http.ResponseWriter, *http.Request) {}
+func private(http.ResponseWriter, *http.Request) {}
+func (*Desk) wrap(_ bool, keep, cut http.Handler) http.Handler {
+    strip := http.StripPrefix
+    return strip("/admin", cut)
+}
+func attach(a,b http.Handler) { INVOKE }
+func register() {
+    public, hidden := http.NewServeMux(), http.NewServeMux()
+    public.HandleFunc("/index",page)
+    hidden.HandleFunc("/secret",private)
+    attach(public,hidden)
+    http.ListenAndServe(":80",public)
+}
+"#;
+        for invoke in [
+            "(*Desk).wrap(&Desk{}, true, a, b)",
+            "d:=&Desk{}; d.wrap(true, a, b)",
+            "f:=(*Desk).wrap; apply:=f; apply(&Desk{}, true, a, b)",
+            "d:=&Desk{}; f:=d.wrap; f(true, a, b)",
+            "type Ref = *Desk; Ref.wrap(&Desk{}, true, a, b)",
+            "Desk:=&Desk{}; (*Desk).wrap(true, a, b)",
+        ] {
+            check_served(
+                invoke,
+                template.replace("INVOKE", invoke),
+                Some("external:route:/index"),
+            );
+        }
+    }
+
+    #[test]
+    fn calls_through_uncertain_function_variables_hide_their_arguments() {
+        let template = r#"package site
+import "net/http"
+type Desk struct{}
+func page(http.ResponseWriter, *http.Request) {}
+func (*Desk) install(m *http.ServeMux) { m.HandleFunc("/index", page) }
+var install = (*Desk).install
+func register(cond bool) {
+    m, hidden := http.NewServeMux(), http.NewServeMux()
+    d := &Desk{}
+    ignore := func(*http.ServeMux){}
+    INVOKE
+    http.ListenAndServe(":80", m)
+    http.ListenAndServe(":81", http.StripPrefix("/account", hidden))
+}
+"#;
+        for (invoke, served) in [
+            ("install(d,m); _=ignore", true),
+            (
+                "f:=d.install; saved:=f; f=ignore; saved(m); f(hidden)",
+                true,
+            ),
+            ("f:=d.install; if cond { f=ignore }; f(hidden)", false),
+            (
+                "f:=d.install; change:=func(){f=ignore}; change(); f(hidden)",
+                false,
+            ),
+            ("f:=ignore; cb:=func(){f(hidden)};f=d.install;cb()", false),
+            (
+                "var empty *http.ServeMux; install(d,empty); _=ignore",
+                false,
+            ),
+        ] {
+            check_served(
+                invoke,
+                template.replace("INVOKE", invoke),
+                served.then_some("external:route:/index"),
+            );
+        }
+    }
+
+    #[test]
+    fn saved_router_methods_keep_their_prefix_and_middleware() {
+        for select in [
+            "m.Group(\"/team\")",
+            "(*gin.Engine).Group(m,\"/team\")",
+            "group:=m.Group; group(\"/team\")",
+            "group:=(*gin.Engine).Group; group(m,\"/team\")",
+        ] {
+            let src = r#"package site
+import "github.com/gin-gonic/gin"
+func page(*gin.Context){}
+func bind() {
+    m:=gin.New()
+    SELECT.GET("/index",page)
+    m.Run(":80")
+}
+"#
+            .replace("SELECT", select);
+            check_served(select, src, Some("external:route:/team/index"));
+        }
+        for select in [
+            "m.With(MW)",
+            "(*chi.Mux).With(m, MW)",
+            "with:=m.With; with(MW)",
+            "with:=(*chi.Mux).With; with(m, MW)",
+            "use:=(*chi.Mux).Use; use(m, MW); m",
+        ] {
+            let template = r#"package site
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+func page(http.ResponseWriter,*http.Request){}
+func strip(h http.Handler) http.Handler {return http.StripPrefix("/team",h)}
+func same(h http.Handler) http.Handler {return h}
+func bind() {
+    m:=chi.NewRouter()
+    SELECT.Get("/index",page)
+    http.ListenAndServe(":80",m)
+}
+"#
+            .replace("SELECT", select);
+            check_served(
+                select,
+                template.replace("MW", "same"),
+                Some("external:route:/index"),
+            );
+            check_served(select, template.replace("MW", "strip"), None);
+        }
+    }
+
+    #[test]
+    fn calls_bind_router_parameters_after_the_receiver() {
+        let template = r#"package site
+import "net/http"
+
+type Desk struct{}
+type Office = Desk
+func page(http.ResponseWriter, *http.Request) {}
+func private(http.ResponseWriter, *http.Request) {}
+func RECEIVER mount(_ int, open, hidden, replaced, other *http.ServeMux, _ bool) {
+    open.HandleFunc("/index", page)
+    hidden.HandleFunc("/admin", private)
+    replaced.HandleFunc("/replaced", private)
+    other.HandleFunc("/other", private)
+}
+func register(unknown func() *http.ServeMux) {
+    public := http.NewServeMux()
+    alias := public
+    internal := http.NewServeMux()
+    edited := http.NewServeMux()
+    INVOKE
+    http.ListenAndServe(":8080", public)
+    http.ListenAndServe(":8081", http.StripPrefix("/team", internal))
+    func() { edited = http.NewServeMux() }()
+}
+"#;
+        for (case, receiver, invoke) in [
+            ("free", "", "mount(ARGS)"),
+            ("free_alias", "", "f := mount; copy := (f); copy(ARGS)"),
+            ("bound", "(*Desk)", "d:= &Desk{}; d.mount(ARGS)"),
+            ("bound_alias", "(*Desk)", "d:= &Desk{}; f := (d.mount); copy := f; (copy)(ARGS)"),
+            ("value", "(Desk)", "Desk.mount(Desk{},ARGS)"),
+            ("pointer", "(*Desk)", "(*Desk).mount(&Desk{},ARGS)"),
+            ("pointer_to_value", "(Desk)", "((*Desk).mount)(&Desk{},ARGS)"),
+            ("value_alias", "(Desk)", "f := (Desk.mount); f(Desk{},ARGS)"),
+            ("pointer_alias", "(*Desk)", "f := ((*Desk).mount); copy := (f); copy(&Desk{},ARGS)"),
+            ("comment", "(*Desk)", "(( * /* role */ (Desk)).mount)(&Desk{},ARGS)"),
+            ("shadow", "(*Desk)", "Desk := &Desk{}; (*Desk).mount(ARGS)"),
+            ("type_alias", "(*Desk)", "(*Office).mount(&Office{},ARGS)"),
+            ("local_alias","(*Desk)", "type Local = Desk; (*Local).mount(&Local{},ARGS)"),
+            ("local_pointer","(*Desk)", "type Local = *Desk; Local.mount(&Desk{},ARGS)"),
+            ("receiver_alias", "(*Desk)", "d:=&Desk{}; v:=d; v.mount(ARGS)"),
+            ("paren_bound", "(*Desk)", "d:=&Desk{}; ((d).mount)(ARGS)"),
+            ("receiver_name", "(d *Desk)", "(((*Desk)).mount)(&Desk{},ARGS)"),
+            ("alias_assignment", "(*Desk)", "var f func(int,*http.ServeMux,*http.ServeMux,*http.ServeMux,*http.ServeMux,bool); d:=&Desk{}; f=d.mount; f(ARGS)"),
+        ] {
+            let source = template
+                .replace("RECEIVER", receiver)
+                .replace("INVOKE", invoke)
+                .replace("ARGS", "1, alias, internal, edited, unknown(), true");
+            check_served(case, source, Some("external:route:/index"));
+        }
+    }
+
+    #[test]
+    fn method_expressions_forward_arguments_only_for_type_receivers() {
+        let src = r#"package catalog
+import "net/http"
+type Listings[T any] struct { Preview *http.ServeMux }
+type Members struct{}
+func page(http.ResponseWriter, *http.Request) {}
+func (s *Listings[T]) wire(label string, m *http.ServeMux) {
+    m.HandleFunc("/catalog", page)
+    s.Preview.HandleFunc("/preview", page)
+}
+func (*Members) wire(label string, m *http.ServeMux) {
+    m.HandleFunc("/account", page)
+}
+func register(s *Listings[int]) {
+    mux := http.NewServeMux()
+    ((*Listings[int]).wire)(s, "open", mux)
+    http.ListenAndServe(":8080", mux)
+    http.ListenAndServe(":8081", s.Preview)
+
+    hidden := http.NewServeMux()
+    Listings := &Members{}
+    (*Listings).wire("admin", hidden)
+    http.ListenAndServe(":8082", http.StripPrefix("/auth", hidden))
+}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut routes: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.to_id.as_str(),
+                    r.from_id.as_str(),
+                    r.warning_codes.is_empty(),
+                )
+            })
+            .collect();
+        routes.sort_unstable();
+        assert_eq!(
+            routes,
+            [
+                ("external:route:/catalog", "sym:page", true),
+                ("external:route:/preview", "sym:page", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn method_param_forwarding_respects_receiver_type() {
+        let ids = route_ids(
+            r#"package p
+import "net/http"
+type A struct{}
+type B struct{}
+func h(w http.ResponseWriter, r *http.Request) {}
+func (A) reg(m *http.ServeMux) { m.HandleFunc("/a", h) }
+func (B) reg(m *http.ServeMux) { m.HandleFunc("/b", h) }
+func wire() {
+	m1 := http.NewServeMux()
+	m2 := http.NewServeMux()
+	A{}.reg(m1)
+	B{}.reg(m2)
+	http.ListenAndServe(":80", m1)
+	http.ListenAndServe(":81", m2)
+}
+"#,
+        );
+        assert!(ids.contains(&"external:route:/a".to_owned()), "got {ids:?}");
+        assert!(ids.contains(&"external:route:/b".to_owned()), "got {ids:?}");
+    }
+
+    #[test]
+    fn local_closure_shadows_pkg_strip_helper() {
+        let ids = route_ids(
+            r#"package p
+import "net/http"
+func wrap(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+func h(w http.ResponseWriter, r *http.Request) {}
+func setup() {
+	wrap := func(h http.Handler) http.Handler { return h }
+	m := http.NewServeMux()
+	m.HandleFunc("/ok", h)
+	http.ListenAndServe(":80", wrap(m))
+}
+"#,
+        );
+        assert_eq!(ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn local_blank_var_initializer_runs_stripprefix() {
+        let ids = route_ids(
+            r#"package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {}
+func setup() {
+	m := http.NewServeMux()
+	var _ = func() int {
+		http.Handle("/api/", http.StripPrefix("/api", m))
+		return 0
+	}()
+	m.HandleFunc("/x", h)
+}
+"#,
+        );
+        assert_eq!(ids, vec!["external:route:/api/"]);
+    }
+
+    #[test]
+    fn deep_group_chain_does_not_overflow_stack() {
+        let mut chain = String::from("r");
+        for _ in 0..500 {
+            chain.push_str(".Group(\"/a\")");
+        }
+        let src = format!(
+            "package p\nimport \"github.com/go-chi/chi/v5\"\nfunc h() {{}}\nfunc setup() {{\n\tr := chi.NewRouter()\n\t{chain}.Get(\"/x\", h)\n\tr.Get(\"/ok\", h)\n}}\n"
+        );
+        let (reg, rows) = resolve_source(src);
+        assert!(reg.failures.is_empty(), "unexpected {:?}", reg.failures);
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn deep_nested_stripprefix_and_pkg_write_are_suppressed() {
+        let opens = "{ ".repeat(140);
+        let closes = " }".repeat(140);
+        let write_src = format!(
+            "package p\nimport \"github.com/gin-gonic/gin\"\nvar p = \"/v1\"\nfunc h() {{}}\nfunc mut() {{ {opens}p = \"/mut\"{closes} }}\nfunc reg() {{ r := gin.New(); r.Group(p).GET(\"/stale\", h); r.GET(\"/ok\", h) }}\n"
+        );
+        let (write_reg, write_rows) = resolve_source(write_src);
+        assert!(
+            write_reg.failures.is_empty(),
+            "unexpected {:?}",
+            write_reg.failures
+        );
+        let write_ids: Vec<&str> = write_rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(write_ids, vec!["external:route:/ok"]);
+
+        let strip_src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc wrap(x http.Handler) http.Handler {{ {opens}return http.StripPrefix(\"/api\", x){closes} }}\nfunc reg() {{ m := http.NewServeMux(); m.HandleFunc(\"/unstripped\", h); http.ListenAndServe(\":80\", wrap(m)); http.HandleFunc(\"/ok\", h) }}\n"
+        );
+        let (strip_reg, strip_rows) = resolve_source(strip_src);
+        assert!(
+            strip_reg.failures.is_empty(),
+            "unexpected {:?}",
+            strip_reg.failures
+        );
+        let strip_ids: Vec<&str> = strip_rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(strip_ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn deep_else_if_and_builder_chain_preserve_routes() {
+        let mut ifs = String::from("if cond { _ = 0 }");
+        for i in 1..=140 {
+            ifs.push_str(&format!(" else if cond {{ _ = {i} }}"));
+        }
+        let mut builder = String::from("b");
+        for _ in 0..140 {
+            builder.push_str(".With()");
+        }
+        let src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc setup(cond bool, b any) {{\n\t{ifs}\n\t_ = {builder}\n\thttp.HandleFunc(\"/ok\", h)\n}}\n"
+        );
+        let (reg, rows) = resolve_source(src);
+        assert!(reg.failures.is_empty(), "unexpected {:?}", reg.failures);
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn call_in_condition_and_switch_taints_param() {
+        let src = r#"package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {}
+func regIf(m *http.ServeMux) error { m.HandleFunc("/if-x", h); return nil }
+func regSwitch(m *http.ServeMux) int { m.HandleFunc("/sw-x", h); return 0 }
+func regCase(m *http.ServeMux) int { m.HandleFunc("/case-x", h); return 1 }
+func setup() {
+	m1 := http.NewServeMux()
+	if regIf(m1) != nil {
+	}
+	http.Handle("/a/", http.StripPrefix("/a", m1))
+
+	m2 := http.NewServeMux()
+	switch regSwitch(m2) {
+	case regCase(m2):
+	}
+	http.Handle("/b/", http.StripPrefix("/b", m2))
+}
+"#;
+        let ids = route_ids(src);
+        for want in ["external:route:/a/", "external:route:/b/"] {
+            assert!(ids.contains(&want.to_owned()), "missing {want} in {ids:?}");
+        }
+        for bad in [
+            "external:route:/if-x",
+            "external:route:/sw-x",
+            "external:route:/case-x",
+        ] {
+            assert!(
+                !ids.contains(&bad.to_owned()),
+                "unexpected {bad} in {ids:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn untracked_receiver_group_and_route_closure() {
+        let src = r#"package p
+import "github.com/go-chi/chi/v5"
+type Router struct{ *chi.Mux }
+func h() {}
+func reg(r *Router, dynPrefix string) {
+	r.Group("/v1").GET("/x", h)
+	r.Route("/a", func(sub chi.Router) { sub.Get("/y", h) })
+	r.Group(dynPrefix).GET("/bad", h)
+}
+"#;
+        let ids = route_ids(src);
+        assert_eq!(ids.len(), 2, "got {ids:?}");
+        assert!(
+            ids.contains(&"external:route:/v1/x".to_owned()),
+            "got {ids:?}"
+        );
+        assert!(
+            ids.contains(&"external:route:/a/y".to_owned()),
+            "got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"external:route:/bad".to_owned()),
+            "got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn deep_block_nesting_trips_budget_and_masks_file() {
+        let build = |depth: usize| {
+            let mut s = String::from("package p\nfunc reg(e *Echo) {\n\tg := e.Group(\"/api\")\n");
+            for i in 0..depth {
+                s.push_str(&format!("{{ g.GET(\"/x{i}\", func(){{}})\n"));
+            }
+            s.push_str(&"}".repeat(depth));
+            s.push_str("\n}\n");
+            s
+        };
+        let (ok_reg, ok_rows) = resolve_source(build(1));
+        assert!(
+            ok_reg.failures.is_empty(),
+            "unexpected {:?}",
+            ok_reg.failures
+        );
+        assert_eq!(ok_rows.len(), 1, "got {ok_rows:?}");
+
+        let deep_src = build(4000);
+        let deep_len = deep_src.len();
+        let (bad_reg, bad_rows) = resolve_source(deep_src);
+        assert!(
+            bad_reg
+                .failures
+                .iter()
+                .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"),
+            "expected budget failure, got {:?}",
+            bad_reg.failures
+        );
+        assert_eq!(bad_reg.masks.get("p.go"), Some(&vec![(0, deep_len)]));
+        assert!(bad_rows.is_empty(), "got {bad_rows:?}");
+    }
+}
+
+#[cfg(test)]
+thread_local! {static TEST_LIMIT:std::cell::Cell<Option<usize>>=const {std::cell::Cell::new(None)};}

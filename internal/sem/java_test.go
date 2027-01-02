@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -107,9 +106,7 @@ func (ForeignBuilder) run() {}
 	// Fluent chain: every chained method resolves against the constructed
 	// nested type, including the terminal build() past nested call arguments.
 	builder := "Retrofit.Builder"
-	if !RustEngineEnabled() {
-		builder = "Builder" // The Go rollback engine keeps the unqualified class name.
-	}
+
 	for _, method := range []string{"baseUrl", "addConverterFactory", "build"} {
 		target := builder + "." + method
 		r, ok := calls["SimpleService.main->"+target]
@@ -143,63 +140,6 @@ func findSymbolByID(symbols []SymbolRecord, id string) SymbolRecord {
 		}
 	}
 	return SymbolRecord{}
-}
-
-func TestJavaLocalVarTypes(t *testing.T) {
-	block := `{
-      Executor callbackExecutor = this.callbackExecutor;
-      final BuiltInFactories builtInFactories = Platform.builtInFactories;
-      List<CallAdapter.Factory> callAdapterFactories = new ArrayList<>(this.callAdapterFactories);
-      okhttp3.Call.Factory callFactory = this.callFactory;
-      int count = 3;
-      String message = "Type decoy = fake;";
-      Executor other;
-      if (ready) other = fallback;
-      Conflicted a = one();
-      Different a = two();
-    }`
-	got := javaLocalVarTypes(block)
-	want := map[string]string{
-		"callbackExecutor":     "Executor",
-		"builtInFactories":     "BuiltInFactories",
-		"callAdapterFactories": "List",
-		"other":                "Executor",
-		"message":              "String",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("javaLocalVarTypes = %#v, want %#v", got, want)
-	}
-}
-
-func TestJavaConstructorChainCalls(t *testing.T) {
-	block := `{
-    Retrofit retrofit =
-        new Retrofit.Builder()
-            .baseUrl(server.url("/"))
-            .addConverterFactory(new AnnotatedConverterFactory.Builder().add(Moshi.class).create())
-            .build();
-    Plain p = new Plain().first();
-  }`
-	chains := javaConstructorChainCalls(block)
-	byDetail := map[string]javaCtorChainCall{}
-	for _, chain := range chains {
-		byDetail[chain.Qualifier+"."+chain.TypeName] = chain
-	}
-	outer, ok := byDetail["Retrofit.Builder"]
-	if !ok || !reflect.DeepEqual(outer.Methods, []string{"baseUrl", "addConverterFactory", "build"}) {
-		t.Fatalf("outer chain wrong: %#v", chains)
-	}
-	inner, ok := byDetail["AnnotatedConverterFactory.Builder"]
-	if !ok || !reflect.DeepEqual(inner.Methods, []string{"add", "create"}) {
-		t.Fatalf("inner chain wrong: %#v", chains)
-	}
-	plain, ok := byDetail[".Plain"]
-	if !ok || plain.Qualifier != "" || !reflect.DeepEqual(plain.Methods, []string{"first"}) {
-		t.Fatalf("plain chain wrong: %#v", chains)
-	}
-	if strings.Contains(block, "\t") {
-		t.Fatal("unexpected tab")
-	}
 }
 
 // Worker count must preserve scoped receivers, selected overloads,

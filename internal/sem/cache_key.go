@@ -44,9 +44,8 @@ func writeCacheKeyString(writer io.Writer, tag, value string) {
 //	(internal/identity/revisions). Development builds are isolated by their
 //	binary.
 //
-// So every key names the engine that wrote the entry (a Rust key carries
-// "engine: rust"; the frozen Go engine's keys carry no engine term, as they
-// always have), and the two never share an entry. A release keys on that name alone:
+// Every current key carries the Rust engine name. This also isolates
+// entries written before engine names were part of the key. In releases,
 // the identity revisions in the keys separate its output from another
 // release's, and a bump of one language moves only what that language
 // produced. Any other Rust engine (a development or CI build of the host, or
@@ -70,9 +69,6 @@ func writeCacheKeyString(writer io.Writer, tag, value string) {
 // (tools/releasescoping) proves with real release builds that the keys move
 // as stated.
 func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
-	if err := writeNextRoute(writer); err != nil {
-		return err
-	}
 	if err := writeExtensionAliasesKey(writer); err != nil {
 		return err
 	}
@@ -83,11 +79,7 @@ func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 	if err != nil {
 		return err
 	}
-	// The frozen Go engine's term is its absence, which keeps its keys byte
-	// for byte; every Rust key names its engine.
-	if selectedGraphEngine() == "rust" {
-		writeCacheKeyString(writer, "engine", "rust")
-	}
+	writeCacheKeyString(writer, "engine", "rust")
 	if value != nil {
 		writeCacheKeyField(writer, "rust-engine-sha256", value)
 	}
@@ -95,7 +87,7 @@ func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 }
 
 func writeExtensionAliasesKey(w io.Writer) error {
-	aliases := configuredAliases(RustEngineEnabled)
+	aliases := configuredAliases()
 	if aliases.key != "" {
 		writeCacheKeyString(w, "extension-aliases", aliases.key)
 	}
@@ -117,9 +109,7 @@ func SetBuildVersion(version string) { buildVersion = version }
 // companion is the bundled one whose digest the host carries
 // (pinnedCompanionDigest: Rust engine, no ENTIRE_GRAPH_RUST_BINARY override).
 func releaseEngine() bool {
-	// The experimental core is never release-scoped. Its identity follows
-	// the exact companion, even when bundled by a stamped release host.
-	return pinnedCompanionDigest() != nil && isReleaseVersion(buildVersion) && !nextRequested()
+	return pinnedCompanionDigest() != nil && isReleaseVersion(buildVersion)
 }
 
 // isReleaseVersion reports whether version is one the release workflow stamps
@@ -185,7 +175,7 @@ func decimalIdentifier(value string) bool {
 }
 
 // cacheEngineDigest is the companion term of a development build's keys (nil
-// for a release and for the Go engine). Use the selected companion's bytes so
+// for a release). Use the selected companion's bytes so
 // replacing it in place invalidates its caches even if its size and
 // timestamps are unchanged.
 func cacheEngineDigest() ([]byte, error) {

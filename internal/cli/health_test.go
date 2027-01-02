@@ -162,3 +162,36 @@ func TestQueryDiagnosticsSurviveOKRepositoryHealth(t *testing.T) {
 		t.Fatal("search dropped affected-file warning")
 	}
 }
+
+func TestHealthOnlyRust(t *testing.T) {
+	repo, cache := t.TempDir(), t.TempDir()
+	git(t, repo, "init")
+	write(t, repo, "pulse.sh", "pulse() { echo 7; }\npulse\n")
+	write(t, repo, "gate.zig", "pub fn open() bool { return true; }\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "fixture")
+	invoke := func(format string) (string, error) {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		opts := Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: cache}, Stdout: &out, Stderr: &stderr}
+		err := Run(t.Context(), opts, []string{"health", "--format", format})
+		if err != nil {
+			return out.String(), fmt.Errorf("%w: %s", err, stderr.String())
+		}
+		return out.String(), nil
+	}
+	run := func(format string) string {
+		t.Helper()
+		out, err := invoke(format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	t.Setenv("ENTIRE_GRAPH_NEXT", "off")
+	var report healthResponse
+	if err := json.Unmarshal([]byte(run("json")), &report); err != nil || report.Engine != "rust" || !strings.Contains(run("text"), "Engine: rust") {
+		t.Fatalf("unexpected health engine %q, %v", report.Engine, err)
+	}
+}

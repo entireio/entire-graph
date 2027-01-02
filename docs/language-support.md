@@ -1,8 +1,9 @@
 # Language Support
 
 This document separates semantic extraction support from deterministic filetype
-inventory support. The `engine` field of `capabilities --json` identifies
-which engine (`go` or `rust`) the reported language lists describe.
+inventory support. The `engine` field of `capabilities --json` reports
+`rust`. The 66 registered languages include XML, which retains its
+inventory-only public tier. The other 65 advertise semantic extraction.
 
 - `supported_languages`: combined language/filetype names recognized by the
   provider.
@@ -14,15 +15,8 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 202 languages and filetypes, including
-65 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, Blood, COBOL, Common Lisp, GDScript, MATLAB, Markdown,
-MSBuild Project, Objective-C++, Pascal, Razor, Solidity, Svelte and
-Visual Basic .NET move to inventory-only coverage.
-Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
-and omits Apex, EJS, Fortran, Gherkin, Go Module, Liquid, PowerShell, QML,
-Rattle, Robot Framework, SystemVerilog, Verilog and XAML. This leaves 37 semantic
-and 149 inventory-only languages for the Go engine.
+The Rust core handles all 66 registered languages. The public tiers below
+distinguish semantic extraction from inventory coverage.
 
 ## Semantic Languages
 
@@ -198,8 +192,7 @@ patterns, each at most 256 bytes long, and excludes an implicit `outDir` or
 skipped. They are reported as an `E_TSCONFIG_PATTERN_LIMIT` partial failure
 naming the config when that config governs a source, or when a solution
 config governing a source references it.
-`extends` from a package in `node_modules` is not followed. The Go fallback
-reads only the repository-root config.
+`extends` from a package in `node_modules` is not followed.
 
 A top-level `const` whose initialiser is a single identifier, as in
 `export const run = baseRun` or `const Store = BaseStore; export { Store }`,
@@ -240,8 +233,7 @@ the declaration, a Python class's own member in its methods, a qualified
 parameter is in scope: the base type of a Go receiver `Box[Box]`, a TypeScript
 variable annotation before a generic initializer, and a Python annotation
 before the `TypeVar` assignment name the real type. Go methods on generic
-types are named after the receiver type, such as `Queue.Push`. The frozen Go
-engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
+types are named after the receiver type, such as `Queue.Push`.
 
 ## Go function values
 
@@ -1385,14 +1377,13 @@ shell options (`set -e`) do not count.
 
 ## Verilog and SystemVerilog
 
-The default Rust engine advertises `optional_local_only_features.rust_verilog`
+The Rust engine advertises `optional_local_only_features.rust_verilog`
 in `capabilities --json` and includes both languages in its semantic tier and
-relation matrix. The legacy Go engine omits this flag and both languages.
+relation matrix.
 
 Files ending in `.sv` or `.svh` select SystemVerilog and `.vh` selects Verilog.
 The shared `.v` extension retains the V inventory unless the source contains
-HDL syntax such as a module header with a port list or semicolon. The legacy
-Go engine inventories `.v` files as V.
+HDL syntax such as a module header with a port list or semicolon.
 
 The structural parser recognizes modules, interfaces, packages, classes,
 functions and tasks. `symbols` lists ports and named instances under their
@@ -1433,11 +1424,10 @@ macros, evaluating parameters or elaborating generate blocks.
 
 ## Apex
 
-The default Rust engine recognizes Salesforce Apex in `.cls` and `.trigger`
+The Rust engine recognizes Salesforce Apex in `.cls` and `.trigger`
 files. A `.cls` file must start with an Apex class, interface or enum
 declaration after comments, annotations and modifiers. This skips LaTeX and
-Visual Basic class files in mixed repositories. The legacy Go engine does
-not support Apex.
+Visual Basic class files in mixed repositories.
 
 The structural parser indexes classes, interfaces, enums, methods, properties
 and triggers. The fast and full profiles follow direct calls, static class
@@ -1475,13 +1465,11 @@ and emits no `TESTS` edges. In every profile, files named `tests.rs`,
 
 ## Markdown sections
 
-The default Rust engine provides semantic Markdown coverage. Check
+The Rust engine provides semantic Markdown coverage. Check
 `optional_local_only_features.rust_markdown_section_identities` in
-`capabilities --json` before comparing section IDs across engines.
+`capabilities --json` before comparing section IDs across releases.
 Store this flag with the snapshot identity revision. Rebuild stored section
-references when either value changes. The revision is shared by both engines
-and cannot by itself detect a switch between their heading rules.
-The Go inventory emits ASCII heading names with one-line spans. The Rust
+references when either value changes. The Rust
 engine retains Unicode and dots, follows CommonMark fence boundaries,
 and includes the full section and nested headings in each span. These
 differences can change Markdown `compound-v1` IDs, body hashes and `def`
@@ -1501,7 +1489,7 @@ Use `entire graph def --repo . --file guide.md Ledger` to read a section.
 ## PowerShell
 
 The [Rust engine](rust-engine.md) recognizes `.ps1`, `.psm1` and `.psd1`
-files by default. The Go fallback skips these files.
+files by default.
 
 The Rust engine indexes functions (including filters), classes, methods
 and enums. A scope modifier (`script:`, `global:`, `local:` or
@@ -1586,8 +1574,7 @@ modules.
 
 ## Templates
 
-With `ENTIRE_GRAPH_ENGINE=go`, Blade and `.razor` remain inventory-only.
-Go skips `.cshtml` and `.liquid`. Rust keeps the existing document IDs
+Rust keeps the existing document IDs
 for Blade and Razor. The short name of a Blade view excludes `.blade.php`.
 
 Razor (`.razor`, `.cshtml`) parses `@code` and `@functions` declarations
@@ -1605,7 +1592,7 @@ names, ambiguous targets and expressions inside markup are outside this scope.
 
 ## Blood
 
-The default Rust engine parses `.blood` files with the vendored ABI-14 grammar
+The Rust engine parses `.blood` files with the vendored ABI-14 grammar
 from `anomalyco/blood` (`editors/tree-sitter`) and recognizes namespaces,
 functions, methods (including companion methods such as `Type.method` and
 `std.Ordering.then`), structs, fields, enums, variants, traits, impl blocks,
@@ -1649,7 +1636,7 @@ effect dispatch are outside this scope.
 
 ## Solidity
 
-The default Rust engine recognizes contracts, interfaces, libraries, structs,
+The Rust engine recognizes contracts, interfaces, libraries, structs,
 enums, events, custom errors, modifiers, functions, methods and state fields.
 
 The fast and full profiles resolve file imports, including named and aliased
@@ -1707,9 +1694,7 @@ language and containment without claiming call or import resolution.
 ## Script languages
 
 The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
-DreamMaker, GDScript and Robot Framework. The Go fallback has 186 languages,
-37 semantic and 149 inventory-only. It keeps Common Lisp, GDScript and DM
-in inventory and omits Robot Framework.
+DreamMaker, GDScript and Robot Framework.
 
 Common Lisp (`.lisp`, `.cl`, `.lsp`, `.asd`) indexes functions, macros,
 generics, methods, classes, structs and packages. ASDF systems import their
@@ -1797,8 +1782,7 @@ dispatch, generated names and runtime path expressions can remain unresolved.
 
 ## COBOL and Fortran
 
-The default Rust engine indexes both languages. The legacy Go engine
-inventories `.cob` files and reports `.f90` as unsupported.
+The Rust engine indexes both languages.
 
 COBOL (`.cbl`, `.cob`, `.cobol`, `.cpy`) indexes programs, procedure sections,
 paragraphs and copybooks. `COPY` imports a matching copybook file. A literal
@@ -1819,10 +1803,9 @@ ambiguous calls unresolved.
 
 ## Visual Basic .NET, XAML and MSBuild
 
-The default Rust engine analyzes these .NET formats. The host selects
+The Rust engine analyzes these .NET formats. The host selects
 the [Rust companion](rust-engine.md) and `capabilities --json` advertises
-semantic coverage for the selected engine. The legacy Go
-engine inventories `.vb` and `.csproj` and does not route the other extensions.
+semantic coverage for the Rust engine.
 
 VB.NET declarations include modules, classes, structures, interfaces, enums,
 methods and properties. The structural scanner follows Imports, Inherits,
@@ -1847,12 +1830,11 @@ not execute builds, evaluate MSBuild expressions or resolve NuGet packages.
 
 ## Pascal
 
-The default Rust engine extracts units, programs, packages, classes, records,
+The Rust engine extracts units, programs, packages, classes, records,
 interfaces, procedures, functions and methods from `.pas`, `.dpr`, `.dpk`,
 `.lpr` and `.inc`. It uses declaration syntax to distinguish Free Pascal
 `.pp` files from Puppet manifests and leaves unrelated `.inc` files
-unclassified. The legacy Go engine inventories `.pas` as Pascal and `.pp`
-as Puppet.
+unclassified.
 
 Rust follows `uses` in both sections, including qualified unit names, and
 resolves calls by scope and receiver type. Implementation-only routines stay
@@ -1865,7 +1847,7 @@ are defined and does not expand include files or evaluate compiler expressions.
 
 ## Objective-C++ source files
 
-The default Rust engine indexes `.mm` files at the semantic tier. Snapshots
+The Rust engine indexes `.mm` files at the semantic tier. Snapshots
 and health reports label them Objective-C++. The index includes C and C++
 functions, C++ classes and members, and Objective-C interfaces,
 implementations and methods. A syntax error adds a file-level partial
@@ -1894,7 +1876,7 @@ projects, interface files, Objective-C++ sources, pods) or its content
 decides its repository or folder, or by its own content; a `.h` file is
 neutral. See the shared extensions below.
 
-The default Rust engine qualifies an Objective-C method by its class and full
+The Rust engine qualifies an Objective-C method by its class and full
 selector: `Cache.refresh` for a unary method and
 `Cache.moveLayout:intoGroupType:` for one with keyword parameters. The symbol's
 `name` is the selector's first part, so a lookup by `moveLayout` lists every
@@ -1928,8 +1910,7 @@ and one with a first label that is, or follows a base name ending in, a
 preposition (where Swift's rule changes) get no edge.
 Any other receiver, such as `super`, an `id`, a nested message or a call, gets
 no edge, and so does a selector that several methods answer unless exactly one
-of them is in the caller's file. The legacy Go engine
-keeps its own naming.
+of them is in the caller's file.
 
 ## MATLAB
 
@@ -2002,8 +1983,7 @@ method lookup. The reasons, in the words of that error:
 A quote directly after a value is a transpose. After a blank, outside `[]`
 and `{}`, a quote that closes later on its line opens a string
 (`disp 'hi'`), and only one that does not is a transpose (`y = x ';`).
-Inside `[]` and `{}` a blank parts elements, so `[x 'a']` holds a string. The legacy Go engine keeps
-MATLAB inventory-only.
+Inside `[]` and `{}` a blank parts elements, so `[x 'a']` holds a string.
 
 ## Zig nested types and qualified calls
 
@@ -2088,7 +2068,7 @@ A bare call such as `eql(...)` still binds to the local `eql`.
 
 ## Source encodings
 
-The default Rust engine parses UTF-8. Before parsing, it decodes two kinds of
+The Rust engine parses UTF-8. Before parsing, it decodes two kinds of
 source file:
 
 - a file that starts with a UTF-16 or UTF-32 byte-order mark;
@@ -2109,8 +2089,7 @@ UTF-16 without a byte-order mark. Its ASCII identifiers survive; other text
 may be lost.
 
 Source quoted by `query`, `def`, `neighbors` and `impact` is decoded by the
-same rule, and `query` ranks the decoded text. `ENTIRE_GRAPH_ENGINE=go` does
-not decode for parsing.
+same rule, and `query` ranks the decoded text.
 
 ## Inventory-Only Languages
 
@@ -2126,8 +2105,7 @@ as a `dependency` symbol. It links imports to those records, as described in
 The Rust engine also reads `Jenkinsfile` (and `*.jenkinsfile`) as Groovy,
 Google Apps Script `.gs` as JavaScript, `.phtml` as PHP, extensionless files
 with an `Rscript` shebang as R, and inventories `.vhd` as VHDL, `.lhs` as
-Literate Haskell, `.pks` and `.pkb` as PLSQL and `.bb` as BitBake. The legacy
-Go engine keeps its own routing for these names and shebangs.
+Literate Haskell, `.pks` and `.pkb` as PLSQL and `.bb` as BitBake.
 
 The Rust engine reads the source of shared extensions before choosing the
 language.
@@ -2174,8 +2152,7 @@ otherwise it is BitBake. A `.vhd` file holding a NUL byte in
 its first 8,000 bytes is a Virtual Hard Disk image: it is listed under skipped
 paths, not as VHDL. MATLAB files selected this way are parsed as MATLAB (see
 [MATLAB](#matlab)); GLSL, Forth, Genie and Gosu files are inventoried without
-parse failures. The legacy Go engine keeps the
-extension's language.
+parse failures.
 
 - ABAP
 - ANTLR

@@ -1,8 +1,6 @@
 package sem
 
-import (
-	"testing"
-)
+import "testing"
 
 func TestVueStoreBindings(t *testing.T) {
 	repo := t.TempDir()
@@ -48,7 +46,7 @@ function keyOnly() { return { ready: false } }
 	}
 	for _, s := range snap.Symbols {
 		symbols[s.ID] = s
-		if s.FilePath == "hooks.ts" && (s.Name == "onChange" || s.Name == "selected" || s.vue != nil && s.vue.members != nil) {
+		if s.FilePath == "hooks.ts" && (s.Name == "onChange" || s.Name == "selected") {
 			t.Errorf("unexpected Vue declaration in React hook module: %s", s.QualifiedName)
 		}
 	}

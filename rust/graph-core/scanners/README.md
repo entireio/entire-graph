@@ -8,10 +8,8 @@ in each TypeScript grammar. When refreshing a pin, compare the original
 scanner with the generated `OUT_DIR/<name>_scanner.c`, review the splice
 points and token tables, update the digests and run the boundary tests.
 
-These changes apply to the Rust companion. The frozen Go rollback
-(`ENTIRE_GRAPH_ENGINE=go`) and direct in-process Go parsers still use the
-original Ruby, HCL and JavaScript family scanners. They remain affected
-by the original delimiter and regex recovery problems.
+The Rust companion uses these scanners for the CLI and worker protocols.
+Older in-process parsers used by historical tests are outside that path.
 
 Ruby previously stored the word size in one byte. With no open literal,
 the state needs two counts, four fields and the word. At 256 characters

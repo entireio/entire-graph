@@ -1187,21 +1187,33 @@ esac
             "jobs": {
                 "build": {
                     **shared, "if": NOT_DRAFT,
-                    "outputs": {"core": "${{ steps.pin.outputs.core }}", "worker": "${{ steps.pin.outputs.worker }}",
+                    "outputs": {"reference": "${{ steps.pin.outputs.reference }}", "core": "${{ steps.pin.outputs.core }}", "worker": "${{ steps.pin.outputs.worker }}",
                                 "bundle": "${{ steps.upload.outputs.artifact-id }}"},
                     "steps": [
                         checkout(), {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
                         setup_python(), {"uses": "./.github/actions/graph-core"},
                         {"name": "Check comparison failure cases",
                          "run": "python3 -B -m unittest discover -s tools/phase1 -p '*_test.py'"},
-                        {"name": "Build and pin both executables for this run", "id": "pin",
+                        {"uses": CHECKOUT, "with": {
+                            "ref": "e21ebc2a567b5bdbf66ff766fa90372972312d44",
+                            "path": "dist/reference-src", "persist-credentials": False}},
+                        {"name": "Build and pin independent reference and candidate pairs", "id": "pin",
                          "run": '''go build -o dist/core/replay ./tools/phase1
+mkdir -p dist/core/reference
+(
+  cd dist/reference-src
+  test "$(git rev-parse HEAD)" = e21ebc2a567b5bdbf66ff766fa90372972312d44
+  python3 -B scripts/graph-core.py build ../core/reference
+  cp ../../tools/phase1/replay.go tools/phase1/replay.go
+  go build -o ../core/reference/replay ./tools/phase1
+)
+echo "reference=$(sha256sum dist/core/reference/{replay,standalone-graph} | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 echo "core=$(sha256sum dist/core/standalone-graph | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 echo "worker=$(sha256sum dist/core/replay | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 '''},
                         {"uses": UPLOAD, "id": "upload", "with": {
                             "name": "parity-tools-${{ github.run_attempt }}",
-                            "path": "dist/core/replay\ndist/core/standalone-graph\n",
+                            "path": "dist/core/replay\ndist/core/reference/\ndist/core/standalone-graph\n",
                             "if-no-files-found": "error", "retention-days": 1}},
                     ],
                 },
@@ -1211,12 +1223,13 @@ echo "worker=$(sha256sum dist/core/replay | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
                     "steps": [
                         checkout(), setup_python(),
                         {"uses": DOWNLOAD, "with": {"artifact-ids": bundle, "merge-multiple": True, "path": "dist/core"}},
-                        {"name": "Compare ordered snapshots, individual family selectors and cache replays",
-                         "env": {"CORE": core, "WORKER": "${{ needs.build.outputs.worker }}", "SHARD": shard, "PART": part},
+                        {"name": "Compare ordered snapshots and cache replays against the pinned reference",
+                         "env": {"CORE": core, "REFERENCE": "${{ needs.build.outputs.reference }}", "WORKER": "${{ needs.build.outputs.worker }}", "SHARD": shard, "PART": part},
                          "run": r'''test "$(sha256sum dist/core/standalone-graph | cut -d' ' -f1)" = "$CORE"
 test "$(sha256sum dist/core/replay | cut -d' ' -f1)" = "$WORKER"
-chmod +x dist/core/{replay,standalone-graph}
-python3 -B tools/phase1/compare.py --selectors --shard "$((SHARD + 4 * PART))/16" --jobs 4 \
+test "$(sha256sum dist/core/reference/{replay,standalone-graph} | sha256sum | cut -d' ' -f1)" = "$REFERENCE"
+chmod +x dist/core/{replay,standalone-graph} dist/core/reference/{replay,standalone-graph}
+python3 -B tools/phase1/compare.py --reference "$PWD/dist/core/reference" --shard "$((SHARD + 4 * PART))/16" --jobs 4 \
   --worker "$PWD/dist/core/replay" --core "$PWD/dist/core/standalone-graph" \
   --output "$RUNNER_TEMP/phase1"
 '''},

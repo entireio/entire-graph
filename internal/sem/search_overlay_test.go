@@ -75,7 +75,16 @@ func TestBodyOverlayParity(t *testing.T) {
 				t.Fatal(err)
 			}
 			write(t, repo, "consumer.go", withoutCall)
-			updated, _ := overlayCompare(t, repo, cache, opts, 1)
+			// Only syntax-only can replay the public declarations of broken.go.
+			// The relation profiles must also reconstruct its omitted facts.
+			reads := 1
+			if profile != ProfileSyntaxOnly {
+				reads++
+			}
+			updated, _ := overlayCompare(t, repo, cache, opts, reads)
+			if !reflect.DeepEqual(updated.Header.PartialFailures, original.Header.PartialFailures) || len(updated.Header.PartialFailures) == 0 {
+				t.Fatal("unchanged parse diagnostic lost or duplicated")
+			}
 			count := func(s ProviderSnapshot) int {
 				n := 0
 				for _, r := range s.Relations {
@@ -90,7 +99,7 @@ func TestBodyOverlayParity(t *testing.T) {
 			}
 			query := SearchOptions{Worktree: true, Profile: profile, CacheDir: cache, IndexAllFiles: true}
 			result, err := SearchRepository(t.Context(), repo, "test", "Consumer", query)
-			if err != nil || result.Stats.Overlay == nil || result.Stats.Overlay.FilesReparsed != 1 {
+			if err != nil || result.Stats.Overlay == nil || result.Stats.Overlay.FilesReparsed != reads {
 				t.Fatalf("query overlay=%+v err=%v", result.Stats.Overlay, err)
 			}
 			if len(result.Results) == 0 {
@@ -116,7 +125,7 @@ func TestBodyOverlayParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, repo, "consumer.go", withCall)
-	overlayCompare(t, repo, cache, opts, 1)
+	overlayCompare(t, repo, cache, opts, 2)
 }
 
 func TestBodyOverlayEvidenceAcrossProducers(t *testing.T) {
@@ -296,7 +305,7 @@ func TestBodyOverlayProgressAndWarningOrder(t *testing.T) {
 		}
 	}
 	got, focused, hit, err := LoadFocusedProviderSnapshot(t.Context(), repo, "test", opts, cache, false, SnapshotFocus{Names: []string{"control"}})
-	if err != nil || focused || hit || got.Overlay == nil || got.Overlay.FilesReparsed != 1 || got.Overlay.FilesReused != 2 {
+	if err != nil || focused || hit || got.Overlay == nil || got.Overlay.FilesReparsed != 2 || got.Overlay.FilesReused != 1 {
 		t.Fatalf("focused=%v hit=%v overlay=%+v err=%v", focused, hit, got.Overlay, err)
 	}
 	if !reflect.DeepEqual(phases, []BuildPhase{BuildPhaseInventory, BuildPhaseParse, BuildPhaseRelations, BuildPhaseFinalize}) {
@@ -424,9 +433,7 @@ func TestBodyOverlayLegacyProjection(t *testing.T) {
 }
 
 func TestRustMarkdownCachedSectionReferences(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("Markdown references require the Rust companion")
-	}
+
 	repo := cacheTestRepo(t)
 	write(t, repo, "guide.md", "# Guide\nSee [details](ref.mdx#foo--bar) and `LedgerAdd`.\n")
 	write(t, repo, "ref.mdx", "# Foo Bar\n# Foo  Bar\n")
@@ -457,4 +464,27 @@ func TestRustMarkdownCachedSectionReferences(t *testing.T) {
 	if len(targets) != 2 {
 		t.Fatalf("unexpected cached Markdown references: %v", targets)
 	}
+}
+
+// The public symbol rows in the committed search entry do not contain
+// the scope and import facts needed to resolve the edited repository.
+func TestBodyOverlayRequiresMatchingFacts(t *testing.T) {
+	repo, cache := cacheTestRepo(t), t.TempDir()
+	write(t, repo, "other.go", "package app\nfunc Other() { Beta() }\n")
+	ancestorTestCommit(t, repo, "source with a caller")
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "app.go", "package app\n\nfunc Alpha() { Other() }\nfunc Beta() {}\n")
+	_, before := overlayCompare(t, repo, cache, opts, 1)
+	packs, err := filepath.Glob(filepath.Join(cache, "extraction", "*", "*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("extraction packs: %v, err=%v", packs, err)
+	}
+	if err := os.WriteFile(packs[0], []byte("truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, after := overlayCompare(t, repo, cache, opts, 0)
+	overlayEqual(t, before, after)
 }

@@ -136,38 +136,6 @@ func TestGoFieldAccessBindsToSamePackageNotSibling(t *testing.T) {
 	}
 }
 
-// pathProximityRank orders candidates same-file < same-directory < nearer
-// shared-prefix < farther, and never reorders equal-proximity candidates.
-func TestPathProximityRankOrdersByPackageDistance(t *testing.T) {
-	t.Parallel()
-	site := "discovery/puppetdb/puppetdb_test.go"
-	sameFile := pathProximityRank(site, site)
-	samePkg := pathProximityRank("discovery/puppetdb/puppetdb.go", site)
-	sibling := pathProximityRank("discovery/azure/azure.go", site)
-	distant := pathProximityRank("web/api/v1/api.go", site)
-	if !(sameFile < samePkg && samePkg < sibling && sibling < distant) {
-		t.Fatalf("ranks not ordered: sameFile=%d samePkg=%d sibling=%d distant=%d", sameFile, samePkg, sibling, distant)
-	}
-}
-
-// nearestToSite is stable: two candidates at the same proximity keep input order,
-// so ambiguity falls back to the previous first-match behaviour rather than to an
-// arbitrary map-iteration winner.
-func TestNearestToSiteIsStableOnTies(t *testing.T) {
-	t.Parallel()
-	candidates := []SymbolRecord{
-		{ID: "a", FilePath: "pkg/one/a.go"},
-		{ID: "b", FilePath: "pkg/two/b.go"},
-	}
-	got, ok := nearestToSite(candidates, "pkg/three/c.go")
-	if !ok || got.ID != "a" {
-		t.Fatalf("nearestToSite tie = %q (ok=%v), want first input candidate %q", got.ID, ok, "a")
-	}
-	if _, ok := nearestToSite(nil, "pkg/three/c.go"); ok {
-		t.Fatalf("nearestToSite on empty candidates reported a match")
-	}
-}
-
 // TestGoQualifiedReceiverBindsToImportPathNotAliasBasename guards the receiver
 // resolution against the written qualifier. `import foo "m/realpkg"` binds foo
 // to realpkg; a different in-module package whose directory is literally foo/ is

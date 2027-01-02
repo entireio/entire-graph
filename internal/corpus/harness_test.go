@@ -23,7 +23,7 @@ func TestBrokenEngineStopsTheCorpus(t *testing.T) {
 	if real == "" {
 		t.Fatal("set ENTIRE_GRAPH_RUST_BINARY to the standalone-graph companion")
 	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+
 	bin := t.TempDir()
 	notAProgram := filepath.Join(bin, "garbage-standalone-graph")
 	if runtime.GOOS == "windows" {

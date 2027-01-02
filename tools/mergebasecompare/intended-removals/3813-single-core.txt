@@ -1,0 +1,35 @@
+cases/erlang-recursion fast relation CALLS "Erlang:steps.erl:function:sum#sig:4db81422bafd5d46" -> "Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb" # A recursive call resolves to its own arity.
+cases/erlang-recursion full relation CALLS "Erlang:steps.erl:function:sum#sig:4db81422bafd5d46" -> "Erlang:steps.erl:function:sum#sig:8510dab7e25e3deb" # A recursive call resolves to its own arity.
+cases/kotlin-object-shadow-factories full relation CALLS Kotlin:Factories.kt:function:overloaded -> "Kotlin:Factories.kt:function:pick#sig:16686e3aa5905efe" # The literal type and arity select the other Kotlin overload.
+cases/rust-same-expression-receiver full relation CALLS Rust:src/macros.rs:function:custom_ignored -> Rust:src/macros.rs:method:Holder.hold # An unused macro argument does not execute a method call.
+corpus/case-0072 full relation CALLS R:main.r:function:outer_fn -> R:helper.r:function:helper_fn # The nested closure owns the call, not the enclosing function.
+corpus/case-0073 fast relation CALLS R:n.r:function:outer_fn -> R:n.r:function:leaf # The nested closure owns the call, not the enclosing function.
+corpus/case-0073 full relation CALLS R:n.r:function:outer_fn -> R:n.r:function:leaf # The nested closure owns the call, not the enclosing function.
+corpus/case-0332 fast relation CALLS JavaScript:b.js:method:module.exports -> JavaScript:b.js:function:rb # Nested function declarations are not calls by the enclosing function.
+corpus/case-0332 full relation CALLS JavaScript:b.js:method:module.exports -> JavaScript:b.js:function:rb # Nested function declarations are not calls by the enclosing function.
+corpus/case-0555 full relation CALLS "C#:A.cs:method:P.OneArg" -> "C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d" # The literal type and arity select the other C# overload.
+corpus/case-0740 full relation CALLS "C#:Over.cs:method:OverC.C1" -> "C#:Over.cs:method:OverC.Run#sig:0eae5ac22152b3b6" # The literal type and arity select the other C# overload.
+corpus/case-0740 full relation CALLS Kotlin:Over.kt:method:OverK.c1 -> "Kotlin:Over.kt:method:OverK.run#sig:caf3e34daa2903de" # The literal type and arity select the other Kotlin overload.
+corpus/case-0757 fast relation CALLS Erlang:srv.erl:function:start -> "Erlang:util.erl:function:fmt#sig:a8dc23771c598547" # A capture and call to the same remote function use the matching arity.
+corpus/case-0757 full relation CALLS Erlang:srv.erl:function:start -> "Erlang:util.erl:function:fmt#sig:a8dc23771c598547" # A capture and call to the same remote function use the matching arity.
+corpus/case-0836 fast relation CALLS Java:Anon.java:method:Anon.register -> Java:Anon.java:method:Anon.helper # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-0836 fast relation CALLS Java:Anon.java:method:Anon.register -> Java:Anon.java:method:Anon.run # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-0836 full relation CALLS Java:Anon.java:method:Anon.register -> Java:Anon.java:method:Anon.helper # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-0836 full relation CALLS Java:Anon.java:method:Anon.register -> Java:Anon.java:method:Anon.run # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-0837 fast relation CALLS Java:Anon.java:method:Anon.register -> Java:Anon.java:method:Anon.helper # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-0837 full relation CALLS Java:Anon.java:method:Anon.register -> "Java:Anon.java:method:Anon.run#sig:4560d80c2474cc27" # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-0837 full relation CALLS Java:Anon.java:method:Anon.register -> Java:Anon.java:method:Anon.helper # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-0850 full relation DATA_FLOWS "TypeScript:x.ts:function:helper#sig:92b006754af76ca6" -> TypeScript:x.ts:function:a # Lexical binding rules out the shadowed return source.
+corpus/case-0866 fast relation CALLS Java:a/ATest.java:method:ATest.t -> Java:a/ATest.java:method:ATest.onClick # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-0866 full relation CALLS Java:a/ATest.java:method:ATest.t -> Java:a/ATest.java:method:ATest.onClick # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-1070 full relation CALLS Rust:example/src/lib.rs:function:handler -> Rust:server/src/lib.rs:method:Value.from_str # The qualified owner rules out this unrelated method.
+corpus/case-1071 full relation CALLS Rust:src/main.rs:function:ext -> Rust:src/fs.rs:function:read # An external qualified function cannot bind to the local namesake.
+corpus/case-1346 fast relation CALLS TypeScript:src/PricingButton.tsx:variable:Tabs -> TypeScript:src/PricingButton.tsx:function:Panel # Nested function declarations are not calls by the enclosing function.
+corpus/case-1346 full relation CALLS TypeScript:src/PricingButton.tsx:variable:Tabs -> TypeScript:src/PricingButton.tsx:function:Panel # Nested function declarations are not calls by the enclosing function.
+corpus/case-1382 fast relation CALLS Java:Anon.java:method:Anon.make -> Java:Anon.java:method:Anon.helper # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-1382 full relation CALLS Java:Anon.java:method:Anon.make -> "Java:Anon.java:method:Anon.run#sig:4560d80c2474cc27" # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-1382 full relation CALLS Java:Anon.java:method:Anon.make -> Java:Anon.java:method:Anon.helper # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-1402 full relation CALLS Java:App.java:method:App.make -> "Java:App.java:method:App.greet#sig:86797157922d6768" # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-1402 full relation CALLS Java:App.java:method:App.use -> "Java:App.java:method:App.greet#sig:86797157922d6768" # The anonymous implementation is not a member of the enclosing receiver.
+corpus/case-1563 full relation CALLS Java:App.java:method:App.make -> "Java:App.java:method:App.greet#sig:c04a231f9399d4c6" # A nested method declaration or body does not imply a call from the enclosing method.
+corpus/case-1563 full relation CALLS Java:App.java:method:App.use -> "Java:App.java:method:App.greet#sig:c04a231f9399d4c6" # The anonymous implementation is not a member of the enclosing receiver.

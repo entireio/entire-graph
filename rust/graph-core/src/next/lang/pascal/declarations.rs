@@ -785,3 +785,122 @@ fn pascal_defines_follow_active_branches_in_source_order() {
     assert_eq!(names, ["active", "another", "final"]);
     assert!(tokens("{$ifdef second} leaked {$endif}").next().is_none());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pp_preserves_puppet_and_filters_default_branch() {
+        for text in [
+            "class apache { package { 'httpd': ensure => installed } }",
+            "function echo(String $message) { notice($message) }",
+        ] {
+            assert_eq!(
+                crate::inventory::classify_content("a.pp", "Puppet", text.as_bytes()),
+                "Puppet"
+            );
+        }
+        let source = br"(* file *)
+unit Example;
+interface
+{$ifdef DEBUG}
+procedure Hidden;
+{$else}
+procedure Visible;
+{$endif}
+implementation
+procedure Visible;
+begin
+  if Ready then begin WriteLn('It''s end'); end; // end
+end;
+end.";
+        assert_eq!(
+            crate::inventory::classify_content("Example.pp", "Puppet", source),
+            "Pascal"
+        );
+        let result = parse("Example.pp", source);
+        assert!(result.failures.is_empty(), "{:?}", result.failures);
+        assert_eq!(result.entities.len(), 2);
+        let s = &result.entities[1];
+        assert_eq!(s.name, "Visible");
+        assert_eq!((s.start_line, s.end_line), (10, 13));
+    }
+
+    #[test]
+    fn malformed_files_are_diagnostic() {
+        for (path, src) in [
+            ("bad.dfm", "TPF0\0binary"),
+            ("bad.lfm", "object Missing: TForm"),
+            ("bad.pas", "program Broken; begin"),
+        ] {
+            let result = parse(path, src.as_bytes());
+            assert_eq!(result.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(result.failures[0].file_path, path);
+        }
+    }
+
+    #[test]
+    fn only_visible_unambiguous_calls_are_linked() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        let app = r"program App;
+            uses A, B;
+            procedure Start(worker: TWorker);
+            begin
+              worker.Run;
+              Unknown.Run;
+              WriteLn('A.Act()');
+              (* A.Act(); *)
+              Act;
+              A.Act;
+              Hidden;
+              Callback := @A.Act;
+            end;
+            begin Start(nil); end.";
+        let a = "unit A; interface type TWorker = class procedure Run; end; procedure Act; implementation end.";
+        for (path, src) in [
+            ("A.pas", a),
+            (
+                "B.pas",
+                "unit B; interface procedure Act; implementation end.",
+            ),
+            (
+                "C.pas",
+                "unit C; interface procedure Hidden; implementation end.",
+            ),
+            ("App.dpr", app),
+        ] {
+            inv.files.push(File {
+                path: path.into(),
+                id: path.into(),
+                language: "Pascal".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let project = Project::new(&inv);
+        let mut calls = vec![];
+        project.scan(&inv.files[3], &mut |r| {
+            if r.kind == "CALLS" {
+                calls.push((r.evidence[0].start_line, r.to_id));
+            }
+        });
+        assert_eq!(
+            calls,
+            [
+                (5, ":Pascal:A.pas:method:TWorker.Run".into()),
+                (10, ":Pascal:A.pas:procedure:Act".into()),
+                (14, ":Pascal:App.dpr:procedure:Start".into())
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../pascal/regressions.rs"]
+mod regressions;

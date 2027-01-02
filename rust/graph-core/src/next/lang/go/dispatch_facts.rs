@@ -233,8 +233,7 @@ impl Receiver {
 
     // The value one step into this one.
     fn step(&self, step: &str) -> Option<Self> {
-        let known = !self.root.is_empty()
-            || (self.first_multi && step == ELEMENT && crate::next::use_family("Go"));
+        let known = !self.root.is_empty() || (self.first_multi && step == ELEMENT);
         known.then(|| {
             let mut next = self.clone();
             next.steps.push(step.to_owned());
@@ -656,9 +655,6 @@ impl Dispatch {
                     }
                     let generic = decl.field(b"type_parameters").is_some();
                     if generic {
-                        if !crate::next::use_family("Go") {
-                            continue;
-                        }
                         self.generic_functions.insert(id.clone());
                     }
                     if let Some(t) = single_result(decl) {
@@ -971,7 +967,7 @@ fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValue
     match n.ty() {
         // The grammar parses F[T](x) as a conversion and F[T](x,y)
         // as a call. Only a visible generic function can prove a call.
-        b"type_conversion_expression" if crate::next::use_family("Go") => {
+        b"type_conversion_expression" => {
             if let Some(name) = n
                 .field(b"type")
                 .filter(|t| t.ty() == b"generic_type")
@@ -986,17 +982,17 @@ fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValue
             if out.route_failure && registrations::go_route_callee(n, src).is_some() {
                 return;
             }
-            if crate::next::use_family("Go") {
-                if let Some(callee) = n.field(b"function") {
-                    if n.field(b"type_arguments").is_some() {
-                        add(callee, Slot::ExplicitCall);
-                    } else if callee.ty() == b"identifier"
-                        && out.method == Some(&src[callee.start()..callee.end()])
-                    {
-                        add(callee, Slot::SameNameCall);
-                    }
+
+            if let Some(callee) = n.field(b"function") {
+                if n.field(b"type_arguments").is_some() {
+                    add(callee, Slot::ExplicitCall);
+                } else if callee.ty() == b"identifier"
+                    && out.method == Some(&src[callee.start()..callee.end()])
+                {
+                    add(callee, Slot::SameNameCall);
                 }
             }
+
             if let Some(args) = n.field(b"arguments") {
                 children(args)
                     .into_iter()

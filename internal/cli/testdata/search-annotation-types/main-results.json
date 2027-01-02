@@ -1,20 +1,31 @@
 {
  "cold|fast|Generated annotation value": [
   {
-   "end_line": 6,
+   "end_line": 4,
    "file_path": "src/lombok/Generated.java",
-   "focus_line": 3,
+   "focus_line": 4,
+   "kind": "method",
    "language": "Java",
+   "qualified_name": "Generated.value",
    "rank": 1,
-   "score": 9.1329,
+   "score": 15.3709,
    "signals": [
     "path",
-    "body"
+    "body",
+    "symbol-name",
+    "reference-decl-prior",
+    "complete-symbol"
    ],
-   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
-   "snippet_end_line": 6,
-   "snippet_start_line": 1,
-   "start_line": 1
+   "signature": "String value() default \"\"",
+   "snippet": "    String value() default \"\";",
+   "snippet_end_line": 4,
+   "snippet_start_line": 4,
+   "start_line": 4,
+   "symbol_end_line": 4,
+   "symbol_id": "local/repo:Java:src/lombok/Generated.java:method:Generated.value",
+   "symbol_name": "value",
+   "symbol_name_line": 4,
+   "symbol_start_line": 4
   },
   {
    "end_line": 9,
@@ -22,7 +33,7 @@
    "focus_line": 3,
    "language": "Java",
    "rank": 2,
-   "score": 4.29,
+   "score": 4.1772,
    "signals": [
     "body"
    ],
@@ -39,7 +50,7 @@
    "language": "Java",
    "qualified_name": "HandleNonNull",
    "rank": 3,
-   "score": 3.1334,
+   "score": 3.0718,
    "signals": [
     "body",
     "signature"
@@ -56,12 +67,28 @@
    "symbol_start_line": 6
   },
   {
+   "end_line": 3,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 4,
+   "score": 5.2766,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {",
+   "snippet_end_line": 3,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
    "end_line": 5,
    "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
    "focus_line": 4,
    "language": "Java",
-   "rank": 4,
-   "score": 2.6196,
+   "rank": 5,
+   "score": 2.5662,
    "signals": [
     "body"
    ],
@@ -90,7 +117,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -190,7 +217,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -316,7 +343,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -370,18 +397,18 @@
  ],
  "cold|fast|shape area interface implementation": [
   {
-   "end_line": 6,
+   "end_line": 3,
    "file_path": "src/lombok/Generated.java",
    "focus_line": 3,
    "language": "Java",
    "rank": 1,
-   "score": 9.9183,
+   "score": 9.9662,
    "signals": [
     "body",
     "all-query-terms"
    ],
-   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
-   "snippet_end_line": 6,
+   "snippet": "package lombok;\n\npublic @interface Generated {",
+   "snippet_end_line": 3,
    "snippet_start_line": 1,
    "start_line": 1
   },
@@ -391,7 +418,7 @@
    "focus_line": 7,
    "language": "Java",
    "rank": 2,
-   "score": 9.7177,
+   "score": 9.7092,
    "signals": [
     "body",
     "all-query-terms"
@@ -409,7 +436,7 @@
    "language": "Java",
    "qualified_name": "Named",
    "rank": 3,
-   "score": 8.7441,
+   "score": 8.7385,
    "signals": [
     "body",
     "signature",
@@ -434,7 +461,7 @@
    "language": "Java",
    "qualified_name": "Loud",
    "rank": 4,
-   "score": 8.7031,
+   "score": 8.696,
    "signals": [
     "body",
     "signature",
@@ -454,20 +481,31 @@
  ],
  "cold|full|Generated annotation value": [
   {
-   "end_line": 6,
+   "end_line": 4,
    "file_path": "src/lombok/Generated.java",
-   "focus_line": 3,
+   "focus_line": 4,
+   "kind": "method",
    "language": "Java",
+   "qualified_name": "Generated.value",
    "rank": 1,
-   "score": 9.1329,
+   "score": 15.3709,
    "signals": [
     "path",
-    "body"
+    "body",
+    "symbol-name",
+    "reference-decl-prior",
+    "complete-symbol"
    ],
-   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
-   "snippet_end_line": 6,
-   "snippet_start_line": 1,
-   "start_line": 1
+   "signature": "String value() default \"\"",
+   "snippet": "    String value() default \"\";",
+   "snippet_end_line": 4,
+   "snippet_start_line": 4,
+   "start_line": 4,
+   "symbol_end_line": 4,
+   "symbol_id": "local/repo:Java:src/lombok/Generated.java:method:Generated.value",
+   "symbol_name": "value",
+   "symbol_name_line": 4,
+   "symbol_start_line": 4
   },
   {
    "end_line": 9,
@@ -475,7 +513,7 @@
    "focus_line": 3,
    "language": "Java",
    "rank": 2,
-   "score": 4.29,
+   "score": 4.1772,
    "signals": [
     "body"
    ],
@@ -492,7 +530,7 @@
    "language": "Java",
    "qualified_name": "HandleNonNull",
    "rank": 3,
-   "score": 3.1334,
+   "score": 3.0718,
    "signals": [
     "body",
     "signature"
@@ -509,12 +547,28 @@
    "symbol_start_line": 6
   },
   {
+   "end_line": 3,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 4,
+   "score": 5.2766,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {",
+   "snippet_end_line": 3,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
    "end_line": 5,
    "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
    "focus_line": 4,
    "language": "Java",
-   "rank": 4,
-   "score": 2.6196,
+   "rank": 5,
+   "score": 2.5662,
    "signals": [
     "body"
    ],
@@ -543,7 +597,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -643,7 +697,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -769,7 +823,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -823,18 +877,18 @@
  ],
  "cold|full|shape area interface implementation": [
   {
-   "end_line": 6,
+   "end_line": 3,
    "file_path": "src/lombok/Generated.java",
    "focus_line": 3,
    "language": "Java",
    "rank": 1,
-   "score": 9.9183,
+   "score": 9.9662,
    "signals": [
     "body",
     "all-query-terms"
    ],
-   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
-   "snippet_end_line": 6,
+   "snippet": "package lombok;\n\npublic @interface Generated {",
+   "snippet_end_line": 3,
    "snippet_start_line": 1,
    "start_line": 1
   },
@@ -844,7 +898,7 @@
    "focus_line": 7,
    "language": "Java",
    "rank": 2,
-   "score": 9.7177,
+   "score": 9.7092,
    "signals": [
     "body",
     "all-query-terms"
@@ -862,7 +916,7 @@
    "language": "Java",
    "qualified_name": "Named",
    "rank": 3,
-   "score": 8.7441,
+   "score": 8.7385,
    "signals": [
     "body",
     "signature",
@@ -887,7 +941,7 @@
    "language": "Java",
    "qualified_name": "Loud",
    "rank": 4,
-   "score": 8.7031,
+   "score": 8.696,
    "signals": [
     "body",
     "signature",
@@ -912,7 +966,7 @@
    "language": "Java",
    "qualified_name": "Animal",
    "rank": 5,
-   "score": 4.4284,
+   "score": 4.4268,
    "signals": [
     "graph:implements",
     "graph:incoming"
@@ -931,20 +985,31 @@
  ],
  "warm|fast|Generated annotation value": [
   {
-   "end_line": 6,
+   "end_line": 4,
    "file_path": "src/lombok/Generated.java",
-   "focus_line": 3,
+   "focus_line": 4,
+   "kind": "method",
    "language": "Java",
+   "qualified_name": "Generated.value",
    "rank": 1,
-   "score": 9.1329,
+   "score": 15.3709,
    "signals": [
     "path",
-    "body"
+    "body",
+    "symbol-name",
+    "reference-decl-prior",
+    "complete-symbol"
    ],
-   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
-   "snippet_end_line": 6,
-   "snippet_start_line": 1,
-   "start_line": 1
+   "signature": "String value() default \"\"",
+   "snippet": "    String value() default \"\";",
+   "snippet_end_line": 4,
+   "snippet_start_line": 4,
+   "start_line": 4,
+   "symbol_end_line": 4,
+   "symbol_id": "local/repo:Java:src/lombok/Generated.java:method:Generated.value",
+   "symbol_name": "value",
+   "symbol_name_line": 4,
+   "symbol_start_line": 4
   },
   {
    "end_line": 9,
@@ -952,7 +1017,7 @@
    "focus_line": 3,
    "language": "Java",
    "rank": 2,
-   "score": 4.29,
+   "score": 4.1772,
    "signals": [
     "body"
    ],
@@ -969,7 +1034,7 @@
    "language": "Java",
    "qualified_name": "HandleNonNull",
    "rank": 3,
-   "score": 3.1334,
+   "score": 3.0718,
    "signals": [
     "body",
     "signature"
@@ -986,12 +1051,28 @@
    "symbol_start_line": 6
   },
   {
+   "end_line": 3,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 4,
+   "score": 5.2766,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {",
+   "snippet_end_line": 3,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
    "end_line": 5,
    "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
    "focus_line": 4,
    "language": "Java",
-   "rank": 4,
-   "score": 2.6196,
+   "rank": 5,
+   "score": 2.5662,
    "signals": [
     "body"
    ],
@@ -1020,7 +1101,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -1120,7 +1201,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -1246,7 +1327,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -1300,18 +1381,18 @@
  ],
  "warm|fast|shape area interface implementation": [
   {
-   "end_line": 6,
+   "end_line": 3,
    "file_path": "src/lombok/Generated.java",
    "focus_line": 3,
    "language": "Java",
    "rank": 1,
-   "score": 9.6566,
+   "score": 9.6746,
    "signals": [
     "body",
     "all-query-terms"
    ],
-   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
-   "snippet_end_line": 6,
+   "snippet": "package lombok;\n\npublic @interface Generated {",
+   "snippet_end_line": 3,
    "snippet_start_line": 1,
    "start_line": 1
   },
@@ -1321,7 +1402,7 @@
    "focus_line": 7,
    "language": "Java",
    "rank": 2,
-   "score": 9.5815,
+   "score": 9.5783,
    "signals": [
     "body",
     "all-query-terms"
@@ -1339,7 +1420,7 @@
    "language": "Java",
    "qualified_name": "Named",
    "rank": 3,
-   "score": 8.435,
+   "score": 8.4329,
    "signals": [
     "body",
     "signature",
@@ -1364,7 +1445,7 @@
    "language": "Java",
    "qualified_name": "Loud",
    "rank": 4,
-   "score": 8.4196,
+   "score": 8.417,
    "signals": [
     "body",
     "signature",
@@ -1384,20 +1465,31 @@
  ],
  "warm|full|Generated annotation value": [
   {
-   "end_line": 6,
+   "end_line": 4,
    "file_path": "src/lombok/Generated.java",
-   "focus_line": 3,
+   "focus_line": 4,
+   "kind": "method",
    "language": "Java",
+   "qualified_name": "Generated.value",
    "rank": 1,
-   "score": 9.1329,
+   "score": 15.3709,
    "signals": [
     "path",
-    "body"
+    "body",
+    "symbol-name",
+    "reference-decl-prior",
+    "complete-symbol"
    ],
-   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
-   "snippet_end_line": 6,
-   "snippet_start_line": 1,
-   "start_line": 1
+   "signature": "String value() default \"\"",
+   "snippet": "    String value() default \"\";",
+   "snippet_end_line": 4,
+   "snippet_start_line": 4,
+   "start_line": 4,
+   "symbol_end_line": 4,
+   "symbol_id": "local/repo:Java:src/lombok/Generated.java:method:Generated.value",
+   "symbol_name": "value",
+   "symbol_name_line": 4,
+   "symbol_start_line": 4
   },
   {
    "end_line": 9,
@@ -1405,7 +1497,7 @@
    "focus_line": 3,
    "language": "Java",
    "rank": 2,
-   "score": 4.29,
+   "score": 4.1772,
    "signals": [
     "body"
    ],
@@ -1422,7 +1514,7 @@
    "language": "Java",
    "qualified_name": "HandleNonNull",
    "rank": 3,
-   "score": 3.1334,
+   "score": 3.0718,
    "signals": [
     "body",
     "signature"
@@ -1439,12 +1531,28 @@
    "symbol_start_line": 6
   },
   {
+   "end_line": 3,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 4,
+   "score": 5.2766,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {",
+   "snippet_end_line": 3,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
    "end_line": 5,
    "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
    "focus_line": 4,
    "language": "Java",
-   "rank": 4,
-   "score": 2.6196,
+   "rank": 5,
+   "score": 2.5662,
    "signals": [
     "body"
    ],
@@ -1473,7 +1581,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -1573,7 +1681,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -1699,7 +1807,7 @@
     "complete-symbol"
    ],
    "signature": "public void handle(Object node)",
-   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i \u003c MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
    "snippet_end_line": 20,
    "snippet_start_line": 13,
    "start_line": 13,
@@ -1753,18 +1861,18 @@
  ],
  "warm|full|shape area interface implementation": [
   {
-   "end_line": 6,
+   "end_line": 3,
    "file_path": "src/lombok/Generated.java",
    "focus_line": 3,
    "language": "Java",
    "rank": 1,
-   "score": 9.6566,
+   "score": 9.6746,
    "signals": [
     "body",
     "all-query-terms"
    ],
-   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
-   "snippet_end_line": 6,
+   "snippet": "package lombok;\n\npublic @interface Generated {",
+   "snippet_end_line": 3,
    "snippet_start_line": 1,
    "start_line": 1
   },
@@ -1774,7 +1882,7 @@
    "focus_line": 7,
    "language": "Java",
    "rank": 2,
-   "score": 9.5815,
+   "score": 9.5783,
    "signals": [
     "body",
     "all-query-terms"
@@ -1792,7 +1900,7 @@
    "language": "Java",
    "qualified_name": "Named",
    "rank": 3,
-   "score": 8.435,
+   "score": 8.4329,
    "signals": [
     "body",
     "signature",
@@ -1817,7 +1925,7 @@
    "language": "Java",
    "qualified_name": "Loud",
    "rank": 4,
-   "score": 8.4196,
+   "score": 8.417,
    "signals": [
     "body",
     "signature",
@@ -1842,7 +1950,7 @@
    "language": "Java",
    "qualified_name": "Animal",
    "rank": 5,
-   "score": 4.3418,
+   "score": 4.3412,
    "signals": [
     "graph:implements",
     "graph:incoming"

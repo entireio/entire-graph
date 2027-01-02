@@ -1340,6 +1340,7 @@ fn a_timed_out_scope_parse_reports_and_emits_no_read() {
     crate::populate(&mut inv);
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     // Only the relation phase's scope parse gets the expired budget.
+    inv.files[0].facts = None;
     inv.scope_timeout = Some((1, "1us".into()));
     let mut reads = 0;
     let failures = crate::edges::signature::resolve(&inv, &mut |r| {

@@ -5862,11 +5862,11 @@ void imported() { using namespace hub; using other::send; send(1); }
             .iter()
             .filter(|r| r.from_id.ends_with(caller) && r.kind == "CALLS")
             .collect();
-        assert_eq!(calls.len(), 2, "{caller} {calls:?}");
-        assert_ne!(calls[0].to_id, calls[1].to_id);
-        assert!(calls
-            .iter()
-            .all(|r| r.to_id.contains(":function:source.send#sig:")));
+        assert_eq!(calls.len(), 1, "{caller} {calls:?}");
+        assert_eq!(calls[0].resolution, "type_inferred");
+        assert!(calls[0]
+            .to_id
+            .ends_with(":function:source.send#sig:57bbad25521c743d"));
     }
     for caller in [":function:qualified", ":function:saved"] {
         for kind in ["PARAM_TYPE", "USES_TYPE"] {
@@ -6289,7 +6289,7 @@ void free_call(n::C& c) { update(c); }
 }
 
 #[test]
-fn cpp_argument_lookup_does_not_bypass_an_unlinked_header_base() {
+fn cpp_argument_lookup_respects_the_included_header_base() {
     let rows = fixture(
         true,
         &[
@@ -6321,6 +6321,11 @@ void free_call(n::C& c) { update(c); }
                 "method:W.explicit_call",
                 "function:n.update",
                 "import_resolved"
+            ),
+            (
+                "method:W.inherited",
+                ":C++:support.hpp:method:ext.Base.update",
+                "type_inferred"
             ),
         ]
     );
@@ -6744,11 +6749,17 @@ int charge() { return shop::Desk::tax(3); }
             .iter()
             .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(caller))
             .collect();
-        assert_eq!(targets.len(), 2, "{caller} {targets:?}");
-        assert_ne!(targets[0].to_id, targets[1].to_id);
+        // The integer argument selects the free function. The static
+        // method keeps both overloads within the qualified owner.
+        let (count, resolution) = if caller.ends_with(":run") {
+            (1, "type_inferred")
+        } else {
+            (2, "name_only")
+        };
+        assert_eq!(targets.len(), count, "{caller} {targets:?}");
         for r in targets {
             assert!(r.to_id.contains(target), "{r:?}");
-            assert_eq!(r.resolution, "name_only");
+            assert_eq!(r.resolution, resolution);
         }
     }
 }

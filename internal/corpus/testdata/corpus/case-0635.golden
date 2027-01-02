@@ -7,8 +7,8 @@ symbol Elixir:lib/two.ex:method:ModuleA.process 6-8 "def process(x)" qualified "
 symbol Elixir:lib/two.ex:module:ModuleB 11-19 "defmodule ModuleB"
 symbol Elixir:lib/two.ex:method:ModuleB.process 12-14 "def process(x)" qualified "ModuleB.process" in Elixir:lib/two.ex:module:ModuleB
 symbol Elixir:lib/two.ex:method:ModuleB.run 16-18 "def run(x)" qualified "ModuleB.run" in Elixir:lib/two.ex:module:ModuleB
-CALLS Elixir:lib/two.ex:method:ModuleA.go -> Elixir:lib/two.ex:method:ModuleA.process name_only 0.62 file/symbol
-CALLS Elixir:lib/two.ex:method:ModuleB.run -> Elixir:lib/two.ex:method:ModuleB.process name_only 0.62 file/symbol
+CALLS Elixir:lib/two.ex:method:ModuleA.go -> Elixir:lib/two.ex:method:ModuleA.process exact 0.92 file/symbol
+CALLS Elixir:lib/two.ex:method:ModuleB.run -> Elixir:lib/two.ex:method:ModuleB.process exact 0.92 file/symbol
 CONTAINS Elixir:lib/two.ex:module:ModuleA -> Elixir:lib/two.ex:method:ModuleA.go exact 1 file/symbol
 CONTAINS Elixir:lib/two.ex:module:ModuleA -> Elixir:lib/two.ex:method:ModuleA.process exact 1 file/symbol
 CONTAINS Elixir:lib/two.ex:module:ModuleB -> Elixir:lib/two.ex:method:ModuleB.process exact 1 file/symbol
@@ -19,4 +19,4 @@ DEFINES file:lib/two.ex -> Elixir:lib/two.ex:method:ModuleB.process exact 1 file
 DEFINES file:lib/two.ex -> Elixir:lib/two.ex:method:ModuleB.run exact 1 file/symbol
 DEFINES file:lib/two.ex -> Elixir:lib/two.ex:module:ModuleA exact 1 file/symbol
 DEFINES file:lib/two.ex -> Elixir:lib/two.ex:module:ModuleB exact 1 file/symbol
-records sha256 394e8896b038bf3e86f664da60b9835b419a461b6c58846c9f377dc62eab2e2b
+records sha256 41b3450bb980f8b847dd91a02b7c8c3b4bd0062dcfbc5610b96981320035bf11

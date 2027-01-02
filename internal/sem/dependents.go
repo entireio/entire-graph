@@ -383,7 +383,7 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 	defer parser.abort()
 	// A .m candidate is read in the language a snapshot of head reads it.
 	var mVerdicts map[string]mVerdict
-	if parser.binary != "" && slices.ContainsFunc(files, isMPath) {
+	if slices.ContainsFunc(files, isMPath) {
 		if v, err := treeMVerdicts(ctx, parser.binary, repo, head, options.admit); err == nil {
 			mVerdicts = v
 		} else if ctx.Err() != nil {
@@ -747,14 +747,6 @@ func entityBlock(lines []string, entity Entity) string {
 		return ""
 	}
 	return strings.Join(lines[start:end], "\n")
-}
-
-func identifiersIn(content string) map[string]struct{} {
-	identifiers := map[string]struct{}{}
-	forEachIdentifierToken(content, func(token string) {
-		identifiers[token] = struct{}{}
-	})
-	return identifiers
 }
 
 func referenceName(change EntityChange) string {

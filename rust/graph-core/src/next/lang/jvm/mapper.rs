@@ -186,3 +186,259 @@ pub(crate) fn resolve(
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, content: &str) -> File {
+        File {
+            path: path.into(),
+            language: if path.ends_with(".xml") {
+                "XML"
+            } else {
+                "Java"
+            }
+            .into(),
+            id: format!("file:{path}"),
+            content: content.into(),
+            ..Default::default()
+        }
+    }
+
+    fn links(files: Vec<File>) -> Vec<Relation> {
+        let mut inv = Inventory {
+            full: true,
+            files,
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let mut out = Vec::new();
+        crate::resolve_base_relations(&mut inv, |edge| {
+            if edge.kind == "CONFIGURES" && edge.target_kind == "symbol" {
+                out.push(edge);
+            }
+        });
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        out
+    }
+
+    #[test]
+    fn mapper_matches_declared_package_and_direct_interface_members() {
+        let edges = links(vec![
+            file(
+                "items.xml",
+                r#"<mapper namespace="a.b.Items">
+<select id="list"/><select id="listAll"/>
+<select id="helper"/><select id="util"/><select id="nested"/>
+<select id="pick"/><select id="missing"/>
+</mapper>"#,
+            ),
+            file(
+                "Different.java",
+                r#"/* package wrong; */
+package a /* comment */ . b;
+interface Items {
+  @Deprecated String list();
+  String listAll();
+  default int helper() { return 1; }
+  static int util() { return 2; }
+  interface Nested { int nested(); }
+  String pick(int id);
+  String pick(String id);
+}"#,
+            ),
+            file(
+                "Items.java",
+                "package other; interface Items { int list(); int missing(); }",
+            ),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:#?}");
+        for (edge, id) in edges.iter().zip(["list", "listAll"]) {
+            assert!(edge
+                .from_id
+                .ends_with(&format!(":statement:a.b.Items.{id}")));
+            assert!(edge
+                .to_id
+                .ends_with(&format!(":Different.java:method:Items.{id}")));
+            assert_eq!(edge.resolution, "exact");
+            assert_eq!(edge.evidence[0].start_line, 2);
+            assert_eq!(edge.evidence[0].file_path, "items.xml");
+        }
+    }
+
+    #[test]
+    fn mapper_refuses_duplicate_types_wrong_packages_and_classes() {
+        let xml = || {
+            file(
+                "m.xml",
+                "<mapper namespace='p.M'><update id='write'/></mapper>",
+            )
+        };
+        let first = || file("one.java", "package p; interface M { int write(); }");
+        for other in [
+            "package p; interface M { int other(); }",
+            "package p; class M { int write() { return 1; } }",
+        ] {
+            let second = || file("two.java", other);
+            assert!(links(vec![xml(), first(), second()]).is_empty());
+            assert!(links(vec![second(), first(), xml()]).is_empty());
+        }
+        assert!(links(vec![
+            xml(),
+            file("M.java", "package q; interface M { int write(); }")
+        ])
+        .is_empty());
+        assert!(links(vec![
+            xml(),
+            file("M.java", "package p; class M { int write() {return 1;} }")
+        ])
+        .is_empty());
+        assert_eq!(links(vec![xml(), first()]).len(), 1);
+    }
+
+    #[test]
+    fn mapper_matches_combining_marks_without_normalizing_names() {
+        let edges = links(vec![
+            file(
+                "m.xml",
+                "<mapper namespace='cafe\u{301}.M\u{301}'><select id='cafe\u{301}'/></mapper>",
+            ),
+            file(
+                "M.java",
+                "package cafe\u{301}; interface M\u{301} { int café(); int cafe\u{301}(); }",
+            ),
+        ]);
+        assert_eq!(edges.len(), 1);
+        assert!(edges[0].to_id.ends_with(":method:M\u{301}.cafe\u{301}"));
+    }
+
+    #[test]
+    fn mapper_keeps_intact_interfaces_despite_unrelated_errors() {
+        for (other, expected) in [
+            ("package q; interface M { int other(); }", 1),
+            ("package q; interface M { int other( ; }", 1),
+            ("package p; interface M { int other(); }", 0),
+            ("package p; interface M { int other( ; }", 0),
+        ] {
+            let mut inv = Inventory {
+                files: vec![
+                    file(
+                        "m.xml",
+                        "<mapper namespace='p.M'><select id='get'/></mapper>",
+                    ),
+                    file(
+                        "M.java",
+                        "package p; interface M { int get(); } class Broken { int x = ; }",
+                    ),
+                    file(
+                        "Other.java",
+                        &format!("{other} class Unrelated {{ int x = ; }}"),
+                    ),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            for _ in 0..2 {
+                let mut edges = Vec::new();
+                resolve(&inv, &mut |edge| edges.push(edge), &mut Vec::new());
+                assert_eq!(edges.len(), expected, "{other}");
+                if let Some(edge) = edges.first() {
+                    assert!(edge.to_id.ends_with(":M.java:method:M.get"));
+                }
+                inv.files.reverse();
+            }
+        }
+    }
+
+    #[test]
+    fn mapper_scope_timeout_reports_once_and_keeps_duplicates_ambiguous() {
+        // Extra tokens force a deadline check on the duplicate without
+        // changing the declarations or making the Java source invalid.
+        let duplicate = format!(
+            "package p; interface M {{ int other(); }}{}",
+            "\n/* more */".repeat(512)
+        );
+        let mut inv = Inventory {
+            files: vec![
+                file(
+                    "m.xml",
+                    "<mapper namespace='p.M'><select id='get'/></mapper>",
+                ),
+                file("M.java", "package p; interface M { int get(); }"),
+                file("Other.java", &duplicate),
+            ],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+
+        let mut failures = Vec::new();
+        for _ in 0..2 {
+            resolve(&inv, &mut |_| panic!("unproven binding"), &mut failures);
+            assert_eq!(failures.len(), 1, "{failures:?}");
+            inv.files.reverse();
+        }
+        let failure = &failures[0];
+        assert_eq!(failure.file_path, "Other.java");
+        assert_eq!(failure.code, "E_PARSE_TIMEOUT");
+        assert_eq!(
+            failure.effect_on_semantic_completeness,
+            "Java interface scope unavailable; XML statement bindings may be missing"
+        );
+
+        // The same budget must allow the unique interface to resolve alone.
+        inv.files.retain(|file| file.path != "Other.java");
+        failures.clear();
+        let mut edges = Vec::new();
+        resolve(&inv, &mut |edge| edges.push(edge), &mut failures);
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(edges.len(), 1);
+        assert!(edges[0].to_id.ends_with(":M.java:method:M.get"));
+    }
+
+    #[test]
+    fn mapper_damaged_candidate_cannot_make_another_declaration_unique() {
+        let mut inv = Inventory {
+            files: vec![
+                file(
+                    "m.xml",
+                    "<mapper namespace='p.M'><update id='write'/></mapper>",
+                ),
+                file("a.java", "package p; interface M { int write(); }"),
+                file("b.java", "package p; interface M { int write(); }"),
+            ],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        // Keep the symbols but damage either the declaration or its package.
+        for damaged in [
+            "package p; interface M {",
+            "package ; interface M { int write(); }",
+        ] {
+            inv.files[2].content = damaged.into();
+            for _ in 0..2 {
+                resolve(&inv, &mut |_| panic!("unproven binding"), &mut Vec::new());
+                inv.files.reverse();
+            }
+        }
+    }
+
+    #[test]
+    fn mapper_unqualified_namespace_requires_the_default_package() {
+        let edges = links(vec![
+            file(
+                "x.xml",
+                "<mapper namespace='Local'><delete id='clear'/></mapper>",
+            ),
+            file(
+                "Local.java",
+                "package elsewhere; interface Local { void clear(); }",
+            ),
+            file("Plain.java", "interface Local { void clear(); }"),
+        ]);
+        assert_eq!(edges.len(), 1);
+        assert!(edges[0].to_id.ends_with(":Plain.java:method:Local.clear"));
+    }
+}

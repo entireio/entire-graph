@@ -11,7 +11,7 @@ import "testing"
 // in `def`.
 func TestCTagReferencesAreNotDefinitions(t *testing.T) {
 	t.Parallel()
-	entities, language := TreeSitterParser{}.Parse("ledger.c", `struct Ledger {
+	entities, language := fixtureParser{}.Parse("ledger.c", `struct Ledger {
     int total;
 };
 
@@ -49,7 +49,7 @@ int ledger_run(enum Mode mode) {
 // anchored on the prototype's line.
 func TestCHeaderPrototypesEmitNoPhantomStructs(t *testing.T) {
 	t.Parallel()
-	entities, _ := TreeSitterParser{}.Parse("ledger.h", `struct Ledger;
+	entities, _ := fixtureParser{}.Parse("ledger.h", `struct Ledger;
 
 int ledger_add(struct Ledger *ledger, int amount);
 int ledger_reset(struct Ledger *ledger);
@@ -65,7 +65,7 @@ int ledger_reset(struct Ledger *ledger);
 // whose grammar shares the specifier nodes.
 func TestCPlusPlusTagReferencesAreNotDefinitions(t *testing.T) {
 	t.Parallel()
-	entities, language := TreeSitterParser{}.Parse("point.cpp", `struct Point {
+	entities, language := fixtureParser{}.Parse("point.cpp", `struct Point {
     int x;
 };
 

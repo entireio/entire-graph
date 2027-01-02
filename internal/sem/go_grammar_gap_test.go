@@ -38,10 +38,10 @@ func broken( {
 }
 `
 
-func TestParseStatusDefersGoGrammarGapToGoParser(t *testing.T) {
+func TestParseStatusReportsRecoveredGoGrammarGap(t *testing.T) {
 	t.Parallel()
 
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("demo.go", goGrammarGapSource)
+	entities, language, status := fixtureParser{}.ParseWithStatus("demo.go", goGrammarGapSource)
 	if language != "Go" {
 		t.Fatalf("language = %q", language)
 	}
@@ -64,7 +64,7 @@ func TestParseStatusDefersGoGrammarGapToGoParser(t *testing.T) {
 		}
 	}
 
-	_, _, invalid := TreeSitterParser{}.ParseWithStatus("broken.go", goInvalidSource)
+	_, _, invalid := fixtureParser{}.ParseWithStatus("broken.go", goInvalidSource)
 	if !invalid.ParseError || invalid.GrammarGap || invalid.Code != "E_PARSE_ERROR" {
 		t.Fatalf("invalid Go reported as %+v, want E_PARSE_ERROR", invalid)
 	}
@@ -252,14 +252,11 @@ var f = new(func() int { return 1 }())
 func lostAfterNew() {}
 `
 
-// A grammar gap is only a warning while the recovered tree still yields every
-// declaration. When go/parser sees a function, method or type the recovery has
-// no entity for, a symbol is known to be missing and the status must stay the
-// counted E_PARSE_ERROR.
+// A declaration lost during recovery must remain a counted parse error.
 func TestParseStatusKeepsParseErrorWhenGrammarGapLosesDeclarations(t *testing.T) {
 	t.Parallel()
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("lost.go", goGrammarGapLostSource)
+	entities, _, status := fixtureParser{}.ParseWithStatus("lost.go", goGrammarGapLostSource)
 	names := map[string]bool{}
 	for _, entity := range entities {
 		names[entity.Name] = true
@@ -278,58 +275,18 @@ func TestParseStatusKeepsParseErrorWhenGrammarGapLosesDeclarations(t *testing.T)
 	}
 }
 
-func TestGoDeclarationsLost(t *testing.T) {
+// Each unsupported new expression consumes the following declaration in
+// the recovered tree. Duplicate init functions must count independently.
+func TestGoGrammarGapBoundsLostNames(t *testing.T) {
 	t.Parallel()
-
-	const src = `package demo
-
-type T struct{}
-
-type G[K comparable] struct{}
-
-type Alias = int
-
-func (t *T) Method() {}
-
-func (G[K]) Generic() {}
-
-func init() {}
-
-func init() {}
-
-func Free() {}
-`
-	file, ok := goReferenceParse([]byte(src))
-	if !ok {
-		t.Fatal("fixture is not valid Go")
+	var src strings.Builder
+	src.WriteString("package demo\n")
+	for _, name := range []string{"a", "b", "c", "init", "init", "d", "e"} {
+		src.WriteString("var _ = new(func() int { return 1 }())\nfunc " + name + "() {}\n")
 	}
-	// The entities a clean parse of this exact file produces lose nothing, so
-	// the comparison agrees with the entity walk's own naming.
-	clean, _, status := TreeSitterParser{}.ParseWithStatus("demo.go", src)
-	if status.ParseError {
-		t.Fatalf("fixture does not parse cleanly: %+v", status)
-	}
-	if lost := goDeclarationsLost(file, clean); len(lost) != 0 {
-		t.Fatalf("clean parse reported lost declarations: %v", lost)
-	}
-	if lost := goDeclarationsLost(file, nil); !reflect.DeepEqual(lost, []string{"T", "G", "T.Method", "G.Generic", "init", "init", "Free"}) {
-		t.Fatalf("empty recovery lost = %v", lost)
-	}
-	// One init entity does not stand in for two declarations, and a function
-	// does not stand in for a method of the same name.
-	partial := []Entity{
-		{Kind: "type", Name: "T"},
-		{Kind: "type", Name: "G"},
-		{Kind: "function", Name: "T.Method"},
-		{Kind: "method", Name: "G.Generic"},
-		{Kind: "function", Name: "init"},
-		{Kind: "function", Name: "Free"},
-	}
-	if lost := goDeclarationsLost(file, partial); !reflect.DeepEqual(lost, []string{"T.Method", "init"}) {
-		t.Fatalf("partial recovery lost = %v", lost)
-	}
-	if detail := goDeclarationsLostDetail([]string{"a", "b", "c", "d", "e", "f", "g"}); !strings.HasSuffix(detail, "recovered no symbol for a, b, c, d, e and 2 more") {
-		t.Fatalf("detail = %q", detail)
+	_, _, status := (fixtureParser{}).ParseWithStatus("lost.go", src.String())
+	if !status.ParseError || status.GrammarGap || status.Code != "E_PARSE_ERROR" || !strings.HasSuffix(status.Detail, "recovered no symbol for a, b, c, init, init and 2 more") {
+		t.Fatalf("lost declaration diagnostic = %+v", status)
 	}
 }
 

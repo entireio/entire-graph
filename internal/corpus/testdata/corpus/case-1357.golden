@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=49 relations=130 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=49 relations=131 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/audit.rs" Rust
@@ -75,6 +75,7 @@ CALLS Rust:src/calls.rs:function:c12_return -> Rust:src/draft.rs:function:load_d
 CALLS Rust:src/calls.rs:function:c14_generic -> Rust:src/observer.rs:method:A.observe type_inferred 0.7 module/symbol
 CALLS Rust:src/calls.rs:function:c14_generic -> Rust:src/observer.rs:method:B.observe type_inferred 0.7 module/symbol
 CALLS Rust:src/calls.rs:function:c14_generic -> Rust:src/observer.rs:method:RunObserver.observe type_inferred 0.83 module/symbol
+CALLS Rust:src/draft.rs:function:load_draft -> Rust:src/draft.rs:method:Draft.new type_inferred 0.81 file/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
@@ -194,4 +195,4 @@ USES_TYPE Rust:src/draft.rs:method:Draft.new -> Rust:src/draft.rs:struct:Draft e
 USES_TYPE Rust:src/state.rs:struct:AppState -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/state.rs:struct:Session -> Rust:src/state.rs:struct:AppState exact 0.85 file/symbol
 USES_TYPE Rust:src/telemetry.rs:method:Telemetry.new -> Rust:src/telemetry.rs:struct:Telemetry exact 0.85 file/symbol
-records sha256 2f67c4db7d7398440244b471752084d4ac942fceeb015cd329ccc8be73791e37
+records sha256 d1b663c6bde0174b137d339ff5c5591d552a672cf66b2fb3b84924670d776def

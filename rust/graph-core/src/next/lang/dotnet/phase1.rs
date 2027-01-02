@@ -46,9 +46,6 @@ fn check(source: &str, expected: &[(usize, usize)]) {
 
 #[test]
 fn phase1_dotnet_banner() {
-    if !crate::next::selected("C#") {
-        return;
-    }
     check(
         r#"public class P {
     public void Banner(int n) { Format(); }
@@ -64,9 +61,6 @@ fn phase1_dotnet_banner() {
 
 #[test]
 fn phase1_dotnet_literal() {
-    if !crate::next::selected("C#") {
-        return;
-    }
     check(
         r#"class OverC {
     void Run(string s) {
@@ -92,9 +86,6 @@ fn phase1_dotnet_literal() {
 
 #[test]
 fn phase1_dotnet_sibling() {
-    if !crate::next::selected("C#") {
-        return;
-    }
     check(
         r#"using System;
 public class Handle {
@@ -125,9 +116,6 @@ public class Own {
 
 #[test]
 fn phase1_dotnet_nested() {
-    if !crate::next::selected("C#") {
-        return;
-    }
     check(
         r#"public class OuterCs {
     void A() { B(); }

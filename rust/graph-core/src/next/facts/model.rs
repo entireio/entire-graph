@@ -544,3 +544,23 @@ impl Evidence {
         Self::new(kind, &s.file_path, s.start_line, s.end_line, detail)
     }
 }
+
+#[test]
+fn sha256_blob_and_id_formats_are_stable() {
+    assert_eq!(
+        digest_hex(&Sha256::digest(b"abc")),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(hash("abc"), "ba7816bf8f01cfea");
+}
+
+#[test]
+fn failed_scans_do_not_persist_as_empty_facts() {
+    let facts = LocalFacts::default();
+    assert!(file_facts(&facts.values, || None).is_empty());
+    assert!(file_facts(&facts.scopes, || Some(vec![])).is_empty());
+    let restored: LocalFacts =
+        serde_json::from_slice(&serde_json::to_vec(&facts).unwrap()).unwrap();
+    assert!(restored.values.get().is_none());
+    assert!(restored.scopes.get().unwrap().is_empty());
+}

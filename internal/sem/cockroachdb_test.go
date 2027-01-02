@@ -128,7 +128,7 @@ func malformedCockroachStatements() []string {
 
 func TestCockroachDBRejectsMalformedStatements(t *testing.T) {
 	for _, src := range malformedCockroachStatements() {
-		_, _, status := (TreeSitterParser{}).ParseWithStatus("migration.sql", src)
+		_, _, status := (fixtureParser{}).ParseWithStatus("migration.sql", src)
 		if !status.ParseError {
 			t.Errorf("missing parse error for %q", src)
 		}
@@ -144,15 +144,5 @@ func unrelatedCockroachStatements() []string {
 		`SELECT a,b@idx FROM t ORDER BY a,b@idx;`,
 		`SELECT x IS DISTINCT FROM y@z FROM t;`,
 		`DROP INDEX IF EXISTS "app"."t@idx";`,
-	}
-}
-
-func TestCockroachDBMaskPreservesOtherSQL(t *testing.T) {
-	for _, src := range unrelatedCockroachStatements() {
-		got := []byte(src)
-		maskCockroachSyntax(got, maskSQLLiteralContentsForSearch(src))
-		if string(got) != src {
-			t.Errorf("changed unrelated SQL %q to %q", src, got)
-		}
 	}
 }

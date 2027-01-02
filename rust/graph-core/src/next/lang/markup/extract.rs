@@ -21,16 +21,13 @@ fn xml(file: &File) -> Parsed {
     let text = String::from_utf8_lossy(&file.content);
     let mut result = Parsed::default();
     fallback::manifest_entities(&file.path, &file.language, &file.content, &mut result);
-    let events = crate::next::use_family("XML");
-    if !events {
-        fallback::xml::line_elements(&text, &mut result.entities);
-    }
+
     let mut tags = HashSet::new();
     let mut lines = text.lines().enumerate().peekable();
     let statements = fallback::xml::statements(&text, |name, start, token| {
         // A UTF-16 byte stream read as UTF-8 can put entire declarations
         // and end tags in the name. NUL is never an XML name character.
-        if !events || name.contains('\0') || tags.contains(name) {
+        if name.contains('\0') || tags.contains(name) {
             return;
         }
         tags.insert(name.to_owned());

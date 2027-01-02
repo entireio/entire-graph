@@ -102,29 +102,10 @@ class Derived : public Base {};`)
 		t.Fatal(err)
 	}
 	byID := map[string]SymbolRecord{}
-	byName := map[string][]SymbolRecord{}
-	var from, base, derived, declaration SymbolRecord
-	for _, s := range snapshot.Symbols {
-		byID[s.ID] = s
-		byName[s.Name] = append(byName[s.Name], s)
-		switch s.Name {
-		case "run":
-			from = s
-		case "Base":
-			base = s
-		case "Derived":
-			derived = s
-		case "Fetch":
-			if s.bodyless {
-				declaration = s
-			}
-		}
+	for _, sym := range snapshot.Symbols {
+		byID[sym.ID] = sym
 	}
-	// Exercise receiver resolution with a known inheritance map. C++ base
-	// extraction is separate from the redirection behavior under test.
-	relations := receiverCallRelations(from, newSymbolBody("int run() { Derived d; return d.Fetch(); }"),
-		map[string]map[string]SymbolRecord{base.ID: {"Fetch": declaration}},
-		map[string]string{derived.ID: base.ID}, nil, byName, nil, nil, nil, goModuleIndex{}, nil, nil, nil, nil, nil, nil, swiftFileTypes{})
+	relations := snapshot.Relations
 	for _, r := range relations {
 		if r.Type == "CALLS" && byID[r.FromID].Name == "run" && byID[r.ToID].Name == "Fetch" {
 			if byID[r.ToID].FilePath != "base.cpp" || r.Confidence > 0.82 || !strings.Contains(r.Reason, "inherited") {

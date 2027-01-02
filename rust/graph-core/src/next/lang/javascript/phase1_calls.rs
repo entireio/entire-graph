@@ -44,7 +44,7 @@ fn edges(src: &str, lang: &str, full: bool) -> Vec<String> {
 
 fn calls(src: &str, expected: &[&str]) {
     for language in ["JavaScript", "TypeScript"] {
-        if !crate::next::selected(language) {
+        if !crate::next::registered(language) {
             continue;
         }
         for full in [false, true] {
@@ -114,9 +114,6 @@ fn initializer_and_immediate_function() {
 
 #[test]
 fn declarations_overwrite_parameters() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let actual = edges(
         "function g(a){\n function a(){return 'f'}\n return a()\n}",
         "JavaScript",
@@ -130,9 +127,6 @@ fn declarations_overwrite_parameters() {
 
 #[test]
 fn local_async_and_argument_flow() {
-    if !crate::next::selected("TypeScript") {
-        return;
-    }
     let actual = edges(
         "(function(){\n async function run(input){return await go(input)}\n async function go(v){return v}\n})()",
         "TypeScript",
@@ -162,9 +156,6 @@ fn no_call_through_unrelated_receiver() {
 
 #[test]
 fn no_private_named_import_from_default_object() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let mut inv = Inventory {
         full: true,
         files: [
@@ -202,9 +193,6 @@ fn no_private_named_import_from_default_object() {
 
 #[test]
 fn this_sibling_call() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let actual = edges(
         "export default enabled ? { write() {}, remove(){this.write()} } : {write(){},remove(){}}",
         "JavaScript",
@@ -223,9 +211,6 @@ fn ambiguous_homonym_uses_lexical_target() {
 
 #[test]
 fn strict_block_prior_return_flow() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let actual = edges(
         "class A{m(){ if(true){function f(){return true}} function g(){return f()}return g() }}",
         "JavaScript",
@@ -239,9 +224,6 @@ fn strict_block_prior_return_flow() {
 
 #[test]
 fn anonymous_callback_without_symbol_uses_file() {
-    if !crate::next::selected("TypeScript") {
-        return;
-    }
     let actual = edges(
         "export {}; register(()=>{function log(value){return value} log(1)})",
         "TypeScript",
@@ -255,9 +237,6 @@ fn anonymous_callback_without_symbol_uses_file() {
 
 #[test]
 fn declaration_parameter_is_not_a_forwarded_argument() {
-    if !crate::next::selected("TypeScript") {
-        return;
-    }
     let actual = edges(
         "export function run(arg){function go(arg){return arg};return go('other')}",
         "TypeScript",
@@ -275,9 +254,6 @@ fn declaration_parameter_is_not_a_forwarded_argument() {
 
 #[test]
 fn lexical_function_beats_unqualified_method_flow() {
-    if !crate::next::selected("TypeScript") {
-        return;
-    }
     let actual = edges(
         "export class C{work(){} execute(input){function work(v){return v};return work(input)}}",
         "TypeScript",
@@ -299,9 +275,6 @@ fn lexical_function_beats_unqualified_method_flow() {
 
 #[test]
 fn assignment_callback_sees_block_initializer() {
-    if !crate::next::selected("TypeScript") {
-        return;
-    }
     let actual=edges("'use strict';\n{\n const init=function(value){return value};\n $.fn.setup=function(x){run(()=>{init(x)})}\n}","TypeScript",true);
     assert!(
         actual.iter().any(|x| x == "CALLS setup init exact 0.92"),
@@ -311,9 +284,6 @@ fn assignment_callback_sees_block_initializer() {
 
 #[test]
 fn assigned_function_owns_its_recursive_reference() {
-    if !crate::next::selected("TypeScript") {
-        return;
-    }
     let actual = edges(
         "module.exports = function go(input){\n if(input) return go(false)\n}",
         "TypeScript",
@@ -327,9 +297,6 @@ fn assigned_function_owns_its_recursive_reference() {
 
 #[test]
 fn forwarded_value_and_result_use_the_same_target() {
-    if !crate::next::selected("TypeScript") {
-        return;
-    }
     let actual = edges(
         "(function(){\n function run(input){return go(input)}\n function go(v){return v}\n})()",
         "TypeScript",
@@ -345,9 +312,6 @@ fn forwarded_value_and_result_use_the_same_target() {
 
 #[test]
 fn parameter_flow_stays_inside_child() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     for src in [
     "function outer(x){\nfunction child(x){return go(x)}\nfunction go(v){return v}\n}\nfunction go(){}",
     "function outer(x){\nfunction child(x){return go(0)}\nfunction go(x){return x}\n}"] {
@@ -359,9 +323,6 @@ fn parameter_flow_stays_inside_child() {
 
 #[test]
 fn named_assignment_shares_body_but_not_wrapper() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src = "function run(){\nfunction work(x){return x}\nobj.use = function use(x){ return work(x) };\n}";
     let actual = edges(src, "JavaScript", true);
     assert_eq!(
@@ -382,9 +343,6 @@ fn named_assignment_shares_body_but_not_wrapper() {
 
 #[test]
 fn anonymous_assignment_owns_return_flow() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src =
         "function run(){\nfunction work(x){return x}\nobj.use = function(x){ return work(x) };\n}";
     let actual = edges(src, "JavaScript", true);
@@ -406,9 +364,6 @@ fn anonymous_assignment_owns_return_flow() {
 
 #[test]
 fn nested_await_is_not_an_outer_call() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let actual = edges("async function parent(){\n async function leaf(){}\n async function child(){ await leaf() }\n}", "JavaScript", true);
     for kind in ["ASYNC_CALLS", "CALLS"] {
         assert!(
@@ -428,9 +383,6 @@ fn nested_await_is_not_an_outer_call() {
 
 #[test]
 fn nested_ambiguous_wrapper_keeps_legacy_confidence() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src = "function outer(){\n function child(){\n  function step(){}\n  return step()\n }\n}\nfunction step(){}";
     let rows = edges(src, "JavaScript", true);
     for edge in [
@@ -445,9 +397,6 @@ fn nested_ambiguous_wrapper_keeps_legacy_confidence() {
 
 #[test]
 fn mixed_owner_evidence_only_describes_direct_arguments() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src = "function parent(x){\n function go(y){return y}\n function child(x){ return go(x.value) }\n return go(x)\n}";
     assert_eq!(
         argument_details(src),
@@ -518,9 +467,6 @@ fn enclosing_method_can_invoke_its_own_recursive_child() {
 
 #[test]
 fn child_alone_returns_its_own_local_call() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src = "function outer(){\n function child(){\n  function step(){}\n  return step()\n }\n}";
     let rows = edges(src, "JavaScript", true);
     for edge in [
@@ -539,9 +485,6 @@ fn child_alone_returns_its_own_local_call() {
 
 #[test]
 fn child_argument_is_not_a_reverse_return() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src = "(function(){\n function wait(x){\n  var done = function(){ use(x) }\n }\n function use(x){ return wait(x) }\n})();";
     let rows = edges(src, "JavaScript", true);
     let actual: Vec<_> = rows
@@ -554,9 +497,6 @@ fn child_argument_is_not_a_reverse_return() {
 
 #[test]
 fn effect_calls_the_wrapped_callback() {
-    if !crate::next::selected("TypeScript") {
-        return;
-    }
     let src = r#"import {useCallback, useEffect} from "react";
 export function Container(){
  const refresh = useCallback(async function refresh(force=false) {
@@ -576,9 +516,6 @@ export function Container(){
 
 #[test]
 fn two_nested_peers_retain_ambiguous_wrapper_only() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src = "function outer(){\n function child(){\n  function step(){}\n  return step()\n }\n function peer(){\n  function step(){}\n }\n}";
     let rows = edges(src, "JavaScript", true);
     assert!(
@@ -593,9 +530,6 @@ fn two_nested_peers_retain_ambiguous_wrapper_only() {
 
 #[test]
 fn ambiguous_direct_declaration_preserves_flow_without_call() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src = "function outer(){\n function step(){}\n function child(){\n  let val=step();\n  return val;\n }\n}\nfunction step(){}";
     let rows = edges(src, "JavaScript", true);
     assert!(
@@ -615,9 +549,6 @@ fn ambiguous_direct_declaration_preserves_flow_without_call() {
 
 #[test]
 fn flow_ambiguity_counts_method_homonyms() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src = "function outer(){\n function step(){}\n function child(){\n  let val=step();\n  return val;\n }\n}\nclass Other { step(){} }";
     let rows = edges(src, "JavaScript", true);
     assert!(
@@ -633,9 +564,6 @@ fn flow_ambiguity_counts_method_homonyms() {
 
 #[test]
 fn direct_call_does_not_set_nested_return_confidence() {
-    if !crate::next::selected("JavaScript") {
-        return;
-    }
     let src = "function outer(){\n function step(){}\n step();\n function child(){\n  return step()\n }\n}\nfunction step(){}";
     let rows = edges(src, "JavaScript", true);
     for edge in [

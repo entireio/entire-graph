@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	sitter "github.com/smacker/go-tree-sitter"
 )
 
 // nestedSource builds `prefix` + `depth` nested open/close pairs around `inner`,
@@ -159,7 +157,7 @@ func childFailureExcerpt(out string) string {
 func parseInChild(t *testing.T, path, src string) []Entity {
 	t.Helper()
 	assertReachesTheParser(t, src)
-	entities, _, status := TreeSitterParser{}.ParseWithStatus(path, src)
+	entities, _, status := fixtureParser{}.ParseWithStatus(path, src)
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want code E_PARSE_DEPTH_EXCEEDED", status)
 	}
@@ -318,7 +316,7 @@ func TestDeepParameterPatternStillReportsTruncation(t *testing.T) {
 	src := deepParameterPattern(6000) // above the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("truncated.rs", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("truncated.rs", src)
 
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want E_PARSE_DEPTH_EXCEEDED", status)
@@ -330,80 +328,6 @@ func TestDeepParameterPatternStillReportsTruncation(t *testing.T) {
 	if !hasEntityNamed(entities, "f") {
 		t.Fatalf("entities = %v, want the callable itself despite the truncated parameter descent", entityNames(entities))
 	}
-}
-
-// deepRelationWalkDepth is the nesting used by the two relation-phase children.
-// The relation walkers carry smaller frames than the entity walkers, so they
-// need more levels to overflow the same ceiling; measured against the parent
-// commit, (*jsScopeWalker).walk survives 100,000 and aborts by 400,000 at a
-// 16 MiB ceiling.
-const deepRelationWalkDepth = 1_500_000
-
-// TestJSScopeWalkerIsBoundedNotFatal pins the relation-phase scope walker.
-// Relation construction REPARSES the file and walks its own tree after the
-// entity phase has returned, so the entity walk's budget never reaches it: a
-// deeply nested .js/.ts file aborted the process during relation construction
-// even though the entity phase had already truncated cleanly and reported it.
-//
-// Verified against the parent commit through the provider itself, at Go's
-// default 1 GiB ceiling: a snapshot over an 8 MB .js file of 4,000,000 nested
-// parentheses dies with `fatal error: stack overflow`, frames in
-// (*jsScopeWalker).walk, exit 2, 3.4 GB RSS. Under the provider's default 4 MiB
-// input cap the largest admissible file survives; the sizes that reach this
-// walker come from ProviderSnapshotOptions.MaxParseBytes < 0, the documented
-// escape hatch that removes the cap.
-func TestJSScopeWalkerIsBoundedNotFatal(t *testing.T) {
-	if !inDepthChild() {
-		runDepthChild(t, "TestJSScopeWalkerIsBoundedNotFatal")
-		return
-	}
-	src := nestedSource("const x = ", '(', ')', deepRelationWalkDepth, "1", ";\n")
-	if looksMinified(src) {
-		t.Fatal("fixture must not look minified, or the scope scan is never reached")
-	}
-	// Must return instead of aborting the process.
-	state, err := newJSScanState(t.Context(), "deep.js", src)
-	if err != nil {
-		t.Fatalf("scope scan must degrade, not fail: %v", err)
-	}
-	if !state.parsed {
-		t.Fatal("the scope parse itself must still succeed; only the walk is truncated")
-	}
-	fmt.Printf("child ok: scope scan returned, %d bytes\n", len(src))
-}
-
-// TestJSMemberChainIsBoundedNotFatal pins the recursive member-chain helper the
-// scope walker calls. A member chain is as long as the source writes it, and
-// walk hands jsMemberChainParts the whole chain from its head before descending
-// into it, so that recursion is independent of walk's and reaches the stack
-// first — measured against the parent commit, it aborts at 100,000 links where
-// walk itself still survives.
-func TestJSMemberChainIsBoundedNotFatal(t *testing.T) {
-	if !inDepthChild() {
-		runDepthChild(t, "TestJSMemberChainIsBoundedNotFatal")
-		return
-	}
-	var b strings.Builder
-	b.WriteString("a")
-	for i := 0; i < deepRelationWalkDepth; i++ {
-		b.WriteString(".b")
-		if i%250 == 249 {
-			b.WriteString("\n")
-		}
-	}
-	b.WriteString("(1);\n")
-	src := b.String()
-	if looksMinified(src) {
-		t.Fatal("fixture must not look minified, or the scope scan is never reached")
-	}
-	state, err := newJSScanState(t.Context(), "chain.js", src)
-	if err != nil {
-		t.Fatalf("scope scan must degrade, not fail: %v", err)
-	}
-	if !state.parsed {
-		t.Fatal("the scope parse itself must still succeed; only the walk is truncated")
-	}
-	fmt.Printf("child ok: member chain scan returned, %d bytes\n", len(src))
 }
 
 // TestSnapshotOverDeeplyNestedJSCompletes is a guard, not a fix pin: it runs the
@@ -442,45 +366,6 @@ func TestSnapshotOverDeeplyNestedJSCompletes(t *testing.T) {
 	}
 }
 
-// TestCollectParseErrorDetailsIsBoundedNotFatal isolates the error-detail walk.
-// It runs on every HasError file — exactly the adversarial input class — and was
-// bounded on the number of RESULTS it collects, never on depth, so a tree whose
-// only error nodes sit at the bottom made it descend every level.
-//
-// The call is direct because the shape that reaches it end to end is
-// language-specific, while the defect is not: any grammar that nests this deep
-// and reports an error drives the same walk from parser.go's YAML branch and
-// from parseErrorDetailWithLineOffset.
-func TestCollectParseErrorDetailsIsBoundedNotFatal(t *testing.T) {
-	if !inDepthChild() {
-		runDepthChild(t, "TestCollectParseErrorDetailsIsBoundedNotFatal")
-		return
-	}
-	src := nestedSource("x = ", '(', ')', deepWalkDepth, "$", "\n")
-	assertReachesTheParser(t, src)
-
-	spec, ok := languageForContent("deep.py", src)
-	if !ok || spec.grammar == nil {
-		t.Fatal("python grammar must be available")
-	}
-	parser := sitter.NewParser()
-	defer parser.Close()
-	parser.SetLanguage(spec.grammar)
-	tree := parser.Parse(nil, []byte(src))
-	if tree == nil {
-		t.Fatal("parse returned no tree")
-	}
-	defer tree.Close()
-	root := tree.RootNode()
-	if !root.HasError() {
-		t.Fatal("fixture must produce error nodes, or the detail walk is never driven")
-	}
-
-	// Must return instead of aborting the process.
-	collectParseErrorDetails(root, []byte(src), 5, 0)
-	fmt.Println("child ok: collectParseErrorDetails returned")
-}
-
 // TestParseNestingUnderTheWalkLimitIsNotTruncated guards the other side of the
 // bound: real code nested below the limit must parse exactly as before, with no
 // partial failure invented. The deepest named-AST nesting measured over 56,261
@@ -491,7 +376,7 @@ func TestParseNestingUnderTheWalkLimitIsNotTruncated(t *testing.T) {
 	src := nestedSource("def outer():\n    return ", '(', ')', 4900, "1", "\n") // below the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("shallow.py", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("shallow.py", src)
 
 	if status.ParseError {
 		t.Fatalf("nesting under the limit must not report a failure, got %+v", status)
@@ -509,7 +394,7 @@ func TestNameDescentUnderTheWalkLimitStillNamesEntities(t *testing.T) {
 	src := nestedSource("int ", '(', ')', 400, "f", "(void) { return 1; }\n") // below the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("shallow.c", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("shallow.c", src)
 
 	if status.ParseError {
 		t.Fatalf("nesting under the limit must not report a failure, got %+v", status)
@@ -527,7 +412,7 @@ func TestParseTruncatedWalkStillEmitsShallowSymbols(t *testing.T) {
 	src := nestedSource("def outer():\n    return ", '(', ')', 6000, "1", "\n") // above the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("truncated.py", src)
+	entities, _, status := fixtureParser{}.ParseWithStatus("truncated.py", src)
 
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want code E_PARSE_DEPTH_EXCEEDED", status)
@@ -548,7 +433,7 @@ func TestInitializerTypeBodiesWalkIsBudgeted(t *testing.T) {
 	src := nestedSource("class C {\n  x = ", '(', ')', 6000, "1", ";\n}\n") // above the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	entities, language, status := TreeSitterParser{}.ParseWithStatus("field.ts", src)
+	entities, language, status := fixtureParser{}.ParseWithStatus("field.ts", src)
 
 	if language != "TypeScript" {
 		t.Fatalf("language = %q, want TypeScript", language)
@@ -574,7 +459,7 @@ func TestDeepNameDescentStillReportsTruncation(t *testing.T) {
 	src := nestedSource("int ", '(', ')', 6000, "f", "(void) { return 1; }\n") // above the 5000-level limit
 	assertReachesTheParser(t, src)
 
-	_, _, status := TreeSitterParser{}.ParseWithStatus("truncated.c", src)
+	_, _, status := fixtureParser{}.ParseWithStatus("truncated.c", src)
 
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want E_PARSE_DEPTH_EXCEEDED even though the name descent truncated silently", status)
@@ -662,28 +547,6 @@ func TestDepthTruncationCountsTowardCompleteness(t *testing.T) {
 	}
 }
 
-// TestCollectParseErrorDetailsStillReportsShallowErrors pins that the depth bound
-// did not silence the diagnostic it protects.
-func TestCollectParseErrorDetailsStillReportsShallowErrors(t *testing.T) {
-	t.Parallel()
-	const src = "def f(:\n    return 1\n"
-	spec, ok := languageForContent("broken.py", src)
-	if !ok || spec.grammar == nil {
-		t.Fatal("python grammar must be available")
-	}
-	parser := sitter.NewParser()
-	defer parser.Close()
-	parser.SetLanguage(spec.grammar)
-	tree := parser.Parse(nil, []byte(src))
-	defer tree.Close()
-
-	details := collectParseErrorDetails(tree.RootNode(), []byte(src), 5, 0)
-
-	if len(details) == 0 {
-		t.Fatal("a shallow syntax error must still produce a detail line")
-	}
-}
-
 // TestAnalyzeKeepsDeltaForDepthTruncatedFile pins the diff side of the same
 // model. A depth-truncated walk yields ParseError with ZERO entities, which is
 // the shape Analyze treats as a TOTAL failure and answers by suppressing the
@@ -748,7 +611,7 @@ func TestDeepAndMalformedIsTotalNotPartial(t *testing.T) {
 	// 6000 levels is above the walk limit; the `$` makes the tree HasError.
 	broken := nestedSource("x = ", '(', ')', 6000, "$", "\n")
 	assertReachesTheParser(t, broken)
-	_, _, status := TreeSitterParser{}.ParseWithStatus("mod.py", broken)
+	_, _, status := fixtureParser{}.ParseWithStatus("mod.py", broken)
 	if status.Code != "E_PARSE_ERROR" {
 		t.Fatalf("status = %+v, want E_PARSE_ERROR: a malformed tree dominates depth truncation", status)
 	}
@@ -781,7 +644,7 @@ func TestDeepButWellFormedStaysPartial(t *testing.T) {
 	t.Parallel()
 	clean := nestedSource("x = ", '(', ')', 6000, "1", "\n")
 	assertReachesTheParser(t, clean)
-	_, _, status := TreeSitterParser{}.ParseWithStatus("mod.py", clean)
+	_, _, status := fixtureParser{}.ParseWithStatus("mod.py", clean)
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("status = %+v, want E_PARSE_DEPTH_EXCEEDED for a clean but deep tree", status)
 	}
@@ -855,20 +718,9 @@ func TestSnapshotReportsBothPhasesOfDepthTruncation(t *testing.T) {
 	// Preconditions: this fixture really does truncate in both phases. Without
 	// these the test could pass for the wrong reason if the fixture ever stops
 	// exercising one of the walks.
-	if _, _, status := (TreeSitterParser{}).ParseWithStatus("deep.ts", src); status.Code != "E_PARSE_DEPTH_EXCEEDED" {
+	if _, _, status := (fixtureParser{}).ParseWithStatus("deep.ts", src); status.Code != "E_PARSE_DEPTH_EXCEEDED" {
 		t.Fatalf("entity phase status = %+v, want E_PARSE_DEPTH_EXCEEDED", status)
 	}
-	scan, err := newJSScanState(t.Context(), "deep.ts", src)
-	if err != nil {
-		t.Fatalf("relation-phase scope scan must degrade, not fail: %v", err)
-	}
-	if !scan.depthTruncated {
-		t.Fatal("fixture no longer truncates the relation-phase scope walk; the merge seam is untested")
-	}
-	if len(scan.calls) == 0 {
-		t.Fatal("fixture must contain a dotted call, or the relation phase has nothing to classify")
-	}
-
 	repo := t.TempDir()
 	writeFile(t, repo, "deep.ts", src)
 	writeFile(t, repo, "ordinary.ts", "export function ordinary() { return 1; }\n")
@@ -897,14 +749,9 @@ func TestSnapshotReportsBothPhasesOfDepthTruncation(t *testing.T) {
 	if !strings.Contains(got.EffectOnCompleteness, "counts against completeness") {
 		t.Fatalf("entity-phase effect missing from the merged record: %+v", got)
 	}
-	// The relation-phase clause, taken from its own constructor so this pins the
-	// merge rather than restating the prose.
-	relation := jsScanDepthPartialFailure("deep.ts")
-	if !strings.Contains(got.EffectOnCompleteness, relation.EffectOnCompleteness) {
-		t.Fatalf("relation-phase effect discarded by the merge; want %q inside %q", relation.EffectOnCompleteness, got.EffectOnCompleteness)
-	}
-	if !strings.Contains(got.Detail, relation.Detail) {
-		t.Fatalf("relation-phase detail discarded by the merge; want %q inside %q", relation.Detail, got.Detail)
+	// Verify both clauses on the actual companion response.
+	if !strings.Contains(got.EffectOnCompleteness, "relation-phase scope walk truncated at the parser depth limit") || !strings.Contains(got.Detail, fmt.Sprintf("AST nesting exceeded the %d-level walk limit during relation construction", maxParseWalkDepth)) {
+		t.Fatalf("missing relation truncation diagnostic: %+v", got)
 	}
 	if got.Severity != "warning" {
 		t.Fatalf("severity = %q, want warning: both phases produced a partial result", got.Severity)
@@ -927,7 +774,7 @@ func TestMergePartialFailuresFoldsRatherThanDrops(t *testing.T) {
 		EffectOnCompleteness: "declarations below the limit were not walked",
 		Detail:               "entity walk truncated",
 	}
-	relation := jsScanDepthPartialFailure("src/deep.ts")
+	relation := PartialFailure{Code: "E_PARSE_DEPTH_EXCEEDED", FilePath: "src/deep.ts", Severity: "warning", EffectOnCompleteness: "nested calls were not classified", Detail: "relation walk truncated"}
 
 	merged := mergePartialFailures([]PartialFailure{entity}, []PartialFailure{relation})
 	if len(merged) != 1 {
@@ -990,14 +837,14 @@ func TestAnalyzeSkipsEntityDiffWhenTruncatedSideIsEmpty(t *testing.T) {
 	// Preconditions, so the fixture cannot silently stop exercising the path:
 	// the head side must be the well-formed depth-truncated ZERO-entity shape,
 	// and the base side must be a clean POPULATED one.
-	headEntities, _, headStatus := TreeSitterParser{}.ParseWithStatus("svc.js", head)
+	headEntities, _, headStatus := fixtureParser{}.ParseWithStatus("svc.js", head)
 	if headStatus.Code != "E_PARSE_DEPTH_EXCEEDED" || !headStatus.Partial {
 		t.Fatalf("head status = %+v, want a well-formed depth-truncated (Partial) status", headStatus)
 	}
 	if len(headEntities) != 0 {
 		t.Fatalf("head entities = %v, want zero: the fixture must truncate before any declaration", entityNames(headEntities))
 	}
-	baseEntities, _, baseStatus := TreeSitterParser{}.ParseWithStatus("svc.js", base)
+	baseEntities, _, baseStatus := fixtureParser{}.ParseWithStatus("svc.js", base)
 	if baseStatus.Code != "" {
 		t.Fatalf("base status = %+v, want a clean parse", baseStatus)
 	}
@@ -1046,7 +893,7 @@ func TestAnalyzeSkipsEntityDiffWhenTruncatedSideIsEmpty(t *testing.T) {
 func TestAnalyzeDiffsLegitimatelyEmptyFileNormally(t *testing.T) {
 	t.Parallel()
 	head := "// every declaration really was deleted\n1 + 1;\n"
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("svc.js", head)
+	entities, _, status := fixtureParser{}.ParseWithStatus("svc.js", head)
 	if status.Code != "" || status.ParseError {
 		t.Fatalf("head status = %+v, want a clean parse: this boundary is an UNtruncated empty side", status)
 	}
@@ -1083,7 +930,7 @@ func TestAnalyzeKeepsEntityDiffWhenTruncatedSideHasEntities(t *testing.T) {
 	t.Parallel()
 	head := "function alpha() { return 99 }\n" + nestedBlockJS(6000, "function beta() { return 2 }")
 	assertReachesTheParser(t, head)
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("svc.js", head)
+	entities, _, status := fixtureParser{}.ParseWithStatus("svc.js", head)
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" || !status.Partial {
 		t.Fatalf("head status = %+v, want a well-formed depth-truncated status", status)
 	}
@@ -1184,7 +1031,7 @@ func TestAnalyzeSuppressesCombinedDepthAndMalformedEvenWithRecoveredEntities(t *
 	// uses, with a real shallow declaration recovered ahead of it.
 	broken := "def alpha():\n    return 99\n\n" + nestedSource("x = ", '(', ')', 6000, "$", "\n")
 	assertReachesTheParser(t, broken)
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("mod.py", broken)
+	entities, _, status := fixtureParser{}.ParseWithStatus("mod.py", broken)
 	if status.Code != "E_PARSE_ERROR" || status.Partial {
 		t.Fatalf("status = %+v, want a total E_PARSE_ERROR (Partial false) even though alpha was recovered", status)
 	}
@@ -1229,7 +1076,7 @@ func TestAnalyzeDoesNotSuppressAddedFileEntitiesWhenTheOnlySideIsDepthTruncated(
 	t.Parallel()
 	head := "function alpha() { return 1 }\n" + nestedBlockJS(6000, "function beta() { return 2 }")
 	assertReachesTheParser(t, head)
-	entities, _, status := TreeSitterParser{}.ParseWithStatus("svc.js", head)
+	entities, _, status := fixtureParser{}.ParseWithStatus("svc.js", head)
 	if status.Code != "E_PARSE_DEPTH_EXCEEDED" || !status.Partial {
 		t.Fatalf("status = %+v, want a well-formed depth-truncated status", status)
 	}

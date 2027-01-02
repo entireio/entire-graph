@@ -2,9 +2,6 @@
 use crate::model::{File, Inventory};
 
 fn check(files: &[(&str, &str)], caller: &str, target: &str, confidence: f64) {
-    if !crate::next::selected("Scala") {
-        return;
-    }
     let mut inv = Inventory {
         full: true,
         files: files

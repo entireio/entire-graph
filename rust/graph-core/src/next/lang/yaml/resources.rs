@@ -921,3 +921,119 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         kustomize(f, emit);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn copy_recognizes_flags_and_deduplicates_names() {
+        let file=File{
+            language:"Dockerfile".into(),
+            content:b"FROM base AS a\nFROM base AS b\nCOPY --chown=1000 --from=A /src /dest\nCOPY --from=a /other /target\nCOPY --from=b /skip /same\n".to_vec(),
+            symbols:[("a",1,1),("b",2,5)].into_iter().map(|(name,start_line,end_line)|Symbol{
+                kind:"stage".into(),qualified_name:name.into(),name:name.into(),id:name.into(),start_line,end_line,..Default::default()
+            }).collect(),..Default::default()
+        };
+        let mut edges = Vec::new();
+        dockerfile(&file, &mut |e| edges.push((e.from_id, e.to_id)));
+        assert_eq!(edges, [("b".into(), "a".into())]);
+    }
+    #[test]
+    fn data_source_wins_over_owner() {
+        let refs=references("kind: PersistentVolumeClaim\nmetadata:\n  ownerReferences:\n    - kind: Pod\n      name: example\nspec:\n  dataSource:\n    name: example\n    kind: Pod\n");
+        assert_eq!(refs.len(), 1);
+        assert_eq!(
+            refs[&("pod".into(), "example".into(), String::new())],
+            (0.82, "kubernetes_pvc_data_source_ref")
+        );
+    }
+    #[test]
+    fn istio_service_references_include_the_dns_namespace() {
+        for host in [
+            "api.backend.svc.cluster.local",
+            "api.backend.svc",
+            "api.backend.svc.custom.",
+        ] {
+            for body in [
+                format!("kind: DestinationRule\nspec:\n  host: {host}\n"),
+                format!("kind: VirtualService\nspec:\n  destination:\n    host: {host}\n"),
+            ] {
+                let refs = references(&body);
+                assert!(
+                    refs.contains_key(&("service".into(), "api".into(), "backend".into())),
+                    "{body}: {refs:?}"
+                );
+                assert!(!refs.keys().any(|k| k.1 == "api" && k.2.is_empty()));
+            }
+        }
+        for host in ["*.backend.svc.cluster.local", "api.example.org"] {
+            let refs = references(&format!("kind: DestinationRule\nspec:\n  host: {host}\n"));
+            assert!(!refs.keys().any(|k| k.0 == "service"));
+        }
+    }
+
+    #[test]
+    fn scoped_references_keep_first_evidence_per_namespace() {
+        let refs = references(
+            "kind: VirtualService\nspec:\n  backendRefs:\n    - name: api\n      namespace: blue\n  route:\n    - destination:\n        host: api.blue.svc\n    - destination:\n        host: api.red.svc\n",
+        );
+        assert_eq!(refs.len(), 2);
+        assert_eq!(
+            refs[&("service".into(), "api".into(), "blue".into())],
+            (0.82, "kubernetes_gateway_backend_ref")
+        );
+        assert_eq!(
+            refs[&("service".into(), "api".into(), "red".into())],
+            (0.80, "kubernetes_istio_destination_host")
+        );
+    }
+
+    #[test]
+    fn explicit_istio_gateway_namespaces_survive_reference_collection() {
+        let deps = references("kind: VirtualService\nmetadata:\n  namespace: app\nspec:\n  gateways:\n    - infra/edge\n    - local\n    - mesh\n");
+        assert!(
+            deps.contains_key(&("gateway".into(), "edge".into(), "infra".into())),
+            "{deps:?}"
+        );
+        assert!(deps.contains_key(&("gateway".into(), "local".into(), "".into())));
+        assert!(!deps
+            .keys()
+            .any(|k| k.1 == "mesh" || (k.1 == "edge" && k.2.is_empty())));
+    }
+
+    #[test]
+    fn namespace_expansion_and_local_link() {
+        let file = File {
+            language: "YAML".into(),
+            path: "k8s/test.yaml".into(),
+            content: b"metadata:\n  namespace: demo\nspec:\n  serviceAccountName: bot\n".to_vec(),
+            symbols: [("Pod.job", "pod"), ("ServiceAccount.bot", "bot")]
+                .into_iter()
+                .map(|(name, id)| Symbol {
+                    kind: "resource".into(),
+                    qualified_name: name.into(),
+                    id: id.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut edges = Vec::new();
+        resolve(
+            &Inventory {
+                files: vec![file],
+                ..Default::default()
+            },
+            &mut |e| edges.push(e.to_id),
+        );
+        assert_eq!(
+            edges,
+            [
+                "external:config:kubernetes/namespace/demo",
+                "external:config:kubernetes/serviceaccount/bot",
+                "external:config:kubernetes/serviceaccount/demo/bot",
+                "bot"
+            ]
+        );
+    }
+}

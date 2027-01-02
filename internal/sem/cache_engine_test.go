@@ -6,9 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/identity"
 )
 
 func TestCacheEngineRejectsPreviousRustRevision(t *testing.T) {
@@ -19,23 +20,16 @@ func TestCacheEngineRejectsPreviousRustRevision(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", exe)
 	var legacy bytes.Buffer
 	writeCacheKeyString(&legacy, "engine", "rust-provider-v6")
-	for _, engine := range []string{"go", "rust"} {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		var key bytes.Buffer
-		if err := writeCacheEngine(&key, nil); err != nil {
-			t.Fatal(err)
-		}
-		if engine == "go" && key.Len() != 0 {
-			t.Fatal("Go cache keys must remain unchanged")
-		}
-		if engine == "rust" && (key.Len() == 0 || bytes.Equal(key.Bytes(), legacy.Bytes())) {
-			t.Fatal("Rust must miss both Go and pre-fix Rust caches")
-		}
+	var key bytes.Buffer
+	if err := writeCacheEngine(&key, nil); err != nil {
+		t.Fatal(err)
+	}
+	if key.Len() == 0 || bytes.Equal(key.Bytes(), legacy.Bytes()) {
+		t.Fatal("current cache key collided with a previous provider")
 	}
 }
 
 func TestCacheEngineTracksCompanionContents(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	dir := t.TempDir()
 	type keys struct{ records, search string }
 	keysFor := func(name, contents string) keys {
@@ -75,15 +69,8 @@ func TestCacheEngineTracksCompanionContents(t *testing.T) {
 	}
 }
 
-// Reads must be isolated even before the Rust engine has built anything.
-// The executable is hashed but never run. No Rust build is needed.
+// A core upgrade invalidates exact and ancestor stores as well as record and status keys.
 func TestCacheEngineIsolation(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", exe)
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	repo, cache := ancestorTestRepo(t), t.TempDir()
 	ctx, opts := t.Context(), ancestorTestOptions
 	const version = "dev"
@@ -96,35 +83,38 @@ func TestCacheEngineIsolation(t *testing.T) {
 	if err := storeProviderRecordsForTest(ctx, repo, version, "tree", "symbols", cache, opts, records, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, engine := range []string{"", "rust", "go"} {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		wantHit := engine == "go"
+	for _, engine := range []string{"upgrade", "original"} {
+		wantHit := engine == "original"
+		restore := func() {}
+		if !wantHit {
+			restore = identity.SetForTest(bumped("core"))
+		}
 		key, _, ok := HeadKeyWithoutGit(repo, 0)
 		if !ok || (key == headKey) != wantHit {
-			t.Errorf("engine %q: wrong status line key %q (Go %q)", engine, key, headKey)
+			t.Errorf("engine %q: wrong status line key %q (original %q)", engine, key, headKey)
 		}
 		got, _, hit, err := LoadProviderRecords(ctx, repo, version, "tree", "tree", "symbols", cache, opts)
 		if err != nil || hit != wantHit || (hit && !bytes.Equal(got, records)) {
 			t.Errorf("engine %q: records hit=%v bytes=%q err=%v", engine, hit, got, err)
 		}
 		_, err = DescribeSearchStore(ctx, repo, version, cache, opts)
+		restore()
 		if (wantHit && err != nil) || (!wantHit && !errors.Is(err, ErrSearchStoreMissing)) {
 			t.Errorf("engine %q: exact store err=%v", engine, err)
 		}
 	}
 	ancestorTestRefactorCommit(t, repo)
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	restore := identity.SetForTest(bumped("core"))
 	if _, err := resolveAncestorSearchStore(ctx, repo, version, cache, opts, 1); refusalReason(err) != "no ancestor store" {
-		t.Fatalf("Rust should miss the Go ancestor store, got %v", err)
+		t.Fatalf("Upgraded host should miss the prior ancestor store, got %v", err)
 	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	restore()
 	if _, err := resolveAncestorSearchStore(ctx, repo, version, cache, opts, 1); err != nil {
-		t.Fatalf("Go should still find its ancestor store: %v", err)
+		t.Fatalf("Original host should still find its ancestor store: %v", err)
 	}
 }
 
 func TestRustCacheRoundTrip(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
 	repo, cache := selectiveFilterFixture(t), t.TempDir()
 	write(t, repo, "parse.ts", "function parse(value: string): string;\nfunction parse(value: any) { return value }\n")
@@ -177,9 +167,8 @@ func TestRustCacheRoundTrip(t *testing.T) {
 	}
 }
 
-// Preserve the original anonymous bitfield case on all cache paths. The
-// engines disagree on its diagnostics. Check each unmodified header and
-// compare the private symbol records independently of that difference.
+// Check the original anonymous bitfield on all cache paths, including
+// diagnostics in each unmodified header and the private symbol records.
 func TestRustUnnamedBitfieldCacheParity(t *testing.T) {
 	t.Setenv(searchStoreEnv, "1")
 	repo, cache := selectiveFilterFixture(t), t.TempDir()
@@ -187,45 +176,41 @@ func TestRustUnnamedBitfieldCacheParity(t *testing.T) {
 	ancestorTestCommit(t, repo, "anonymous bitfield")
 	ctx := t.Context()
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
-	var baseline [][]byte
-	for _, engine := range []string{"go", "rust"} {
-		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
-		cold, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
-		if err != nil || hit {
-			t.Fatalf("%s cold: hit=%v err=%v", engine, hit, err)
-		}
-		warm, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
-		if err != nil || !hit {
-			t.Fatalf("%s warm: hit=%v err=%v", engine, hit, err)
-		}
-		focus, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, "dev", opts, cache, false, SnapshotFocus{Names: []string{"Flags", "ready"}})
-		if err != nil || !hit || !focused || len(focus.Symbols) == 0 {
-			t.Fatalf("%s focus: hit=%v focused=%v err=%v", engine, hit, focused, err)
-		}
-		for i, entry := range []cachedSearchSnapshot{
-			newCachedSearchSnapshot("dev", cold.Header.Commit, cold.Header.Tree, opts, cold),
-			newCachedSearchSnapshot("dev", warm.Header.Commit, warm.Header.Tree, opts, warm),
-			newCachedSearchSnapshot("dev", focus.Header.Commit, focus.Header.Tree, opts, focus),
-		} {
-			h := entry.Snapshot.Header
-			f := h.PartialFailures
-			health := h.Completeness.Health
-			if engine == "rust" {
-				if len(f) != 0 || h.Stats.PartialFailures != 0 || health.Status != "ok" || health.FlaggedFiles != 0 {
-					t.Fatalf("Rust cache %d: failures %v health %v", i, f, health)
-				}
-			} else if len(f) != 1 || f[0].FilePath != "flags.c" || f[0].Code != "E_PARSE_ERROR" || !strings.Contains(f[0].Detail, "missing field_identifier") || h.Stats.PartialFailures != 1 || health.FlaggedFiles != 1 || health.Languages["C"].FlaggedFiles != 1 {
-				t.Fatalf("Go cache %d: failures %v health %v", i, f, health)
+	var baseline []byte
+
+	cold, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
+	if err != nil || hit {
+		t.Fatalf("%s cold: hit=%v err=%v", "rust", hit, err)
+	}
+	warm, hit, err := PreindexProviderSnapshot(ctx, repo, "dev", opts, cache)
+	if err != nil || !hit {
+		t.Fatalf("%s warm: hit=%v err=%v", "rust", hit, err)
+	}
+	focus, focused, hit, err := LoadFocusedProviderSnapshot(ctx, repo, "dev", opts, cache, false, SnapshotFocus{Names: []string{"Flags", "ready"}})
+	if err != nil || !hit || !focused || len(focus.Symbols) == 0 {
+		t.Fatalf("%s focus: hit=%v focused=%v err=%v", "rust", hit, focused, err)
+	}
+	for i, entry := range []cachedSearchSnapshot{
+		newCachedSearchSnapshot("dev", cold.Header.Commit, cold.Header.Tree, opts, cold),
+		newCachedSearchSnapshot("dev", warm.Header.Commit, warm.Header.Tree, opts, warm),
+		newCachedSearchSnapshot("dev", focus.Header.Commit, focus.Header.Tree, opts, focus),
+	} {
+		h := entry.Snapshot.Header
+		f := h.PartialFailures
+		health := h.Completeness.Health
+		{
+			if len(f) != 0 || h.Stats.PartialFailures != 0 || health.Status != "ok" || health.FlaggedFiles != 0 {
+				t.Fatalf("Rust cache %d: failures %v health %v", i, f, health)
 			}
-			data, err := json.Marshal(entry.Snapshot.Symbols)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if engine == "go" {
-				baseline = append(baseline, data)
-			} else if !bytes.Equal(baseline[i], data) {
-				t.Fatalf("different cached symbols in view %d", i)
-			}
+		}
+		data, err := json.Marshal(entry.Snapshot.Symbols)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			baseline = data
+		} else if i == 1 && !bytes.Equal(baseline, data) {
+			t.Fatalf("different cached symbols in view %d", i)
 		}
 	}
 }

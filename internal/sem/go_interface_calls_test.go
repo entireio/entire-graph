@@ -163,7 +163,8 @@ func TestGoInterfaceCallCarriesToImplementations(t *testing.T) {
 // call to every implementation in the repository is noise, not resolution.
 func TestGoInterfaceCallFanoutCapKeepsInterfaceEdgeOnly(t *testing.T) {
 	t.Parallel()
-	repo := writeGoCommunicatorRepo(t, goInterfaceImplementationFanoutCap+1)
+	// Nine implementations cross the supported fan-out limit of eight.
+	repo := writeGoCommunicatorRepo(t, 9)
 
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
@@ -219,24 +220,6 @@ func (as *authStore) Close() error { return nil }
 		if reason, ok := callsFromTo(snapshot, "Server.shutdown", name); !ok || reason != "interface method call carried to the implementing method" {
 			t.Fatalf("missing implementation candidate -> %s (%s)", name, reason)
 		}
-	}
-}
-
-// goInterfaceRequirementMethod discriminates a bare interface requirement from a
-// real Go method declaration by the leading `func` keyword.
-func TestGoInterfaceRequirementMethodDiscriminator(t *testing.T) {
-	t.Parallel()
-	requirement := SymbolRecord{Language: "Go", Kind: "method", Signature: "Disconnect() error"}
-	concrete := SymbolRecord{Language: "Go", Kind: "method", Signature: "func (c *Communicator) Disconnect() error"}
-	if !goInterfaceRequirementMethod(requirement) {
-		t.Fatalf("bare interface requirement not recognised")
-	}
-	if goInterfaceRequirementMethod(concrete) {
-		t.Fatalf("concrete method misread as an interface requirement")
-	}
-	other := SymbolRecord{Language: "TypeScript", Kind: "method", Signature: "disconnect(): void"}
-	if goInterfaceRequirementMethod(other) {
-		t.Fatalf("non-Go method classified as a Go interface requirement")
 	}
 }
 
