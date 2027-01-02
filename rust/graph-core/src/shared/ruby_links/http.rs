@@ -138,6 +138,7 @@ impl Flow {
 
 #[derive(Clone, PartialEq)]
 enum Value {
+    NamedClient,
     Client,
     MultiClient,
     NetHttpClass,
@@ -151,6 +152,8 @@ impl Value {
     fn intersect(&mut self, other: &Self) {
         if self != other {
             *self = match (&*self, other) {
+                (Self::NamedClient, Self::Client | Self::MultiClient)
+                | (Self::Client | Self::MultiClient, Self::NamedClient) => Self::NamedClient,
                 (Self::Client, Self::MultiClient) | (Self::MultiClient, Self::Client) => {
                     Self::Client
                 }
@@ -167,30 +170,36 @@ fn variable(node: Node) -> bool {
     )
 }
 
+// A conventional name alone cannot distinguish a relative request
+// from a key lookup. Only an actual HTTP API can establish that contract.
 fn named_client(name: &str) -> Option<Value> {
-    // Case folding applies only to the heuristic, never to binding keys.
     let name = name.trim_start_matches(['@', '$']);
+    (api(name).is_some()
+        || ["client", "http_client", "api_client", "WebClient"]
+            .iter()
+            .any(|v| name.eq_ignore_ascii_case(v))
+        || ["HttpClient", "ApiClient"].iter().any(|suffix| {
+            name.get(name.len().saturating_sub(suffix.len())..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+        }))
+    .then_some(Value::NamedClient)
+}
+
+fn api(name: &str) -> Option<Value> {
     if name.eq_ignore_ascii_case("httpx") {
         return Some(Value::MultiClient);
     }
-    let known = [
-        "client",
-        "http",
-        "http_client",
-        "api_client",
+    [
+        "HTTP",
         "Net::HTTP",
         "Faraday",
         "HTTParty",
         "RestClient",
         "Excon",
         "Typhoeus",
-        "WebClient",
-    ];
-    (known.iter().any(|v| name.eq_ignore_ascii_case(v))
-        || ["HttpClient", "ApiClient"].iter().any(|suffix| {
-            name.get(name.len().saturating_sub(suffix.len())..)
-                .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
-        }))
+    ]
+    .iter()
+    .any(|v| name.eq_ignore_ascii_case(v))
     .then_some(Value::Client)
 }
 
@@ -210,6 +219,7 @@ fn unwrapped(mut node: Node) -> Option<Node> {
 pub(super) struct Request {
     pub(super) arguments: Node,
     shape: Shape,
+    relative: bool,
     multiple: bool,
 }
 
@@ -350,7 +360,10 @@ impl Bindings {
                             Some(old) => value.intersect(old),
                             None if !flow.is_loop
                                 && flow.guard.as_ref() == Some(&name)
-                                && matches!(value, Value::Client | Value::MultiClient) => {}
+                                && matches!(
+                                    value,
+                                    Value::NamedClient | Value::Client | Value::MultiClient
+                                ) => {}
                             None if !flow.is_loop => {
                                 value.intersect(&named_client(&name).unwrap_or(Value::Unknown))
                             }
@@ -582,6 +595,7 @@ impl Bindings {
                             // A known prior non-client cannot become a client
                             // just because a fallback constructor is present.
                             match self.lookup(l, src) {
+                                Some(Value::NamedClient) => Value::NamedClient,
                                 Some(Value::Client) => Value::Client,
                                 Some(Value::MultiClient) => Value::MultiClient,
                                 Some(Value::NetHttpClass) => Value::NetHttpClass,
@@ -807,7 +821,16 @@ impl Bindings {
             return None;
         }
         match self.lookup(n, src) {
-            None => named_client(n.text_str(src).trim_start_matches("::")),
+            None => {
+                let name = n.text_str(src).trim_start_matches("::");
+                if !variable(n) {
+                    if let Some(client) = api(name) {
+                        return Some(client);
+                    }
+                }
+                named_client(name)
+            }
+            Some(Value::NamedClient) => Some(Value::NamedClient),
             Some(Value::MultiClient) => Some(Value::MultiClient),
             Some(Value::Client | Value::NetHttpClass) => Some(Value::Client),
             _ => None,
@@ -835,6 +858,7 @@ impl Bindings {
         Some(Request {
             arguments: call.field(b"arguments")?,
             shape,
+            relative: client != Value::NamedClient,
             multiple: client == Value::MultiClient && !matches!(name, "fetch" | "get_response"),
         })
     }
@@ -854,7 +878,14 @@ impl Bindings {
         };
         let mut send = |method: &str, node| {
             if let Some(path) = self.path(node, src, false) {
-                emit(method, &path);
+                if request.relative
+                    || path.starts_with('/')
+                    || path.split_once("://").is_some_and(|(scheme, _)| {
+                        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+                    })
+                {
+                    emit(method, &path);
+                }
             }
         };
         let method = match request.shape {
@@ -901,8 +932,9 @@ impl Bindings {
                 method
             }
         };
-        // Only a multi-request client accepts a list of URLs. Never
-        // promote a positional write body or a lookup default.
+        // For the multi-request API all positional URLs precede the
+        // options, including on writes. Other APIs can take a positional
+        // body or a lookup default, so stop at their first target.
         for target in args {
             if matches!(target.ty(), b"hash" | b"pair" | b"hash_splat_argument") {
                 break;
@@ -914,7 +946,7 @@ impl Bindings {
             } else {
                 send(method, target);
             }
-            if !request.multiple || !matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE") {
+            if !request.multiple {
                 break;
             }
         }

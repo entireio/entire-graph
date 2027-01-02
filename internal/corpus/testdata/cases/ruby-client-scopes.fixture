@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 4774
+file "api.rb" 5165
 class Api
   BASE = "/api"
   def request
@@ -196,6 +196,20 @@ class Destinations
     http.get("catalog")
     http.get(["users", "all"].join("/"))
     cache.fetch("lookup", "/fallback-data")
+  end
+end
+class ReceiverEvidence
+  def load(client)
+    client.fetch("token")
+    @client.get("user:42")
+    client.delete("session")
+    other = client
+    other.get("key")
+    other.get("HtTpS://internal/account")
+    agent = Faraday.new(url: "https://internal/")
+    copy = agent
+    copy.get("inbox")
+    HTTPX.post("https://internal/send", "https://internal/save", body: "/write-body")
   end
 end
 

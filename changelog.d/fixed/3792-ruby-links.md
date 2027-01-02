@@ -19,4 +19,6 @@ names and query options no longer add table links. Nested query calls
 retain their own dependencies. Query wrappers can take a connection
 or label before a literal statement. HTTP requests keep relative
 paths, explicit verbs and multiple targets without including headers,
-bodies or lookup defaults. Ruby revision 18 refreshes cached dependencies.
+bodies or lookup defaults. A client name alone no longer turns a key
+into a relative request. Multi-target writes keep each destination.
+Ruby revision 19 refreshes cached dependencies.

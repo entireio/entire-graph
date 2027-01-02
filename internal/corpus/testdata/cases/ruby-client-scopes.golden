@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=37 relations=125 partial_failures=1 completeness=degraded
+stats files=5 parsed=5 symbols=39 relations=132 partial_failures=1 completeness=degraded
 languages Ruby=semantic SQL=semantic
 failure E_PARSE_ERROR "partial.rb"  "tree-sitter syntax error nodes present: error ERROR at line 7 column 8 near \"= )\""
 file "api.rb" Ruby
@@ -6,6 +6,7 @@ file "api_test.rb" Ruby
 file "partial.rb" Ruby
 file "schema.sql" SQL
 file "tasks.rake" Ruby
+external external:route:/account route "/account"
 external external:route:/accounts route "/accounts"
 external external:route:/active route "/active"
 external external:route:/add route "/add"
@@ -51,8 +52,10 @@ external external:route:/ready route "/ready"
 external external:route:/registered route "/registered"
 external external:route:/rename route "/rename"
 external external:route:/reports route "/reports"
+external external:route:/save route "/save"
 external external:route:/search?key= route "/search?key="
 external external:route:/selected route "/selected"
+external external:route:/send route "/send"
 external external:route:/stable route "/stable"
 external external:route:/start route "/start"
 external external:route:/state route "/state"
@@ -62,6 +65,7 @@ external external:route:/updates route "/updates"
 external external:route:/users route "/users"
 external external:route:/welcome route "/welcome"
 external external:route:catalog route "catalog"
+external external:route:inbox route "inbox"
 external external:route:users/all route "users/all"
 symbol Ruby:api.rb:class:Api 1-78 "class Api"
 symbol Ruby:api.rb:method:Api.request 3-10 "def request" qualified "Api.request" in Ruby:api.rb:class:Api
@@ -93,6 +97,8 @@ symbol Ruby:api.rb:class:Iterations 169-186 "class Iterations"
 symbol Ruby:api.rb:method:Iterations.request 170-185 "def request(more, result)" qualified "Iterations.request" in Ruby:api.rb:class:Iterations
 symbol Ruby:api.rb:class:Destinations 187-198 "class Destinations"
 symbol Ruby:api.rb:method:Destinations.load 188-197 "def load(cache)" qualified "Destinations.load" in Ruby:api.rb:class:Destinations
+symbol Ruby:api.rb:class:ReceiverEvidence 199-212 "class ReceiverEvidence"
+symbol Ruby:api.rb:method:ReceiverEvidence.load 200-211 "def load(client)" qualified "ReceiverEvidence.load" in Ruby:api.rb:class:ReceiverEvidence
 symbol Ruby:api_test.rb:class:RequestTest 1-7 "class RequestTest"
 symbol Ruby:api_test.rb:test:reads 2-6 "test \"reads\"" in Ruby:api_test.rb:class:RequestTest
 symbol Ruby:partial.rb:class:Valid 1-6 "class Valid"
@@ -116,6 +122,7 @@ CONTAINS Ruby:api.rb:class:Destinations -> Ruby:api.rb:method:Destinations.load 
 CONTAINS Ruby:api.rb:class:Iterations -> Ruby:api.rb:method:Iterations.request exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:LateRequests -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:PartialRequests -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:ReceiverEvidence -> Ruby:api.rb:method:ReceiverEvidence.load exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.capture exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.check exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.load exact 1 file/symbol
@@ -129,6 +136,7 @@ DEFINES file:api.rb -> Ruby:api.rb:class:Destinations exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:Iterations exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:LateRequests exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:PartialRequests exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:ReceiverEvidence exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:RequestPaths exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:SharedRequests exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.change exact 1 file/symbol
@@ -147,6 +155,7 @@ DEFINES file:api.rb -> Ruby:api.rb:method:Destinations.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Iterations.request exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:ReceiverEvidence.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.capture exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.check exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.load exact 1 file/symbol
@@ -213,6 +222,10 @@ HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/accounts p
 HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/groups/ pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/search?key= pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/users pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/account pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/save pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/send pattern 0.6 external/route
+HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:inbox pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:RequestPaths.load -> external:route:/summary pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:RequestPaths.load -> external:route:/welcome pattern 0.6 external/route
 HTTP_CALLS Ruby:api.rb:method:SharedRequests.load -> external:route:/class-read pattern 0.7 external/route
@@ -225,4 +238,4 @@ USES_TYPE Ruby:api.rb:method:Iterations.request -> SQL:schema.sql:table:books na
 USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:partial.rb:method:Valid.clean -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:tasks.rake:task:download -> SQL:schema.sql:table:books name_only 0.8 module/symbol
-records sha256 cbfd28ed8d053300cd414c8c7ae47ef7dc4104ae5c1d01c521fcb29a7b98ee21
+records sha256 34fe2102969a8dcdcf58c6468ea70b0b7221a8b9ab748d3cd2e655175e67b9f9

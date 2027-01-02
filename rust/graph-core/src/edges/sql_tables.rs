@@ -357,7 +357,8 @@ end"#,
     httpx.trace("/inspect")
     api = HTTPX.with(headers: {})
     api.get("one", "two", headers: {location: "/header"})
-    api.request(:post, "https://internal/create", "/body")
+    api.request(:post, "https://internal/create", "https://internal/save", body: "/body")
+    HTTPX.put("/first-write", "/second-write", headers: {location: "/header"})
     api.request("head", ["/three", "/four"])
     api.request([:get, "/five"], [:put, "/six", {body: "/payload"}])
     http = Faraday.new(url: "https://internal/")
@@ -368,7 +369,16 @@ end"#,
     http.post("../submit", "/body")
     mixed = flag ? HTTPX : http
     mixed.get("/first", "/header")
-    client.fetch("relative", "/default")
+    http.fetch("relative", "/default")
+    client.fetch("token", "/default")
+    @client.get("user:42")
+    client.delete("session")
+    copy = client
+    copy.get("key")
+    copy.get("HtTPs://internal/absolute")
+    choice = flag ? http : client
+    choice.get("ambiguous")
+    choice.get("/shared")
     client.request(verb, "/unknown")
     client.get(path, "/header")
     cache.fetch("/key", "/default")
@@ -387,9 +397,11 @@ end"#,
         assert_eq!(
             details,
             [
+                "GET /absolute",
                 "GET /api/details",
                 "GET /first",
                 "GET /five",
+                "GET /shared",
                 "GET catalog",
                 "GET one",
                 "GET relative",
@@ -400,6 +412,9 @@ end"#,
                 "OPTIONS /users",
                 "POST ../submit",
                 "POST /create",
+                "POST /save",
+                "PUT /first-write",
+                "PUT /second-write",
                 "PUT /six",
                 "TRACE /inspect"
             ]
@@ -651,7 +666,7 @@ end"#,
     HTTPX.get("https://internal/users")
     api = ::HTTPX
     api.with(headers: {}).get("/alias")
-    HTTPX.plugin(:retries).post("/send", "/body")
+    HTTPX.plugin(:retries).post("/send", body: "/body")
     api = {}
     api.fetch("/key")
     cache.with(headers: {}).get("/cache")

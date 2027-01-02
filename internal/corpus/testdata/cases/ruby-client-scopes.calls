@@ -103,3 +103,12 @@ Requests follow the active binding and belong to the method, module, task or tes
 - HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/metadata
 - HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:lookup
 - HTTP_CALLS Ruby:api.rb:method:Destinations.load -> external:route:/fallback-data
++ HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/account
++ HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:inbox
++ HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/send
++ HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/save
+- HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:token
+- HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:user:42
+- HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:session
+- HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:key
+- HTTP_CALLS Ruby:api.rb:method:ReceiverEvidence.load -> external:route:/write-body

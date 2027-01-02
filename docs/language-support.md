@@ -646,9 +646,13 @@ method. The resolver follows literal paths through local bindings,
 constants, parentheses, concatenation, URI parsing and literal array joins.
 For example, `HTTP.get(["/api", "users"].join("/"))` requests `/api/users`.
 A dynamic array item or separator makes the joined path unknown.
-Relative paths remain relative. Requests keep the verb from the method
-or the explicit verb in `request(verb, url)`, including OPTIONS and TRACE.
-A client that accepts multiple URLs can link each target in one call.
+Relative paths require a known HTTP API, a client constructed from one
+or an alias of that client. A receiver identified only by name needs a
+path starting with `/` or an HTTP or HTTPS URL. Requests keep the verb
+from the method or the explicit verb in `request(verb, url)`, including
+OPTIONS and TRACE.
+A client that accepts multiple URLs can link each positional target
+in one call, including writes. Named body and header options stay data.
 
 The class methods `Net::HTTP.get` and `Net::HTTP.get_response` accept a URI
 or a host followed by a path. Headers, request bodies and lookup defaults
