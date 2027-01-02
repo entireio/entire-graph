@@ -1564,9 +1564,14 @@ impl Places {
         // A local function value hides a module item only after the binding
         // and within its lexical range. Use the same lookup as receivers.
         bare.retain(|call| {
-            source
-                .get(call.site.clone())
-                .is_some_and(|name| find(name, call.site.start, call.function).is_none())
+            source.get(call.site.clone()).is_some_and(|name| {
+                find(
+                    name.strip_prefix("r#").unwrap_or(name),
+                    call.site.start,
+                    call.function,
+                )
+                .is_none()
+            })
         });
         let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {

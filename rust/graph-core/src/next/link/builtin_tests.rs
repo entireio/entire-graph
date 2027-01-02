@@ -201,6 +201,55 @@ fn builtin_generic_calls_use_the_parsed_function() {
 }
 
 #[test]
+fn builtin_rust_raw_generic_calls_keep_identifier_ranges() {
+    let source = "fn load<T>() {}\nfn copy<T>() {}\nfn r#save<T>() {}\nfn run() { r#load::<u8>(); r#copy::<u8>(); r#save::<u8>(); }\nfn nested() { let _ = vec![r#load::<u8>()]; }\nfn hidden() { let copy = || {}; r#copy(); }\n";
+    for full in [false, true] {
+        assert_eq!(
+            calls("Rust", full, &[("lib.rs", source)]),
+            [
+                "run CALLS load",
+                "run CALLS copy",
+                "run CALLS r#save",
+                "nested CALLS load"
+            ]
+            .map(String::from)
+            .into(),
+            "full={full}"
+        );
+    }
+
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "lib.rs".into(),
+            id: "file:lib.rs".into(),
+            language: "Rust".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let ranges = std::cell::RefCell::new(BTreeSet::new());
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |_| {},
+        Some(&|frame| {
+            if frame.kind == "CALLS" {
+                ranges.borrow_mut().extend(frame.sites);
+            }
+        }),
+    );
+    let expected = [
+        [3, 13, 3, 17],
+        [3, 29, 3, 33],
+        [3, 43, 3, 49],
+        [4, 29, 4, 33],
+    ];
+    assert_eq!(ranges.into_inner(), expected.into());
+}
+
+#[test]
 fn builtin_recursion_uses_the_input_family() {
     let source = "fn copy(n: u8) { if n > 0 { copy(n - 1); } }\n";
     for full in [false, true] {

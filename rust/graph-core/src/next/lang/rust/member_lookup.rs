@@ -440,6 +440,24 @@ impl<'a> Calls<'a> {
         selected
     }
 
+    // The declaration index preserves raw spellings. Keep an exact local
+    // binding, otherwise look up the identifier after the raw prefix. The
+    // recorded range must still select exactly the lookup text in source.
+    fn rust_call_spelling<'s>(&self, written: &'s str, pos: usize) -> (&'s str, usize) {
+        let Some(plain) = written.strip_prefix("r#") else {
+            return (written, pos);
+        };
+        if self.file.contains_key(written)
+            || self.bindings.contains_key(written)
+            || self.global.contains_key(written)
+                && !self.global.contains_key(plain)
+                && !self.bindings.contains_key(plain)
+        {
+            return (written, pos);
+        }
+        (plain, pos + written.len() - plain.len())
+    }
+
     // A generic function and an ordinary identifier use the same lexical
     // lookup. Respect any masking of nested bodies by the caller.
     pub(in crate::edges) fn rust_bare_sites<'b>(
@@ -462,6 +480,7 @@ impl<'a> Calls<'a> {
                 .get(pos..site.end - offset)
                 .filter(|n| self.source.content.get(site.clone()) == Some(n.as_bytes()))
             {
+                let (name, pos) = self.rust_call_spelling(name, pos);
                 names.insert(name, false);
                 if let Some(t) = tokens.as_deref_mut() {
                     if !t.offsets(name).contains(&pos) {
@@ -500,12 +519,13 @@ impl<'a> Calls<'a> {
             let Some(name) = block.get(site.start - offset..site.end - offset) else {
                 continue;
             };
+            let (name, pos) = self.rust_call_spelling(name, site.start - offset);
             if self
                 .rust_module_call(from, prefix, name, path.start)
                 .is_some_and(|(to, _)| to.kind == "function")
             {
                 names.insert(name, false);
-                tokens.push(name, site.start - offset);
+                tokens.push(name, pos);
             }
         }
     }

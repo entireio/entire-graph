@@ -79,7 +79,9 @@ runs in the translation unit that expands it. C# uses
 the same member lookup for `Map` as for other method names.
 For Rust and projected Rattle files, parsed names and associated paths
 supplement the compatibility scan. Local value bindings hide module
-functions within their lexical scope. Macro operands use token trees
+functions within their lexical scope. A raw call such as `r#load::<u8>()`
+can resolve to `load` while keeping the source position of the identifier.
+Macro operands use token trees
 to distinguish bare generic calls from qualified paths. C++ uses parsed
 invocations to distinguish calls from prototypes and hidden names.
 Each family uses its
