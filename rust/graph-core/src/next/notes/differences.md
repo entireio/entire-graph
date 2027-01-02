@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions.
+leaving 245 active decisions. The SQL dialects added 13, which makes 258.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -16,7 +16,7 @@ Agreement alone does not establish correctness.
 | [beam](#family-beam) | 7 | 0 | 0 | 0 |
 | [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
-| [data](#family-data) | 7 | 0 | 0 | 0 |
+| [data](#family-data) | 15 | 0 | 0 | 0 |
 | [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
 | [go](#family-go) | 16 | 0 | 2 | 0 |
@@ -32,15 +32,16 @@ Agreement alone does not establish correctness.
 | [rust](#family-rust) | 25 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 18 | 6 | 3 | 0 |
+| [shared](#family-shared) | 23 | 6 | 3 | 0 |
 | [swift](#family-swift) | 10 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 239 | 6 | 26 | 10 |
+| **Total** | 252 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 239 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 252 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+The [open regression](#open-regression) has no key and is not counted.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -585,6 +586,34 @@ A literal struct scopes its nested declarations.
 - **Decision** Keep the enclosing field path on the symbol and all its references. A signature suffix cannot substitute for a field path.
 - **Test** `lang/data/nodes.rs::phase1_data_cue_definition_and_conjunction_have_distinct_paths`
 
+### data-sql-default-schema
+
+**New core right** · 8 events
+
+A foreign key writes the default schema in front of a table that the script declares without one.
+
+**Fixture** `corpus/case-0112 and corpus/case-0412, REFERENCES "public"."users" ("id")`
+
+- **Old** No USES_TYPE from orders or posts to users.
+- **New** USES_TYPE name_only 0.80 from the altered table to users. The archive.users of case-0412 is no candidate.
+- **Reference** PostgreSQL documentation, ddl.sgml, "The Schema Search Path": a table created without a schema goes to public unless the path says otherwise.
+- **Decision** The file leaves its dialect open, so the schema of the declaration is unknown and the edge stays name_only.
+- **Test** `lang/data/sql/bindings_tests.rs::both_profiles_find_the_default_schema`
+
+### data-sql-dialect
+
+**New core right** · 840 events
+
+A SQL file shows its dialect.
+
+**Fixture** `langmatrix/sql, corpus/case-0432, corpus/case-0438 and 30 more`
+
+- **Old** File record without a dialect.
+- **New** The same record with the optional field dialect: postgresql, sqlserver or oracle from the text.
+- **Reference** The grammars listed in sql-dialect-detection.md, which were read for each phrase.
+- **Decision** The field is additive and optional. A file that leaves its dialect open has none.
+- **Test** `lang/data/sql/detect_tests.rs::every_dialect_by_content`
+
 ### data-sql-effects
 
 **New core right** · 8 events
@@ -612,6 +641,90 @@ A table follows the end of the trigger.
 - **Reference**  SQLite 3.51.0 sqlite_schema includes after_t after executing the entire script.
 - **Decision** The parser must resume at the next statement.
 - **Test** `lang/data/nodes.rs::phase1_data_sql_trigger_body_and_next_statement`
+
+### data-sql-oracle-suffix
+
+**New core right** · 204 events
+
+Oracle's script suffixes are read as SQL.
+
+**Fixture** `corpus/case-0074, emp_body.pkb, emp_spec.pks and util.pls`
+
+- **Old** .pks and .pkb are PLSQL inventory. .pls has no file record.
+- **New** Three SQL files of the dialect oracle with their tables, functions, DEFINES and the SIMILAR_TO edges between equal functions.
+- **Reference** Linguist gives these suffixes to PL/SQL. sql-dialect-detection.md lists the suffixes and the check of the first 1,024 bytes.
+- **Decision** The statements are in the files. The fixture holds PostgreSQL text under Oracle names.
+- **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
+
+### data-sql-postgresql-dynamic
+
+**New core right** · 48 events
+
+A DO block executes a dollar-quoted CREATE statement.
+
+**Fixture** `corpus/case-1138, api.t and api.f`
+
+- **Old** Only api.g.
+- **New** api.t and api.f with DEFINES, beside api.g.
+- **Reference** PostgreSQL 13.2 loads the script, and pg_proc then lists api.f() and api.g().
+- **Decision** The block runs when the script does and its text is fixed.
+- **Test** `lang/data/sql/postgresql.rs::do_blocks_project_static_plpgsql_declarations`
+
+### data-sql-postgresql-table-use
+
+**New core right** · 24 events
+
+Triggers, policies and COPY name a table.
+
+**Fixture** `corpus/case-0070, corpus/case-0132, corpus/case-0411, corpus/case-1108 and corpus/case-1118`
+
+- **Old** No USES_TYPE for the table after ON, or for the target of COPY.
+- **New** USES_TYPE name_only 0.80 from each trigger and policy to its table, and exact 0.95 from the file to public.users for COPY public.users FROM stdin.
+- **Reference** PostgreSQL gram.y, CreateTrigStmt, CreatePolicyStmt and CopyStmt. PostgreSQL 13.2 loads case-0132, case-0411 and case-1108 without an error.
+- **Decision** Each statement fails without its table.
+- **Test** `lang/data/sql/postgresql.rs::postgresql_sites_of_copies_types_policies_and_indexes`
+
+### data-sql-signature-line
+
+**New core right** · 24 events
+
+A routine has its body on the line of its header.
+
+**Fixture** `corpus/case-1302, dbo.calc`
+
+- **Old** Signature CREATE FUNCTION dbo.calc() RETURNS INT.
+- **New** The whole line, with its body.
+- **Reference** The signatures of other dialects in the same test.
+- **Decision** Every dialect reader keeps a body on the first line. The symbol ID does not change.
+- **Test** `lang/data/sql/fallback_tests.rs::a_signature_keeps_the_body_on_its_line`
+
+### data-sql-sqlserver-brackets
+
+**New core right** · 12 events
+
+References name their table in brackets.
+
+**Fixture** `corpus/case-0407 and corpus/case-1260, REFERENCES [dbo].[Customer] ([Id]) and FROM [dbo].[Alpha]`
+
+- **Old** No USES_TYPE.
+- **New** USES_TYPE exact 0.95 to dbo.Customer and dbo.Alpha.
+- **Reference** SQL Server documentation, database-identifiers: brackets delimit a name.
+- **Decision** Both spellings are the same name.
+- **Test** `lang/data/sql/sqlserver.rs::relations_bind_through_the_shared_linker`
+
+### data-sql-sqlserver-exec
+
+**New core right** · 8 events
+
+A procedure executes another.
+
+**Fixture** `corpus/case-0432, EXEC dbo.usp_Load @BatchId = @x`
+
+- **Old** No CALLS and a syntax error at EXEC.
+- **New** CALLS dbo.usp_Run to dbo.usp_Load exact 0.92.
+- **Reference** executeStatement in Microsoft's TSql170.g.
+- **Decision** EXEC with a fixed name is a call.
+- **Test** `lang/data/sql/sqlserver.rs::execute_and_schema_functions_are_calls`
 
 ### data-sql-trigger
 
@@ -4049,6 +4162,76 @@ External call target when a file-root module supplies a function under an alias.
 - **Decision** The linked [rust-local-alias](#rust-local-alias) decision determines whether the relation has an external target. Each endpoint was matched by its exact ID to that relation under docs/snapshot-format.md, Streaming NDJSON.
 - **Test** `lang/rust/path_calls.rs::rustc_module_alias_and_parameter_choose_different_leaves`
 
+### shared-sql-counts
+
+**New core right** · 88 events
+
+Summary totals follow new relations and symbols.
+
+**Fixture** `corpus/case-0070, 0112, 0132, 0407, 0411, 0412, 1108, 1118 and 1138`
+
+- **Old** Totals of the old records.
+- **New** Totals of the new records, without a diagnostic on either route.
+- **Reference** docs/snapshot-format.md, Streaming NDJSON.
+- **Decision** Each total inherits the judgment of the data-sql entry for its fixture.
+- **Test** `lang/data/sql/bindings_tests.rs::table_references_bind_by_their_whole_name`
+
+### shared-sql-diagnostic-cleared
+
+**New core right** · 72 events
+
+Valid SQL of a dialect no longer reports a syntax error.
+
+**Fixture** `corpus/case-0432 and 1120`
+
+- **Old** E_PARSE_ERROR and an unsafe-source warning.
+- **New** Neither, and totals that follow the records.
+- **Reference** The constructs are in sql-sqlserver.md (EXEC, GO without semicolons).
+- **Decision** The statements are valid in the dialect of the file.
+- **Test** `lang/data/sql/sqlserver.rs::statements_need_no_terminator`
+
+### shared-sql-diagnostic-found
+
+**New core right** · 168 events
+
+A dialect reader reports SQL that its system rejects.
+
+**Fixture** `corpus/case-0437, 0944, 1121, 1260, 1261 and 1302`
+
+- **Old** No error in case-0437 and 1260. In the others an error at another place.
+- **New** E_PARSE_ERROR at the statement that the system rejects, with the health that follows from it.
+- **Reference** PostgreSQL 13.2 reports a syntax error for CREATE FUNCTION none() in case-0437 and for the unclosed parenthesis in case-0944. SQL Server documentation, create-view and create-procedure: these must be first in their batch, and case-1121, 1260, 1261 and 1302 have no GO there.
+- **Decision** The diagnostic is right. In small repositories it makes the graph unsafe.
+- **Test** `lang/data/sql/postgresql.rs::postgresql_keeps_the_diagnostics_of_broken_statements`
+
+### shared-sql-inventory
+
+**New core right** · 96 events
+
+PLSQL inventory records give way to SQL records.
+
+**Fixture** `corpus/case-0074, emp_body.pkb and emp_spec.pks`
+
+- **Old** PLSQL file records, a document symbol for each file and its DEFINES.
+- **New** None of them. See [data-sql-oracle-suffix](#data-sql-oracle-suffix).
+- **Reference** As for data-sql-oracle-suffix.
+- **Decision** A file has one language. The document held no facts of the file.
+- **Test** `internal/sem/sql_dialect_test.go::TestOracleSuffixRouting`
+
+### shared-sql-unsupported
+
+**New core right** · 216 events
+
+A file is in a dialect that has a name here and no reader yet.
+
+**Fixture** `corpus/case-0431, 0438, 0440, 1127, 1128 and 1130`
+
+- **Old** E_PARSE_ERROR, which counts the file as flagged.
+- **New** E_UNSUPPORTED_DIALECT, an intentional skip that names the dialect. The symbols and relations are those of the shared rules.
+- **Reference** docs/diagnostics.md, E_UNSUPPORTED_DIALECT, and the grammars listed in sql-dialect-detection.md.
+- **Decision** The shared grammar does not know the dialect, so its errors cannot tell a wrong file from a valid one. The reader of the dialect replaces this entry.
+- **Test** `internal/cli/sql_dialect_test.go::TestHealthNamesADialectWithoutAReader`
+
 ### shared-stderr-degraded
 
 **New core right** · 32 events
@@ -4332,3 +4515,22 @@ An existing nested entry is contained by a jobs sequence.
 - **Reference** PyYAML 6.0.3 compose_all places parameters in a sequence item below jobs.
 - **Decision** The changed container link reflects the enclosing jobs key. Both engines use the same existing label for the nested entry.
 - **Test** `lang/yaml/extract.rs::yaml_multi_doc_mapping_keys_and_sequence_jobs_retain_sections`
+
+## Open regression
+
+The 24 events of this entry have no approved decision, so `gate.py` rejects `corpus/case-1261`
+until the readers change.
+
+#### data-sql-routine-signature
+
+**Old engine right** · open
+
+The header of a routine goes on after its first line.
+
+**Fixture** `corpus/case-1261, CREATE FUNCTION dbo.GetTotal (@id INT), with RETURNS INT on the next line`
+
+- **Old** The signature holds the header up to the body, with `RETURNS INT`.
+- **New** The signature ends with the first line, `CREATE FUNCTION dbo.GetTotal (@id INT)`.
+- **Reference** One function per dialect, each in a directory with the dialect's name. It is cut for SQL Server, MySQL and MariaDB.
+- **Decision** The return type is lost, and so is a parameter on a later line. After a change of either, `diff` reports `body_changed`, and `signature_changed` on the production route. Symbol IDs do not change.
+- **Test** None.
