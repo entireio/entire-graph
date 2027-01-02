@@ -8944,3 +8944,80 @@ fn unprojected(xs: &[Box<dyn Tick>], i: RwLock<usize>) { xs[i.write().unwrap()].
         ["guard", "locked", "read", "unique", "write"]
     );
 }
+
+#[test]
+fn rust_loop_length_uses_the_selected_string_method() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+type Text = String;
+fn owned(xs: &[Box<dyn Tick>], s: String) { xs[s.len()].tick(); }
+fn alias(xs: &[Box<dyn Tick>], s: &Text) { let i = s.len(); xs[i].tick(); }
+fn qualified(xs: &[Box<dyn Tick>], s: std::string::String) { xs.get(s.len()).unwrap().tick(); }
+fn path(xs: &[Box<dyn Tick>], s: String) { xs[String::len(&s)].tick(); }
+fn view(xs: &[Box<dyn Tick>], s: Box<String>) { xs[s.as_ref().as_str().len()].tick(); }
+fn range(xs: &[Box<dyn Tick>], s: String) { xs[s.len()..].tick(); }
+mod local {
+    use super::{Tick, SliceOnly};
+    struct String;
+    impl String { fn len(&self) -> std::ops::RangeFull { .. } }
+    fn masked(xs: &[Box<dyn Tick>], s: String) { xs[s.len()].tick(); }
+}
+mod extension {
+    use super::{Tick, SliceOnly};
+    trait Change { fn len(self) -> std::ops::RangeFull; }
+    impl Change for String { fn len(self) -> std::ops::RangeFull { .. } }
+    fn earlier(xs: &[Box<dyn Tick>], s: String) { xs[s.len()].tick(); }
+    fn inherent(xs: &[Box<dyn Tick>], s: &String) { xs[s.len()].tick(); }
+}
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        ["alias", "inherent", "owned", "path", "qualified", "view"]
+    );
+}
+
+#[test]
+fn rust_loop_guard_methods_follow_the_protected_type_until_a_pointer_answers() {
+    let lib = b"
+use std::{cell::RefCell, sync::{Mutex, RwLock}, rc::Rc, ops::Deref};
+struct Item;
+impl Clone for Item { fn clone(&self) -> Self { Item } }
+impl PartialEq for Item { fn eq(&self, _: &Self) -> bool { true } }
+impl AsRef<usize> for Item { fn as_ref(&self) -> &usize { &0 } }
+impl Deref for Item { type Target = usize; fn deref(&self) -> &usize { &0 } }
+struct Store { state: RefCell<Item> }
+impl Store { fn copy(&self) { self.state.borrow().clone(); } }
+fn equal(m: &Mutex<Item>, rhs: &Item) { m.lock().unwrap().eq(rhs); }
+fn read(m: &RwLock<Item>) { m.read().unwrap().as_ref(); }
+fn write(m: &RwLock<Item>) { let v = m.write().unwrap(); v.clone(); }
+fn nested(m: &RefCell<Rc<Item>>) { let _ = m.borrow().clone(); }
+fn guard(m: &RefCell<Item>) { let _: &Item = m.borrow().deref(); }
+trait CopyOut { fn clone(&self); fn as_ref(&self); fn eq(&self); }
+fn copied<T: CopyOut>(v: &RefCell<T>) { v.borrow().clone(); }
+fn locked<T: CopyOut>(v: &Mutex<T>) { v.lock().unwrap().eq(); }
+fn looped<T: CopyOut>(v: &[RefCell<T>]) { for x in v { x.borrow_mut().as_ref(); } }
+fn boxed<T: CopyOut>(v: &RefCell<Box<T>>) { v.borrow().as_ref(); }
+";
+    let found: Vec<_> = rust_calls(&[("src/lib.rs", lib)])
+        .into_iter()
+        .filter_map(|(from, to)| {
+            let target = to.split_once('@')?.0;
+            (target.starts_with("Item.") || target.starts_with("CopyOut."))
+                .then(|| format!("{from} -> {target}"))
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "Store.copy -> Item.clone",
+            "copied -> CopyOut.clone",
+            "equal -> Item.eq",
+            "locked -> CopyOut.eq",
+            "looped -> CopyOut.as_ref",
+            "read -> Item.as_ref",
+            "write -> Item.clone"
+        ]
+    );
+}

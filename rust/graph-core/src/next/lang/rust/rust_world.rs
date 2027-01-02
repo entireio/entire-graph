@@ -474,6 +474,10 @@ impl Val {
         }
     }
 
+    fn is_string(&self) -> bool {
+        matches!(self, Self::Foreign(name, args) if name == "String" && args.is_empty())
+    }
+
     fn deref_target(&self, mutable: bool) -> Option<Self> {
         let ty = self.deref_source();
         match ty {
@@ -482,9 +486,7 @@ impl Val {
             {
                 items.first().cloned()
             }
-            Self::Foreign(name, args) if name == "String" && args.is_empty() => {
-                Some(Self::Primitive("str".into(), Vec::new()))
-            }
+            _ if ty.is_string() => Some(Self::Primitive("str".into(), Vec::new())),
             _ => {
                 let (Shape::Wrapper(holder), args) = ty.shape_and_args()? else {
                     return None;
@@ -3000,7 +3002,9 @@ impl<'r> Resolver<'r> {
         }
         let mut ty = ty;
         let mut skip = false;
+        let mut through_guard = false;
         while let Val::Held(Holder::Pointer { name: pointer, .. }, held) = ty {
+            through_guard = guard_pointer(pointer);
             if pointer == DEREF {
                 skip = true;
                 ty = *held;
@@ -3066,7 +3070,9 @@ impl<'r> Resolver<'r> {
             }
             // The chain passes handle concrete methods, but lose the type
             // arguments needed to choose an inherited default.
-            Val::Type(at, arguments) if through == Through::Result => {
+            // A guard's target is already known here. The chain passes
+            // cannot reconstruct it from a library borrow or lock result.
+            Val::Type(at, arguments) if through == Through::Result && !through_guard => {
                 match self.value_method(at, &arguments, &site.name) {
                     member @ Member::Inherited(_) => member.call(through),
                     _ => Call::Undecided,
@@ -3715,9 +3721,21 @@ impl<'r> Resolver<'r> {
                 });
             }
         }
-        if matches!(&ty, Val::Primitive(kind, _) if kind == "str") && name == "len" {
-            selected(&ty, Takes::Shared, false)?;
-            return Some(Val::Primitive("usize".into(), Vec::new()));
+        // String owns len; select it before considering methods on str.
+        if ty.is_string() || matches!(&ty, Val::Primitive(kind, _) if kind == "str") {
+            match name {
+                "len" => {
+                    selected(&ty, Takes::Shared, false)?;
+                    return Some(Val::Primitive("usize".into(), Vec::new()));
+                }
+                "as_str" | "as_mut_str" if ty.is_string() => {
+                    return access(&ty, name == "as_mut_str", true)
+                }
+                "deref" | "deref_mut" if ty.is_string() => {
+                    return access(&ty, name == "deref_mut", false)
+                }
+                _ => {}
+            }
         }
         if let Some(item) = ty.iterator_item() {
             // Iterator is implemented for &mut I as well as I. Consuming
@@ -3913,16 +3931,33 @@ impl<'r> Resolver<'r> {
     }
 }
 
+fn guard_pointer(name: &str) -> bool {
+    matches!(
+        name,
+        "Ref" | "RefMut" | "MutexGuard" | "RwLockReadGuard" | "RwLockWriteGuard"
+    )
+}
+
 // Whether a smart pointer itself has a method of the name, which a call on it
 // runs before one of the value it holds. `Rc::get_mut(&mut x)` and the like
 // are no methods.
 fn pointer_answers(pointer: &str, name: &str) -> bool {
+    // Guards forward ordinary methods such as clone and eq to the
+    // protected value. Keep the guard's own and blanket implementations.
+    if guard_pointer(pointer) {
+        return match name {
+            "deref_mut" => !matches!(pointer, "Ref" | "RwLockReadGuard"),
+            "deref" | "fmt" | "to_string" | "type_id" | "borrow" | "borrow_mut" | "into"
+            | "try_into" => true,
+            _ => false,
+        };
+    }
     let holds = match name {
         "get_mut" | "get_ref" | "into_ref" | "set" => pointer == "Pin",
         "as_mut" | "deref_mut" => matches!(pointer, "Box" | "Pin"),
         "borrow_mut" => pointer == "Box",
         "as_ptr" => false,
-        _ => pointer != DEREF,
+        _ => matches!(pointer, "Box" | "Rc" | "Arc" | "Pin"),
     };
     holds && full_calls::rust_pointer_method(name)
 }
