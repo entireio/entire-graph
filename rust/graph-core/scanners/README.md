@@ -34,12 +34,14 @@ words end on a blank line, allowing indentation for `<<-` and `<<~`.
 Only consumed bytes count as content when interpolation resumes.
 
 For ambiguous plain quoted operands, the worker first parses shifts.
-A single syntax tree walk links each possible append to the assignments
-and parameters in scope. When all operands are shifts, this tree is final.
-Otherwise one replay marks literal spans as the scanner consumes heredocs.
-A later append ignores bindings in those spans and can still use an earlier
-real binding. The replay receives only the native timeout remaining after
-discovery and the walk. Neither pass searches ahead for each opener.
+A single syntax tree walk records scope boundaries, declarations and
+receivers in source order. The worker decides shifts up to the first
+command. If there is none, this tree is final. Otherwise one replay
+skips all scope and binding events inside scanned literal tokens. This
+keeps a literal `end` from closing a real method or block, and a literal
+parameter from shadowing a real binding. The replay receives only the
+native timeout remaining after discovery and the walk. Neither pass
+searches ahead for each opener.
 
 In the JavaScript, TypeScript and TSX grammars, a failed character class
 used to rewind to the opening bracket and retry an array expression in

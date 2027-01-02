@@ -411,24 +411,39 @@ fn worker_process() {
     }
 }
 
-// The first tree is provisional: what looks like a binding can turn out
-// to be literal text. Keep the origin of each decision until the scanner
-// identifies the actual body tokens, including stacked and nested bodies.
+// The shift-only tree can treat the contents of a literal as executable
+// code, even pairing a real "def" with a literal "end". Keep scope entry,
+// exit and declaration positions independent until the scanner reaches them.
 #[derive(Clone, Copy)]
-enum Operand {
+enum Operand<'a> {
     Command,
     Value,
-    Local(u32),
+    Name(&'a [u8]),
+}
+
+enum Binding<'a> {
+    Enter { inherits: bool },
+    Nest,
+    Leave,
+    Declare(&'a [u8]),
 }
 
 #[derive(Default)]
-struct RubyBindings {
-    quotes: std::collections::HashMap<u32, Operand>,
-    previous: std::collections::HashMap<u32, u32>,
-    literal: Vec<bool>,
+struct RubyScope<'a> {
+    inherits: bool,
+    locals: std::collections::HashSet<&'a [u8]>,
+    // A conditional or loop consumes an end but shares the local scope.
+    nested: usize,
 }
 
-impl RubyBindings {
+#[derive(Default)]
+struct RubyBindings<'a> {
+    quotes: std::collections::HashMap<u32, Operand<'a>>,
+    events: std::collections::VecDeque<(u32, Binding<'a>)>,
+    scopes: Vec<RubyScope<'a>>,
+}
+
+impl RubyBindings<'_> {
     // The worker owns this context for both synchronous parser calls.
     // No callback outlives the parse or runs on the watchdog thread.
     unsafe extern "C" fn discover(data: *mut c_void, pos: u32) -> bool {
@@ -437,69 +452,140 @@ impl RubyBindings {
         true
     }
 
+    fn advance(&mut self, until: u32) {
+        while self.events.front().is_some_and(|(p, _)| *p < until) {
+            let Some((_, event)) = self.events.pop_front() else {
+                break;
+            };
+            let Some(scope) = self.scopes.last_mut() else {
+                break;
+            };
+            match event {
+                Binding::Enter { inherits } => self.scopes.push(RubyScope {
+                    inherits,
+                    ..Default::default()
+                }),
+                Binding::Nest => scope.nested += 1,
+                Binding::Leave if scope.nested > 0 => scope.nested -= 1,
+                Binding::Leave => {
+                    if self.scopes.len() > 1 {
+                        self.scopes.pop();
+                    }
+                }
+                Binding::Declare(name) => {
+                    scope.locals.insert(name);
+                }
+            }
+        }
+    }
+
     unsafe extern "C" fn content(data: *mut c_void, start: u32, end: u32) {
         let bindings = &mut *data.cast::<Self>();
-        if let Some(span) = bindings.literal.get_mut(start as usize..end as usize) {
-            span.fill(true);
+        bindings.advance(start);
+        // Discard events only in scanned literal tokens. Interpolations
+        // are executable and can contain their own blocks and heredocs.
+        while bindings.events.front().is_some_and(|(p, _)| *p < end) {
+            bindings.events.pop_front();
         }
+    }
+
+    fn shift(&mut self, pos: u32) -> bool {
+        self.advance(pos);
+        let Some(op) = self.quotes.get_mut(&pos) else {
+            return false;
+        };
+        let Operand::Name(name) = *op else {
+            return matches!(op, Operand::Value);
+        };
+        for scope in self.scopes.iter().rev() {
+            if scope.locals.contains(name) {
+                *op = Operand::Value;
+                return true;
+            }
+            if !scope.inherits {
+                break;
+            }
+        }
+        *op = Operand::Command;
+        false
     }
 
     unsafe extern "C" fn is_shift(data: *mut c_void, pos: u32) -> bool {
-        let bindings = &mut *data.cast::<Self>();
-        match bindings.quotes.get(&pos).copied() {
-            Some(Operand::Value) => true,
-            Some(Operand::Local(first)) => {
-                // A body can contain another assignment to a real local.
-                // Bypass discarded bindings once, even for repeated uses.
-                let mut current = first;
-                while bindings.literal[current as usize] {
-                    let Some(&prev) = bindings.previous.get(&current) else {
-                        bindings.previous.remove(&first);
-                        return false;
-                    };
-                    current = prev;
-                }
-                if current != first {
-                    bindings.previous.insert(first, current);
-                }
-                true
-            }
-            _ => false,
-        }
+        (&mut *data.cast::<Self>()).shift(pos)
     }
 }
 
-fn ruby_local_shifts(root: Node, src: &[u8], bindings: &mut RubyBindings) {
-    use std::collections::HashMap;
-    let mut scopes: Vec<HashMap<&[u8], u32>> = vec![HashMap::new()];
-    let mut base = 0;
-    let mut todo = vec![(Some(root), base)];
-    while let Some((node, previous)) = todo.pop() {
-        let Some(node) = node else {
-            scopes.pop();
-            base = previous;
-            continue;
-        };
-        let children = node.children();
-        let mut declare = |n: Node| {
-            let name = n.text(src);
-            let pos = unsafe { ts_node_start_byte(n) };
-            if let Some(&older) = scopes[base..].iter().rev().find_map(|s| s.get(name)) {
-                if older < pos {
-                    bindings.previous.insert(pos, older);
+// An unmatched opener in provisional text can leave a real opener as
+// an anonymous keyword directly under ERROR instead of a complete node.
+fn ruby_recovered_keywords<'a>(
+    node: Node,
+    events: &mut std::collections::VecDeque<(u32, Binding<'a>)>,
+) {
+    unsafe {
+        let mut cursor = ts_tree_cursor_new(node);
+        if ts_tree_cursor_goto_first_child(&mut cursor) {
+            loop {
+                let child = ts_tree_cursor_current_node(&cursor);
+                if !ts_node_is_named(child) {
+                    let event = match child.ty() {
+                        b"def" | b"class" | b"module" => Some(Binding::Enter { inherits: false }),
+                        b"do" => Some(Binding::Enter { inherits: true }),
+                        b"if" | b"unless" | b"case" | b"begin" | b"for" | b"while" | b"until" => {
+                            Some(Binding::Nest)
+                        }
+                        b"end" => Some(Binding::Leave),
+                        _ => None,
+                    };
+                    if let Some(event) = event {
+                        events.push_back((ts_node_start_byte(child), event));
+                    }
+                }
+                if !ts_tree_cursor_goto_next_sibling(&mut cursor) {
+                    break;
                 }
             }
-            let scope = scopes.len() - 1;
-            scopes[scope].insert(name, pos);
+        }
+        ts_tree_cursor_delete(&mut cursor);
+    }
+}
+
+fn ruby_needs_replay<'a>(root: Node, src: &'a [u8], bindings: &mut RubyBindings<'a>) -> bool {
+    let mut todo = vec![root];
+    let events = &mut bindings.events;
+    while let Some(node) = todo.pop() {
+        let children = node.children();
+        let start = unsafe { ts_node_start_byte(node) };
+        let last = unsafe { ts_node_end_byte(node) }.saturating_sub(1);
+        if matches!(
+            node.ty(),
+            b"if" | b"unless" | b"case" | b"case_match" | b"begin" | b"for" | b"while" | b"until"
+        ) {
+            events.push_back((start, Binding::Nest));
+            events.push_back((last, Binding::Leave));
+        }
+        let mut declare = |n: Node| {
+            events.push_back((
+                unsafe { ts_node_start_byte(n) },
+                Binding::Declare(n.text(src)),
+            ));
         };
         match node.ty() {
             b"method" | b"singleton_method" | b"class" | b"module" | b"singleton_class"
             | b"block" | b"do_block" | b"lambda" => {
-                todo.push((None, base));
-                if !matches!(node.ty(), b"block" | b"do_block" | b"lambda") {
-                    base = scopes.len();
+                let inherits = matches!(node.ty(), b"block" | b"do_block" | b"lambda");
+                events.push_back((start, Binding::Enter { inherits }));
+                events.push_back((last, Binding::Leave));
+            }
+            b"ERROR" => ruby_recovered_keywords(node, events),
+            b"program" | b"body_statement" => {
+                // After a literal end paired with a real opener, the
+                // grammar can recover the actual closing keyword as a
+                // standalone identifier. Never inspect call names here.
+                for child in &children {
+                    if child.ty() == b"identifier" && child.text(src) == b"end" {
+                        events.push_back((unsafe { ts_node_start_byte(*child) }, Binding::Leave));
+                    }
                 }
-                scopes.push(HashMap::new());
             }
             b"assignment" | b"operator_assignment" | b"for" => {
                 if let Some(left) = node.field(b"left").or_else(|| node.field(b"pattern")) {
@@ -530,11 +616,7 @@ fn ruby_local_shifts(root: Node, src: &[u8], bindings: &mut RubyBindings) {
                             bindings.quotes.get_mut(&unsafe { ts_node_end_byte(op) })
                         {
                             *decision = match left.ty() {
-                                b"identifier" => scopes[base..]
-                                    .iter()
-                                    .rev()
-                                    .find_map(|s| s.get(left.text(src)).copied())
-                                    .map_or(Operand::Command, Operand::Local),
+                                b"identifier" => Operand::Name(left.text(src)),
                                 b"call"
                                     if left.field(b"arguments").is_none()
                                         && left.field(b"block").is_none() =>
@@ -549,8 +631,15 @@ fn ruby_local_shifts(root: Node, src: &[u8], bindings: &mut RubyBindings) {
             }
             _ => {}
         }
-        todo.extend(children.into_iter().rev().map(|n| (Some(n), base)));
+        todo.extend(children.into_iter().rev());
     }
+    events.make_contiguous().sort_by_key(|(pos, _)| *pos);
+    bindings.scopes.push(RubyScope::default());
+    // Decide only through the first command. Beyond it only replay knows
+    // which events belong to code. Cache each decision for parser backtracking.
+    let mut positions: Vec<_> = bindings.quotes.keys().copied().collect();
+    positions.sort_unstable();
+    positions.into_iter().any(|pos| !bindings.shift(pos))
 }
 
 fn ruby_remaining(micros: u64, elapsed: u64) -> u64 {
@@ -655,16 +744,8 @@ pub fn serve() -> io::Result<()> {
                 );
                 let mut tree = parse(ruby_remaining(micros, elapsed()));
                 if !tree.is_null() && !bindings.quotes.is_empty() {
-                    ruby_local_shifts(ts_tree_root_node(tree), &src, &mut bindings);
-                    // If every quoted operand is already a shift, the first
-                    // tree is final. No heredoc can hide its own receiver.
-                    if bindings
-                        .quotes
-                        .values()
-                        .any(|op| matches!(op, Operand::Command))
-                    {
+                    if ruby_needs_replay(ts_tree_root_node(tree), &src, &mut bindings) {
                         ts_tree_delete(tree);
-                        bindings.literal.resize(size, false);
                         graph_ruby_start(
                             std::ptr::addr_of_mut!(bindings).cast(),
                             Some(RubyBindings::is_shift),

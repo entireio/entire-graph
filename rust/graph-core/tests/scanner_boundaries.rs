@@ -74,6 +74,7 @@ fn ruby_strings_keep_methods_and_calls() {
         "mixed",
         "placed",
         "prior",
+        "append_scope",
     ];
     let files: Vec<_> = cases
         .iter()
@@ -98,6 +99,31 @@ fn ruby_strings_keep_methods_and_calls() {
                     && r["to_id"].as_str().is_some_and(|s| s.ends_with(&make))),
                 "{run} -> {make}"
             );
+        }
+    });
+}
+
+#[test]
+fn ruby_heredoc_text_cannot_open_or_close_scopes() {
+    let cases = [
+        ("literal_end", "real"),
+        ("literal_class", "Real"),
+        ("literal_open", "literal_open"),
+        ("parameter_scope", "parameter_scope"),
+        ("block_scope", "block_scope"),
+    ];
+    let files: Vec<_> = cases
+        .iter()
+        .map(|(name, _)| {
+            let path = format!("{name}.rb");
+            let text = std::fs::read_to_string(format!("tests/testdata/scanners/{path}")).unwrap();
+            (path, "Ruby", text)
+        })
+        .collect();
+    scan(&files, |rows, failures| {
+        assert!(failures.is_empty(), "{failures:?}");
+        for (name, expected) in cases {
+            assert_eq!(names(rows, &format!("{name}.rb")), [expected], "{name}");
         }
     });
 }
