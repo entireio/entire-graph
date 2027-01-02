@@ -75,6 +75,7 @@ fn ruby_strings_keep_methods_and_calls() {
         "placed",
         "prior",
         "append_scope",
+        "apostrophe",
     ];
     let files: Vec<_> = cases
         .iter()
@@ -111,6 +112,7 @@ fn ruby_heredoc_text_cannot_open_or_close_scopes() {
         ("literal_open", "literal_open"),
         ("parameter_scope", "parameter_scope"),
         ("block_scope", "block_scope"),
+        ("recovered_loop", "recovered_loop"),
     ];
     let files: Vec<_> = cases
         .iter()

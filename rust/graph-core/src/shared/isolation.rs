@@ -441,10 +441,11 @@ struct RubyBindings<'a> {
     quotes: std::collections::HashMap<u32, Operand<'a>>,
     events: std::collections::VecDeque<(u32, Binding<'a>)>,
     scopes: Vec<RubyScope<'a>>,
+    rediscover_from: Option<u32>,
 }
 
 impl RubyBindings<'_> {
-    // The worker owns this context for both synchronous parser calls.
+    // The worker owns this context throughout synchronous parsing.
     // No callback outlives the parse or runs on the watchdog thread.
     unsafe extern "C" fn discover(data: *mut c_void, pos: u32) -> bool {
         let bindings = &mut *data.cast::<Self>();
@@ -508,6 +509,21 @@ impl RubyBindings<'_> {
         }
         *op = Operand::Command;
         false
+    }
+
+    // A quote inside literal text can hide real source in a provisional
+    // string. At the first newly visible operand, discover the entire
+    // remaining suffix as shifts. Its assignments may have been hidden too.
+    unsafe extern "C" fn replay(data: *mut c_void, pos: u32) -> bool {
+        let bindings = &mut *data.cast::<Self>();
+        if bindings.rediscover_from.is_some_and(|start| pos >= start)
+            || !bindings.quotes.contains_key(&pos)
+        {
+            bindings.rediscover_from = Some(bindings.rediscover_from.map_or(pos, |p| p.min(pos)));
+            bindings.quotes.insert(pos, Operand::Command);
+            return true;
+        }
+        bindings.shift(pos)
     }
 
     unsafe extern "C" fn is_shift(data: *mut c_void, pos: u32) -> bool {
@@ -743,19 +759,35 @@ pub fn serve() -> io::Result<()> {
                     None,
                 );
                 let mut tree = parse(ruby_remaining(micros, elapsed()));
-                if !tree.is_null() && !bindings.quotes.is_empty() {
-                    if ruby_needs_replay(ts_tree_root_node(tree), &src, &mut bindings) {
-                        ts_tree_delete(tree);
-                        graph_ruby_start(
-                            std::ptr::addr_of_mut!(bindings).cast(),
-                            Some(RubyBindings::is_shift),
-                            Some(RubyBindings::content),
-                        );
-                        let spent = elapsed();
-                        #[cfg(test)]
-                        let spent = if id[1] == 6 { micros } else { spent };
-                        tree = parse(ruby_remaining(micros, spent));
+                // One normal replay and at most one correction for a
+                // newly visible suffix. Never restart per operand.
+                for pass in 0..2 {
+                    if tree.is_null()
+                        || bindings.quotes.is_empty()
+                        || !ruby_needs_replay(ts_tree_root_node(tree), &src, &mut bindings)
+                    {
+                        break;
                     }
+                    ts_tree_delete(tree);
+                    graph_ruby_start(
+                        std::ptr::addr_of_mut!(bindings).cast(),
+                        Some(if pass == 0 {
+                            RubyBindings::replay
+                        } else {
+                            RubyBindings::is_shift
+                        }),
+                        Some(RubyBindings::content),
+                    );
+                    let spent = elapsed();
+                    #[cfg(test)]
+                    let spent = if id[1] == 6 + pass { micros } else { spent };
+                    tree = parse(ruby_remaining(micros, spent));
+                    if bindings.rediscover_from.is_none() {
+                        break;
+                    }
+                    bindings.events.clear();
+                    bindings.scopes.clear();
+                    bindings.rediscover_from = None;
                 }
                 graph_ruby_start(std::ptr::null_mut(), None, None);
                 tree
@@ -818,6 +850,14 @@ fn ruby_replay_shares_timeout() {
     INJECT.set(6);
     assert!(parse(command).is_none());
     assert!(parse(command).is_some());
+    // Ordinary commands need no correction. A newly visible append
+    // gets only the remaining time, even when discovery missed it.
+    INJECT.set(7);
+    assert!(parse(command).is_some());
+    let hidden = b"puts <<'A'\ndon't\nA\nout = []\nout <<'x'\n";
+    INJECT.set(7);
+    assert!(parse(hidden).is_none());
+    assert!(parse(hidden).is_some());
 }
 
 #[test]
