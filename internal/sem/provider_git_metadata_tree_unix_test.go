@@ -421,3 +421,87 @@ func TestGitMetadataTreeGuardIgnoresAlternateBeyondGitDepthLimit(t *testing.T) {
 		t.Fatal("metadata guard followed and swept an alternate beyond Git's recursion limit")
 	}
 }
+
+func TestGitMetadataTreeGuardChecksEveryDirectoryBelowHeldParents(t *testing.T) {
+	// Nested deeper than the walk keeps handles for, with siblings at each level
+	// so some are only reached after deeper directories were scanned.
+	depth := maxHeldMetadataDirectories + 4
+	for _, level := range []int{0, 1, maxHeldMetadataDirectories - 1, maxHeldMetadataDirectories, depth} {
+		for _, leaf := range []string{"a", "sibling", "z"} {
+			t.Run(strconv.Itoa(level)+"/"+leaf, func(t *testing.T) {
+				repo, gitDir := rootGitMetadataTreeFixture(t)
+				dir := filepath.Join(gitDir, "scratch")
+				var fifo string
+				for current := 0; current <= depth; current++ {
+					for _, name := range []string{"a", "sibling", "z"} {
+						if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if current == level {
+						fifo = filepath.Join(dir, leaf, "fifo")
+					}
+					dir = filepath.Join(dir, "a")
+				}
+				if !gitMetadataSafeForSubprocess(repo) {
+					t.Fatal("ordinary nested directories refused")
+				}
+				writeGitMetadataFIFO(t, fifo)
+				requireUnsafeGitMetadataPromptly(t, repo, "a nested FIFO")
+			})
+		}
+	}
+}
+
+func TestOpenHeldChildDeclinesWhatNeedsTheFullWalk(t *testing.T) {
+	base := t.TempDir()
+	for _, dir := range []string{"parent/child", "outside"} {
+		if err := os.MkdirAll(filepath.Join(base, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../outside", filepath.Join(base, "parent", "link")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	resolver, err := newSameVolumePathResolver(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resolver.Close()
+	opened, resolved, err := resolver.open(filepath.Join(base, "parent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := opened.Stat()
+	_ = opened.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := os.Stat(filepath.Join(base, "outside"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var held heldMetadataDirectories
+	defer held.close()
+	held.hold(resolver, "parent", resolved, other)
+	if len(held) != 0 {
+		t.Fatal("held a directory other than the validated one")
+	}
+	held.hold(resolver, "parent", resolved, info)
+	if len(held) != 1 {
+		t.Fatal("did not hold the validated directory")
+	}
+	child, childResolved, ok := resolver.openHeldChild(held[0], "child")
+	if !ok || childResolved != filepath.Join(resolved, "child") {
+		t.Fatalf("ordinary child: ok=%t resolved=%q", ok, childResolved)
+	}
+	_ = child.Close()
+	resolver.mounts.addMountPoint(filepath.Join(resolved, "child"))
+	for _, name := range []string{"link", "missing", "child"} {
+		if file, _, ok := resolver.openHeldChild(held[0], name); ok {
+			_ = file.Close()
+			t.Errorf("opened %q without the full walk", name)
+		}
+	}
+}

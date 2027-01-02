@@ -20026,7 +20026,12 @@ type gitMetadataDirectoryEntry struct {
 }
 
 type gitMetadataTreeDirectory struct {
-	path          string
+	path string
+	// parent and name are set for an ordinary child of a scanned directory, so
+	// it can be opened through the parent's held handle. A redirect target or a
+	// starting directory leaves them empty and takes the full rooted walk.
+	parent        string
+	name          string
 	reftable      bool
 	adminRoot     bool
 	commonRoot    bool
@@ -20051,6 +20056,11 @@ var errGitMetadataTreeBound = errors.New("Git metadata tree exceeded its structu
 // Special files are rejected without opening, so a writerless FIFO cannot park
 // the validator. Directory redirects that remain on the local filesystem are
 // followed and scanned, with canonical-path deduplication to bound cycles.
+//
+// No directory is skipped for having a name Git does not define: a loose ref or
+// a revision argument can name any path below an administrative directory. The
+// walk is depth-first and opens ordinary children through their parent's held
+// handle, so its cost follows the number of entries, not their depth as well.
 func gitMetadataTreesSafeWithResolver(resolver *sameVolumePathResolver, roots []string) bool {
 	validation := gitMetadataTreeValidation{
 		resolver:       resolver,
@@ -20082,9 +20092,12 @@ func gitMetadataTreesSafeWithResolver(resolver *sameVolumePathResolver, roots []
 		queuedRoots[relative] = len(queue)
 		queue = append(queue, candidate)
 	}
-	for cursor := 0; cursor < len(queue); cursor++ {
-		current := queue[cursor]
-		opened, resolved, err := resolver.open(filepath.Join(resolver.baseResolved, current.path))
+	var held heldMetadataDirectories
+	defer held.close()
+	for len(queue) > 0 {
+		current := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		opened, resolved, err := held.open(resolver, current)
 		if err != nil {
 			return false
 		}
@@ -20126,6 +20139,7 @@ func gitMetadataTreesSafeWithResolver(resolver *sameVolumePathResolver, roots []
 			continue
 		}
 		validation.seenDirs[resolvedKey] = seenRole | role
+		holdAttempted := false
 
 		for {
 			entries, readErr := readGitMetadataDirectory(opened, resolved, resolver, 256, validation.admit)
@@ -20169,8 +20183,14 @@ func gitMetadataTreesSafeWithResolver(resolver *sameVolumePathResolver, roots []
 								return false
 							}
 						}
+						if !holdAttempted {
+							holdAttempted = true
+							held.hold(resolver, resolvedKey, resolved, info)
+						}
 						queue = append(queue, gitMetadataTreeDirectory{
 							path:          childKey,
+							parent:        resolvedKey,
+							name:          entry.name,
 							reftable:      reftable,
 							adminRoot:     current.worktreesRoot,
 							worktreesRoot: worktreesRoot,
@@ -20269,6 +20289,115 @@ func gitMetadataTreesSafeWithResolver(resolver *sameVolumePathResolver, roots []
 		}
 	}
 	return true
+}
+
+// maxHeldMetadataDirectories bounds the handles one metadata walk keeps open.
+// Directories nested deeper than this still get the full rooted walk.
+const maxHeldMetadataDirectories = 32
+
+// heldMetadataDirectory is a scanned directory kept open while its children are
+// scanned. relative is its path below the resolver's traversal anchor.
+type heldMetadataDirectory struct {
+	key      string
+	relative string
+	root     *os.Root
+}
+
+// heldMetadataDirectories is the chain of open ancestors of a depth-first
+// metadata walk, outermost first.
+type heldMetadataDirectories []heldMetadataDirectory
+
+// hold keeps the directory at resolved open for its children. expected is the
+// identity of the handle the resolver already validated. The directory is
+// reopened by name, so a different one found there is not held. Holding is only
+// an optimization: without it the children take the full rooted walk.
+func (h *heldMetadataDirectories) hold(resolver *sameVolumePathResolver, key, resolved string, expected os.FileInfo) {
+	if len(*h) >= maxHeldMetadataDirectories {
+		return
+	}
+	components, ok := resolver.anchor.components(resolved)
+	if !ok || len(components) == 0 {
+		return
+	}
+	relative := filepath.Join(components...)
+	if resolver.mounts.beforeLookup(relative) != nil {
+		return
+	}
+	from, name := resolver.root, relative
+	if len(*h) > 0 {
+		if parent := (*h)[len(*h)-1]; parent.relative == filepath.Dir(relative) {
+			from, name = parent.root, filepath.Base(relative)
+		}
+	}
+	root, err := from.OpenRoot(name)
+	if err != nil {
+		return
+	}
+	info, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, expected) {
+		_ = root.Close()
+		return
+	}
+	*h = append(*h, heldMetadataDirectory{key: key, relative: relative, root: root})
+}
+
+// open opens one queued directory, through its parent's handle when that is
+// still held. Every other case, any failure included, gets its answer from the
+// full rooted walk, so the shortcut cannot change a verdict.
+func (h *heldMetadataDirectories) open(resolver *sameVolumePathResolver, directory gitMetadataTreeDirectory) (*os.File, string, error) {
+	if directory.name != "" {
+		for index := len(*h) - 1; index >= 0; index-- {
+			if (*h)[index].key != directory.parent {
+				continue
+			}
+			h.closeFrom(index + 1)
+			if opened, resolved, ok := resolver.openHeldChild((*h)[index], directory.name); ok {
+				return opened, resolved, nil
+			}
+			break
+		}
+	}
+	return resolver.open(filepath.Join(resolver.baseResolved, directory.path))
+}
+
+func (h *heldMetadataDirectories) closeFrom(index int) {
+	for _, directory := range (*h)[index:] {
+		_ = directory.root.Close()
+	}
+	*h = (*h)[:index]
+}
+
+func (h *heldMetadataDirectories) close() {
+	h.closeFrom(0)
+}
+
+// openHeldChild opens one ordinary child of a held directory with the checks
+// openWithLeafPolicy applies to a path's last component. It declines a redirect,
+// and a child replaced between the inspection and the open.
+func (r *sameVolumePathResolver) openHeldChild(parent heldMetadataDirectory, name string) (*os.File, string, bool) {
+	relative := filepath.Join(parent.relative, name)
+	if r.mounts.beforeLookup(relative) != nil {
+		return nil, "", false
+	}
+	info, err := parent.root.Lstat(name)
+	if err != nil || !r.anchor.allows(info) || pathMayRedirect(info) {
+		return nil, "", false
+	}
+	file, err := openRootBoundedRegularFile(parent.root, name)
+	if err != nil {
+		return nil, "", false
+	}
+	openedInfo, err := file.Stat()
+	if err != nil || !r.anchor.allows(openedInfo) || !os.SameFile(info, openedInfo) {
+		_ = file.Close()
+		return nil, "", false
+	}
+	resolved, err := canonicalOpenedPath(file, filepath.Join(r.anchor.root, relative), r.anchor)
+	if err != nil {
+		_ = file.Close()
+		return nil, "", false
+	}
+	return file, resolved, true
 }
 
 func (v *gitMetadataTreeValidation) matchesGitDirectoryName(parent, child, listed, expected string) (bool, bool) {
