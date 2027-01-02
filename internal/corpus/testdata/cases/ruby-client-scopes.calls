@@ -83,3 +83,8 @@ Requests follow the active binding and belong to the method, module, task or tes
 + HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.load -> external:route:/guarded
 + HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.select -> external:route:/selected
 - HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.select -> external:route:/uncertain
++ HTTP_CALLS Ruby:api.rb:method:RequestPaths.load -> external:route:/welcome
++ HTTP_CALLS Ruby:api.rb:method:RequestPaths.load -> external:route:/summary
+- HTTP_CALLS Ruby:api.rb:method:RequestPaths.capture -> external:route:/captured-key
+- HTTP_CALLS Ruby:api.rb:method:RequestPaths.repeat -> external:route:/loop-key
+- HTTP_CALLS Ruby:api.rb:method:RequestPaths.check -> external:route:/conditional-key

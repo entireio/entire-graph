@@ -1,5 +1,5 @@
 fixture-archive v1
-file "api.rb" 3346
+file "api.rb" 3947
 class Api
   BASE = "/api"
   def request
@@ -131,6 +131,41 @@ class ConditionalRequests
     http.get("/selected")
     http = {} if mode == 1
     http.fetch("/uncertain")
+  end
+end
+
+class RequestPaths
+  def load
+    HTTPX.get("https://internal/welcome")
+    service = HTTPX
+    service.get("/summary")
+  end
+  def capture(active, items)
+    conn = HTTP.new
+    if active
+      items.each { conn = {} }
+    end
+    conn.fetch("/captured-key")
+  end
+  def repeat(active, more)
+    if active
+      conn = {}
+      while more
+        break
+      end
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/loop-key")
+  end
+  def check(active, valid)
+    if active
+      conn = {}
+      valid or return
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/conditional-key")
   end
 end
 

@@ -580,6 +580,140 @@ end"#,
     }
 
     #[test]
+    fn ruby_http_clients_follow_bound_receivers_through_configuration() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"class Reader
+  def read
+    HTTPX.get("https://internal/users")
+    api = ::HTTPX
+    api.with(headers: {}).get("/alias")
+    HTTPX.plugin(:retries).post("/send", "/body")
+    api = {}
+    api.fetch("/key")
+    cache.with(headers: {}).get("/cache")
+    HTTPX.get("/inner").get("/result")
+    Other::HTTPX.fetch("/other")
+  end
+end
+class Local
+  HTTPX = {}
+  def read
+    HTTPX.fetch("/local")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/alias",
+                "external:route:/inner",
+                "external:route:/send",
+                "external:route:/users"
+            ]
+        );
+    }
+
+    #[test]
+    fn ruby_arm_exits_and_captures_respect_nested_control_flow() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"class Reader
+  def read(items, a, ok)
+    conn = HTTP.new
+    if a
+      items.each { conn = {} }
+    else
+      conn.fetch("/sibling")
+    end
+    conn.fetch("/captured")
+    conn = HTTP.new
+    case a
+    when 1 then items.each { |conn| conn = {} }
+    when 2 then items.each { conn = HTTP.new }
+    end
+    conn.fetch("/preserved")
+    if a
+      conn = {}
+      while ok
+        break
+      end
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/break")
+    if a
+      conn = HTTP.new
+      until ok
+        break
+      end
+    else
+      conn = {}
+    end
+    conn.fetch("/reverse")
+    if a
+      conn = {}
+      for item in items
+        next
+      end
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/next")
+    if a
+      conn = {}
+      ok or return
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/conditional")
+    if a
+      conn = {}
+      return if ok
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/modifier")
+    if a
+      conn = {}
+      return
+    else
+      conn = HTTP.new
+    end
+    conn.fetch("/direct")
+    while ok
+      if a
+        conn = {}
+        break
+      end
+    end
+    conn.fetch("/loop-write")
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/direct",
+                "external:route:/preserved",
+                "external:route:/sibling"
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_requests_merge_only_reachable_agreeing_bindings() {
         let rows = links(
             true,

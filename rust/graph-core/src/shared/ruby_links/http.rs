@@ -108,7 +108,9 @@ impl Flow {
             }
             b"begin" | b"body_statement" => {
                 for child in n.children() {
-                    if child.ty() == b"rescue" {
+                    if child.ty() == b"return" {
+                        flow.exits = true;
+                    } else if child.ty() == b"rescue" {
                         flow.alternatives.push(child.start());
                     }
                 }
@@ -148,6 +150,7 @@ fn client_name(name: &str) -> bool {
             | "http_client"
             | "api_client"
             | "HTTP"
+            | "HTTPX"
             | "Net::HTTP"
             | "Faraday"
             | "HTTParty"
@@ -347,26 +350,25 @@ impl Bindings {
     }
 
     fn assign(&mut self, name: String, value: Value) {
-        // Block parameters and explicit block locals shadow captured names.
-        // A block may run zero times, so a changed capture is no longer
-        // known after it ends.
-        let mut captured = false;
-        for scope in self.scopes.iter_mut().rev() {
-            if let Some(old) = scope.values.get_mut(&name) {
-                if captured && *old != value {
-                    *old = Value::Unknown;
+        // A block or loop might never run. Record a conflicting capture
+        // in the nearest arm, without changing the input of sibling arms.
+        // Parameters and block locals stop the search at their own scope.
+        if let Some(index) = self
+            .scopes
+            .iter()
+            .rposition(|s| !s.block || s.flow.is_some() || s.values.contains_key(&name))
+        {
+            if index + 1 < self.scopes.len() {
+                let changed = match self.incoming(&name) {
+                    Some(old) => *old != value,
+                    None => name.starts_with(['@', '$']) || client_name(&name),
+                };
+                if changed {
+                    self.scopes[index]
+                        .values
+                        .insert(name.clone(), Value::Unknown);
                 }
-                break;
             }
-            if !scope.block || scope.flow.is_some() {
-                // A block can also replace a receiver that was known only
-                // from its name or a declaration outside the method.
-                if captured && (name.starts_with(['@', '$']) || client_name(&name)) {
-                    scope.values.insert(name.clone(), Value::Unknown);
-                }
-                break;
-            }
-            captured = true;
         }
         if let Some(scope) = self.scopes.last_mut() {
             scope.values.insert(name, value);
@@ -409,15 +411,29 @@ impl Bindings {
             return;
         }
         match n.ty() {
-            b"return" | b"break" | b"next" => self.exit_arm(),
+            // Only an unconditional return directly in this arm prevents
+            // fallthrough. A short-circuit operand may not execute. Loop
+            // jumps can still leave writes visible after the loop.
+            b"then" | b"else" if n.children().iter().any(|c| c.ty() == b"return") => {
+                self.exit_arm();
+            }
             b"call" if self.session(n, src) => {
                 if let Some(block) = n.field(b"block") {
                     self.sessions.insert(block.start());
                 }
             }
             b"method" | b"singleton_method" | b"singleton_class" | b"class" | b"module"
-            | b"program" | b"block" | b"do_block" | b"lambda" => {
-                let block = matches!(n.ty(), b"block" | b"do_block" | b"lambda");
+            | b"program" | b"block" | b"do_block" | b"lambda" | b"while" | b"until" | b"for"
+            | b"while_modifier" | b"until_modifier" => {
+                let block = !matches!(
+                    n.ty(),
+                    b"method"
+                        | b"singleton_method"
+                        | b"singleton_class"
+                        | b"class"
+                        | b"module"
+                        | b"program"
+                );
                 let yields_client = self.sessions.remove(&n.start());
                 // Parameter defaults execute inside the method's lexical scope.
                 let namespace = self.namespace(n, src);
@@ -717,7 +733,7 @@ impl Bindings {
                 b"new" if variable(receiver) => return self.net_http_class(receiver, src),
                 b"new" if matches!(receiver.ty(), b"constant" | b"scope_resolution") => {}
                 b"persistent" | b"headers" | b"timeout" | b"follow" | b"auth" | b"basic_auth"
-                | b"cookies" | b"via" | b"accept" | b"use"
+                | b"cookies" | b"via" | b"accept" | b"use" | b"with" | b"plugin"
                     if n.field(b"block").is_none() => {}
                 _ => return false,
             }

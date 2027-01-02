@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=28 relations=98 partial_failures=1 completeness=degraded
+stats files=5 parsed=5 symbols=33 relations=109 partial_failures=1 completeness=degraded
 languages Ruby=semantic SQL=semantic
 failure E_PARSE_ERROR "partial.rb"  "tree-sitter syntax error nodes present: error ERROR at line 7 column 8 near \"= )\""
 file "api.rb" Ruby
@@ -51,8 +51,10 @@ external external:route:/selected route "/selected"
 external external:route:/stable route "/stable"
 external external:route:/start route "/start"
 external external:route:/state route "/state"
+external external:route:/summary route "/summary"
 external external:route:/updates route "/updates"
 external external:route:/users route "/users"
+external external:route:/welcome route "/welcome"
 symbol Ruby:api.rb:class:Api 1-78 "class Api"
 symbol Ruby:api.rb:method:Api.request 3-10 "def request" qualified "Api.request" in Ruby:api.rb:class:Api
 symbol Ruby:api.rb:method:Api.varying 11-15 "def varying(id, host)" qualified "Api.varying" in Ruby:api.rb:class:Api
@@ -74,6 +76,11 @@ symbol Ruby:api.rb:method:SharedRequests.load 104-109 "def load" qualified "Shar
 symbol Ruby:api.rb:class:ConditionalRequests 112-133 "class ConditionalRequests"
 symbol Ruby:api.rb:method:ConditionalRequests.load 113-122 "def load(secure)" qualified "ConditionalRequests.load" in Ruby:api.rb:class:ConditionalRequests
 symbol Ruby:api.rb:method:ConditionalRequests.select 123-132 "def select(mode)" qualified "ConditionalRequests.select" in Ruby:api.rb:class:ConditionalRequests
+symbol Ruby:api.rb:class:RequestPaths 135-168 "class RequestPaths"
+symbol Ruby:api.rb:method:RequestPaths.load 136-140 "def load" qualified "RequestPaths.load" in Ruby:api.rb:class:RequestPaths
+symbol Ruby:api.rb:method:RequestPaths.capture 141-147 "def capture(active, items)" qualified "RequestPaths.capture" in Ruby:api.rb:class:RequestPaths
+symbol Ruby:api.rb:method:RequestPaths.repeat 148-158 "def repeat(active, more)" qualified "RequestPaths.repeat" in Ruby:api.rb:class:RequestPaths
+symbol Ruby:api.rb:method:RequestPaths.check 159-167 "def check(active, valid)" qualified "RequestPaths.check" in Ruby:api.rb:class:RequestPaths
 symbol Ruby:api_test.rb:class:RequestTest 1-7 "class RequestTest"
 symbol Ruby:api_test.rb:test:reads 2-6 "test \"reads\"" in Ruby:api_test.rb:class:RequestTest
 symbol Ruby:partial.rb:class:Valid 1-6 "class Valid"
@@ -95,6 +102,10 @@ CONTAINS Ruby:api.rb:class:ConditionalRequests -> Ruby:api.rb:method:Conditional
 CONTAINS Ruby:api.rb:class:ConditionalRequests -> Ruby:api.rb:method:ConditionalRequests.select exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:LateRequests -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:PartialRequests -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.capture exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.check exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:RequestPaths -> Ruby:api.rb:method:RequestPaths.repeat exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:SharedRequests -> Ruby:api.rb:method:SharedRequests.load exact 1 file/symbol
 CONTAINS Ruby:api_test.rb:class:RequestTest -> Ruby:api_test.rb:test:reads exact 1 file/symbol
 CONTAINS Ruby:partial.rb:class:Valid -> Ruby:partial.rb:method:Valid.clean exact 1 file/symbol
@@ -102,6 +113,7 @@ DEFINES file:api.rb -> Ruby:api.rb:class:Api exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:ConditionalRequests exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:LateRequests exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:PartialRequests exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:RequestPaths exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:SharedRequests exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.change exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.configured exact 1 file/symbol
@@ -117,6 +129,10 @@ DEFINES file:api.rb -> Ruby:api.rb:method:ConditionalRequests.load exact 1 file/
 DEFINES file:api.rb -> Ruby:api.rb:method:ConditionalRequests.select exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.capture exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.check exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:RequestPaths.repeat exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:SharedRequests.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:module:Boot exact 1 file/symbol
 DEFINES file:api_test.rb -> Ruby:api_test.rb:class:RequestTest exact 1 file/symbol
@@ -170,6 +186,8 @@ HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/accounts p
 HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/groups/ pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/search?key= pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/users pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:RequestPaths.load -> external:route:/summary pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:RequestPaths.load -> external:route:/welcome pattern 0.6 external/route
 HTTP_CALLS Ruby:api.rb:method:SharedRequests.load -> external:route:/class-read pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:SharedRequests.load -> external:route:/global-read pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:module:Boot -> external:route:/start pattern 0.7 external/route
@@ -179,4 +197,4 @@ HTTP_CALLS Ruby:tasks.rake:task:download -> external:route:/download pattern 0.7
 USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:partial.rb:method:Valid.clean -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:tasks.rake:task:download -> SQL:schema.sql:table:books name_only 0.8 module/symbol
-records sha256 f03ac6426e504e6fe1d58a1c2f652f85b8d1bfeef08196932069bf7bb4f75398
+records sha256 eb1283a904bba6c0cbcb52e95dc657f37c1c83f329d1b6d21b36a8a40d96a6a7

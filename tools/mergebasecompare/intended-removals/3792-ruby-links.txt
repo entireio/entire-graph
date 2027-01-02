@@ -46,6 +46,11 @@ cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:Api.varying -> "external:route:/live?key=#{id}" # interpolated query excluded from the path, preserving /live
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:ConditionalRequests.select -> external:route:/uncertain # one path replaces the receiver with a hash before fetch
 cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/items # /items is only the suffix of the request to /directory/items
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:class:RequestPaths -> external:route:/summary # outbound call through a client alias mistaken for a local route
+cases/ruby-client-scopes fast,full relation HANDLES_ROUTE Ruby:api.rb:method:RequestPaths.load -> external:route:/summary # outbound call through a client alias mistaken for a local route
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:RequestPaths.capture -> external:route:/captured-key # a nested block can replace the captured receiver with a hash
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:RequestPaths.check -> external:route:/conditional-key # the hash assignment can reach fetch when the return is skipped
+cases/ruby-client-scopes full relation HTTP_CALLS Ruby:api.rb:method:RequestPaths.repeat -> external:route:/loop-key # a loop break leaves the hash assignment visible after the loop
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.base -> external:route:SVC_URL # environment variable lookup inside a real request
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.both -> "external:route:/api/fetch/items/\" + ENV.fetch(\"X" # the route ends before the concatenated lookup and remains as /api/fetch/items/
 cases/ruby-fetch-calls full relation HTTP_CALLS Ruby:app.rb:method:Api.cached -> external:route:/cached # cache lookup
