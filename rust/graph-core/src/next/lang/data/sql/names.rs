@@ -11,8 +11,11 @@ use std::ops::Range;
 #[path = "candidates.rs"]
 mod candidates;
 use self::candidates::{Candidates, Query};
+#[path = "families.rs"]
+mod families;
 #[cfg(test)]
 pub(crate) use self::candidates::{EVERY, READS};
+use self::families::{supplied, Home, Supplied};
 
 /// Whether a script repeats what others define, as a migration does.
 pub(crate) fn derived(path: &str) -> bool {
@@ -2153,6 +2156,17 @@ pub(crate) struct Use<'n> {
     pub owner: Option<&'n Symbol>,
 }
 
+/// How to look for a name.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    /// Only among the definitions in the file itself.
+    only_here: bool,
+    /// The name is called, so it means no table.
+    call: bool,
+    /// How many synonyms led here.
+    depth: usize,
+}
+
 /// Definitions of one object: overloads, redefinitions, or a package's
 /// specification and body.
 #[derive(Default)]
@@ -2416,7 +2430,7 @@ impl<'a> Index<'a> {
         }
     }
 
-    /// What `name` means where it is used.
+    /// What `name` means where a table, a view or a statement uses it.
     pub fn find(
         &self,
         name: &[Segment],
@@ -2424,7 +2438,22 @@ impl<'a> Index<'a> {
         rules: &Rules,
         accept: &dyn Fn(&Def<'a>) -> bool,
     ) -> Found<'_, 'a> {
-        self.find_from(name, at, rules, accept, false, 0)
+        self.find_from(name, at, rules, accept, Look::default())
+    }
+
+    /// What `name` means where it is called.
+    pub fn find_call(
+        &self,
+        name: &[Segment],
+        at: Use<'_>,
+        rules: &Rules,
+        accept: &dyn Fn(&Def<'a>) -> bool,
+    ) -> Found<'_, 'a> {
+        let look = Look {
+            call: true,
+            ..Look::default()
+        };
+        self.find_from(name, at, rules, accept, look)
     }
 
     /// The same, but only among the definitions in the file itself.
@@ -2435,7 +2464,11 @@ impl<'a> Index<'a> {
         rules: &Rules,
         accept: &dyn Fn(&Def<'a>) -> bool,
     ) -> Found<'_, 'a> {
-        self.find_from(name, at, rules, accept, true, 0)
+        let look = Look {
+            only_here: true,
+            ..Look::default()
+        };
+        self.find_from(name, at, rules, accept, look)
     }
 
     fn find_from<'n>(
@@ -2444,8 +2477,7 @@ impl<'a> Index<'a> {
         at: Use<'_>,
         rules: &Rules,
         accept: &dyn Fn(&Def<'a>) -> bool,
-        only_here: bool,
-        depth: usize,
+        look: Look,
     ) -> Found<'n, 'a> {
         let Some((last, qualifier)) = name.split_last() else {
             return Found::default();
@@ -2499,8 +2531,8 @@ impl<'a> Index<'a> {
             relative: !qualifier.is_empty(),
             file: at.file,
             here: facts.map_or(0..0, |f| f.defs.clone()),
-            count: !only_here,
-            only_here,
+            count: !look.only_here,
+            only_here: look.only_here,
         };
         let all = self.named.find(&self.defs, &query, rules, &accept);
         if all.is_empty() && self.synonyms.is_empty() {
@@ -2533,7 +2565,7 @@ impl<'a> Index<'a> {
                 guess: false,
             }
         };
-        let synonym = || self.synonym(name, at, rules, accept_all, only_here, depth);
+        let synonym = || self.synonym(name, at, rules, accept_all, look);
         if !qualifier.is_empty() {
             if let Some(types) = types {
                 let hits = types.iter().find_map(|name| {
@@ -2611,9 +2643,23 @@ impl<'a> Index<'a> {
         if !hits.is_empty() {
             return done(hits, true);
         }
+        let home = Home::of(rules.dialect);
+        let supplied = supplied(rules.dialect, &rules.fold(last), look.call);
+        // The system's own function comes before the repository's. Only an
+        // overload in the first schema of the path may be meant instead.
+        let hidden = supplied == Supplied::Yes && home == Home::Path;
+        let listed = |list: &[Vec<Segment>]| {
+            let list = if hidden {
+                &list[..list.len().min(1)]
+            } else {
+                list
+            };
+            first(list)
+        };
+        let plain = supplied == Supplied::No;
         if let Some(list) = clause {
             // The routine replaces the search path, so nothing else counts.
-            return done(first(list).unwrap_or_default(), true);
+            return done(listed(list).unwrap_or_default(), plain);
         }
         let inside = |s: &Symbol| {
             let range = s.source_start_byte..s.source_end_byte;
@@ -2623,8 +2669,9 @@ impl<'a> Index<'a> {
             return Found::default();
         }
         if let Some(list) = searched {
-            return match first(list) {
-                Some(hits) => done(hits, true),
+            return match listed(list) {
+                Some(hits) => done(hits, plain),
+                None if hidden => Found::default(),
                 None => {
                     // Another file can run with any of these schemas selected.
                     let other = |d: &&Def<'_>| d.bare && !d.member && d.symbol.file_path != at.file;
@@ -2644,6 +2691,11 @@ impl<'a> Index<'a> {
         // Several scripts can hold a package of this name. The caller's own
         // comes first, and another one only if nothing else has the name.
         let packages = owner.map_or(0, |d| d.depth + usize::from(d.symbol.kind == "module"));
+        // Where no statement says which schemas are searched, a name is certain
+        // only if everything that has it is one object.
+        let free: Vec<_> = all.iter().copied().filter(|d| !d.member).collect();
+        let only = free.windows(2).all(|d| same_object(d[0], d[1], rules));
+        let certain = plain && (home == Home::First || only);
         let here = |d: &&Def<'_>| d.symbol.file_path == at.file;
         let mut other = Vec::new();
         for (i, scope) in scopes.iter().enumerate() {
@@ -2657,19 +2709,28 @@ impl<'a> Index<'a> {
                 }
                 hits.retain(here);
             }
+            // Elsewhere the caller's schema is a guess, and comes last.
+            if i >= packages && home == Home::Path {
+                break;
+            }
             if !hits.is_empty() {
-                return done(hits, other.is_empty());
+                return done(hits, other.is_empty() && (i < packages || certain));
             }
         }
         for schema in path.into_iter().flatten() {
             let mut hits = within(&schema.iter().collect::<Vec<_>>());
             hits.retain(|d| rules.path_tables || d.symbol.kind == "function");
             if !hits.is_empty() {
-                return done(hits, other.is_empty());
+                return done(hits, other.is_empty() && plain);
             }
         }
         if let Some(hits) = selected.and_then(|list| first(list)) {
-            return done(hits, other.is_empty());
+            return done(hits, other.is_empty() && plain);
+        }
+        if supplied == Supplied::Yes {
+            // The file created this one where its own session looks first.
+            let own = |d: &&Def<'_>| d.bare && d.symbol.file_path == at.file;
+            return done(free.into_iter().filter(own).collect(), false);
         }
         let standard = |d: &&Def<'_>| {
             d.bare && !d.member
@@ -2677,7 +2738,7 @@ impl<'a> Index<'a> {
         };
         let hits = narrow(all.iter().copied().filter(standard).collect(), last, rules);
         if !hits.is_empty() {
-            return done(hits, other.is_empty());
+            return done(hits, other.is_empty() && certain);
         }
         let found = synonym();
         if !found.defs.is_empty() {
@@ -2686,13 +2747,21 @@ impl<'a> Index<'a> {
         if !other.is_empty() {
             return done(other, false);
         }
+        if home == Home::Path {
+            let hits = scopes.iter().skip(packages).map(|scope| within(scope));
+            if let Some(hits) = hits.into_iter().find(|hits| !hits.is_empty()) {
+                return done(hits, certain);
+            }
+        }
         if rules.strict && !scopes.is_empty() || at.owner.is_none() && selected.is_some() {
             return found;
         }
         // A role or database setting can put any schema on the search path.
         // A package member needs its package in every dialect.
-        let rest = all.into_iter().filter(|d| !d.member).collect();
-        done(narrow(rest, last, rules), false)
+        done(
+            narrow(free, last, rules),
+            home == Home::Path && !rules.strict && certain,
+        )
     }
 
     /// The type that the method `s` belongs to, after it those that it is
@@ -2876,10 +2945,9 @@ impl<'a> Index<'a> {
         at: Use<'_>,
         rules: &Rules,
         accept: &dyn Fn(&Def<'a>) -> bool,
-        only_here: bool,
-        depth: usize,
+        look: Look,
     ) -> Found<'_, 'a> {
-        if self.synonyms.is_empty() || depth == 4 {
+        if self.synonyms.is_empty() || look.depth == 4 {
             return Found::default();
         }
         let owner = at.owner.and_then(|s| self.def(s));
@@ -2930,7 +2998,11 @@ impl<'a> Index<'a> {
             }
             let mut full = target.clone();
             full.extend_from_slice(tail);
-            return self.find_from(&full, at, rules, accept, only_here, depth + 1);
+            let next = Look {
+                depth: look.depth + 1,
+                ..look
+            };
+            return self.find_from(&full, at, rules, accept, next);
         }
         Found::default()
     }

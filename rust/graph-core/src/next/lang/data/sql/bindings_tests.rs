@@ -533,7 +533,7 @@ fn damaged_names_bind_to_nothing() {
 fn a_search_path_in_the_text_replaces_the_callers_schema() {
     for (dialect, before, expected) in [
         // Nothing else is known, so the caller's schema is the best guess.
-        ("postgresql", "", Some("hr.fn")),
+        ("postgresql", "", Some("hr.fn name_only")),
         (
             "postgresql",
             "SET search_path = app, public;\n",
@@ -546,12 +546,12 @@ fn a_search_path_in_the_text_replaces_the_callers_schema() {
         (
             "postgresql",
             "SELECT pg_catalog.set_config('search_path', '', false);\n",
-            Some("hr.fn"),
+            Some("hr.fn name_only"),
         ),
         (
             "postgresql",
             "SET search_path = app;\nRESET search_path;\n",
-            Some("hr.fn"),
+            Some("hr.fn name_only"),
         ),
         // Other dialects search the schema of the routine first.
         ("mysql", "USE app;\n", Some("hr.fn")),
@@ -562,7 +562,10 @@ fn a_search_path_in_the_text_replaces_the_callers_schema() {
         let path = format!("{dialect}/a.sql");
         let rows = bind(&[(&path, &sql)], false).0;
         let expected: Vec<_> = expected
-            .map(|n| format!("CALLS hr.run {n} exact"))
+            .map(|n| match n.contains(' ') {
+                true => format!("CALLS hr.run {n}"),
+                false => format!("CALLS hr.run {n} exact"),
+            })
             .into_iter()
             .collect();
         assert_eq!(rows, expected, "{dialect} {before}");
@@ -685,5 +688,108 @@ fn a_routine_is_created_in_the_first_schema_of_the_path() {
         );
         let rows = bind(&[("postgresql/a.sql", &sql)], true).0;
         assert_eq!(rows, [format!("CALLS x.run {expected} exact")], "{path}");
+    }
+}
+
+#[test]
+fn a_bare_call_does_not_reach_the_callers_schema_for_certain() {
+    let defs = function("hr.fn", "1") + &function("public.fn", "2");
+    let sql = defs.clone() + &function("hr.caller", "fn()");
+    for (path, before, expected) in [
+        // The default path has `public` on it, and never the caller's schema.
+        ("postgresql/a.sql", "", "public.fn name_only"),
+        ("redshift/a.sql", "", "public.fn name_only"),
+        ("postgresql/a.sql", "SET search_path = hr;\n", "hr.fn exact"),
+        (
+            "postgresql/a.sql",
+            "SET search_path = public;\n",
+            "public.fn exact",
+        ),
+    ] {
+        let sql = format!("{before}{sql}");
+        let rows = bind(&[(path, &sql)], true).0;
+        let calls: Vec<_> = rows.iter().filter(|r| r.starts_with("CALLS")).collect();
+        let expected = format!("CALLS hr.caller {expected}");
+        assert_eq!(calls, [&expected], "{path} {before}");
+    }
+    // A table is found the same way, and never for certain.
+    let sql = "CREATE TABLE hr.t (id int);\nCREATE TABLE public.t (id int);\nCREATE VIEW hr.v AS SELECT id FROM t;";
+    assert_eq!(
+        edges(&[("postgresql/a.sql", sql)], true),
+        ["USES_TYPE hr.v public.t name_only"]
+    );
+}
+
+#[test]
+fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
+    for (name, schema, before, clause, expected) in [
+        ("length", "hr", "", "", None),
+        ("now", "hr", "", "", None),
+        ("now", "public", "", "", None),
+        // `pg_catalog` still comes first, but the path holds an overload.
+        (
+            "length",
+            "hr",
+            "SET search_path = hr;\n",
+            "",
+            Some("name_only"),
+        ),
+        ("length", "hr", "SET search_path = public, hr;\n", "", None),
+        (
+            "length",
+            "hr",
+            "",
+            "SET search_path = hr ",
+            Some("name_only"),
+        ),
+        ("length", "hr", "", "SET search_path = public, hr ", None),
+        // No system function has this name.
+        ("lengthy", "hr", "", "", Some("exact")),
+    ] {
+        let to = format!("{schema}.{name}");
+        let run = function("hr.run", &format!("{name}()"));
+        let run = run.replace("AS $$", &format!("{clause}AS $$"));
+        let sql = function(&to, "1") + before + &run;
+        let rows = bind(&[("postgresql/a.sql", &sql)], true).0;
+        let calls: Vec<_> = rows
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS"))
+            .collect();
+        let expected: Vec<_> = expected
+            .map(|r| format!("CALLS hr.run {to} {r}"))
+            .into_iter()
+            .collect();
+        assert_eq!(calls, expected, "{name} {before} {clause}");
+        // With its schema the name is certain.
+        let sql = function(&to, "1") + &function("hr.run", &format!("{to}()"));
+        let rows = bind(&[("postgresql/a.sql", &sql)], true).0;
+        assert!(
+            rows.contains(&format!("CALLS hr.run {to} exact")),
+            "{rows:?}"
+        );
+    }
+    // An overload without a schema is in the first one that its session searches.
+    for dialect in ["postgresql"] {
+        let (own, run) = (
+            routine(dialect, "length", "1"),
+            routine(dialect, "hr.run", "length()"),
+        );
+        let (path, other) = (&format!("{dialect}/a.sql"), format!("{dialect}/b.sql"));
+        let rows = bind(&[(path, &(own.clone() + &run))], true).0;
+        let edge = "CALLS hr.run length name_only".to_owned();
+        assert!(rows.contains(&edge), "{path} {rows:?}");
+        let rows = bind(&[(path, &own), (&other, &run)], true).0;
+        assert!(rows.is_empty(), "{path} {rows:?}");
+    }
+    let sql = "CREATE TABLE hr.pg_class (id int);\nCREATE VIEW hr.v AS SELECT id FROM pg_class;";
+    assert!(edges(&[("postgresql/a.sql", sql)], true).is_empty());
+    // These have no list of their own, so the name alone decides nothing.
+    let sql = function("hr.length", "1") + &function("hr.run", "length()");
+    for path in ["redshift/a.sql", "generic/a.sql"] {
+        let rows = bind(&[(path, &sql)], true).0;
+        assert!(
+            rows.contains(&"CALLS hr.run hr.length name_only".into()),
+            "{path} {rows:?}"
+        );
     }
 }

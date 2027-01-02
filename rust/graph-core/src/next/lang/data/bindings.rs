@@ -151,7 +151,7 @@ impl Calls<'_> {
             at,
             owner: from,
         };
-        let found = self.sql.find(&path.parts, place, &rules, &|d| {
+        let found = self.sql.find_call(&path.parts, place, &rules, &|d| {
             (d.symbol.kind == "function" || is_type(d.symbol))
                 && (!d.symbol.local || from.is_some_and(|p| self.sql.visible(p, d.symbol)))
         });
@@ -212,7 +212,7 @@ impl Calls<'_> {
                 } else {
                     (
                         0.68,
-                        "SQL call matched the only routine of its name in the schemas it may search",
+                        "SQL call matched a routine of its name in the schemas it may search",
                         "file",
                         "name_only",
                     )
