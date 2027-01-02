@@ -106,7 +106,7 @@ impl Reader<'_, '_> {
                 self.stops = NONE;
                 let read = self.expr().and_then(|()| self.word("THEN"));
                 self.stops = CLAUSES;
-                return Some(read.and_then(|()| self.statement()));
+                return Some(read.and_then(|()| self.nested(Self::statement)));
             }
         }
         if self.is(0, "ELSE") && self.blocks == 0 && start > 0 {
@@ -174,10 +174,10 @@ impl Reader<'_, '_> {
             return Some(Step::Open);
         }
         self.any(0, HEADS).then_some(())?;
-        let step = self.statement()?;
+        let step = self.nested(Self::statement)?;
         if step == Step::Same && self.is(0, "ELSE") {
             self.skip(1);
-            return self.statement();
+            return self.nested(Self::statement);
         }
         Some(step)
     }

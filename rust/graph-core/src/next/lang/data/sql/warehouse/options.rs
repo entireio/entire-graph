@@ -848,7 +848,7 @@ impl Reader<'_, '_> {
                 self.skip(1);
                 let sites = self.out.sites.len();
                 let stops = std::mem::replace(&mut self.stops, super::NONE);
-                self.write()?;
+                self.nested(Self::write)?;
                 self.stops = stops;
                 self.out.sites.truncate(sites);
                 self.punct(b')')?;

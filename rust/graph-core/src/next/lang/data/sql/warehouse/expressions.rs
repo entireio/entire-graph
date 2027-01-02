@@ -375,6 +375,12 @@ impl Reader<'_, '_> {
             if self.eat_any(&["ESCAPE", "UESCAPE"]) {
                 return Some(true);
             }
+            // HPL/SQL: c%FOUND
+            const STATES: &[&str] = &["FOUND", "NOTFOUND", "ISOPEN", "ROWCOUNT"];
+            if self.spec.procedural && self.mark(0, b'%') && self.any(1, STATES) {
+                self.skip(2);
+                continue;
+            }
             break;
         }
         if self.flows() || self.pipes() > 0 || self.arrow() {
@@ -390,14 +396,6 @@ impl Reader<'_, '_> {
             .take_while(|(n, t)| t.kind == Kind::Mark && t.start == first.start + n)
             .count();
         let text = &self.text[first.start..first.start + run];
-        // HPL/SQL: c%FOUND
-        if self.spec.procedural
-            && text == b"%"
-            && self.any(1, &["FOUND", "NOTFOUND", "ISOPEN", "ROWCOUNT"])
-        {
-            self.skip(2);
-            return self.operator(and);
-        }
         // FOR i IN 1..9 LOOP
         if text.starts_with(b"..") && self.stops.words.contains(&"LOOP") {
             self.skip(2);
@@ -541,7 +539,7 @@ impl Reader<'_, '_> {
         if interval {
             self.skip(1);
             (!self.is(0, "INTERVAL")).then_some(())?;
-            self.operand()?;
+            self.nested(Self::operand)?;
             self.amount();
             while self.eat_any(UNITS) {
                 if self.mark(0, b'(') {
@@ -559,7 +557,7 @@ impl Reader<'_, '_> {
                     || self.kind(0) == Some(Kind::Literal) && self.any(1, UNITS)
                 {
                     // INTERVAL 1 DAY 2 HOURS
-                    self.operand()?;
+                    self.nested(Self::operand)?;
                 }
             }
             return self.postfix();
@@ -648,7 +646,7 @@ impl Reader<'_, '_> {
     // INTERVAL a + 1 DAY
     fn amount(&mut self) {
         let start = self.i;
-        while self.operator(false) == Some(true) && self.operand().is_some() {}
+        while self.operator(false) == Some(true) && self.nested(Self::operand).is_some() {}
         if !self.any(0, UNITS) {
             self.i = start;
         }
@@ -794,7 +792,7 @@ impl Reader<'_, '_> {
             } else if self.is(0, "AT") && self.is(1, "TIME") {
                 self.skip(2);
                 self.word("ZONE")?;
-                self.operand()?;
+                self.nested(Self::operand)?;
             } else if self.is(0, "AT") && self.is(1, "LOCAL") {
                 self.skip(2);
             } else if self.mark(0, b'?')
@@ -821,7 +819,7 @@ impl Reader<'_, '_> {
             } else if self.is(0, "COLLATE") {
                 self.skip(1);
                 if self.mark(0, b'@') {
-                    self.operand()?;
+                    self.nested(Self::operand)?;
                 } else if self.kind(0) == Some(Kind::Literal) {
                     self.skip(1);
                 } else {
