@@ -260,6 +260,10 @@ SQL in a literal goes on from the depth around it. Lists such as
 `DECLARE a INT, b INT` have no limit. A statement past the limit is hidden from
 the shared grammar, which would spend the time of the whole file on it.
 
+Snowflake's `WITH p AS PROCEDURE () ... CALL p()` needs no limit. What follows
+`CALL` is a call and never another `WITH`, so a chain of them fails at its first
+link and goes to the shared grammar.
+
 A statement that fails resumes after its first semicolon, so its content is read
 again. To keep that in proportion to the text, the reader remembers within one
 text:
