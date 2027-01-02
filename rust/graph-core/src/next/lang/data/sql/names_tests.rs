@@ -766,3 +766,99 @@ fn brackets_say_the_same_together_as_alone() {
         }
     }
 }
+
+/// Without a semicolon every statement of a line can have all others before it,
+/// and all others behind it.
+#[test]
+fn statements_on_one_line_take_work_that_grows_with_it() {
+    for dialect in [Generic, SqlServer, MySql, PostgreSql, Snowflake] {
+        for piece in [
+            "USE a; ",
+            "USE a ",
+            "USE a\n",
+            "\\ USE a ",
+            "go USE a ",
+            "SET search_path = a; ",
+            "SET SCHEMA a / ",
+            "ALTER FUNCTION a / ",
+            "\\ ALTER FUNCTION a ",
+            "CREATE SCHEMA a CREATE TABLE b / ",
+        ] {
+            assert_linear(piece, 12, |text| {
+                // A file without any of these words is not searched.
+                let content = format!("USE search_path; {text}").into_bytes();
+                let file = File {
+                    language: "SQL".into(),
+                    content,
+                    ..Default::default()
+                };
+                Facts::read(&file, Rules::of(dialect));
+            });
+        }
+    }
+}
+
+/// `Lines` goes through a text once, and has to agree with a look at each line.
+#[test]
+fn a_statement_starts_where_a_plain_search_says() {
+    let plain = |code: &[u8], at: usize| {
+        let before = code[..at].trim_ascii_end();
+        let line = before.rsplit(|&b| b == b'\n').next().unwrap_or_default();
+        let line = line.trim_ascii();
+        matches!(before.last(), None | Some(b';' | b'/'))
+            || line.starts_with(b"\\")
+            || line.eq_ignore_ascii_case(b"go")
+    };
+    for text in texts(&["go", "a", "\\", ";", "/", " ", "\n"], 5) {
+        let (code, mut lines) = (text.as_bytes(), Lines::default());
+        for at in 0..=code.len() {
+            let start = lines.statement_start(code, at);
+            assert_eq!(start, plain(code, at), "{text:?} at {at}");
+        }
+    }
+}
+
+#[test]
+fn a_change_of_schema_ends_with_its_statement() {
+    let clauses = |sql: &str| {
+        let file = File {
+            language: "SQL".into(),
+            content: sql.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let facts = Facts::read(&file, Rules::of(PostgreSql));
+        facts
+            .alters
+            .iter()
+            .map(|(name, _)| name[0].text.clone())
+            .collect::<Vec<_>>()
+    };
+    let sql = "ALTER FUNCTION a() SET search_path = x;\nALTER FUNCTION b() OWNER TO o;\n\
+        ALTER FUNCTION c() OWNER TO o SET search_path = y;\nALTER FUNCTION d() OWNER TO o;";
+    assert_eq!(clauses(sql), ["a", "c"]);
+}
+
+#[test]
+fn a_bracket_never_reads_far() {
+    for piece in [
+        "USE [ / ",
+        "USE a.[ / ",
+        "USE [a]] / ",
+        "USE [( / ",
+        "ALTER TABLE [ ",
+    ] {
+        for end in ["", "]"] {
+            // Each of them reads 1024 bytes, whatever the size of the text.
+            assert_linear(piece, 2048 / piece.len(), |text| {
+                let file = File {
+                    language: "SQL".into(),
+                    content: format!("USE b; {text}{end}").into_bytes(),
+                    ..Default::default()
+                };
+                Facts::read(&file, Rules::of(SqlServer));
+            });
+        }
+    }
+    let name = |size: usize| parts(&format!("[{}]", "a".repeat(size)), SqlServer).len();
+    assert_eq!((name(128), name(1000), name(2000)), (1, 1, 0));
+}

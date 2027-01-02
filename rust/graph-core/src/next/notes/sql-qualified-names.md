@@ -291,7 +291,10 @@ statements are no dependencies.
 
 A file can be one line with any number of names, and a list can open any number
 of brackets that nothing closes. So no name reads more than the two words before
-it to find a `GO`, and a bracket without an end answers for those behind it.
+it to find a `GO`, and a bracket without an end answers for those behind it. A name
+in brackets ends within 1024 bytes, or it is none. Statements like `USE a;` can stand
+on one line just as often, so their search goes through a text once and remembers
+where the line, the next semicolon and the next clause are.
 The tests count steps at two sizes and do not measure time.
 
 ## Hooks for a dialect
