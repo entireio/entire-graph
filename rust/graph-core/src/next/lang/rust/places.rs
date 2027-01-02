@@ -95,6 +95,8 @@ pub(crate) enum Ty {
     /// with its scope, until `finish` has checked that it is the standard
     /// library's.
     Held(Holder, Option<(usize, Vec<String>)>, Vec<Ty>),
+    /// A non-generic alias, linked to its definition in the declaring scope.
+    Alias(usize),
     /// `Self`: the type at this index.
     Same(usize),
     /// `u8`, `str` and the like, read as type arguments only.
@@ -822,6 +824,7 @@ pub(crate) struct Places {
     qualified: Vec<Qualified>,
     standard_paths: Vec<(usize, Vec<String>)>,
     aliases: HashMap<usize, usize>,
+    associated: HashMap<(usize, String), Option<usize>>,
     /// Ordered by the method name's offset.
     pub sites: Vec<Site>,
     pub(crate) included: Option<String>,
@@ -1124,6 +1127,19 @@ impl Places {
                     self.aliases.insert(n.end(), slot);
                 }
             }
+            b"type_item" if cx.items => {
+                if let Some((slot, t)) = cx
+                    .around
+                    .own
+                    .and_then(|owner| {
+                        let name = text(n.field(b"name")?, src)?;
+                        self.associated.get(&(owner, name)).copied().flatten()
+                    })
+                    .zip(n.field(b"type"))
+                {
+                    self.types[slot] = self.read_type(t, src, cx, 0);
+                }
+            }
             b"impl_item" => {
                 cx.around.own = None;
                 // An impl predicate such as T: Tr<Self> already refers to
@@ -1154,18 +1170,29 @@ impl Places {
                 // Only direct declarations belong to this impl. Trait
                 // constants require a separate trait selection.
                 let mut constants = Vec::new();
-                if n.field(b"trait").is_none() {
-                    for item in n.field(b"body").into_iter().flat_map(Node::children) {
-                        if item.ty() == b"const_item" {
-                            if let Some((name, t)) = item
-                                .field(b"name")
-                                .and_then(|id| text(id, src))
-                                .zip(item.field(b"type"))
-                            {
-                                let declared = self.read_type(t, src, cx, 0);
-                                constants.push((name, self.add(declared)));
-                            }
+                for item in n.field(b"body").into_iter().flat_map(Node::children) {
+                    let Some((name, t)) = item
+                        .field(b"name")
+                        .and_then(|id| text(id, src))
+                        .zip(item.field(b"type"))
+                    else {
+                        continue;
+                    };
+                    match item.ty() {
+                        b"const_item" if n.field(b"trait").is_none() => {
+                            let declared = self.read_type(t, src, cx, 0);
+                            constants.push((name, self.add(declared)));
                         }
+                        b"type_item" if item.field(b"type_parameters").is_none() => {
+                            // Self::Item is local to this impl, even if two
+                            // traits for the same receiver declare Item.
+                            let slot = self.add(Ty::Unknown);
+                            self.associated
+                                .entry((ty, name))
+                                .and_modify(|s| *s = None)
+                                .or_insert(Some(slot));
+                        }
+                        _ => {}
                     }
                 }
                 self.impls.push(Impl {
@@ -2161,6 +2188,18 @@ impl Places {
         if path == ["Self"] {
             return cx.around.own.map_or(Ty::Unknown, Ty::Same);
         }
+        if path.len() == 2 && path[0] == "Self" && arguments.is_empty() {
+            return cx
+                .around
+                .own
+                .and_then(|owner| {
+                    self.associated
+                        .get(&(owner, last.clone()))
+                        .copied()
+                        .flatten()
+                })
+                .map_or(Ty::Unknown, Ty::Alias);
+        }
         let bounded = cx.around.generics.iter().filter(|g| g.name == path[0]);
         let mut traits: Option<Vec<Name>> = None;
         let mut allows_unsized = false;
@@ -2367,11 +2406,19 @@ impl Places {
     /// Resolve every name through the file's scopes, and tie each value to
     /// the binding its name reads. Calls on anything else are dropped.
     pub(super) fn finish(&mut self, scopes: &Scopes<'_>) {
-        fn resolve(ty: &mut Ty, scopes: &Scopes<'_>) {
+        fn resolve(ty: &mut Ty, scopes: &Scopes<'_>, aliases: &HashMap<usize, usize>) {
             match ty {
                 Ty::Named(name, arguments) => {
-                    name.resolve(scopes);
-                    arguments.iter_mut().for_each(|a| resolve(a, scopes));
+                    if let Some(end) = name.bind(scopes) {
+                        *ty = match aliases.get(&end) {
+                            Some(&slot) if arguments.is_empty() => Ty::Alias(slot),
+                            _ => Ty::Unknown,
+                        };
+                        return;
+                    }
+                    arguments
+                        .iter_mut()
+                        .for_each(|a| resolve(a, scopes, aliases));
                     // A renamed standard wrapper was not recognizable until
                     // its import was resolved.
                     if let Some(TypeRef::Elsewhere {
@@ -2389,7 +2436,9 @@ impl Places {
                         }
                     }
                 }
-                Ty::Composite(_, items) => items.iter_mut().for_each(|item| resolve(item, scopes)),
+                Ty::Composite(_, items) => items
+                    .iter_mut()
+                    .for_each(|item| resolve(item, scopes, aliases)),
                 Ty::Bounds { traits, .. } => traits.iter_mut().for_each(|t| t.resolve(scopes)),
                 Ty::Held(holder, wrapper, held) => {
                     let standard = wrapper.take().is_none_or(|(scope, path)| {
@@ -2418,57 +2467,19 @@ impl Places {
                             _ => true,
                         }
                     });
-                    held.iter_mut().for_each(|a| resolve(a, scopes));
+                    held.iter_mut().for_each(|a| resolve(a, scopes, aliases));
                     if !standard {
                         *ty = Ty::Unknown;
                     }
                 }
-                Ty::Same(_) | Ty::Primitive(_) | Ty::Literal(_) | Ty::Unknown => {}
+                Ty::Alias(_) | Ty::Same(_) | Ty::Primitive(_) | Ty::Literal(_) | Ty::Unknown => {}
             }
         }
-        // Resolve only the owner and declared type of an associated constant.
-        // Follow simple aliases in their defining scopes before paths are consumed.
-        let follow = |start: usize| {
-            let mut slot = start;
-            scopes.steps.set(0);
-            for _ in 0..TYPE_DEPTH {
-                let Ty::Named(name, args) = &self.types[slot] else {
-                    return slot;
-                };
-                if !args.is_empty() {
-                    return slot;
-                }
-                let Found::Alias(end) = scopes.resolve(name.scope, &name.path, 0, true) else {
-                    return slot;
-                };
-                let Some(&target) = self.aliases.get(&end) else {
-                    return start;
-                };
-                if scopes.steps.get() > super::MAX_STEPS {
-                    return start;
-                }
-                slot = target;
-            }
-            start
-        };
-        for q in &mut self.qualified {
-            if let Some(Value {
-                root: Root::Type(slot),
-                ..
-            }) = &mut q.value
-            {
-                if !q.call {
-                    *slot = follow(*slot);
-                }
-            }
-        }
-        for im in &mut self.impls {
-            for (_, slot) in &mut im.constants {
-                *slot = follow(*slot);
-            }
-        }
-        self.aliases.clear();
-        self.types.iter_mut().for_each(|t| resolve(t, scopes));
+        let aliases = std::mem::take(&mut self.aliases);
+        self.associated.clear();
+        self.types
+            .iter_mut()
+            .for_each(|t| resolve(t, scopes, &aliases));
         for owner in self.owners.values_mut() {
             owner.resolve(scopes);
         }
@@ -2479,7 +2490,7 @@ impl Places {
             t.supers.iter_mut().for_each(|s| s.resolve(scopes));
             t.first_types
                 .values_mut()
-                .for_each(|ty| resolve(ty, scopes));
+                .for_each(|ty| resolve(ty, scopes, &aliases));
         }
         for i in &mut self.impls {
             i.of.iter_mut().for_each(|t| t.resolve(scopes));
@@ -2729,10 +2740,19 @@ impl Argument {
 
 impl Name {
     fn resolve(&mut self, scopes: &Scopes<'_>) {
-        self.ty = scopes.type_at(self.scope, &std::mem::take(&mut self.path));
+        self.bind(scopes);
+    }
+
+    fn bind(&mut self, scopes: &Scopes<'_>) -> Option<usize> {
         for argument in self.arguments.iter_mut().flatten() {
             argument.resolve(scopes);
         }
+        match scopes.type_binding(self.scope, &std::mem::take(&mut self.path)) {
+            Found::Type(ty) => self.ty = Some(ty),
+            Found::Alias(end) => return Some(end),
+            _ => {}
+        }
+        None
     }
 }
 

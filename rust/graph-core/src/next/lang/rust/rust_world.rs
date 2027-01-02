@@ -1556,6 +1556,15 @@ impl<'r> Resolver<'r> {
                         .collect(),
                 ),
             },
+            // Share the expansion bound with defaults across the whole
+            // type. Following an alias never restarts value resolution.
+            Ty::Alias(slot) => {
+                if *defaults_left == 0 {
+                    return Val::Unknown;
+                }
+                *defaults_left -= 1;
+                self.read(file, facts, facts.places.ty(*slot), defaults_left)
+            }
             Ty::Same(own) => (*self.value(file, facts, *own)).clone(),
             Ty::Primitive(name) => Val::Primitive(name.clone(), Vec::new()),
             Ty::Literal(value) => Val::Literal(value.clone()),
@@ -2898,23 +2907,24 @@ impl<'r> Resolver<'r> {
         value: &Value,
         depth: u32,
     ) -> Option<(Val, Through)> {
-        // Nested index operands share a work budget across both sides
-        // of arithmetic expressions and all aliases.
-        let mut budget = Evaluation {
-            remaining: MAX_PARTS,
-            legacy: false,
-            unknown_edition: false,
-        };
-        let (ty, through) = self
-            .receiver_value(file, facts, value, depth, &mut budget, false)
-            .or_else(|| {
-                if !budget.unknown_edition {
-                    return None;
-                }
-                budget.legacy = true;
+        // Each interpretation gets one bounded traversal of the complete
+        // expression. Neither an operand nor an alias can start a retry.
+        for legacy in [false, true] {
+            let mut budget = Evaluation {
+                remaining: MAX_PARTS,
+                legacy,
+                unknown_edition: false,
+            };
+            if let Some((ty, through)) =
                 self.receiver_value(file, facts, value, depth, &mut budget, false)
-            })?;
-        Some((ty.unborrow(), through))
+            {
+                return Some((ty.unborrow(), through));
+            }
+            if !budget.unknown_edition {
+                break;
+            }
+        }
+        None
     }
 
     // Keep borrows through aliases until the method lookup that needs them.

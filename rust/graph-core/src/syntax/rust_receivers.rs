@@ -455,16 +455,21 @@ impl Scopes<'_> {
             .or_insert(item);
     }
 
-    /// The type a path written in `scope` names.
-    fn type_at(&self, scope: usize, segments: &[String]) -> Option<TypeRef> {
+    /// Keep alias declarations distinct from nominal types until the
+    /// consumer decides whether it can follow their definitions.
+    fn type_binding(&self, scope: usize, segments: &[String]) -> Found {
         self.steps.set(0);
         let found = self.resolve(scope, segments, 0, true);
-        // Past the budget, a lookup that gave up may have let an outer
-        // namesake through: no type.
+        // An exhausted lookup may have let an outer namesake through.
         if self.steps.get() > MAX_STEPS {
-            return None;
+            Found::Unknown
+        } else {
+            found
         }
-        match found {
+    }
+
+    fn type_at(&self, scope: usize, segments: &[String]) -> Option<TypeRef> {
+        match self.type_binding(scope, segments) {
             Found::Type(ty) => Some(ty),
             _ => None,
         }

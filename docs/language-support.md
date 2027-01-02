@@ -922,7 +922,9 @@ parameter, field or local type can supply the element even when the collection
 changes. Indexing by position also identifies an element of a vector, deque,
 array or slice. A position can come from a `usize` field, tuple slot,
 dereferenced reference, constant, function result, arithmetic on known
-positions, range loop or the counter in an enumerated loop. A standard
+positions, range loop or the counter in an enumerated loop. The resolver
+follows non-generic type aliases in the same file, including aliases in a
+container and associated types declared by the enclosing impl. A standard
 collection's length and an element of a `usize` array or slice also supply
 positions. Reassignment preserves a local's type. The index can come from
 another collection because bounds affect whether the call runs, while the
@@ -941,8 +943,9 @@ collection is borrowed.
 On an owned array, `array.into_iter()` borrows the items in editions 2015
 and 2018 and takes them by value in editions 2021 and 2024. If the source
 root has no known edition, either interpretation can establish a call,
-provided one interpretation works for the whole expression. A slice such
-as `array[..]` always needs a borrow for iteration.
+provided one interpretation works for the whole expression. Each attempt
+has the same work limit. A slice such as `array[..]` always needs a borrow
+for iteration.
 
 ## Rust calls through traits
 

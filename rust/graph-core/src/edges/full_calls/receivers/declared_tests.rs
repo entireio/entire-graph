@@ -8024,3 +8024,91 @@ fn range(xs: &[Box<dyn Tick>], ids: &[std::ops::RangeFull]) { xs[*ids[..].into_i
         ["array", "saved", "slice", "vector"]
     );
 }
+
+#[test]
+fn rust_loop_index_aliases_bind_in_the_declaring_scope() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+type Offset = usize;
+type Slot = Offset;
+type Positions = Vec<Slot>;
+type Cycle = Loop;
+type Loop = Cycle;
+type Span = std::ops::RangeFull;
+struct Cursor { at: Slot }
+impl Cursor { const FIRST: Slot = 0; fn position(&self) -> Slot { self.at } }
+trait Read { type Index; fn read(xs: &[Box<dyn Tick>], i: Self::Index); }
+impl Read for Cursor {
+    type Index = Slot;
+    fn read(xs: &[Box<dyn Tick>], i: Self::Index) { xs[i].tick(); }
+}
+const FIRST: Slot = 0;
+fn offset() -> Slot { FIRST }
+fn direct(xs: &[Box<dyn Tick>], i: Offset) { xs[i].tick(); }
+fn field(xs: &[Box<dyn Tick>], c: Cursor) { xs[c.at].tick(); }
+fn method(xs: &[Box<dyn Tick>], c: Cursor) { xs[c.position()].tick(); }
+fn factory(xs: &[Box<dyn Tick>]) { xs[offset()].tick(); }
+fn local(xs: &[Box<dyn Tick>]) { type Here = Slot; let i: Here = 0; xs[i].tick(); }
+fn cast(xs: &[Box<dyn Tick>], i: u8) { xs[i as Slot].tick(); }
+fn constant(xs: &[Box<dyn Tick>]) { xs[FIRST].tick(); }
+fn nested(xs: &[Box<dyn Tick>], ids: Positions) { xs[ids[0]].tick(); }
+fn borrowed(xs: &[Box<dyn Tick>], ids: &[Slot]) { for i in ids { xs[*i].tick(); } }
+fn definition(xs: &[Box<dyn Tick>]) { type Offset = Span; let i: Slot = 0; xs[i].tick(); }
+fn shadow(xs: &[Box<dyn Tick>]) { type Slot = Span; let i: Slot = ..; xs[i].tick(); }
+fn generic<Slot>(xs: &[Box<dyn Tick>], i: Slot) { xs[i].tick(); }
+fn recursive(xs: &[Box<dyn Tick>], i: Cycle) { xs[i].tick(); }
+fn ranged(xs: &[Box<dyn Tick>], ids: &[Span]) { xs[ids[0]].tick(); }
+fn missing(xs: &[Box<dyn Tick>], i: other::Offset) { xs[i].tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        [
+            "Cursor.read",
+            "borrowed",
+            "cast",
+            "constant",
+            "definition",
+            "direct",
+            "factory",
+            "field",
+            "local",
+            "method",
+            "nested"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_unknown_edition_bounds_each_interpretation_independently() {
+    // Each parameter costs two visits (binding and declared type).
+    // Four rows with 30 arms, xs, ids and two scalar arms fill 256 visits.
+    let mut lib = String::from("trait Tick { fn tick(&self); }\n");
+    let arms = (0..29).map(|i| format!("{i} => n,")).collect::<String>();
+    let row = format!("rows[match n {{ {arms} _ => n }}]");
+    for (mode, prefix) in [("legacy", "*"), ("modern", "")] {
+        for (order, first) in [("early", true), ("late", false)] {
+            for extra in [2, 3] {
+                let mut values = vec![row.as_str(); 4];
+                values.extend(vec!["n"; extra]);
+                let item = format!("{prefix}ids.into_iter().next().unwrap()");
+                values.insert(if first { 0 } else { values.len() }, &item);
+                let last = values.pop().expect("the generated match has a final arm");
+                let arms = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| format!("{i} => {v},"))
+                    .collect::<String>();
+                lib.push_str(&format!("fn {mode}_{order}_{extra}(xs: &[Box<dyn Tick>], n: usize, rows: &[usize], ids: [usize; 2]) {{ xs[match n {{ {arms} _ => {last} }}].tick(); }}\n"));
+            }
+        }
+    }
+    assert_eq!(
+        rust_loop_index_targets(&[("lib.rs", lib.as_bytes())]),
+        [
+            "legacy_early_2",
+            "legacy_late_2",
+            "modern_early_2",
+            "modern_late_2"
+        ]
+    );
+}
