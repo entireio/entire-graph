@@ -8271,3 +8271,84 @@ mod extension {
         ]
     );
 }
+
+#[test]
+fn rust_loop_trait_globs_follow_visible_paths_and_stop_at_cycles() {
+    let lib = b"
+pub struct Item;
+impl Item { pub fn ping(&self) {} }
+pub struct Other;
+impl Other { pub fn ping(&self) {} }
+mod adapters {
+    pub trait Change { fn iter(self) -> Vec<crate::Other>; }
+    impl Change for Vec<crate::Item> { fn iter(self) -> Vec<crate::Other> { vec![] } }
+}
+mod bridge { pub use crate::adapters::*; }
+mod facade { pub use crate::bridge::*; }
+mod alias { pub use crate::bridge::Change as New; }
+mod renamed { pub use crate::alias::*; }
+mod hidden { use crate::adapters::*; }
+mod other { pub struct Change; }
+mod left { pub use crate::right::*; }
+mod right { pub use crate::left::*; pub use crate::adapters::*; }
+mod a { pub use crate::b::*; }
+mod b { pub use crate::a::*; }
+mod c { pub use crate::facade::*; }
+mod d { pub use crate::c::*; }
+mod e { pub use crate::d::*; }
+mod f { pub use crate::e::*; }
+mod g { pub use crate::f::*; }
+mod h { pub use crate::g::*; }
+fn deep(xs: Vec<Item>) { use h::*; for x in xs.iter() { x.ping(); } }
+fn nested(xs: Vec<Item>) { use facade::*; for x in xs.iter() { x.ping(); } }
+fn named(xs: Vec<Item>) { use facade::Change; for x in xs.iter() { x.ping(); } }
+fn alias_glob(xs: Vec<Item>) { use renamed::*; for x in xs.iter() { x.ping(); } }
+fn alias_named(xs: Vec<Item>) { use renamed::New; for x in xs.iter() { x.ping(); } }
+fn cyclic(xs: Vec<Item>) { use left::*; for x in xs.iter() { x.ping(); } }
+fn conflict(xs: Vec<Item>) { use facade::*; use other::*; for x in xs.iter() { x.ping(); } }
+fn masked(xs: Vec<Item>) { use facade::*; use other::Change; for x in xs.iter() { x.ping(); } }
+fn private(xs: Vec<Item>) { use hidden::*; for x in xs.iter() { x.ping(); } }
+fn empty(xs: Vec<Item>) { use a::*; for x in xs.iter() { x.ping(); } }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let linked: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Item.ping@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(linked, ["empty", "masked", "private"]);
+}
+
+#[test]
+fn rust_loop_reexported_traits_compete_only_at_visible_receiver_types() {
+    let lib = b"
+pub trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+mod ops {
+    pub trait Select { fn get(self, n: usize) -> Option<Other>; }
+    pub struct Other;
+    impl Other { pub fn tick(&self) {} }
+    impl<T> Select for Vec<T> { fn get(self, _: usize) -> Option<Other> { None } }
+    pub trait Change { fn saturating_sub(self, n: usize) -> std::ops::RangeFull; }
+    impl Change for &usize { fn saturating_sub(self, _: usize) -> std::ops::RangeFull { .. } }
+}
+mod outer {
+    pub mod inner { pub(super) use crate::ops::*; }
+    pub use self::inner::*;
+    pub fn within(xs: Vec<Box<dyn crate::Tick>>) { xs.get(0).unwrap().tick(); }
+}
+mod exported { pub use crate::ops::{Select as Alias, Change as _}; }
+mod bridge { pub use crate::exported::*; }
+mod private { use crate::ops::Change as _; }
+fn named(xs: Vec<Box<dyn Tick>>) { use bridge::*; xs.get(0).unwrap().tick(); }
+fn earlier(xs: &[Box<dyn Tick>], i: &usize) { use bridge::*; xs[i.saturating_sub(1)].tick(); }
+fn inherent(xs: &[Box<dyn Tick>], i: usize) { use bridge::*; xs[i.saturating_sub(1)].tick(); }
+fn hidden(xs: &[Box<dyn Tick>], i: &usize) { use private::*; xs[i.saturating_sub(1)].tick(); }
+fn outside(xs: Vec<Box<dyn Tick>>) { use outer::*; xs.get(0).unwrap().tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        ["hidden", "inherent", "outside"]
+    );
+}

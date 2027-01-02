@@ -419,7 +419,7 @@ struct Scope {
     uses: HashMap<String, Option<Vec<String>>>,
     globs: Vec<Vec<String>>,
     /// Underscore imports bring traits into scope without binding a name.
-    anonymous: Vec<Vec<String>>,
+    anonymous: Vec<(Vec<String>, Option<Vec<String>>)>,
     // Visibility of re-exports, keyed by name or position in globs.
     exported: HashMap<String, Vec<String>>,
     exported_globs: HashMap<usize, Vec<String>>,
@@ -608,15 +608,14 @@ impl Scopes<'_> {
         Found::Outside(Root::Crate(name.to_owned()), Vec::new())
     }
 
-    /// `name` declared or imported directly in `scope`, or brought in by one
-    /// of its glob imports.
-    fn member(
+    fn member_via(
         &self,
         scope: usize,
         name: &str,
         depth: u8,
         globs: bool,
         from: usize,
+        via: &mut Vec<usize>,
     ) -> Option<Found> {
         if depth > MAX_DEPTH || self.steps.get() > MAX_STEPS {
             return Some(Found::Unknown);
@@ -665,17 +664,20 @@ impl Scopes<'_> {
         let mut outside = Vec::new();
         let mut external = Vec::new();
         let mut unknown = false;
-        for (i, glob) in s.globs.iter().enumerate() {
+        for i in 0..s.globs.len() {
             if self.steps.get() > MAX_STEPS {
                 return Some(Found::Unknown);
             }
-            if !self.visible(scope, from, s.exported_globs.get(&i), depth) {
+            let Some(source) = self.glob_source(scope, &[from], i, depth) else {
                 continue;
-            }
-            match self.resolve(scope, glob, depth + 1, false) {
-                Found::Module(m) if m == scope => {}
+            };
+            match source {
+                Found::Module(m) if m == scope || via.contains(&m) => {}
                 Found::Module(m) => {
-                    if let Some(item) = self.member(m, name, depth + 1, true, scope) {
+                    via.push(scope);
+                    let item = self.member_via(m, name, depth + 1, true, scope, via);
+                    via.pop();
+                    if let Some(item) = item {
                         if found.first() != Some(&item) {
                             found.push(item);
                         }

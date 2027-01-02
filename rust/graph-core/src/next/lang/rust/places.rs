@@ -242,14 +242,18 @@ pub(super) fn visibility(n: Node, src: &[u8]) -> Option<Vec<String>> {
 impl Scope {
     pub(super) fn record_use(&mut self, n: Node, argument: Node, src: &[u8]) {
         let start = self.globs.len();
+        let mut anonymous = Vec::new();
         collect_uses(
             argument,
             src,
             &mut self.uses,
             &mut self.globs,
-            &mut self.anonymous,
+            &mut anonymous,
         );
-        if let Some(path) = visibility(n, src) {
+        let access = visibility(n, src);
+        self.anonymous
+            .extend(anonymous.into_iter().map(|path| (path, access.clone())));
+        if let Some(path) = access {
             self.exported_globs
                 .extend((start..self.globs.len()).map(|i| (i, path.clone())));
             let mut names = HashMap::new();
@@ -261,6 +265,32 @@ impl Scope {
 }
 
 impl Scopes<'_> {
+    // Revisiting a module on the same wildcard path adds no bindings. Keep
+    // other paths open: a cycle can also export a concrete declaration.
+    pub(super) fn member(
+        &self,
+        scope: usize,
+        name: &str,
+        depth: u8,
+        globs: bool,
+        from: usize,
+    ) -> Option<Found> {
+        self.member_via(scope, name, depth, globs, from, &mut Vec::new())
+    }
+
+    pub(super) fn glob_source(
+        &self,
+        scope: usize,
+        via: &[usize],
+        i: usize,
+        depth: u8,
+    ) -> Option<Found> {
+        let block = &self.scopes[scope];
+        via.iter()
+            .all(|&from| self.visible(scope, from, block.exported_globs.get(&i), depth))
+            .then(|| self.resolve(scope, &block.globs[i], depth + 1, false))
+    }
+
     // Check access at each import edge, in the scope that wrote it.
     pub(super) fn visible(
         &self,
@@ -808,6 +838,7 @@ struct Nested {
 
 #[derive(Debug)]
 pub(crate) struct Trait {
+    visibility: Option<Vec<String>>,
     /// Where the declaration ends.
     pub end: usize,
     pub supers: Vec<Name>,
@@ -855,62 +886,103 @@ struct Local {
 /// by their resolved type so a renamed trait has the same identity.
 #[derive(Debug, Default)]
 pub(crate) struct IteratorScope {
+    pub incomplete: bool,
     pub names: Vec<TypeRef>,
     pub globs: Vec<(super::Root, Vec<String>)>,
 }
 
 impl IteratorScope {
-    fn collect(&mut self, scopes: &Scopes<'_>, start: usize, traits: &HashSet<usize>) {
-        let declared =
-            |(_, item): &(&String, &Item)| matches!(item, Item::Type(end) if traits.contains(end));
+    fn collect(&mut self, scopes: &Scopes<'_>, start: usize, traits: &HashMap<usize, &Trait>) {
         let mut at = start;
+        let mut left = super::MAX_STEPS;
         loop {
-            // Method lookup sees traits from each enclosing block even
-            // when a nearer item shadows the name used to import one.
+            // A closer block can hide the name without removing the outer
+            // trait from method lookup. Start a fresh path for each block.
+            self.imports(scopes, at, traits, &mut Vec::new(), &mut left);
             let block = &scopes.scopes[at];
-            let mut names = HashSet::new();
-            self.names.extend(
-                block
-                    .anonymous
-                    .iter()
-                    .filter_map(|path| scopes.type_at(at, path)),
-            );
-            names.extend(
-                block
-                    .items
-                    .iter()
-                    .filter(declared)
-                    .map(|(n, _)| n)
-                    .chain(block.uses.keys()),
-            );
-            for path in &block.globs {
-                scopes.steps.set(0);
-                match scopes.resolve(at, path, 0, false) {
-                    Found::Module(m) => {
-                        let imported = &scopes.scopes[m];
-                        names.extend(
-                            imported
-                                .items
-                                .iter()
-                                .filter(declared)
-                                .map(|(n, _)| n)
-                                .chain(imported.uses.keys()),
-                        );
-                    }
-                    Found::Outside(root, path) => self.globs.push((root, path)),
-                    _ => {}
-                }
-            }
-            self.names.extend(
-                names
-                    .into_iter()
-                    .filter_map(|n| scopes.type_at(at, std::slice::from_ref(n))),
-            );
-            if block.module == at {
+            if self.incomplete || block.module == at {
                 break;
             }
             let Some(parent) = block.parent else { break };
             at = parent;
+        }
+    }
+
+    // Two globs can supply different traits under one spelling. Resolve
+    // each candidate where it was bound, before the glob loses its name.
+    fn imports(
+        &mut self,
+        scopes: &Scopes<'_>,
+        at: usize,
+        traits: &HashMap<usize, &Trait>,
+        via: &mut Vec<usize>,
+        left: &mut u32,
+    ) {
+        if via.contains(&at) {
+            return;
+        }
+        if via.len() > usize::from(super::MAX_DEPTH) || *left == 0 {
+            self.incomplete = true;
+            return;
+        }
+        *left -= 1;
+        let depth = via.len() as u8;
+        let block = &scopes.scopes[at];
+        // A public glob cannot widen a restricted export from an inner module.
+        let visible = |access: Option<&Vec<String>>| {
+            scopes.steps.set(0);
+            via.iter()
+                .all(|&from| scopes.visible(at, from, access, depth))
+        };
+        for (path, access) in &block.anonymous {
+            if visible(access.as_ref()) {
+                self.names.extend(scopes.type_at(at, path));
+            }
+        }
+        let declared = block.items.iter().filter_map(|(name, item)| {
+            let Item::Type(end) = item else { return None };
+            Some((name, traits.get(end)?.visibility.as_ref()))
+        });
+        let named = block
+            .uses
+            .keys()
+            .map(|name| (name, block.exported.get(name)));
+        for (name, access) in declared.chain(named) {
+            if !visible(access)
+                || via.iter().any(|&parent| {
+                    let outer = &scopes.scopes[parent];
+                    outer.items.contains_key(name) || outer.uses.contains_key(name)
+                })
+            {
+                continue;
+            }
+            self.names
+                .extend(scopes.type_at(at, std::slice::from_ref(name)));
+        }
+        for i in 0..block.globs.len() {
+            scopes.steps.set(0);
+            let Some(source) = scopes.glob_source(at, via, i, depth) else {
+                continue;
+            };
+            match source {
+                Found::Module(m) => {
+                    via.push(at);
+                    self.imports(scopes, m, traits, via, left);
+                    via.pop();
+                }
+                Found::Outside(root, path) => self.globs.push((root, path)),
+                // resolve stops before entering another module at the limit.
+                // An incomplete search cannot rule out a competing trait.
+                Found::Unknown
+                    if depth >= super::MAX_DEPTH || scopes.steps.get() > super::MAX_STEPS =>
+                {
+                    self.incomplete = true;
+                }
+                _ => {}
+            }
+            if self.incomplete {
+                break;
+            }
         }
     }
 }
@@ -1358,6 +1430,7 @@ impl Places {
                     self.argument_defaults.insert(n.end(), defaults);
                 }
                 self.traits.push(Trait {
+                    visibility: visibility(n, src),
                     end: n.end(),
                     supers,
                     methods: members(n, src),
@@ -2467,11 +2540,11 @@ impl Places {
         if block.globs.len() > MAX_PASSED {
             return Some(Binding::Other);
         }
-        for (i, path) in block.globs.iter().enumerate() {
-            if !scopes.visible(scope, from, block.exported_globs.get(&i), depth) {
+        for i in 0..block.globs.len() {
+            let Some(source) = scopes.glob_source(scope, &[from], i, depth) else {
                 continue;
-            }
-            let item = match scopes.resolve(scope, path, depth + 1, false) {
+            };
+            let item = match source {
                 Found::Module(m) if m != scope => follow(m, name),
                 Found::Type(TypeRef::Here { end, .. }) => {
                     variants.get(&end).and_then(|v| v.get(name)).copied()
@@ -2717,7 +2790,7 @@ impl Places {
                         collection_method(name).is_some() || integer_method(name).is_some()
                     })
                 })
-                .map(|t| t.end)
+                .map(|t| (t.end, t))
                 .collect();
             for (&scope, visible) in &mut self.iterator_scopes {
                 visible.collect(scopes, scope, &traits);

@@ -3328,7 +3328,8 @@ impl<'r> Resolver<'r> {
                             .and_then(|at| traits.by_symbol.get(&at))
                             == Some(id)
                     };
-                    if !visible.names.iter().any(available)
+                    if !visible.incomplete
+                        && !visible.names.iter().any(available)
                         && !visible.globs.iter().any(|module| {
                             let at = traits.all[*id].at;
                             available(&TypeRef::Elsewhere {
