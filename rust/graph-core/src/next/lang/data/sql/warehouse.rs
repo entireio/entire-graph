@@ -719,6 +719,9 @@ impl Out {
             }
         }
         self.sites = sites;
+        let mut seen = HashSet::new();
+        self.declarations
+            .retain(|d| seen.insert((d.span.start, d.span.end, d.kind, d.name.clone())));
     }
 }
 

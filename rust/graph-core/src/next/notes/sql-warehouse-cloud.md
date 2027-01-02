@@ -299,7 +299,7 @@ literals. Without that, each level of literals would multiply the readings. The
 parts of an attempt that failed are the exception. They are read again when the
 same tokens are read in another way.
 
-A table found twice at one place counts once. A statement that was too deep in
+A table or symbol found twice at one place counts once. A statement that was too deep in
 one block is hidden from the shared grammar when another block reads it again.
 Only the reading outside all blocks can leave it there.
 

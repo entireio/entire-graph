@@ -567,3 +567,26 @@ fn literals_in_literals_are_read_once_at_each_depth() {
         }
     }
 }
+
+// A literal that is read again declares nothing twice.
+#[test]
+fn what_is_read_again_is_declared_once() {
+    for dialect in [SqlDialect::Snowflake, SqlDialect::Databricks] {
+        let procedures: String = (0..120).map(|n| procedure(dialect, n)).collect();
+        let (open, close) = ("(".repeat(60), ")".repeat(60));
+        let query = format!("SELECT a FROM {open}SELECT a FROM t{close}");
+        let text = format!(
+            "{procedures}EXECUTE IMMEDIATE $$CREATE TASK k WAREHOUSE = w AS SELECT 1;
+CREATE VIEW v AS SELECT 1;
+{query};$$;\n"
+        );
+        let declared = super::super::prepare(text.as_bytes(), dialect).ddl;
+        let mut names: Vec<_> = declared.iter().map(|d| d.name.as_str()).collect();
+        let all = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(all, names.len(), "{dialect:?} {all} symbols");
+        let task = names.contains(&"k");
+        assert_eq!(task, dialect == SqlDialect::Snowflake, "{dialect:?}");
+    }
+}
