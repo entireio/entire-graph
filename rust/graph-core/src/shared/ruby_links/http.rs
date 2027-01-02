@@ -65,6 +65,19 @@ fn client_name(name: &str) -> bool {
         || name.ends_with("ApiClient")
 }
 
+// Parentheses around one expression preserve its value. A sequence
+// can change bindings, so do not select an expression from it.
+fn unwrapped(mut node: Node) -> Option<Node> {
+    while node.ty() == b"parenthesized_statements" {
+        let mut expressions = node.children().into_iter().filter(|n| n.ty() != b"comment");
+        node = expressions.next()?;
+        if expressions.next().is_some() {
+            return None;
+        }
+    }
+    Some(node)
+}
+
 pub(super) struct Target {
     first: Node,
     host_path: Option<Node>,
@@ -352,7 +365,7 @@ impl Bindings {
                     // A nested class or module also binds its name. Never
                     // inherit an unrelated string from an outer scope.
                     if ns.children.contains_key(name) {
-                        break;
+                        return Some(&Value::Unknown);
                     }
                 }
                 return None;
@@ -377,7 +390,12 @@ impl Bindings {
                     .children
                     .get(component.text_str(src))?;
             }
-            return self.namespaces[owner].constants.get(leaf.text_str(src));
+            let ns = &self.namespaces[owner];
+            let name = leaf.text_str(src);
+            return ns
+                .constants
+                .get(name)
+                .or_else(|| ns.children.contains_key(name).then_some(&Value::Unknown));
         }
         for scope in self.scopes.iter().rev() {
             if let Some(value) = scope.values.get(name) {
@@ -397,6 +415,7 @@ impl Bindings {
     }
 
     fn net_http_class(&self, n: Node, src: &[u8]) -> bool {
+        let Some(n) = unwrapped(n) else { return false };
         match n.ty() {
             b"scope_resolution" => self.lookup(n, src).map_or_else(
                 || matches!(n.text(src), b"Net::HTTP" | b"::Net::HTTP"),
@@ -421,12 +440,17 @@ impl Bindings {
         self.path(n, src, true).map_or(Value::Unknown, Value::Text)
     }
 
-    fn client(&self, mut n: Node, src: &[u8]) -> bool {
+    fn client(&self, n: Node, src: &[u8]) -> bool {
+        let Some(mut n) = unwrapped(n) else {
+            return false;
+        };
         while n.ty() == b"call" {
             if self.session(n, src) {
                 return n.field(b"block").is_none();
             }
-            let (Some(method), Some(receiver)) = (n.field(b"method"), n.field(b"receiver")) else {
+            let (Some(method), Some(receiver)) =
+                (n.field(b"method"), n.field(b"receiver").and_then(unwrapped))
+            else {
                 return false;
             };
             if receiver.ty() == b"self" && n.field(b"arguments").is_none() {
@@ -475,7 +499,7 @@ impl Bindings {
             .children()
             .into_iter()
             .filter(|c| !matches!(c.ty(), b"comment" | b"block_argument"));
-        let first = args.next()?;
+        let first = unwrapped(args.next()?)?;
         // Only these class methods accept (host, path, optional port).
         // The URI overload takes optional headers. Instance requests,
         // fetch defaults and write bodies never supply a second target.
@@ -485,6 +509,7 @@ impl Bindings {
             && !uri_call(first, src)
         {
             args.next()
+                .and_then(unwrapped)
                 .filter(|arg| !matches!(arg.ty(), b"hash" | b"pair" | b"hash_splat_argument"))
         } else {
             None
@@ -512,19 +537,11 @@ impl Bindings {
             if path.len() > 8192 {
                 return None;
             }
+            let part = unwrapped(part)?;
             match part.ty() {
                 b"binary" if part.field(b"operator")?.text(src) == b"+" => {
                     parts.push(part.field(b"right")?);
                     parts.push(part.field(b"left")?);
-                    continue;
-                }
-                b"parenthesized_statements" => {
-                    let mut inner = part.children().into_iter().filter(|c| c.ty() != b"comment");
-                    let expr = inner.next()?;
-                    if inner.next().is_some() {
-                        return None;
-                    }
-                    parts.push(expr);
                     continue;
                 }
                 b"chained_string" => {
@@ -538,7 +555,7 @@ impl Bindings {
                 }
                 b"call" => {
                     let method = part.field(b"method")?.text(src);
-                    let receiver = part.field(b"receiver");
+                    let receiver = part.field(b"receiver").and_then(unwrapped);
                     if method == b"join" && receiver.is_some_and(|r| r.ty() == b"array") {
                         join_array(self, part, receiver?, src, &mut path)?;
                         continue;
@@ -558,12 +575,17 @@ impl Bindings {
                     }
                 }
                 b"identifier" | b"instance_variable" | b"constant" | b"scope_resolution" => {
-                    if let Some(Value::Text(value)) = self.lookup(part, src) {
-                        path.push_str(value);
-                        continue;
-                    }
-                    if matches!(part.ty(), b"constant" | b"scope_resolution") {
-                        return None;
+                    // Missing names can leave a usable literal prefix or suffix.
+                    // A bound nonliteral constant must not expose a partial route.
+                    match self.lookup(part, src) {
+                        Some(Value::Text(value)) => {
+                            path.push_str(value);
+                            continue;
+                        }
+                        Some(_) if matches!(part.ty(), b"constant" | b"scope_resolution") => {
+                            return None
+                        }
+                        _ => {}
                     }
                 }
                 b"string" => {
@@ -617,7 +639,9 @@ fn uri_call(call: Node, src: &[u8]) -> bool {
     let receiver = call.field(b"receiver");
     match method.text(src) {
         b"URI" => receiver.is_none(),
-        b"parse" => receiver.is_some_and(|r| matches!(r.text(src), b"URI" | b"::URI")),
+        b"parse" => receiver
+            .and_then(unwrapped)
+            .is_some_and(|r| matches!(r.text(src), b"URI" | b"::URI")),
         _ => false,
     }
 }
@@ -632,6 +656,7 @@ fn join_array(
     path: &mut String,
 ) -> Option<()> {
     let literal = |node: Node| {
+        let node = unwrapped(node)?;
         if matches!(node.ty(), b"constant" | b"scope_resolution") {
             match bindings.lookup(node, src) {
                 Some(Value::Text(value)) => Some(std::borrow::Cow::Borrowed(value.as_str())),

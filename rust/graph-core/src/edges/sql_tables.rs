@@ -580,6 +580,68 @@ end"#,
     }
 
     #[test]
+    fn ruby_requests_unwrap_single_expressions_and_distinguish_missing_constants() {
+        let rows = links(
+            true,
+            &[(
+                "reader.rb",
+                r#"module App
+  HIDDEN = "/outer"
+  class Reader
+    def load
+      http = (Net::HTTP.new("api.example", 80))
+      http.get("/users")
+      ((HTTP)).get(API_BASE + "/accounts")
+      HTTP.get("/groups/" + DEFAULT_ID)
+      HTTP.get("/search?key=" + Config::KEY)
+      ((Net::HTTP)).get(host, (Config::BASE) + "/clients")
+      ((Net::HTTP)).start("internal") { |s| (s).fetch("/session") }
+      (CLIENT).get((LOCAL) + "/full")
+      HTTP.get((URI).parse(("/stack/" + (Missing::CODE))))
+      HTTP.get(([(LOCAL), ("list")]).join(("/")))
+      HTTP.get(HIDDEN + "/invalid")
+      HTTP.get("/conflict/" + MIXED)
+      HTTP.get(PATH + "/module")
+      HTTP.get(MISSING)
+      HTTP.get([MISSING, "/fragment"].join)
+      partial = MISSING + "/not-a-binding"
+      HTTP.get(partial)
+      invalid = (HTTP.new; {})
+      invalid.get("/sequence")
+      (http.get("/inner")).get("/result")
+    end
+    CLIENT = ((HTTP.persistent("https://internal")))
+    LOCAL = "/base"
+    HIDDEN = choose
+    MIXED = "/a"
+    MIXED = "/b"
+    module PATH
+    end
+  end
+end"#,
+            )],
+            "HTTP_CALLS",
+        );
+        let mut routes = rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>();
+        routes.sort();
+        assert_eq!(
+            routes,
+            [
+                "external:route:/accounts",
+                "external:route:/base/full",
+                "external:route:/base/list",
+                "external:route:/clients",
+                "external:route:/groups/",
+                "external:route:/inner",
+                "external:route:/search?key=",
+                "external:route:/session",
+                "external:route:/stack/",
+                "external:route:/users",
+            ]
+        );
+    }
+
+    #[test]
     fn ruby_constant_defaults_and_sessions_share_method_scope() {
         let rows = links(
             true,

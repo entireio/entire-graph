@@ -73,3 +73,7 @@ Requests follow the active binding and belong to the method, module, task or tes
 + HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/directory
 + HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/directory/items
 - HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/items
++ HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/users
++ HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/accounts
++ HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/groups/
++ HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/search?key=

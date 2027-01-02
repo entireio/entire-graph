@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=21 relations=78 partial_failures=1 completeness=degraded
+stats files=5 parsed=5 symbols=23 relations=85 partial_failures=1 completeness=degraded
 languages Ruby=semantic SQL=semantic
 failure E_PARSE_ERROR "partial.rb"  "tree-sitter syntax error nodes present: error ERROR at line 7 column 8 near \"= )\""
 file "api.rb" Ruby
@@ -6,6 +6,7 @@ file "api_test.rb" Ruby
 file "partial.rb" Ruby
 file "schema.sql" SQL
 file "tasks.rake" Ruby
+external external:route:/accounts route "/accounts"
 external external:route:/active route "/active"
 external external:route:/add route "/add"
 external external:route:/api/list route "/api/list"
@@ -22,6 +23,7 @@ external external:route:/entry route "/entry"
 external external:route:/exists route "/exists"
 external external:route:/feed route "/feed"
 external external:route:/grouped route "/grouped"
+external external:route:/groups/ route "/groups/"
 external external:route:/health route "/health"
 external external:route:/history route "/history"
 external external:route:/items route "/items"
@@ -40,6 +42,7 @@ external external:route:/ready route "/ready"
 external external:route:/registered route "/registered"
 external external:route:/rename route "/rename"
 external external:route:/reports route "/reports"
+external external:route:/search?key= route "/search?key="
 external external:route:/stable route "/stable"
 external external:route:/start route "/start"
 external external:route:/state route "/state"
@@ -59,6 +62,8 @@ symbol Ruby:api.rb:method:Api.required 74-77 "def required(http:, client:)" qual
 symbol Ruby:api.rb:module:Boot 79-81 "module Boot"
 symbol Ruby:api.rb:class:LateRequests 83-91 "class LateRequests"
 symbol Ruby:api.rb:method:LateRequests.load 84-88 "def load" qualified "LateRequests.load" in Ruby:api.rb:class:LateRequests
+symbol Ruby:api.rb:class:PartialRequests 93-101 "class PartialRequests"
+symbol Ruby:api.rb:method:PartialRequests.load 94-100 "def load" qualified "PartialRequests.load" in Ruby:api.rb:class:PartialRequests
 symbol Ruby:api_test.rb:class:RequestTest 1-7 "class RequestTest"
 symbol Ruby:api_test.rb:test:reads 2-6 "test \"reads\"" in Ruby:api_test.rb:class:RequestTest
 symbol Ruby:partial.rb:class:Valid 1-6 "class Valid"
@@ -77,10 +82,12 @@ CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.routes exact 1 file/sym
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.varying exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:Api -> Ruby:api.rb:method:Api.verbs exact 1 file/symbol
 CONTAINS Ruby:api.rb:class:LateRequests -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
+CONTAINS Ruby:api.rb:class:PartialRequests -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
 CONTAINS Ruby:api_test.rb:class:RequestTest -> Ruby:api_test.rb:test:reads exact 1 file/symbol
 CONTAINS Ruby:partial.rb:class:Valid -> Ruby:partial.rb:method:Valid.clean exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:Api exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:class:LateRequests exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:class:PartialRequests exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.change exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.configured exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.connect exact 1 file/symbol
@@ -92,6 +99,7 @@ DEFINES file:api.rb -> Ruby:api.rb:method:Api.routes exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.varying exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:Api.verbs exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:method:LateRequests.load exact 1 file/symbol
+DEFINES file:api.rb -> Ruby:api.rb:method:PartialRequests.load exact 1 file/symbol
 DEFINES file:api.rb -> Ruby:api.rb:module:Boot exact 1 file/symbol
 DEFINES file:api_test.rb -> Ruby:api_test.rb:class:RequestTest exact 1 file/symbol
 DEFINES file:api_test.rb -> Ruby:api_test.rb:test:reads exact 1 file/symbol
@@ -137,6 +145,10 @@ HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/rename pattern 0.7 ex
 HTTP_CALLS Ruby:api.rb:method:Api.verbs -> external:route:/state pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/directory pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:method:LateRequests.load -> external:route:/directory/items pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/accounts pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/groups/ pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/search?key= pattern 0.7 external/route
+HTTP_CALLS Ruby:api.rb:method:PartialRequests.load -> external:route:/users pattern 0.7 external/route
 HTTP_CALLS Ruby:api.rb:module:Boot -> external:route:/start pattern 0.7 external/route
 HTTP_CALLS Ruby:api_test.rb:test:reads -> external:route:/read pattern 0.7 external/route
 HTTP_CALLS Ruby:partial.rb:method:Valid.clean -> external:route:/clean pattern 0.7 external/route
@@ -144,4 +156,4 @@ HTTP_CALLS Ruby:tasks.rake:task:download -> external:route:/download pattern 0.7
 USES_TYPE Ruby:api_test.rb:test:reads -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:partial.rb:method:Valid.clean -> SQL:schema.sql:table:books name_only 0.8 module/symbol
 USES_TYPE Ruby:tasks.rake:task:download -> SQL:schema.sql:table:books name_only 0.8 module/symbol
-records sha256 92d42ba8cab53138e7f6c4e7767137e595c00b6bbf3da391b8818a1311673275
+records sha256 a5f567d25845cd8d81233f847e035da0a1b24b59eed67e4faceee9ea79814c2d
