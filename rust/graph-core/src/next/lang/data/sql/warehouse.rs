@@ -20,8 +20,8 @@ mod procedural;
 mod work;
 
 use expressions::List;
-use std::collections::{HashMap, HashSet};
-use work::{visit, Scope, Way, Work};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use work::{visit, Way, Work};
 
 /// How names compare once their quotes are gone.
 #[derive(Clone, Copy, PartialEq)]
@@ -614,6 +614,8 @@ struct Found {
     table: Vec<String>,
     kind: &'static str,
     alter: Option<Vec<String>>,
+    /// A name of one part, which can be that of a table in `Out::scopes`.
+    bare: Option<String>,
 }
 
 struct Out {
@@ -621,6 +623,9 @@ struct Out {
     /// The parameters of a routine, by where its declaration starts.
     parameters: Vec<(usize, Vec<String>)>,
     sites: Vec<Found>,
+    /// Table expressions and temporary tables: where the scope of each starts,
+    /// its name, and where the scope ends.
+    scopes: BTreeMap<(usize, String), usize>,
     /// Statements left to the grammar.
     kept: Vec<Range<usize>>,
     /// Where a statement could not be read.
@@ -640,12 +645,30 @@ impl Out {
             declarations: Vec::new(),
             parameters: Vec::new(),
             sites: Vec::new(),
+            scopes: BTreeMap::new(),
             kept: Vec::new(),
             unread: Vec::new(),
             code: vec![b' '; len],
             skipped: Vec::new(),
             vague: false,
         }
+    }
+
+    /// Remove the uses of names that stand for no table of the database. Only
+    /// now is it known where each of them is in scope: a procedure can turn out
+    /// to have no end, and what follows it was read as a part of it.
+    fn only_tables(&mut self) {
+        let mut scopes = std::mem::take(&mut self.scopes).into_iter().peekable();
+        // How far the scopes of a name reach that start before this use.
+        let mut reach = HashMap::<String, usize>::new();
+        self.sites.retain(|site| {
+            while let Some(((_, name), end)) = scopes.next_if(|((at, _), _)| *at <= site.offset) {
+                let far = reach.entry(name).or_default();
+                *far = end.max(*far);
+            }
+            let far = site.bare.as_ref().and_then(|name| reach.get(name));
+            far.is_none_or(|far| *far <= site.offset)
+        });
     }
 }
 
@@ -674,9 +697,12 @@ fn read(spec: &Spec, text: &[u8]) -> Out {
             *code = *b;
         }
     }
-    Reader::new(spec, text, 0, &mut out).script();
+    let mut reader = Reader::new(spec, text, 0, &mut out);
+    reader.script();
+    reader.leave(0);
     out.declarations.sort_by_key(|d| d.span.start);
     out.sites.sort_by_key(|s| s.offset);
+    out.only_tables();
     out.kept.sort_by_key(|k| k.start);
     out
 }
@@ -787,8 +813,8 @@ struct Reader<'t, 'o> {
     i: usize,
     out: &'o mut Out,
     stops: Stops,
-    /// Table expressions and temporary tables in scope.
-    local: Scope,
+    /// Table expressions and temporary tables in scope, and since where.
+    local: Vec<(String, usize)>,
     /// For each opening parenthesis the index of the one that closes it.
     closes: Vec<usize>,
     /// The same where a semicolon ends nothing, once `balanced` needs it.
@@ -870,7 +896,7 @@ impl<'t, 'o> Reader<'t, 'o> {
             i: 0,
             out,
             stops: NONE,
-            local: Scope::default(),
+            local: Vec::new(),
             closes,
             pairs: Vec::new(),
             slicing: false,
@@ -1310,14 +1336,12 @@ impl<'t, 'o> Reader<'t, 'o> {
         {
             return;
         }
-        if key.len() == 1 && self.local.contains(&key[0]) {
-            return;
-        }
         self.out.sites.push(Found {
             offset: self.base + name.at,
             table: table.to_vec(),
             kind,
             alter,
+            bare: (key.len() == 1).then(|| key[0].clone()),
         });
     }
 
@@ -1479,7 +1503,7 @@ impl<'t, 'o> Reader<'t, 'o> {
                 break;
             }
         }
-        self.local.truncate(scope);
+        self.leave(scope);
         self.stops = stops;
         self.depth -= 1;
         Some(())
@@ -1523,11 +1547,11 @@ impl<'t, 'o> Reader<'t, 'o> {
             self.eat("MATERIALIZED");
             let key = name.key.join(".");
             if recursive {
-                self.local.push(key);
+                self.enter(key);
                 self.paren_query()?;
             } else {
                 self.paren_query()?;
-                self.local.push(key);
+                self.enter(key);
             }
             // WITH DEPTH AS d MAX 10
             if self.is(0, "WITH") && self.is(1, "DEPTH") {
@@ -3187,7 +3211,7 @@ impl<'t, 'o> Reader<'t, 'o> {
         if !self.routine {
             self.declare(start, "table", &name);
         } else if temporary {
-            self.local.push(name.key.join("."));
+            self.enter(name.key.join("."));
         } else {
             self.site(&name, "sql_write");
         }
@@ -3421,7 +3445,7 @@ impl<'t, 'o> Reader<'t, 'o> {
         if let Some(t) = body.filter(|_| parameters && !foreign) {
             self.body(t);
         }
-        self.local.truncate(scope);
+        self.leave(scope);
         self.routine = outer;
         if !outer {
             self.declare(start, "function", &name);
@@ -3547,8 +3571,8 @@ impl<'t, 'o> Reader<'t, 'o> {
                 }
             }
         }
+        inner.leave(scope);
         self.local = inner.local;
-        self.local.truncate(scope);
         Some(())
     }
 
@@ -3614,9 +3638,9 @@ impl<'t, 'o> Reader<'t, 'o> {
         self.keep_end(levels, end);
         self.blocks = outer;
         self.declaring = false;
-        // A temporary table of the block is not one of the script.
-        self.local.truncate(scope);
         self.i = end?;
+        // A temporary table of the block is not one of the script.
+        self.leave(scope);
         self.depth -= 1;
         Some(())
     }
@@ -3651,7 +3675,6 @@ impl<'t, 'o> Reader<'t, 'o> {
             }
             return step;
         }
-        self.local.truncate(scope);
         self.correlated(sites, 0);
         self.aliases = aliases;
         (self.depth, self.blocks, self.routine) = (depth, blocks, routine);
@@ -3663,6 +3686,7 @@ impl<'t, 'o> Reader<'t, 'o> {
             .position(|t| self.bytes(*t) == b";");
         self.i = end.map_or(self.toks.len(), |p| start + p + 1);
         visit(self.i - start);
+        self.give_up(scope, start);
         // What was read before the mistake still counts.
         let heading = std::mem::replace(&mut self.heading, heading);
         if let Some((start, kind, name)) = heading.filter(|_| !routine) {

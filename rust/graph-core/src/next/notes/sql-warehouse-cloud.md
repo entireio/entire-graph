@@ -270,7 +270,14 @@ text:
 - which way of reading a token failed, where there is another one: a type or a
   name, an expression or a list, a sum with or without the unit of an interval.
 
-None of this changes what a statement means. A failure that only the limit of
+What it remembers must hold wherever it reads the same tokens again. So the
+names in scope have no part in the reading. Each temporary table and table
+expression goes into `Out::scopes` with its range in the file, and
+`Out::only_tables` removes the uses of those names at the end. A temporary table
+in a procedure without `END` therefore hides nothing from the procedures after
+it. A test reads every script of up to five pieces with and without the memory.
+
+A failure that only the limit of
 depth caused is not remembered for blocks and their statements. Tests count work
 as visits to tokens: from 24 to 4,000 procedures without `END` cost between 460
 and 730 visits each.

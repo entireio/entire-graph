@@ -236,16 +236,20 @@ fn assert_linear(dialect: SqlDialect, form: &str, text: impl Fn(usize) -> String
     );
 }
 
-/// A procedure up to the end of its first statement, in each dialect.
-fn procedure(dialect: SqlDialect, n: usize) -> String {
-    let head = match dialect {
-        SqlDialect::BigQuery => "()",
+/// What stands between the name of a procedure and its body.
+fn head(dialect: SqlDialect) -> &'static str {
+    match dialect {
         SqlDialect::Snowflake => "() RETURNS INT LANGUAGE SQL AS",
         SqlDialect::Redshift => "() AS",
         SqlDialect::Databricks => "() LANGUAGE SQL AS",
         SqlDialect::Hive => "() IS",
         _ => "()",
-    };
+    }
+}
+
+/// A procedure up to the end of its first statement, in each dialect.
+fn procedure(dialect: SqlDialect, n: usize) -> String {
+    let head = head(dialect);
     let (start, end) = if dialect == SqlDialect::BigQuery {
         ("`", "`")
     } else {
@@ -259,6 +263,12 @@ fn procedures_without_an_end_cost_no_more_than_their_text() {
     for dialect in ALL {
         let text = |n: usize| (0..n).map(|n| procedure(dialect, n)).collect::<String>();
         assert_linear(dialect, "procedures", text);
+        let temporary = |n: usize| {
+            let table = "CREATE TEMPORARY TABLE x (a INT);\nSELECT 1 FROM x;\n";
+            let text = (0..n).map(|n| procedure(dialect, n) + table);
+            text.collect::<String>()
+        };
+        assert_linear(dialect, "temporary tables", temporary);
         // Each of them still has its symbol and its table.
         let (names, flagged) = read(dialect, &text(200));
         assert!(flagged, "{dialect:?}");
@@ -378,5 +388,52 @@ fn a_block_in_a_query_keeps_the_aliases_around_it() {
             assert!(found.contains(&read), "{dialect:?} {found:?}");
         }
         assert!(!found.contains(&"1 read x.z".to_owned()), "{dialect:?}");
+    }
+}
+
+// The reader remembers what it read in a procedure without an end. A temporary
+// table there hides nothing from the procedures after it.
+#[test]
+fn a_temporary_table_hides_nothing_behind_a_procedure_without_an_end() {
+    for dialect in ALL {
+        let head = head(dialect);
+        let sql = format!(
+            "CREATE TABLE x (a INT);
+CREATE PROCEDURE p0{head} BEGIN
+CREATE TEMPORARY TABLE x (a INT);
+SELECT 1;
+CREATE PROCEDURE p1{head} BEGIN SELECT a FROM x; END;
+CREATE PROCEDURE p2{head} BEGIN SELECT 1; SELECT a FROM x; END;
+CREATE PROCEDURE p3{head} BEGIN CREATE TEMPORARY TABLE x (a INT); SELECT a FROM x; END;
+CREATE VIEW v AS SELECT a FROM x;"
+        );
+        let mut found = uses(dialect, &sql);
+        found
+            .iter_mut()
+            .for_each(|f| *f = f.to_ascii_lowercase());
+        found.dedup();
+        assert_eq!(found, ["5 read x", "6 read x", "8 read x"], "{dialect:?}");
+    }
+}
+
+// For every script of up to five of these pieces.
+#[test]
+fn what_is_remembered_changes_nothing() {
+    let pieces = [
+        "CREATE PROCEDURE p() AS BEGIN\n",
+        "CREATE TEMP TABLE x (a INT);\n",
+        "SELECT 1 FROM x;\n",
+        "EXECUTE IMMEDIATE $$SELECT 1 FROM x$$;\n",
+        "SELECT 1;\n",
+        "END;\n",
+    ];
+    for sql in super::super::shared::texts(&pieces, 5) {
+        // A statement that is read twice has its tables twice.
+        let read = || {
+            let mut found = uses(SqlDialect::Snowflake, &sql);
+            found.dedup();
+            found
+        };
+        assert_eq!(read(), work::without_memory(read), "{sql}");
     }
 }

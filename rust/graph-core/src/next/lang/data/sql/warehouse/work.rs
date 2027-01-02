@@ -5,39 +5,6 @@
 use super::{Found, Reader, Step, Stops, Tok};
 use std::collections::{HashMap, HashSet};
 
-/// The names of table expressions and temporary tables, the innermost last.
-#[derive(Default)]
-pub(super) struct Scope {
-    names: Vec<String>,
-    counts: HashMap<String, usize>,
-}
-
-impl Scope {
-    pub(super) fn len(&self) -> usize {
-        self.names.len()
-    }
-
-    pub(super) fn contains(&self, name: &str) -> bool {
-        self.counts.contains_key(name)
-    }
-
-    pub(super) fn push(&mut self, name: String) {
-        *self.counts.entry(name.clone()).or_default() += 1;
-        self.names.push(name);
-    }
-
-    pub(super) fn truncate(&mut self, len: usize) {
-        for name in self.names.drain(len.min(self.names.len())..) {
-            if let Some(count) = self.counts.get_mut(&name) {
-                *count -= 1;
-                if *count == 0 {
-                    self.counts.remove(&name);
-                }
-            }
-        }
-    }
-}
-
 /// A way to read some tokens that has another one to fall back on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Way {
@@ -72,6 +39,7 @@ pub(super) struct Place {
     stops: Stops,
     slicing: bool,
     in_pipe: bool,
+    scope: usize,
 }
 
 /// A statement of a block, with all that can change how it reads.
@@ -95,7 +63,7 @@ struct End {
     package: bool,
     stops: Stops,
     names: usize,
-    local: Vec<String>,
+    local: Vec<(String, usize)>,
 }
 
 /// A token inside a block, and how many blocks are open there besides those
@@ -119,6 +87,7 @@ pub(super) struct Work {
     steps_read: Vec<Start>,
     ends_read: Vec<Level>,
     bodies_read: Vec<usize>,
+    scopes_read: Vec<(usize, String)>,
     /// How many attempts are under way. One that fails takes back its tables.
     attempts: usize,
     /// The statement being read went past the limit of depth. It may read well
@@ -127,6 +96,51 @@ pub(super) struct Work {
 }
 
 impl Reader<'_, '_> {
+    /// Offset in the file of the next token.
+    fn here(&self) -> usize {
+        self.base + self.toks.get(self.i).map_or(self.text.len(), |t| t.start)
+    }
+
+    /// From here on `name` is a table expression or a temporary table.
+    pub(super) fn enter(&mut self, name: String) {
+        self.local.push((name, self.here()));
+    }
+
+    /// The names after the first `scope` mean nothing from here on. They go to
+    /// `Out` and have no influence on the reader, so that what it remembers
+    /// holds in any scope.
+    pub(super) fn leave(&mut self, scope: usize) {
+        let end = self.here();
+        for (name, at) in self.local.split_off(scope.min(self.local.len())) {
+            self.scope_ends((at, name), end);
+        }
+    }
+
+    // With more than one way through the text, the shortest scope counts.
+    fn scope_ends(&mut self, scope: (usize, String), end: usize) {
+        if let Some(known) = self.out.scopes.get_mut(&scope) {
+            *known = end.min(*known);
+            return;
+        }
+        self.work.scopes_read.push(scope.clone());
+        self.out.scopes.insert(scope, end);
+    }
+
+    /// The statement at token `start` failed, and the reader goes on here. It
+    /// reads again what follows, and finds the names there that it holds.
+    pub(super) fn give_up(&mut self, scope: usize, start: usize) {
+        let (start, end) = (self.base + self.toks[start].start, self.here());
+        for (name, at) in self.local.split_off(scope.min(self.local.len())) {
+            if at < end {
+                self.scope_ends((at, name), end);
+            }
+        }
+        let inside = (start, String::new())..(end, String::new());
+        for (_, known) in self.out.scopes.range_mut(inside) {
+            *known = end.min(*known);
+        }
+    }
+
     fn way(&self, way: Way) -> Attempt {
         let words = self.stops.words;
         Attempt {
@@ -143,7 +157,7 @@ impl Reader<'_, '_> {
 
     /// Whether this way failed here before.
     pub(super) fn failed(&self, way: Way) -> bool {
-        self.work.failed.contains(&self.way(way))
+        !forgets() && self.work.failed.contains(&self.way(way))
     }
 
     pub(super) fn place(&self) -> Place {
@@ -153,6 +167,7 @@ impl Reader<'_, '_> {
             stops: self.stops,
             slicing: self.slicing,
             in_pipe: self.in_pipe,
+            scope: self.local.len(),
         }
     }
 
@@ -163,6 +178,7 @@ impl Reader<'_, '_> {
         self.stops = place.stops;
         self.slicing = place.slicing;
         self.in_pipe = place.in_pipe;
+        self.local.truncate(place.scope);
         self.work.failed.insert(self.way(way));
     }
 
@@ -174,6 +190,7 @@ impl Reader<'_, '_> {
         let (place, sites) = (self.place(), self.out.sites.len());
         let (steps, ends) = (self.work.steps_read.len(), self.work.ends_read.len());
         let bodies = self.work.bodies_read.len();
+        let scopes = self.work.scopes_read.len();
         self.work.attempts += 1;
         let read = read(self).is_some();
         self.work.attempts -= 1;
@@ -189,6 +206,9 @@ impl Reader<'_, '_> {
         for level in self.work.ends_read.drain(ends..) {
             self.work.ends.remove(&level);
         }
+        for scope in self.work.scopes_read.drain(scopes..) {
+            self.out.scopes.remove(&scope);
+        }
         for at in self.work.bodies_read.drain(bodies..) {
             if let Some(body) = self.work.bodies.get_mut(&at) {
                 body.there = false;
@@ -199,7 +219,7 @@ impl Reader<'_, '_> {
 
     /// Whether the tables in the literal `t` are known, which then are found.
     pub(super) fn knows_body(&mut self, t: Tok) -> bool {
-        let Some(body) = self.work.bodies.get_mut(&t.start) else {
+        let Some(body) = self.work.bodies.get_mut(&t.start).filter(|_| !forgets()) else {
             return false;
         };
         if !body.there {
@@ -245,7 +265,8 @@ impl Reader<'_, '_> {
 
     /// The end of the block, if it was read from here before.
     pub(super) fn known_end(&self, level: &Level) -> Option<Option<usize>> {
-        self.work.ends.get(level).copied()
+        let end = self.work.ends.get(level).filter(|_| !forgets());
+        end.copied()
     }
 
     /// Remember where a block ended that was read through `levels`.
@@ -261,15 +282,13 @@ impl Reader<'_, '_> {
     /// depth cut it short.
     pub(super) fn step_of_block(&mut self) -> bool {
         let start = self.start();
-        if let Some(end) = self.work.steps.get(&start) {
+        if let Some(end) = self.work.steps.get(&start).filter(|_| !forgets()) {
             self.i = end.at;
             self.declaring = end.declaring;
             self.package = end.package;
             self.stops = end.stops;
             self.names = end.names;
-            for name in &end.local {
-                self.local.push(name.clone());
-            }
+            self.local.extend(end.local.iter().cloned());
             match end.step {
                 Step::Open => self.blocks += 1,
                 Step::Close => self.blocks -= 1,
@@ -290,7 +309,7 @@ impl Reader<'_, '_> {
             package: self.package,
             stops: self.stops,
             names: self.names,
-            local: self.local.names[scope.min(self.local.len())..].to_vec(),
+            local: self.local[scope.min(self.local.len())..].to_vec(),
         };
         self.work.steps_read.push(start.clone());
         self.work.steps.insert(start, end);
@@ -310,6 +329,30 @@ pub(super) fn visit(tokens: usize) {
 #[cfg(not(test))]
 #[inline(always)]
 pub(super) fn visit(_: usize) {}
+
+#[cfg(test)]
+thread_local!(static FORGETS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// Whether a test wants everything to be read again each time.
+#[cfg(test)]
+fn forgets() -> bool {
+    FORGETS.get()
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+fn forgets() -> bool {
+    false
+}
+
+/// What `read` returns if nothing is remembered.
+#[cfg(test)]
+pub(super) fn without_memory<T>(read: impl FnOnce() -> T) -> T {
+    FORGETS.set(true);
+    let found = read();
+    FORGETS.set(false);
+    found
+}
 
 /// How many tokens `read` visits, each time anew.
 #[cfg(test)]
