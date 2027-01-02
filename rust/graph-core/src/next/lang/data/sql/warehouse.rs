@@ -186,6 +186,9 @@ pub(super) fn declarations(spec: &Spec, view: &mut BaseView) {
             d.kind,
             d.name.clone(),
         );
+        if let Some(header) = d.header {
+            shared::sign_header(&mut declared, view.masked, header);
+        }
         // The signature can hold a whole statement, whose parentheses are not
         // a list of parameters.
         let inputs = parameters.get(&d.span.start);
@@ -606,6 +609,7 @@ struct Declaration {
     span: Range<usize>,
     kind: &'static str,
     name: String,
+    header: Option<shared::Header>,
 }
 
 #[derive(Clone)]
@@ -839,6 +843,8 @@ struct Reader<'t, 'o> {
     shows: bool,
     /// What the statement being read creates.
     heading: Option<(usize, &'static str, Name)>,
+    /// Where the body of the routine in `heading` starts.
+    header: Option<shared::Header>,
     aliases: Vec<String>,
     depth: usize,
     blocks: usize,
@@ -909,6 +915,7 @@ impl<'t, 'o> Reader<'t, 'o> {
             inputs: Vec::new(),
             shows: false,
             heading: None,
+            header: None,
             aliases: Vec::new(),
             depth: 0,
             blocks: 0,
@@ -3083,10 +3090,15 @@ impl<'t, 'o> Reader<'t, 'o> {
             return;
         }
         let span = self.base + self.toks[start].start..self.base + self.end();
+        let header = match kind {
+            "function" => self.header.take(),
+            _ => None,
+        };
         self.out.declarations.push(Declaration {
             span,
             kind,
             name: name.label.clone(),
+            header,
         });
     }
 
@@ -3360,6 +3372,9 @@ impl<'t, 'o> Reader<'t, 'o> {
         if !self.package {
             self.heading = Some((start, "function", name.clone()));
         }
+        if !outer {
+            self.header = None;
+        }
         self.inputs.clear();
         let parameters = self.mark(0, b'(');
         if parameters {
@@ -3371,7 +3386,9 @@ impl<'t, 'o> Reader<'t, 'o> {
         let inputs = std::mem::take(&mut self.inputs);
         self.out.parameters.push((at, inputs));
         let clauses = self.i;
+        let mut header = None;
         if is_macro {
+            header = self.body_ahead(false, true);
             self.expr()?;
         }
         // CREATE EXTERNAL FUNCTION f() ... AS 'https://example.com'
@@ -3383,6 +3400,12 @@ impl<'t, 'o> Reader<'t, 'o> {
         while !self.ended() {
             if self.kind(0) == Some(Kind::Broken) || self.mark(0, b')') {
                 return None;
+            }
+            if header.is_none() {
+                header = self.body_ahead(true, returned > 0);
+                if !outer {
+                    self.header = header;
+                }
             }
             if self.eat("LANGUAGE") {
                 let language = self.bytes(self.tok(0)?);
@@ -3448,9 +3471,41 @@ impl<'t, 'o> Reader<'t, 'o> {
         self.leave(scope);
         self.routine = outer;
         if !outer {
+            // Statements in the body can declare something too.
+            let all = self.base + self.end();
+            self.header = header.or(Some(shared::Header {
+                end: all,
+                body: all,
+            }));
             self.declare(start, "function", &name);
         }
         Some(())
+    }
+
+    /// The header of a routine whose body is next. `clauses` is whether its
+    /// other clauses can still be, and `typed` whether it has its type.
+    fn body_ahead(&self, clauses: bool, typed: bool) -> Option<shared::Header> {
+        const STARTS: &[&str] = &[
+            "BEGIN", "DECLARE", "IF", "CASE", "WHILE", "LOOP", "REPEAT", "RETURN",
+        ];
+        const OPTIONS: &[&str] = &["OWNER", "CALLER", "RESTRICTED"];
+        let next = self.tok(0)?;
+        let end = self.base + next.start;
+        let connected = self.is(0, "AS") || self.spec.procedural && self.is(0, "IS");
+        if clauses && connected {
+            // EXECUTE AS OWNER
+            let body = self.tok(1).filter(|_| !self.any(1, OPTIONS))?;
+            if shared::plain_literal(self.bytes(body)) {
+                return Some(shared::Header::LINE);
+            }
+            return Some(shared::Header {
+                end,
+                body: self.base + body.start,
+            });
+        }
+        // HPL/SQL: RETURN can also name the type.
+        let names = self.spec.procedural && self.is(0, "RETURN") && !typed;
+        (!clauses || self.any(0, STARTS) && !names).then_some(shared::Header { end, body: end })
     }
 
     // RETURNS int NOT NULL, RETURNS TABLE (a int) and RETURNS TABLE<a INT64>

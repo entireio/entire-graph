@@ -193,6 +193,8 @@ fn statement(doc: &mut Doc, a: usize, b: usize) -> bool {
         let body = (at..b).find_map(|i| doc.eat(i, "BEGIN ATOMIC"));
         if let Some((name, body)) = doc.name(at).filter(|n| doc.open(n.end, b)).zip(body) {
             doc.declare("function", a, b, &name);
+            // Before BEGIN ATOMIC
+            doc.sign(name.end, body - 2, b);
             doc.erase(a, b + 1);
             doc.body(body, b - 1);
         }

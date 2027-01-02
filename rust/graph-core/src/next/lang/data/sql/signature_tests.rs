@@ -164,6 +164,81 @@ fn an_index_is_signed_with_all_its_lines() {
     }
 }
 
+/// Another return type or parameter changes the signature, whichever line it
+/// is on. Each statement is in the dialect of its folder.
+fn routine(directory: &str, sql: &str, expected: &str) {
+    if crate::next::use_family("SQL") {
+        assert_eq!(signatures(directory, sql), [expected], "{directory}: {sql}");
+    }
+}
+
+const RETURN: &str = "CREATE FUNCTION s.f(\n  a INT,\n  b INT\n)\nRETURNS BIGINT\nRETURN a;\n";
+const SIGNED: &str = "CREATE FUNCTION s.f( a INT, b INT ) RETURNS BIGINT";
+
+#[test]
+fn databricks_hive_and_trino_sign_a_function_with_its_whole_header() {
+    for directory in ["databricks", "hive", "trino"] {
+        routine(directory, RETURN, SIGNED);
+    }
+    for directory in ["hive", "trino"] {
+        let sql = "CREATE FUNCTION s.f(a INT)\nRETURNS INT\nBEGIN\n  RETURN a;\nEND;\n";
+        routine(directory, sql, "CREATE FUNCTION s.f(a INT) RETURNS INT");
+    }
+    let sql = "CREATE FUNCTION s.f(a INT)\nRETURNS TABLE (x INT)\nRETURN SELECT a;\n";
+    let expected = "CREATE FUNCTION s.f(a INT) RETURNS TABLE (x INT)";
+    routine("databricks", sql, expected);
+}
+
+#[test]
+fn bigquery_snowflake_and_redshift_sign_a_function_with_its_whole_header() {
+    for (sql, expected) in [
+        (
+            "CREATE FUNCTION s.f(a INT64)\nRETURNS INT64\nAS (a + 1);\n",
+            "CREATE FUNCTION s.f(a INT64) RETURNS INT64",
+        ),
+        (
+            "CREATE FUNCTION s.f(a INT64)\nRETURNS INT64\nLANGUAGE js\nAS \"\"\"\n  return a;\n\"\"\";\n",
+            "CREATE FUNCTION s.f(a INT64) RETURNS INT64 LANGUAGE js",
+        ),
+        (
+            "CREATE PROCEDURE s.p(\n  a INT64)\nBEGIN\n  SELECT 1;\nEND;\n",
+            "CREATE PROCEDURE s.p( a INT64)",
+        ),
+    ] {
+        routine("bigquery", sql, expected);
+    }
+    let sql = "CREATE FUNCTION s.f(a INT)\nRETURNS INT\nLANGUAGE SQL\nAS 'SELECT ''x''';\n";
+    for directory in ["snowflake", "redshift"] {
+        routine(directory, sql, "CREATE FUNCTION s.f(a INT) RETURNS INT LANGUAGE SQL");
+    }
+    let sql = "CREATE FUNCTION s.f(a INT)\nRETURNS INT\nLANGUAGE JAVA\nHANDLER = 'A.b'\nIMPORTS = ('@s/a.jar');\n";
+    let expected =
+        "CREATE FUNCTION s.f(a INT) RETURNS INT LANGUAGE JAVA HANDLER = 'A.b' IMPORTS = ('@s/a.jar')";
+    routine("snowflake", sql, expected);
+    // The production route signs a body in dollars like this too.
+    let sql = "CREATE FUNCTION s.f(a INT)\nRETURNS INT\nLANGUAGE SQL\nAS $$ SELECT a $$;\n";
+    for directory in ["snowflake", "redshift"] {
+        routine(directory, sql, "CREATE FUNCTION s.f(a INT)");
+    }
+}
+
+#[test]
+fn db2_teradata_and_cockroachdb_sign_a_function_with_its_whole_header() {
+    for directory in ["db2", "teradata"] {
+        routine(directory, RETURN, SIGNED);
+        let sql = "CREATE PROCEDURE s.p(\n  IN a INT)\nBEGIN\n  SET a = 1;\nEND;\n";
+        routine(directory, sql, "CREATE PROCEDURE s.p( IN a INT)");
+    }
+    let sql = "CREATE FUNCTION s.f(a INT)\nRETURNS INT\nEXTERNAL NAME 'x!y'\nLANGUAGE C;\n";
+    let expected = "CREATE FUNCTION s.f(a INT) RETURNS INT EXTERNAL NAME 'x!y' LANGUAGE C";
+    routine("db2", sql, expected);
+    let sql = "CREATE FUNCTION s.f(a INT)\nRETURNS INT\nLANGUAGE SQL\nBEGIN ATOMIC\n  SELECT a;\nEND;\n";
+    let expected = "CREATE FUNCTION s.f(a INT) RETURNS INT LANGUAGE SQL";
+    for directory in ["db2", "cockroachdb"] {
+        routine(directory, sql, expected);
+    }
+}
+
 /// The calls and flows of one file.
 fn relations(path: &str, sql: &str) -> Vec<String> {
     let mut inv = Inventory {

@@ -325,6 +325,11 @@ pub(super) struct Header {
     pub body: usize,
 }
 
+impl Header {
+    /// The signature stays the first line.
+    pub const LINE: Self = Self { end: 0, body: 0 };
+}
+
 /// Sign a routine with its whole header, as where the grammar reads it: another
 /// return type changes the signature, whichever line it is on. A body that
 /// starts on the first line stays in the signature.
