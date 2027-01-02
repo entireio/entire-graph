@@ -146,14 +146,18 @@ pub(crate) fn resolve(
         };
         let args = node.field(b"arguments");
         for child in node.children().into_iter().rev() {
-            let context =
-                if node.ty() != b"call" || args.is_some_and(|a| a.start() == child.start()) {
-                    inner
-                } else if matches!(child.ty(), b"block" | b"do_block") {
-                    literals::block_context(node, src)
-                } else {
-                    used
-                };
+            let context = if node.ty() != b"call" {
+                inner
+            } else if args.is_some_and(|a| a.start() == child.start()) {
+                if sql && literals::query_arguments(node, child, src, inner, &mut stack) {
+                    continue;
+                }
+                inner
+            } else if matches!(child.ty(), b"block" | b"do_block") {
+                literals::block_context(node, src)
+            } else {
+                used
+            };
             stack.push((child, context));
         }
     }

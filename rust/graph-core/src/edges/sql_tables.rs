@@ -685,6 +685,67 @@ end"#,
     }
 
     #[test]
+    fn ruby_statement_arguments_exclude_bound_values_and_options() {
+        let schema =
+            "CREATE TABLE audit(id int); CREATE TABLE users(id int); CREATE TABLE books(id int);";
+        for (call, expected) in [
+            (
+                r#"conn.exec_params("INSERT INTO audit(body) VALUES ($1)", ["SELECT * FROM users"])"#,
+                "audit",
+            ),
+            (
+                r#"db.exec_query("SELECT * FROM books", "SELECT * FROM users", [{sql: "SELECT * FROM users"}])"#,
+                "books",
+            ),
+            (
+                r#"db.execute("SELECT * FROM books", {params: [{query: "SELECT * FROM users"}]})"#,
+                "books",
+            ),
+            (
+                r#"db.execute(sql: "SELECT * FROM books", params: {sql: "SELECT * FROM users"})"#,
+                "books",
+            ),
+            (
+                r#"find_by_sql(["SELECT * FROM books WHERE id = ?", "SELECT * FROM users"])"#,
+                "books",
+            ),
+            (
+                r#"conn.prepare("SELECT * FROM users", "SELECT * FROM books")"#,
+                "books",
+            ),
+            (r#"conn.prepare("SELECT * FROM books")"#, "books"),
+            (
+                r#"conn.exec_prepared("SELECT * FROM users", [db.select_value("SELECT id FROM books")])"#,
+                "books",
+            ),
+            (
+                r#"db.update("UPDATE books SET id = ?", "SELECT * FROM users")"#,
+                "books",
+            ),
+            (
+                r#"db.select_all(stmt, "SELECT * FROM users", [db.execute("SELECT * FROM books")])"#,
+                "books",
+            ),
+            (
+                r#"conn.exec_params(<<~SQL, [<<~VALUE])
+SELECT * FROM books
+SQL
+SELECT * FROM users
+VALUE"#,
+                "books",
+            ),
+        ] {
+            let src = format!("class Reader\n  def run(stmt)\n    {call}\n  end\nend");
+            let rows = dependencies(true, &[("schema.sql", schema), ("reader.rb", &src)]);
+            assert_eq!(rows.len(), 1, "{call}");
+            assert!(
+                rows[0].to_id.ends_with(&format!(":table:{expected}")),
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
     fn ruby_matcher_text_is_distinct_from_evaluated_queries() {
         let rows = dependencies(
             true,

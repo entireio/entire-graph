@@ -13,6 +13,8 @@ pub(super) enum Use {
     Verb,
     /// A message, a label, documentation or an expected text.
     Prose,
+    /// A statement name, bind value or option, including nested containers.
+    Data,
 }
 
 struct Literal {
@@ -345,6 +347,11 @@ fn called(name: &str, outer: Use) -> Use {
         return Use::Prose;
     }
     match name {
+        "exec_prepared"
+        | "execute_prepared"
+        | "async_exec_prepared"
+        | "sync_exec_prepared"
+        | "send_query_prepared" => return Use::Data,
         // These hand the text on to whatever takes their result.
         "format" | "sprintf" | "strip" | "squish" | "join" | "concat" | "to_s" | "replace"
         | "freeze" => return outer,
@@ -377,11 +384,74 @@ fn called(name: &str, outer: Use) -> Use {
     {
         return Use::Prose;
     }
-    if outer == Use::Prose {
-        Use::Prose
+    if matches!(outer, Use::Prose | Use::Data) {
+        outer
     } else {
         Use::Unknown
     }
+}
+
+/// A query call consumes one statement. Other arguments may contain calls
+/// of their own, so keep visiting them in source order with a data context.
+pub(super) fn query_arguments(
+    call: Node,
+    args: Node,
+    src: &[u8],
+    used: Use,
+    stack: &mut Vec<(Node, Use)>,
+) -> bool {
+    if !matches!(used, Use::Query | Use::Verb) || args.ty() != b"argument_list" {
+        return false;
+    }
+    let children = args.children();
+    let mut values = children.iter().copied().filter(|n| !comment(*n));
+    let first = values.next();
+    let query = if first.is_some_and(|n| n.ty() == b"pair") {
+        // Only direct keywords can supply the statement. A key called
+        // sql inside a bind hash is still data.
+        first.into_iter().chain(values).find(|n| {
+            n.field(b"key").is_some_and(|k| {
+                k.ty() == b"hash_key_symbol"
+                    && matches!(k.text(src), b"sql" | b"query" | b"statement" | b"stmt")
+            })
+        })
+    } else if call.field(b"method").is_some_and(|m| {
+        matches!(
+            m.text(src),
+            b"prepare" | b"send_prepare" | b"async_prepare" | b"sync_prepare"
+        )
+    }) {
+        // Named preparation takes (name, statement), anonymous preparation
+        // takes (statement) with optional keyword options.
+        values.next().filter(|n| n.ty() != b"pair").or(first)
+    } else {
+        first
+    };
+    for arg in children.into_iter().rev() {
+        let role = if query.is_some_and(|q| q.start() == arg.start()) {
+            used
+        } else {
+            Use::Data
+        };
+        if arg.ty() == b"array" && role != Use::Data {
+            // In a template array only the first element is SQL.
+            let parts = arg.children();
+            let template = parts.iter().find(|v| !comment(**v)).map(|v| v.start());
+            for part in parts.into_iter().rev() {
+                stack.push((
+                    part,
+                    if Some(part.start()) == template && !matches!(part.ty(), b"array" | b"hash") {
+                        role
+                    } else {
+                        Use::Data
+                    },
+                ));
+            }
+        } else {
+            stack.push((arg, if arg.ty() == b"hash" { Use::Data } else { role }));
+        }
+    }
+    true
 }
 
 /// What a variable, key or parameter of this name holds.
@@ -438,6 +508,7 @@ pub(super) fn context(node: Node, src: &[u8], outer: Use) -> Use {
                 called(&m.text_str(src).to_ascii_lowercase(), outer)
             }
         }),
+        _ if outer == Use::Data => Use::Data,
         b"assignment" => node.field(b"left").map_or(outer, |n| {
             named(&n.text_str(src).to_ascii_lowercase(), outer)
         }),
@@ -480,7 +551,7 @@ fn record(out: Text, used: Use, created: &mut Vec<(usize, Vec<String>)>, links: 
                 || !(letters.next().is_some_and(char::is_uppercase)
                     && letters.next().is_some_and(char::is_lowercase))
         }
-        Use::Prose => false,
+        Use::Prose | Use::Data => false,
     };
     if !accepted {
         return;
@@ -514,14 +585,23 @@ pub(super) fn expression(
     let mut nested = Vec::new();
     for part in operands(node, src) {
         if let Some(span) = bounds(part, src) {
-            if used != Use::Prose {
+            if !matches!(used, Use::Prose | Use::Data) {
                 append(part, src, span, false, &mut out);
             }
             nested.extend(
                 part.children()
                     .into_iter()
                     .filter(|c| c.ty() == b"interpolation")
-                    .map(|n| (n, Use::Unknown)),
+                    .map(|n| {
+                        (
+                            n,
+                            if used == Use::Data {
+                                used
+                            } else {
+                                Use::Unknown
+                            },
+                        )
+                    }),
             );
         } else {
             out.hole(part.start());
@@ -529,7 +609,7 @@ pub(super) fn expression(
         }
     }
     stack.extend(nested.into_iter().rev());
-    if used != Use::Prose {
+    if !matches!(used, Use::Prose | Use::Data) {
         record(out, used, created, links);
     }
     true
@@ -543,7 +623,7 @@ pub(super) fn heredoc(
     created: &mut Vec<(usize, Vec<String>)>,
     links: &mut Vec<Site>,
 ) {
-    if used == Use::Prose {
+    if matches!(used, Use::Prose | Use::Data) {
         return;
     }
     let label = open.text(src);

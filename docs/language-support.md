@@ -629,8 +629,10 @@ For example, `"Users"` and `users` are distinct, while `USERS` and
 A local table creation hides later reads of the same qualified name in
 that declaration. Lazy messages from a logger or a tagged logger add
 no links. Queries inside tracing blocks, error handlers and test bodies
-still count. Production queries and mappings cannot use test-only
-declarations.
+still count. The reader distinguishes a statement from its name, bind
+values and options. In a query template array, only the first element is
+the statement. An executed query nested in a bind value still counts.
+Production queries and mappings cannot use test-only declarations.
 
 Ruby `fetch` needs a client receiver and a path or URL for `HTTP_CALLS`.
 The resolver recognizes client names, constructors, local aliases and

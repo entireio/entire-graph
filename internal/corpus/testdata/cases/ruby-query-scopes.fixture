@@ -72,3 +72,30 @@ class Writes
     db.execute("UPDATE authors SET id = 1 FROM recent AS authors")
   end
 end
+file "arguments.rb" 544
+class Arguments
+  def write
+    conn.exec_params("INSERT INTO authors(id) VALUES ($1)", ["SELECT * FROM recent"])
+  end
+  def template
+    find_by_sql(["SELECT * FROM app.books WHERE id = ?", "SELECT * FROM authors"])
+  end
+  def nested
+    db.exec_query("SELECT * FROM listed", "SELECT * FROM authors",
+                  [{sql: "SELECT * FROM recent", id: db.select_value("SELECT id FROM app.books")}])
+  end
+  def options(stmt)
+    db.execute(stmt, params: {query: ["SELECT * FROM authors"]})
+    db.execute("SELECT * FROM trials")
+  end
+end
+
+file "schema_test.sql" 29
+CREATE TABLE trials(id int);
+
+file "test/reader_test.rb" 113
+class ReadTest
+  test "lookup" do
+    db.exec_params("SELECT * FROM trials", ["SELECT * FROM authors"])
+  end
+end
