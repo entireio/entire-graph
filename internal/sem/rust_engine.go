@@ -201,6 +201,8 @@ const (
 	rustProviderMode = "--provider-v2"
 	rustParseMode    = "--parse-v2"
 	rustMVerdictMode = "--m-verdict-v1"
+	// rustSQLContextMode exists only in the companion's data route.
+	rustSQLContextMode = "--sql-context-v1"
 )
 
 // rustCommand is the only launcher for the absolute executable selected by

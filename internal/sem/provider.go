@@ -431,7 +431,10 @@ type FileRecord struct {
 	Blob       string `json:"blob"`
 	Language   string `json:"language,omitempty"`
 	Bytes      int    `json:"bytes"`
-	Lines      int    `json:"-"`
+	// Dialect is the SQL dialect the file was read as, on positive evidence
+	// only. Only an engine route that detects dialects sets it.
+	Dialect string `json:"dialect,omitempty"`
+	Lines   int    `json:"-"`
 	// ByteOrderMarked records that the file on disk starts with a UTF-16 or
 	// UTF-32 byte-order mark, whose terms Git grep cannot match in its bytes.
 	// Search caches carry it, so a warm query needs no scan to find them.
@@ -1379,6 +1382,8 @@ type sourceContext struct {
 	// The companion's language for each .m file (m_verdict.go); nil when
 	// the listing holds none or the companion could not decide.
 	mVerdicts map[string]mVerdict
+	// sql is set when paths holds only part of listing.
+	sql *sqlContext
 	// listing is the full policy-filtered listing, before OnlyFiles narrows
 	// paths.
 	listing []string
@@ -1966,6 +1971,17 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			verdicts = mFallbackVerdicts(listing)
 		}
 		sc.mVerdicts = verdicts
+		if len(sc.paths) < len(sc.listing) && nextSelected("data") && slices.ContainsFunc(sc.paths, sqlContextPath) {
+			known, err := listedSQLContext(ctx, engine, listing, sc.paths, cancellableRead)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				sc.warnings = append(sc.warnings, sqlContextWarning(err))
+				known = nil
+			}
+			sc.sql = known
+		}
 		if sc.extraction != nil {
 			sc.extraction.mVerdicts = verdicts
 		}
@@ -31756,11 +31772,16 @@ func directTypeBodyLines(lines []string, symbol SymbolRecord, fileSymbols []Symb
 // E_TEMPLATE belongs here for the same reason: a YAML template, such as a Helm
 // chart template, is not YAML until rendered, and the graph does not render it,
 // so there is nothing in it to understand.
+// UnsupportedDialectCode names a dialect whose syntax the graph does not claim
+// to read yet. The file is not broken, so it must not count like one that is;
+// the facts it yields anyway stay in the graph.
 var intentionalSkipFailureCodes = map[string]bool{
 	"E_FILE_TOO_LARGE": true,
 	"E_MINIFIED":       true,
 	"E_BINARY":         true,
 	"E_TEMPLATE":       true,
+
+	UnsupportedDialectCode: true,
 }
 
 // completenessLevel takes unique flagged source files and eligible source files.

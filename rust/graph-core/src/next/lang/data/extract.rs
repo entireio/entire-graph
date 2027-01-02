@@ -10,13 +10,16 @@ pub(super) const SQL: Backend = Backend::new(
             ..Stages::DEFAULT
         },
         prepare: |i| {
+            let detected = i.sql.unwrap_or_else(|| syntax::sql::detect(i.path, i.src));
             let syntax::sql::Prepared {
                 masked,
                 mut ddl,
                 invalid_hint,
                 tree,
-            } = syntax::sql::prepare(i.src);
-            let path = i.path;
+                tags,
+                ..
+            } = syntax::sql::prepare_file(i.path, i.src, detected);
+            let (path, src) = (i.path, i.src);
             let mut parsed = i.prepared(masked, tree, false, false);
             if let Some(at) = invalid_hint.filter(|_| parsed.failures.is_empty()) {
                 parsed.failures.push(syntax::diagnostic(
@@ -25,6 +28,12 @@ pub(super) const SQL: Backend = Backend::new(
                     format!("invalid index hint at byte {at}"),
                 ));
             }
+            syntax::sql::explain_tags(&tags, src, &mut parsed.failures);
+            syntax::sql::name_unhandled_dialect(detected, &mut parsed.failures);
+            parsed.sql = Some(detected);
+            parsed
+                .entities
+                .retain(|e| !syntax::sql::generated_name(&e.name));
             parsed.entities.append(&mut ddl);
             parsed
                 .entities

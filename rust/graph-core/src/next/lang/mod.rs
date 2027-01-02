@@ -50,6 +50,7 @@ impl TreeReader {
         src: &[u8],
         mode: ParseMode,
         keep: Option<&mut Option<Tree>>,
+        sql: Option<super::SqlDetected>,
     ) -> Parsed {
         let calls = super::call_sites::Rules::for_language(language);
         if mode == ParseMode::Exclusions
@@ -65,6 +66,7 @@ impl TreeReader {
             src,
             mode,
             keep,
+            sql,
         })
     }
 }
@@ -76,6 +78,8 @@ struct Input<'a, 'tree> {
     src: &'a [u8],
     mode: ParseMode,
     keep: Option<&'tree mut Option<Tree>>,
+    /// What was decided for a SQL file. None reads it by its own evidence.
+    sql: Option<super::SqlDetected>,
 }
 
 impl<'a> Input<'a, '_> {
@@ -203,9 +207,18 @@ impl Backend {
         self.with_tree(hook)
     }
 
-    fn read(&self, f: &File, mode: ParseMode, keep: Option<&mut Option<Tree>>) -> Extracted {
+    fn read(&self, f: &File, mode: ParseMode, mut keep: Option<&mut Option<Tree>>) -> Extracted {
         let parsed = match self.extract {
-            Extract::Tree(reader) => reader.read(&f.language, &f.path, &f.content, mode, keep),
+            Extract::Tree(reader) if reader.language == Language::Sql => {
+                super::sql_fallback::read(f, |detected, retain| {
+                    let keep = keep.as_deref_mut().filter(|_| retain);
+                    let sql = Some(detected);
+                    reader.read(&f.language, &f.path, &f.content, mode, keep, sql)
+                })
+            }
+            Extract::Tree(reader) => {
+                reader.read(&f.language, &f.path, &f.content, mode, keep, None)
+            }
             Extract::Text(parse) => parse(&f.path, &f.content),
             Extract::File(parse) => parse(f),
             Extract::Component(parse) => {
@@ -292,7 +305,7 @@ pub(super) fn view(
     keep: Option<&mut Option<Tree>>,
 ) -> Option<Parsed> {
     match lookup(language)?.1.extract {
-        Extract::Tree(reader) => Some(reader.read(language, path, src, mode, keep)),
+        Extract::Tree(reader) => Some(reader.read(language, path, src, mode, keep, None)),
         Extract::Text(parse) => Some(parse(path, src)),
         _ => None,
     }

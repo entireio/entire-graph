@@ -187,12 +187,12 @@ pub(super) fn schema(
 #[test]
 fn sqlite_bare_columns_preserve_following_views_and_reject_empty_slots() {
     let src = b"CREATE TABLE t1(a,b,\n c); CREATE VIEW v AS SELECT * FROM t1;";
-    let p = super::prepare(src);
+    let p = super::prepare(src, SqlDialect::Generic);
     assert!(clean_tree(&p.masked).is_some());
     assert_eq!(&p.masked[23..], &src[23..]);
     assert_eq!(p.masked[20], b'\n');
     let bad = b"CREATE TABLE bad(a,,b);";
-    assert_eq!(super::prepare(bad).masked, bad);
+    assert_eq!(super::prepare(bad, SqlDialect::Generic).masked, bad);
 }
 
 #[test]
@@ -203,7 +203,7 @@ CREATE TRIGGER track AFTER INSERT ON items BEGIN
   INSERT INTO audit VALUES ('; END;');
 END;
 CREATE VIEW saved AS SELECT id FROM audit;"#;
-    let p = super::prepare(src);
+    let p = super::prepare(src, SqlDialect::Generic);
     assert_eq!(p.ddl.len(), 1);
     assert_eq!(
         (
@@ -217,7 +217,7 @@ CREATE VIEW saved AS SELECT id FROM audit;"#;
     let s = std::str::from_utf8(&p.masked).expect("SQL");
     assert!(s.contains("UPDATE audit") && s.contains("CREATE VIEW saved"));
     assert!(
-        super::prepare(b"CREATE TRIGGER broken AFTER INSERT ON items BEGIN UPDATE a SET b=1;")
+        super::prepare(b"CREATE TRIGGER broken AFTER INSERT ON items BEGIN UPDATE a SET b=1;", SqlDialect::Generic)
             .ddl
             .is_empty()
     );
@@ -230,7 +230,7 @@ fn sqlite_column_update_trigger_preserves_foreign_key_actions() {
 CREATE TRIGGER main.save BEFORE UPDATE OF a, b ON "child" FOR EACH ROW BEGIN
     INSERT INTO history VALUES (new.a, new.b);
 END;"#;
-    let p = super::prepare(src);
+    let p = super::prepare(src, SqlDialect::Generic);
     assert_eq!(p.ddl[0].name, "save");
     assert!(clean_tree(&p.masked).is_some());
     assert!(String::from_utf8_lossy(&p.masked).contains("ON UPDATE CASCADE"));
@@ -240,13 +240,13 @@ END;"#;
 fn sqlite_single_bare_column_keeps_declaration_and_following_dml() {
     let src =
         b"CREATE TABLE first(x);\nCREATE TABLE second(y);\nINSERT INTO second SELECT x FROM first;";
-    let p = super::prepare(src);
+    let p = super::prepare(src, SqlDialect::Generic);
     assert_eq!(p.ddl.len(), 2);
     assert_eq!(p.ddl[0].signature, "CREATE TABLE first(x)");
     assert_eq!((p.ddl[1].name.as_str(), p.ddl[1].start_line), ("second", 2));
     assert!(clean_tree(&p.masked).is_some());
     assert!(String::from_utf8_lossy(&p.masked).contains("SELECT x FROM first"));
-    assert!(super::prepare(b"CREATE TABLE broken(x) bogus;")
+    assert!(super::prepare(b"CREATE TABLE broken(x) bogus;", SqlDialect::Generic)
         .ddl
         .is_empty());
 }
@@ -259,7 +259,7 @@ fn sqlite_mixed_column_types_preserve_other_constraints() {
         "CREATE TABLE c(id PRIMARY KEY, x);",
     ] {
         assert!(
-            clean_tree(&super::prepare(source.as_bytes()).masked).is_some(),
+            clean_tree(&super::prepare(source.as_bytes(), SqlDialect::Generic).masked).is_some(),
             "{source}"
         );
     }

@@ -50,6 +50,8 @@ type rustSource struct {
 	// Decided marks a .m file whose language the repository or folder
 	// decided: the companion applies no content rule to it.
 	Decided bool `json:"decided,omitempty"`
+	// SQL is set for a SQL file of a request that holds part of a tree.
+	SQL *rustSQLSurroundings `json:"sql,omitempty"`
 }
 
 func (p *rustProvider) close() {
@@ -246,6 +248,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			if r.file != nil {
 				r.language, src.Decided = mSourceLanguage(r, sc.mVerdicts)
 				src.ID, src.Language = rustWirePath(r.file.ID), r.language
+				src.SQL = sc.sql.focused(r.path, r.language)
 				src.ImportExtension = aliases.importAlias(r.path)
 				p.count++
 			}
@@ -455,6 +458,8 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 				VueMetadata  bool `json:"vue_metadata"`
 				Skipped      bool
 				Unclassified bool
+				Dialect      string
+				Reread       bool
 				Count        *int
 			}
 			if err := p.decode(ctx, &f); err != nil {
@@ -475,6 +480,14 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 				return fmt.Errorf("unexpected Rust provider file for %q", r.path)
 			}
 			r.file.Language, r.language = f.Language, f.Language
+			r.file.Dialect = f.Dialect
+			if f.Reread && r.reused {
+				// What surrounds the file changed how it is read.
+				r.reused = false
+				if p.extraction != nil {
+					p.extraction.reread(r.path)
+				}
+			}
 			var rows bytes.Buffer
 			encoder := json.NewEncoder(&rows)
 			cacheable := p.extraction != nil && r.parsed && !r.reused

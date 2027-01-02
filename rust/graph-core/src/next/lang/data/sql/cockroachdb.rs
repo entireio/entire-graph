@@ -243,7 +243,7 @@ fn index_hints_and_locality_are_hidden() {
         // The last name stays as an alias to keep the statement's range.
         ("SELECT * FROM a@by_id;", "SELECT * FROM a by_id;"),
     ] {
-        let p = super::prepare(sql.as_bytes());
+        let p = super::prepare(sql.as_bytes(), SqlDialect::Generic);
         assert_eq!(String::from_utf8_lossy(&p.masked), expected);
         assert_eq!(p.invalid_hint, None);
         assert!(clean_tree(&p.masked).is_some(), "{sql}");
@@ -252,10 +252,10 @@ fn index_hints_and_locality_are_hidden() {
 
 #[test]
 fn hint_without_an_index_is_invalid() {
-    let p = super::prepare(b"SELECT * FROM a@ WHERE id = 1;");
+    let p = super::prepare(b"SELECT * FROM a@ WHERE id = 1;", SqlDialect::Generic);
     assert_eq!(p.invalid_hint, Some(15));
     assert_invalid("SELECT * FROM a@ WHERE id = 1;");
     // FROM in a function argument does not introduce a table.
-    let p = super::prepare(b"SELECT 1; extract(day FROM a@b);");
+    let p = super::prepare(b"SELECT 1; extract(day FROM a@b);", SqlDialect::Generic);
     assert_eq!(p.invalid_hint, None);
 }

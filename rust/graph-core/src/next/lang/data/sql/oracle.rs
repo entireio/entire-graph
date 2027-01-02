@@ -180,7 +180,7 @@ fn package_range_includes_end_but_not_the_slash() {
 #[test]
 fn sized_varchar2_is_a_column_type_only() {
     let sql = b"CREATE TABLE varchar2 (varchar2 VARCHAR2(50), \"b\" varchar2 (9));";
-    let p = super::prepare(sql);
+    let p = super::prepare(sql, SqlDialect::Generic);
     assert_eq!(
         String::from_utf8_lossy(&p.masked),
         "CREATE TABLE varchar2 (varchar2 varchar (50), \"b\" varchar  (9));"
