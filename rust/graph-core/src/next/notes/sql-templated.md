@@ -210,9 +210,9 @@ Every scan over a file takes a number of steps that is linear in its size, also
 when each of its tags is broken. Two limits make that so, and only damaged
 templates reach them:
 
-- A string may reach over the tags after it. `tag_end` has eight steps for each
-  byte of the text. After that a tag ends at the next one at the latest and is
-  reported as not closed.
+- A string may reach over the tags after it, and each of them is then read on
+  its own. `jinja::Endings` keeps what follows each closed string and bracket,
+  so this has no limit, and damage does not change how a later tag is read.
 - The arguments of a call are read for 4096 bytes, strings included.
 
 `hostile_templates_take_linear_steps` counts the steps at two sizes. A new scan
