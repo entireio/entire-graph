@@ -43,9 +43,11 @@ undetermined file gets (`RULES`) are unchanged.
 - The masked file is blank, with `)` at the start of each error. The parse error
   therefore has the right line.
 
-A parse error never removes a symbol or relation that the reader found. The
-exception is a batch that starts with a misspelled keyword: `SELCT 1` is an
-error, not a call of a procedure `SELCT`.
+A parse error never removes a symbol or relation that the reader found, with two
+exceptions. A batch that starts with a misspelled keyword is an error: `SELCT 1`
+calls no procedure `SELCT`. And where `GO` is missing after a procedure or
+trigger, the tables and indexes that follow count as a part of its body, which
+is valid T-SQL, so they are no symbols.
 
 ## Constructs
 
@@ -186,6 +188,17 @@ are `function`. This is what PostgreSQL files yield.
   runs.
 - A module ends with its batch. Without `GO` it ends at the next module, which
   SQL Server would reject: these must be first in their batch (D `create-view`).
+- Without `GO`, a view or function also ends at a statement that it cannot hold.
+  That is an error, and what follows is read as a part of the script, so a table
+  there is a symbol. A view is one query (S `viewStatementBody`), so every
+  statement but a query ends it. A second query can be a damaged part of the view
+  and stays in it. S accepts any `statement` in a function. D `create-function`
+  lists the valid ones, and those that define or administer objects are not among
+  them (`NOT_IN_FUNCTION` in `sqlserver_reader.rs`): `CREATE`, `ALTER`, `DROP`,
+  `TRUNCATE`, `GRANT`, `USE`, `BACKUP`, `DBCC` and similar. `PRINT`, `TRY` and
+  other invalid flow or data changes are reported by SQL Server too, but stay a
+  part of the function here. A module with an `EXTERNAL NAME` has no body, so it
+  ends at once.
 - The shared linker binds names, as `sql-qualified-names.md` describes: without
   case, with `dbo` as the default schema, and by the end of a longer name. So
   `other.dbo.t` reaches `dbo.t`, whatever database `USE` selects.

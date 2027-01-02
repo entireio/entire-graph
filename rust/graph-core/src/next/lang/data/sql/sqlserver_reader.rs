@@ -153,6 +153,35 @@ const START: &[&str] = &[
     "setuser",
 ];
 
+// Statements that define or administer objects. SQL Server parses them in the
+// body of a function, but allows none there.
+const NOT_IN_FUNCTION: &[&str] = &[
+    "create",
+    "alter",
+    "drop",
+    "truncate",
+    "add",
+    "enable",
+    "disable",
+    "rename",
+    "grant",
+    "revoke",
+    "deny",
+    "use",
+    "backup",
+    "restore",
+    "dump",
+    "load",
+    "bulk",
+    "copy",
+    "dbcc",
+    "kill",
+    "checkpoint",
+    "reconfigure",
+    "shutdown",
+    "setuser",
+];
+
 // What can follow common table expressions.
 const MAIN: &[&str] = &["select", "insert", "update", "delete", "merge", "from"];
 
@@ -752,6 +781,18 @@ impl<'a> Script<'a> {
             && !self.punct(i + 2, b':')
     }
 
+    /// Whether the statement at `i` cannot be a part of the view or function
+    /// before it. A view is one query, so a second query may be a damaged part
+    /// of it, but no other statement is.
+    fn leaves_module(&self, i: usize, view: bool) -> bool {
+        self.starts(i)
+            && if view {
+                !self.any(i, &["select", "with", "else", "end"]) && !self.label(i)
+            } else {
+                self.any(i, NOT_IN_FUNCTION) && !self.label(i)
+            }
+    }
+
     /// Read `CREATE|ALTER PROCEDURE|FUNCTION|TRIGGER|VIEW`. Returns the module
     /// and the first token of its body, or `None` if this begins another
     /// statement. The span is complete once the body has been read.
@@ -894,6 +935,9 @@ impl<'a> Script<'a> {
                 let external = body > 0 && self.is(body - 1, "as");
                 let external = !external && (i..body).any(|k| self.is(k, "external"));
                 if external {
+                    // The module has no body that could hold what follows.
+                    self.close(body.min(end));
+                    (view, in_module, in_function) = (false, false, false);
                     finished = true;
                 } else if body >= end {
                     self.error(end, end);
@@ -903,6 +947,15 @@ impl<'a> Script<'a> {
                 }
                 i = body;
                 continue;
+            }
+            // Without GO, a statement that the view or function cannot hold ends
+            // it. SQL Server rejects that, but a table stays a table.
+            if (view || in_function) && self.leaves_module(i, view) {
+                self.errors.push(self.toks[i].start);
+                self.unfinished(&mut flow);
+                self.close(i);
+                (view, in_module, in_function) = (false, false, false);
+                finished = false;
             }
             // Nothing follows the body of a function or view.
             if finished {
