@@ -1894,6 +1894,16 @@ fn configured(src: &[u8], at: usize, rules: &Rules) -> Option<Selected> {
     Some(schemas(&src[..end], skip(&src[..end], start + 1), rules))
 }
 
+/// Whether only the session that creates this function has it.
+fn temporary(s: &Symbol) -> bool {
+    static CREATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^create\s+(?:or\s+replace\s+)?(?:temp|temporary)\s+(?:aggregate\s+)?function\b",
+        )
+    });
+    s.kind == "function" && CREATE.is_match(s.signature.as_bytes())
+}
+
 /// The schemas in `SET PATH`. `current` stands for the words that mean the
 /// schema in force. The system's own schemas hold nothing of the repository.
 fn search_path(
@@ -2890,12 +2900,21 @@ impl<'a> Index<'a> {
         // The last places to look are off the path, unless someone changed it.
         // A name that only they have can be the system's own just as well.
         let last_resort = certain && lists_all(rules.dialect);
-        // BigQuery: a routine or a view has to write the dataset of a function.
+        // BigQuery: a routine or a view has to write the dataset of a persistent
+        // function. No page says so of procedures, and they are read the same.
         let reached = |hits: &[&Def<'_>]| {
             let near = |d: &&Def<'_>| scopes.iter().any(|s| d.within(s, rules));
             !rules.bigquery || scopes.is_empty() || hits.iter().all(near)
         };
         let here = |d: &&Def<'_>| d.symbol.file_path == at.file;
+        // A temporary function has no dataset, so nobody can write one.
+        if rules.bigquery {
+            let own = |d: &&Def<'_>| here(d) && temporary(d.symbol);
+            let hits = narrow(free.iter().copied().filter(own).collect(), last, rules);
+            if !hits.is_empty() {
+                return done(hits, true);
+            }
+        }
         let mut other = Vec::new();
         for (i, scope) in scopes.iter().enumerate() {
             let mut hits = within(scope);

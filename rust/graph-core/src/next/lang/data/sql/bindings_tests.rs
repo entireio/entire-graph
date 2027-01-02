@@ -986,3 +986,39 @@ fn the_only_one_in_the_callers_schema_is_certain_where_a_list_helps() {
         }
     }
 }
+
+#[test]
+fn a_temporary_function_of_bigquery_has_no_dataset() {
+    let of = |create: &str| format!("{create} FUNCTION fn(x INT64) AS (x);\n");
+    let run = "CREATE FUNCTION hr.run(x INT64) AS (fn(x));\n\
+        CREATE PROCEDURE hr.load() BEGIN DECLARE i INT64; SET i = fn(1); END;\n";
+    let persistent = "CREATE FUNCTION hr.fn(x INT64) AS (2);\n";
+    let set = "SET @@dataset_id = 'x';\n";
+    for (before, to, expected) in [
+        (of("CREATE TEMP"), "fn", "exact"),
+        (of("create or replace temporary"), "fn", "exact"),
+        (of("CREATE TEMP AGGREGATE"), "fn", "exact"),
+        // It comes before a persistent one, and before the selected dataset.
+        (of("CREATE TEMP") + persistent, "fn", "exact"),
+        (set.to_owned() + &of("CREATE TEMP"), "fn", "exact"),
+        // These are persistent, and the caller has to write their dataset.
+        (of("CREATE"), "fn", "name_only"),
+        (persistent.to_owned(), "hr.fn", "name_only"),
+    ] {
+        let rows = bind(&[("bigquery/a.sql", &(before.clone() + run))], true).0;
+        for from in ["hr.run", "hr.load"] {
+            let calls = rows
+                .iter()
+                .filter(|r| r.starts_with(&format!("CALLS {from} ")));
+            let edge = format!("CALLS {from} {to} {expected}");
+            assert_eq!(calls.collect::<Vec<_>>(), [&edge], "{before}");
+        }
+    }
+    // The script of another file is another session.
+    let files = [
+        ("bigquery/a.sql", &*of("CREATE TEMP")),
+        ("bigquery/b.sql", run),
+    ];
+    let rows = bind(&files, true).0;
+    assert!(rows.iter().all(|r| !r.ends_with(" exact")), "{rows:?}");
+}

@@ -123,9 +123,11 @@ file: nothing says that both files run with the same path. Within one file a cal
   can still be a function of the system there
 - in an undetermined file it holds for steps 5 and 7, and not for step 10
 
-BigQuery has one more limit. A routine or a view has to write the dataset of a
-persistent function, so a bare call to one in another dataset is never `exact`, not
-even if the file selects that dataset.
+BigQuery has one more limit. A persistent function or a view has to write the dataset
+of a persistent function, so a bare call to one in another dataset is never `exact`,
+not even if the file selects that dataset. The page does not say so of procedures. They
+are read the same way, which is our choice. A temporary function has no dataset: a bare
+call to one of the same file is `exact`, and it comes before any persistent one.
 
 So in PostgreSQL `fn()` in `hr.caller` means `public.fn` before `hr.fn`, as
 `name_only` if both exist.
