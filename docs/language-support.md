@@ -630,7 +630,10 @@ A local table creation hides later reads of the same qualified name in
 that declaration. Lazy messages from a logger or a tagged logger add
 no links. Queries inside tracing blocks, error handlers and test bodies
 still count. The reader distinguishes a statement from its name, bind
-values and options. In a query template array, only the first element is
+values and options. A wrapper such as `run_query(conn, "SELECT * FROM users")`
+can take a connection or label before the statement. For calls with a
+known statement position, later arguments stay data even when the statement
+is dynamic. In a query template array, only the first element is
 the statement. An executed query nested in a bind value still counts.
 Production queries and mappings cannot use test-only declarations.
 

@@ -38,3 +38,10 @@ Local declarations and lazy log messages stay separate from actual database call
 - USES_TYPE Ruby:arguments.rb:method:Arguments.options -> SQL:schema_test.sql:table:trials
 + USES_TYPE Ruby:test/reader_test.rb:test:lookup -> SQL:schema_test.sql:table:trials
 - USES_TYPE Ruby:test/reader_test.rb:test:lookup -> SQL:schema.sql:table:authors
++ USES_TYPE Ruby:arguments.rb:method:Arguments.wrappers -> SQL:schema.sql:table:authors
++ USES_TYPE Ruby:arguments.rb:method:Arguments.wrappers -> SQL:schema.sql:table:app.books
++ USES_TYPE Ruby:arguments.rb:method:Arguments.wrappers -> SQL:schema.sql:view:listed
+- USES_TYPE Ruby:arguments.rb:method:Arguments.wrappers -> SQL:schema.sql:table:recent
+- USES_TYPE Ruby:arguments.rb:method:Arguments.dynamic -> SQL:schema.sql:table:authors
+- USES_TYPE Ruby:arguments.rb:method:Arguments.dynamic -> SQL:schema.sql:table:recent
+- USES_TYPE Ruby:arguments.rb:method:Arguments.dynamic -> SQL:schema.sql:view:listed

@@ -391,6 +391,91 @@ fn called(name: &str, outer: Use) -> Use {
     }
 }
 
+// A query-like name alone does not tell us the argument order. Only
+// known signatures reserve the first slot even when the SQL is dynamic.
+fn statement_first(method: &[u8]) -> bool {
+    matches!(
+        method,
+        b"query"
+            | b"send_query"
+            | b"send_query_params"
+            | b"exec"
+            | b"exec_params"
+            | b"async_exec"
+            | b"async_exec_params"
+            | b"sync_exec"
+            | b"sync_exec_params"
+            | b"execute"
+            | b"execute2"
+            | b"execute_batch"
+            | b"execute_batch2"
+            | b"exec_query"
+            | b"exec_insert"
+            | b"exec_insert_all"
+            | b"exec_delete"
+            | b"exec_update"
+            | b"internal_execute"
+            | b"internal_exec_query"
+            | b"find_by_sql"
+            | b"count_by_sql"
+            | b"async_find_by_sql"
+            | b"async_count_by_sql"
+            | b"sanitize_sql"
+            | b"sanitize_sql_array"
+            | b"raw"
+            | b"select_all"
+            | b"select_rows"
+            | b"select_one"
+            | b"select_value"
+            | b"select_values"
+    )
+}
+
+fn statement_keyword(n: Node, src: &[u8]) -> bool {
+    n.ty() == b"pair"
+        && n.field(b"key").is_some_and(|k| {
+            k.ty() == b"hash_key_symbol"
+                && matches!(k.text(src), b"sql" | b"query" | b"statement" | b"stmt")
+        })
+}
+
+// Inspect only direct arguments. A later array or hash can carry binds,
+// including SQL-looking text. Nested calls get their own context on visit.
+fn wrapper_statement(mut n: Node, src: &[u8]) -> bool {
+    loop {
+        match n.ty() {
+            b"pair" => return statement_keyword(n, src),
+            b"heredoc_beginning" => return true,
+            b"string" => {
+                return bounds(n, src).is_some_and(|span| begins(&n.text(src)[span]));
+            }
+            b"parenthesized_statements" | b"chained_string" => {
+                let Some(first) = n.children().into_iter().find(|c| !comment(*c)) else {
+                    return false;
+                };
+                n = first;
+            }
+            b"binary" if operator(n, src, b"+") => {
+                let Some(left) = n.field(b"left") else {
+                    return false;
+                };
+                n = left;
+            }
+            b"call"
+                if n.field(b"method").is_some_and(|m| {
+                    matches!(m.text(src), b"freeze" | b"strip" | b"squish" | b"to_s")
+                }) =>
+            {
+                let Some(receiver) = n.field(b"receiver") else {
+                    return false;
+                };
+                n = receiver;
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// A query call consumes one statement. Other arguments may contain calls
 /// of their own, so keep visiting them in source order with a data context.
 pub(super) fn query_arguments(
@@ -406,26 +491,31 @@ pub(super) fn query_arguments(
     let children = args.children();
     let mut values = children.iter().copied().filter(|n| !comment(*n));
     let first = values.next();
+    let method = call.field(b"method").map_or(&b""[..], |m| m.text(src));
     let query = if first.is_some_and(|n| n.ty() == b"pair") {
-        // Only direct keywords can supply the statement. A key called
-        // sql inside a bind hash is still data.
-        first.into_iter().chain(values).find(|n| {
-            n.field(b"key").is_some_and(|k| {
-                k.ty() == b"hash_key_symbol"
-                    && matches!(k.text(src), b"sql" | b"query" | b"statement" | b"stmt")
-            })
-        })
-    } else if call.field(b"method").is_some_and(|m| {
-        matches!(
-            m.text(src),
-            b"prepare" | b"send_prepare" | b"async_prepare" | b"sync_prepare"
-        )
-    }) {
+        first
+            .into_iter()
+            .chain(values)
+            .find(|n| statement_keyword(*n, src))
+    } else if matches!(
+        method,
+        b"prepare" | b"send_prepare" | b"async_prepare" | b"sync_prepare"
+    ) {
         // Named preparation takes (name, statement), anonymous preparation
         // takes (statement) with optional keyword options.
         values.next().filter(|n| n.ty() != b"pair").or(first)
+    } else if used == Use::Verb
+        || children.len() == 1
+        || statement_first(method)
+        || first.is_some_and(|n| n.ty() == b"array")
+    {
+        first
     } else {
         first
+            .into_iter()
+            .chain(values)
+            .find(|n| wrapper_statement(*n, src))
+            .or(first)
     };
     for arg in children.into_iter().rev() {
         let role = if query.is_some_and(|q| q.start() == arg.start()) {

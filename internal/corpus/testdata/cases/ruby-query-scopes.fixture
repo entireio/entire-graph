@@ -72,7 +72,7 @@ class Writes
     db.execute("UPDATE authors SET id = 1 FROM recent AS authors")
   end
 end
-file "arguments.rb" 544
+file "arguments.rb" 940
 class Arguments
   def write
     conn.exec_params("INSERT INTO authors(id) VALUES ($1)", ["SELECT * FROM recent"])
@@ -87,6 +87,15 @@ class Arguments
   def options(stmt)
     db.execute(stmt, params: {query: ["SELECT * FROM authors"]})
     db.execute("SELECT * FROM trials")
+  end
+  def wrappers(conn)
+    run_query(conn, "SELECT * FROM authors", ["SELECT * FROM recent"])
+    exec_sql(conn, "SELECT * FROM app.books")
+    run_statement("read", conn, sql: "SELECT * FROM listed", options: {query: "SELECT * FROM recent"})
+  end
+  def dynamic(stmt)
+    db.exec_query(stmt, "SELECT * FROM authors", ["SELECT * FROM recent"])
+    find_by_sql([stmt, "SELECT * FROM listed"])
   end
 end
 

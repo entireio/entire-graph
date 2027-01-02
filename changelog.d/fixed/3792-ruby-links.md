@@ -16,4 +16,6 @@ even with a syntax error elsewhere in the file. Cleanup assignments and
 loops that run at least once keep their client bindings. Expected query
 text in matchers no longer creates table dependencies. Bound values, statement
 names and query options no longer add table links. Nested query calls
-retain their own dependencies. Ruby revision 16 refreshes cached dependencies.
+retain their own dependencies. Query wrappers can take a connection
+or label before a literal statement. Ruby revision 17 refreshes cached
+dependencies.

@@ -746,6 +746,38 @@ VALUE"#,
     }
 
     #[test]
+    fn ruby_wrappers_accept_later_statements_without_promoting_binds() {
+        let schema = "CREATE TABLE users(id int); CREATE TABLE payload(id int);";
+        for call in [
+            r#"run_query(conn, "SELECT * FROM users")"#,
+            r#"exec_sql(conn, "SELECT * FROM users", ["SELECT * FROM payload"])"#,
+            r#"reader.query_rows("label", conn, ("SELECT * FROM users").freeze, "SELECT * FROM payload")"#,
+            r#"send_statement(conn, sql: "SELECT * FROM users", params: {sql: "SELECT * FROM payload"})"#,
+            r#"run_query(conn, "SELECT * FROM " + "users", [{query: "SELECT * FROM payload"}])"#,
+            r#"run_query(conn, <<~SQL, ["SELECT * FROM payload"])
+SELECT * FROM users
+SQL"#,
+            r#"run_query(conn, stmt, [db.select_rows("SELECT * FROM users"), "SELECT * FROM payload"])"#,
+        ] {
+            let src = format!("class Reader\n  def run(conn, stmt)\n    {call}\n  end\nend");
+            let rows = dependencies(true, &[("schema.sql", schema), ("reader.rb", &src)]);
+            assert_eq!(rows.len(), 1, "{call}");
+            assert!(rows[0].to_id.ends_with(":table:users"), "{call}");
+        }
+        let src = r#"class Reader
+  def read(conn, stmt)
+    conn.exec_params(stmt, ["SELECT * FROM payload"])
+    conn.execute(stmt, "SELECT * FROM payload")
+    conn.exec_query(stmt, "SELECT * FROM payload", [{query: "SELECT * FROM payload"}])
+    conn.select_all(stmt, "SELECT * FROM payload")
+    find_by_sql([stmt, "SELECT * FROM payload"])
+    run_query(conn, stmt, ["SELECT * FROM payload"])
+  end
+end"#;
+        assert!(dependencies(true, &[("schema.sql", schema), ("reader.rb", src)]).is_empty());
+    }
+
+    #[test]
     fn ruby_matcher_text_is_distinct_from_evaluated_queries() {
         let rows = dependencies(
             true,
