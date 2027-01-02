@@ -8667,3 +8667,59 @@ fn mixed(xs: &[Box<dyn Tick>], i: usize) {{ xs[loop {{ {exits} break ..; }}].tic
         ["same"]
     );
 }
+
+#[test]
+fn rust_loop_typed_self_competes_only_at_reachable_receiver_layers() {
+    let lib = b"
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::Arc;
+pub struct Item;
+impl Item { pub fn ping(&self) {} }
+pub struct Other;
+impl Other { pub fn ping(&self) {} }
+mod ext {
+    use crate::Other;
+    use std::sync::Arc as Shared;
+    pub trait Owned { fn iter(self: Box<Self>) -> std::vec::IntoIter<Other>; }
+    impl<T> Owned for Vec<T> {
+        fn iter(self: Box<Self>) -> std::vec::IntoIter<Other> { vec![].into_iter() }
+    }
+    pub trait Nested {
+        fn iter(self: &Box<Shared<Self>>) -> Vec<Other> { vec![] }
+    }
+    impl Nested for Vec<crate::Item> {}
+    pub trait Pinned {
+        fn iter(self: std::pin::Pin<&mut Self>) -> Vec<Other> { vec![] }
+    }
+    impl Pinned for Vec<crate::Item> {}
+    pub trait Borrow { fn iter(self: &Box<Self>) -> Vec<Other> { vec![] } }
+    impl Borrow for Vec<crate::Item> {}
+    pub trait Adapter { fn by_ref(self: Rc<Self>) -> Vec<Other> { vec![] } }
+    use std::rc::Rc;
+    impl Adapter for std::slice::Iter<'_, crate::Item> {}
+}
+fn boxed(xs: Box<Vec<Item>>) { use ext::Owned; for (_, x) in xs.iter().enumerate() { x.ping(); } }
+fn plain(xs: Vec<Item>) { use ext::Owned; for x in xs.iter() { x.ping(); } }
+fn explicit(xs: Box<Vec<Item>>) { use ext::Owned; for x in (*xs).iter() { x.ping(); } }
+fn hidden(xs: Box<Vec<Item>>) { for x in xs.iter() { x.ping(); } }
+fn outer(xs: Box<Box<Vec<Item>>>) { use ext::Owned; for x in xs.iter() { x.ping(); } }
+fn nested(xs: Box<Arc<Vec<Item>>>) { use ext::Nested as _; for x in xs.iter() { x.ping(); } }
+fn wrong(xs: Box<Rc<Vec<Item>>>) { use ext::Nested; for x in xs.iter() { x.ping(); } }
+fn pinned(xs: Pin<&mut Vec<Item>>) { use ext::Pinned; for x in xs.iter() { x.ping(); } }
+fn shared(xs: Pin<&Vec<Item>>) { use ext::Pinned; for x in xs.iter() { x.ping(); } }
+fn skipped(xs: Pin<Box<Vec<Item>>>) { use ext::Borrow; for x in xs.iter() { x.ping(); } }
+fn borrowed(xs: Box<Vec<Item>>) { use ext::Borrow; for x in xs.iter() { x.ping(); } }
+fn adapter(xs: Rc<std::slice::Iter<'_, Item>>) { use ext::Adapter; for x in xs.by_ref() { x.ping(); } }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Item.ping@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        ["explicit", "hidden", "plain", "shared", "skipped", "wrong"]
+    );
+}

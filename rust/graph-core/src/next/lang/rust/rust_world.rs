@@ -450,7 +450,7 @@ impl Val {
         }
     }
 
-    fn deref_target(self, mutable: bool) -> Option<Self> {
+    fn deref_source(&self) -> &Self {
         // Pin<P> dereferences to P::Target, not P.
         let mut ty = self;
         while let Self::Held(
@@ -461,11 +461,24 @@ impl Val {
             inner,
         ) = ty
         {
-            ty = *inner;
+            ty = inner;
         }
+        ty
+    }
+
+    fn pointer_target(&self) -> Option<&Self> {
+        match self.deref_source() {
+            Self::Composite(Shape::Reference { .. }, items) => items.first(),
+            Self::Held(Holder::Pointer { .. }, inner) => Some(inner),
+            _ => None,
+        }
+    }
+
+    fn deref_target(&self, mutable: bool) -> Option<Self> {
+        let ty = self.deref_source();
         match ty {
             Self::Composite(Shape::Reference { mutable: writable }, items)
-                if !mutable || writable =>
+                if !mutable || *writable =>
             {
                 items.first().cloned()
             }
@@ -647,6 +660,19 @@ impl Val {
         };
         let mut candidates = Vec::new();
         let mut current = self;
+        // The dereference markers preserve original layers for qualified
+        // dispatch. Dot lookup starts after the explicit adjustments.
+        let mut explicit = 0;
+        while let Self::Held(Holder::Pointer { name: DEREF, .. }, pointer) = current {
+            explicit += 1;
+            current = pointer;
+        }
+        for _ in 0..explicit {
+            let Some(target) = current.pointer_target() else {
+                return candidates;
+            };
+            current = target;
+        }
         loop {
             for candidate in [
                 current.clone(),
@@ -668,14 +694,10 @@ impl Val {
                 }
                 candidates.push(candidate);
             }
-            match current {
-                Self::Composite(Shape::Reference { .. }, inner) => {
-                    let Some(next) = inner.first() else { break };
-                    current = next;
-                }
-                Self::Held(Holder::Pointer { .. }, inner) => current = inner,
-                _ if current != &standard => current = &standard,
-                _ => break,
+            match current.pointer_target() {
+                Some(target) => current = target,
+                None if current != &standard => current = &standard,
+                None => break,
             }
         }
         candidates
@@ -1796,6 +1818,7 @@ impl<'r> Resolver<'r> {
         self.world.traits.get_or_init(|| {
             let mut out = Traits::default();
             let mut projected_calls = HashSet::new();
+            let mut typed_receivers = HashMap::new();
             let mut files = Vec::new();
             for (i, f) in self.inv.files.iter().enumerate() {
                 if f.language != "Rust" || f.skip {
@@ -1842,6 +1865,17 @@ impl<'r> Resolver<'r> {
                         let Some(&method) = methods.get(name) else {
                             continue;
                         };
+                        // Dot lookup compares the entire declared receiver at
+                        // each adjustment, including a borrow outside a pointer.
+                        if out.takes.get(&method) == Some(&Takes::Pointer) {
+                            let mut left = MAX_BINDINGS;
+                            typed_receivers.insert(method, self.read(i, &facts, first, &mut left));
+                        }
+                        // Qualified calls already consume outer references.
+                        while let Ty::Composite(Shape::Reference { .. }, items) = ty {
+                            let [inner] = items.as_slice() else { break };
+                            ty = inner;
+                        }
                         let mut pointers = Vec::new();
                         while let Ty::Held(Holder::Pointer { name: pointer, .. }, _, held) = ty {
                             pointers.push(*pointer);
@@ -1928,7 +1962,20 @@ impl<'r> Resolver<'r> {
                                     Some(Takes::Shared) => receiver.borrowed(false),
                                     Some(Takes::Mut) => receiver.borrowed(true),
                                     Some(Takes::Value) => receiver,
-                                    Some(Takes::Pointer | Takes::None) => continue,
+                                    Some(Takes::Pointer) => {
+                                        let declaration = out.all[*trait_id].methods.get(name);
+                                        declaration.and_then(|at| typed_receivers.get(at)).map_or(
+                                            Val::Unknown,
+                                            |pattern| {
+                                                substitute(
+                                                    pattern,
+                                                    &HashMap::from([("Self".into(), receiver)]),
+                                                )
+                                                .within_limit()
+                                            },
+                                        )
+                                    }
+                                    Some(Takes::None) => continue,
                                     None => Val::Unknown,
                                 };
                                 out.competitors

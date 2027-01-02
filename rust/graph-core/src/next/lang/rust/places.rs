@@ -3141,7 +3141,7 @@ fn first_types(places: &Places, n: Node, src: &[u8], cx: &Context) -> HashMap<St
             };
             Some((
                 raw_text(method.field(b"name")?, src)?,
-                places.read(ty, src, cx, 0),
+                places.read_type(ty, src, cx, 0),
             ))
         })
         .collect()
