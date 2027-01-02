@@ -56,14 +56,9 @@ pub(super) fn work(_steps: usize) {
 
 /// The end of a Jinja string that starts at `i`.
 pub(super) fn string_end(src: &[u8], i: usize) -> Option<usize> {
-    let end = string_close(src, i);
-    work(end.unwrap_or(src.len()).saturating_sub(i));
-    end
-}
-
-fn string_close(src: &[u8], i: usize) -> Option<usize> {
     let mut j = i + 1;
     while j < src.len() {
+        work(1);
         match src[j] {
             b'\\' => j += 1,
             c if c == src[i] => return Some(j + 1),
@@ -78,71 +73,191 @@ fn opens(src: &[u8], i: usize) -> bool {
     src[i] == b'{' && matches!(src.get(i + 1), Some(b'{' | b'%' | b'#'))
 }
 
-/// Where the content ends, where the tag ends, and whether its strings and
-/// brackets were complete. A delimiter inside them belongs to the content.
-/// None when nothing closes the tag before the next one.
+pub(super) struct Ending {
+    /// Where the content ends, and where the tag does.
+    content: usize,
+    pub end: usize,
+    /// Whether the strings and brackets were complete.
+    whole: bool,
+    /// Whether a comma stands outside them. Only for a whole tag.
+    list: bool,
+}
+
+/// What ends the text at one level of brackets.
+#[derive(Clone, Copy)]
+struct Level {
+    /// The bracket that closes more than the level opened.
+    close: usize,
+    /// The last comma of the level itself.
+    comma: Option<usize>,
+}
+
+/// Finds the ends of the tags of one text.
 ///
 /// A string can reach over the tags after it, and each of those is then read
 /// again: with `{{ a \'` on every line, every string runs to the end of the
-/// file. So the callers share `steps` between the tags of a text. Once they are
-/// used up, no tag reaches over the next one.
-pub(super) fn tag_end(
-    src: &[u8],
-    open: usize,
-    close: &[u8],
-    steps: &mut usize,
-) -> Option<(usize, usize, bool)> {
-    let src = if *steps == 0 {
-        let next = (open..src.len()).find(|i| opens(src, *i));
-        &src[..next.unwrap_or(src.len())]
-    } else {
-        src
-    };
-    let content = |i: usize| i - usize::from(i > open && matches!(src[i - 1], b'-' | b'+'));
-    let mut brackets = Vec::new();
-    let mut i = open;
-    let mut spend = |bytes: usize| {
-        work(bytes);
-        *steps = steps.saturating_sub(bytes);
-    };
-    while i < src.len() {
-        if brackets.is_empty() && src[i..].starts_with(close) {
-            spend(i - open);
-            return Some((content(i), i + close.len(), true));
+/// file. Two such readings are in step once the same string or bracket closes
+/// for both, whatever they opened before. So what follows is kept for each of
+/// these places, and no text is read for every tag.
+pub(super) struct Endings<'a> {
+    src: &'a [u8],
+    /// For `'` and `"`: where a string ends that holds the byte at an index.
+    strings: [Vec<usize>; 2],
+    /// The level that follows a closed string or bracket. None when damage
+    /// comes first.
+    levels: std::collections::HashMap<usize, Option<Level>>,
+}
+
+const OPEN: usize = usize::MAX;
+
+impl<'a> Endings<'a> {
+    pub(super) fn new(src: &'a [u8]) -> Self {
+        Self {
+            src,
+            strings: Default::default(),
+            levels: Default::default(),
         }
-        match src[i] {
-            b'\'' | b'"' => match string_close(src, i) {
-                Some(end) => {
-                    i = end;
+    }
+
+    /// The same as `string_end`.
+    fn string(&mut self, i: usize) -> Option<usize> {
+        let (src, quote) = (self.src, self.src[i]);
+        let ends = &mut self.strings[usize::from(quote == b'"')];
+        if ends.is_empty() {
+            work(src.len());
+            // Backwards, as an escape decides where the reading goes on.
+            *ends = vec![OPEN; src.len() + 2];
+            for j in (0..src.len()).rev() {
+                ends[j] = match src[j] {
+                    b'\\' => ends[j + 2],
+                    c if c == quote => j + 1,
+                    _ => ends[j + 1],
+                };
+            }
+        }
+        Some(ends[i + 1]).filter(|end| *end != OPEN)
+    }
+
+    fn level(&mut self, start: usize) -> Option<Level> {
+        let src = self.src;
+        // The brackets around a place, each with what it has passed.
+        struct Around {
+            close: u8,
+            places: usize,
+            comma: Option<usize>,
+        }
+        let mut around: Vec<Around> = Vec::new();
+        let (mut places, mut comma) = (Vec::new(), None);
+        let mut i = start;
+        let found = loop {
+            work(1);
+            let Some(&c) = src.get(i) else {
+                break None;
+            };
+            let close = match c {
+                b'\'' | b'"' => match self.string(i) {
+                    Some(end) => {
+                        i = end;
+                        None
+                    }
+                    None => break None,
+                },
+                b'{' if opens(src, i) => break None,
+                b'(' | b'[' | b'{' => {
+                    around.push(Around {
+                        close: match c {
+                            b'(' => b')',
+                            b'[' => b']',
+                            _ => b'}',
+                        },
+                        places: places.len(),
+                        comma: comma.take(),
+                    });
+                    i += 1;
                     continue;
                 }
-                None => {
-                    spend(src.len() - i);
-                    break;
+                b')' | b']' | b'}' => Some(c),
+                _ => {
+                    if c == b',' {
+                        comma = Some(i);
+                    }
+                    i += 1;
+                    continue;
                 }
-            },
-            b'{' if opens(src, i) => break,
-            b'(' => brackets.push(b')'),
-            b'[' => brackets.push(b']'),
-            b'{' => brackets.push(b'}'),
-            c @ (b')' | b']' | b'}') if brackets.pop() != Some(c) => break,
-            _ => {}
+            };
+            if let Some(c) = close {
+                let level = Level { close: i, comma };
+                let outer = around.pop();
+                for place in places.drain(outer.as_ref().map_or(0, |o| o.places)..) {
+                    self.levels.insert(place, Some(level));
+                }
+                let Some(outer) = outer else {
+                    return Some(level);
+                };
+                if outer.close != c {
+                    break None;
+                }
+                comma = outer.comma;
+                i += 1;
+            }
+            match self.levels.get(&i) {
+                Some(Some(level)) => {
+                    // What the other reading passed before may be text here.
+                    comma = level.comma.filter(|at| *at >= i).or(comma);
+                    i = level.close;
+                }
+                Some(None) => break None,
+                None => places.push(i),
+            }
+        };
+        for place in places {
+            self.levels.insert(place, None);
         }
-        i += 1;
+        found
     }
-    spend(i - open);
-    // Something is missing. Take the next delimiter as the end.
-    (open..src.len())
-        .take_while(|i| !opens(src, *i))
-        .find(|i| src[*i..].starts_with(close))
-        .map(|i| (content(i), i + close.len(), false))
+
+    /// Where the tag ends whose content starts at `open`. A delimiter inside
+    /// its strings and brackets belongs to the content. None when nothing
+    /// closes the tag before the next one.
+    pub(super) fn tag(&mut self, open: usize, close: &[u8]) -> Option<Ending> {
+        let src = self.src;
+        let content = |i: usize| i - usize::from(i > open && matches!(src[i - 1], b'-' | b'+'));
+        if let Some(level) = self.level(open) {
+            // `%}` ends where the bracket in it closes too much.
+            let at = level.close.checked_sub(usize::from(close != b"}}"));
+            if let Some(i) = at.filter(|i| *i >= open && src[*i..].starts_with(close)) {
+                return Some(Ending {
+                    content: content(i),
+                    end: i + close.len(),
+                    whole: true,
+                    list: level.comma.is_some(),
+                });
+            }
+        }
+        // Something is missing. Take the next delimiter as the end.
+        (open..src.len())
+            .take_while(|i| !opens(src, *i))
+            .find(|i| src[*i..].starts_with(close))
+            .map(|i| Ending {
+                content: content(i),
+                end: i + close.len(),
+                whole: false,
+                list: false,
+            })
+    }
 }
 
 /// PostgreSQL writes nested arrays as `'{{1,2},{3,4}}'`.
-fn array_literal(src: &[u8], start: usize, inner: &Range<usize>) -> bool {
+///
+/// A tag that is none is read again from its second byte, so the content of a
+/// whole tag, which can hold other tags, is not read here.
+fn array_literal(src: &[u8], start: usize, inner: &Range<usize>, whole: bool, list: bool) -> bool {
     let inner = &src[inner.clone()];
     if inner.is_empty() {
         return true;
+    }
+    if whole {
+        return list || number(inner) && quoted(src, start);
     }
     let (mut i, mut depth) = (0, 0usize);
     while i < inner.len() {
@@ -161,9 +276,12 @@ fn array_literal(src: &[u8], start: usize, inner: &Range<usize>) -> bool {
         }
         i += 1;
     }
-    let text = inner.trim_ascii();
-    let number = text.iter().all(|c| c.is_ascii_digit() || *c == b'.');
-    !text.is_empty() && number && quoted(src, start)
+    number(inner) && quoted(src, start)
+}
+
+fn number(text: &[u8]) -> bool {
+    let text = text.trim_ascii();
+    !text.is_empty() && text.iter().all(|c| c.is_ascii_digit() || *c == b'.')
 }
 
 fn quoted(src: &[u8], start: usize) -> bool {
@@ -228,18 +346,11 @@ fn introduces_source(text: &[u8]) -> bool {
     next(b"language") && next(b"mle")
 }
 
-/// How many steps `tag_end` has for a text. Without a backslash before a quote
-/// no more than three tags read the same byte, so only damage of that kind
-/// uses them up.
-pub(super) fn steps(text: &[u8]) -> usize {
-    8 * text.len()
-}
-
 /// The tags of a text, and what is wrong with them. A text without a single
 /// whole tag is no template unless something in it can only be one.
 pub(super) fn read(src: &str) -> Template {
     let bytes = src.as_bytes();
-    let mut steps = steps(bytes);
+    let mut endings = Endings::new(bytes);
     let mut out = Template::default();
     let (mut i, mut raw) = (0, None);
     let mut comments = true;
@@ -272,19 +383,30 @@ pub(super) fn read(src: &str) -> Template {
             from += 1;
         }
         let end = if kind != TagKind::Comment {
-            tag_end(bytes, from, close, &mut steps)
+            endings.tag(from, close)
         } else if raw.is_some() || !comments {
             continue;
         } else {
             let end = bytes[from..].windows(2).position(|w| w == close);
             comments = end.is_some();
-            end.map(|n| (from + n, from + n + 2, true))
+            end.map(|n| Ending {
+                content: from + n,
+                end: from + n + 2,
+                whole: true,
+                list: false,
+            })
         };
         let name = word(bytes[from..].trim_ascii_start());
         if raw.is_some() && kind == TagKind::Statement && name != b"endraw" {
             continue;
         }
-        let Some((to, end, whole)) = end else {
+        let Some(Ending {
+            content: to,
+            end,
+            whole,
+            list,
+        }) = end
+        else {
             if raw.is_some() {
                 continue;
             }
@@ -316,7 +438,8 @@ pub(super) fn read(src: &str) -> Template {
         let inner = from..to.max(from);
         match kind {
             TagKind::Expression
-                if (whole || quoted(bytes, start)) && array_literal(bytes, start, &inner) =>
+                if (whole || quoted(bytes, start))
+                    && array_literal(bytes, start, &inner, whole, list) =>
             {
                 continue
             }
@@ -1059,4 +1182,72 @@ fn the_grammar_accepts_jinja_and_rejects_damage() {
     ] {
         assert!(problems(src) > 0, "{src}");
     }
+}
+
+/// What `Endings::tag` answers, read from the start for each tag.
+#[cfg(test)]
+fn plain_ending(src: &[u8], open: usize, close: &[u8]) -> Option<(usize, usize, bool)> {
+    let content = |i: usize| i - usize::from(i > open && matches!(src[i - 1], b'-' | b'+'));
+    let (mut brackets, mut i) = (Vec::new(), open);
+    while i < src.len() {
+        if brackets.is_empty() && src[i..].starts_with(close) {
+            return Some((content(i), i + close.len(), true));
+        }
+        match src[i] {
+            b'\'' | b'"' => match string_end(src, i) {
+                Some(end) => {
+                    i = end;
+                    continue;
+                }
+                None => break,
+            },
+            b'{' if opens(src, i) => break,
+            b'(' => brackets.push(b')'),
+            b'[' => brackets.push(b']'),
+            b'{' => brackets.push(b'}'),
+            c @ (b')' | b']' | b'}') if brackets.pop() != Some(c) => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    (open..src.len())
+        .take_while(|i| !opens(src, *i))
+        .find(|i| src[*i..].starts_with(close))
+        .map(|i| (content(i), i + close.len(), false))
+}
+
+// What an earlier tag left behind must not change where a later one ends.
+#[test]
+fn endings_do_not_depend_on_the_tags_before() {
+    let parts = [
+        "{{", "}}", "{%", "%}", "{", "}", "(", ")", "[", "]", "'", "\"", "\\", "\\'", ",", "a",
+        " ", "-", "%", "\n",
+    ];
+    let (mut seed, mut whole, mut reached) = (7u64, 0, 0);
+    for round in 0..20_000 {
+        let mut text = String::new();
+        for _ in 0..5 + round % 60 {
+            // Knuth's MMIX generator.
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            text.push_str(parts[(seed >> 33) as usize % parts.len()]);
+        }
+        let src = text.as_bytes();
+        let mut endings = Endings::new(src);
+        for start in (0..src.len()).filter(|i| opens(src, *i)) {
+            let close = if src[start + 1] == b'{' { b"}}" } else { b"%}" };
+            let found = endings.tag(start + 2, close);
+            let plain = plain_ending(src, start + 2, close);
+            if let (Some(found), Some((to, _, true))) = (&found, plain) {
+                let list = array_literal(src, 0, &(start + 2..to), false, false);
+                assert_eq!(found.list || to == start + 2, list, "{text:?} at {start}");
+                whole += 1;
+                reached += usize::from((start + 2..to).any(|i| opens(src, i)));
+            }
+            let found = found.map(|e| (e.content, e.end, e.whole));
+            assert_eq!(found, plain, "{text:?} at {start}");
+        }
+    }
+    assert!(whole > 1000 && reached > 100, "{whole} {reached}");
 }

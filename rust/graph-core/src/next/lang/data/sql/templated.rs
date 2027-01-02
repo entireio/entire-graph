@@ -1710,6 +1710,17 @@ impl Projector<'_> {
         side.fill(b'_');
     }
 
+    /// How many tags follow each other from here, up to two.
+    fn following(&self, end: usize) -> usize {
+        let start = end + leading(&self.out[end..]);
+        if self.out.get(start) != Some(&b'{') {
+            return 0;
+        }
+        let i = self.tags.partition_point(|t| t.span.start < start);
+        let tag = self.tags.get(i).filter(|t| t.span.start == start);
+        1 + usize::from(tag.is_some_and(|t| next_token(&self.out[t.span.end..]) == "{"))
+    }
+
     fn stand_in(&self, end: usize) -> &'static [&'static str] {
         const QUERY: &[&str] = &["select", "1"];
         const NAME: &[&str] = &["_"];
@@ -1746,7 +1757,7 @@ impl Projector<'_> {
             "as" if self.lexer.creates && self.lexer.parens.is_empty() && next != "(" => QUERY,
             "on" if self.lexer.before == "comment" => &["table"],
             "is" if self.lexer.statement == "comment" => &["'1'"],
-            "drop" | "alter" if !object.contains(&next) => match following(&self.out[end..]) {
+            "drop" | "alter" if !object.contains(&next) => match self.following(end) {
                 0 if next != "if" => NAME,
                 0 | 1 => &["table"],
                 _ => &[],
@@ -1815,37 +1826,22 @@ fn after_expressions(text: &[u8]) -> String {
 /// The first statement that follows `{{ }}` tags at the start, or else what
 /// follows the last of them.
 fn clause_after(text: &[u8]) -> String {
-    let (mut rest, mut first) = (text, next_token(text));
-    let mut steps = jinja::steps(text);
-    while next_token(rest) == "{" {
-        let Some(at) = rest.windows(2).position(|w| w == b"{{") else {
+    let (mut from, mut first) = (0, next_token(text));
+    let mut endings = jinja::Endings::new(text);
+    while next_token(&text[from..]) == "{" {
+        let Some(at) = text[from..].windows(2).position(|w| w == b"{{") else {
             break;
         };
-        let Some((_, end, _)) = jinja::tag_end(rest, at + 2, b"}}", &mut steps) else {
+        let Some(tag) = endings.tag(from + at + 2, b"}}") else {
             break;
         };
-        rest = &rest[end..];
-        first = next_token(rest);
+        from = tag.end;
+        first = next_token(&text[from..]);
         if starts_statement(&first) {
             break;
         }
     }
     first
-}
-
-/// How many `{{ }}` follow each other from here, up to two. Many tags can ask,
-/// so this looks no further than the arguments of a call may reach.
-fn following(text: &[u8]) -> usize {
-    if next_token(text) != "{" {
-        return 0;
-    }
-    let text = &text[..text.len().min(leading(text) + ARGUMENTS)];
-    let second = text
-        .windows(2)
-        .position(|w| w == b"{{")
-        .and_then(|at| jinja::tag_end(text, at + 2, b"}}", &mut jinja::steps(text)))
-        .is_some_and(|(_, end, _)| next_token(&text[end..]) == "{");
-    1 + usize::from(second)
 }
 
 /// The length of the white space and comments at the start.
@@ -3258,6 +3254,23 @@ fn hostile(n: usize) -> Vec<(&'static str, String)> {
         ("never terminated", "{{ a\n".repeat(n)),
         ("broken in comments", "-- {{ a b }}\n".repeat(n)),
         ("escaped quotes", "{{ a \\'\n".repeat(n)),
+        (
+            "escaped quotes in a raw block",
+            format!("{{% raw %}}{}{{% endraw %}}", "{{ a \\'\n".repeat(n)),
+        ),
+        (
+            "lists that end together",
+            "{{ \\'\n".repeat(n) + "' " + &"()\n".repeat(n) + ", }}",
+        ),
+        (
+            "brackets that end together",
+            (1..n / 20)
+                .map(|i| "(".repeat(i % 40) + " {{ \\'\n")
+                .collect::<String>()
+                + "' "
+                + &"[()]\n".repeat(20 * n)
+                + "}}",
+        ),
         ("escaped quotes in DROP", "drop {{ a \\' }};\n".repeat(n)),
         (
             "strings that end together",
@@ -3360,6 +3373,46 @@ fn a_missing_package_is_looked_up_once() {
     };
     let (small, large) = (steps(200), steps(400));
     assert!(large <= 2 * small + 1000, "{small} then {large}");
+}
+
+// Damage must not use up what is needed to read the tags after it.
+#[test]
+fn valid_tags_after_any_damage_are_read() {
+    let others = [
+        ("dbt_project.yml", "name: shop\n"),
+        ("models/a.sql", "select 1 as a"),
+        ("models/b.sql", "select 1 as r"),
+    ];
+    let broken = "{{ a \\'\n".repeat(400);
+    let raw = format!("{{% raw %}}\n{broken}{{% endraw %}}\n");
+    let query = "select {{ big('{{ q }}', ref('b')) }} from {{ ref('a') }}";
+    let found = graph(&[
+        others[0],
+        others[1],
+        others[2],
+        ("models/m.sql", &(raw.clone() + query)),
+    ]);
+    // The text of the block is no query, so the file is no model.
+    for row in ["file:models/m.sql > a", "file:models/m.sql > b"] {
+        assert!(found.contains(&row.to_owned()), "{row}: {found:?}");
+    }
+    // Jinja does not read what is in a raw block.
+    assert!(read(&(raw + query)).damage.is_empty());
+    let config =
+        "{{ config(meta={'x': '{{ y }}'}, alias='z') }}\nselect 1 as a from {{ ref('a') }}";
+    let src = broken + config;
+    let tags = read(&src).tags;
+    let last: Vec<_> = tags
+        .iter()
+        .rev()
+        .take(2)
+        .map(|t| &src[t.span.clone()])
+        .collect();
+    assert_eq!(last[0], "{{ ref('a') }}");
+    assert!(last[1].starts_with("{{ config(") && last[1].ends_with("alias='z') }}"));
+    let found = graph(&[others[0], others[1], ("models/m.sql", &src)]);
+    assert!(found.contains(&"table m".to_owned()), "{found:?}");
+    assert!(found.contains(&"m > a".to_owned()), "{found:?}");
 }
 
 // The name of a materialization is not written anywhere in the file.
