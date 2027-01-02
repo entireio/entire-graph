@@ -7,8 +7,8 @@ use super::*;
 #[path = "included.rs"]
 mod included;
 use crate::syntax::rust_receivers::places::{
-    Argument, Holder, Index, IteratorScope, Member as Declared, Name, Origin, Shape, Site, Step,
-    Takes, Ty, Value,
+    Argument, Holder, Index, Integer, IteratorScope, Member as Declared, Name, Origin, Shape, Site,
+    Step, Takes, Ty, Value,
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use included::Included;
@@ -2941,15 +2941,44 @@ impl<'r> Resolver<'r> {
         depth: u32,
         budget: &mut usize,
     ) -> bool {
+        matches!(
+            self.integer(file, facts, index, depth, budget),
+            Some(Integer::Inferred | Integer::Typed("usize"))
+        )
+    }
+
+    fn integer(
+        &self,
+        file: u32,
+        facts: &Facts,
+        index: &Index,
+        depth: u32,
+        budget: &mut usize,
+    ) -> Option<Integer> {
         match index {
-            Index::Position => true,
+            Index::Integer(ty) => Some(*ty),
             Index::Place(value) => {
-                matches!(self.receiver_value(file, facts, value, depth + 1, budget, true).map(|(ty,_)|ty.unborrow()), Some(Val::Primitive(name, _)) if name == "usize")
+                let (ty, _) = self.receiver_value(file, facts, value, depth + 1, budget, true)?;
+                let Val::Primitive(name, _) = ty.unborrow() else {
+                    return None;
+                };
+                Integer::primitive(&name)
             }
-            Index::Arithmetic(operands) => operands
-                .iter()
-                .all(|i| self.position(file, facts, i, depth, budget)),
-            _ => false,
+            Index::Arithmetic { shift, operands } => {
+                // Primitive shifts accept any integer count and keep the
+                // left type. Other built-in operators need matching types.
+                // An overloaded operator can return an unrelated type.
+                let left = self.integer(file, facts, &operands[0], depth, budget)?;
+                let right = self.integer(file, facts, &operands[1], depth, budget)?;
+                if *shift || left == right || right == Integer::Inferred {
+                    Some(left)
+                } else if left == Integer::Inferred {
+                    Some(right)
+                } else {
+                    None
+                }
+            }
+            _ => None,
         }
     }
 

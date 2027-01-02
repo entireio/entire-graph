@@ -103,15 +103,36 @@ pub(crate) enum Ty {
     Unknown,
 }
 
+/// A literal without a suffix takes its integer type from context.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Integer {
+    Inferred,
+    Typed(&'static str),
+}
+
+impl Integer {
+    pub(crate) fn primitive(name: &str) -> Option<Self> {
+        [
+            "usize", "u8", "u16", "u32", "u64", "u128", "isize", "i8", "i16", "i32", "i64", "i128",
+        ]
+        .into_iter()
+        .find(|ty| *ty == name)
+        .map(Self::Typed)
+    }
+}
+
 /// A position selects an element. A range selects a slice. Resolve
 /// names after the nearest binding at each use is known.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Index {
-    Position,
+    Integer(Integer),
     Range,
     Name(String, usize, usize),
     Call(String, usize, usize),
-    Arithmetic(Box<[Index; 2]>),
+    Arithmetic {
+        shift: bool,
+        operands: Box<[Index; 2]>,
+    },
     Project(Box<Index>, Step),
     Place(Box<Value>),
     Unknown,
@@ -175,32 +196,54 @@ impl Index {
                 .map_or(Self::Unknown, |operand| {
                     Self::Project(Box::new(child(operand)), Step::Deref)
                 }),
-            b"integer_literal" => Self::Position,
+            b"integer_literal" => {
+                let Some(token) = text(n, src) else {
+                    return Self::Unknown;
+                };
+                match token.find(['i', 'u']) {
+                    Some(i) => Integer::primitive(&token[i..]).map_or(Self::Unknown, Self::Integer),
+                    None => Self::Integer(Integer::Inferred),
+                }
+            }
+            b"scoped_identifier" => places
+                .value(n, src, cx)
+                .map_or(Self::Unknown, |v| Self::Place(Box::new(v))),
             b"range_expression" => Self::Range,
             b"identifier" => {
                 text(n, src).map_or(Self::Unknown, |name| Self::Name(name, n.start(), scope))
             }
-            b"type_cast_expression"
-                if n.field(b"type").is_some_and(|t| {
-                    t.ty() == b"primitive_type" && text(t, src).as_deref() == Some("usize")
-                }) =>
-            {
-                Self::Position
-            }
-            b"binary_expression"
-                if n.all_children().iter().any(|op| {
-                    matches!(
-                        op.ty(),
-                        b"+" | b"-" | b"*" | b"/" | b"%" | b"&" | b"|" | b"^" | b"<<" | b">>"
-                    )
-                }) =>
-            {
-                match (n.field(b"left"), n.field(b"right")) {
-                    (Some(l), Some(r)) => Self::Arithmetic(Box::new([child(l), child(r)])),
-                    _ => Self::Unknown,
+            b"type_cast_expression" => n
+                .field(b"type")
+                .filter(|t| t.ty() == b"primitive_type")
+                .and_then(|t| text(t, src))
+                .and_then(|name| Integer::primitive(&name))
+                .map_or(Self::Unknown, Self::Integer),
+            b"binary_expression" => {
+                let (Some(l), Some(r)) = (n.field(b"left"), n.field(b"right")) else {
+                    return Self::Unknown;
+                };
+                let Some(shift) = n.all_children().iter().find_map(|op| match op.ty() {
+                    b"<<" | b">>" => Some(true),
+                    b"+" | b"-" | b"*" | b"/" | b"%" | b"&" | b"|" | b"^" => Some(false),
+                    _ => None,
+                }) else {
+                    return Self::Unknown;
+                };
+                Self::Arithmetic {
+                    shift,
+                    operands: Box::new([child(l), child(r)]),
                 }
             }
-            b"call_expression" => match n.field(b"function") {
+            b"call_expression" => match n.field(b"function").and_then(|f| {
+                if f.ty() == b"generic_function" {
+                    f.field(b"function")
+                } else {
+                    Some(f)
+                }
+            }) {
+                Some(f) if f.ty() == b"scoped_identifier" => places
+                    .value(n, src, cx)
+                    .map_or(Self::Unknown, |v| Self::Place(Box::new(v))),
                 Some(f) if f.ty() == b"identifier" => {
                     text(f, src).map_or(Self::Unknown, |name| Self::Call(name, f.start(), scope))
                 }
@@ -243,8 +286,7 @@ impl Index {
 
     // A local keeps its type through assignments. Whether a position
     // is in bounds has no bearing on the type selected by indexing.
-    // An arithmetic operator can be overloaded. Only combine two
-    // proven positions. Share one budget across operands and aliases.
+    // Share one budget across operands and aliases.
     fn resolve(
         &self,
         places: &Places,
@@ -262,18 +304,20 @@ impl Index {
                     Self::Place(v) => v,
                     // Inferred integers and their borrows have no stored
                     // place. A borrow or dereference preserves the scalar.
-                    Self::Position if matches!(projection, Step::Borrow { .. } | Step::Deref) => {
-                        return Self::Position;
+                    Self::Integer(ty)
+                        if matches!(projection, Step::Borrow { .. } | Step::Deref) =>
+                    {
+                        return Self::Integer(ty);
                     }
                     _ => return Self::Unknown,
                 };
                 step(*v, projection.clone())
                     .map_or(Self::Unknown, |value| Self::Place(Box::new(value)))
             }
-            Self::Arithmetic(pair) => Self::Arithmetic(Box::new([
-                follow(&pair[0], budget),
-                follow(&pair[1], budget),
-            ])),
+            Self::Arithmetic { shift, operands } => Self::Arithmetic {
+                shift: *shift,
+                operands: Box::new([follow(&operands[0], budget), follow(&operands[1], budget)]),
+            },
             Self::Name(name, at, scope) | Self::Call(name, at, scope) => {
                 let call = matches!(self, Self::Call(..));
                 let binding = find(name, *at, *scope);
@@ -282,7 +326,7 @@ impl Index {
                         return Self::Unknown;
                     };
                     let root = match &v.root {
-                        Root::Type(_) => Self::place(Root::Local(i)),
+                        Root::Type(_) | Root::Qualified(_) => Self::place(Root::Local(i)),
                         Root::Index(index) => follow(index, budget),
                         Root::Name(n, at, scope) => {
                             follow(&Self::Name(n.clone(), *at, *scope), budget)
@@ -295,7 +339,7 @@ impl Index {
                     return match (root, v.steps.as_slice()) {
                         (Self::Place(_), _) => Self::place(Root::Local(i)),
                         (v, steps) if only_borrows(steps) => v,
-                        (Self::Range, [Step::Element]) => Self::Position,
+                        (Self::Range, [Step::Element]) => Self::Integer(Integer::Inferred),
                         _ => Self::place(Root::Local(i)),
                     };
                 }
@@ -305,7 +349,9 @@ impl Index {
                     _ => None,
                 };
                 ty.map_or(Self::Unknown, |ty| match places.ty(ty) {
-                    Ty::Primitive(name) if name == "usize" => Self::Position,
+                    Ty::Primitive(name) => {
+                        Integer::primitive(name).map_or(Self::Unknown, Self::Integer)
+                    }
                     _ => Self::place(Root::Type(ty)),
                 })
             }
@@ -343,6 +389,8 @@ enum Root {
     Name(String, usize, usize),
     /// A bare function call, pending module and shadow checks.
     Factory(String, usize, usize),
+    /// A path whose prefix may name a module or a type.
+    Qualified(usize),
     Returned(usize),
     /// An index into `Places::locals`.
     Local(usize),
@@ -538,8 +586,17 @@ impl IteratorScope {
     }
 }
 
+#[derive(Debug)]
+struct Qualified {
+    scope: usize,
+    path: Vec<String>,
+    call: bool,
+    value: Option<Value>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Places {
+    qualified: Vec<Qualified>,
     /// Ordered by the method name's offset.
     pub sites: Vec<Site>,
     pub(crate) included: Option<String>,
@@ -646,6 +703,7 @@ impl Places {
     /// The root of a value; `None` for a binding whose value is not known.
     pub(crate) fn origin(&self, value: &Value) -> Option<Origin<'_>> {
         match value.root {
+            Root::Qualified(i) => self.qualified.get(i)?.value.as_ref().map(Origin::Value),
             Root::Type(ty) => Some(Origin::Type(ty)),
             Root::Local(at) => self.locals.get(at)?.value.as_ref().map(Origin::Value),
             Root::Returned(index) => Some(Origin::Returned(index)),
@@ -1511,6 +1569,33 @@ impl Places {
         &self.indices[i].0
     }
 
+    // Keep the type-based interpretation of an associated call until
+    // all module declarations and aliases in this file are available.
+    fn qualified(&mut self, n: Node, src: &[u8], cx: &Context, call: bool) -> Option<Root> {
+        let value = if call {
+            self.path_type(n, src, cx).and_then(|(v, qualified)| {
+                if qualified.is_some() {
+                    return None;
+                }
+                step(v, Step::Path(raw_text(n.field(b"name")?, src)?))
+            })
+        } else {
+            None
+        };
+        let path = segments(n, src).unwrap_or_default();
+        if path.is_empty() && value.is_none() {
+            return None;
+        }
+        let i = self.qualified.len();
+        self.qualified.push(Qualified {
+            scope: cx.scope,
+            path,
+            call,
+            value,
+        });
+        Some(Root::Qualified(i))
+    }
+
     // The value an expression gives, when it starts at a name, at `self`,
     // at a cast or at an associated function.
     fn value(&mut self, mut n: Node, src: &[u8], cx: &Context) -> Option<Value> {
@@ -1580,13 +1665,9 @@ impl Places {
                             return Some(Value { root, steps });
                         }
                         b"scoped_identifier" => {
-                            steps.push(Step::Path(raw_text(callee.field(b"name")?, src)?));
-                            let (mut value, None) = self.path_type(callee, src, cx)? else {
-                                return None;
-                            };
+                            let root = self.qualified(callee, src, cx, true)?;
                             steps.reverse();
-                            value.steps = steps;
-                            return Some(value);
+                            return Some(Value { root, steps });
                         }
                         _ => return None,
                     }
@@ -1594,6 +1675,7 @@ impl Places {
                 _ => {
                     steps.reverse();
                     let root = match n.ty() {
+                        b"scoped_identifier" => self.qualified(n, src, cx, false)?,
                         b"identifier" => Root::Name(text(n, src)?, n.start(), cx.scope),
                         b"self" => Root::Type(cx.around.own?),
                         b"integer_literal" | b"range_expression" | b"binary_expression"
@@ -1806,11 +1888,12 @@ impl Places {
         variants: &HashMap<usize, HashMap<String, Binding>>,
         scopes: &Scopes<'_>,
         scope: usize,
+        from: usize,
         name: &str,
     ) -> Option<Binding> {
         let declared = |at, name: &str| {
             let item = items.get(&at)?.get(name)?;
-            if at == scope || scopes.within(scope, at) {
+            if at == from || scopes.within(from, at) {
                 return Some(item.binding);
             }
             // A glob cannot import another module's private declarations.
@@ -1820,7 +1903,7 @@ impl Places {
             }
             scopes.steps.set(0);
             match scopes.resolve(at, path, 0, false) {
-                Found::Module(m) => scopes.within(scope, m).then_some(item.binding),
+                Found::Module(m) => scopes.within(from, m).then_some(item.binding),
                 _ => Some(Binding::Other),
             }
         };
@@ -1833,6 +1916,9 @@ impl Places {
             scopes.resolve(scope, path, 0, false)
         };
         if let Some(path) = block.uses.get(name) {
+            if !block.exported.contains(name) && !scopes.within(from, scope) {
+                return None;
+            }
             let Some((original, parent)) = path.as_ref().and_then(|p| p.split_last()) else {
                 return Some(Binding::Other);
             };
@@ -1851,7 +1937,10 @@ impl Places {
         if block.globs.len() > MAX_PASSED {
             return Some(Binding::Other);
         }
-        for path in &block.globs {
+        for (i, path) in block.globs.iter().enumerate() {
+            if !block.exported_globs.contains(&i) && !scopes.within(from, scope) {
+                continue;
+            }
             // A wildcard supplies no binding by itself. Require a matching
             // exported value before hiding an enclosing local.
             let item = match resolve(path) {
@@ -1958,6 +2047,36 @@ impl Places {
         }
         self.declarations.sort_by_key(|s| s.end);
         self.returns.sort_unstable();
+        let mut qualified = std::mem::take(&mut self.qualified);
+        for q in &mut qualified {
+            let path = std::mem::take(&mut q.path);
+            let Some((name, prefix)) = path.split_last() else {
+                continue;
+            };
+            scopes.steps.set(0);
+            let Found::Module(module) = scopes.resolve(q.scope, prefix, 0, true) else {
+                continue;
+            };
+            // Qualified lookup never falls back to a same-named local.
+            let binding = Self::item_at(
+                &self.value_items,
+                &self.variant_values,
+                scopes,
+                module,
+                q.scope,
+                name,
+            );
+            let ty = match (q.call, binding) {
+                (true, Some(Binding::Function(end))) => self.returned(end),
+                (false, Some(Binding::Declared(ty))) => Some(ty),
+                _ => None,
+            };
+            q.value = ty.map(|ty| Value {
+                root: Root::Type(ty),
+                steps: Vec::new(),
+            });
+        }
+        self.qualified = qualified;
         self.locals.sort_by_key(|l| l.span.start);
         self.nested
             .retain(|_, n| n.items.iter().any(|(_, function)| function.is_some()));
@@ -2000,9 +2119,14 @@ impl Places {
                 if let Some(i) = local.filter(|&i| self.locals[i].scope == at) {
                     return Some(Binding::Local(i));
                 }
-                if let Some(item) =
-                    Self::item_at(&self.value_items, &self.variant_values, scopes, at, name)
-                {
+                if let Some(item) = Self::item_at(
+                    &self.value_items,
+                    &self.variant_values,
+                    scopes,
+                    at,
+                    at,
+                    name,
+                ) {
                     return Some(item);
                 }
                 let block = &scopes.scopes[at];

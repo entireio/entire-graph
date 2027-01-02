@@ -7270,3 +7270,118 @@ fn unknown(xs: &[Box<dyn Tick>], c: Other) { xs[c.position()].tick(); }
         .collect();
     assert_eq!(found, ["arithmetic", "method", "nested", "saved", "text"]);
 }
+
+#[test]
+fn rust_loop_qualified_indices_use_the_selected_declaration() {
+    let lib = b"
+pub trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+mod pos {
+    pub fn next() -> usize { 0 }
+    pub fn span() -> std::ops::RangeFull { .. }
+    pub fn named<T>() -> usize { 0 }
+    pub const INDEX: usize = 0;
+    pub mod inner { pub fn slot() -> usize { 1 } }
+    pub use self::inner::slot as select;
+}
+fn qualified(xs: &[Box<dyn Tick>]) { xs[pos::next()].tick(); }
+fn global(xs: &[Box<dyn Tick>]) { xs[crate::pos::next()].tick(); }
+fn nested(xs: &[Box<dyn Tick>]) { xs.get(self::pos::inner::slot()).unwrap().tick(); }
+fn alias(xs: &[Box<dyn Tick>]) { use pos as p; xs[p::next()].tick(); }
+fn saved(xs: &[Box<dyn Tick>]) { let i = pos::next(); xs[i].tick(); }
+fn generic(xs: &[Box<dyn Tick>]) { xs[pos::named::<u8>()].tick(); }
+fn reexport(xs: &[Box<dyn Tick>]) { xs[pos::select()].tick(); }
+fn same(xs: &[Box<dyn Tick>]) { let next = || ..; xs[pos::next()].tick(); }
+fn constant(xs: &[Box<dyn Tick>]) { xs[pos::INDEX].tick(); }
+struct Cursor;
+impl Cursor { fn next() -> usize { 0 } fn span() -> std::ops::RangeFull { .. } }
+fn associated(xs: &[Box<dyn Tick>]) { xs[Cursor::next()].tick(); }
+fn local(xs: &[Box<dyn Tick>]) {
+    mod pos { pub fn next() -> std::ops::RangeFull { .. } }
+    xs[pos::next()].tick();
+}
+fn stale(xs: &[Box<dyn Tick>]) { let i = pos::next(); let i = ..; xs[i].tick(); }
+fn range(xs: &[Box<dyn Tick>]) { xs[pos::span()].tick(); }
+fn other(xs: &[Box<dyn Tick>]) { xs[Cursor::span()].tick(); }
+fn next() -> usize { 0 }
+fn unknown(xs: &[Box<dyn Tick>]) { xs[absent::next()].tick(); }
+mod uncertain {
+    #[cfg(one)] pub fn next() -> usize { 0 }
+    #[cfg(not(one))] pub fn next() -> std::ops::RangeFull { .. }
+}
+fn ambiguous(xs: &[Box<dyn Tick>]) { xs[uncertain::next()].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "alias",
+            "associated",
+            "constant",
+            "generic",
+            "global",
+            "nested",
+            "qualified",
+            "reexport",
+            "same",
+            "saved"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_primitive_shift_counts_do_not_determine_the_index_type() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+mod pos {
+    pub fn next() -> usize { 0 }
+    pub fn count() -> u16 { 1 }
+    pub const DIST: i8 = 1;
+}
+fn shift(xs: &[Box<dyn Tick>], i: usize, n: u32) { xs[i >> n].tick(); }
+fn left(xs: &[Box<dyn Tick>], i: usize, n: i8) { xs.get(i << n).unwrap().tick(); }
+fn borrow(xs: &[Box<dyn Tick>], i: &usize, n: &u16) { xs[i >> n].tick(); }
+fn saved(xs: &[Box<dyn Tick>], i: usize, n: u32) { let j = i >> n; xs[j].tick(); }
+fn mixed(xs: &[Box<dyn Tick>], i: usize, n: u16) { xs[(i << (n + 1)) >> pos::count()].tick(); }
+fn by_const(xs: &[Box<dyn Tick>], i: usize) { xs[i >> pos::DIST].tick(); }
+fn cast(xs: &[Box<dyn Tick>], i: usize, n: u16) { xs[i >> (n as u32)].tick(); }
+fn nested(xs: &[Box<dyn Tick>], i: usize, n: u32) { xs[i >> (n << 1u8)].tick(); }
+fn indexed(xs: &[Box<dyn Tick>], i: usize, n: &[u8]) { xs[i >> n[0]].tick(); }
+fn combined(xs: &[Box<dyn Tick>], n: u8) { xs[pos::next() << n].tick(); }
+struct Count;
+impl std::ops::Shr<Count> for usize {
+    type Output = std::ops::RangeFull;
+    fn shr(self, _: Count) -> Self::Output { .. }
+}
+impl std::ops::Shl<u32> for Count {
+    type Output = std::ops::RangeFull;
+    fn shl(self, _: u32) -> Self::Output { .. }
+}
+fn custom(xs: &[Box<dyn Tick>], i: usize, n: Count) { xs[i >> n].tick(); }
+fn operand(xs: &[Box<dyn Tick>], i: Count, n: u32) { xs[i << n].tick(); }
+fn replaced(xs: &[Box<dyn Tick>], i: usize, n: u32) { let n = Count; xs[i >> n].tick(); }
+fn unknown(xs: &[Box<dyn Tick>], i: usize) { xs[i << missing()].tick(); }
+fn wrong_type(xs: &[Box<dyn Tick>], n: usize) { xs[1u32 << n].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "borrow", "by_const", "cast", "combined", "indexed", "left", "mixed", "nested",
+            "saved", "shift"
+        ]
+    );
+}
