@@ -3154,12 +3154,7 @@ with `rustc 1.100.1 --edition=2021 --crate-type=lib --emit=mir src/lib.rs`.
 | Call from `test_it` | Old full index | New full index | Independent reference and decision |
 |---|---|---|---|
 | `Cup.make` | Absent even before the rename | One CALLS, import_resolved 0.86 | MIR calls `Cup::make()` to evaluate the operand. The associated function runs before the method. |
-| `Cup.sip` | Absent on a fresh build with the sibling `dbg`. Reuse can retain the previous answer in either direction. | One CALLS, type_inferred 0.81, with either spelling and after both deletions | MIR calls `Cup::sip` on the borrowed result and diagnoses the sibling macro as unused. The sibling block does not include the invocation. |
-
-The new core already emitted both calls on a fresh build. The regression
-checks each call separately and compares replay with a fresh index and
-an uncached stream. `rust_macro_buckets_follow_defining_files_and_only_their_readers`
-checks changes to the reader set independently of record equality.
+| `Cup.sip` | Absent on a fresh build with the sibling `dbg`. Reuse can retain the previous answer in either direction. | One CALLS, type_inferred 0.81, with either spelling and after both deletions | MIR calls `Cup::sip` on the borrowed result. The compiler warns that the sibling macro is unused. The sibling block does not include the invocation. |
 
 ### rust-associated-filter
 

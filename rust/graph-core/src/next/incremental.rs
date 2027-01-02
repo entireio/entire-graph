@@ -950,14 +950,13 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
                 h
             }
         };
+        let rust_buckets = (f.language == "Rust").then_some(&macro_files);
         for word in words.iter() {
             field(&mut h, word.as_bytes());
             field(&mut h, names.get(word.as_str()).map_or(&[][..], |d| &d[..]));
-            if f.language == "Rust" && !macro_files.is_empty() {
-                if let Some(digest) = macro_files.get(word) {
-                    field(&mut h, b"macro");
-                    h.update(digest);
-                }
+            if let Some(digest) = rust_buckets.and_then(|buckets| buckets.get(word)) {
+                field(&mut h, b"macro");
+                h.update(digest);
             }
             if f.language == "Go" {
                 field(
