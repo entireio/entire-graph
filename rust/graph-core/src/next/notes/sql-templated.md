@@ -195,12 +195,12 @@ Damage that stays undetected, because the result is a valid template:
 - a misspelled variable, macro name or Jinja test
 - `as` misspelled before a `{{ }}`
 
-**Go templates.** `{{ .Schema }}`, `{{ if .Extra }}` and `{{ $id }}` are tags of
-Go's `text/template`, which SQL files outside dbt often hold. They are no Jinja,
+**Go templates.** `{{ .Schema }}`, `{{ if eq .A "b" }}`, `{{ define "q" }}` and
+`{{ $id }}` are tags of Go's `text/template`, which SQL files outside dbt often hold. They are no Jinja,
 so the file reports `E_PARSE_ERROR`, and the SQL around the tags is still read.
-Only a tag that is no Jinja makes a file a Go template. `{{ target .name }}` is
-valid in both languages and is read as Jinja, and so is a file with a whole
-`{% %}`.
+Only a tag that is no Jinja makes a file a Go template. `{{ target .name }}` and
+Go's `{{ (len .X) }}` are valid in both languages and are read as Jinja, and so
+is a file with a whole `{% %}`.
 A Go template is no dbt model, even in a folder `models`, unless it lies in a dbt
 project or also calls `ref`, `source`, `function` or `config`.
 
