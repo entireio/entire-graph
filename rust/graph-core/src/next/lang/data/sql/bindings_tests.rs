@@ -759,9 +759,16 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
             Some("name_only"),
         ),
         ("length", "hr", "SET search_path = app;\n", "", None),
-        // Here the path puts the system's own behind.
+        // The arguments decide here too, and nothing compares them.
         (
             "length",
+            "hr",
+            "SET search_path = hr, pg_catalog;\n",
+            "",
+            Some("name_only"),
+        ),
+        (
+            "lengthy",
             "hr",
             "SET search_path = hr, pg_catalog;\n",
             "",
@@ -783,6 +790,13 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
         ),
         (
             "length",
+            "hr",
+            "",
+            "SET search_path = hr, pg_catalog ",
+            Some("name_only"),
+        ),
+        (
+            "lengthy",
             "hr",
             "",
             "SET search_path = hr, pg_catalog ",
@@ -814,6 +828,29 @@ fn a_name_that_the_system_defines_means_no_function_of_the_repository() {
             rows.contains(&format!("CALLS hr.run {to} exact")),
             "{rows:?}"
         );
+    }
+    // The system defines no procedure, so CALL means the one of the path.
+    for (path, expected) in [
+        ("hr, pg_catalog", "exact"),
+        ("pg_catalog, hr", "name_only"),
+        ("hr", "name_only"),
+    ] {
+        let of = |name: &str, clause: &str, body: &str| {
+            format!("CREATE PROCEDURE {name}() LANGUAGE sql {clause}AS $$ {body}; $$;\n")
+        };
+        let (own, set) = (
+            of("hr.length", "", "SELECT 1"),
+            format!("SET search_path = {path}"),
+        );
+        let call = "CALL length()";
+        for sql in [
+            format!("{own}{set};\n{}", of("hr.run", "", call)),
+            own.clone() + &of("hr.run", &(set.clone() + " "), call),
+        ] {
+            let rows = bind(&[("postgresql/a.sql", &sql)], true).0;
+            let edge = format!("CALLS hr.run hr.length {expected}");
+            assert!(rows.contains(&edge), "{sql} {rows:?}");
+        }
     }
     // An overload without a schema is in the first one that its session searches.
     for dialect in ["postgresql", "mysql"] {

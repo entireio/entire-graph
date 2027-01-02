@@ -159,14 +159,15 @@ other argument types in every schema of the path. So a bare name on its list bin
 like this:
 
 - to a definition in a schema of the path that the file or the routine sets:
-  `name_only`. It is `exact` if that schema is the first one and the path lists
-  `pg_catalog` behind it
+  `name_only`. Listing `pg_catalog` behind that schema changes nothing, because
+  PostgreSQL then picks by the argument types, and nothing here compares them. Only
+  after `CALL` it makes the edge `exact`: 18.4 defines no procedure of its own
 - without such a path, to one in `public` or one that names no schema, in any file:
   `name_only`
 - to one in any other schema: not at all, because no path in the text leads there
 
-A name that only some versions define is never `exact` without such a path, but it
-keeps its edge in all lookup steps.
+A name that only some versions define is never `exact` either, but it keeps its edge in
+all lookup steps.
 
 | Dialects | List |
 |---|---|

@@ -2842,23 +2842,23 @@ impl<'a> Index<'a> {
         }
         let home = Home::of(rules.dialect);
         let supplied = supplied(rules.dialect, &rules.fold(last), look.call);
-        // The system's own function comes before the repository's, unless the
-        // path lists pg_catalog behind the first schema and that one has the
-        // name. Any other schema of the path can hold an overload.
+        // PostgreSQL picks one of all functions of this name on the path by its
+        // arguments, wherever the path has pg_catalog. Nothing here compares them.
         let plain = supplied == Supplied::No;
-        let listed = |list: &[Vec<Segment>]| {
-            let hits = first(list)?;
-            let behind = list.iter().skip(1).any(|s| match (&s[..], rules.system) {
+        // It defines no procedure, so CALL means the first schema's own, if the
+        // path lists pg_catalog behind that one.
+        let ahead = |list: &[Vec<Segment>]| {
+            let system = |s: &Vec<Segment>| match (&s[..], rules.system) {
                 ([s], Some(system)) => s.text.eq_ignore_ascii_case(system),
                 _ => false,
-            });
-            let ahead = behind && first(&list[..1]).is_some();
-            Some((hits, plain || ahead))
+            };
+            list.iter().skip(1).any(system)
+                && first(&list[..1]).is_some()
+                && facts.is_some_and(|f| f.runs(at.at))
         };
         if let Some(list) = clause {
             // The routine replaces the search path, so nothing else counts.
-            let (hits, sure) = listed(list).unwrap_or_default();
-            return done(hits, sure);
+            return done(first(list).unwrap_or_default(), plain || ahead(list));
         }
         let inside = |s: &Symbol| {
             let range = s.source_start_byte..s.source_end_byte;
@@ -2871,8 +2871,8 @@ impl<'a> Index<'a> {
             return Found::default();
         }
         if let Some(list) = searched {
-            return match listed(list) {
-                Some((hits, sure)) => done(hits, sure),
+            return match first(list) {
+                Some(hits) => done(hits, plain || ahead(list)),
                 None => {
                     // Another file can run with any of these schemas selected.
                     let other = |d: &&Def<'_>| d.bare && !d.member && d.symbol.file_path != at.file;
