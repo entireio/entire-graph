@@ -15,7 +15,7 @@
 //!   of the words in `functions`, and `word` is any word or quoted name;
 //! - `str`, `num` and `op` are a literal, a number and one of the `operators`;
 //! - `size` is a number with a unit such as `4K`, and `any` is any one token.
-use super::{Kind, Token};
+use super::{visited, Kind, Token};
 use std::collections::HashMap;
 
 enum Node {
@@ -134,6 +134,7 @@ impl Grammar {
 
     /// The number of each token's text in this grammar, for `check`.
     pub(super) fn words(&self, src: &[u8], toks: &[Token]) -> Vec<u32> {
+        visited(toks.len());
         toks.iter()
             .map(|t| match t.kind {
                 Kind::Word | Kind::Mark => {
