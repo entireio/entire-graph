@@ -30,12 +30,12 @@ pub(super) const PIPELINE: Pipeline = Pipeline {
 /// parenthesis wherever the script is not valid so that it reports the error.
 fn read(view: &mut BaseView) {
     let script = Script::new(view.src);
-    let mut found: Vec<(&str, String, std::ops::Range<usize>)> = Vec::new();
+    let mut found = Vec::new();
     for (name, span) in script.tables() {
-        found.push(("table", name.join("."), span));
+        found.push(("table", name.join("."), span, None));
     }
     for (name, span) in script.indexes() {
-        found.push(("index", name.join("."), span));
+        found.push(("index", name.join("."), span, None));
     }
     // ALTER repeats the whole definition. It declares the module only if the
     // file does not create it as well.
@@ -50,19 +50,22 @@ fn read(view: &mut BaseView) {
         if !m.parameter() && (!m.alter || !created.contains(&key(m))) {
             let schema = m.schema.iter().filter(|_| m.name.len() == 1);
             let name: Vec<&str> = schema.chain(&m.name).map(String::as_str).collect();
-            found.push((m.kind, name.join("."), m.span.clone()));
+            found.push((m.kind, name.join("."), m.span.clone(), m.header));
         }
     }
-    found.sort_by_key(|(_, _, span)| span.start);
+    found.sort_by_key(|(_, _, span, _)| span.start);
     let (mut cursor, mut line) = (0, 1);
-    for (kind, name, span) in found {
+    for (kind, name, span, header) in found {
         line += view.src[cursor..span.start]
             .iter()
             .filter(|b| **b == b'\n')
             .count();
         cursor = span.start;
-        view.declarations
-            .push(entity_at(view.src, span.start, span.end, line, kind, name));
+        let mut e = entity_at(view.src, span.start, span.end, line, kind, name);
+        if let Some(header) = header {
+            shared::sign_header(&mut e, view.src, header);
+        }
+        view.declarations.push(e);
     }
     view.skipped.extend(script.skipped);
     for &at in &script.errors {
@@ -1089,4 +1092,60 @@ fn a_view_or_function_ends_before_a_statement_it_cannot_hold() {
     let sql = "CREATE VIEW v AS SELECT a FROM t UNOIN SELECT b FROM u";
     let p = super::prepare(sql.as_bytes(), SqlDialect::SqlServer);
     assert_eq!(p.ddl[0].source_end_byte, sql.len());
+}
+
+/// The expected text is what the production route emits for the functions that
+/// it can read.
+#[test]
+fn a_function_is_signed_with_its_whole_header() {
+    if !crate::next::use_family("SQL") {
+        return;
+    }
+    for (sql, expected) in [
+        (
+            "CREATE FUNCTION dbo.f (@a INT)\nRETURNS INT\nAS\nBEGIN\n  RETURN @a;\nEND;\n",
+            "CREATE FUNCTION dbo.f (@a INT) RETURNS INT",
+        ),
+        (
+            "CREATE FUNCTION dbo.f (\n  @a INT,\n  @b INT\n)\nRETURNS BIGINT\nWITH SCHEMABINDING\nBEGIN\n  RETURN @a;\nEND;\n",
+            "CREATE FUNCTION dbo.f ( @a INT, @b INT ) RETURNS BIGINT WITH SCHEMABINDING",
+        ),
+        (
+            "CREATE FUNCTION dbo.f (@a INT)\nRETURNS TABLE\nAS\nRETURN (SELECT x FROM dbo.t WHERE x = @a);\n",
+            "CREATE FUNCTION dbo.f (@a INT) RETURNS TABLE AS",
+        ),
+        (
+            "CREATE FUNCTION dbo.f (@a INT)\nRETURNS INT\nAS EXTERNAL NAME a.b.c;\n",
+            "CREATE FUNCTION dbo.f (@a INT) RETURNS INT",
+        ),
+        (
+            "CREATE FUNCTION dbo.f (@a INT) RETURNS INT AS\nBEGIN\n  RETURN @a;\nEND;\n",
+            "CREATE FUNCTION dbo.f (@a INT) RETURNS INT",
+        ),
+        // The body starts on the first line.
+        (
+            "CREATE FUNCTION dbo.f () RETURNS INT AS BEGIN\n  RETURN 1;\nEND;\n",
+            "CREATE FUNCTION dbo.f () RETURNS INT AS BEGIN",
+        ),
+        // A procedure returns no type.
+        ("CREATE PROCEDURE dbo.p\n  @a INT\nAS\nSELECT 1;\n", "CREATE PROCEDURE dbo.p"),
+    ] {
+        let mut inv = crate::model::Inventory {
+            full: true,
+            files: vec![crate::model::File {
+                id: "file:sqlserver/a.sql".into(),
+                path: "sqlserver/a.sql".into(),
+                language: "SQL".into(),
+                content: sql.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{sql}: {:?}", inv.failures);
+        let [routine] = inv.files[0].symbols.as_slice() else {
+            panic!("{sql}: {:?}", inv.files[0].symbols);
+        };
+        assert_eq!(routine.signature, expected, "{sql}");
+    }
 }

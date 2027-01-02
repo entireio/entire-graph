@@ -324,8 +324,10 @@ and for the linker. Where the two notes differ, that one is newer.
 `shared::entity_at` builds a declaration. A table, a view and an index get their
 whole text as signature, as where the grammar reads them, so that a new column is a
 changed signature. Everything else gets its first line, because the text goes on
-with a body. A reader that knows where a routine's header ends has to set the
-signature itself.
+with a body. A reader that knows where a routine's
+header ends calls `shared::sign_header`, so that another return type or parameter
+is a changed signature too. A body that starts on the first line stays in it. SQL
+Server procedures keep their first line, as on the production route.
 These three have no parameters, and the helper says so. The linker would otherwise
 take the `a` of `CREATE VIEW v AS SELECT f(a)` for one and report a flow into `f`.
 
