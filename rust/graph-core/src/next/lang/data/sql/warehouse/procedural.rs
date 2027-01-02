@@ -2,7 +2,7 @@
 //! follow other databases: conditions without THEN, blocks after BEGIN, and a
 //! line break where others need a semicolon.
 use super::expressions::List;
-use super::{Kind, Reader, Step, Stops, CLAUSES, NONE};
+use super::{Kind, Reader, Step, Stops, Way, CLAUSES, NONE};
 
 const CLAUSES_OF_ROUTINE: Stops = Stops {
     words: &["AS", "IS", "BEGIN", "DECLARE", "RETURN", "RETURNS"],
@@ -292,7 +292,7 @@ impl Reader<'_, '_> {
 
     // VALUES (1, 2) INTO a, b
     fn values_into(&mut self) -> bool {
-        self.attempt(|r| {
+        self.attempt(Way::Values, |r| {
             r.skip(1);
             r.list(List::Plain)?;
             r.word("INTO")?;
