@@ -660,10 +660,13 @@ func processProviderFile(ctx context.Context, sc sourceContext, spec profileSpec
 		panic(err)
 	}
 	defer parser.abort()
-	entities, language, _, err := parser.parse(ctx, path, result.source)
+	entities, _, _, err := parser.parse(ctx, path, result.source)
 	if err != nil {
 		panic(err)
 	}
-	result.symbols = entitySymbols(sc.key, path, language, entities)
+	// The registration census consumes only the declaration name and kind.
+	for _, e := range entities {
+		result.symbols = append(result.symbols, SymbolRecord{Name: e.Name, Kind: e.Kind})
+	}
 	return result
 }

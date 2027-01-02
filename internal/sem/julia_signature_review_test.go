@@ -11,7 +11,7 @@ func TestJuliaHeaderSignatureIdentityIsRevisioned(t *testing.T) {
 		if status.ParseError || len(entities) != 2 {
 			t.Fatalf("parse = %#v, status = %#v", entities, status)
 		}
-		return entitySymbols("local/example", "overloads.jl", "Julia", entities)
+		return fixtureCoreSymbols(t, "local/example", "overloads.jl", source)
 	}
 	before := parse("f(x::Int) = x + 1\nf(x::String) = length(x)\n")
 	after := parse("f(x::String) = length(x)\nf(x::Int) = x + 2\n")

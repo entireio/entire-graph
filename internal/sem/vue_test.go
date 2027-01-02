@@ -94,14 +94,14 @@ func TestVueScriptViewDialects(t *testing.T) {
 // file-level component, document and element symbols keep their IDs and
 // containers.
 func TestVueComponentParsesScriptDeclarations(t *testing.T) {
-	entities, language, status := fixtureParser{}.ParseWithStatus("src/components/TaskCard.vue", vueTaskCardSample)
+	_, language, status := fixtureParser{}.ParseWithStatus("src/components/TaskCard.vue", vueTaskCardSample)
 	if language != "Vue" {
 		t.Fatalf("language = %q, want Vue", language)
 	}
 	if status.ParseError {
 		t.Fatalf("unexpected parse status: %+v", status)
 	}
-	symbols := entitySymbols("local/app", "src/components/TaskCard.vue", language, entities)
+	symbols := fixtureCoreSymbols(t, "local/app", "src/components/TaskCard.vue", vueTaskCardSample)
 	byID := map[string]SymbolRecord{}
 	for _, symbol := range symbols {
 		byID[symbol.ID] = symbol

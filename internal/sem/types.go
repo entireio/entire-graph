@@ -272,20 +272,6 @@ func isTestName(name string) bool {
 
 var hclRefRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+`)
 
-// hclReferences returns distinct dotted reference tokens (e.g. aws_vpc.main.id,
-// module.network.id) found in an HCL block body.
-func hclReferences(block string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, m := range hclRefRe.FindAllString(block, -1) {
-		if !seen[m] {
-			seen[m] = true
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
 // channelEvent is a pub/sub or event-emitter call to a named channel.
 type channelEvent struct {
 	Relation string // "EMITS" or "LISTENS_ON"
@@ -2406,20 +2392,10 @@ var kubernetesEnvVarRefsNameRe = regexp.MustCompile(`^\s*-\s*name:\s*["']?([A-Za
 
 var kubernetesPortRefsRe = regexp.MustCompile(`(?im)^\s*(?:-\s*)?(?:containerPort|targetPort|nodePort|port):\s*["']?([0-9]+)`)
 
-func isKubernetesPath(path string) bool {
-	slash := filepath.ToSlash(strings.ToLower(path))
-	return strings.Contains(slash, "k8s/") || strings.Contains(slash, "kubernetes/") || strings.Contains(slash, "manifests/")
-}
-
 var (
 	looksLikeKubernetesManifestRe  = regexp.MustCompile(`(?m)^apiVersion:\s*`)
 	looksLikeKubernetesManifestRe2 = regexp.MustCompile(`(?m)^kind:\s*`)
 )
-
-func looksLikeKubernetesManifest(content string) bool {
-	return looksLikeKubernetesManifestRe.MatchString(content) &&
-		looksLikeKubernetesManifestRe2.MatchString(content)
-}
 
 // httpCall is an outbound HTTP client call to a (method, path).
 type httpCall struct {

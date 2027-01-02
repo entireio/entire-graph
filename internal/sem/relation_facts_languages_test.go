@@ -45,12 +45,12 @@ func TestRelationFactsLanguageCorpus(t *testing.T) {
 	counts := map[string]int{}
 	for path, source := range relationFactsCorpus(t) {
 		t.Run(path, func(t *testing.T) {
-			entities, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
+			_, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
 			// A .m fixture can resolve to MATLAB after content inspection.
 			if !callExtractionLanguage(language) {
 				return
 			}
-			for _, symbol := range entitySymbols("test", path, language, entities) {
+			for _, symbol := range fixtureCoreSymbols(t, "test", path, source) {
 				if typeLikeKind(symbol.Kind) {
 					continue
 				}
@@ -137,8 +137,8 @@ func BenchmarkRelationFactsLanguageCorpus(b *testing.B) {
 	}
 	corpus := map[string][]sample{}
 	for path, source := range relationFactsCorpus(b) {
-		entities, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
-		for _, symbol := range entitySymbols("test", path, language, entities) {
+		_, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
+		for _, symbol := range fixtureCoreSymbols(b, "test", path, source) {
 			if typeLikeKind(symbol.Kind) {
 				continue
 			}

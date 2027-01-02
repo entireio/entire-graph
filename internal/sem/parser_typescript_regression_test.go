@@ -221,9 +221,8 @@ func TestTypeScriptOverloadSignaturesEachEmitSymbol(t *testing.T) {
 	// on an overload set collapses back to a single target.
 	// See TestNeighborsExactSymbolIDDisambiguatesSameFileOverloads in
 	// internal/cli for the consumer side of this contract.
-	entities, _, _ := fixtureParser{}.ParseWithStatus("renderList.ts", src)
 	ids := map[string]bool{}
-	for _, symbol := range entitySymbols("gh/vuejs/core", "src/renderList.ts", "TypeScript", entities) {
+	for _, symbol := range fixtureCoreSymbols(t, "local/tsrepo", "src/renderList.ts", src) {
 		if ids[symbol.ID] {
 			t.Errorf("duplicate symbol ID %q across overloads", symbol.ID)
 		}
@@ -288,7 +287,7 @@ func TestTypeScriptBodylessDeclarationCoverage(t *testing.T) {
 // compound-v1 symbol IDs are a published contract: they are stable across
 // ordinary edits, and `stable_id_version` is the only signal a consumer gets
 // when that changes. Emitting overload signatures made the shared base ID
-// non-unique, so the disambiguation branch in entitySymbols fired for the
+// non-unique, so the disambiguation branch in the core fired for the
 // IMPLEMENTATION too and every pinned ID silently moved:
 //
 //	before: local/tsrepo:TypeScript:src/renderList.ts:function:renderList
@@ -301,12 +300,12 @@ func TestTypeScriptBodylessDeclarationCoverage(t *testing.T) {
 func TestTypeScriptOverloadSignaturesKeepImplementationSymbolIDStable(t *testing.T) {
 	bareID := func(t *testing.T, path, src string) []string {
 		t.Helper()
-		entities, _, status := fixtureParser{}.ParseWithStatus(path, src)
+		_, _, status := fixtureParser{}.ParseWithStatus(path, src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
 		var bare []string
-		for _, symbol := range entitySymbols("local/tsrepo", path, "TypeScript", entities) {
+		for _, symbol := range fixtureCoreSymbols(t, "local/tsrepo", path, src) {
 			if !strings.Contains(symbol.ID, "#sig:") {
 				bare = append(bare, symbol.ID)
 			}

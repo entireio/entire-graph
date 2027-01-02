@@ -218,10 +218,9 @@ func TestCPlusPlusTemplateHeadEditChangesTheBodyHashNotTheSignature(t *testing.T
 func TestPythonRouteBelowAnotherDecoratorKeepsItsRoute(t *testing.T) {
 	t.Parallel()
 	source := "@login_required\n@app.route(\"/inner\")\ndef inner_route():\n    return 1\n\n\n@app.get(\"/outer\")\n@login_required\ndef outer_route():\n    return 2\n"
-	entities, _ := fixtureParser{}.Parse("app.py", source)
 	routes := map[string]string{}
 	literals := map[string][]string{}
-	for _, symbol := range entitySymbols("local/example", "app.py", "Python", entities) {
+	for _, symbol := range fixtureCoreSymbols(t, "local/example", "app.py", source) {
 		for _, decorator := range pythonRouteDecoratorsNearSymbol(source, symbol) {
 			routes[symbol.Name] = decorator.Route
 		}
@@ -388,9 +387,8 @@ func TestTypeCardRendersATemplateFromItsDeclaration(t *testing.T) {
 	// The class keyword and its name occupy different lines, so the name line
 	// alone cannot recover the start of the declaration.
 	const source = "template<typename T, int N = sizeof(T)>\nclass\nPoint {\n    T x[N];\n};\n"
-	entities, language := fixtureParser{}.Parse("point.cpp", source)
 	cache := newSearchRelatedFileCache(func(string) (string, bool) { return source, true }, 1)
-	for _, symbol := range entitySymbols("local/test", "point.cpp", language, entities) {
+	for _, symbol := range fixtureCoreSymbols(t, "local/test", "point.cpp", source) {
 		if symbol.Name != "Point" || symbol.Kind != "class" {
 			continue
 		}

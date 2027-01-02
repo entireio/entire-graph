@@ -65,36 +65,20 @@ func TestTF142DeadlineInterruptsInFlightFileParse(t *testing.T) {
 	}
 }
 
-// TestTF142DeadlineStopsStructuralRelationProducer reproduces the finding at
-// provider.go:1198. emitStructuralRelations and emitStructuralRelationsCompact
-// had no stop predicate, so once the deadline was detected the sink returned
-// immediately but the PRODUCER kept walking every remaining file and symbol -- a
-// full O(symbol-count) pass after the run had already stopped.
-//
-// The assertion is on records produced, not on elapsed time. An earlier version
-// of this test measured the residual with a stopwatch against a 3ms ceiling; it
-// passed on macOS and Windows and failed on the shared ubuntu runner at 3.14ms
-// (the producer HAD stopped -- one record emitted, then nothing -- the runner
-// was simply slower than the 3ms bound). Elapsed time is not a property a
-// shared CI runner can be asked to meet, and a flaky test is worse than no
-// test. The invariant the fix actually installs is "the producer stops at the
-// next symbol", and that is what is asserted here, deterministically, on any
-// machine.
+// The host cache must stop producing definitions on the first cancelled symbol.
 func TestTF142DeadlineStopsStructuralRelationProducer(t *testing.T) {
 	t.Parallel()
 	const files, perFile = 40, 2000
 	fileRecords := make([]FileRecord, 0, files)
 	compact := map[string][]structuralSymbol{}
-	records := map[string][]SymbolRecord{}
+
 	for i := range files {
 		path := fmt.Sprintf("pkg%03d/flat.js", i)
 		fileRecords = append(fileRecords, FileRecord{RecordType: "file", ID: "file:" + path, Path: path, Language: "JavaScript"})
 		for j := range perFile {
 			id := fmt.Sprintf("sym%03d_%05d", i, j)
 			compact[path] = append(compact[path], structuralSymbol{ID: id, FilePath: path})
-			records[path] = append(records[path], SymbolRecord{
-				ID: id, Kind: "function", Name: fmt.Sprintf("flatFn%d", j), FilePath: path,
-			})
+
 		}
 	}
 	// Every symbol emits exactly one DEFINES here (no container), so a producer
@@ -102,30 +86,18 @@ func TestTF142DeadlineStopsStructuralRelationProducer(t *testing.T) {
 	// The producer checks once per file and once per symbol, so the bound after
 	// the flag flips is the current symbol's own records.
 	const ceiling = 4
-	producers := map[string]func(shouldStop func() bool, emit func(RelationRecord)){
-		"emitStructuralRelations": func(shouldStop func() bool, emit func(RelationRecord)) {
-			emitStructuralRelations("test", fileRecords, records, shouldStop, emit)
-		},
-		"emitStructuralRelationsCompact": func(shouldStop func() bool, emit func(RelationRecord)) {
-			emitStructuralRelationsCompact("test", fileRecords, compact, shouldStop, emit)
-		},
+	emitted := 0
+	stop := false
+	emitStructuralRelationsCompact("test", fileRecords, compact, func() bool { return stop }, func(RelationRecord) {
+		emitted++
+		stop = true // the deadline fires at the very first record
+	})
+	if emitted == 0 {
+		t.Fatal("fixture produced no relation records; the probe never armed")
 	}
-	for name, run := range producers {
-		t.Run(name, func(t *testing.T) {
-			emitted := 0
-			stop := false
-			run(func() bool { return stop }, func(RelationRecord) {
-				emitted++
-				stop = true // the deadline fires at the very first record
-			})
-			if emitted == 0 {
-				t.Fatal("fixture produced no relation records; the probe never armed")
-			}
-			if emitted > ceiling {
-				t.Fatalf("the producer emitted %d records after the deadline was detected at the first one (%d symbols in the workspace): it does not observe the stop predicate",
-					emitted, files*perFile)
-			}
-		})
+	if emitted > ceiling {
+		t.Fatalf("the producer emitted %d records after the deadline was detected at the first one (%d symbols in the workspace): it does not observe the stop predicate",
+			emitted, files*perFile)
 	}
 }
 

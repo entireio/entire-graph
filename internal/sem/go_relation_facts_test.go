@@ -13,8 +13,8 @@ import (
 
 func assertGoRelationScannersEqual(t *testing.T, path, source string) (used, fallback int) {
 	t.Helper()
-	entities, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
-	for _, symbol := range entitySymbols("test", path, language, entities) {
+	_, language, _ := (fixtureParser{}).ParseWithStatus(path, source)
+	for _, symbol := range fixtureCoreSymbols(t, "test", path, source) {
 		if typeLikeKind(symbol.Kind) {
 			continue
 		}

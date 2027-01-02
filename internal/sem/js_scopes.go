@@ -79,20 +79,6 @@ type jsBareCall struct {
 
 type jsBlockScope struct{ start, end uint32 }
 
-// Only the nearest lexical block matters for sibling visibility. A var
-// declarator belongs to the enclosing function even inside a nested block.
-func enclosingJSBlock(node *sitter.Node) jsBlockScope {
-	for parent := node.Parent(); validNode(parent); parent = parent.Parent() {
-		switch parent.Type() {
-		case "variable_declaration":
-			return jsBlockScope{}
-		case "statement_block", "switch_body", "for_statement", "for_in_statement":
-			return jsBlockScope{parent.StartByte(), parent.EndByte()}
-		}
-	}
-	return jsBlockScope{}
-}
-
 type jsBindingScope struct {
 	declarationStart int
 	Name             string
@@ -978,54 +964,6 @@ func jsMemberChainPartsAt(node *sitter.Node, src []byte, depth int) (parts []str
 	default:
 		return nil, false
 	}
-}
-
-// jsEntityParameterNames extracts the parameter identifiers of a JS/TS
-// callable entity from its declaration node: the real formal_parameters list,
-// immune to generic clauses containing function types. For declarator-shaped
-// entities (`const f = (a) => ...`) the first function-like descendant carries
-// the list.
-func jsEntityParameterNames(node *sitter.Node, src []byte) []string {
-	function := jsFunctionLikeNode(node)
-	if function == nil {
-		return nil
-	}
-	parameters := function.ChildByFieldName("parameters")
-	if !validNode(parameters) {
-		parameters = function.ChildByFieldName("parameter")
-	}
-	return jsPatternBindingNames(parameters, src)
-}
-
-// jsFunctionLikeNode finds the callable node an entity's declaration wraps.
-//
-// depth is capped at maxParseWalkDepth (parser.go). It is the sibling descent to
-// jsPatternBindingNames on the very same jsEntityParameterNames call, over the
-// same attacker-supplied subtree, and is bounded with it: no input was found
-// that drives it deep (a declarator whose arrow function is buried under 1M
-// parentheses stops being classified as a callable, so this is never called),
-// but leaving one of the pair unbounded would only relocate the abort if that
-// classification ever changes.
-func jsFunctionLikeNode(node *sitter.Node) *sitter.Node {
-	return jsFunctionLikeNodeAt(node, 0)
-}
-
-func jsFunctionLikeNodeAt(node *sitter.Node, depth int) *sitter.Node {
-	if !validNode(node) || depth >= maxParseWalkDepth {
-		return nil
-	}
-	switch node.Type() {
-	case "function_declaration", "generator_function_declaration", "function_signature",
-		"function", "function_expression", "generator_function", "arrow_function",
-		"method_definition", "abstract_method_signature", "method_signature":
-		return node
-	}
-	for i := 0; i < int(node.NamedChildCount()); i++ {
-		if found := jsFunctionLikeNodeAt(node.NamedChild(i), depth+1); found != nil {
-			return found
-		}
-	}
-	return nil
 }
 
 // jsNamespaceScopes returns the lexical ranges of same-file namespaces from a

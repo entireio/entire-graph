@@ -64,6 +64,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 var snapshotDiagnosticPreservesInventory = map[string]bool{
 	AnalysisBudgetExceededCode:            true,
 	CacheEntryRebuiltCode:                 true,
+	"E_FACTS_LIMIT_EXCEEDED":              true,
 	"E_NO_GIT_HEAD":                       true,
 	repoIgnoreGitUnavailableCode:          true,
 	HeadDriftUncheckedCode:                true,

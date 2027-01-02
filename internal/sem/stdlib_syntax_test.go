@@ -105,7 +105,7 @@ func TestPythonTemplateStrings(t *testing.T) {
 			t.Errorf("%s: %s", lit, status.Detail)
 			continue
 		}
-		symbols := entitySymbols("local/test", "annotationlib.py", "Python", entities)
+		symbols := fixtureCoreSymbols(t, "local/test", "annotationlib.py", src)
 		if !newPythonBareImportScopes(t.Context(), src, symbols).complete {
 			t.Errorf("incomplete scopes for %s", lit)
 		}

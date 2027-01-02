@@ -13548,27 +13548,20 @@ func TestRecordsByRelationSupportFiltersUnsupportedLanguages(t *testing.T) {
 }
 
 func TestEntitySymbolsDisambiguatesDuplicateNames(t *testing.T) {
-	symbols := entitySymbols("gh/example/repo", "src/session.ts", "TypeScript", []Entity{
-		{Kind: "method", Name: "Session.toTime", StartLine: 10, EndLine: 12},
-		{Kind: "method", Name: "Session.toTime", StartLine: 20, EndLine: 22},
-		{Kind: "method", Name: "Session.toPosition", StartLine: 30, EndLine: 32},
-	})
-
+	symbols := fixtureCoreSymbols(t, "local/repo", "src/session.ts", "class Session { toTime(x: number) {} toTime(x: string) {} toPosition() {} }")
 	ids := map[string]bool{}
-	for _, symbol := range symbols {
-		if ids[symbol.ID] {
-			t.Fatalf("duplicate symbol id %q in %#v", symbol.ID, symbols)
+	const prefix = "local/repo:TypeScript:src/session.ts:method:Session."
+	for _, sym := range symbols {
+		if sym.Kind != "method" {
+			continue
 		}
-		ids[symbol.ID] = true
+		if ids[sym.ID] || !(sym.ID == prefix+"toPosition" || strings.HasPrefix(sym.ID, prefix+"toTime#sig:")) {
+			t.Fatalf("unexpected or duplicate method ID %q", sym.ID)
+		}
+		ids[sym.ID] = true
 	}
-	if symbols[0].ID == "gh/example/repo:TypeScript:src/session.ts:method:Session.toTime" {
-		t.Fatalf("first duplicate was not disambiguated: %#v", symbols)
-	}
-	if symbols[1].ID == "gh/example/repo:TypeScript:src/session.ts:method:Session.toTime" {
-		t.Fatalf("second duplicate was not disambiguated: %#v", symbols)
-	}
-	if symbols[2].ID != "gh/example/repo:TypeScript:src/session.ts:method:Session.toPosition" {
-		t.Fatalf("unique symbol id changed: %q", symbols[2].ID)
+	if len(ids) != 3 || !ids[prefix+"toPosition"] {
+		t.Fatalf("expected two overloads and a unique method: %v", ids)
 	}
 }
 
@@ -13576,10 +13569,17 @@ func TestEntitySymbolsDisambiguatesOverloadsStablyAcrossLineShifts(t *testing.T)
 	// Two same-name overloads with distinct signatures must get distinct,
 	// signature-derived IDs that do not depend on line numbers.
 	build := func(firstStart, secondStart int) []SymbolRecord {
-		return entitySymbols("gh/example/repo", "src/calc.cs", "C#", []Entity{
-			{Kind: "method", Name: "Calc.Add", StartLine: firstStart, EndLine: firstStart + 2, Signature: "int Add(int a, int b)"},
-			{Kind: "method", Name: "Calc.Add", StartLine: secondStart, EndLine: secondStart + 2, Signature: "double Add(double a, double b)"},
-		})
+		source := "class Calc {" + strings.Repeat("\n", firstStart-1) + "int Add(int a, int b) {return a+b;}" + strings.Repeat("\n", secondStart-firstStart) + "double Add(double a, double b) {return a+b;}\n}"
+		var methods []SymbolRecord
+		for _, symbol := range fixtureCoreSymbols(t, "local/repo", "src/calc.cs", source) {
+			if symbol.QualifiedName == "Calc.Add" {
+				methods = append(methods, symbol)
+			}
+		}
+		if len(methods) != 2 {
+			t.Fatalf("overloads: %+v", methods)
+		}
+		return methods
 	}
 	before := build(10, 20)
 	after := build(40, 55)
@@ -13602,12 +13602,11 @@ func TestEntitySymbolsDisambiguatesOverloadsStablyAcrossLineShifts(t *testing.T)
 }
 
 func TestEntitySymbolsKeepCompoundIDStableAcrossBodyEdits(t *testing.T) {
-	before := entitySymbols("gh/example/repo", "src/auth.py", "Python", []Entity{
-		{Kind: "function", Name: "validate_token", StartLine: 1, EndLine: 2, Signature: "def validate_token(token):", BodyHash: "old"},
-	})
-	after := entitySymbols("gh/example/repo", "src/auth.py", "Python", []Entity{
-		{Kind: "function", Name: "validate_token", StartLine: 1, EndLine: 4, Signature: "def validate_token(token):", BodyHash: "new"},
-	})
+	before := fixtureCoreSymbols(t, "local/repo", "src/auth.py", "def validate_token(token):\n    return True\n")
+	after := fixtureCoreSymbols(t, "local/repo", "src/auth.py", "def validate_token(token):\n    if token:\n        return True\n    return False\n")
+	if len(before) != 1 || len(after) != 1 {
+		t.Fatalf("function missing: %+v %+v", before, after)
+	}
 	if before[0].ID != after[0].ID {
 		t.Fatalf("compound id changed across body edit: before=%q after=%q", before[0].ID, after[0].ID)
 	}
@@ -22090,4 +22089,30 @@ func TestLanguageTiersUseSnapshotEngine(t *testing.T) {
 			t.Errorf("lost Rust tier for %s: %q", language, tier)
 		}
 	}
+}
+
+// Use a named local worktree so identity assertions check the unmodified IDs
+// emitted by the same companion and host that serve requests.
+func fixtureCoreSnapshot(t testing.TB, key, path, source string) ProviderSnapshot {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), filepath.Base(key))
+	file := filepath.Join(root, path)
+	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(source), 0644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := BuildProviderSnapshotWithOptions(t.Context(), root, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Files) != 1 || snap.Files[0].Path != path {
+		t.Fatalf("did not read %q: %v", path, snap.Files)
+	}
+	return snap
+}
+func fixtureCoreSymbols(t testing.TB, key, path, source string) []SymbolRecord {
+	t.Helper()
+	return fixtureCoreSnapshot(t, key, path, source).Symbols
 }

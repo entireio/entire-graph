@@ -72,58 +72,40 @@ func handleMCPToolCall(params mcpToolCallParams) []string {
 	}
 }
 
+// Verify the boundaries from declarations, including the negative controls
+// for predicates, fields, headings, data types and misleading method names.
 func TestLooksLikeToolHandler(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name   string
-		symbol SymbolRecord
-		want   bool
-	}{
-		// Genuine handlers.
-		{"mcp tools/call dispatcher", SymbolRecord{Kind: "function", Name: "handleMCPToolCall", QualifiedName: "handleMCPToolCall"}, true},
-		{"snake_case method", SymbolRecord{Kind: "method", Name: "execute_tool_handler", QualifiedName: "AuthService.execute_tool_handler"}, true},
-		{"handler noun", SymbolRecord{Kind: "function", Name: "searchToolHandler", QualifiedName: "searchToolHandler"}, true},
-		{"action on a tool class", SymbolRecord{Kind: "method", Name: "execute", QualifiedName: "SearchTool.execute"}, true},
-		{"handler class", SymbolRecord{Kind: "class", Name: "ToolExecutor", QualifiedName: "ToolExecutor"}, true},
-		{"mcp sdk handler signature", SymbolRecord{Kind: "function", Name: "handleSearch", QualifiedName: "handleSearch",
-			Signature: "func handleSearch(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error)"}, true},
-
-		// Not handlers.
-		{"vocabulary function", SymbolRecord{Kind: "function", Name: "historyTerms", QualifiedName: "historyTerms"}, false},
-		{"predicate about handlers", SymbolRecord{Kind: "function", Name: "looksLikeToolHandler", QualifiedName: "looksLikeToolHandler"}, false},
-		{"test of a handler", SymbolRecord{Kind: "function", Name: "TestMCPToolHandlerRejectsUnknownTool", QualifiedName: "TestMCPToolHandlerRejectsUnknownTool"}, false},
-		{"field holding a handler", SymbolRecord{Kind: "field", Name: "ToolHandler", QualifiedName: "Server.ToolHandler"}, false},
-		{"markdown heading", SymbolRecord{Kind: "section", Name: "Tool handlers", QualifiedName: "Tool handlers"}, false},
-		{"method of a handler", SymbolRecord{Kind: "method", Name: "close", QualifiedName: "ToolHandler.close"}, false},
-		{"other handler on a tool-named server", SymbolRecord{Kind: "method", Name: "handleHealth", QualifiedName: "ToolServer.handleHealth"}, false},
-		{"bare action on a server, not a tool", SymbolRecord{Kind: "method", Name: "handle", QualifiedName: "ToolServer.handle"}, false},
-		{"tool method handling something else", SymbolRecord{Kind: "method", Name: "handleHealth", QualifiedName: "SearchTool.handleHealth"}, false},
-		{"tool-call data", SymbolRecord{Kind: "type", Name: "ToolCall", QualifiedName: "ToolCall"}, false},
-		{"tool declarations", SymbolRecord{Kind: "function", Name: "mcpToolDefinitions", QualifiedName: "mcpToolDefinitions"}, false},
-		{"longer identifier is not the sdk type", SymbolRecord{Kind: "function", Name: "decode", QualifiedName: "decode",
-			Signature: "func decode(raw json.RawMessage) (CallToolRequestEnvelope, error)"}, false},
+	repo := t.TempDir()
+	writeFile(t, repo, "handlers.go", `package handlers
+func handleMCPToolCall() {}
+func searchToolHandler() {}
+func handleSearch(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult,error) {return nil,nil}
+func historyTerms() {}
+func looksLikeToolHandler() {}
+func TestMCPToolHandlerRejectsUnknownTool() {}
+type Server struct{ ToolHandler string }
+type ToolCall string
+func mcpToolDefinitions() {}
+func decode(raw json.RawMessage) (CallToolRequestEnvelope,error){panic("unused")}
+`)
+	writeFile(t, repo, "handlers.py", `class AuthService:
+    def execute_tool_handler(self): pass
+class SearchTool:
+    def execute(self): pass
+    def handleHealth(self): pass
+class ToolExecutor: pass
+class ToolServer:
+    def handle(self): pass
+    def handleHealth(self): pass
+`)
+	writeFile(t, repo, "handlers.md", "# Tool handlers\n")
+	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		if got := looksLikeToolHandler(tc.symbol); got != tc.want {
-			t.Errorf("%s: looksLikeToolHandler(%s %q) = %v, want %v", tc.name, tc.symbol.Kind, tc.symbol.QualifiedName, got, tc.want)
-		}
-	}
-}
-
-func TestIdentifierWords(t *testing.T) {
-	t.Parallel()
-	cases := map[string][]string{
-		"handleMCPToolCall":                {"handle", "mcp", "tool", "call"},
-		"AuthService.execute_tool_handler": {"auth", "service", "execute", "tool", "handler"},
-		"HTTPServer":                       {"http", "server"},
-		"v2Handler":                        {"v2", "handler"},
-		"Tool handlers":                    {"tool", "handlers"},
-		"":                                 nil,
-	}
-	for identifier, want := range cases {
-		if got := identifierWords(identifier); !slices.Equal(got, want) {
-			t.Errorf("identifierWords(%q) = %q, want %q", identifier, got, want)
-		}
+	want := []string{"ToolExecutor", "execute", "execute_tool_handler", "handleMCPToolCall", "handleSearch", "searchToolHandler"}
+	if got := toolSymbolNames(snap.Symbols); !slices.Equal(got, want) {
+		t.Fatalf("tool boundaries = %v, want %v", got, want)
 	}
 }
 

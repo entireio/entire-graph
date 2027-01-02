@@ -1,78 +1,19 @@
 package sem
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"path/filepath"
-	"regexp"
-	"strconv"
-	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
-// diagnosticCodeShape is what every warning and partial-failure code looks like.
-// A prefix constant such as "E_REPO_IGNORE_" ends in an underscore and does not
-// match.
-var diagnosticCodeShape = regexp.MustCompile(`^[EW]_[A-Z0-9]+(_[A-Z0-9]+)*$`)
-
-// TestEveryDiagnosticCodeHasAnEffectScope makes effect_scope exhaustive by
-// construction. It reads every non-test Go file under internal/, collects each
-// string literal shaped like a diagnostic code, and requires it to be classified
-// in exactly one of the two scope tables. A new code therefore cannot ship
-// without someone deciding whether its loss is confined to one file; and a code
-// that leaves the source cannot linger in a table.
+// Check both emitters. A diagnostic can move from the host into the
+// companion without changing its public scope.
 func TestEveryDiagnosticCodeHasAnEffectScope(t *testing.T) {
 	t.Parallel()
-
-	found := map[string]string{}
-	root := ".."
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if entry.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		// The tables' own file is skipped: its literals would make every table
-		// entry look emitted and the stale-entry check vacuous.
-		if filepath.Base(path) == "diagnostic_scope.go" && filepath.Base(filepath.Dir(path)) == "sem" {
-			return nil
-		}
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			literal, ok := node.(*ast.BasicLit)
-			if !ok || literal.Kind != token.STRING {
-				return true
-			}
-			value, err := strconv.Unquote(literal.Value)
-			if err != nil || !diagnosticCodeShape.MatchString(value) {
-				return true
-			}
-			if _, seen := found[value]; !seen {
-				found[value] = fset.Position(literal.Pos()).String()
-			}
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	found := testenv.EmittedDiagnosticCodes(t, "../..")
 	// The scan itself must work: it has to see codes from both packages that
 	// emit them, or an empty walk would pass vacuously.
-	for _, known := range []string{"E_PARSE_ERROR", GoGrammarGapCode, "W_VALUE_REFERENCES_UNMODELLED", "E_REPO_IGNORE_UNREADABLE"} {
+	for _, known := range []string{"E_GO_ROUTE_BUDGET_EXCEEDED", "E_PARSE_ERROR", GoGrammarGapCode, "W_VALUE_REFERENCES_UNMODELLED", "E_REPO_IGNORE_UNREADABLE"} {
 		if _, ok := found[known]; !ok {
 			t.Fatalf("source scan missed %s; found %d codes", known, len(found))
 		}

@@ -333,42 +333,6 @@ func vueTagNameEnds(lower string, at int) bool {
 func isASCIILetter(ch byte) bool { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') }
 func isASCIIDigit(ch byte) bool  { return ch >= '0' && ch <= '9' }
 
-// parseVueComponent parses a single-file component's script view under its
-// dialect and merges the declarations with the file-level entities.
-//
-// Entity order sets containers (lexicalEntityParents expects an encloser before
-// what it encloses, and the component and document records share one range):
-// the document and its HTML-id elements come first, so elements keep the
-// document as their container; then the component, so every top-level script
-// declaration nests under it.
-func parseVueComponent(ctx context.Context, path, content string, view vueScriptView) ([]Entity, string, ParseStatus) {
-	spec, tsx := view.languageSpec()
-	scripts, _, status := parseWithSpec(ctx, path, view.content, spec, tsx, false)
-	if scripts == nil && status.Code == "E_PARSE_TIMEOUT" {
-		return nil, "Vue", status
-	}
-	fileEntities := componentEntities(path, content, "Vue", ctxStop(ctx))
-	if len(fileEntities) > 0 {
-		// A component has no JS function signature for its setup block.
-		// The signature pass uses PARAM_TYPE for explicit compiler macro
-		// types and typed setup state, including ref<T> and computed<T>.
-		// These record the component's type dependencies, not just props.
-		if types := vueScriptTypeArguments(view.content); types != "" {
-			fileEntities[0].paramTypeText = types
-			fileEntities[0].signatureTypesKnown = true
-		}
-	}
-	entities := make([]Entity, 0, len(fileEntities)+len(scripts))
-	if len(fileEntities) > 1 {
-		entities = append(entities, fileEntities[1:]...)
-	}
-	if len(fileEntities) > 0 {
-		entities = append(entities, fileEntities[0])
-	}
-	entities = append(entities, scripts...)
-	return entities, "Vue", status
-}
-
 // isVuePath reports whether path is a single-file component.
 func isVuePath(path string) bool {
 	return strings.EqualFold(filepath.Ext(path), ".vue")

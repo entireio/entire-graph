@@ -447,46 +447,34 @@ func TestContainmentReasonDistinguishesLexicalFromQualified(t *testing.T) {
 	}
 }
 
-// TestLexicalContainerScope pins both sides of the fallback's scope at the point where it is
-// decided. It fires for a declaration whose qualified name names NO owner, and never for one
-// that names an owner the file did not define — such an owner may legitimately live in another
-// file (a Go receiver type, a C# partial class, a reopened Ruby class) and resolving it is the
-// cross-file container resolver's job, not a line-range guess.
+// Nested types and methods belong to their owner. An out-of-line method
+// naming an absent receiver must not attach to a nearby declaration.
 func TestLexicalContainerScope(t *testing.T) {
-	t.Parallel()
-	outer := Entity{Kind: "class", Name: "Outer", StartLine: 1, EndLine: 20, Signature: "class Outer"}
-	for _, testCase := range []struct {
-		name          string
-		nested        Entity
-		wantContained bool
-	}{
-		{
-			name:          "unqualified nested declaration takes the encloser",
-			nested:        Entity{Kind: "enum", Name: "Ops", StartLine: 5, EndLine: 9},
-			wantContained: true,
-		},
-		{
-			name:          "declaration naming an owner the file lacks stays unattached",
-			nested:        Entity{Kind: "method", Name: "Missing.member", StartLine: 5, EndLine: 9},
-			wantContained: false,
-		},
-		{
-			name:          "declaration naming an owner the file HAS resolves by name",
-			nested:        Entity{Kind: "method", Name: "Outer.member", StartLine: 5, EndLine: 9},
-			wantContained: true,
-		},
+	for _, tc := range []struct{ path, source, name, owner string }{
+		{"Outer.java", "class Outer { enum Ops { ONE } }", "Outer.Ops", "Outer"},
+		{"Outer.java", "class Outer { void member(){} }", "Outer.member", "Outer"},
+		{"outer.go", "package example\ntype Outer struct{}\nfunc (m Missing) member() {}", "Missing.member", ""},
 	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			symbols := entitySymbols("local/x", "Outer.java", "Java", []Entity{outer, testCase.nested})
-			if len(symbols) != 2 {
-				t.Fatalf("got %d symbols, want 2", len(symbols))
+		t.Run(tc.name, func(t *testing.T) {
+			symbols := fixtureCoreSymbols(t, "local/x", tc.path, tc.source)
+			var owner string
+			for _, sym := range symbols {
+				if sym.Name == tc.owner {
+					owner = sym.ID
+				}
 			}
-			contained := symbols[1].ContainerID == symbols[0].ID
-			if contained != testCase.wantContained {
-				t.Fatalf("%s container = %q (contained=%v), want contained=%v",
-					testCase.nested.Name, symbols[1].ContainerID, contained, testCase.wantContained)
+			if tc.owner != "" && owner == "" {
+				t.Fatalf("missing owner: %+v", symbols)
 			}
+			for _, sym := range symbols {
+				if sym.QualifiedName == tc.name {
+					if sym.ContainerID != owner {
+						t.Fatalf("container %q, want %q", sym.ContainerID, owner)
+					}
+					return
+				}
+			}
+			t.Fatalf("missing %q: %+v", tc.name, symbols)
 		})
 	}
 }

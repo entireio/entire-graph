@@ -17,6 +17,8 @@ func TestDiagnosticEffectScope(t *testing.T) {
 		{"E_UNSUPPORTED_LANGUAGE", "a.cob", EffectScopeFile},
 		{"E_GO_ROUTE_BUDGET_EXCEEDED", "routes.go", EffectScopeFile},
 		{"E_GO_SIGNATURE_BUDGET_EXCEEDED", "types.go", EffectScopeFile},
+		// The named file exhausted a shared index, stopping resolution for all files.
+		{"E_FACTS_LIMIT_EXCEEDED", "pkg/a.go", EffectScopeSnapshot},
 		// A file-scoped code with nothing to confine it to.
 		{"E_PARSE_ERROR", "", EffectScopeSnapshot},
 		// The repo-ignore shortfalls name a path as an example, not as a bound.

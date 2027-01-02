@@ -1,7 +1,6 @@
 package sem
 
 import (
-	"maps"
 	"regexp"
 	"strings"
 
@@ -26,161 +25,6 @@ func mayHaveVueDeclarations(path, content string) bool {
 	return isVuePath(path) || strings.Contains(content, "export") && (strings.Contains(content, "default") || strings.Contains(content, "defineStore") || strings.Contains(content, "vue") || strings.Contains(content, "pinia"))
 }
 
-// vueScriptDeclarations reuses the dialect parser's tree. Inspect only
-// program declarations and the default export's own option objects: a helper
-// object or a method nested in a callback is not a component member.
-func vueScriptDeclarations(root *sitter.Node, src []byte, inline bool, entities []Entity) []Entity {
-	byStart := map[int]int{}
-	for i, e := range entities {
-		byStart[e.sourceStartByte] = i
-	}
-	mark := func(node *sitter.Node, info vueDeclaration) {
-		if i, ok := byStart[int(node.StartByte())]; ok {
-			entities[i].vue = &info
-		}
-	}
-	add := func(node, key *sitter.Node, handler string) {
-		if !validNode(key) || key.Type() != "identifier" && key.Type() != "property_identifier" {
-			return
-		}
-		name := key.Content(src)
-		block := node.Content(src)
-		e := Entity{
-			Kind: "variable", Name: name, Signature: name,
-			StartLine: int(node.StartPoint().Row) + 1,
-			EndLine:   int(node.EndPoint().Row) + 1,
-			BodyHash:  hash(normalize(block)),
-		}
-		e.Fingerprint = hash(normalize(entityFingerprintSource(e, block)))
-		setEntitySourceRange(&e, node, "Vue", src)
-		if handler != "" {
-			e.vue = &vueDeclaration{handler: handler}
-		}
-		entities = append(entities, e)
-	}
-	vueStoreDeclarations(root, src, inline, mark, func(n, key *sitter.Node, owner string) {
-		if _, ok := byStart[int(n.StartByte())]; ok {
-			return
-		}
-		before := len(entities)
-		add(n, key, "")
-		if len(entities) > before {
-			if n.Type() == "pair" {
-				entities[before].Kind = "method"
-			}
-			entities[before].Name = owner + "." + entities[before].Name
-		}
-	})
-	for i := 0; i < int(root.NamedChildCount()); i++ {
-		stmt := root.NamedChild(i)
-		decl := stmt
-		if stmt.Type() == "export_statement" {
-			decl = stmt.ChildByFieldName("declaration")
-		}
-		if validNode(decl) && (decl.Type() == "lexical_declaration" || decl.Type() == "variable_declaration") {
-			for j := 0; j < int(decl.NamedChildCount()); j++ {
-				n := decl.NamedChild(j)
-				call := n.ChildByFieldName("value")
-				if !validNode(call) || call.Type() != "call_expression" {
-					continue
-				}
-				fn := call.ChildByFieldName("function")
-				if !validNode(fn) {
-					continue
-				}
-				switch fn.Content(src) {
-				case "defineModel":
-					if inline && stmt.Type() != "export_statement" {
-						add(n, n.ChildByFieldName("name"), "")
-					}
-				}
-			}
-		}
-		if stmt.Type() != "export_statement" {
-			continue
-		}
-		obj := stmt.ChildByFieldName("value")
-		if !validNode(obj) {
-			continue
-		}
-		if obj.Type() == "call_expression" {
-			fn, args := obj.ChildByFieldName("function"), obj.ChildByFieldName("arguments")
-			if !validNode(fn) || fn.Content(src) != "defineComponent" || !validNode(args) {
-				continue
-			}
-			obj = args.NamedChild(0)
-		}
-		if !validNode(obj) || obj.Type() != "object" {
-			continue
-		}
-		// An ordinary script only exposes helpers registered in methods or
-		// returned by setup. A data() return object is unrelated.
-		module := map[string]int{}
-		for _, e := range entities {
-			if e.Kind == "function" && !e.Local {
-				module[e.Name] = e.sourceStartByte
-			}
-		}
-		public := map[string]int{}
-		setup := map[string]int{}
-		ignoreArrow := func(*sitter.Node, *sitter.Node) {}
-		for j := 0; j < int(obj.NamedChildCount()); j++ {
-			option := obj.NamedChild(j)
-			name, fn := option.ChildByFieldName("name"), option
-			if option.Type() == "pair" {
-				name, fn = option.ChildByFieldName("key"), option.ChildByFieldName("value")
-			}
-			if validNode(name) && name.Content(src) == "setup" && validNode(fn) {
-				setup = vueSetupMembers(fn, src, maps.Clone(module))
-			}
-			if option.Type() == "method_definition" {
-				mark(option, vueDeclaration{option: true})
-				continue
-			}
-			key, group := option.ChildByFieldName("key"), option.ChildByFieldName("value")
-			if !validNode(key) || !validNode(group) || group.Type() != "object" {
-				continue
-			}
-			section := key.Content(src)
-			if section != "computed" && section != "methods" && section != "watch" {
-				continue
-			}
-			if section == "methods" {
-				vueObjectMembers(group, src, public, module, ignoreArrow, false)
-			}
-			for k := 0; k < int(group.NamedChildCount()); k++ {
-				item := group.NamedChild(k)
-				if item.Type() == "method_definition" {
-					mark(item, vueDeclaration{computed: section == "computed"})
-					continue
-				}
-				if inline && section == "watch" {
-					if handler := vueWatchHandler(item.ChildByFieldName("value"), src); handler != "" {
-						add(item, item.ChildByFieldName("key"), handler)
-					}
-				}
-			}
-		}
-		// The setup result shadows methods regardless of option order. Only
-		// expose a method to templates if it survives this merge.
-		maps.Copy(public, setup)
-		for name, pos := range public {
-			index, ok := byStart[pos]
-			if !ok || (entities[index].Kind != "function" && entities[index].Kind != "method") {
-				continue
-			}
-			if entities[index].vue == nil {
-				entities[index].vue = &vueDeclaration{templateNames: []string{name}}
-			} else if info := entities[index].vue; info.templateNames != nil {
-				info.templateNames = append(info.templateNames, name)
-			} else if entities[index].Kind == "method" {
-				info.method = true
-			}
-		}
-	}
-	return entities
-}
-
 // Match setup's public keys to the original declarations, including aliases.
 // Parameters and local declarations shadow like-named module bindings.
 func vueSetupMembers(fn *sitter.Node, src []byte, locals map[string]int) map[string]int {
@@ -194,25 +38,6 @@ func vueSetupMembers(fn *sitter.Node, src []byte, locals map[string]int) map[str
 	setup := map[string]int{}
 	vueReturnedMembers(fn, src, setup, locals, func(*sitter.Node, *sitter.Node) {}, true)
 	return setup
-}
-
-func vueWatchHandler(value *sitter.Node, src []byte) string {
-	if !validNode(value) {
-		return ""
-	}
-	if value.Type() == "object" {
-		for i := 0; i < int(value.NamedChildCount()); i++ {
-			pair := value.NamedChild(i)
-			if key := pair.ChildByFieldName("key"); validNode(key) && key.Content(src) == "handler" {
-				value = pair.ChildByFieldName("value")
-				break
-			}
-		}
-	}
-	if validNode(value) && value.Type() == "string" && value.EndByte() > value.StartByte()+2 {
-		return string(src[value.StartByte()+1 : value.EndByte()-1])
-	}
-	return ""
 }
 
 func vueScriptRelation(from, to SymbolRecord, kind, reason, evidence, detail string) RelationRecord {

@@ -126,11 +126,11 @@ func nestedCallableLanguageCases() []struct {
 
 func nestedCallableSymbols(t *testing.T, path, language, src string) []SymbolRecord {
 	t.Helper()
-	entities, _, status := fixtureParser{}.ParseWithStatus(path, src)
+	_, _, status := fixtureParser{}.ParseWithStatus(path, src)
 	if status.ParseError {
 		t.Fatalf("unexpected parse error: %s", status.Detail)
 	}
-	return entitySymbols("local/r", path, language, entities)
+	return fixtureCoreSymbols(t, "local/r", path, src)
 }
 
 // The headline case, per language: a nested callable whose name collides with a

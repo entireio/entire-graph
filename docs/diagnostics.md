@@ -23,7 +23,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | --- | --- | --- |
 | `E_ANALYSIS_BUDGET_EXCEEDED` | `snapshot` | The snapshot stopped before it finished: its records are valid, but anything after the stop is missing. No cache stores such a snapshot. |
 | `E_BINARY` | `file` | Binary content under a source extension. The inventory retains the file and skips parsing. |
-| `E_FACTS_LIMIT_EXCEEDED` | `snapshot` | The opt-in Rust engine could not fit a file, symbol or interned name in its 32-bit index. It skipped relation resolution for the entire snapshot. |
+| `E_FACTS_LIMIT_EXCEEDED` | `snapshot` | The Rust core could not fit a file, symbol or interned name in its 32-bit index. It skipped relation resolution for the entire snapshot. |
 | `E_FILE_READ` | `file` | A listed file could not be read and has no symbols. In `diff`, a changed side that could not be read. |
 | `E_FILE_TOO_LARGE` | `file` | The file is over the per-file parser cap (4 MiB by default, set with `ENTIRE_GRAPH_MAX_PARSE_BYTES`) and has a file record but no symbols. An intentional skip that does not lower completeness. |
 | `E_GO_ROUTE_BUDGET_EXCEEDED` | `file` | The Go route walk ran out of its work budget, so the file's route registrations are missing. |

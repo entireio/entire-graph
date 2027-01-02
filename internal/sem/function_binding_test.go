@@ -345,7 +345,7 @@ func describeEntities(entities []Entity) string {
 // `Widget.render()` inherited the class scope and was emitted as the method
 // `Widget.handler` — a symbol naming a member the class does not have. It then
 // shared a base compound-v1 ID with the real `Widget.handler`, so the
-// disambiguation branch in entitySymbols fired for BOTH and the real method's
+// disambiguation branch in the core fired for BOTH and the real method's
 // published ID moved during an ordinary edit to an unrelated method body:
 //
 //	before: local/r:JavaScript:widget.js:method:Widget.handler
@@ -371,11 +371,11 @@ func TestJavaScriptNestedCallableIsNotAClassMember(t *testing.T) {
 
 	symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 		t.Helper()
-		entities, _, status := fixtureParser{}.ParseWithStatus("widget.js", src)
+		_, _, status := fixtureParser{}.ParseWithStatus("widget.js", src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
-		return entitySymbols("local/r", "widget.js", "JavaScript", entities)
+		return fixtureCoreSymbols(t, "local/r", "widget.js", src)
 	}
 
 	// Control: with no nested callable the class member owns the bare ID.
@@ -475,7 +475,7 @@ func TestJavaScriptNestedCallableIsNotAClassMember(t *testing.T) {
 // original defect (it names a member the class does not have). Dropping the
 // qualification entirely is a second defect wearing the first one's clothes:
 // `helper` in `A.m` and `helper` in `B.m` then share the base ID
-// local/r:JavaScript:w.js:function:helper, so entitySymbols' disambiguation
+// local/r:JavaScript:w.js:function:helper, so symbol disambiguation
 // fires for BOTH and the one that existed first moves
 //
 //	before: local/r:JavaScript:w.js:function:helper
@@ -536,11 +536,11 @@ func TestNestedCallableIDSurvivesAnUnrelatedClass(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			idOfAHelper := func(t *testing.T, src string) string {
 				t.Helper()
-				entities, _, status := fixtureParser{}.ParseWithStatus(testCase.path, src)
+				_, _, status := fixtureParser{}.ParseWithStatus(testCase.path, src)
 				if status.ParseError {
 					t.Fatalf("unexpected parse error: %s", status.Detail)
 				}
-				symbols := entitySymbols("local/r", testCase.path, testCase.language, entities)
+				symbols := fixtureCoreSymbols(t, "local/r", testCase.path, src)
 				var found []SymbolRecord
 				for _, symbol := range symbols {
 					if symbol.Name == "helper" && symbol.StartLine <= 4 {
@@ -652,11 +652,11 @@ func TestNestedCallableInsideAnUnqualifiedCallableKeepsTheEnclosingScope(t *test
 		t.Run(testCase.name, func(t *testing.T) {
 			symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 				t.Helper()
-				entities, _, status := fixtureParser{}.ParseWithStatus(testCase.path, src)
+				_, _, status := fixtureParser{}.ParseWithStatus(testCase.path, src)
 				if status.ParseError {
 					t.Fatalf("unexpected parse error: %s", status.Detail)
 				}
-				return entitySymbols("local/r", testCase.path, testCase.language, entities)
+				return fixtureCoreSymbols(t, "local/r", testCase.path, src)
 			}
 			// Class A occupies the first nine lines in both sources, so a helper
 			// declared there is the one whose ID must not move.
@@ -715,11 +715,11 @@ func TestNestedCallableInsideAnUnqualifiedCallableKeepsTheEnclosingScope(t *test
 func TestNestedCallableQualificationOnlyReplacesATypeScope(t *testing.T) {
 	symbolsFor := func(t *testing.T, src string) []SymbolRecord {
 		t.Helper()
-		entities, _, status := fixtureParser{}.ParseWithStatus("w.js", src)
+		_, _, status := fixtureParser{}.ParseWithStatus("w.js", src)
 		if status.ParseError {
 			t.Fatalf("unexpected parse error: %s", status.Detail)
 		}
-		return entitySymbols("local/r", "w.js", "JavaScript", entities)
+		return fixtureCoreSymbols(t, "local/r", "w.js", src)
 	}
 
 	// A callable nested in a TOP-LEVEL function never carried a type scope, so
@@ -891,11 +891,11 @@ func TestStaticBlockCallbackKeepsClassScope(t *testing.T) {
 			const classB = "class B { static { const cb = () => { function helper() {} }; } }\n"
 			parse := func(src string) []SymbolRecord {
 				t.Helper()
-				entities, _, status := fixtureParser{}.ParseWithStatus(tc.path, src)
+				_, _, status := fixtureParser{}.ParseWithStatus(tc.path, src)
 				if status.ParseError {
 					t.Fatalf("parse error: %s", status.Detail)
 				}
-				return entitySymbols("local/r", tc.path, tc.language, entities)
+				return fixtureCoreSymbols(t, "local/r", tc.path, src)
 			}
 			var before string
 			for _, src := range []string{classA, classA + classB} {
@@ -936,11 +936,11 @@ func TestAnonymousClassCallableHelpersAreLocalFunctions(t *testing.T) {
 			"static { (() => { function helper() {} })(); }",
 		} {
 			t.Run(tc.language+"/"+body, func(t *testing.T) {
-				entities, _, status := fixtureParser{}.ParseWithStatus(tc.path, "class A { helper() {} "+body+" }")
+				_, _, status := fixtureParser{}.ParseWithStatus(tc.path, "class A { helper() {} "+body+" }")
 				if status.ParseError {
 					t.Fatalf("parse error: %s", status.Detail)
 				}
-				symbols := entitySymbols("local/r", tc.path, tc.language, entities)
+				symbols := fixtureCoreSymbols(t, "local/r", tc.path, "class A { helper() {} "+body+" }")
 				prefix := "local/r:" + tc.language + ":" + tc.path + ":"
 				method, local := false, false
 				wantLocal := prefix + "function:A.helper"

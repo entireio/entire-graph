@@ -72,8 +72,7 @@ func requireCoreRevisionPast(t *testing.T, previous, correction string) {
 }
 
 func TestDefaultExportIdentityCorrectionIsRevisioned(t *testing.T) {
-	entities := javascriptDefaultExportEntities("helper.js", "export default classifier => classifier()\n")
-	symbols := entitySymbols("local/example", "helper.js", "JavaScript", entities)
+	symbols := fixtureCoreSymbols(t, "local/example", "helper.js", "export default classifier => classifier()\n")
 	if len(symbols) != 1 || symbols[0].ID != "local/example:JavaScript:helper.js:function:helper" {
 		t.Fatalf("corrected default export symbols = %+v", symbols)
 	}
@@ -87,12 +86,8 @@ func TestDefaultExportIdentityCorrectionIsRevisioned(t *testing.T) {
 // changes (the cache is keyed on the git TREE of the source, which an edit to
 // the parser does not touch), so the bump is the entire invalidation mechanism.
 func TestPythonNestedCallableCorrectionIsRevisioned(t *testing.T) {
-	entities, _, status := fixtureParser{}.ParseWithStatus("c.py",
-		"class C:\n    def m(self):\n        def helper(v):\n            return v\n        return helper(1)\n")
-	if status.ParseError {
-		t.Fatalf("unexpected parse error: %s", status.Detail)
-	}
-	symbols := entitySymbols("local/example", "c.py", "Python", entities)
+	source := "class C:\n    def m(self):\n        def helper(v):\n            return v\n        return helper(1)\n"
+	symbols := fixtureCoreSymbols(t, "local/example", "c.py", source)
 	corrected := false
 	for _, symbol := range symbols {
 		if symbol.ID == "local/example:Python:c.py:function:C.m.helper" {
@@ -147,11 +142,11 @@ func TestRemainingNestedCallableCorrectionsAreRevisioned(t *testing.T) {
 		phantom:   "local/example:PHP:c.php:method:C.helper",
 	}} {
 		t.Run(testCase.language, func(t *testing.T) {
-			entities, _, status := fixtureParser{}.ParseWithStatus(testCase.path, testCase.src)
+			_, _, status := fixtureParser{}.ParseWithStatus(testCase.path, testCase.src)
 			if status.ParseError {
 				t.Fatalf("unexpected parse error: %s", status.Detail)
 			}
-			symbols := entitySymbols("local/example", testCase.path, testCase.language, entities)
+			symbols := fixtureCoreSymbols(t, "local/example", testCase.path, testCase.src)
 			corrected := false
 			for _, symbol := range symbols {
 				if symbol.ID == testCase.corrected {
