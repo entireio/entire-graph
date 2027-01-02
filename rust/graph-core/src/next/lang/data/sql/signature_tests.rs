@@ -228,6 +228,9 @@ fn db2_teradata_and_cockroachdb_sign_a_function_with_its_whole_header() {
         routine(directory, RETURN, SIGNED);
         let sql = "CREATE PROCEDURE s.p(\n  IN a INT)\nBEGIN\n  SET a = 1;\nEND;\n";
         routine(directory, sql, "CREATE PROCEDURE s.p( IN a INT)");
+        // The label belongs to the body.
+        let sql = "CREATE PROCEDURE s.p(\n  IN a INT)\np1:\nBEGIN\n  SET a = 1;\nEND p1;\n";
+        routine(directory, sql, "CREATE PROCEDURE s.p( IN a INT)");
     }
     let sql = "CREATE FUNCTION s.f(a INT)\nRETURNS INT\nEXTERNAL NAME 'x!y'\nLANGUAGE C;\n";
     let expected = "CREATE FUNCTION s.f(a INT) RETURNS INT EXTERNAL NAME 'x!y' LANGUAGE C";
