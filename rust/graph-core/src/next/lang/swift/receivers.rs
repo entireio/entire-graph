@@ -50,7 +50,7 @@ pub(in crate::edges::full_calls) fn swift_cases(file: &File) -> HashMap<String, 
     cases
 }
 
-fn is_static_method(method: &Symbol) -> bool {
+pub(in crate::edges::full_calls) fn is_static_method(method: &Symbol) -> bool {
     method
         .signature
         .split_whitespace()
@@ -556,7 +556,10 @@ impl Calls<'_> {
     }
 
     // A local function captures the enclosing method's self.
-    pub(super) fn swift_enclosing_method<'s>(&'s self, mut from: &'s Symbol) -> &'s Symbol {
+    pub(in crate::edges) fn swift_enclosing_method<'s>(
+        &'s self,
+        mut from: &'s Symbol,
+    ) -> &'s Symbol {
         while from.kind == "function" && !from.container_id.is_empty() {
             let Some(parent) = self.source.symbols.iter().find(|s| {
                 s.id == from.container_id && s.source_start_byte < from.source_start_byte

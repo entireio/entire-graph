@@ -148,8 +148,13 @@ impl Calls<'_> {
             .collect();
         let &head = segments.first()?;
         let bound = self.bindings.get(head).filter(|b| b.raw.len() == 1);
-        // The loop above resolves a bound module; a type path needs its type.
-        if segments.len() == 1 && bound.is_some() && !head.starts_with(char::is_uppercase) {
+        // The bound-module scanner above handles ordinary identifiers.
+        // Raw generic leaves come only from the parsed path.
+        if segments.len() == 1
+            && bound.is_some()
+            && !head.starts_with(char::is_uppercase)
+            && !leaf.starts_with("r#")
+        {
             return None;
         }
         // The scope chain at the call site: a local, parameter, generic or
@@ -197,8 +202,14 @@ impl Calls<'_> {
         let file = self.modules.rust_module(&from.file_path, module)?;
         let path = self.modules.path(file);
         // A function-local item is not a module member.
-        let mut targets =
-            self.named(leaf).filter(|s| {
+        let mut targets = self
+            .named(leaf)
+            .chain(
+                leaf.strip_prefix("r#")
+                    .into_iter()
+                    .flat_map(|name| self.named(name)),
+            )
+            .filter(|s| {
                 s.id != from.id
                     && !s.local
                     && s.file_path == path

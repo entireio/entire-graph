@@ -1194,6 +1194,9 @@ esac
                         setup_python(), {"uses": "./.github/actions/graph-core"},
                         {"name": "Check comparison failure cases",
                          "run": "python3 -B -m unittest discover -s tools/phase1 -p '*_test.py'"},
+                        {"name": "Check built-in names and projected call scopes",
+                         "run": "go build -o dist/core/entire-graph ./cmd/entire-graph\n"
+                                "python3 -B tools/phase1/builtin_calls.py dist/core/entire-graph\n"},
                         {"name": "Build and pin both executables for this run", "id": "pin",
                          "run": '''go build -o dist/core/replay ./tools/phase1
 echo "core=$(sha256sum dist/core/standalone-graph | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"

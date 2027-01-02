@@ -40,7 +40,7 @@ mod swift;
 mod zig;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
-pub(super) use swift::swift_cases;
+pub(super) use swift::{is_static_method as swift_static, swift_cases};
 use variables::{Source, Variables};
 pub(in crate::edges) use zig::ZigSites;
 
@@ -229,7 +229,7 @@ impl<'a> Index<'a> {
         default.then_some(only)
     }
     /// Whether `ancestor` is a supertype of `owner`, at any distance.
-    fn extends(&self, owner: &str, ancestor: &str) -> bool {
+    pub(in crate::edges) fn extends(&self, owner: &str, ancestor: &str) -> bool {
         let mut stack = vec![(owner, 0)];
         let mut seen = HashSet::new();
         while let Some((o, depth)) = stack.pop() {

@@ -40,7 +40,7 @@ impl Calls<'_> {
             emit(r)
         };
         let block = python::mask(block);
-        let names = resolver::scan_names(&block, false, false, true);
+        let names = resolver::scan_names(&block, false, "Python", true);
         for name in names.keys().copied() {
             if from.is_some_and(|s| {
                 (s.name == name

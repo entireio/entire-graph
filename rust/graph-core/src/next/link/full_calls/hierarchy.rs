@@ -111,6 +111,21 @@ use docs::php_returns;
 mod externs;
 
 impl<'a> Index<'a> {
+    // Keep missing and ambiguous bases distinct from a type with no bases.
+    // An unresolved receiver can hide an otherwise unique free function.
+    pub(super) fn implicit_bases(&self, owner: &Symbol) -> Option<Vec<&'a Symbol>> {
+        let declared = nominal::bases(owner);
+        let resolved: Option<Vec<_>> = self
+            .bases
+            .get(owner.file_path.as_str())
+            .into_iter()
+            .flatten()
+            .filter(|base| base.from.id == owner.id)
+            .map(|base| base.to)
+            .collect();
+        resolved.filter(|bases| bases.len() == declared.len())
+    }
+
     pub(in crate::edges) fn new<'b>(
         inv: &'a Inventory,
         vue: &vue::Vue<'a>,

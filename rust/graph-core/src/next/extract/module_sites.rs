@@ -20,6 +20,10 @@ pub(crate) struct Sites {
     pub dart_fields: Vec<(String, String, String)>,
     pub part_of: Option<String>,
     pub calls: Vec<Call>,
+    // A qualified sub and a method have the same lookup key. Only
+    // method tokens belong exclusively to the receiver pass.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub perl_methods: Vec<Range<usize>>,
     pub locals: HashMap<String, Vec<Local>>,
     pub clauses: HashMap<usize, std::ops::RangeInclusive<usize>>,
     // The own-directory analysis of a shell script.
@@ -530,6 +534,9 @@ pub(super) fn collect_with_lua_exports(
                     n.field(b"invocant").filter(|c| c.ty() == b"bareword"),
                     n.field(b"method"),
                 ) {
+                    if crate::next::use_family("Perl") {
+                        sites.perl_methods.push(member.start()..member.end());
+                    }
                     call(
                         format!("{}.{}", text(package), text(member)),
                         package.start()..member.end(),

@@ -8,12 +8,15 @@ pub(in crate::edges) fn bare_names<'s>(
     masked: bool,
     tokens: Option<&mut scip::Tokens>,
 ) -> std::collections::BTreeMap<&'s str, bool> {
-    // Keep the normal keyword filter. Admit otherwise filtered names
+    let mut names = resolver::scan_declarations(block, "Go", masked, tokens);
+    if crate::next::use_family("Go") {
+        return names;
+    }
+    // Compatibility for mixed requests. Admit otherwise filtered names
     // (e.g. strings.Map) only for a unique same-file function. Go's
     // lexical masking has already hidden parameter and variable calls.
-    let mut names = resolver::scan_names_with_sites(block, false, true, masked, None, tokens);
     names.retain(|name, _| {
-        !resolver::ignored_call(name.as_bytes(), false)
+        !resolver::formerly_filtered(name)
             || symbols.get(*name).is_some_and(|items| {
                 let mut local = items.iter().filter(|s| s.file_path == file.path);
                 matches!((local.next(), local.next()), (Some(s), None) if s.kind == "function" && !s.local)

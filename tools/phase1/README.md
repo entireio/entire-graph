@@ -22,6 +22,18 @@ Use `--only probe/javascript/three-level`
 on the first command for local investigation. The gate requires the full
 selection for its shard and all three profiles per input.
 
+## Built-in name fixtures
+
+Run `python3 -B tools/phase1/builtin_calls.py ./entire-graph` with a matching
+companion. This generates a temporary file per dialect and verifies exact
+same-file targets for the Go and script name lists plus a control. Each
+fixture uses ordinary function identifiers, omitting reserved or syntactically
+unavailable spellings listed in `RESERVED` and `LOWERCASE`. Separate probes
+exercise imports, package shadowing, associated functions and construction.
+The same command also checks call selection in mixed requests, including
+recursive calls in projected files and unselected Go and C# inputs. The
+family parity build runs it before sharding the fixture replays.
+
 ## Checking the whole ledger
 
 Every active heading must own a public event or a distinct

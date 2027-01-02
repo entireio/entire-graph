@@ -4,7 +4,7 @@ The [original comparison](comparison.md) and supplemental replays recorded 282 d
 At `f3673bdfb`, 36 no longer match a difference between the two Rust routes. Splitting
 [direct](#jvm-direct-construction) and [helper](#jvm-helper-construction) construction
 evidence left 247 active decisions. The Go range change resolved two more,
-leaving 245 active decisions.
+leaving 245 active decisions. Call and constructor coverage brings the total to 262.
 **Equivalent** means the same records occur in a different, repeatable order allowed by
 [the snapshot contract](../../../../../docs/snapshot-format.md#streaming-ndjson).
 **Resolved** preserves the original judgment for a difference that no longer occurs.
@@ -14,33 +14,33 @@ Agreement alone does not establish correctness.
 |---|---:|---:|---:|---:|
 | [automation](#family-automation) | 1 | 0 | 0 | 0 |
 | [beam](#family-beam) | 7 | 0 | 0 | 0 |
-| [c_family](#family-c_family) | 19 | 0 | 2 | 1 |
+| [c_family](#family-c_family) | 21 | 0 | 2 | 1 |
 | [dart](#family-dart) | 3 | 0 | 0 | 0 |
 | [data](#family-data) | 7 | 0 | 0 | 0 |
-| [dotnet](#family-dotnet) | 6 | 0 | 0 | 0 |
+| [dotnet](#family-dotnet) | 7 | 0 | 0 | 0 |
 | [functional](#family-functional) | 1 | 0 | 0 | 0 |
-| [go](#family-go) | 16 | 0 | 2 | 0 |
+| [go](#family-go) | 17 | 0 | 2 | 0 |
 | [hcl](#family-hcl) | 1 | 0 | 0 | 0 |
-| [javascript](#family-javascript) | 26 | 0 | 7 | 3 |
-| [jvm](#family-jvm) | 34 | 0 | 3 | 3 |
+| [javascript](#family-javascript) | 28 | 0 | 7 | 3 |
+| [jvm](#family-jvm) | 35 | 0 | 3 | 3 |
 | [markup](#family-markup) | 10 | 0 | 1 | 1 |
 | [php](#family-php) | 12 | 0 | 0 | 0 |
-| [python](#family-python) | 19 | 0 | 1 | 1 |
+| [python](#family-python) | 21 | 0 | 1 | 1 |
 | [qml](#family-qml) | 1 | 0 | 0 | 0 |
-| [rattle](#family-rattle) | 1 | 0 | 0 | 0 |
+| [rattle](#family-rattle) | 2 | 0 | 0 | 0 |
 | [ruby](#family-ruby) | 10 | 0 | 0 | 0 |
-| [rust](#family-rust) | 25 | 0 | 7 | 1 |
+| [rust](#family-rust) | 29 | 0 | 7 | 1 |
 | [scala](#family-scala) | 3 | 0 | 0 | 0 |
 | [scientific](#family-scientific) | 5 | 0 | 0 | 0 |
-| [shared](#family-shared) | 18 | 6 | 3 | 0 |
-| [swift](#family-swift) | 10 | 0 | 0 | 0 |
+| [shared](#family-shared) | 19 | 6 | 3 | 0 |
+| [swift](#family-swift) | 12 | 0 | 0 | 0 |
 | [yaml](#family-yaml) | 4 | 0 | 0 | 0 |
-| **Total** | 239 | 6 | 26 | 10 |
+| **Total** | 256 | 6 | 26 | 10 |
 
 The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
-Active totals are 239 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
+Active totals are 256 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -170,6 +170,34 @@ A recursive clause calls itself with the same arity.
 - **Test** `lang/beam/phase1_beam.rs::erlang_remote_capture_and_recursion_observe_arity`
 
 ## Family c_family
+
+### c_family-user-real
+
+**New core right** · 8 events
+
+A declaration is callable unless a parameter supplies the name.
+
+**Fixtures** `corpus/case-0497`, `corpus/case-0498`
+
+- **Old** The direct call to real is absent.
+- **New** caller calls the same-file function. The function pointer parameter in caller2 prevents that binding.
+- **Reference** A C++ syntax dump identifies the first real as a Function and the second as a ParmVar. Only the function denotes the same-file declaration.
+- **Decision** A declaration is callable unless a parameter supplies the name.
+- **Test** `link/builtin_tests.rs::builtin_cpp_local_scope`
+
+### c_family-user-make
+
+**New core right** · 4 events
+
+The constructor initializes a member with the return from make.
+
+**Fixtures** `corpus/case-0575`
+
+- **Old** The direct call to make is absent.
+- **New** The two-argument constructor calls make in its initializer.
+- **Reference** The C++ syntax dump places the function reference to make within the constructor initializer. The separate forward declaration contains no invocation.
+- **Decision** The constructor initializes a member with the return from make.
+- **Test** `link/builtin_tests.rs::builtin_cpp_local_scope`
 
 ### c_family-alias-flow
 
@@ -629,6 +657,24 @@ A SQL trigger body contains a statement terminator.
 
 ## Family dotnet
 
+### dotnet-parameter-invocation
+
+**New core right** · 8 events
+
+An unqualified call invokes a parameter whose name also names a method.
+
+**Fixture** `cases/csharp-local-evaluation` in fast and full
+
+- **Old** `Work.Shadow` calls `Work.create` with exact resolution.
+- **New** No method edge. The parameter's runtime value is unknown.
+- **Reference** C# simple-name lookup chooses a parameter in the enclosing
+  method before searching the containing type. In `Shadow(dynamic create)`,
+  the expression `create()` invokes that parameter. In `Factory()`, the
+  same expression still reaches the method.
+- **Decision** Withhold only the hidden method target. The relation total
+  decreases by one in each profile.
+- **Test** `tools/phase1/builtin_calls.py::verify_parameter_calls`
+
 ### dotnet-banner-int
 
 **New core right** · 8 events
@@ -730,6 +776,20 @@ Each binder in a recursive OCaml group has its own body and can call its peer.
 - **Test** `lang/functional/ocaml.rs::ocamlc_recursive_group_calls_cross_distinct_binding_spans`
 
 ## Family go
+
+### go-builtin-shadow
+
+**New core right** · 4 events
+
+Package declarations shadow the predeclared scope in the fast profile.
+
+**Fixture** `probe/go/builtin-shadow`
+
+- **Old** No fast call to close.
+- **New** run calls the declared close. Neither profile targets the built-in len.
+- **Reference** The unoptimized assembly from go tool compile -N -l -S contains a direct call to the package close and no call to len.
+- **Decision** The two profiles agree on the package target.
+- **Test** `link/builtin_tests.rs::builtin_go_package_shadows_only_in_scope`
 
 ### go-first-site
 
@@ -1016,6 +1076,34 @@ A second traversal on the right of a Terraform comparison in a nested condition.
 - **Test** `lang/hcl/resources.rs::hcl_phase1_condition_operand_is_read_by_each_enclosing_block`
 
 ## Family javascript
+
+### javascript-imported-real
+
+**New core right** · 16 events
+
+A named import supplies the binding used by the caller.
+
+**Fixtures** `corpus/case-0665`, `corpus/case-0817`
+
+- **Old** No call to real.
+- **New** The reference in the try body or return expression selects the exported real. The callback parameter does not call the import.
+- **Reference** Executing two modules with a named import of real returns the exported result from both a try block and a return expression. A parameter establishes its own local binding.
+- **Decision** A named import supplies the binding used by the caller.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
+
+### javascript-builtin-import
+
+**New core right** · 8 events
+
+An imported function named make remains visible in a typed script.
+
+**Fixture** `probe/javascript/builtin-import`
+
+- **Old** No call to make.
+- **New** run calls the exported make through the named import.
+- **Reference** Executing the typed module with type stripping resolves the named export and invokes make.
+- **Decision** The import identifies the target independently of Go predeclared names.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
 
 ### javascript-ambiguous-assignment
 
@@ -1757,6 +1845,24 @@ A return edge competes with a callback argument in the opposite direction.
 - **Test** `lang/javascript/phase1_calls.rs::child_argument_is_not_a_reverse_return`
 
 ## Family jvm
+
+### jvm-user-make
+
+**New core right** · 56 events
+
+The initializer or function body calls a declared factory.
+
+**Fixtures** `cases/kotlin-object-shadow-factories`, `cases/kotlin-object-shadow-members`, `cases/kotlin-object-shadow-type-parameters`, `cases/kotlin-typed-receiver`, `corpus/case-1683`
+
+- **Old** The call to make is absent.
+- **New** The enclosing class or inherited member takes precedence over the file-level function. Outside a class the top-level function supplies the target.
+- **Reference** Kotlin overload resolution for calls without an explicit receiver considers implicit receivers before package scope. In the typed receiver case the sole top-level declaration returns Product. The constructor default expression names the file-level function.
+  In the members fixture the initializer of `R.Fallback` has an implicit
+  receiver of type `R`, so it selects `R.make`. The top-level `factory`
+  has no such receiver. Only the free `make` is in scope. Both targets
+  are exact in fast and full.
+- **Decision** The initializer or function body calls a declared factory.
+- **Test** `link/builtin_tests.rs::builtin_module_scope_matches_ordinary_names`, `link/builtin_tests.rs::builtin_kotlin_local_superclass_keeps_its_factory`
 
 ### jvm-annotation-bare
 
@@ -2670,6 +2776,34 @@ Mixed-case invocation on a typed property.
 
 ## Family python
 
+### python-imported-response
+
+**New core right** · 4 events
+
+The imported Response is a callable external binding.
+
+**Fixtures** `corpus/case-0975`
+
+- **Old** No call to the external name.
+- **New** mk calls the imported symbol with import_external resolution.
+- **Reference** Python bytecode for a named import of Response followed by a call in mk contains LOAD_GLOBAL Response before CALL. No local class is declared.
+- **Decision** The imported Response is a callable external binding.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
+
+### python-builtin-import
+
+**New core right** · 8 events
+
+A lexical import supplies a function even when its spelling is a Go built-in.
+
+**Fixture** `probe/python/builtin-import`
+
+- **Old** No call to the imported close.
+- **New** Only run calls defs.close. The parameter in shadow hides the import.
+- **Reference** Python bytecode loads close from module globals in run and from a local slot in shadow.
+- **Decision** The lexical binding selects the declaration.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
+
 ### python-child-init
 
 **New core right** · 4 events
@@ -2986,6 +3120,20 @@ A bare call resolves to a method of the same QML Item, even if declared later or
 
 ## Family rattle
 
+### rattle-builtin-recursion
+
+**New core right** · 8 events
+
+The body calls its own function with a smaller argument.
+
+**Fixtures** `probe/rattle/builtin-recursion`
+
+- **Old** Neither route of the legacy resolver finds copy.
+- **New** copy calls itself when the input family is enabled.
+- **Reference** The body contains a single unqualified call and no local binding. Compiling the same function as Rust with rustc --emit=mir shows a direct call to copy.
+- **Decision** The body calls its own function with a smaller argument.
+- **Test** `link/builtin_tests.rs::builtin_recursion_uses_the_input_family`
+
 ### rattle-local-alias
 
 **New core right** · 28 events
@@ -3143,6 +3291,65 @@ Explicit self receiver inside interpolation.
 - **Test** `lang/ruby/phase1.rs phase1_ruby_interpolate`
 
 ## Family rust
+
+### rust-bare-make
+
+**New core right** · 12 events
+
+An unqualified call has its own binding even beside an associated function.
+
+**Fixtures** `corpus/case-1065`, `corpus/case-1547`
+
+- **Old** No direct edge to the free function.
+- **New** The ordinary call selects the local or imported make.
+- **Reference** The compiler MIR for make() and B::make() contains two separate targets. A scoped use of model::make selects that item.
+- **Decision** An unqualified call has its own binding even beside an associated function.
+- **Test** `link/builtin_tests.rs::builtin_generic_calls_use_the_parsed_function`
+
+### rust-generic-module-call
+
+**New core right** · 8 events
+
+A qualified generic call selects the function declared in its module.
+
+**Fixture** `corpus/case-1619` in full
+
+- **Old** `turbo` calls `gen` by name alone at 0.68.
+- **New** The same edge records `worker::gen` with import resolution at 0.86.
+- **Reference** In a compiled control, `worker::gen::<u32>()` returned the
+  module function's default value of zero even with a local `gen<T>()`
+  that panics when called.
+- **Decision** The declared module and its generic function identify the
+  target. Keep that evidence and the identifier range at the call site.
+- **Test** `link/builtin_tests.rs::builtin_rust_qualified_generics_keep_targets_and_identifier_ranges`
+
+### rust-associated-fast
+
+**New core right** · 160 events
+
+A type or alias selects an associated function in the same file.
+
+**Fixtures** `cases/rust-same-expression-receiver`, `cases/rust-trait-call-forms`, `cases/rust-trait-shared-bindings`, `corpus/case-0271`, `corpus/case-0281`, `corpus/case-1065`, `corpus/case-1350`, `corpus/case-1351`, `corpus/case-1357`, `corpus/case-1515`, `corpus/case-1619`
+
+- **Old** Fast omits the selected item.
+- **New** Fast records the declaration selected by the owner and, for the test function, the corresponding TESTS relation.
+- **Reference** The compiler MIR for A::new, B::new, Self::make, a generic type alias and Shape::len selects the respective implementation or trait item. The qualified-associated and self references below cover the full-profile form.
+- **Decision** A type or alias selects an associated function in the same file.
+- **Test** `link/builtin_tests.rs::builtin_associated_functions_bind_to_their_type`
+
+### rust-builtin-associated
+
+**New core right** · 8 events
+
+The explicit type selects its own new function.
+
+**Fixture** `probe/rust/builtin-associated`
+
+- **Old** No call to Store.new.
+- **New** run calls Store.new. A different type with no local declaration cannot select this function.
+- **Reference** The compiler’s intermediate representation from rustc --edition=2021 --crate-type=lib --emit=mir calls Store::new.
+- **Decision** The parsed path selects the implementation. A unique final segment alone is insufficient.
+- **Test** `link/builtin_tests.rs::builtin_associated_functions_bind_to_their_type`
 
 **Incremental index decisions for block-local macros** (outside the fresh
 corpus counts above). The fixture in
@@ -3739,6 +3946,20 @@ A dotted S3 method names the class it dispatches on.
 
 ## Family shared
 
+### shared-response-endpoint
+
+**New core right** · 4 events
+
+The imported callable needs a matching external endpoint.
+
+**Fixtures** `corpus/case-0975`
+
+- **Old** No endpoint for the missing call.
+- **New** The added endpoint identifies the imported Response.
+- **Reference** The snapshot contract requires a matching external ID for each external target. The endpoint and the imported call have the same target ID.
+- **Decision** The imported callable needs a matching external endpoint.
+- **Test** `link/builtin_tests.rs::builtin_imports_respect_lexical_scope`
+
 ### shared-c_family-external-type
 
 **New core right** · 8 events
@@ -4134,6 +4355,34 @@ One family change symbol and relation totals.
 - **Test** `lang/functional/ocaml.rs::ocamlc_recursive_group_calls_cross_distinct_binding_spans`
 
 ## Family swift
+
+### swift-user-make
+
+**New core right** · 8 events
+
+A call returning the receiver runs before its method.
+
+**Fixtures** `cases/swift-typed-receiver`
+
+- **Old** The direct call to make is absent.
+- **New** factory calls make in both profiles.
+- **Reference** The intermediate representation from swiftc -emit-silgen contains a function reference to make in factory before the method invocation.
+- **Decision** A call returning the receiver runs before its method.
+- **Test** `link/builtin_tests.rs::builtin_module_scope_matches_ordinary_names`
+
+### swift-global-constructor
+
+**New core right** · 8 events
+
+Request is a declared class in the source file.
+
+**Fixture** `probe/swift/global-constructor`
+
+- **Old** No construction edge.
+- **New** run constructs Request.
+- **Reference** The generated intermediate representation from swiftc -emit-silgen references the allocating initializer of Request.
+- **Decision** A global name in a script environment cannot hide a Swift class.
+- **Test** `link/builtin_tests.rs::builtin_globals_construct_user_types`
 
 ### swift-async
 

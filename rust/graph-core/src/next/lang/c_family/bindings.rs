@@ -165,8 +165,8 @@ impl<'a> Index<'a> {
             } else {
                 aliases::Aliases::default()
             },
-            forwarders: if inv.full && crate::next::selected("C") {
-                forwarders::Forwarders::new(&inv.files)
+            forwarders: if inv.full && crate::next::use_family("C") {
+                forwarders::Forwarders::new(&inv.files, crate::next::selected("C"))
             } else {
                 forwarders::Forwarders::default()
             },
@@ -563,6 +563,12 @@ impl<'a> Resolver<'a> {
             }
             return;
         }
+        let candidates = candidates.filter(|to| {
+            from.language != "C"
+                || to.language != "C"
+                || to.kind != "function"
+                || self.index.forwarders.function_visible(from, to)
+        });
         let mut remaining = candidates.clone();
         let Some(first) = remaining.next() else {
             return;
@@ -689,11 +695,32 @@ impl<'a> Resolver<'a> {
             let mut names = if let Some(calls) = prepared.filter(|_| cpp.is_none()) {
                 calls.names(input, None, tokens.as_mut())
             } else {
-                resolver::scan_names_with_sites(input, false, false, fields, None, tokens.as_mut())
+                resolver::scan_names_with_sites(
+                    input,
+                    false,
+                    &file.language,
+                    fields,
+                    None,
+                    tokens.as_mut(),
+                )
             };
             for (&name, invocations) in &parsed {
-                // Supplement the ordinary scanner only for namespace
-                // lookup. Other bare calls keep their existing exclusions.
+                // The parsed expression distinguishes calls from prototypes
+                // and tracks local bindings such as function pointers.
+                let mut direct = invocations
+                    .iter()
+                    .filter(|c| !c.shadowed && !c.construction);
+                if crate::next::use_family("C++")
+                    && !names.contains_key(name)
+                    && direct.clone().next().is_some()
+                {
+                    if let Some(t) = &mut tokens {
+                        for call in direct.by_ref() {
+                            t.push(name, call.at - offset);
+                        }
+                    }
+                    names.insert(name, false);
+                }
                 if invocations.iter().any(|call| call.path.contains('.'))
                     || self.index.by_name.get(name).is_some_and(|bucket| {
                         bucket
@@ -724,15 +751,9 @@ impl<'a> Resolver<'a> {
                             .collect();
                         let scanned = stripped.as_deref().or(cpp.as_deref()).unwrap_or(block);
                         let shadowed = children.contains(&(from.id.as_str(), name));
-                        if let Some(r) = super::recursion(
-                            from,
-                            &same_file,
-                            shadowed,
-                            &file.content,
-                            &file.symbols,
-                            scanned,
-                            offset,
-                        ) {
+                        if let Some(r) =
+                            super::recursion(from, &same_file, shadowed, file, scanned, offset)
+                        {
                             emit(r);
                         }
                     }
@@ -763,7 +784,7 @@ impl<'a> Resolver<'a> {
                             resolver::scan_names_with_sites(
                                 masked,
                                 false,
-                                false,
+                                &file.language,
                                 true,
                                 None,
                                 Some(&mut found),

@@ -134,6 +134,12 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    /// File-scope C functions with internal linkage and their first declaration line, sorted by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) c_internal: Option<Box<[(String, usize)]>>,
+    /// File-scope literal includes with their line and original delimiters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) c_includes: Option<Box<[(usize, String)]>>,
     #[serde(skip)]
     pub(crate) constant_sites: Option<Box<[std::ops::Range<usize>]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

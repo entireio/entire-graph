@@ -1,6 +1,38 @@
 //! Lua module paths, Luau imports and Perl package-qualified calls.
 use super::*;
 impl Modules<'_> {
+    // The receiver pass supplies the package and method evidence for
+    // Foo->new(). Keep an independent bare new() in the same body.
+    pub(in crate::edges) fn perl_receiver_names(
+        &self,
+        file: &File,
+        offset: usize,
+        len: usize,
+        names: &mut std::collections::BTreeMap<&str, bool>,
+        tokens: &mut scip::Tokens,
+    ) {
+        let Some(sites) = &file.module_sites else {
+            return;
+        };
+        let methods = &sites.perl_methods;
+        let first = methods.partition_point(|span| span.start < offset);
+        for span in &methods[first..] {
+            if span.start >= offset + len {
+                break;
+            }
+            let Some(name) = file
+                .content
+                .get(span.clone())
+                .and_then(|s| std::str::from_utf8(s).ok())
+            else {
+                continue;
+            };
+            if !tokens.retain_offsets(name, |pos| offset + *pos != span.start) {
+                names.remove(name);
+            }
+        }
+    }
+
     pub(super) fn lua_module(&self, f: &File, spec: &str) -> Option<usize> {
         let lang = f.language.as_str();
         let local = |path: &str| {

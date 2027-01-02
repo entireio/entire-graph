@@ -34,6 +34,71 @@ follows import aliases and package exports. These files and some
 `IMPORTS` and `CALLS` targets can differ under the Go fallback.
 The Rust snapshot fixtures pin these targets and their evidence.
 
+For families selected with `ENTIRE_GRAPH_NEXT`, the direct call scanner
+keeps built-in spellings until name resolution. A user declaration, import
+or visible package member can supply a target. A built-in alone supplies
+no workspace symbol. For example, Go resolves a package's own `close`,
+while ordinary `len(s)` produces no call edge. Python can import `copy`
+and Java, Kotlin and Swift can construct their own `Map` classes.
+
+The compatibility lists live in
+[`next/link/relations.rs`](../rust/graph-core/src/next/link/relations.rs).
+`go_builtin` covers `append cap close complex copy delete imag len make new
+panic print println real recover`. `script_global` covers the JavaScript
+and TypeScript global names `Array Boolean Date Error Map Math Number
+Object Promise RegExp Request Response Set String URL URLSearchParams`,
+including globals supplied by the execution environment. These lists
+describe the previous exclusions.
+The Java constructor check in `next/link/type_imports.rs` covers the
+intersection of the former exclusions and implicit `java.lang` types,
+`Boolean Error Math Number Object String`. A workspace namesake needs
+a visible declaration or import. This compatibility set deliberately
+leaves lookup for other names such as `Integer` and `Thread` unchanged.
+Dart checks `print Error Map Object RegExp Set String` from `dart:core`
+in `next/lang/dart/bindings.rs` before considering unimported files.
+Kotlin checks package and import visibility for the two former exclusion
+lists in `next/link/full_calls/direct.rs`. Membership does not imply a
+Kotlin built-in. Swift and Kotlin rank bare calls to these names in
+`next/link/full_calls/implicit.rs`. A visible member on the implicit
+receiver takes precedence over a free function, even in another file.
+Full mode checks nearer declarations before more distant supertypes.
+Fast mode can use a direct Kotlin superclass declared in the same file.
+It withholds the fallback when a base could supply the member.
+An extension body can use its receiver in Kotlin. Calls and flows use
+the same visibility check. A generated data-class `copy` has no symbol
+and blocks fallback to a free function. Overloads on one owner remain
+available for argument matching. Repeated paths to one ancestor are
+valid, while cycles, ambiguous owners and unresolved receivers withhold
+the target.
+Lua's `print` also requires a visible declaration.
+
+For C, `next/lang/c_family/views.rs` records internal linkage
+from static declarations. Cross-file calls can reach external definitions
+and static functions through transitive literal includes in full mode.
+A visible static prototype permits a later include of the definition in
+the same translation unit. An included function body can see declarations
+before the include. Quoted paths resolve relative to the including
+file first. The resolver then checks the conventional include directory
+and unique paths under other roots. Conditional includes are possible
+paths unless a literal condition disables them. Calls through a function-pointer
+parameter or local variable do not resolve to a hidden function. A macro
+runs in the translation unit that expands it. C# uses
+the same member lookup for `Map` as for other method names.
+For Rust and projected Rattle files, parsed names and associated paths
+supplement the compatibility scan. Local value bindings hide module
+functions within their lexical scope. A raw call such as `r#load::<u8>()`
+can resolve to `load` while keeping the source position of the identifier.
+A qualified generic call keeps the resolved module target and its own
+identifier range. The module lookup checks that the declaration has
+generic parameters before accepting explicit generic arguments.
+Macro operands use token trees to distinguish bare
+generic calls from qualified paths. C++ uses parsed
+invocations to distinguish calls from prototypes and hidden names.
+Each family uses its
+own declaration and import rules under `next/lang/`. The scanner handles
+control syntax such as `if`, `for` and `return` separately in `keyword`.
+Unselected families retain the previous scan in mixed requests.
+
 Rust takes TypeScript and JavaScript path aliases from the nearest
 `tsconfig.json` or `jsconfig.json`, reads them as JSON with comments,
 follows solution-config `references` and reports an unparseable config as

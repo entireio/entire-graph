@@ -380,19 +380,21 @@ impl<'a> Index<'a> {
         let masked = resolver::masked(block);
         let mut tokens = sites.map(|_| scip::Tokens::default());
         let mut names = bare_names(f, &self.names, &masked, true, tokens.as_mut());
-        // The shared scanner skips names of Go builtins such as len. A
-        // package may redefine one, which then shadows the builtin; direct
-        // resolution only reaches names in scope, so a builtin itself never
-        // binds to another package's function.
-        for cap in re!(
-            r"(?:^|[^.\w])(append|cap|close|complex|copy|delete|imag|len|make|new|panic|print|println|real|recover)\s*\("
-        )
-        .captures_iter(&masked)
-        {
-            let Some(name) = cap.get(1) else { continue };
-            names.entry(name.as_str()).or_insert(false);
-            if let Some(tokens) = &mut tokens {
-                tokens.push(name.as_str(), name.start());
+        if !crate::next::use_family("Go") {
+            // The legacy scanner skips names of Go builtins such as len. A
+            // package may redefine one, which then shadows the builtin; direct
+            // resolution only reaches names in scope, so a builtin itself never
+            // binds to another package's function.
+            for cap in re!(
+                r"(?:^|[^.\w])(append|cap|close|complex|copy|delete|imag|len|make|new|panic|print|println|real|recover)\s*\("
+            )
+            .captures_iter(&masked)
+            {
+                let Some(name) = cap.get(1) else { continue };
+                names.entry(name.as_str()).or_insert(false);
+                if let Some(tokens) = &mut tokens {
+                    tokens.push(name.as_str(), name.start());
+                }
             }
         }
         for name in names.keys().copied() {
@@ -413,9 +415,7 @@ impl<'a> Index<'a> {
                         .symbols
                         .iter()
                         .any(|c| c.name == name && c.container_id == s.id);
-                    if let Some(r) = super::recursion(
-                        s, &same_file, shadowed, &f.content, &f.symbols, &masked, offset,
-                    ) {
+                    if let Some(r) = super::recursion(s, &same_file, shadowed, f, &masked, offset) {
                         emit(r);
                     }
                 }

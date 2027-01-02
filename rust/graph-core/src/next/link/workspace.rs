@@ -846,6 +846,7 @@ fn bind_workspace<'scope, 'env: 'scope, 'a: 'env>(
             local_lexical: Default::default(),
             csharp_trees: &csharp_trees,
             reach: &reach,
+            hierarchy: extra.as_ref(),
             csharp_bases: Default::default(),
             csharp_verbatim: Default::default(),
             objc: Default::default(),
@@ -1507,6 +1508,7 @@ struct Calls<'a> {
     // C# scopes and type-path facts are also shared across source files.
     csharp_trees: &'a full_calls::CsharpTrees<'a>,
     reach: &'a reach::Index<'a>,
+    hierarchy: Option<&'a full_calls::Index<'a>>,
     // The direct bases of C# types by full path, resolved on first use,
     // whether one of them could not be resolved, and whether resolving
     // them met a name written verbatim.
@@ -1542,3 +1544,7 @@ struct Calls<'a> {
 #[path = "direct.rs"]
 mod direct;
 pub(crate) use direct::recursion;
+
+#[cfg(test)]
+#[path = "builtin_tests.rs"]
+mod builtin_tests;

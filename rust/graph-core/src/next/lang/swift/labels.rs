@@ -139,7 +139,7 @@ pub(super) fn fixed_calls<'a>(
         return None;
     }
     let mut tokens = scip::Tokens::default();
-    resolver::scan_names_with_sites(block, false, false, false, None, Some(&mut tokens));
+    resolver::scan_names_with_sites(block, false, "Swift", false, None, Some(&mut tokens));
     let [at] = tokens.offsets(name) else {
         return None;
     };

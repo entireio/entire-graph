@@ -18,14 +18,13 @@ use super::*;
 /// method, a C++ member defined out of line, or a function of a language
 /// that overloads or redefines functions may bind elsewhere. Every other use of the name in the body (a
 /// local binding such as `f := other`, an assignment, a value reference)
-/// leaves the call undecided, so it gives no edge. `block` starts at byte `offset` of `content` and
-/// may be masked, keeping its byte positions; `symbols` are the file's.
+/// leaves the call undecided, so it gives no edge. `block` starts at byte `offset` of the file and
+/// may be masked, keeping its byte positions.
 pub(crate) fn recursion(
     from: &Symbol,
     same_file: &[&Symbol],
     shadowed: bool,
-    content: &[u8],
-    symbols: &[Symbol],
+    file: &File,
     block: &str,
     offset: usize,
 ) -> Option<Relation> {
@@ -42,6 +41,7 @@ pub(crate) fn recursion(
     {
         return None;
     }
+    let content = &file.content;
     let source = content.get(from.source_start_byte..from.source_end_byte.min(content.len()))?;
     // The signature is the header up to the body node of the syntax tree;
     // where the source starts with it verbatim, the body follows it, on the
@@ -76,17 +76,16 @@ pub(crate) fn recursion(
     let body = (from.source_start_byte + header).checked_sub(offset)?;
     let text = block.get(body..)?;
     let mut tokens = scip::Tokens::default();
-    resolver::scan_names_with_sites(
+    resolver::scan_recursion(
         text,
         rules.script != Script::None,
-        rules.names == Names::Dart,
-        false,
-        None,
-        Some(&mut tokens),
+        file.call_language(),
+        &mut tokens,
     );
     // The spans of the declarations nested in the caller, merged and sorted
     // once, so each call is looked up rather than tested against every symbol.
-    let mut spans: Vec<(usize, usize)> = symbols
+    let mut spans: Vec<(usize, usize)> = file
+        .symbols
         .iter()
         .filter(|s| {
             s.id != from.id
@@ -175,15 +174,7 @@ impl Calls<'_> {
             // shadows the function, so a JavaScript call is never decided.
             || js(&from.language);
         let same_file = self.file.get(name).map_or(&[][..], Vec::as_slice);
-        recursion(
-            from,
-            same_file,
-            shadowed,
-            &self.source.content,
-            &self.source.symbols,
-            block,
-            offset,
-        )
+        recursion(from, same_file, shadowed, self.source, block, offset)
     }
 }
 
@@ -267,10 +258,16 @@ impl Calls<'_> {
             resolver::scan_names(
                 block,
                 false,
-                rules.names == Names::Dart,
+                self.source.call_language(),
                 rules.names == Names::Python,
             )
         };
+        if lang == "Rust" && self.source.use_rust_resolver() {
+            if let Some(from) = from {
+                self.rust_fast_calls(from, block, offset, &names, emit);
+            }
+            self.rust_bare_sites(block, offset, &mut names, None);
+        }
         // A Zig call through a namespace path binds only to what the path
         // names, never to a bare name of its last segment.
         let mut zig = vec![];
@@ -298,7 +295,10 @@ impl Calls<'_> {
             self.restore_local_calls(from, &mut names);
         }
         let mut scratch = String::new();
-        if let Some(augment) = rules.augment {
+        if let Some(augment) = rules
+            .augment
+            .filter(|_| lang != "Rust" || !self.source.use_rust_resolver())
+        {
             augment(block, &mut scratch, &mut names);
         }
         let julia_scope = julia_mask
@@ -331,6 +331,8 @@ impl Calls<'_> {
                 }
                 continue;
             }
+            let (_, visible) = self.implicit_candidates(from, name);
+            let eligible = |s: &&Symbol| eligible(s) && visible(s);
             let mut add = |to: &Symbol, confidence: f64, reason: &str, resolution: &str| {
                 if callback_only && is_type(to) {
                     return;
@@ -569,6 +571,9 @@ impl Calls<'_> {
                         );
                     }
                 } else if rules.sibling == bind::Sibling::Directory {
+                    if dart::predeclared(name) {
+                        continue;
+                    }
                     if let Some(to) = dart::sibling(&self.source.path, candidates) {
                         add(
                             to,

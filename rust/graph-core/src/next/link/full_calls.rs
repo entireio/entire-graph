@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 mod direct;
 #[path = "full_calls/hierarchy.rs"]
 mod hierarchy;
+#[path = "full_calls/implicit.rs"]
+mod implicit;
 #[path = "full_calls/scope_chain.rs"]
 mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
@@ -523,8 +525,9 @@ impl Calls<'_> {
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let rust_sites = lang == "Rust" && from.is_some();
-        let mut tokens =
-            (self.sites.is_some() || rust_sites || lang == "Lua").then(scip::Tokens::default);
+        let perl_sites = lang == "Perl" && crate::next::use_family(lang);
+        let mut tokens = (self.sites.is_some() || rust_sites || lang == "Lua" || perl_sites)
+            .then(scip::Tokens::default);
         // Prefix forms are collected by call_forms below. In (lazy-seq
         // (step x)), the suffix seq is not a parenthesized callee.
         let mut names = if julia_mask.is_some() || matches!(lang, "Clojure" | "ClojureScript") {
@@ -547,17 +550,13 @@ impl Calls<'_> {
                 "SQL" | "Bash" | "Zsh" => None,
                 _ => tokens.as_mut(),
             };
-            if let Some(calls) = prepared.filter(|_| std::ptr::eq(original, block)) {
+            let language = self.source.call_language();
+            if let Some(calls) =
+                prepared.filter(|_| language == lang && std::ptr::eq(original, block))
+            {
                 calls.names(block, sites.as_mut(), bare)
             } else {
-                resolver::scan_names_with_sites(
-                    block,
-                    false,
-                    lang == "Dart",
-                    false,
-                    sites.as_mut(),
-                    bare,
-                )
+                resolver::scan_names_with_sites(block, false, language, false, sites.as_mut(), bare)
             }
         };
         // A Zig call through a namespace path binds only to what the path
@@ -675,18 +674,33 @@ impl Calls<'_> {
         if matches!(lang, "Bash" | "Zsh") {
             shell::scan(block, &mut names, tokens.as_mut());
         }
+        if let Some(sites) = tokens.as_mut().filter(|_| perl_sites) {
+            self.modules
+                .perl_receiver_names(self.source, offset, block.len(), &mut names, sites);
+        }
         let rust;
         let mut rust_modules = BTreeMap::new();
+        if lang == "Rust" && self.source.use_rust_resolver() {
+            self.rust_bare_sites(block, offset, &mut names, tokens.as_mut());
+        }
         if lang == "Rust" && block.contains("::") {
             rust = resolver::masked(block);
-            for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
-                let Some(name) = c.get(1) else {
-                    continue;
-                };
-                if let Some(tokens) = &mut tokens {
-                    tokens.push(name.as_str(), name.start());
+            // On the selected route the syntax tree already distinguishes
+            // parsed bare generics from names qualified by a type or module.
+            if self.source.use_rust_resolver() {
+                if let Some(from) = from {
+                    self.rust_generic_modules(from, block, offset, emit);
                 }
-                names.insert(name.as_str(), false);
+            } else {
+                for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
+                    let Some(name) = c.get(1) else {
+                        continue;
+                    };
+                    if let Some(tokens) = &mut tokens {
+                        tokens.push(name.as_str(), name.start());
+                    }
+                    names.insert(name.as_str(), false);
+                }
             }
             // Emit path calls before bare names: the first edge to a target
             // is the one kept, and a path names its module.

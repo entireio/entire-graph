@@ -440,6 +440,169 @@ impl<'a> Calls<'a> {
         selected
     }
 
+    // The declaration index preserves raw spellings. Keep an exact local
+    // binding, otherwise look up the identifier after the raw prefix. The
+    // recorded range must still select exactly the lookup text in source.
+    fn rust_call_spelling<'s>(&self, written: &'s str, pos: usize) -> (&'s str, usize) {
+        let Some(plain) = written.strip_prefix("r#") else {
+            return (written, pos);
+        };
+        if self.file.contains_key(written)
+            || self.bindings.contains_key(written)
+            || self.global.contains_key(written)
+                && !self.global.contains_key(plain)
+                && !self.bindings.contains_key(plain)
+        {
+            return (written, pos);
+        }
+        (plain, pos + written.len() - plain.len())
+    }
+
+    // A generic function and an ordinary identifier use the same lexical
+    // lookup. Respect any masking of nested bodies by the caller.
+    pub(in crate::edges) fn rust_bare_sites<'b>(
+        &self,
+        block: &'b str,
+        offset: usize,
+        names: &mut std::collections::BTreeMap<&'b str, bool>,
+        mut tokens: Option<&mut scip::Tokens>,
+    ) {
+        let Some(facts) = self.rust_facts(&self.source.path) else {
+            return;
+        };
+        let sites = &facts.bare_calls;
+        for site in &sites[sites.partition_point(|s| s.start < offset)..] {
+            if site.start >= offset + block.len() {
+                break;
+            }
+            let pos = site.start - offset;
+            if let Some(name) = block
+                .get(pos..site.end - offset)
+                .filter(|n| self.source.content.get(site.clone()) == Some(n.as_bytes()))
+            {
+                let (name, pos) = self.rust_call_spelling(name, pos);
+                names.insert(name, false);
+                if let Some(t) = tokens.as_deref_mut() {
+                    if !t.offsets(name).contains(&pos) {
+                        t.push(name, pos);
+                    }
+                }
+            }
+        }
+    }
+
+    // A qualified generic call names a particular declaration. Keep that
+    // target and its range together: a second, bare lookup could choose a
+    // local namesake or combine calls to different modules.
+    pub(in crate::edges::full_calls) fn rust_generic_modules(
+        &self,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let Some(facts) = self.rust_facts(&self.source.path) else {
+            return;
+        };
+        let paths = &facts.generic_paths;
+        for (path, site) in &paths[paths.partition_point(|(_, s)| s.start < offset)..] {
+            if site.start >= offset + block.len() {
+                break;
+            }
+            let Some(start) = path.start.checked_sub(offset) else {
+                continue;
+            };
+            let Some(prefix) = block.get(start..path.end - offset) else {
+                continue;
+            };
+            let Some(written) = block.get(site.start - offset..site.end - offset) else {
+                continue;
+            };
+            if self.source.content.get(site.clone()) != Some(written.as_bytes())
+                || self.rust_unread_at(path.start)
+                || self.rust_nonlocal_at(site.start)
+                || !self.rust_factory_owned_by(from, site.start)
+            {
+                continue;
+            }
+            let Some((to, detail)) = self.rust_module_call(from, prefix, written, path.start)
+            else {
+                continue;
+            };
+            // A module path may also identify a namesake in another source
+            // tree. Explicit generic arguments rule out a non-generic item.
+            if !self.rust_facts(&to.file_path).is_some_and(|target| {
+                target
+                    .generic_functions
+                    .binary_search(&to.source_end_byte)
+                    .is_ok()
+            }) {
+                continue;
+            }
+            // The receiver pass already owns resolved associated calls.
+            if to.kind == "method" && self.rust_selected_factory_at(site.start).is_some() {
+                continue;
+            }
+            let mut edge = resolved_call(
+                from,
+                to,
+                0.86,
+                "Rust path call resolved through module files",
+                scope(from, to),
+                "import_resolved",
+            );
+            evidence(&mut edge, from, "call_site", &detail);
+            if let Some(output) = self.sites {
+                output.token(&edge, &to.name, site.end - to.name.len());
+            }
+            emit(edge);
+        }
+    }
+
+    // Supplement the fast scanner wherever it found no candidate. Use
+    // the full receiver pass's owner and declaration selection, without
+    // overriding existing ambiguity or overload decisions.
+    pub(in crate::edges) fn rust_fast_calls(
+        &self,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        scanned: &std::collections::BTreeMap<&str, bool>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let Some(facts) = self.rust_facts(&self.source.path) else {
+            return;
+        };
+        let calls = &facts.associated;
+        for call in &calls[calls.partition_point(|c| c.site.start < offset)..] {
+            let at = call.site.start;
+            if at >= offset + block.len() {
+                break;
+            }
+            if scanned.contains_key(call.name.as_str())
+                || block.get(at - offset..call.site.end - offset) != Some(call.name.as_str())
+                || !self.rust_factory_owned_by(from, at)
+            {
+                continue;
+            }
+            let Some(to) = self.rust_selected_factory_at(at) else {
+                continue;
+            };
+            if to.file_path == self.source.path && to.id != from.id {
+                let mut edge = resolved_call(
+                    from,
+                    to,
+                    0.92,
+                    "Rust associated call resolved to same-file declaration",
+                    "file",
+                    "exact",
+                );
+                self.call_site(&mut edge, Some(from), &call.name);
+                emit(edge);
+            }
+        }
+    }
+
     pub(in crate::edges::full_calls) fn rust_nonlocal_at(&self, at: usize) -> bool {
         self.rust_facts(&self.source.path)
             .is_some_and(|facts| facts.nonlocal_calls.binary_search(&at).is_ok())
