@@ -1046,6 +1046,9 @@ impl Doc<'_> {
             self.is(*i, &["as"]) && next.is_some_and(|t| t.kind == Kind::Literal)
         };
         let body = (a..body).find(literal).map_or(body, |i| i + 1);
+        // P1: BEGIN
+        let label = self.find(a, body, &[":"]).filter(|i| *i > a);
+        let body = label.map_or(body, |i| i - 1);
         if body < b && shared::plain_literal(self.text(body)) {
             return;
         }
