@@ -55,8 +55,8 @@ const valueReferenceProfileCode = "W_JAVA_METHOD_REFERENCES_NOT_READ"
 
 const valueReferenceProfileText = "Java method references are not read in this profile; rerun with --profile full"
 
-const pythonValueReferenceProfileCode = "W_VALUE_REFERENCES_NOT_READ"
-const pythonValueReferenceProfileText = "This profile omits value uses. To include them, rerun with --profile full"
+const unreadValueReferencesCode = "W_VALUE_REFERENCES_NOT_READ"
+const unreadValueReferencesText = "This profile omits value uses. To include them, rerun with --profile full"
 
 // valueReferenceProfileNote is the text form of that warning, or "" when
 // warnings do not carry it, so text and JSON cannot disagree.
@@ -64,8 +64,8 @@ func valueReferenceProfileNote(warnings []sem.ProviderWarning) string {
 	if hasWarningCode(warnings, valueReferenceProfileCode) {
 		return valueReferenceProfileText
 	}
-	if hasWarningCode(warnings, pythonValueReferenceProfileCode) {
-		return pythonValueReferenceProfileText
+	if hasWarningCode(warnings, unreadValueReferencesCode) {
+		return unreadValueReferencesText
 	}
 	return ""
 }
@@ -81,7 +81,7 @@ func withValueReferenceProfileWarning(warnings []sem.ProviderWarning, profile st
 	case "Java":
 		code = valueReferenceProfileCode
 	case "Python":
-		code = pythonValueReferenceProfileCode
+		code = unreadValueReferencesCode
 	default:
 		return warnings
 	}
@@ -183,7 +183,7 @@ func snapshotWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 }
 
 func notSnapshotDiagnostic(code string) bool {
-	return code == valueReferenceDisclosureCode || code == valueReferenceProfileCode || code == pythonValueReferenceProfileCode ||
+	return code == valueReferenceDisclosureCode || code == valueReferenceProfileCode || code == unreadValueReferencesCode ||
 		code == inventoryMentionDisclosureCode || code == swiftCallerDisclosureCode || sem.IsRunWarning(code)
 }
 

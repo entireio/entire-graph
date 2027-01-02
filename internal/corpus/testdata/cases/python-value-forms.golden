@@ -1,11 +1,32 @@
-stats files=2 parsed=2 symbols=20 relations=41 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=38 relations=86 partial_failures=0 completeness=ok
 languages Python=semantic
 file "helpers.py" Python
+file "scopes.py" Python
 file "use.py" Python
+external external:import:builtins import "builtins"
+external external:import:builtins.staticmethod import "builtins.staticmethod"
 external external:import:helpers.imported import "helpers.imported"
 external external:import:outside import "outside"
 external external:import:outside.external import "outside.external"
 symbol Python:helpers.py:function:imported 1-1 "def imported()"
+symbol Python:scopes.py:class:A 5-39 "class A"
+symbol Python:scopes.py:method:A.go 6-6 "def go(self)" qualified "A.go" in Python:scopes.py:class:A
+symbol Python:scopes.py:method:A.change 7-12 "def change(self, other)" qualified "A.change" in Python:scopes.py:class:A
+symbol Python:scopes.py:function:A.change.assign 8-10 "def assign()" qualified "A.change.assign" in Python:scopes.py:method:A.change
+symbol Python:scopes.py:method:A.keep 13-20 "def keep(self, other)" qualified "A.keep" in Python:scopes.py:class:A
+symbol Python:scopes.py:function:A.keep.nested 14-19 "def nested(self)" qualified "A.keep.nested" in Python:scopes.py:method:A.keep
+symbol Python:scopes.py:function:A.keep.nested.assign 15-17 "def assign()" qualified "A.keep.nested.assign" in Python:scopes.py:function:A.keep.nested
+symbol Python:scopes.py:method:A.read 21-25 "def read(self)" qualified "A.read" in Python:scopes.py:class:A
+symbol Python:scopes.py:function:A.read.capture 22-24 "def capture()" qualified "A.read.capture" in Python:scopes.py:method:A.read
+symbol Python:scopes.py:method:A.borrow 26-27 "def borrow(self)" qualified "A.borrow" in Python:scopes.py:class:A
+symbol Python:scopes.py:method:A.alias 28-29 "def alias(self)" qualified "A.alias" in Python:scopes.py:class:A
+symbol Python:scopes.py:method:A.short 30-31 "def short(self)" qualified "A.short" in Python:scopes.py:class:A
+symbol Python:scopes.py:method:A.owner 32-33 "def owner(cls)" qualified "A.owner" in Python:scopes.py:class:A
+symbol Python:scopes.py:method:A.choose 34-35 "def choose(self)" qualified "A.choose" in Python:scopes.py:class:A
+symbol Python:scopes.py:method:A.defer 36-37 "def defer(self)" qualified "A.defer" in Python:scopes.py:class:A
+symbol Python:scopes.py:method:A.hide 38-39 "def hide(self)" qualified "A.hide" in Python:scopes.py:class:A
+symbol Python:scopes.py:class:B 41-42 "class B"
+symbol Python:scopes.py:method:B.go 42-42 "def go(self)" qualified "B.go" in Python:scopes.py:class:B
 symbol Python:use.py:function:default 4-4 "def default()"
 symbol Python:use.py:function:other 6-6 "def other()"
 symbol Python:use.py:function:either 10-10 "def either(callback)"
@@ -27,6 +48,22 @@ symbol Python:use.py:method:Worker.closure 30-30 "def closure(self)" qualified "
 symbol Python:use.py:method:Worker.none 31-31 "def none(self)" qualified "Worker.none" in Python:use.py:class:Worker
 CALLS Python:use.py:function:called -> Python:use.py:function:default exact 0.92 file/symbol
 CALLS Python:use.py:method:Worker.none -> Python:use.py:method:Worker.step type_inferred 0.9 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.alias exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.borrow exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.change exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.choose exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.defer exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.go exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.hide exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.keep exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.owner exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.read exact 1 file/symbol
+CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.short exact 1 file/symbol
+CONTAINS Python:scopes.py:class:B -> Python:scopes.py:method:B.go exact 1 file/symbol
+CONTAINS Python:scopes.py:function:A.keep.nested -> Python:scopes.py:function:A.keep.nested.assign exact 1 file/symbol
+CONTAINS Python:scopes.py:method:A.change -> Python:scopes.py:function:A.change.assign exact 1 file/symbol
+CONTAINS Python:scopes.py:method:A.keep -> Python:scopes.py:function:A.keep.nested exact 1 file/symbol
+CONTAINS Python:scopes.py:method:A.read -> Python:scopes.py:function:A.read.capture exact 1 file/symbol
 CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.__init__ exact 1 file/symbol
 CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.closure exact 1 file/symbol
 CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.fixed exact 1 file/symbol
@@ -35,7 +72,26 @@ CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.replaced exac
 CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.size exact 1 file/symbol
 CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.start exact 1 file/symbol
 CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.step exact 1 file/symbol
+DATA_FLOWS Python:scopes.py:method:A.keep -> Python:scopes.py:function:A.keep.nested exact 0.7 file/symbol
 DEFINES file:helpers.py -> Python:helpers.py:function:imported exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:class:A exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:class:B exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:function:A.change.assign exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:function:A.keep.nested exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:function:A.keep.nested.assign exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:function:A.read.capture exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.alias exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.borrow exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.change exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.choose exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.defer exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.go exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.hide exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.keep exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.owner exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.read exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:A.short exact 1 file/symbol
+DEFINES file:scopes.py -> Python:scopes.py:method:B.go exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:class:Worker exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:function:branch exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:function:called exact 1 file/symbol
@@ -55,10 +111,20 @@ DEFINES file:use.py -> Python:use.py:method:Worker.replaced exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:method:Worker.size exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:method:Worker.start exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:method:Worker.step exact 1 file/symbol
+IMPORTS file:scopes.py -> external:import:builtins name_only 0.8 external/external
+IMPORTS file:scopes.py -> external:import:builtins.staticmethod name_only 0.8 external/external
 IMPORTS file:use.py -> external:import:helpers.imported name_only 0.8 external/external
 IMPORTS file:use.py -> external:import:outside name_only 0.8 external/external
 IMPORTS file:use.py -> external:import:outside.external name_only 0.8 external/external
 IMPORTS file:use.py -> file:helpers.py import_resolved 0.88 module/file
+SIMILAR_TO Python:scopes.py:function:A.change.assign -> Python:scopes.py:function:A.keep.nested.assign pattern 1 workspace/symbol
+X-ENTIRE:REFERENCES Python:scopes.py:function:A.read.capture -> Python:scopes.py:method:A.go exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:scopes.py:method:A.choose -> Python:scopes.py:method:A.alias exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:scopes.py:method:A.choose -> Python:scopes.py:method:A.borrow exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:scopes.py:method:A.choose -> Python:scopes.py:method:A.owner exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:scopes.py:method:A.choose -> Python:scopes.py:method:A.short exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:scopes.py:method:A.defer -> Python:scopes.py:method:A.go exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:scopes.py:method:A.keep -> Python:scopes.py:method:A.go exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:function:branch -> Python:helpers.py:function:imported import_resolved 0.86 module/symbol
 X-ENTIRE:REFERENCES Python:use.py:function:branch -> Python:use.py:function:default exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:function:either -> Python:use.py:function:default exact 1 file/symbol
@@ -66,4 +132,4 @@ X-ENTIRE:REFERENCES Python:use.py:function:right -> Python:use.py:function:other
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.closure -> Python:use.py:method:Worker.step exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.start -> Python:use.py:method:Worker.fixed exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.start -> Python:use.py:method:Worker.step exact 1 file/symbol
-records sha256 76cc28450aca889359a74806df90a0d05e7114dbd1c1afda3c3735daed102842
+records sha256 ab5748a0b6a333a191ab9a8e299c0abaa8c3e5222b9428a7dc0e30ce998a17f9

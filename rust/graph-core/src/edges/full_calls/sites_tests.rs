@@ -336,6 +336,68 @@ def changed():
 }
 
 #[test]
+fn python_captured_receiver() {
+    values(
+        "Python",
+        &[(
+            "use.py",
+            r#"class Task:
+    def work(self): pass
+    def changed(self, other):
+        def update():
+            nonlocal self
+            self = other
+        update()
+        return self.work
+    def captured(self, other):
+        def separate(self):
+            def update():
+                nonlocal self
+                self = other
+            update()
+            return self.work
+        def read():
+            nonlocal self
+            return self.@work
+        return lambda: self.@work
+    def shadow(self): return lambda self: self.work
+"#,
+        )],
+        "use.py",
+        "Task.work",
+    );
+}
+
+#[test]
+fn python_builtin_method_decorators() {
+    let code = r#"import builtins
+import builtins as lib
+from builtins import staticmethod as static
+class A:
+    def work(self): pass
+    @builtins.staticmethod
+    def borrow(self): return self.work
+    @lib.staticmethod
+    def alias(self): return self.work
+    @static
+    def short(self): return self.work
+    @lib.classmethod
+    def owner(cls): return cls
+    def choose(self): return (self.borrow, self.alias, self.short, self.owner)
+"#;
+    let mut edges = value_edges("Python", &sources(&[("use.py", code)]));
+    edges.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(
+        edges,
+        ["A.alias", "A.borrow", "A.owner", "A.short"].map(|to| (
+            "A.choose".to_owned(),
+            to.to_owned(),
+            1.0
+        ))
+    );
+}
+
+#[test]
 fn python_attribute_and_constructor() {
     check("Python", &[("app.py", "class Client:\n def work(self): pass\nclass Handler:\n def __init__(self): self.client = Client()\n def run(self):\n  self.client.@work(); self.client.@work() # self.client.work()")], "CALLS", "app.py", "work");
     check(

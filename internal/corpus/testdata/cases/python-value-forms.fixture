@@ -35,3 +35,47 @@ class Worker:
     def closure(self): return lambda: run(self.step)
     def none(self): run(self.replaced, self.size, self.inherited, self.step())
 
+file "scopes.py" 1046
+import builtins
+import builtins as lib
+from builtins import staticmethod as static
+
+class A:
+    def go(self): return 1
+    def change(self, other):
+        def assign():
+            nonlocal self
+            self = other
+        assign()
+        return self.go
+    def keep(self, other):
+        def nested(self):
+            def assign():
+                nonlocal self
+                self = other
+            assign()
+            return self.go
+        return self.go
+    def read(self):
+        def capture():
+            nonlocal self
+            return self.go
+        return capture()
+    @builtins.staticmethod
+    def borrow(self): return self.go
+    @lib.staticmethod
+    def alias(self): return self.go
+    @static
+    def short(self): return self.go
+    @lib.classmethod
+    def owner(cls): return cls
+    def choose(self):
+        return (self.borrow, self.alias, self.short, self.owner)
+    def defer(self):
+        return lambda: self.go
+    def hide(self):
+        return lambda self: self.go
+
+class B:
+    def go(self): return 2
+

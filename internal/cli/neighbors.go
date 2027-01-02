@@ -1207,7 +1207,7 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		}
 		if note := valueReferenceProfileNote(response.Warnings); note != "" {
 			compact := "!java-method-references-unread; use --profile full\n"
-			if hasWarningCode(response.Warnings, pythonValueReferenceProfileCode) {
+			if hasWarningCode(response.Warnings, unreadValueReferencesCode) {
 				compact = "!value-references-unread; use --profile full\n"
 			}
 			appendVariant(note+"\n", compact)

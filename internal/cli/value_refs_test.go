@@ -538,7 +538,7 @@ func TestValueReferenceProfileWarningForSeveralFunctions(t *testing.T) {
 		repo := t.TempDir()
 		write(t, repo, "a.py", "def use(): work()\ndef work(): pass\n")
 		write(t, repo, "b.py", "def work(): pass\n")
-		checkAmbiguousValueUses(t, repo, "a.py", "b.py", pythonValueReferenceProfileCode, pythonValueReferenceProfileText)
+		checkAmbiguousValueUses(t, repo, "a.py", "b.py", unreadValueReferencesCode, unreadValueReferencesText)
 	})
 }
 
@@ -673,7 +673,7 @@ function again() { schedule(again); }
 		const py = "def backup(): pass\ndef select(callback): return callback or backup\n"
 		write(t, repo, "tool.py", py)
 		response := lookup("backup", "--profile", "fast")
-		if hasWarningCode(snapshotWarnings(response.Warnings), pythonValueReferenceProfileCode) {
+		if hasWarningCode(snapshotWarnings(response.Warnings), unreadValueReferencesCode) {
 			t.Error("lookup warning counted as a snapshot diagnostic")
 		}
 		if got := string(compactAgentNeighbors(response, 140)); !strings.Contains(got, "!value-references-unread; use --profile full") {

@@ -375,7 +375,8 @@ fn python_function_value_alternatives() {
     let rows = selected_records(
         &[(
             "use.py",
-            r#"def one(): pass
+            r#"import builtins
+def one(): pass
 def two(): pass
 def choose(flag):
     val = one or two
@@ -385,6 +386,17 @@ class Job:
     def run(self): pass
     def pick(self, ok): return ok and self.run
     def call(self): self.run()
+    def defer(self): return lambda: self.run
+    def shadow(self): return lambda self: self.run
+    def changed(self, other):
+        def rebind():
+            nonlocal self
+            self = other
+        rebind()
+        return self.run
+    @builtins.staticmethod
+    def borrow(self): return self.run
+    def give(self): return self.borrow
     def hidden(self, other):
         self = other
         return self.run
@@ -404,6 +416,8 @@ class Job:
     assert_eq!(
         pairs,
         [
+            ("Job.defer", "Job.run"),
+            ("Job.give", "Job.borrow"),
             ("Job.pick", "Job.run"),
             ("choose", "one"),
             ("choose", "two")

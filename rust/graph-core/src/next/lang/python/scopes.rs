@@ -1873,38 +1873,39 @@ impl<'a> Walker<'a> {
         false
     }
 
-    fn collect_values(&mut self, scope: usize, n: Node, children: &[Node]) {
-        let mut record = |value: Node| {
-            let mut pending = vec![value];
-            while let Some(value) = pending.pop() {
-                let operands = |n: Node| n.children().into_iter().filter(|v| v.ty() != b"comment");
-                match value.ty() {
-                    b"parenthesized_expression" => pending.extend(operands(value).next()),
-                    // `a or b` can give either operand. `a and b` gives a
-                    // function only through `b`.
-                    b"boolean_operator" => {
-                        pending.extend(value.field(b"right"));
-                        if value.field(b"operator").is_some_and(|op| op.ty() == b"or") {
-                            pending.extend(value.field(b"left"));
-                        }
+    fn collect_value(&mut self, scope: usize, value: Node) {
+        let mut pending = vec![value];
+        while let Some(value) = pending.pop() {
+            let operands = |n: Node| n.children().into_iter().filter(|v| v.ty() != b"comment");
+            match value.ty() {
+                b"parenthesized_expression" => pending.extend(operands(value).next()),
+                // `a or b` can give either operand. `a and b` gives a
+                // function only through `b`.
+                b"boolean_operator" => {
+                    pending.extend(value.field(b"right"));
+                    if value.field(b"operator").is_some_and(|op| op.ty() == b"or") {
+                        pending.extend(value.field(b"left"));
                     }
-                    // `a if test else b`: the test is not a value.
-                    b"conditional_expression" => {
-                        let mut parts = operands(value);
-                        let first = parts.next();
-                        pending.extend(parts.nth(1));
-                        pending.extend(first);
-                    }
-                    b"identifier" | b"attribute" => self.values.push((scope, value)),
-                    _ => {}
                 }
+                // `a if test else b`: the test is not a value.
+                b"conditional_expression" => {
+                    let mut parts = operands(value);
+                    let first = parts.next();
+                    pending.extend(parts.nth(1));
+                    pending.extend(first);
+                }
+                b"identifier" | b"attribute" => self.values.push((scope, value)),
+                _ => {}
             }
-        };
+        }
+    }
+
+    fn collect_values(&mut self, scope: usize, n: Node, children: &[Node]) {
         match n.ty() {
             b"argument_list" | b"list" | b"tuple" | b"set" | b"return_statement"
             | b"expression_list" => {
                 for &value in children {
-                    record(value);
+                    self.collect_value(scope, value);
                 }
             }
             b"keyword_argument"
@@ -1913,28 +1914,36 @@ impl<'a> Walker<'a> {
             | b"named_expression"
             | b"pair" => {
                 if let Some(value) = n.field(b"value") {
-                    record(value);
+                    self.collect_value(scope, value);
                 }
             }
             b"assignment" => {
                 if let Some(value) = n.field(b"right") {
-                    record(value);
+                    self.collect_value(scope, value);
                 }
             }
             _ => {}
         }
     }
 
-    /// The class scope and the class whose object `self` is in `scope`: that
-    /// of the method whose first parameter it is.
-    fn self_class(&self, scope: usize) -> Option<(usize, &'a str)> {
-        let mut frame = &self.frames[scope];
-        while !frame.bindings.contains_key("self") {
+    // Follow nonlocal declarations to the frame that owns the captured
+    // cell. A nested parameter or a global declaration ends the search.
+    fn self_binding(&self, mut scope: usize) -> Option<usize> {
+        loop {
+            let frame = &self.frames[scope];
             if frame.globals.contains("self") {
                 return None;
             }
-            frame = &self.frames[frame.parent?];
+            if !frame.nonlocals.contains("self") && frame.bindings.contains_key("self") {
+                return Some(scope);
+            }
+            scope = frame.parent?;
         }
+    }
+
+    /// Class of the first parameter, before any writes to its binding.
+    fn self_class(&self, receiver: usize) -> Option<(usize, &'a str)> {
+        let frame = &self.frames[receiver];
         let (from, definition, header) = frame.method()?;
         let first = definition
             .field(b"parameters")?
@@ -1952,10 +1961,7 @@ impl<'a> Walker<'a> {
                 .filter(|p| p.ty() == b"identifier")?,
             _ => return None,
         };
-        if self.text(name) != "self"
-            || frame.bindings.get("self")?.len() != 1
-            || self.fixed.contains(&definition.field(b"body")?.start())
-        {
+        if self.text(name) != "self" || self.fixed.contains(&definition.field(b"body")?.start()) {
             return None;
         }
         Some((self.frames[header].parent?, from.container_id.as_str()))
@@ -1989,7 +1995,7 @@ impl<'a> Walker<'a> {
     /// parameter named self can refer to a different object.
     fn written_fields(
         &self,
-        mut class_for: impl FnMut(usize) -> Option<(usize, &'a str)>,
+        mut class_for: impl FnMut(usize) -> Option<(usize, (usize, &'a str))>,
     ) -> HashSet<(&'a str, &'a str)> {
         let mut fields = HashSet::new();
         for frame in &self.frames {
@@ -2000,7 +2006,7 @@ impl<'a> Walker<'a> {
                     _ => node.field(b"left"),
                 };
                 if let Some(name) = target.and_then(|n| self.self_field(n)) {
-                    if let Some((_, class)) = class_for(scope) {
+                    if let Some((_, (_, class))) = class_for(scope) {
                         fields.insert((class, name));
                     }
                 }
@@ -2023,13 +2029,32 @@ impl<'a> Walker<'a> {
                 Some((def.field(b"body")?.start(), symbol))
             })
             .collect();
+        // A write through nonlocal changes the enclosing binding even
+        // when the read is in a sibling closure. Reads alone are harmless.
+        let rebound: HashSet<_> = self
+            .frames
+            .iter()
+            .enumerate()
+            .filter_map(|(scope, frame)| {
+                if !frame.bindings.contains_key("self") {
+                    return None;
+                }
+                if frame.nonlocals.contains("self") {
+                    self.self_binding(scope)
+                } else if frame.bindings.get("self")?.len() > 1 {
+                    Some(scope)
+                } else {
+                    None
+                }
+            })
+            .collect();
         let written = std::cell::OnceCell::new();
-        // Read once per scope, however many values it holds.
         let mut classes = HashMap::new();
         let mut class_for = |scope| {
-            *classes
-                .entry(scope)
-                .or_insert_with(|| self.self_class(scope))
+            *classes.entry(scope).or_insert_with(|| {
+                let receiver = self.self_binding(scope)?;
+                Some((receiver, self.self_class(receiver)?))
+            })
         };
         self.values
             .iter()
@@ -2037,7 +2062,10 @@ impl<'a> Walker<'a> {
                 let own = self
                     .self_field(value)
                     .and_then(|name| Some((class_for(scope)?, name)));
-                if let Some((class, name)) = own {
+                if let Some(((receiver, class), name)) = own {
+                    if rebound.contains(&receiver) {
+                        return None;
+                    }
                     let method = self.own_method(class, name, &definitions)?;
                     let written = written.get_or_init(|| self.written_fields(&mut class_for));
                     if written.contains(&(method.container_id.as_str(), name)) {
@@ -2090,6 +2118,30 @@ impl<'a> Walker<'a> {
             .collect()
     }
 
+    /// Resolve built-in method decorators where the class suite runs.
+    /// A similarly named member of an unrelated module is not evidence.
+    fn method_decorator(&self, scope: usize, decorator: Node) -> Option<&'a str> {
+        let inner = |n: Node| n.children().into_iter().find(|c| c.ty() != b"comment");
+        let mut expr = inner(decorator)?;
+        while expr.ty() == b"parenthesized_expression" {
+            expr = inner(expr)?;
+        }
+        let binding = |n: Node| self.binding(scope, self.text(n), n.start(), false, None).0;
+        match expr.ty() {
+            b"identifier" => match binding(expr) {
+                Some(Binding::Import((name, "builtins"))) => Some(name),
+                None => Some(self.text(expr)),
+                _ => None,
+            },
+            b"attribute" => {
+                let module = expr.field(b"object").filter(|n| n.ty() == b"identifier")?;
+                matches!(binding(module), Some(Binding::Module("builtins")))
+                    .then_some(self.text(expr.field(b"attribute")?))
+            }
+            _ => None,
+        }
+    }
+
     fn collect(&mut self, root: Node, mut imports: Option<&mut ImportWalk<'a>>) {
         let mut todo = vec![(root, 0)];
         let mut annotation = 0..0;
@@ -2110,7 +2162,7 @@ impl<'a> Walker<'a> {
                     if n.ty() == b"decorated_definition" {
                         if let Some(body) = n.field(b"definition").and_then(|d| d.field(b"body")) {
                             for decorator in children.iter().filter(|c| c.ty() == b"decorator") {
-                                match decorator.child(b"identifier").map(|name| self.text(name)) {
+                                match self.method_decorator(scope, *decorator) {
                                     Some("staticmethod") => {
                                         self.fixed.insert(body.start());
                                     }
@@ -2204,6 +2256,14 @@ impl<'a> Walker<'a> {
                     }
                     let child = self.child(self.parent(scope), Kind::Function, id);
                     self.frames[child].definition = definition;
+                    // A lambda's expression is its return value in the child
+                    // scope, where its own parameters may shadow outer names.
+                    if n.ty() == b"lambda"
+                        && imports.is_none()
+                        && !annotation.contains(&body.start())
+                    {
+                        self.collect_value(child, body);
+                    }
                     self.targets(child, n.field(b"parameters"), 0, false);
                     // Only nested writes to a captured self can invalidate
                     // an enclosing method's receiver type.
