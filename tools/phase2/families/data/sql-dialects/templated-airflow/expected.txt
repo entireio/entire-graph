@@ -1,0 +1,3 @@
+# Derived from jinja src/jinja2/lexer.py and parser.py at b09c8735; no Airflow source was read and nothing was run.
+table daily_totals
+USES_TYPE file dags/load.sql -> daily_totals

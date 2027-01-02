@@ -433,12 +433,16 @@ func semanticDigest(t *testing.T, snap ProviderSnapshot) string {
 }
 
 // Change analysis reads one file at a time. It must still name what the
-// snapshot of either side names: the objects of a file whose dialect only its
-// neighbours show.
+// snapshot of either side names: a dbt model without a single tag, and the
+// objects of a file whose dialect only its neighbours show.
 func TestSQLChangesAgreeWithTheSnapshot(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(nextEnv, "data")
 	repo := cacheTestRepo(t)
+	write(t, repo, "shop/dbt_project.yml", "name: shop\n")
+	write(t, repo, "shop/models/a.sql", "select 1 as a\n")
+	write(t, repo, "shop/models/b.sql", "select 1 as b\n")
+	write(t, repo, "outside/models/c.sql", "select 1 as c\n")
 	// Without its neighbours this is a parse error, and so a warning.
 	write(t, repo, "db/a.sql", fmt.Sprintf(sqlMySQL, "a"))
 	write(t, repo, "db/b.sql", fmt.Sprintf(sqlMySQL, "b"))
@@ -449,6 +453,9 @@ func TestSQLChangesAgreeWithTheSnapshot(t *testing.T) {
 	}
 	write(t, repo, "Oracle/g.sql", "CREATE FUNCTION g() RETURNS INT DETERMINISTIC RETURN 1;\n")
 	ancestorTestCommit(t, repo, "base")
+	write(t, repo, "shop/models/b.sql", "select 2 as b\n")
+	write(t, repo, "shop/models/new.sql", "select 3 as n\n")
+	write(t, repo, "outside/models/c.sql", "select 2 as c\n")
 	write(t, repo, "db/f.sql", "CREATE FUNCTION f() RETURNS INT DETERMINISTIC RETURN 2;\n")
 	write(t, repo, "Oracle/g.sql", "CREATE FUNCTION g() RETURNS INT DETERMINISTIC RETURN 2;\n")
 	ancestorTestCommit(t, repo, "head")
@@ -458,6 +465,13 @@ func TestSQLChangesAgreeWithTheSnapshot(t *testing.T) {
 	}
 	if got := sqlDialects(snap.Files)["Oracle/g.sql"]; got != "mysql:neighbors" {
 		t.Errorf("dialect %q", got)
+	}
+	kinds := map[string]string{}
+	for _, s := range snap.Symbols {
+		kinds[s.FilePath+" "+s.Name] = s.Kind
+	}
+	if kinds["shop/models/b.sql b"] != "table" || kinds["outside/models/c.sql c"] != "" {
+		t.Fatalf("snapshot has %v", kinds)
 	}
 	result, err := AnalyzeGitRange(t.Context(), repo, "HEAD~1", "HEAD", nil)
 	if err != nil {
@@ -469,9 +483,14 @@ func TestSQLChangesAgreeWithTheSnapshot(t *testing.T) {
 			changes[file.Path+" "+change.Name] = change.Kind
 		}
 	}
-	for name, want := range map[string]string{"db/f.sql f": "function", "Oracle/g.sql g": "function"} {
+	for name, want := range map[string]string{"shop/models/b.sql b": "table", "shop/models/new.sql new": "table", "db/f.sql f": "function", "Oracle/g.sql g": "function"} {
 		if changes[name] != want {
 			t.Errorf("%s is %q, want %q; changes %v", name, changes[name], want, changes)
+		}
+	}
+	for name, kind := range changes {
+		if strings.HasPrefix(name, "outside/") && kind == "table" {
+			t.Errorf("%s is a model outside a project", name)
 		}
 	}
 	if len(result.Warnings) != 0 {
@@ -487,13 +506,18 @@ func TestSQLNeighboursOutsideAFocusedRequest(t *testing.T) {
 	write(t, repo, "db/plain.sql", "CREATE TABLE plain (id INT);\n")
 	write(t, repo, "db/a.sql", fmt.Sprintf(sqlMySQL, "a"))
 	write(t, repo, "db/b.sql", fmt.Sprintf(sqlMySQL, "b"))
+	write(t, repo, "shop/dbt_project.yml", "name: shop\n")
+	write(t, repo, "shop/models/m.sql", "select 1 as m\n")
 	ancestorTestCommit(t, repo, "base")
-	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "v", ProviderSnapshotOptions{Profile: ProfileFull, OnlyFiles: []string{"db/plain.sql"}})
+	snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "v", ProviderSnapshotOptions{Profile: ProfileFull, OnlyFiles: []string{"db/plain.sql", "shop/models/m.sql"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := sqlDialects(snap.Files)["db/plain.sql"]; got != "mysql:neighbors" {
 		t.Errorf("dialect %q", got)
+	}
+	if !slices.ContainsFunc(snap.Symbols, func(s SymbolRecord) bool { return s.Name == "m" && s.Kind == "table" }) {
+		t.Error("the model is missing")
 	}
 }
 
@@ -506,6 +530,8 @@ func TestSQLFallbackStaysOnTheDataRoute(t *testing.T) {
 	write(t, repo, "db/a.sql", fmt.Sprintf(sqlMySQL, "a"))
 	write(t, repo, "db/b.sql", fmt.Sprintf(sqlMySQL, "b"))
 	write(t, repo, "x.sql", "CREATE FUNCTION hr.f() AS (1);\n")
+	write(t, repo, "shop/dbt_project.yml", "name: shop\n")
+	write(t, repo, "shop/models/m.sql", "select 1 as m\n")
 	ancestorTestCommit(t, repo, "base")
 	digests, failed := map[string]string{}, map[string]bool{}
 	for _, route := range []string{"off", "go", "data"} {

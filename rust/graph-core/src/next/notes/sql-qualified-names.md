@@ -373,7 +373,8 @@ pub(crate) trait Pass {
 per link, and `resolve` for each SQL file after its table uses, in both profiles.
 The fast profile drops `USES_TYPE` and `DATA_FLOWS`. `target` gets the symbol ids
 of two or more candidates for one call. `stamp` covers what a pass reads from a
-file besides its path, language and symbols. Without it, a cached resolution can be stale.
+file besides its path, language and symbols, such as the name in
+`dbt_project.yml`. Without it, a cached resolution can be stale.
 
 Oracle adds to `PASSES`, where `start_ties` boxes a type that holds
 `ties::ties(&files)`. Its `resolve` emits `IMPLEMENTS`, and its `target` is
@@ -381,6 +382,13 @@ Oracle adds to `PASSES`, where `start_ties` boxes a type that holds
 
 ```rust
 Passes { start: Some(super::oracle::start_ties), ..Passes::NONE },
+```
+
+Templates add, where `start_models` boxes `Models::new(inv)`. `Models::resolve`
+becomes `Pass::resolve`, and its search for an owner becomes `names::Owners`:
+
+```rust
+Passes { declare: Some(super::templated::declare_models), start: Some(super::templated::start_models), stamp: Some(super::templated::project_stamp) },
 ```
 
 The first line also removes the `expect(dead_code)` on `Passes::NONE`.
