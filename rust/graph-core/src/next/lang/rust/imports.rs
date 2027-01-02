@@ -2,6 +2,10 @@
 // its module. Workspaces may contain many crates with identical module names.
 use super::*;
 
+#[path = "editions.rs"]
+mod editions;
+use editions::{workspace, Edition};
+
 impl File {
     // The Rattle adapter projects a .rt file to a Rust lookup path for the
     // shared link pass. Its immutable ID still identifies the input family.
@@ -22,6 +26,7 @@ pub(in crate::edges) struct Registry {
     crates: HashSet<String>,
     dependencies: HashMap<String, HashSet<String>>,
     roots: Vec<(String, String)>,
+    editions: std::collections::BTreeMap<String, Edition>,
     default_crate: String,
     modules: HashMap<String, usize>,
     // A standalone crate has no active cfg environment. An uncertain
@@ -99,6 +104,8 @@ fn crate_name(name: &str) -> String {
 
 #[derive(Default)]
 struct Manifest {
+    edition: Edition,
+    workspace_edition: Option<Edition>,
     dependencies: Option<HashSet<String>>,
     package: String,
     lib: String,
@@ -123,7 +130,7 @@ struct Manifest {
 // Collect all Cargo dependency kinds irrespective of active configuration.
 // A target-specific or test-only declaration is still a possible binding.
 // Invalid manifests provide no negative evidence.
-fn dependency_keys(content: &str) -> Option<HashSet<String>> {
+fn dependency_keys(table: &toml::de::DeTable<'_>) -> HashSet<String> {
     use toml::de::{DeTable, DeValue};
     fn read(table: &DeTable<'_>, keys: &mut HashSet<String>) {
         for section in [
@@ -147,8 +154,6 @@ fn dependency_keys(content: &str) -> Option<HashSet<String>> {
             }
         }
     }
-    let parsed = DeTable::parse(content).ok()?;
-    let table = parsed.get_ref();
     let mut keys = HashSet::new();
     read(table, &mut keys);
     if let Some(DeValue::Table(targets)) = table.get("target").map(toml::Spanned::get_ref) {
@@ -159,7 +164,7 @@ fn dependency_keys(content: &str) -> Option<HashSet<String>> {
             read(target, &mut keys);
         }
     }
-    Some(keys)
+    keys
 }
 
 // The package name, the [lib] path, renamed dependencies (a key that
@@ -167,10 +172,11 @@ fn dependency_keys(content: &str) -> Option<HashSet<String>> {
 // target paths and undiscovered target directories.
 fn manifest(content: &str) -> Manifest {
     let mut section = "";
-    let mut m = Manifest {
-        dependencies: dependency_keys(content),
-        ..Manifest::default()
-    };
+    let mut m = Manifest::default();
+    if let Ok(table) = toml::de::DeTable::parse(content) {
+        m.read_editions(table.get_ref());
+        m.dependencies = Some(dependency_keys(table.get_ref()));
+    }
     let mut target: Option<(String, String)> = None;
     let flush = |m: &mut Manifest, section: &str, target: &mut Option<(String, String)>| {
         let Some((name, path)) = target.take() else {
@@ -713,6 +719,7 @@ impl Registry {
             crates,
             dependencies,
             roots,
+            editions,
             default_crate,
             modules,
             blocked,
@@ -737,6 +744,7 @@ impl Registry {
             (
                 crates.iter().collect::<BTreeSet<_>>(),
                 roots,
+                editions,
                 default_crate,
                 ordered(modules),
                 blocked.iter().collect::<BTreeSet<_>>(),
@@ -792,17 +800,8 @@ impl Registry {
         // A member inherits a renamed key from the nearest enclosing
         // workspace manifest that declares it.
         let workspace_rename = |dir: &str, name: &str| {
-            manifests
-                .iter()
-                .filter(|(path, m)| {
-                    let root = directory(path);
-                    !m.workspace_renames.is_empty()
-                        && (root.is_empty()
-                            || dir == root
-                            || dir.strip_prefix(root).is_some_and(|r| r.starts_with('/')))
-                })
-                .max_by_key(|(path, _)| path.len())
-                .and_then(|(_, m)| m.workspace_renames.get(name).cloned())
+            workspace(&manifests, dir, |m| !m.workspace_renames.is_empty())
+                .and_then(|m| m.workspace_renames.get(name).cloned())
         };
         for (path, m) in &manifests {
             let Manifest {
@@ -819,6 +818,12 @@ impl Registry {
                 continue;
             }
             let dir = directory(path);
+            let edition = match m.edition {
+                Edition::Inherit => workspace(&manifests, dir, |m| m.workspace_edition.is_some())
+                    .and_then(|m| m.workspace_edition)
+                    .unwrap_or_default(),
+                edition => edition,
+            };
             let mut renames = renames.clone();
             for name in inherited {
                 if let Some(real) = workspace_rename(dir, name) {
@@ -858,7 +863,9 @@ impl Registry {
                 });
             }
             for path in paths {
-                declared.push((package.clone(), clean(dir, path)));
+                let path = clean(dir, path);
+                this.record_edition(path.clone(), edition);
+                declared.push((package.clone(), path));
             }
             this.packages.push(dir.to_owned());
             packages.insert(dir.to_owned(), package.clone());
@@ -873,6 +880,8 @@ impl Registry {
                     .or_default()
                     .push(package.clone());
             }
+            this.record_edition(dir.to_owned(), edition);
+            this.record_edition(format!("{root}/"), edition);
             this.roots.push((format!("{root}/"), package.clone()));
         }
         // One pass finds tests/name/main.rs targets of every package.

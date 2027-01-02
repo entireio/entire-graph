@@ -982,6 +982,43 @@ repository defines nowhere, are not known to be expressions: calls in them are
 resolved as before the tree read them. Call chains outside every macro are
 read as before.
 
+## Rust calls on collection elements
+
+In the full profile, a `for` binding can take its type from an array, slice,
+`Vec`, `VecDeque`, `HashSet`, `BTreeSet`, `BinaryHeap` or `LinkedList`. A written
+parameter, field or local type can supply the element even when the collection
+changes. Indexing by position also identifies an element of a vector, deque,
+array or slice. A position can come from a `usize` field, tuple slot,
+dereferenced reference, constant, function result, arithmetic on known
+positions, range loop or the counter in an enumerated loop. Known `usize`
+methods such as `saturating_sub` also supply positions. Checked arithmetic
+needs the success value. Overflowing arithmetic needs the first tuple field.
+The resolver follows non-generic type aliases in the same file, including
+aliases in a container and associated types declared by the enclosing impl.
+It follows visible imports and re-exports of constants, functions and types
+within the file. Conflicting bindings leave the call unresolved. A standard
+collection's length and an element of a `usize` array or slice also supply
+positions. Reassignment preserves a local's type. The index can come from
+another collection because bounds affect whether the call runs, while the
+index type determines the receiver. On slices and vectors, brackets, `get`
+and `get_mut` require a known position because a range selects a slice.
+A standard deque takes a position even when the index expression cannot
+be resolved.
+
+The nearest binding wins. An unknown shadowing value gives no target.
+An explicit `iter`, `iter_mut` or `into_iter` call gives no standard element
+when a trait in scope can change what it yields. This includes traits
+imported with `as _`. An inherent iterator wins at the same receiver type,
+but a trait method that takes the collection by value can win before the
+collection is borrowed.
+
+On an owned array, `array.into_iter()` borrows the items in editions 2015
+and 2018 and takes them by value in editions 2021 and 2024. If the source
+root has no known edition, either interpretation can establish a call,
+provided one interpretation works for the whole expression. Each attempt
+has the same work limit. A slice such as `array[..]` always needs a borrow
+for iteration.
+
 ## Rust calls through traits
 
 In the full profile, a Rust method call on a value known only by a trait of

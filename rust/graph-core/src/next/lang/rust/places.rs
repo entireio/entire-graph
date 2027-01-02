@@ -67,12 +67,12 @@ pub(crate) enum Shape {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Holder {
     /// `Box`, `Rc`, `Arc` or `Pin`, by name: a method call sees through them.
-    Pointer(&'static str),
+    Pointer { name: &'static str, standard: bool },
     /// `Vec`, slices and other collections of one type.
     Many(&'static str),
     /// `Option` and `Result`: `?` and `unwrap()` give the value.
     Maybe(&'static str),
-    /// `RefCell`: `borrow()` gives the value.
+    /// `RefCell`: `borrow()` gives a guard.
     Cell,
     /// `Mutex` and `RwLock`: a lock gives the value in a `Result`.
     Lock(&'static str),
@@ -95,6 +95,8 @@ pub(crate) enum Ty {
     /// with its scope, until `finish` has checked that it is the standard
     /// library's.
     Held(Holder, Option<(usize, Vec<String>)>, Vec<Ty>),
+    /// A non-generic alias, linked to its definition in the declaring scope.
+    Alias(usize),
     /// `Self`: the type at this index.
     Same(usize),
     /// `u8`, `str` and the like, read as type arguments only.
@@ -103,43 +105,719 @@ pub(crate) enum Ty {
     Unknown,
 }
 
-/// Whether an index or an argument is written as a range.
-fn is_range(mut n: Node) -> bool {
-    while n.ty() == b"parenthesized_expression" {
-        let Some(inner) = n.children().into_iter().next() else {
-            return false;
-        };
-        n = inner;
+/// A literal without a suffix takes its integer type from context.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Integer {
+    Inferred,
+    Typed(&'static str),
+}
+
+impl Integer {
+    // An unsuffixed integer can take the type of another operand or arm.
+    pub(crate) fn common(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Inferred, ty) | (ty, Self::Inferred) => Some(ty),
+            _ => (self == other).then_some(self),
+        }
     }
-    n.ty() == b"range_expression"
+
+    pub(crate) fn primitive(name: &str) -> Option<Self> {
+        [
+            "usize", "u8", "u16", "u32", "u64", "u128", "isize", "i8", "i16", "i32", "i64", "i128",
+        ]
+        .into_iter()
+        .find(|ty| *ty == name)
+        .map(Self::Typed)
+    }
+}
+
+/// Return shapes of inherent, by-value integer methods. A name alone is
+/// never a position proof: checked arithmetic still needs its success value,
+/// overflow arithmetic its first field, and bit counts have type u32.
+#[derive(Clone, Copy)]
+pub(crate) enum IntegerResult {
+    Same,
+    Checked,
+    Overflowing,
+    Count,
+    CheckedCount,
+    Unsigned,
+    Signed,
+}
+
+pub(crate) fn integer_method(owner: &str, name: &str) -> Option<IntegerResult> {
+    use IntegerResult::*;
+    Integer::primitive(owner)?;
+    let signed = owner.starts_with('i');
+    // These families share the operation but wrap its result differently.
+    if let Some((family, op)) = name.split_once('_') {
+        let arithmetic = matches!(op, "add" | "sub" | "mul" | "div" | "pow")
+            || (!signed && op == "add_signed")
+            || (signed && matches!(op, "add_unsigned" | "sub_unsigned" | "abs"));
+        if family == "saturating" && arithmetic {
+            return Some(Same);
+        }
+        if arithmetic
+            || matches!(
+                op,
+                "rem" | "div_euclid" | "rem_euclid" | "neg" | "shl" | "shr"
+            )
+        {
+            match family {
+                "wrapping" => return Some(Same),
+                "checked" => return Some(Checked),
+                "overflowing" => return Some(Overflowing),
+                _ => (),
+            }
+        }
+    }
+    match name {
+        "abs_diff" => Some(Unsigned),
+        "unsigned_abs" | "cast_unsigned" if signed => Some(Unsigned),
+        "cast_signed" if !signed => Some(Signed),
+        "abs" | "signum" | "saturating_neg" if signed => Some(Same),
+        "next_power_of_two" | "div_ceil" | "next_multiple_of" if !signed => Some(Same),
+        "checked_next_power_of_two" | "checked_next_multiple_of" if !signed => Some(Checked),
+        "checked_ilog" | "checked_ilog2" | "checked_ilog10" => Some(CheckedCount),
+        "div_euclid" | "rem_euclid" | "pow" | "isqrt" | "midpoint" | "rotate_left"
+        | "rotate_right" | "swap_bytes" | "reverse_bits" | "to_be" | "to_le" | "unbounded_shl"
+        | "unbounded_shr" => Some(Same),
+        "count_ones" | "count_zeros" | "leading_ones" | "leading_zeros" | "trailing_ones"
+        | "trailing_zeros" | "ilog" | "ilog2" | "ilog10" => Some(Count),
+        _ => None,
+    }
+}
+
+/// A position selects an element. A range selects a slice. Resolve
+/// names after the nearest binding at each use is known.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Index {
+    Integer(Integer),
+    Borrowed(Box<Index>),
+    Block(usize),
+    Results(Vec<Index>),
+    Diverges,
+    // A known variant carries a success value only on the matching arm.
+    Variant(&'static str, Option<Box<Index>>),
+    Range,
+    Name(String, usize, usize),
+    Call(String, usize, usize),
+    Constructor {
+        name: String,
+        at: usize,
+        scope: usize,
+        owner: Option<usize>,
+        payload: Option<Box<Index>>,
+    },
+    Unary {
+        negate: bool,
+        operand: Box<Index>,
+    },
+    Arithmetic {
+        shift: bool,
+        operands: Box<[Index; 2]>,
+    },
+    Project(Box<Index>, Step),
+    Place(Box<Value>),
+    Unknown,
+}
+
+/// A name in the value namespace, shared by receivers and subscripts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Binding {
+    Local(usize),
+    Declared(usize),
+    Function(usize),
+    Other,
+}
+
+#[derive(Debug)]
+struct ValueItem {
+    binding: Binding,
+    // None is private, an empty path is public and a path restricts pub(in ...).
+    visibility: Option<Vec<String>>,
+}
+
+pub(super) fn visibility(n: Node, src: &[u8]) -> Option<Vec<String>> {
+    n.children()
+        .into_iter()
+        .find(|c| c.ty() == b"visibility_modifier")
+        .map(|v| {
+            v.children()
+                .into_iter()
+                .find_map(|p| segments(p, src))
+                .unwrap_or_default()
+        })
+}
+
+impl Scope {
+    pub(super) fn record_use(&mut self, n: Node, argument: Node, src: &[u8]) {
+        let start = self.globs.len();
+        let mut anonymous = Vec::new();
+        collect_uses(
+            argument,
+            src,
+            &mut self.uses,
+            &mut self.globs,
+            &mut anonymous,
+        );
+        let access = visibility(n, src);
+        self.anonymous
+            .extend(anonymous.into_iter().map(|path| (path, access.clone())));
+        if let Some(path) = access {
+            self.exported_globs
+                .extend((start..self.globs.len()).map(|i| (i, path.clone())));
+            let mut names = HashMap::new();
+            uses(argument, src, &mut names, &mut Vec::new());
+            self.exported
+                .extend(names.into_keys().map(|name| (name, path.clone())));
+        }
+    }
+}
+
+impl Scopes<'_> {
+    // Revisiting a module on the same wildcard path adds no bindings. Keep
+    // other paths open: a cycle can also export a concrete declaration.
+    pub(super) fn member(
+        &self,
+        scope: usize,
+        name: &str,
+        depth: u8,
+        globs: bool,
+        from: usize,
+    ) -> Option<Found> {
+        self.member_via(scope, name, depth, globs, from, &mut Vec::new())
+    }
+
+    pub(super) fn glob_source(
+        &self,
+        scope: usize,
+        via: &[usize],
+        i: usize,
+        depth: u8,
+    ) -> Option<Found> {
+        let block = &self.scopes[scope];
+        via.iter()
+            .all(|&from| self.visible(scope, from, block.exported_globs.get(&i), depth))
+            .then(|| self.resolve(scope, &block.globs[i], depth + 1, false))
+    }
+
+    // Check access at each import edge, in the scope that wrote it.
+    pub(super) fn visible(
+        &self,
+        scope: usize,
+        from: usize,
+        path: Option<&Vec<String>>,
+        depth: u8,
+    ) -> bool {
+        if self.within(from, scope) {
+            return true;
+        }
+        let Some(path) = path else { return false };
+        path.is_empty()
+            || path == &["crate"]
+            || matches!(self.resolve(scope, path, depth + 1, false), Found::Module(m) if self.within(from, m))
+    }
+}
+
+impl Index {
+    fn read(places: &mut Places, n: Node, src: &[u8], cx: &Context, depth: u32) -> Self {
+        if depth >= TYPE_DEPTH {
+            return Self::Unknown;
+        }
+        if let Some((base, step)) = places.projection(n, src, cx, depth + 1) {
+            return Self::Project(Box::new(Self::read(places, base, src, cx, depth + 1)), step);
+        }
+        if let Some(variant) = Self::constructor(places, n, src, cx, depth) {
+            return variant;
+        }
+        if matches!(
+            n.ty(),
+            b"binary_expression" | b"call_expression" | b"range_expression"
+        ) && n
+            .children()
+            .first()
+            .is_some_and(|first| first.ty() == b"break_expression")
+        {
+            return Self::Diverges;
+        }
+        let scope = cx.scope;
+        let mut child = |node| Self::read(places, node, src, cx, depth + 1);
+        match n.ty() {
+            b"block" | b"loop_expression" => {
+                // Read tails and break operands later, in their lexical scope.
+                places.tails.entry(n.start()).or_insert(Self::Unknown);
+                Self::Block(n.start())
+            }
+            b"parenthesized_expression" | b"else_clause" | b"const_block" | b"unsafe_block" => {
+                Self::last_child(n).map_or(Self::Unknown, child)
+            }
+            b"if_expression" => match (n.field(b"consequence"), n.field(b"alternative")) {
+                (Some(yes), Some(no)) => Self::Results(vec![child(yes), child(no)]),
+                _ => Self::Unknown,
+            },
+            b"match_expression" => {
+                let Some(body) = n.field(b"body") else {
+                    return Self::Unknown;
+                };
+                let mut results = Vec::new();
+                for arm in body
+                    .children()
+                    .into_iter()
+                    .filter(|a| a.ty() == b"match_arm")
+                {
+                    if results.len() >= 4 * MAX_STEPS {
+                        return Self::Unknown;
+                    }
+                    results.push(arm.field(b"value").map_or(Self::Unknown, &mut child));
+                }
+                Self::Results(results)
+            }
+            b"return_expression" | b"continue_expression" | b"break_expression" => Self::Diverges,
+            b"self" => cx
+                .around
+                .own
+                .map_or(Self::Unknown, |t| Self::place(Root::Type(t))),
+            b"unary_expression" => {
+                let Some(operand) = n.children().into_iter().next() else {
+                    return Self::Unknown;
+                };
+                let operand = Box::new(child(operand));
+                match n.all_children().first().map(|op| op.ty()) {
+                    Some(b"!") => Self::Unary {
+                        negate: false,
+                        operand,
+                    },
+                    Some(b"-") => Self::Unary {
+                        negate: true,
+                        operand,
+                    },
+                    _ => Self::Unknown,
+                }
+            }
+            b"integer_literal" => {
+                let Some(token) = text(n, src) else {
+                    return Self::Unknown;
+                };
+                match token.find(['i', 'u']) {
+                    Some(i) => Integer::primitive(&token[i..]).map_or(Self::Unknown, Self::Integer),
+                    None => Self::Integer(Integer::Inferred),
+                }
+            }
+            b"scoped_identifier" => places
+                .value(n, src, cx)
+                .map_or(Self::Unknown, |v| Self::Place(Box::new(v))),
+            b"range_expression" => Self::Range,
+            b"identifier" => {
+                text(n, src).map_or(Self::Unknown, |name| Self::Name(name, n.start(), scope))
+            }
+            b"type_cast_expression" => n.field(b"type").map_or(Self::Unknown, |t| {
+                let ty = places.read_type(t, src, cx, 0);
+                Self::Place(Box::new(places.declared(ty)))
+            }),
+            b"binary_expression" => {
+                let (Some(l), Some(r)) = (n.field(b"left"), n.field(b"right")) else {
+                    return Self::Unknown;
+                };
+                let Some(shift) = n.all_children().iter().find_map(|op| match op.ty() {
+                    b"<<" | b">>" => Some(true),
+                    b"+" | b"-" | b"*" | b"/" | b"%" | b"&" | b"|" | b"^" => Some(false),
+                    _ => None,
+                }) else {
+                    return Self::Unknown;
+                };
+                Self::Arithmetic {
+                    shift,
+                    operands: Box::new([child(l), child(r)]),
+                }
+            }
+            b"call_expression" => match Places::callee(n) {
+                Some(f) if f.ty() == b"scoped_identifier" => places
+                    .value(n, src, cx)
+                    .map_or(Self::Unknown, |v| Self::Place(Box::new(v))),
+                Some(f) if f.ty() == b"identifier" => {
+                    text(f, src).map_or(Self::Unknown, |name| Self::Call(name, f.start(), scope))
+                }
+                _ => Self::Unknown,
+            },
+            _ => Self::Unknown,
+        }
+    }
+
+    // Keep the payload expression until the value or type namespace
+    // establishes whether this really is a standard variant.
+    fn constructor(
+        places: &mut Places,
+        n: Node,
+        src: &[u8],
+        cx: &Context,
+        depth: u32,
+    ) -> Option<Self> {
+        let f = match n.ty() {
+            b"call_expression" => Places::callee(n)?,
+            b"scoped_identifier" => n,
+            _ => return None,
+        };
+        let name = match f.ty() {
+            b"identifier" => text(f, src)?,
+            b"scoped_identifier" => text(f.field(b"name")?, src)?,
+            _ => return None,
+        };
+        let holder = match name.as_str() {
+            "None" if n.ty() == b"scoped_identifier" => "Option",
+            "Some" => "Option",
+            "Ok" | "Err" => "Result",
+            _ => return None,
+        };
+        let owner = match f.field(b"path") {
+            Some(p) => Some(places.standard_path(p, holder, src, cx)?),
+            None => None,
+        };
+        let payload = if name == "None" {
+            None
+        } else {
+            let args = n.field(b"arguments")?.children();
+            let [arg] = args.as_slice() else { return None };
+            (name != "Err").then(|| Box::new(Self::read(places, *arg, src, cx, depth + 1)))
+        };
+        Some(Self::Constructor {
+            name,
+            at: f.start(),
+            scope: cx.scope,
+            owner,
+            payload,
+        })
+    }
+
+    fn last_child(n: Node) -> Option<Node> {
+        n.children()
+            .into_iter()
+            .rev()
+            .find(|c| !matches!(c.ty(), b"line_comment" | b"block_comment"))
+    }
+
+    fn label(n: Node) -> Option<Node> {
+        n.children().into_iter().find(|c| c.ty() == b"label")
+    }
+
+    // A break supplies a value to exactly one enclosing expression.
+    // Unlabelled breaks stop at the nearest loop, including for and while.
+    fn destination(n: Node, src: &[u8]) -> Option<usize> {
+        let label = match Self::label(n) {
+            Some(l) => Some(text(l, src)?),
+            None => None,
+        };
+        let mut target = n;
+        for _ in 0..LIMIT {
+            target = target.parent()?;
+            match target.ty() {
+                b"function_item"
+                | b"closure_expression"
+                | b"async_block"
+                | b"const_block"
+                | b"gen_block" => return None,
+                b"block" if label.is_some() => (),
+                b"loop_expression" | b"for_expression" | b"while_expression" => (),
+                _ => continue,
+            }
+            if let Some(wanted) = &label {
+                if Self::label(target).and_then(|l| text(l, src)).as_ref() != Some(wanted) {
+                    continue;
+                }
+            }
+            return Some(target.start());
+        }
+        None
+    }
+
+    // With a prefix operator or parentheses the parser may attach the
+    // operand to a binary or call node whose first child is a bare break.
+    // Only use a complete operand. A trailing range or other operation
+    // must never be mistaken for its left endpoint.
+    fn break_value(places: &mut Places, n: Node, src: &[u8], cx: &Context) -> Option<Self> {
+        if let Some(v) = Self::last_child(n).filter(|v| v.ty() != b"label") {
+            return Some(Self::read(places, v, src, cx, 0));
+        }
+        let parent = n.parent().filter(|p| p.start() == n.start())?;
+        if parent
+            .parent()
+            .is_some_and(|p| p.start() == n.start() && p.ty() != b"expression_statement")
+        {
+            return None;
+        }
+        match parent.ty() {
+            b"range_expression" => Some(Self::Range),
+            b"call_expression" => {
+                let args = parent.field(b"arguments")?;
+                if args.all_children().iter().any(|c| c.ty() == b",") {
+                    return None;
+                }
+                Some(Self::read(places, Self::last_child(args)?, src, cx, 0))
+            }
+            b"binary_expression" => {
+                let right = parent.field(b"right")?;
+                if right.ty() == b"binary_expression" {
+                    return None;
+                }
+                let operand = Box::new(Self::read(places, right, src, cx, 0));
+                let borrow = Step::Borrow { mutable: false };
+                match parent.field(b"operator")?.ty() {
+                    b"&" => Some(Self::Project(operand, borrow)),
+                    b"&&" => Some(Self::Project(
+                        Box::new(Self::Project(operand, borrow.clone())),
+                        borrow,
+                    )),
+                    b"*" => Some(Self::Project(operand, Step::Deref)),
+                    b"-" => Some(Self::Unary {
+                        negate: true,
+                        operand,
+                    }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn tail(n: Node) -> Option<Node> {
+        let tail = Self::last_child(n)?;
+        if tail.ty() != b"expression_statement" {
+            return Some(tail);
+        }
+        // The grammar also wraps a trailing if or match in a statement.
+        let value = Self::last_child(tail)?;
+        (value.end() == tail.end()
+            || matches!(
+                value.ty(),
+                b"return_expression" | b"continue_expression" | b"break_expression"
+            ))
+        .then_some(value)
+    }
+
+    fn place(root: Root) -> Self {
+        Self::Place(Box::new(Value {
+            root,
+            steps: Vec::new(),
+        }))
+    }
+
+    fn results(arms: impl Iterator<Item = Self>) -> Self {
+        let mut values = Vec::new();
+        for arm in arms {
+            match arm {
+                Self::Diverges => continue,
+                Self::Results(inner) => values.extend(inner),
+                Self::Unknown => return Self::Unknown,
+                value => values.push(value),
+            }
+        }
+        if values.is_empty() {
+            Self::Diverges
+        } else if values.iter().all(|v| matches!(v, Self::Range)) {
+            Self::Range
+        } else {
+            Self::Results(values)
+        }
+    }
+
+    // Apply a projection to every possible result before asking for an
+    // integer. In particular, a reference or a field can span a branch.
+    fn project(self, projection: &Step) -> Self {
+        match self {
+            Self::Results(values) => {
+                Self::results(values.into_iter().map(|v| v.project(projection)))
+            }
+            // None and Err cannot reach a successful binding, ? or unwrap.
+            Self::Variant(holder, payload) if projection.selects_payload(holder) => {
+                payload.map_or(Self::Diverges, |i| *i)
+            }
+            Self::Borrowed(inner)
+                if matches!(projection, Step::Binding { .. } | Step::Call(..)) =>
+            {
+                let value = inner.project(projection);
+                if value == Self::Diverges
+                    || !matches!(projection, Step::Binding { implicit: true, .. })
+                {
+                    value
+                } else {
+                    value.project(&Step::Borrow { mutable: false })
+                }
+            }
+            Self::Integer(_) | Self::Arithmetic { .. } | Self::Unary { .. }
+                if matches!(projection, Step::Call(..)) =>
+            {
+                Self::place(Root::Index(self)).project(projection)
+            }
+            Self::Range if matches!(projection, Step::Element) => Self::Integer(Integer::Inferred),
+            Self::Place(v) => {
+                step(*v, projection.clone()).map_or(Self::Unknown, |v| Self::Place(Box::new(v)))
+            }
+            Self::Borrowed(inner) if *projection == Step::Deref => *inner,
+            Self::Integer(_)
+            | Self::Arithmetic { .. }
+            | Self::Unary { .. }
+            | Self::Borrowed(_)
+            | Self::Variant(..)
+                if matches!(projection, Step::Borrow { .. }) =>
+            {
+                Self::Borrowed(Box::new(self))
+            }
+            _ => Self::Unknown,
+        }
+    }
+
+    // A local keeps its type through assignments. Whether a position
+    // is in bounds has no bearing on the type selected by indexing.
+    // Share one budget across operands and aliases.
+    fn resolve(
+        &self,
+        places: &Places,
+        find: &impl Fn(&str, usize, usize) -> Option<Binding>,
+        budget: &mut usize,
+    ) -> Self {
+        if *budget == 0 {
+            return Self::Unknown;
+        }
+        *budget -= 1;
+        let follow = |i: &Index, left: &mut usize| i.resolve(places, find, left);
+        match self {
+            Self::Block(start) => places
+                .tails
+                .get(start)
+                .map_or(Self::Unknown, |v| follow(v, budget)),
+            Self::Results(arms) => Self::results(arms.iter().map(|arm| follow(arm, budget))),
+            Self::Project(base, projection) => follow(base, budget).project(projection),
+            Self::Unary { negate, operand } => Self::Unary {
+                negate: *negate,
+                operand: Box::new(follow(operand, budget)),
+            },
+            Self::Arithmetic { shift, operands } => Self::Arithmetic {
+                shift: *shift,
+                operands: Box::new([follow(&operands[0], budget), follow(&operands[1], budget)]),
+            },
+            Self::Constructor {
+                name,
+                at,
+                scope,
+                owner,
+                payload,
+            } => {
+                if let Some(slot) = owner {
+                    if !places.is_standard(*slot) {
+                        return Self::Unknown;
+                    }
+                } else if find(name, *at, *scope).is_some() {
+                    return follow(&Self::Call(name.clone(), *at, *scope), budget);
+                }
+                let holder = if matches!(name.as_str(), "Some" | "None") {
+                    "Option"
+                } else {
+                    "Result"
+                };
+                Self::Variant(
+                    holder,
+                    payload.as_ref().map(|i| Box::new(follow(i, budget))),
+                )
+            }
+            Self::Name(name, at, scope) | Self::Call(name, at, scope) => {
+                let call = matches!(self, Self::Call(..));
+                let binding = find(name, *at, *scope);
+                if let (false, Some(Binding::Local(i))) = (call, binding) {
+                    let Some(v) = &places.locals[i].value else {
+                        return Self::Unknown;
+                    };
+                    let root = match &v.root {
+                        // A declared place already carries the binding's steps.
+                        Root::Type(_) | Root::Qualified(_) => return Self::place(Root::Local(i)),
+                        Root::Index(index) => follow(index, budget),
+                        Root::Name(n, at, scope) => {
+                            follow(&Self::Name(n.clone(), *at, *scope), budget)
+                        }
+                        Root::Factory(n, at, scope) => {
+                            follow(&Self::Call(n.clone(), *at, *scope), budget)
+                        }
+                        _ => Self::Unknown,
+                    };
+                    return v.steps.iter().fold(root, Self::project);
+                }
+                match (call, binding) {
+                    (false, None) if name == "None" => Self::Variant("Option", None),
+                    (false, Some(Binding::Declared(ty))) => Self::place(Root::Type(ty)),
+                    (true, Some(Binding::Function(end))) => places
+                        .returned(end)
+                        .map_or(Self::Unknown, |ty| Self::place(Root::Returned(ty))),
+                    _ => Self::Unknown,
+                }
+            }
+            _ => self.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Part {
+    Tuple(usize),
+    Payload(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
     Field(String),
-    /// Indexing, or one round of a loop.
+    /// Match ergonomics apply to destructuring, never to an expression projection.
+    Binding {
+        part: Part,
+        implicit: bool,
+    },
+    Constant(String),
+    /// One round of a loop, including non-indexable collections.
     Element,
-    /// `?`, or the value a `Some(x)` or `Ok(x)` pattern binds.
+    /// Explicit IntoIterator::into_iter, checked against the file's imports.
+    IntoIter(usize),
+    Index(usize),
+    /// Success value of `?`.
     Unwrap,
     /// The result of a method.
-    Call(String),
-    /// The same, called with a range: of `get`, a slice and not an element.
-    Slice(String),
+    Call(String, usize),
+    /// A possible slice or element lookup by method.
+    Get(String, usize, usize),
     /// The result of the function a path names in a type: `Type::name(..)`.
     Path(String),
-    /// `*`. References are not kept in types, so it may be one of those
-    /// that is dereferenced or a smart pointer.
+    Borrow {
+        mutable: bool,
+    },
     Deref,
+}
+
+impl Step {
+    fn selects_payload(&self, holder: &str) -> bool {
+        match self {
+            Self::Unwrap => true,
+            Self::Binding {
+                part: Part::Payload(expected),
+                ..
+            } => *expected == holder,
+            Self::Call(name, _) => matches!(name.as_str(), "unwrap" | "expect"),
+            _ => false,
+        }
+    }
+}
+
+fn only_borrows(steps: &[Step]) -> bool {
+    steps.iter().all(|s| matches!(s, Step::Borrow { .. }))
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Root {
-    Name(String, usize),
+    Name(String, usize, usize),
     /// A bare function call, pending module and shadow checks.
     Factory(String, usize, usize),
+    /// A path whose prefix may name a module or a type.
+    Qualified(usize),
     Returned(usize),
     /// An index into `Places::locals`.
     Local(usize),
+    /// A literal used as an index, via a local binding.
+    Index(Index),
     /// An index into `Places::types`.
     Type(usize),
 }
@@ -153,7 +831,11 @@ pub(crate) struct Value {
 
 /// What the root of a value is.
 pub(crate) enum Origin<'f> {
-    Returned(usize),
+    Index(&'f Index),
+    Returned {
+        ty: usize,
+        qualified: bool,
+    },
     /// The value another binding was given.
     Value(&'f Value),
     /// A declared type, by its index.
@@ -193,6 +875,38 @@ pub(crate) enum Takes {
     None,
 }
 
+/// Receiver and declaring types for the collection projections we model.
+/// A vector also reaches slice methods through dereference. An empty
+/// owner list denotes an operation shared by all supported collections.
+pub(crate) fn collection_method(name: &str) -> Option<(Takes, &'static [&'static str])> {
+    use Takes::{Mut, Shared, Value};
+    Some(match name {
+        "into_iter" => (Value, &[]),
+        "len" => (Shared, &[]),
+        "iter" => (
+            Shared,
+            &[
+                "[]",
+                "VecDeque",
+                "LinkedList",
+                "BTreeSet",
+                "HashSet",
+                "BinaryHeap",
+            ],
+        ),
+        "iter_mut" => (Mut, &["[]", "VecDeque", "LinkedList"]),
+        "drain" => (Mut, &["Vec", "VecDeque", "HashSet", "BinaryHeap"]),
+        "get" => (Shared, &["[]", "VecDeque", "BTreeSet", "HashSet"]),
+        "get_mut" => (Mut, &["[]", "VecDeque"]),
+        "first" | "last" => (Shared, &["[]", "BTreeSet"]),
+        "first_mut" | "last_mut" => (Mut, &["[]"]),
+        "pop" => (Mut, &["Vec", "BinaryHeap"]),
+        "pop_back" | "pop_front" => (Mut, &["VecDeque", "LinkedList"]),
+        "remove" | "swap_remove" => (Mut, &["Vec"]),
+        _ => return None,
+    })
+}
+
 /// A function item directly in a trait or `impl`: its name, its end and its
 /// receiver.
 pub(crate) type Member = (String, usize, Takes);
@@ -224,6 +938,7 @@ struct Nested {
 
 #[derive(Debug)]
 pub(crate) struct Trait {
+    visibility: Option<Vec<String>>,
     /// Where the declaration ends.
     pub end: usize,
     pub supers: Vec<Name>,
@@ -239,6 +954,9 @@ pub(crate) struct Impl {
     pub of: Option<Name>,
     /// The implementing type, an index into the types.
     pub ty: usize,
+    /// Outer references omitted from the nominal impl index, in source order.
+    pub references: Vec<bool>,
+    pub constants: Vec<(String, usize)>,
     pub methods: Vec<Member>,
 }
 
@@ -253,6 +971,7 @@ struct Declaration {
 
 #[derive(Debug)]
 struct Local {
+    scope: usize,
     span: Range<usize>,
     /// The start of the function item it is bound in.
     function: Option<usize>,
@@ -263,8 +982,128 @@ struct Local {
     parameter: bool,
 }
 
+/// Names available to method lookup at an iterator call. Keep imports
+/// by their resolved type so a renamed trait has the same identity.
+#[derive(Debug, Default)]
+pub(crate) struct IteratorScope {
+    pub incomplete: bool,
+    pub names: Vec<TypeRef>,
+    pub globs: Vec<(super::Root, Vec<String>)>,
+}
+
+impl IteratorScope {
+    fn collect(&mut self, scopes: &Scopes<'_>, start: usize, traits: &HashMap<usize, &Trait>) {
+        let mut at = start;
+        let mut left = super::MAX_STEPS;
+        loop {
+            // A closer block can hide the name without removing the outer
+            // trait from method lookup. Start a fresh path for each block.
+            self.imports(scopes, at, traits, &mut Vec::new(), &mut left);
+            let block = &scopes.scopes[at];
+            if self.incomplete || block.module == at {
+                break;
+            }
+            let Some(parent) = block.parent else { break };
+            at = parent;
+        }
+    }
+
+    // Two globs can supply different traits under one spelling. Resolve
+    // each candidate where it was bound, before the glob loses its name.
+    fn imports(
+        &mut self,
+        scopes: &Scopes<'_>,
+        at: usize,
+        traits: &HashMap<usize, &Trait>,
+        via: &mut Vec<usize>,
+        left: &mut u32,
+    ) {
+        if via.contains(&at) {
+            return;
+        }
+        if via.len() > usize::from(super::MAX_DEPTH) || *left == 0 {
+            self.incomplete = true;
+            return;
+        }
+        *left -= 1;
+        let depth = via.len() as u8;
+        let block = &scopes.scopes[at];
+        // A public glob cannot widen a restricted export from an inner module.
+        let visible = |access: Option<&Vec<String>>| {
+            scopes.steps.set(0);
+            via.iter()
+                .all(|&from| scopes.visible(at, from, access, depth))
+        };
+        for (path, access) in &block.anonymous {
+            if visible(access.as_ref()) {
+                self.names.extend(scopes.type_at(at, path));
+            }
+        }
+        let declared = block.items.iter().filter_map(|(name, item)| {
+            let Item::Type(end) = item else { return None };
+            Some((name, traits.get(end)?.visibility.as_ref()))
+        });
+        let named = block
+            .uses
+            .keys()
+            .map(|name| (name, block.exported.get(name)));
+        for (name, access) in declared.chain(named) {
+            if !visible(access)
+                || via.iter().any(|&parent| {
+                    let outer = &scopes.scopes[parent];
+                    outer.items.contains_key(name) || outer.uses.contains_key(name)
+                })
+            {
+                continue;
+            }
+            self.names
+                .extend(scopes.type_at(at, std::slice::from_ref(name)));
+        }
+        for i in 0..block.globs.len() {
+            scopes.steps.set(0);
+            let Some(source) = scopes.glob_source(at, via, i, depth) else {
+                continue;
+            };
+            match source {
+                Found::Module(m) => {
+                    via.push(at);
+                    self.imports(scopes, m, traits, via, left);
+                    via.pop();
+                }
+                Found::Outside(root, path) => self.globs.push((root, path)),
+                // resolve stops before entering another module at the limit.
+                // An incomplete search cannot rule out a competing trait.
+                Found::Unknown
+                    if depth >= super::MAX_DEPTH || scopes.steps.get() > super::MAX_STEPS =>
+                {
+                    self.incomplete = true;
+                }
+                _ => {}
+            }
+            if self.incomplete {
+                break;
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Qualified {
+    scope: usize,
+    path: Vec<String>,
+    call: bool,
+    value: Option<Value>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Places {
+    qualified: Vec<Qualified>,
+    standard_paths: Vec<(usize, Vec<String>)>,
+    aliases: HashMap<usize, usize>,
+    // Lowercase aliases and imports lack a nominal type symbol. Retain
+    // whether each possible integer shadow is visible outside its module.
+    pub(crate) integer_shadows: HashMap<Vec<String>, HashMap<String, bool>>,
+    associated: HashMap<(usize, String), Option<usize>>,
     /// Ordered by the method name's offset.
     pub sites: Vec<Site>,
     pub(crate) included: Option<String>,
@@ -275,6 +1114,15 @@ pub(crate) struct Places {
     pub macro_receivers: HashMap<usize, Takes>,
     types: Vec<Ty>,
     locals: Vec<Local>,
+    /// Subscripts and their enclosing function until name resolution.
+    indices: Vec<(Index, Option<usize>)>,
+    tails: HashMap<usize, Index>,
+    value_items: HashMap<usize, HashMap<String, ValueItem>>,
+    variant_values: HashMap<usize, HashMap<String, Binding>>,
+    // Derive the method index from the actual dot calls. New projections
+    // must participate in lookup without a second list of method names.
+    pub(crate) projected_calls: HashSet<String>,
+    pub(crate) iterator_scopes: HashMap<usize, IteratorScope>,
     declarations: Vec<Declaration>,
     /// Trait and nominal defaults in argument syntax, keyed by declaration end.
     pub argument_defaults: HashMap<usize, Vec<Option<Argument>>>,
@@ -293,6 +1141,8 @@ pub(crate) struct Places {
 #[derive(Clone, Debug)]
 struct Generic {
     name: String,
+    // Name offset and declared type for a const parameter in this slot.
+    constant: Option<(usize, usize)>,
     traits: Vec<Name>,
     allows_unsized: bool,
 }
@@ -364,11 +1214,25 @@ impl Places {
     }
 
     /// The root of a value; `None` for a binding whose value is not known.
-    pub(crate) fn origin(&self, value: &Value) -> Option<Origin<'_>> {
+    pub(crate) fn origin<'a>(&'a self, value: &'a Value) -> Option<Origin<'a>> {
         match value.root {
+            Root::Qualified(i) => {
+                let resolved = self.qualified.get(i)?.value.as_ref()?;
+                match resolved.root {
+                    Root::Returned(ty) => Some(Origin::Returned {
+                        ty,
+                        qualified: true,
+                    }),
+                    _ => Some(Origin::Value(resolved)),
+                }
+            }
             Root::Type(ty) => Some(Origin::Type(ty)),
             Root::Local(at) => self.locals.get(at)?.value.as_ref().map(Origin::Value),
-            Root::Returned(index) => Some(Origin::Returned(index)),
+            Root::Returned(ty) => Some(Origin::Returned {
+                ty,
+                qualified: false,
+            }),
+            Root::Index(ref index) => Some(Origin::Index(index)),
             Root::Name(..) | Root::Factory(..) => None,
         }
     }
@@ -539,19 +1403,44 @@ impl Places {
     pub(super) fn enter(&mut self, n: Node, src: &[u8], cx: &mut Context) {
         match n.ty() {
             b"source_file" => self.root_items(n, src),
+            b"type_item" if !cx.items && n.field(b"type_parameters").is_none() => {
+                if let Some(t) = n.field(b"type") {
+                    let ty = self.read_type(t, src, cx, 0);
+                    let slot = self.add(ty);
+                    self.aliases.insert(n.end(), slot);
+                }
+            }
+            b"type_item" if cx.items => {
+                if let Some((slot, t)) = cx
+                    .around
+                    .own
+                    .and_then(|owner| {
+                        let name = text(n.field(b"name")?, src)?;
+                        self.associated.get(&(owner, name)).copied().flatten()
+                    })
+                    .zip(n.field(b"type"))
+                {
+                    self.types[slot] = self.read_type(t, src, cx, 0);
+                }
+            }
             b"impl_item" => {
                 cx.around.own = None;
                 // An impl predicate such as T: Tr<Self> already refers to
                 // the enclosing type, even before the type has been read.
                 cx.around.argument_scope = ArgumentScope::Owner(n.end());
-                cx.around.generics = generics(n, src, cx, &[]).into();
+                cx.around.generics = read_generics(self, n, src, cx, &[], |_, _| {}).into();
                 cx.around.argument_scope = ArgumentScope::Unknown;
                 if let Some(owner) = n.field(b"type").and_then(|t| trait_argument(t, src, cx, 0)) {
                     self.owners.insert(n.end(), owner);
                 }
-                let ty = n
+                let mut ty = n
                     .field(b"type")
-                    .map_or(Ty::Unknown, |t| self.read(t, src, cx, 0));
+                    .map_or(Ty::Unknown, |t| self.read_type(t, src, cx, 0));
+                let mut references = Vec::new();
+                while let Ty::Composite(Shape::Reference { mutable }, mut items) = ty {
+                    references.push(mutable);
+                    ty = items.pop().unwrap_or(Ty::Unknown);
+                }
                 let ty = self.add(ty);
                 cx.around.own = Some(ty);
                 // `impl !Tr for X` implements nothing.
@@ -561,16 +1450,46 @@ impl Places {
                 cx.around.argument_scope = ArgumentScope::Receiver;
                 let of = n.field(b"trait").and_then(|t| name(t, src, cx));
                 cx.around.argument_scope = ArgumentScope::Owner(n.end());
+                // Only direct declarations belong to this impl. Trait
+                // constants require a separate trait selection.
+                let mut constants = Vec::new();
+                for item in n.field(b"body").into_iter().flat_map(Node::children) {
+                    let Some((name, t)) = item
+                        .field(b"name")
+                        .and_then(|id| text(id, src))
+                        .zip(item.field(b"type"))
+                    else {
+                        continue;
+                    };
+                    match item.ty() {
+                        b"const_item" if n.field(b"trait").is_none() => {
+                            let declared = self.read_type(t, src, cx, 0);
+                            constants.push((name, self.add(declared)));
+                        }
+                        b"type_item" if item.field(b"type_parameters").is_none() => {
+                            // Self::Item is local to this impl, even if two
+                            // traits for the same receiver declare Item.
+                            let slot = self.add(Ty::Unknown);
+                            self.associated
+                                .entry((ty, name))
+                                .and_modify(|s| *s = None)
+                                .or_insert(Some(slot));
+                        }
+                        _ => {}
+                    }
+                }
                 self.impls.push(Impl {
+                    constants,
                     of,
                     ty,
+                    references,
                     methods: members(n, src),
                 });
             }
             b"trait_item" => {
                 cx.around.argument_scope = ArgumentScope::Unknown;
                 let mut slots = Vec::new();
-                cx.around.generics = read_generics(n, src, cx, &[], |_, parameter| {
+                cx.around.generics = read_generics(self, n, src, cx, &[], |_, parameter| {
                     slots.push(
                         parameter
                             .field(b"default_type")
@@ -617,6 +1536,7 @@ impl Places {
                     self.argument_defaults.insert(n.end(), defaults);
                 }
                 self.traits.push(Trait {
+                    visibility: visibility(n, src),
                     end: n.end(),
                     supers,
                     methods: members(n, src),
@@ -629,13 +1549,14 @@ impl Places {
                 inner.around.own = None;
                 inner.around.argument_scope = ArgumentScope::Owner(n.end());
                 let mut slots = Vec::new();
-                inner.around.generics = read_generics(n, src, &inner, &[], |name, parameter| {
-                    let default = parameter
-                        .field(b"default_type")
-                        .or_else(|| parameter.field(b"value"));
-                    slots.push((name.to_owned(), default));
-                })
-                .into();
+                inner.around.generics =
+                    read_generics(self, n, src, &inner, &[], |name, parameter| {
+                        let default = parameter
+                            .field(b"default_type")
+                            .or_else(|| parameter.field(b"value"));
+                        slots.push((name.to_owned(), default));
+                    })
+                    .into();
                 // A field may itself hold a trait object parameterized by Self.
                 if let Some(mut owner @ Argument::Named(_)) = n
                     .field(b"name")
@@ -696,7 +1617,7 @@ impl Places {
                         }
                     };
                     if let Some((name, ty)) = name.zip(ty) {
-                        let ty = self.read(ty, src, &inner, 0);
+                        let ty = self.read_type(ty, src, &inner, 0);
                         if ty != Ty::Unknown {
                             let ty = self.add(ty);
                             fields.push((name, ty));
@@ -726,13 +1647,13 @@ impl Places {
                 }
                 cx.around.closure = None;
                 let outer = cx.around.generics.clone();
-                cx.around.generics = generics(n, src, cx, &outer).into();
+                cx.around.generics = read_generics(self, n, src, cx, &outer, |_, _| {}).into();
                 let asynchronous = n.children().into_iter().any(|c| {
                     c.ty() == b"function_modifiers"
                         && c.all_children().iter().any(|m| m.ty() == b"async")
                 });
                 if let Some(ty) = n.field(b"return_type").filter(|_| !asynchronous) {
-                    let ty = self.read(ty, src, cx, 0);
+                    let ty = self.read_type(ty, src, cx, 0);
                     if ty != Ty::Unknown {
                         let ty = self.add(ty);
                         self.returns.push((n.end(), ty));
@@ -748,10 +1669,126 @@ impl Places {
 
     /// Record what a node binds or calls. `cx` is the node's own context.
     pub(super) fn visit(&mut self, n: Node, src: &[u8], cx: &Context) {
+        if n.ty() == b"enum_variant"
+            && n.field(b"body")
+                .is_none_or(|b| b.ty() == b"ordered_field_declaration_list")
+        {
+            if let (Some(owner), Some(name)) = (
+                n.parent().and_then(Node::parent),
+                n.field(b"name").and_then(|t| text(t, src)),
+            ) {
+                let binding = if n.field(b"body").is_none() {
+                    owner.field(b"name").and_then(|id| text(id, src)).map_or(
+                        Binding::Other,
+                        |name| {
+                            let ty = self.named(vec![name], Vec::new(), cx);
+                            Binding::Declared(self.add(ty))
+                        },
+                    )
+                } else {
+                    Binding::Other
+                };
+                self.variant_values
+                    .entry(owner.end())
+                    .or_default()
+                    .insert(name, binding);
+            }
+        }
+        // Items bind throughout the block, including before their declaration.
+        // Only unit and tuple structs introduce a value constructor.
+        if !cx.items
+            && (matches!(n.ty(), b"const_item" | b"static_item" | b"function_item")
+                || n.ty() == b"struct_item"
+                    && n.field(b"body")
+                        .is_none_or(|b| b.ty() == b"ordered_field_declaration_list"))
+        {
+            if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
+                let item = match n.ty() {
+                    b"function_item" => Binding::Function(n.end()),
+                    b"const_item" | b"static_item" => {
+                        n.field(b"type").map_or(Binding::Other, |t| {
+                            let ty = self.read_type(t, src, cx, 0);
+                            Binding::Declared(self.add(ty))
+                        })
+                    }
+                    _ => Binding::Other,
+                };
+                let visibility = visibility(n, src);
+                self.value_items
+                    .entry(cx.scope)
+                    .or_default()
+                    .entry(name)
+                    .and_modify(|item| {
+                        item.binding = Binding::Other;
+                        item.visibility = Some(Vec::new());
+                    })
+                    .or_insert(ValueItem {
+                        binding: item,
+                        visibility,
+                    });
+            }
+        }
+        // The generic environment already includes the enclosing impl or
+        // trait and resets at nested functions. Bind its values in the
+        // same lexical scope as this function's ordinary parameters.
+        if n.ty() == b"function_item" {
+            for generic in cx.around.generics.iter() {
+                if let Some((at, ty)) = generic.constant {
+                    self.locals.push(Local {
+                        scope: cx.scope,
+                        function: Some(n.start()),
+                        span: n.start()..n.end(),
+                        name: generic.name.clone(),
+                        at,
+                        value: Some(Value {
+                            root: Root::Type(ty),
+                            steps: Vec::new(),
+                        }),
+                        parameter: true,
+                    });
+                }
+            }
+        }
         let rest = n.end()..cx.around.block.end;
         match n.ty() {
+            b"loop_expression" if self.tails.contains_key(&n.start()) => {
+                // A loop never falls through. Its body tail is not a result.
+                self.tails.insert(n.start(), Index::Results(Vec::new()));
+            }
+            b"block" if self.tails.contains_key(&n.start()) => {
+                if let Some(tail) = Index::tail(n) {
+                    let value = Index::read(self, tail, src, cx, 0);
+                    let result = if Index::label(n).is_some() {
+                        Index::Results(vec![value])
+                    } else {
+                        value
+                    };
+                    self.tails.insert(n.start(), result);
+                }
+            }
+            b"break_expression" if !self.tails.is_empty() => {
+                let Some(target) = Index::destination(n, src) else {
+                    return;
+                };
+                if !matches!(self.tails.get(&target), Some(Index::Results(_))) {
+                    return;
+                }
+                let value = Index::break_value(self, n, src, cx).unwrap_or(Index::Unknown);
+                if let Some(Index::Results(arms)) = self.tails.get_mut(&target) {
+                    // Budget distinct proofs. Equal operands already carry
+                    // the same type information, including any scope keys.
+                    if arms.contains(&value) {
+                        return;
+                    }
+                    if arms.len() >= 4 * MAX_STEPS {
+                        self.tails.insert(target, Index::Unknown);
+                    } else {
+                        arms.push(value);
+                    }
+                }
+            }
             b"let_declaration" => {
-                let written = n.field(b"type").map(|t| self.read(t, src, cx, 0));
+                let written = n.field(b"type").map(|t| self.read_type(t, src, cx, 0));
                 let value = match written {
                     // `let x: Vec<_> = ..` still names nothing it holds.
                     Some(ty) => Some(self.declared(ty)),
@@ -767,7 +1804,7 @@ impl Places {
                 if n.ty() == b"parameter" {
                     let ty = n
                         .field(b"type")
-                        .map_or(Ty::Unknown, |t| self.read(t, src, cx, 0));
+                        .map_or(Ty::Unknown, |t| self.read_type(t, src, cx, 0));
                     let value = self.declared(ty);
                     if let Some(pattern) = n.field(b"pattern") {
                         self.bind(pattern, src, cx, &span, Some(value), true);
@@ -958,17 +1995,49 @@ impl Places {
         for _ in 0..TYPE_DEPTH {
             let children = pattern.children();
             let inner = match pattern.ty() {
-                b"mut_pattern" | b"ref_pattern" | b"reference_pattern" => children
-                    .into_iter()
-                    .rfind(|c| c.ty() != b"mutable_specifier"),
+                b"mut_pattern" | b"ref_pattern" | b"reference_pattern" => {
+                    // Explicit binding modes and reference patterns override
+                    // the implicit borrow of the immediately enclosing part.
+                    if let Some(Step::Binding { implicit, .. }) =
+                        value.as_mut().and_then(|v| v.steps.last_mut())
+                    {
+                        *implicit = false;
+                    }
+                    match pattern.ty() {
+                        b"reference_pattern" => value = value.and_then(|v| step(v, Step::Deref)),
+                        b"ref_pattern" => {
+                            let mutable = children
+                                .iter()
+                                .any(|c| matches!(c.ty(), b"mut_pattern" | b"mutable_specifier"));
+                            value = value.and_then(|v| step(v, Step::Borrow { mutable }));
+                        }
+                        _ => {}
+                    }
+                    children
+                        .into_iter()
+                        .rfind(|c| c.ty() != b"mutable_specifier")
+                }
                 b"tuple_struct_pattern" => {
-                    let some = pattern
+                    let variant = pattern
                         .field(b"type")
-                        .and_then(|t| text(t, src))
-                        .is_some_and(|t| t == "Some" || t == "Ok");
+                        .and_then(|t| segments(t, src))
+                        .and_then(|mut path| path.pop());
+                    let holder = match variant.as_deref() {
+                        Some("Some") => "Option",
+                        Some("Ok") => "Result",
+                        _ => break,
+                    };
                     match children.as_slice() {
-                        [_, inner] if some => {
-                            value = value.and_then(|v| step(v, Step::Unwrap));
+                        [_, inner] => {
+                            value = value.and_then(|v| {
+                                step(
+                                    v,
+                                    Step::Binding {
+                                        part: Part::Payload(holder),
+                                        implicit: true,
+                                    },
+                                )
+                            });
                             Some(*inner)
                         }
                         _ => break,
@@ -979,12 +2048,36 @@ impl Places {
             let Some(inner) = inner else { return };
             pattern = inner;
         }
+        if pattern.ty() == b"tuple_pattern" && value.is_some() {
+            let mut from_start = true;
+            let mut position = 0;
+            for item in pattern.all_children() {
+                match item.ty() {
+                    b"(" | b")" | b"," | b"line_comment" | b"block_comment" => continue,
+                    b"remaining_field_pattern" | b".." => from_start = false,
+                    _ => {}
+                }
+                let part = value.as_ref().filter(|_| from_start).and_then(|v| {
+                    step(
+                        v.clone(),
+                        Step::Binding {
+                            part: Part::Tuple(position),
+                            implicit: true,
+                        },
+                    )
+                });
+                self.bind(item, src, cx, span, part, parameter);
+                position += 1;
+            }
+            return;
+        }
         let plain = pattern.ty() == b"identifier";
         let mut stack = vec![pattern];
         while let Some(n) = stack.pop() {
             if matches!(n.ty(), b"identifier" | b"shorthand_field_identifier") {
                 if let Some(name) = text(n, src) {
                     self.locals.push(Local {
+                        scope: cx.scope,
                         span: span.clone(),
                         function: cx.function.as_ref().map(|f| f.start),
                         name,
@@ -1016,7 +2109,7 @@ impl Places {
                 )
             }
             b"scoped_identifier" => {
-                let (value, qualified_self) = self.path_type(callee, src, cx)?;
+                let (value, qualified_self) = self.path_type(callee, src, cx, false)?;
                 (callee.field(b"name")?, value, true, qualified_self)
             }
             _ => return None,
@@ -1060,6 +2153,7 @@ impl Places {
         callee: Node,
         src: &[u8],
         cx: &Context,
+        projection: bool,
     ) -> Option<(Value, Option<usize>)> {
         let mut path = callee.field(b"path")?;
         if path.ty() == b"bracketed_type" {
@@ -1082,7 +2176,7 @@ impl Places {
                         param,
                         dynamic,
                     },
-                    Ty::Held(Holder::Pointer(_), ..) => {
+                    Ty::Held(Holder::Pointer { .. }, ..) => {
                         let receiver = self.add(ty);
                         let named = Ty::Bounds {
                             allows_unsized: false,
@@ -1104,7 +2198,9 @@ impl Places {
         let ty = match path.ty() {
             b"identifier" | b"scoped_identifier" => {
                 let path = segments(path, src)?;
-                if !path.last().is_some_and(crate::unicode::capitalised) {
+                // A projected value may come from a lowercase primitive or
+                // alias. Resolve the owner before interpreting its members.
+                if !projection && !path.last().is_some_and(crate::unicode::capitalised) {
                     return None;
                 }
                 self.named(path, Vec::new(), cx)
@@ -1122,71 +2218,187 @@ impl Places {
         (ty != Ty::Unknown).then(|| (self.declared(ty), None))
     }
 
+    fn callee(n: Node) -> Option<Node> {
+        let f = n.field(b"function")?;
+        if f.ty() == b"generic_function" {
+            f.field(b"function")
+        } else {
+            Some(f)
+        }
+    }
+
+    // Receivers and index operands have the same projections. Read one
+    // layer here, leaving the base expression to the caller's type rules.
+    fn projection(
+        &mut self,
+        n: Node,
+        src: &[u8],
+        cx: &Context,
+        depth: u32,
+    ) -> Option<(Node, Step)> {
+        let subscript = |places: &mut Self, slot| {
+            let index = Index::read(places, slot, src, cx, depth);
+            places.save_index(index, cx)
+        };
+        match n.ty() {
+            b"reference_expression" => {
+                let mutable = n.children().iter().any(|c| c.ty() == b"mutable_specifier");
+                Some((n.field(b"value")?, Step::Borrow { mutable }))
+            }
+            b"unary_expression" if n.all_children().first()?.ty() == b"*" => {
+                Some((Index::last_child(n)?, Step::Deref))
+            }
+            b"try_expression" => Some((Index::last_child(n)?, Step::Unwrap)),
+            b"field_expression" => Some((
+                n.field(b"value")?,
+                Step::Field(text(n.field(b"field")?, src)?),
+            )),
+            b"index_expression" => {
+                let parts = n.children();
+                let [base, index] = parts.as_slice() else {
+                    return None;
+                };
+                Some((*base, Step::Index(subscript(self, *index))))
+            }
+            b"call_expression" => {
+                let f = Self::callee(n)?;
+                if f.ty() == b"scoped_identifier"
+                    && f.field(b"name").and_then(|id| text(id, src)).as_deref() == Some("into_iter")
+                {
+                    let mut owner = f.field(b"path")?;
+                    if owner.ty() == b"bracketed_type" {
+                        owner = owner.children().into_iter().next()?.field(b"alias")?;
+                    }
+                    let i = self.standard_path(owner, "IntoIterator", src, cx)?;
+                    let args = n.field(b"arguments")?.children();
+                    let [arg] = args.as_slice() else {
+                        return None;
+                    };
+                    return Some((*arg, Step::IntoIter(i)));
+                }
+                let base = f.field(b"value")?;
+                let name = raw_text(f.field(b"field")?, src)?;
+                let args = n.field(b"arguments")?.children();
+                self.projected_calls.insert(name.clone());
+                self.iterator_scopes.entry(cx.scope).or_default();
+                let step = match (name.as_str(), args.as_slice()) {
+                    ("get" | "get_mut", [slot]) => {
+                        Step::Get(name, subscript(self, *slot), cx.scope)
+                    }
+                    _ => Step::Call(name, cx.scope),
+                };
+                Some((base, step))
+            }
+            _ => None,
+        }
+    }
+
+    fn standard_path(
+        &mut self,
+        owner: Node,
+        expected: &str,
+        src: &[u8],
+        cx: &Context,
+    ) -> Option<usize> {
+        let path = segments(owner, src)?;
+        if path.last()? != expected
+            || !plain_path(&path)
+            || cx.around.generics.iter().any(|g| g.name == path[0])
+        {
+            return None;
+        }
+        let i = self.standard_paths.len();
+        self.standard_paths.push((cx.scope, path));
+        Some(i)
+    }
+
+    pub(crate) fn is_standard(&self, i: usize) -> bool {
+        !self.standard_paths[i].1.is_empty()
+    }
+
+    fn save_index(&mut self, index: Index, cx: &Context) -> usize {
+        let i = self.indices.len();
+        self.indices
+            .push((index, cx.function.as_ref().map(|f| f.start)));
+        i
+    }
+
+    pub(crate) fn index(&self, i: usize) -> &Index {
+        &self.indices[i].0
+    }
+
+    // Keep the type-based interpretation of an associated item until
+    // all module declarations and aliases in this file are available.
+    fn qualified(&mut self, n: Node, src: &[u8], cx: &Context, call: bool) -> Option<Root> {
+        let value = self.path_type(n, src, cx, true).and_then(|(v, qualified)| {
+            if qualified.is_some() {
+                return None;
+            }
+            let name = n.field(b"name")?;
+            step(
+                v,
+                if call {
+                    Step::Path(raw_text(name, src)?)
+                } else {
+                    Step::Constant(text(name, src)?)
+                },
+            )
+        });
+        let path = segments(n, src).unwrap_or_default();
+        if path.is_empty() && value.is_none() {
+            return None;
+        }
+        let i = self.qualified.len();
+        self.qualified.push(Qualified {
+            scope: cx.scope,
+            path,
+            call,
+            value,
+        });
+        Some(Root::Qualified(i))
+    }
+
     // The value an expression gives, when it starts at a name, at `self`,
     // at a cast or at an associated function.
     fn value(&mut self, mut n: Node, src: &[u8], cx: &Context) -> Option<Value> {
         let mut steps = Vec::new();
-        // Parentheses and references around one value are not steps.
         for _ in 0..4 * MAX_STEPS {
             if steps.len() > MAX_STEPS {
                 return None;
             }
+            if let Some((base, projection)) = self.projection(n, src, cx, 0) {
+                steps.push(projection);
+                n = base;
+                continue;
+            }
+            if let Some(variant) = Index::constructor(self, n, src, cx, 0) {
+                steps.reverse();
+                return Some(Value {
+                    root: Root::Index(variant),
+                    steps,
+                });
+            }
             n = match n.ty() {
-                b"parenthesized_expression" => n.children().into_iter().next()?,
-                b"reference_expression" => n.field(b"value")?,
-                b"unary_expression" if src.get(n.start()) == Some(&b'*') => {
-                    // One tells as much as several.
-                    if steps.last() != Some(&Step::Deref) {
-                        steps.push(Step::Deref);
-                    }
-                    n.children().into_iter().next()?
-                }
-                b"try_expression" => {
-                    steps.push(Step::Unwrap);
-                    n.children().into_iter().next()?
-                }
-                b"field_expression" => {
-                    steps.push(Step::Field(text(n.field(b"field")?, src)?));
-                    n.field(b"value")?
-                }
-                b"index_expression" => {
-                    let parts = n.children();
-                    let [base, index] = parts.as_slice() else {
-                        return None;
-                    };
-                    // A range takes a slice, not an element.
-                    if !is_range(*index) {
-                        steps.push(Step::Element);
-                    }
-                    *base
-                }
+                b"parenthesized_expression" => Index::last_child(n)?,
                 b"call_expression" => {
-                    let mut callee = n.field(b"function")?;
-                    if callee.ty() == b"generic_function" {
-                        callee = callee.field(b"function")?;
-                    }
+                    let callee = Self::callee(n)?;
                     match callee.ty() {
-                        b"field_expression" => {
-                            let name = raw_text(callee.field(b"field")?, src)?;
-                            let arguments = n.field(b"arguments").map(|a| a.children());
-                            steps.push(match arguments.as_deref() {
-                                Some([index]) if is_range(*index) => Step::Slice(name),
-                                _ => Step::Call(name),
-                            });
-                            callee.field(b"value")?
-                        }
-                        b"identifier" if steps.is_empty() => {
-                            let root = Root::Factory(text(callee, src)?, callee.start(), cx.scope);
+                        // Borrows wrap the result without changing which
+                        // function the bare name resolves to.
+                        b"identifier" => {
+                            steps.reverse();
+                            let name = text(callee, src)?;
+                            let root = if only_borrows(&steps) {
+                                Root::Factory(name, callee.start(), cx.scope)
+                            } else {
+                                Root::Index(Index::Call(name, callee.start(), cx.scope))
+                            };
                             return Some(Value { root, steps });
                         }
                         b"scoped_identifier" => {
-                            steps.push(Step::Path(raw_text(callee.field(b"name")?, src)?));
-                            let (mut value, None) = self.path_type(callee, src, cx)? else {
-                                return None;
-                            };
+                            let root = self.qualified(callee, src, cx, true)?;
                             steps.reverse();
-                            value.steps = steps;
-                            return Some(value);
+                            return Some(Value { root, steps });
                         }
                         _ => return None,
                     }
@@ -1194,10 +2406,16 @@ impl Places {
                 _ => {
                     steps.reverse();
                     let root = match n.ty() {
-                        b"identifier" => Root::Name(text(n, src)?, n.start()),
+                        b"scoped_identifier" => self.qualified(n, src, cx, false)?,
+                        b"identifier" => Root::Name(text(n, src)?, n.start(), cx.scope),
                         b"self" => Root::Type(cx.around.own?),
+                        b"integer_literal" | b"range_expression" | b"binary_expression"
+                        | b"unary_expression" | b"if_expression" | b"match_expression"
+                        | b"block" | b"loop_expression" | b"const_block" | b"unsafe_block" => {
+                            Root::Index(Index::read(self, n, src, cx, 0))
+                        }
                         b"type_cast_expression" => {
-                            let ty = self.read(n.field(b"type")?, src, cx, 0);
+                            let ty = self.read_type(n.field(b"type")?, src, cx, 0);
                             Root::Type(self.add(ty))
                         }
                         _ => return None,
@@ -1245,7 +2463,7 @@ impl Places {
             let root = match tokens[at].ty() {
                 b"identifier" => text(tokens[at], src)
                     .filter(|n| !inner.contains(n))
-                    .map(|n| Root::Name(n, tokens[at].start())),
+                    .map(|n| Root::Name(n, tokens[at].start(), cx.scope)),
                 b"self" => cx.around.own.map(Root::Type),
                 _ => None,
             };
@@ -1276,6 +2494,18 @@ impl Places {
         };
         if path == ["Self"] {
             return cx.around.own.map_or(Ty::Unknown, Ty::Same);
+        }
+        if path.len() == 2 && path[0] == "Self" && arguments.is_empty() {
+            return cx
+                .around
+                .own
+                .and_then(|owner| {
+                    self.associated
+                        .get(&(owner, last.clone()))
+                        .copied()
+                        .flatten()
+                })
+                .map_or(Ty::Unknown, Ty::Alias);
         }
         let bounded = cx.around.generics.iter().filter(|g| g.name == path[0]);
         let mut traits: Option<Vec<Name>> = None;
@@ -1336,7 +2566,13 @@ impl Places {
             allows_unsized: false,
         };
         match ty.ty() {
-            b"primitive_type" => text(ty, src).map_or(Ty::Unknown, Ty::Primitive),
+            b"primitive_type" => match text(ty, src) {
+                Some(name) if Integer::primitive(&name).is_some() => {
+                    self.named(vec![name], Vec::new(), cx)
+                }
+                Some(name) => Ty::Primitive(name),
+                None => Ty::Unknown,
+            },
             b"parenthesized_expression"
             | b"block"
             | b"integer_literal"
@@ -1394,14 +2630,132 @@ impl Places {
         }
     }
 
+    // A named import binds its name even when its type is unavailable.
+    // A glob needs evidence that its source exports the particular value.
+    fn item_at(
+        items: &HashMap<usize, HashMap<String, ValueItem>>,
+        variants: &HashMap<usize, HashMap<String, Binding>>,
+        scopes: &Scopes<'_>,
+        scope: usize,
+        from: usize,
+        name: &str,
+        depth: u8,
+    ) -> Option<Binding> {
+        scopes.steps.set(scopes.steps.get() + 1);
+        if depth > super::MAX_DEPTH || scopes.steps.get() > super::MAX_STEPS {
+            return Some(Binding::Other);
+        }
+        if let Some(item) = items.get(&scope).and_then(|values| values.get(name)) {
+            return scopes
+                .visible(scope, from, item.visibility.as_ref(), depth)
+                .then_some(item.binding);
+        }
+        let block = &scopes.scopes[scope];
+        let follow = |module, original: &str| {
+            Self::item_at(items, variants, scopes, module, scope, original, depth + 1)
+        };
+        if let Some(path) = block.uses.get(name) {
+            if !scopes.visible(scope, from, block.exported.get(name), depth) {
+                return None;
+            }
+            let Some((original, parent)) = path.as_ref().and_then(|p| p.split_last()) else {
+                return Some(Binding::Other);
+            };
+            let module = if parent.is_empty() {
+                block.module
+            } else if let Found::Module(m) = scopes.resolve(scope, parent, depth + 1, true) {
+                m
+            } else {
+                return Some(Binding::Other);
+            };
+            if let Some(binding) = follow(module, original) {
+                return Some(binding);
+            }
+            // Only a known type-only import leaves the value namespace
+            // free. A missing, ambiguous or cyclic name hides outer values.
+            if !matches!(
+                scopes.member(module, original, depth + 1, true, scope),
+                Some(Found::Type(_) | Found::Module(_) | Found::Alias(_))
+            ) {
+                return Some(Binding::Other);
+            }
+        }
+        let mut found = None;
+        if block.globs.len() > MAX_PASSED {
+            return Some(Binding::Other);
+        }
+        for i in 0..block.globs.len() {
+            let Some(source) = scopes.glob_source(scope, &[from], i, depth) else {
+                continue;
+            };
+            let item = match source {
+                Found::Module(m) if m != scope => follow(m, name),
+                Found::Type(TypeRef::Here { end, .. }) => {
+                    variants.get(&end).and_then(|v| v.get(name)).copied()
+                }
+                _ => None,
+            };
+            if let Some(item) = item {
+                if found.replace(item).is_some_and(|old| old != item) {
+                    return Some(Binding::Other);
+                }
+            }
+        }
+        if scopes.steps.get() > super::MAX_STEPS {
+            return Some(Binding::Other);
+        }
+        found
+    }
+
     /// Resolve every name through the file's scopes, and tie each value to
     /// the binding its name reads. Calls on anything else are dropped.
     pub(super) fn finish(&mut self, scopes: &Scopes<'_>) {
-        fn resolve(ty: &mut Ty, scopes: &Scopes<'_>) {
+        fn resolve(ty: &mut Ty, scopes: &Scopes<'_>, aliases: &HashMap<usize, usize>) {
             match ty {
                 Ty::Named(name, arguments) => {
-                    name.resolve(scopes);
-                    arguments.iter_mut().for_each(|a| resolve(a, scopes));
+                    let bare = name.path.len() == 1;
+                    match name.binding(scopes) {
+                        Found::Type(found) => name.ty = Some(found),
+                        Found::Alias(end) => {
+                            *ty = match aliases.get(&end) {
+                                Some(&slot) if arguments.is_empty() => Ty::Alias(slot),
+                                _ => Ty::Unknown,
+                            };
+                            return;
+                        }
+                        // A same-named module wins in an expression path
+                        // (resolved below), but cannot supply a type.
+                        Found::Module(_)
+                            if bare
+                                && arguments.is_empty()
+                                && Integer::primitive(&name.name).is_some() =>
+                        {
+                            *ty = Ty::Primitive(name.name.clone());
+                            return;
+                        }
+                        Found::Outside(super::Root::Crate(root), path)
+                            if arguments.is_empty() && !(scopes.workspace)(&root) =>
+                        {
+                            let primitive = match path.as_slice() {
+                                [] if bare => &root,
+                                [module, item]
+                                    if module == "primitive"
+                                        && matches!(root.as_str(), "std" | "core") =>
+                                {
+                                    item
+                                }
+                                _ => return,
+                            };
+                            if Integer::primitive(primitive).is_some() {
+                                *ty = Ty::Primitive(primitive.clone());
+                            }
+                            return;
+                        }
+                        _ => {}
+                    }
+                    arguments
+                        .iter_mut()
+                        .for_each(|a| resolve(a, scopes, aliases));
                     // A renamed standard wrapper was not recognizable until
                     // its import was resolved.
                     if let Some(TypeRef::Elsewhere {
@@ -1419,21 +2773,73 @@ impl Places {
                         }
                     }
                 }
-                Ty::Composite(_, items) => items.iter_mut().for_each(|item| resolve(item, scopes)),
+                Ty::Composite(_, items) => items
+                    .iter_mut()
+                    .for_each(|item| resolve(item, scopes, aliases)),
                 Ty::Bounds { traits, .. } => traits.iter_mut().for_each(|t| t.resolve(scopes)),
-                Ty::Held(_, wrapper, held) => {
-                    let standard = wrapper
-                        .take()
-                        .is_none_or(|(scope, path)| scopes.standard(scope, &path));
-                    held.iter_mut().for_each(|a| resolve(a, scopes));
+                Ty::Held(holder, wrapper, held) => {
+                    let standard = wrapper.take().is_none_or(|(scope, path)| {
+                        if !scopes.standard(scope, &path) {
+                            return false;
+                        }
+                        // A foreign namesake need not dereference to, or
+                        // iterate over, its first type argument.
+                        let known = |expected: &str| match scopes.type_at(scope, &path) {
+                            Some(TypeRef::Elsewhere {
+                                name,
+                                module: (super::Root::Crate(root), _),
+                                ..
+                            }) => name == expected && STANDARD_CRATES.contains(&root.as_str()),
+                            None => path.len() == 1 && matches!(expected, "Vec" | "Box"),
+                            _ => false,
+                        };
+                        match holder {
+                            Holder::Many(name) => known(name),
+                            Holder::Pointer { name, standard } => {
+                                // Preserve ordinary method lookup through external
+                                // wrappers. Only a known pointer proves *p's type.
+                                *standard = known(name);
+                                true
+                            }
+                            _ => true,
+                        }
+                    });
+                    held.iter_mut().for_each(|a| resolve(a, scopes, aliases));
                     if !standard {
                         *ty = Ty::Unknown;
                     }
                 }
-                Ty::Same(_) | Ty::Primitive(_) | Ty::Literal(_) | Ty::Unknown => {}
+                Ty::Alias(_) | Ty::Same(_) | Ty::Primitive(_) | Ty::Literal(_) | Ty::Unknown => {}
             }
         }
-        self.types.iter_mut().for_each(|t| resolve(t, scopes));
+        for (i, module) in scopes
+            .scopes
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| s.module == *i)
+        {
+            let aliases = module.items.iter().filter_map(|(name, item)| match item {
+                Item::Alias(_, access) => Some((name, access.is_some())),
+                _ => None,
+            });
+            let imports = module
+                .uses
+                .keys()
+                .map(|name| (name, module.exported.contains_key(name)));
+            for (name, exported) in aliases.chain(imports) {
+                if Integer::primitive(name).is_some() {
+                    self.integer_shadows
+                        .entry(scopes.path(i))
+                        .or_default()
+                        .insert(name.clone(), exported);
+                }
+            }
+        }
+        let aliases = std::mem::take(&mut self.aliases);
+        self.associated.clear();
+        self.types
+            .iter_mut()
+            .for_each(|t| resolve(t, scopes, &aliases));
         for owner in self.owners.values_mut() {
             owner.resolve(scopes);
         }
@@ -1444,13 +2850,71 @@ impl Places {
             t.supers.iter_mut().for_each(|s| s.resolve(scopes));
             t.first_types
                 .values_mut()
-                .for_each(|ty| resolve(ty, scopes));
+                .for_each(|ty| resolve(ty, scopes, &aliases));
         }
         for i in &mut self.impls {
             i.of.iter_mut().for_each(|t| t.resolve(scopes));
         }
+        for (scope, path) in &mut self.standard_paths {
+            let standard = scopes.standard(*scope, path)
+                && match scopes.type_at(*scope, path) {
+                    Some(TypeRef::Elsewhere {
+                        name,
+                        module: (super::Root::Crate(root), _),
+                        ..
+                    }) => path.last() == Some(&name) && STANDARD_CRATES.contains(&root.as_str()),
+                    None => path.len() == 1,
+                    _ => false,
+                };
+            if !standard {
+                path.clear();
+            }
+        }
         self.declarations.sort_by_key(|s| s.end);
         self.returns.sort_unstable();
+        let mut qualified = std::mem::take(&mut self.qualified);
+        for q in &mut qualified {
+            let path = std::mem::take(&mut q.path);
+            let Some((name, prefix)) = path.split_last() else {
+                continue;
+            };
+            let module = match scopes.type_binding(q.scope, prefix) {
+                Found::Module(module) => module,
+                // The legacy integer modules export only the two limits.
+                Found::Outside(super::Root::Crate(root), tail)
+                    if !q.call
+                        && matches!(name.as_str(), "MIN" | "MAX")
+                        && matches!(root.as_str(), "std" | "core")
+                        && !(scopes.workspace)(&root)
+                        && tail.len() == 1
+                        && Integer::primitive(&tail[0]).is_some() =>
+                {
+                    q.value = Some(self.declared(Ty::Primitive(tail[0].clone())));
+                    continue;
+                }
+                _ => continue,
+            };
+            // Qualified lookup never falls back to a same-named local.
+            let binding = Self::item_at(
+                &self.value_items,
+                &self.variant_values,
+                scopes,
+                module,
+                q.scope,
+                name,
+                0,
+            );
+            let root = match (q.call, binding) {
+                (true, Some(Binding::Function(end))) => self.returned(end).map(Root::Returned),
+                (false, Some(Binding::Declared(ty))) => Some(Root::Type(ty)),
+                _ => None,
+            };
+            q.value = root.map(|root| Value {
+                root,
+                steps: Vec::new(),
+            });
+        }
+        self.qualified = qualified;
         self.locals.sort_by_key(|l| l.span.start);
         self.nested
             .retain(|_, n| n.items.iter().any(|(_, function)| function.is_some()));
@@ -1473,7 +2937,7 @@ impl Places {
         for (i, l) in self.locals.iter().enumerate() {
             by_name.entry(&l.name).or_default().push(i);
         }
-        let find = |name: &str, at: usize, function: Option<usize>| {
+        let local = |name: &str, at: usize, function: Option<usize>| {
             let all = by_name.get(name)?;
             let end = all.partition_point(|&i| self.locals[i].span.start <= at);
             all[..end]
@@ -1486,13 +2950,71 @@ impl Places {
                     l.span.contains(&at) && l.function == function
                 })
         };
+        let find = |name: &str, at: usize, scope: usize, function: Option<usize>| {
+            let local = local(name, at, function);
+            let mut at = scope;
+            for _ in 0..MAX_PASSED {
+                if let Some(i) = local.filter(|&i| self.locals[i].scope == at) {
+                    return Some(Binding::Local(i));
+                }
+                scopes.steps.set(0);
+                if let Some(item) = Self::item_at(
+                    &self.value_items,
+                    &self.variant_values,
+                    scopes,
+                    at,
+                    at,
+                    name,
+                    0,
+                ) {
+                    return Some(item);
+                }
+                let block = &scopes.scopes[at];
+                // An unresolved glob can hide a prelude variant.
+                if matches!(name, "None" | "Some" | "Ok" | "Err") && !block.globs.is_empty() {
+                    return Some(Binding::Other);
+                }
+                if at == block.module {
+                    return None;
+                }
+                at = block.parent?;
+            }
+            Some(Binding::Other)
+        };
+        if !self.iterator_scopes.is_empty() {
+            let traits = self
+                .traits
+                .iter()
+                .filter(|t| {
+                    t.methods
+                        .iter()
+                        .any(|(name, _, _)| self.projected_calls.contains(name))
+                })
+                .map(|t| (t.end, t))
+                .collect();
+            for (&scope, visible) in &mut self.iterator_scopes {
+                visible.collect(scopes, scope, &traits);
+            }
+        }
+        let mut indices = std::mem::take(&mut self.indices);
+        for (index, function) in &mut indices {
+            let mut budget = 4 * MAX_STEPS;
+            *index = index.resolve(
+                self,
+                &|name, at, scope| find(name, at, scope, *function),
+                &mut budget,
+            );
+        }
+        self.indices = indices;
         let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {
-            Root::Name(name, at) => find(name, *at, function)
-                .filter(|&i| self.locals[i].value.is_some())
-                .map(Root::Local),
+            Root::Name(name, at, scope) => match find(name, *at, *scope, function)? {
+                Binding::Local(i) if self.locals[i].value.is_some() => Some(Root::Local(i)),
+                Binding::Declared(ty) => Some(Root::Type(ty)),
+                _ => None,
+            },
             Root::Factory(name, at, scope) => {
-                if find(name, *at, function).is_some()
+                if local(name, *at, function).is_some()
                     || !matches!(self.bare(name, *at), Bare::Outside)
                 {
                     return None;
@@ -1509,6 +3031,14 @@ impl Places {
                 let end = (*self.factories.get(&(module, name.clone()))?)?;
                 self.returned(end).map(Root::Returned)
             }
+            Root::Index(index @ (Index::Block(_) | Index::Results(_))) => {
+                let mut budget = 4 * MAX_STEPS;
+                Some(Root::Index(index.resolve(
+                    self,
+                    &|name, at, scope| find(name, at, scope, function),
+                    &mut budget,
+                )))
+            }
             root => Some(root.clone()),
         };
         let roots: Vec<_> = self
@@ -1520,7 +3050,7 @@ impl Places {
             let function = s.function.as_ref().map(|f| f.start);
             s.argument = s.argument.take().and_then(|mut v| {
                 v.root = match &v.root {
-                    Root::Name(name, at) if find(name, *at, function).is_none() => {
+                    Root::Name(name, at, _) if local(name, *at, function).is_none() => {
                         Root::Type(s.unit?)
                     }
                     _ => tie(&v, function)?,
@@ -1536,6 +3066,7 @@ impl Places {
             s.value.root = root;
             true
         });
+        self.tails = HashMap::new();
         for (l, root) in self.locals.iter_mut().zip(roots) {
             l.value = l.value.take().and_then(|mut v| {
                 v.root = root?;
@@ -1549,10 +3080,22 @@ impl Places {
 
 fn standard_holder(name: &str) -> Option<Holder> {
     match name {
-        "Box" => Some(Holder::Pointer("Box")),
-        "Rc" => Some(Holder::Pointer("Rc")),
-        "Arc" => Some(Holder::Pointer("Arc")),
-        "Pin" => Some(Holder::Pointer("Pin")),
+        "Box" => Some(Holder::Pointer {
+            name: "Box",
+            standard: true,
+        }),
+        "Rc" => Some(Holder::Pointer {
+            name: "Rc",
+            standard: true,
+        }),
+        "Arc" => Some(Holder::Pointer {
+            name: "Arc",
+            standard: true,
+        }),
+        "Pin" => Some(Holder::Pointer {
+            name: "Pin",
+            standard: true,
+        }),
         "Vec" => Some(Holder::Many("Vec")),
         "VecDeque" => Some(Holder::Many("VecDeque")),
         "HashSet" => Some(Holder::Many("HashSet")),
@@ -1580,10 +3123,27 @@ impl Argument {
 
 impl Name {
     fn resolve(&mut self, scopes: &Scopes<'_>) {
-        self.ty = scopes.type_at(self.scope, &std::mem::take(&mut self.path));
+        if let Found::Type(ty) = self.binding(scopes) {
+            self.ty = Some(ty);
+        }
+    }
+
+    fn binding(&mut self, scopes: &Scopes<'_>) -> Found {
         for argument in self.arguments.iter_mut().flatten() {
             argument.resolve(scopes);
         }
+        let path = std::mem::take(&mut self.path);
+        let binding = scopes.type_binding(self.scope, &path);
+        // A speculative glob candidate for the crate name must not hide
+        // a fully qualified primitive. Keep any explicit local binding.
+        if matches!(binding, Found::Unknown)
+            && matches!(path.as_slice(), [root, module, ty] if matches!(root.as_str(), "std" | "core")
+                && module == "primitive" && Integer::primitive(ty).is_some())
+            && scopes.steps.get() <= super::MAX_STEPS
+        {
+            return scopes.resolve(self.scope, &path, 0, false);
+        }
+        binding
     }
 }
 
@@ -1637,7 +3197,11 @@ fn members(n: Node, src: &[u8]) -> Vec<Member> {
                     b"attribute_item" | b"line_comment" | b"block_comment"
                 )
             });
-            Some((raw_text(c.field(b"name")?, src)?, c.end(), takes(first)))
+            Some((
+                raw_text(c.field(b"name")?, src)?,
+                c.end(),
+                takes(first, src),
+            ))
         })
         .collect()
 }
@@ -1664,7 +3228,7 @@ fn first_types(places: &Places, n: Node, src: &[u8], cx: &Context) -> HashMap<St
             };
             Some((
                 raw_text(method.field(b"name")?, src)?,
-                places.read(ty, src, cx, 0),
+                places.read_type(ty, src, cx, 0),
             ))
         })
         .collect()
@@ -1704,13 +3268,26 @@ fn macro_receiver(params: Node) -> Option<Takes> {
     None
 }
 
-fn takes(first: Option<Node>) -> Takes {
+fn takes(first: Option<Node>, src: &[u8]) -> Takes {
     let Some(first) = first.filter(|p| p.ty() == b"self_parameter") else {
-        // `self: Box<Self>`.
-        let typed = first.and_then(|p| p.field(b"pattern"));
-        return match typed {
-            Some(p) if p.ty() == b"self" => Takes::Pointer,
-            _ => Takes::None,
+        let Some(ty) = first
+            .filter(|p| p.field(b"pattern").is_some_and(|pat| pat.ty() == b"self"))
+            .and_then(|p| p.field(b"type"))
+        else {
+            return Takes::None;
+        };
+        let is_self =
+            |t: Node| t.ty() == b"type_identifier" && text(t, src).as_deref() == Some("Self");
+        return if is_self(ty) {
+            Takes::Value
+        } else if ty.ty() == b"reference_type" && ty.field(b"type").is_some_and(is_self) {
+            if ty.children().iter().any(|c| c.ty() == b"mutable_specifier") {
+                Takes::Mut
+            } else {
+                Takes::Shared
+            }
+        } else {
+            Takes::Pointer
         };
     };
     let parts = first.all_children();
@@ -2100,6 +3677,7 @@ fn generic(name: String, list: Option<Node>, src: &[u8], cx: &Context) -> Generi
     });
     Generic {
         name,
+        constant: None,
         traits,
         allows_unsized,
     }
@@ -2129,14 +3707,10 @@ fn generic_name(p: Node) -> Option<Node> {
     }
 }
 
-// The type parameters a declaration adds to `outer`, with their bounds.
-fn generics(n: Node, src: &[u8], cx: &Context, outer: &[Generic]) -> Vec<Generic> {
-    read_generics(n, src, cx, outer, |_, _| {})
-}
-
 // Report declaration slots before adding where predicates, which can
 // mention a parameter repeatedly without introducing a new position.
 fn read_generics(
+    places: &mut Places,
     n: Node,
     src: &[u8],
     cx: &Context,
@@ -2163,7 +3737,17 @@ fn read_generics(
             p
         };
         declared.push(bounded.field(b"bounds"));
-        all.push(generic(name, None, src, cx));
+        let mut slot = generic(name, None, src, cx);
+        if p.ty() == b"const_parameter" {
+            let ty = p
+                .field(b"type")
+                .map_or(Ty::Unknown, |t| places.read_type(t, src, cx, 0));
+            slot.constant = Some((
+                p.field(b"name").map_or(p.start(), Node::start),
+                places.add(ty),
+            ));
+        }
+        all.push(slot);
     }
     inner.around.generics = all.clone().into();
     for (g, list) in all[outer.len()..].iter_mut().zip(declared) {

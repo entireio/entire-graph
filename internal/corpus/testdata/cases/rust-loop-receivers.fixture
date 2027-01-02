@@ -1,0 +1,137 @@
+fixture-archive v1
+file "Cargo.toml" 42
+[package]
+name = "shop"
+version = "0.1.0"
+
+file "src/lib.rs" 2376
+use std::collections::VecDeque;
+
+pub struct Order;
+impl Order {
+    pub fn settle(&self) {}
+}
+
+pub struct Refund;
+impl Refund {
+    pub fn settle(&self) {}
+}
+
+pub struct Shop {
+    orders: Vec<Order>,
+}
+
+impl Shop {
+    pub fn field(&self) {
+        for order in &self.orders {
+            order.settle();
+        }
+    }
+    pub fn at(&self) {
+        self.orders[0].settle();
+    }
+}
+
+pub fn slice(orders: &[Order]) {
+    for order in orders {
+        order.settle();
+    }
+}
+
+pub fn iterated(orders: VecDeque<Order>) {
+    for order in orders.iter() {
+        order.settle();
+    }
+}
+
+pub fn untyped(orders: impl Iterator<Item = Order>) {
+    for order in orders {
+        order.settle();
+    }
+}
+
+pub fn generic<Order>(orders: Vec<Order>) {
+    for order in orders {
+        order.settle();
+    }
+}
+
+pub fn shadowed(orders: &[Order], refunds: &[Refund]) {
+    for order in orders {
+        for order in refunds {
+            order.settle();
+        }
+    }
+}
+
+pub fn rebound(orders: &[Order]) {
+    for order in orders {
+        let order = other(order);
+        order.settle();
+    }
+}
+
+pub fn part(orders: &[Order]) {
+    orders[1..].settle();
+}
+
+pub fn changed(mut orders: Vec<Order>, more: Vec<Order>) {
+    orders.push(Order);
+    orders[0] = Order;
+    orders[0].settle();
+    orders = more;
+    for order in orders.iter_mut() {
+        order.settle();
+    }
+}
+
+pub fn replaced(orders: Vec<Order>, refunds: Vec<Refund>) {
+    let orders: Vec<Refund> = refunds;
+    for order in orders.into_iter() {
+        order.settle();
+    }
+}
+
+pub fn after(orders: &[Order], refunds: &[Refund]) {
+    for order in orders {
+        for order in refunds {
+            consume(order);
+        }
+        order.settle();
+    }
+}
+
+pub fn changed_unknown() {
+    let mut orders = load();
+    orders = load();
+    orders.push(make());
+    for order in orders {
+        order.settle();
+    }
+}
+
+pub fn hidden(orders: &[Order]) {
+    let orders = load();
+    orders[0].settle();
+    for order in orders {
+        order.settle();
+    }
+}
+
+pub fn indexed(orders: &VecDeque<Order>, index: usize) {
+    orders[index].settle();
+}
+
+pub fn named_range(orders: &[Order], r: std::ops::Range<usize>) {
+    orders[r].settle();
+}
+
+pub fn unknown_index(orders: &[Order]) {
+    orders[choose()].settle();
+}
+
+pub fn copied_position(orders: &[Order], i: usize) {
+    let n = i;
+    orders[n].settle();
+}
+

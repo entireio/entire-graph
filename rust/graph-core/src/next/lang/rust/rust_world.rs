@@ -7,10 +7,12 @@ use super::*;
 #[path = "included.rs"]
 mod included;
 use crate::syntax::rust_receivers::places::{
-    Argument, Holder, Member as Declared, Name, Origin, Shape, Site, Step, Takes, Ty, Value,
+    collection_method, integer_method, Argument, Holder, Index, Integer, IntegerResult,
+    IteratorScope, Member as Declared, Name, Origin, Part, Shape, Site, Step, Takes, Ty, Value,
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use included::Included;
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -318,11 +320,389 @@ enum Val {
 }
 
 impl Val {
-    fn unborrow(mut self) -> Self {
-        while let Self::Composite(Shape::Reference { .. }, items) = self {
+    fn unborrow(self) -> Self {
+        self.receiver().0
+    }
+
+    // Method lookup may dereference several layers before selecting the
+    // collection. The nearest reference determines its IntoIterator item.
+    fn receiver(mut self) -> (Self, Option<bool>) {
+        let mut borrow = None;
+        while let Self::Composite(Shape::Reference { mutable }, items) = self {
+            borrow = Some(mutable);
             self = items.first().cloned().unwrap_or(Self::Unknown);
         }
-        self
+        (self, borrow)
+    }
+
+    // Both a range subscript and get(range) project a slice, even
+    // when the input was an array or vector. get adds its own borrow.
+    fn range_slice(self) -> Option<Self> {
+        let mut ty = self;
+        while let Self::Held(Holder::Pointer { .. }, inner) = ty {
+            ty = inner.unborrow();
+        }
+        let Self::Held(Holder::Many("[]" | "Vec"), item) = ty.projection() else {
+            return None;
+        };
+        Some(Self::Composite(Shape::Slice, vec![*item].into()))
+    }
+
+    fn iteration_item(self, borrow: Option<bool>) -> Option<Self> {
+        match self.projection() {
+            iter @ Self::Foreign(..) => iter.iterator_item(),
+            Self::Held(Holder::Many(_), item) => Some(match borrow {
+                Some(mutable) => item.borrowed(mutable),
+                None => *item,
+            }),
+            _ => None,
+        }
+    }
+
+    // Keep the concrete type until consumption. Two adapters with identical
+    // items can have different extension methods, even later in a chain.
+    fn collection_iterator(&self, borrow: Option<bool>, drain: bool) -> Option<Self> {
+        let kind = self.collection()?;
+        let (_, args) = self.shape_and_args()?;
+        let module = match kind {
+            "[]" if borrow.is_none() => "array",
+            "[]" => "slice",
+            "Vec" if borrow.is_some() => "slice",
+            "Vec" => "vec",
+            "VecDeque" => "collections::vec_deque",
+            "LinkedList" => "collections::linked_list",
+            "HashSet" => "collections::hash_set",
+            "BTreeSet" => "collections::btree_set",
+            "BinaryHeap" => "collections::binary_heap",
+            _ => return None,
+        };
+        let name = match borrow {
+            Some(false) => "Iter",
+            Some(true) => "IterMut",
+            None if drain => "Drain",
+            None => "IntoIter",
+        };
+        // Borrowed iterators carry the element, never the array length or
+        // hasher. Owned ones keep the length or a non-default allocator.
+        let mut params = vec![args.first()?.clone()];
+        if borrow.is_none() {
+            let slot = if kind == "HashSet" { 2 } else { 1 };
+            params.extend(args.get(slot).cloned());
+        }
+        Some(Self::Foreign(
+            format!("std::{module}::{name}"),
+            params.into(),
+        ))
+    }
+
+    fn iterator_item(&self) -> Option<Self> {
+        if let Self::Composite(Shape::Reference { mutable: true }, args) = self {
+            return args.first()?.iterator_item();
+        }
+        let Self::Foreign(path, args) = self else {
+            return None;
+        };
+        let first = args.first()?;
+        let (module, name) = path.rsplit_once("::")?;
+        if module == "std::iter" {
+            let item = first.iterator_item()?;
+            return match name {
+                "Enumerate" => Some(Self::Composite(
+                    Shape::Tuple,
+                    vec![Self::Primitive("usize".into(), Vec::new()), item].into(),
+                )),
+                "Copied" | "Cloned" => {
+                    let Self::Composite(Shape::Reference { mutable: false }, args) = item else {
+                        return None;
+                    };
+                    args.first().cloned()
+                }
+                "Rev" | "Take" => Some(item),
+                _ => None,
+            };
+        }
+        match (module, name) {
+            (
+                "std::slice" | "std::collections::vec_deque" | "std::collections::linked_list",
+                "IterMut",
+            ) => Some(first.clone().borrowed(true)),
+            (
+                "std::slice"
+                | "std::collections::vec_deque"
+                | "std::collections::linked_list"
+                | "std::collections::btree_set"
+                | "std::collections::hash_set"
+                | "std::collections::binary_heap",
+                "Iter",
+            ) => Some(first.clone().borrowed(false)),
+            (
+                "std::vec"
+                | "std::collections::vec_deque"
+                | "std::collections::hash_set"
+                | "std::collections::binary_heap",
+                "Drain" | "IntoIter",
+            )
+            | (
+                "std::array" | "std::collections::linked_list" | "std::collections::btree_set",
+                "IntoIter",
+            ) => Some(first.clone()),
+            _ => None,
+        }
+    }
+
+    fn deref_source(&self) -> &Self {
+        // Pin<P> dereferences to P::Target, not P.
+        let mut ty = self;
+        while let Self::Held(
+            Holder::Pointer {
+                name: "Pin",
+                standard: true,
+            },
+            inner,
+        ) = ty
+        {
+            ty = inner;
+        }
+        ty
+    }
+
+    fn pointer_target(&self) -> Option<&Self> {
+        match self.deref_source() {
+            Self::Composite(Shape::Reference { .. }, items) => items.first(),
+            Self::Held(Holder::Pointer { .. }, inner) => Some(inner),
+            _ => None,
+        }
+    }
+
+    fn is_string(&self) -> bool {
+        matches!(self, Self::Foreign(name, args) if name == "String" && args.is_empty())
+    }
+
+    fn deref_target(&self, mutable: bool) -> Option<Self> {
+        let ty = self.deref_source();
+        match ty {
+            Self::Composite(Shape::Reference { mutable: writable }, items)
+                if !mutable || *writable =>
+            {
+                items.first().cloned()
+            }
+            _ if ty.is_string() => Some(Self::Primitive("str".into(), Vec::new())),
+            _ => {
+                let (Shape::Wrapper(holder), args) = ty.shape_and_args()? else {
+                    return None;
+                };
+                let item = args.first()?.clone();
+                match holder {
+                    Holder::Many("Vec") => Some(Self::Composite(Shape::Slice, vec![item].into())),
+                    Holder::Pointer {
+                        name: "Box" | "RefMut" | "MutexGuard" | "RwLockWriteGuard",
+                        standard: true,
+                    } => Some(item),
+                    Holder::Pointer {
+                        name: "Rc" | "Arc" | "Ref" | "RwLockReadGuard",
+                        standard: true,
+                    } if !mutable => Some(item),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    // Only the standard wrappers have these trailing defaults. Keep the
+    // compact representation for projection and repeated parameter equality.
+    fn wrapper_defaults(holder: Holder) -> &'static [&'static str] {
+        const GLOBAL: &str = "std::alloc::Global";
+        match holder {
+            Holder::Many("HashSet") => &["std::hash::RandomState", GLOBAL],
+            Holder::Many("Vec" | "VecDeque" | "BTreeSet" | "BinaryHeap" | "LinkedList")
+            | Holder::Pointer {
+                name: "Box" | "Rc" | "Arc",
+                standard: true,
+            } => &[GLOBAL],
+            _ => &[],
+        }
+    }
+
+    fn wrapper(holder: Holder, mut args: Vec<Self>) -> Self {
+        let defaults = Self::wrapper_defaults(holder);
+        while let [_, rest @ .., Self::Foreign(path, params)] = args.as_slice() {
+            if !params.is_empty() || defaults.get(rest.len()) != Some(&path.as_str()) {
+                break;
+            }
+            args.pop();
+        }
+        if args.len() == 1 {
+            Self::Held(holder, Box::new(args.remove(0)))
+        } else {
+            Self::Composite(Shape::Wrapper(holder), args.into())
+        }
+    }
+
+    fn shape_and_args(&self) -> Option<(Shape, &[Self])> {
+        match self {
+            Self::Held(h, item) => Some((Shape::Wrapper(*h), std::slice::from_ref(item.as_ref()))),
+            Self::Composite(shape, args) => Some((*shape, args)),
+            _ => None,
+        }
+    }
+
+    // Bind and check the same slots at the wider written arity. Only
+    // declared defaults can fill a missing argument. Nested comparisons
+    // continue to consume the caller's matching budget.
+    fn matching_parts<'a>(&'a self, other: &'a Self) -> Option<(Cow<'a, [Self]>, Cow<'a, [Self]>)> {
+        let (shape, left) = self.shape_and_args()?;
+        let (other, right) = other.shape_and_args()?;
+        if shape != other {
+            return None;
+        }
+        let arity = left.len().max(right.len());
+        let align = |args: &'a [Self]| {
+            if args.len() == arity {
+                return Some(Cow::Borrowed(args));
+            }
+            let Shape::Wrapper(holder) = shape else {
+                return None;
+            };
+            let missing =
+                Self::wrapper_defaults(holder).get(args.len().checked_sub(1)?..arity - 1)?;
+            let mut expanded = args.to_vec();
+            expanded.extend(
+                missing
+                    .iter()
+                    .map(|name| Self::Foreign((*name).into(), Rc::default())),
+            );
+            Some(Cow::Owned(expanded))
+        };
+        Some((align(left)?, align(right)?))
+    }
+
+    fn collection(&self) -> Option<&'static str> {
+        match self {
+            Self::Held(Holder::Many(name), _)
+            | Self::Composite(Shape::Wrapper(Holder::Many(name)), _) => Some(name),
+            Self::Composite(Shape::Array | Shape::Slice, _) => Some("[]"),
+            _ => None,
+        }
+    }
+
+    fn borrowed(self, mutable: bool) -> Self {
+        Self::Composite(Shape::Reference { mutable }, vec![self].into())
+    }
+
+    // Identify the underlying sequence for evidence and index checks only.
+    // Method selection still tests the original receiver, including borrows.
+    fn method_base(&self) -> &Self {
+        let mut base = self;
+        loop {
+            match base {
+                Self::Composite(Shape::Reference { .. }, args) if !args.is_empty() => {
+                    base = &args[0]
+                }
+                Self::Held(Holder::Pointer { .. }, inner) => base = inner,
+                _ => return base,
+            }
+        }
+    }
+
+    fn mutable_iterator(&self) -> bool {
+        matches!(
+            self.collection(),
+            Some("[]" | "Vec" | "VecDeque" | "LinkedList")
+        )
+    }
+
+    // The standard IntoIterator implementations take the collection by
+    // value or one reference to it. Unsized slices require a reference.
+    fn into_iter_receiver(&self, collection: &Self) -> bool {
+        match self {
+            Self::Composite(Shape::Reference { mutable }, inner) => {
+                inner.first() == Some(collection) && (!mutable || collection.mutable_iterator())
+            }
+            Self::Composite(Shape::Slice, _) => false,
+            _ => self == collection,
+        }
+    }
+
+    // Rust tries each dereference, then shared and mutable borrows of it.
+    // An inherent method wins a tie. Another trait at the same receiver
+    // as a standard trait can make the call ambiguous.
+    fn method_candidates(
+        &self,
+        collection: &Self,
+        name: &str,
+        legacy_array: bool,
+        takes: Takes,
+        trait_method: bool,
+    ) -> Vec<Self> {
+        let owners = collection_method(name).map_or(&[][..], |(_, owners)| owners);
+        let standard = match collection {
+            Self::Held(Holder::Many("Vec"), item) if owners.contains(&"[]") => {
+                Self::Composite(Shape::Slice, vec![(**item).clone()].into())
+            }
+            Self::Composite(Shape::Array, items) if takes != Takes::Value && !trait_method => {
+                let Some(item) = items.first() else {
+                    return Vec::new();
+                };
+                Self::Composite(Shape::Slice, vec![item.clone()].into())
+            }
+            Self::Composite(Shape::Wrapper(Holder::Many("Vec")), items)
+                if owners.contains(&"[]") =>
+            {
+                let Some(item) = items.first() else {
+                    return Vec::new();
+                };
+                Self::Composite(Shape::Slice, vec![item.clone()].into())
+            }
+            _ => collection.clone(),
+        };
+        let target = if takes == Takes::Value {
+            standard.clone()
+        } else {
+            standard.clone().borrowed(takes == Takes::Mut)
+        };
+        let mut candidates = Vec::new();
+        let mut current = self;
+        // The dereference markers preserve original layers for qualified
+        // dispatch. Dot lookup starts after the explicit adjustments.
+        let mut explicit = 0;
+        while let Self::Held(Holder::Pointer { name: DEREF, .. }, pointer) = current {
+            explicit += 1;
+            current = pointer;
+        }
+        for _ in 0..explicit {
+            let Some(target) = current.pointer_target() else {
+                return candidates;
+            };
+            current = target;
+        }
+        loop {
+            for candidate in [
+                current.clone(),
+                current.clone().borrowed(false),
+                current.clone().borrowed(true),
+            ] {
+                if name == "into_iter" && collection.collection().is_some() {
+                    if candidate.into_iter_receiver(collection)
+                        && !(legacy_array && candidate == *collection)
+                    {
+                        candidates.push(candidate);
+                        return candidates;
+                    }
+                } else if candidate == target {
+                    if trait_method {
+                        candidates.push(candidate);
+                    }
+                    return candidates;
+                }
+                candidates.push(candidate);
+            }
+            match current.pointer_target() {
+                Some(target) => current = target,
+                None if current != &standard => current = &standard,
+                None => break,
+            }
+        }
+        candidates
     }
 
     // Element and unwrap operations see the first argument. Matching an
@@ -361,13 +741,19 @@ impl Val {
         };
         let wrapper = |h: Holder, args: &[Val]| {
             let name = match h {
-                Holder::Pointer(n) | Holder::Maybe(n) | Holder::Many(n) | Holder::Lock(n) => n,
+                Holder::Pointer { name: n, .. }
+                | Holder::Maybe(n)
+                | Holder::Many(n)
+                | Holder::Lock(n) => n,
                 Holder::Cell => "RefCell",
             };
             let path = match name {
                 "Arc" | "Mutex" | "RwLock" => format!("std::sync::{name}"),
                 "Rc" => "std::rc::Rc".into(),
-                "RefCell" => "std::cell::RefCell".into(),
+                "RefCell" | "Ref" | "RefMut" => format!("std::cell::{name}"),
+                "MutexGuard" | "RwLockReadGuard" | "RwLockWriteGuard" => {
+                    format!("std::sync::{name}")
+                }
                 "Pin" => "std::pin::Pin".into(),
                 "VecDeque" | "HashSet" | "BTreeSet" | "BinaryHeap" | "LinkedList" => {
                     format!("std::collections::{name}")
@@ -575,6 +961,9 @@ fn foreign_type(name: &Name) -> Option<String> {
         | ["std", "boxed", "Box"]
         | ["std", "option", "Option"]
         | ["std", "result", "Result"] => Some(item.clone()),
+        ["std", "collections", "hash_map", "RandomState" | "DefaultHasher"] => {
+            Some(format!("std::hash::{item}"))
+        }
         ["std", "collections", "hash_map", "HashMap"]
         | ["std", "collections", "hash_set", "HashSet"]
         | ["std", "collections", "btree_map", "BTreeMap"]
@@ -634,6 +1023,7 @@ impl Bound {
 }
 
 struct Trait {
+    at: At,
     supers: Vec<Bound>,
     inputs: HashMap<String, usize>,
     methods: HashMap<String, At>,
@@ -671,6 +1061,10 @@ struct Traits {
     /// Pointer implementations indexed by wrapper and nominal pointee
     /// when present. The complete pattern decides applicability.
     pointers: HashMap<(&'static str, Option<At>), Vec<usize>>,
+    // Unique inherent constants by resolved nominal owner and value name.
+    constants: HashMap<At, HashMap<String, Option<Rc<Val>>>>,
+    /// Visible candidates must be checked before projecting a standard result.
+    competitors: HashMap<String, Vec<(usize, Rc<Val>)>>,
     /// The `impl` of each method.
     owner: HashMap<At, usize>,
     /// The trait of each method a trait declares, by symbol id.
@@ -811,9 +1205,13 @@ pub(super) enum Through {
     Parameter,
     Local,
     Field,
-    /// An array or slice carries an explicit element type that the
+    /// A collection carries an explicit element type that the
     /// ordinary call-chain pass cannot infer from a method name.
     Element,
+    /// A resolved factory that a name-only chain cannot identify.
+    Factory {
+        assigned: bool,
+    },
     /// An unwrapped value or a call's result.
     Result,
     /// A type parameter before `::`.
@@ -898,12 +1296,20 @@ enum Access {
     Dot(Option<Key>),
 }
 
+// A missing edition leaves two possible array dot-call desugarings.
+// Keep a single choice throughout an expression, including its indices.
+struct Evaluation {
+    remaining: usize,
+    legacy: bool,
+    unknown_edition: bool,
+}
+
 /// One run's answers.
 #[derive(Default)]
 pub(super) struct World {
     files: OnceCell<Files>,
     included: OnceCell<Included>,
-    types: RefCell<HashMap<(u32, TypeRef), Option<At>>>,
+    types: RefCell<HashMap<(u32, TypeRef), Found>>,
     values: RefCell<HashMap<(u32, usize), Rc<Val>>>,
     traits: OnceCell<Traits>,
     reach: RefCell<HashMap<ReachKey, Option<Reach>>>,
@@ -974,11 +1380,16 @@ impl<'r> Resolver<'r> {
     /// remain, none. A path into a crate this repository does not declare
     /// names nothing.
     pub(super) fn type_symbol(&self, file: u32, ty: &TypeRef) -> Option<At> {
+        self.lookup_type(file, ty).ok().flatten()
+    }
+
+    // Preserve ambiguity and budget failures separately from an absent type.
+    fn lookup_type(&self, file: u32, ty: &TypeRef) -> Found {
         let key = (file, ty.clone());
         if let Some(found) = self.world.types.borrow().get(&key) {
             return *found;
         }
-        let found = self.follow(file, ty, &mut HashSet::new()).ok().flatten();
+        let found = self.follow(file, ty, &mut HashSet::new());
         self.world.types.borrow_mut().insert(key, found);
         found
     }
@@ -1118,6 +1529,16 @@ impl<'r> Resolver<'r> {
             let Some(facts) = (self.facts)(self.path(file)) else {
                 continue;
             };
+            let inside = self.inside(file, from, krate, path);
+            if facts
+                .places
+                .integer_shadows
+                .get(inline)
+                .and_then(|aliases| aliases.get(name))
+                .is_some_and(|exported| *exported || inside)
+            {
+                return Err(());
+            }
             let Some(imports) = facts.imports(inline) else {
                 // The path may lead through a module imported under a name.
                 let outer = path.len() - inline.len();
@@ -1138,7 +1559,6 @@ impl<'r> Resolver<'r> {
                 }
                 continue;
             };
-            let inside = self.inside(file, from, krate, path);
             let next = match imports.names.get(name) {
                 Some(_) if !inside && !imports.exported.contains(name) => None,
                 Some(ty) => self.follow(file, ty, seen)?,
@@ -1318,7 +1738,23 @@ impl<'r> Resolver<'r> {
     fn read(&self, file: u32, facts: &Facts, ty: &Ty, defaults_left: &mut u32) -> Val {
         match ty {
             Ty::Named(name, arguments) => {
-                let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
+                let at = match &name.ty {
+                    Some(reference) => match self.lookup_type(file, reference) {
+                        Ok(None)
+                            if name.plain
+                                && arguments.is_empty()
+                                && Integer::primitive(&name.name).is_some()
+                                && matches!(
+                                    reference,
+                                    TypeRef::Elsewhere { exact: true, .. } | TypeRef::Among { .. }
+                                ) =>
+                        {
+                            return Val::Primitive(name.name.clone(), Vec::new());
+                        }
+                        other => other.ok().flatten(),
+                    },
+                    None => None,
+                };
                 match at {
                     Some(at) if self.symbol(at).kind == "trait" => Val::Bounds {
                         traits: vec![self.bound(file, name, name.arguments.is_empty())],
@@ -1368,13 +1804,22 @@ impl<'r> Resolver<'r> {
                     *holder,
                     Box::new(self.read(file, facts, held, defaults_left)),
                 ),
-                _ => Val::Composite(
-                    Shape::Wrapper(*holder),
+                _ => Val::wrapper(
+                    *holder,
                     args.iter()
                         .map(|a| self.read(file, facts, a, defaults_left))
                         .collect(),
                 ),
             },
+            // Share the expansion bound with defaults across the whole
+            // type. Following an alias never restarts value resolution.
+            Ty::Alias(slot) => {
+                if *defaults_left == 0 {
+                    return Val::Unknown;
+                }
+                *defaults_left -= 1;
+                self.read(file, facts, facts.places.ty(*slot), defaults_left)
+            }
             Ty::Same(own) => (*self.value(file, facts, *own)).clone(),
             Ty::Primitive(name) => Val::Primitive(name.clone(), Vec::new()),
             Ty::Literal(value) => Val::Literal(value.clone()),
@@ -1407,6 +1852,8 @@ impl<'r> Resolver<'r> {
     fn traits(&self) -> &'r Traits {
         self.world.traits.get_or_init(|| {
             let mut out = Traits::default();
+            let mut projected_calls = HashSet::new();
+            let mut typed_receivers = HashMap::new();
             let mut files = Vec::new();
             for (i, f) in self.inv.files.iter().enumerate() {
                 if f.language != "Rust" || f.skip {
@@ -1415,6 +1862,7 @@ impl<'r> Resolver<'r> {
                 let Some(facts) = (self.facts)(&f.path) else {
                     continue;
                 };
+                projected_calls.extend(facts.places.projected_calls.iter().cloned());
                 let macros = &facts.places.macro_receivers;
                 if facts.places.traits.is_empty()
                     && facts.places.impls.is_empty()
@@ -1452,8 +1900,19 @@ impl<'r> Resolver<'r> {
                         let Some(&method) = methods.get(name) else {
                             continue;
                         };
+                        // Dot lookup compares the entire declared receiver at
+                        // each adjustment, including a borrow outside a pointer.
+                        if out.takes.get(&method) == Some(&Takes::Pointer) {
+                            let mut left = MAX_BINDINGS;
+                            typed_receivers.insert(method, self.read(i, &facts, first, &mut left));
+                        }
+                        // Qualified calls already consume outer references.
+                        while let Ty::Composite(Shape::Reference { .. }, items) = ty {
+                            let [inner] = items.as_slice() else { break };
+                            ty = inner;
+                        }
                         let mut pointers = Vec::new();
-                        while let Ty::Held(Holder::Pointer(pointer), _, held) = ty {
+                        while let Ty::Held(Holder::Pointer { name: pointer, .. }, _, held) = ty {
                             pointers.push(*pointer);
                             let [inner] = held.as_slice() else { break };
                             ty = inner;
@@ -1468,6 +1927,7 @@ impl<'r> Resolver<'r> {
                     }
                     out.by_symbol.insert(at, out.all.len());
                     out.all.push(Trait {
+                        at,
                         inputs: t.inputs.clone(),
                         supers: t.supers.iter().map(|s| self.bound(i, s, false)).collect(),
                         methods,
@@ -1482,6 +1942,18 @@ impl<'r> Resolver<'r> {
             for (i, facts, ends) in files {
                 for im in &facts.places.impls {
                     let ty = self.value(i, &facts, im.ty);
+                    if let Val::Type(at, args) = &*ty {
+                        for (name, slot) in &im.constants {
+                            // Do not treat a specialized impl as covering all arguments.
+                            let declared = args.is_empty().then(|| self.value(i, &facts, *slot));
+                            out.constants
+                                .entry(*at)
+                                .or_default()
+                                .entry(name.clone())
+                                .and_modify(|v| *v = None)
+                                .or_insert(declared);
+                        }
+                    }
                     let mut arguments = Vec::new();
                     let of = im.of.as_ref().map(|name| {
                         let bound = self.bound(i, name, false);
@@ -1503,6 +1975,51 @@ impl<'r> Resolver<'r> {
                     });
                     let methods = members(&im.methods, &ends);
                     out.take(&im.methods, &methods);
+                    // Keep non-nominal impls before the nominal index filters
+                    // them out. A default method can also supply the iterator.
+                    if let Some(Ok(trait_id)) =
+                        of.as_ref().filter(|_| !matches!(&*ty, Val::Type(..)))
+                    {
+                        let defaults = out.all[*trait_id]
+                            .methods
+                            .iter()
+                            .filter(|(name, _)| !methods.contains_key(*name));
+                        for (name, &method) in methods.iter().chain(defaults) {
+                            if projected_calls.contains(name) && out.receiver(method) != Some(false)
+                            {
+                                // Match the method's receiver, including references
+                                // both in the impl target and on the self parameter.
+                                let mut receiver = (*ty).clone();
+                                for &mutable in im.references.iter().rev() {
+                                    receiver = receiver.borrowed(mutable);
+                                }
+                                receiver = match out.takes.get(&method) {
+                                    Some(Takes::Shared) => receiver.borrowed(false),
+                                    Some(Takes::Mut) => receiver.borrowed(true),
+                                    Some(Takes::Value) => receiver,
+                                    Some(Takes::Pointer) => {
+                                        let declaration = out.all[*trait_id].methods.get(name);
+                                        declaration.and_then(|at| typed_receivers.get(at)).map_or(
+                                            Val::Unknown,
+                                            |pattern| {
+                                                substitute(
+                                                    pattern,
+                                                    &HashMap::from([("Self".into(), receiver)]),
+                                                )
+                                                .within_limit()
+                                            },
+                                        )
+                                    }
+                                    Some(Takes::None) => continue,
+                                    None => Val::Unknown,
+                                };
+                                out.competitors
+                                    .entry(name.clone())
+                                    .or_default()
+                                    .push((*trait_id, Rc::new(receiver)));
+                            }
+                        }
+                    }
                     // A name the file neither declares nor imports by name,
                     // as in one that `include!`s the declaration, or one of
                     // this crate no module leads to: the type its methods
@@ -1570,7 +2087,7 @@ impl<'r> Resolver<'r> {
                             }
                             continue;
                         }
-                        Val::Held(Holder::Pointer(name), held) => {
+                        Val::Held(Holder::Pointer { name, .. }, held) => {
                             pointer = Some((
                                 *name,
                                 match &**held {
@@ -1697,6 +2214,9 @@ impl<'r> Resolver<'r> {
             return Fit::Unknown;
         }
         *budget -= 1;
+        if let Some((left, right)) = expected.matching_parts(value) {
+            return self.match_args(&left, &right, bindings, budget);
+        }
         match (expected, value) {
             (
                 Val::Bounds {
@@ -1745,9 +2265,6 @@ impl<'r> Resolver<'r> {
                     self.meets(value, &bounds, *allows_unsized, budget)
                 })
             }
-            (Val::Composite(x, a), Val::Composite(y, b)) if x == y && a.len() == b.len() => {
-                self.match_args(a, b, bindings, budget)
-            }
             (Val::Primitive(a, _), Val::Primitive(b, _)) if a == b => Fit::Yes,
             (Val::Foreign(a, left), Val::Foreign(b, right)) => match foreign_fit(a, b) {
                 Fit::Yes => self.match_args(left, right, bindings, budget),
@@ -1755,9 +2272,6 @@ impl<'r> Resolver<'r> {
             },
             (Val::Type(a, left), Val::Type(b, right)) if a == b => {
                 self.match_args(left, right, bindings, budget)
-            }
-            (Val::Held(a, left), Val::Held(b, right)) if a == b => {
-                self.match_value(left, right, bindings, budget)
             }
             (
                 Val::Bounds {
@@ -2488,7 +3002,9 @@ impl<'r> Resolver<'r> {
         }
         let mut ty = ty;
         let mut skip = false;
-        while let Val::Held(Holder::Pointer(pointer), held) = ty {
+        let mut through_guard = false;
+        while let Val::Held(Holder::Pointer { name: pointer, .. }, held) = ty {
+            through_guard = guard_pointer(pointer);
             if pointer == DEREF {
                 skip = true;
                 ty = *held;
@@ -2554,7 +3070,9 @@ impl<'r> Resolver<'r> {
             }
             // The chain passes handle concrete methods, but lose the type
             // arguments needed to choose an inherited default.
-            Val::Type(at, arguments) if through == Through::Result => {
+            // A guard's target is already known here. The chain passes
+            // cannot reconstruct it from a library borrow or lock result.
+            Val::Type(at, arguments) if through == Through::Result && !through_guard => {
                 match self.value_method(at, &arguments, &site.name) {
                     member @ Member::Inherited(_) => member.call(through),
                     _ => Call::Undecided,
@@ -2634,7 +3152,9 @@ impl<'r> Resolver<'r> {
                 // Strip only the wrappers declared around Self.
                 for pointer in pointers.into_iter().flatten() {
                     match receiver {
-                        Some(Val::Held(Holder::Pointer(actual), held)) if actual == pointer => {
+                        Some(Val::Held(Holder::Pointer { name: actual, .. }, held))
+                            if actual == pointer =>
+                        {
                             receiver = Some(held)
                         }
                         None => break,
@@ -2669,33 +3189,167 @@ impl<'r> Resolver<'r> {
         value: &Value,
         depth: u32,
     ) -> Option<(Val, Through)> {
+        // Each interpretation gets one bounded traversal of the complete
+        // expression. Neither an operand nor an alias can start a retry.
+        for legacy in [false, true] {
+            let mut budget = Evaluation {
+                remaining: MAX_PARTS,
+                legacy,
+                unknown_edition: false,
+            };
+            if let Some((ty, through)) =
+                self.receiver_value(file, facts, value, depth, &mut budget, false)
+            {
+                return Some((ty.unborrow(), through));
+            }
+            if !budget.unknown_edition {
+                break;
+            }
+        }
+        None
+    }
+
+    // Keep borrows through aliases until the method lookup that needs them.
+    fn receiver_value(
+        &self,
+        file: u32,
+        facts: &Facts,
+        value: &Value,
+        depth: u32,
+        budget: &mut Evaluation,
+        as_index: bool,
+    ) -> Option<(Val, Through)> {
+        budget.remaining = budget.remaining.checked_sub(1)?;
         if depth > MAX_BINDINGS {
             return None;
         }
         let (mut ty, mut through) = match facts.places.origin(value)? {
-            Origin::Returned(index) => {
-                // Only concrete results need the type arguments for default
-                // selection. Keep trait objects on their existing chain path.
+            Origin::Returned {
+                ty: index,
+                qualified,
+            } => {
+                // Primitive returns can prove an index without becoming
+                // declared method receivers.
                 let result = self.value(file, facts, index);
-                if !matches!(&*result, Val::Type(..)) {
+                if !as_index {
+                    let base = (*result).clone().unborrow();
+                    if !matches!(base, Val::Type(..))
+                        && base.collection().is_none()
+                        && base.iterator_item().is_none()
+                    {
+                        return None;
+                    }
+                }
+                // The chain pass loses borrows and may pick a namesake
+                // outside the selected module. Keep the resolved factory.
+                let through =
+                    if qualified || matches!(value.steps.first(), Some(Step::Borrow { .. })) {
+                        Through::Factory {
+                            assigned: depth > 0,
+                        }
+                    } else {
+                        Through::Result
+                    };
+                ((*result).clone(), through)
+            }
+            Origin::Index(Index::Results(arms)) if !as_index => {
+                // An ordinary receiver needs the same concrete type on every
+                // value-producing exit. Never borrow the type of just one arm.
+                let mut result = None;
+                for arm in arms {
+                    let Index::Place(place) = arm else {
+                        return None;
+                    };
+                    let (ty, _) =
+                        self.receiver_value(file, facts, place, depth + 1, budget, false)?;
+                    if ty.has_unknown() || result.as_ref().is_some_and(|prev| prev != &ty) {
+                        return None;
+                    }
+                    result = Some(ty);
+                }
+                (result?, Through::Local)
+            }
+            Origin::Index(index) => {
+                if !as_index {
                     return None;
                 }
-                ((*result).clone(), Through::Result)
+                let Integer::Typed(name) =
+                    self.integer(file, facts, index, depth + 1, budget, false)?
+                else {
+                    return None;
+                };
+                (Val::Primitive(name.into(), Vec::new()), Through::Local)
             }
             Origin::Type(index) => ((*self.value(file, facts, index)).clone(), Through::Local),
-            Origin::Value(value) => self.evaluate(file, facts, value, depth + 1)?,
+            Origin::Value(value) => {
+                self.receiver_value(file, facts, value, depth + 1, budget, as_index)?
+            }
         };
         for step in &value.steps {
+            if let Step::Borrow { mutable } = step {
+                ty = ty.borrowed(*mutable);
+                continue;
+            }
             if *step == Step::Deref {
-                if matches!(ty, Val::Held(Holder::Pointer(_), _)) {
-                    ty = Val::Held(Holder::Pointer(DEREF), Box::new(ty));
+                // Method lookup keeps pointer layers to check competing
+                // methods. An index needs the value of each explicit *.
+                if as_index {
+                    ty = match ty {
+                        Val::Composite(Shape::Pointer { .. }, args) => args.first()?.clone(),
+                        _ => ty.deref_target(false)?,
+                    };
+                } else if let Val::Composite(Shape::Reference { .. }, inner) = &ty {
+                    ty = inner.first()?.clone();
+                } else if matches!(ty, Val::Held(Holder::Pointer { .. }, _)) {
+                    ty = Val::Held(
+                        Holder::Pointer {
+                            name: DEREF,
+                            standard: false,
+                        },
+                        Box::new(ty),
+                    );
                 }
                 continue;
             }
-            ty = ty.unborrow();
-            let element = matches!(ty, Val::Composite(Shape::Array | Shape::Slice, _))
+            if !matches!(
+                step,
+                Step::Call(..)
+                    | Step::Get(..)
+                    | Step::Element
+                    | Step::IntoIter(_)
+                    | Step::Binding { .. }
+            ) {
+                ty = ty.unborrow();
+            }
+            // Deques implement Index only for usize. A slice or vector
+            // also accepts a range, so require positive position evidence.
+            if let Step::Index(i) = step {
+                let deque = ty.method_base().collection() == Some("VecDeque");
+                match facts.places.index(*i) {
+                    Index::Range => {
+                        ty = ty.range_slice()?;
+                        continue;
+                    }
+                    idx if deque || self.position(file, facts, idx, depth, budget) => (),
+                    _ => return None,
+                }
+            }
+            // A verified collection projection carries its element type
+            // through the optional result. A name-only chain cannot tell
+            // whether the collection or an extension supplied the method.
+            let projected = match step {
+                Step::Get(..) => true,
+                Step::Call(name, _) => collection_method(name).is_some(),
+                _ => false,
+            };
+            let element = matches!(step, Step::Element | Step::Index(_))
+                || projected && ty.method_base().collection().is_some()
+                // A successful adapter or next/last step establishes element
+                // provenance just like a collection lookup, even after by_ref.
+                || matches!(step, Step::Call(..)) && ty.iterator_item().is_some()
+                || matches!(ty, Val::Composite(Shape::Array | Shape::Slice, _))
                 || through == Through::Element && matches!(ty, Val::Held(Holder::Maybe(_), _));
-            let (next, result) = self.step(ty, step)?;
+            let (next, result) = self.step(file, facts, ty, step, depth, budget, as_index)?;
             ty = next;
             through = if element {
                 Through::Element
@@ -2705,37 +3359,209 @@ impl<'r> Resolver<'r> {
                 Through::Field
             };
         }
-        Some((ty.unborrow(), through))
+        Some((ty, through))
+    }
+
+    // Resolve projected index operands with the same field types,
+    // tuple slots and substitutions used for ordinary method receivers.
+    fn position(
+        &self,
+        file: u32,
+        facts: &Facts,
+        index: &Index,
+        depth: u32,
+        budget: &mut Evaluation,
+    ) -> bool {
+        matches!(
+            self.integer(file, facts, index, depth, budget, false),
+            Some(Integer::Inferred | Integer::Typed("usize"))
+        )
+    }
+
+    fn integer(
+        &self,
+        file: u32,
+        facts: &Facts,
+        index: &Index,
+        depth: u32,
+        budget: &mut Evaluation,
+        operand: bool,
+    ) -> Option<Integer> {
+        match index {
+            Index::Integer(ty) => Some(*ty),
+            // Integer operators also accept borrowed operands. A subscript
+            // itself needs a value, so only an explicit * removes a borrow.
+            Index::Borrowed(inner) if operand => {
+                self.integer(file, facts, inner, depth, budget, false)
+            }
+            Index::Results(arms) => {
+                let mut result = Integer::Inferred;
+                for arm in arms {
+                    result =
+                        result.common(self.integer(file, facts, arm, depth, budget, operand)?)?;
+                }
+                Some(result)
+            }
+            Index::Place(value) => {
+                let (ty, _) = self.receiver_value(file, facts, value, depth + 1, budget, true)?;
+                let Val::Primitive(name, _) = (if operand { ty.unborrow() } else { ty }) else {
+                    return None;
+                };
+                Integer::primitive(&name)
+            }
+            Index::Unary { negate, operand } => {
+                // Built-in ! preserves any integer type. Unary minus
+                // requires a signed integer, for example a shift count.
+                let ty = self.integer(file, facts, operand, depth, budget, true)?;
+                (!negate || matches!(ty, Integer::Typed(name) if name.starts_with('i')))
+                    .then_some(ty)
+            }
+            Index::Arithmetic { shift, operands } => {
+                // Primitive shifts accept any integer count and keep the
+                // left type. Other built-in operators need matching types.
+                // An overloaded operator can return an unrelated type.
+                let left = self.integer(file, facts, &operands[0], depth, budget, true)?;
+                let right = self.integer(file, facts, &operands[1], depth, budget, true)?;
+                if *shift {
+                    Some(left)
+                } else {
+                    left.common(right)
+                }
+            }
+            _ => None,
+        }
     }
 
     // One step from a value, and whether more than a field was read.
-    fn step(&self, mut ty: Val, step: &Step) -> Option<(Val, bool)> {
-        if let Step::Call(name) | Step::Path(name) = step {
-            let path = matches!(step, Step::Path(_));
-            return Some((self.returned(ty, name, path)?, true));
+    fn step(
+        &self,
+        file: u32,
+        facts: &Facts,
+        mut ty: Val,
+        step: &Step,
+        depth: u32,
+        budget: &mut Evaluation,
+        as_index: bool,
+    ) -> Option<(Val, bool)> {
+        if let Step::Call(name, scope) = step {
+            let visible = facts.places.iterator_scopes.get(scope);
+            // Only dot syntax on an owned array skips the by-value impl before 2021.
+            let legacy_array = name == "into_iter"
+                && matches!(ty, Val::Composite(Shape::Array, _))
+                && self
+                    .registry
+                    .array_borrows(self.path(file))
+                    .unwrap_or_else(|| {
+                        budget.unknown_edition = true;
+                        budget.legacy
+                    });
+            return Some((
+                self.returned(file, ty, name, false, visible, as_index, legacy_array)?,
+                true,
+            ));
         }
-        if let Step::Slice(name) = step {
+        // Associated items use the resolved integer owner. Only the final
+        // value is tested as a position, so a bit count can still be a shift.
+        if as_index && matches!(&ty, Val::Primitive(n, _) if Integer::primitive(n).is_some()) {
+            match step {
+                Step::Constant(name) => {
+                    return Some((
+                        match name.as_str() {
+                            "MIN" | "MAX" => ty,
+                            "BITS" => Val::Primitive("u32".into(), Vec::new()),
+                            _ => return None,
+                        },
+                        false,
+                    ))
+                }
+                Step::Path(name) => match name.as_str() {
+                    "from" | "default" | "from_be" | "from_le" | "from_be_bytes"
+                    | "from_le_bytes" | "from_ne_bytes" | "min_value" | "max_value" => {
+                        return Some((ty, true))
+                    }
+                    "try_from" => {
+                        return Some((Val::Held(Holder::Maybe("Result"), Box::new(ty)), true))
+                    }
+                    _ => (),
+                },
+                _ => (),
+            }
+        }
+        if let Step::Path(name) = step {
+            return Some((
+                self.returned(file, ty, name, true, None, as_index, false)?,
+                true,
+            ));
+        }
+        if let (Step::Constant(name), Val::Type(at, _)) = (step, &ty) {
+            let constant = self.traits().constants.get(at)?.get(name)?.as_ref()?;
+            return Some(((**constant).clone(), false));
+        }
+        if let Step::Get(name, i, scope) = step {
+            let visible = facts.places.iterator_scopes.get(scope);
+            let result = self.returned(file, ty.clone(), name, false, visible, as_index, false)?;
             // Of the methods of a sequence, these two take a range or an index.
-            let mut held = &ty;
-            while let Val::Held(Holder::Pointer(_), inner) = held {
-                held = inner;
+            let held = ty.method_base();
+            if matches!(held.collection(), Some("Vec" | "[]")) {
+                match facts.places.index(*i) {
+                    Index::Range => {
+                        return Some((
+                            Val::Held(
+                                Holder::Maybe("Option"),
+                                Box::new(held.clone().range_slice()?.borrowed(name == "get_mut")),
+                            ),
+                            true,
+                        ))
+                    }
+                    idx if self.position(file, facts, idx, depth, budget) => (),
+                    _ => return None,
+                }
             }
-            if matches!(
-                held,
-                Val::Held(Holder::Many(_), _) | Val::Composite(Shape::Array | Shape::Slice, _)
-            ) && matches!(&**name, "get" | "get_mut")
-            {
-                return Some((
-                    Val::Held(Holder::Maybe("Option"), Box::new(held.clone())),
-                    true,
-                ));
-            }
-            return Some((self.returned(ty, name, false)?, true));
+            return Some((result, true));
         }
-        while let Val::Held(Holder::Pointer(_), held) = ty {
+        let (base, borrow) = ty.receiver();
+        ty = base;
+        while let Val::Held(Holder::Pointer { .. }, held) = ty {
             ty = held.unborrow();
         }
+        if matches!(step, Step::Element | Step::IntoIter(_)) {
+            if let Step::IntoIter(i) = step {
+                if !facts.places.is_standard(*i) {
+                    return None;
+                }
+                let iter = if ty.iterator_item().is_some() {
+                    if borrow == Some(true) {
+                        ty.borrowed(true)
+                    } else {
+                        ty
+                    }
+                } else {
+                    ty.collection_iterator(borrow, false)?
+                };
+                return Some((iter, true));
+            }
+            return Some((ty.iteration_item(borrow)?, true));
+        }
+        if let Step::Binding { part, implicit } = step {
+            let value = match (part, ty.projection()) {
+                (Part::Tuple(i), Val::Composite(Shape::Tuple, fields)) => fields.get(*i)?.clone(),
+                (Part::Payload(expected), Val::Held(Holder::Maybe(holder), item))
+                    if *expected == holder =>
+                {
+                    *item
+                }
+                _ => return None,
+            };
+            let bound = match borrow {
+                Some(mutable) if *implicit => value.borrowed(mutable),
+                _ => value,
+            };
+            return Some((bound, matches!(part, Part::Payload(_))));
+        }
         match (step, ty.projection()) {
+            (Step::Field(name), Val::Composite(Shape::Tuple, fields)) => {
+                Some((fields.get(name.parse::<usize>().ok()?)?.clone(), false))
+            }
             (Step::Field(name), Val::Type(at, arguments)) => {
                 let facts = (self.facts)(self.path(at.0))?;
                 let end = self.symbol(at).source_end_byte;
@@ -2745,7 +3571,7 @@ impl<'r> Resolver<'r> {
                 let field = self.value(at.0, &facts, field);
                 Some((substitute(&field, &given).within_limit(), false))
             }
-            (Step::Element, Val::Held(Holder::Many(_), held))
+            (Step::Index(_), Val::Held(Holder::Many("[]" | "Vec" | "VecDeque"), held))
             | (Step::Unwrap, Val::Held(Holder::Maybe(_), held)) => Some((*held, true)),
             _ => None,
         }
@@ -2753,28 +3579,112 @@ impl<'r> Resolver<'r> {
 
     // The type of the result of calling `name` on a value, or of a type
     // before `::` for a path.
-    fn returned(&self, mut ty: Val, name: &str, path: bool) -> Option<Val> {
-        const SAME: &[&str] = &[
-            "as_deref",
-            "as_deref_mut",
-            "as_mut",
-            "as_ref",
-            "clone",
-            "cloned",
-            "take",
-        ];
-        let mut dereferenced = false;
-        while let Val::Held(Holder::Pointer(pointer), held) = ty {
-            if SAME.contains(&name) {
-                let ty = Val::Held(Holder::Pointer(pointer), held);
-                // A reference to what the pointer holds.
-                return Some(match name {
-                    "as_ref" | "as_mut" if pointer != "Pin" => {
-                        Val::Held(Holder::Pointer(DEREF), Box::new(ty))
+    fn returned(
+        &self,
+        file: u32,
+        mut ty: Val,
+        name: &str,
+        path: bool,
+        visible: Option<&IteratorScope>,
+        as_index: bool,
+        legacy_array: bool,
+    ) -> Option<Val> {
+        let traits = self.traits();
+        let competitors = traits
+            .competitors
+            .get(name)
+            .zip(visible)
+            .map(|(patterns, scope)| (patterns, scope, ty.clone()));
+        // Every assumed method result, including intermediate adapters,
+        // must first win lookup at its actual adjusted receiver.
+        let selected = |ty: &Val, takes: Takes, trait_method: bool| {
+            if let Some((patterns, visible, receiver)) = &competitors {
+                let candidates =
+                    receiver.method_candidates(ty, name, legacy_array, takes, trait_method);
+                let mut budget = MAX_TRAITS;
+                for (id, pattern) in *patterns {
+                    let available = |ty: &TypeRef| {
+                        self.type_symbol(file, ty)
+                            .and_then(|at| traits.by_symbol.get(&at))
+                            == Some(id)
+                    };
+                    if !visible.incomplete
+                        && !visible.names.iter().any(available)
+                        && !visible.globs.iter().any(|module| {
+                            let at = traits.all[*id].at;
+                            available(&TypeRef::Elsewhere {
+                                name: self.symbol(at).name.clone(),
+                                module: module.clone(),
+                                exact: true,
+                            })
+                        })
+                    {
+                        continue;
                     }
-                    _ => ty,
-                });
+                    if candidates.iter().any(|candidate| {
+                        self.match_value(pattern, candidate, &mut Bindings::default(), &mut budget)
+                            != Fit::No
+                    }) {
+                        return None;
+                    }
+                }
             }
+            Some(())
+        };
+        // A method returns a real borrow of the target. Only an explicit
+        // dereference at a dispatch site needs the original pointer layer.
+        let access = |owner: &Val, mutable: bool, inherent: bool| {
+            selected(
+                owner,
+                if mutable { Takes::Mut } else { Takes::Shared },
+                !inherent,
+            )?;
+            Some(owner.deref_target(mutable)?.borrowed(mutable))
+        };
+        let (base, borrow) = ty.receiver();
+        ty = base;
+        let mut dereferenced = false;
+        while let Val::Held(
+            holder @ Holder::Pointer {
+                name: pointer,
+                standard,
+            },
+            ref held,
+        ) = ty
+        {
+            match name {
+                "clone" if matches!(pointer, "Box" | "Rc" | "Arc" | "Pin") => {
+                    selected(&ty, Takes::Shared, true)?;
+                    return Some(ty);
+                }
+                "as_ref" | "as_mut" if matches!(pointer, "Box" | "Rc" | "Arc" | "Pin") => {
+                    let reference = access(&ty, name == "as_mut", pointer == "Pin")?;
+                    return Some(if pointer == "Pin" {
+                        Val::Held(holder, Box::new(reference))
+                    } else {
+                        reference
+                    });
+                }
+                "get_ref" | "get_mut" | "into_ref" if pointer == "Pin" && standard => {
+                    let Val::Composite(Shape::Reference { mutable }, _) = held.as_ref() else {
+                        return None;
+                    };
+                    if *mutable != (name != "get_ref") {
+                        return None;
+                    }
+                    selected(&ty, Takes::Value, false)?;
+                    return Some(if name == "into_ref" {
+                        Val::Held(holder, Box::new(ty.deref_target(false)?.borrowed(false)))
+                    } else {
+                        (**held).clone()
+                    });
+                }
+                "deref" | "deref_mut" if standard => {
+                    return access(&ty, name == "deref_mut", false)
+                }
+                _ => {}
+            }
+            let Val::Held(_, held) = ty else { return None };
             dereferenced |= pointer == DEREF;
             let bounds = matches!(*held, Val::Bounds { .. });
             if !(bounds && dereferenced) && self.pointer_method(pointer, &held, name).is_some() {
@@ -2782,33 +3692,191 @@ impl<'r> Resolver<'r> {
             }
             ty = held.unborrow();
         }
-        let traits = self.traits();
-        let ty = ty.projection();
-        let (method, given) = match &ty {
-            Val::Held(holder, held) => {
-                let held = || (**held).clone();
-                let some = |v| Some(Val::Held(Holder::Maybe("Option"), Box::new(v)));
-                return match (holder, name) {
-                    (Holder::Maybe(_) | Holder::Many(_), _) if SAME.contains(&name) => Some(ty),
-                    (Holder::Maybe(_), "expect" | "unwrap" | "unwrap_or" | "unwrap_or_else") => {
-                        Some(held())
+        if ty.collection() == Some("Vec") {
+            match name {
+                "as_slice" | "as_mut_slice" => return access(&ty, name == "as_mut_slice", true),
+                "deref" | "deref_mut" => return access(&ty, name == "deref_mut", false),
+                _ => {}
+            }
+        }
+        let some = |v| Val::Held(Holder::Maybe("Option"), Box::new(v));
+        if let (true, Val::Primitive(owner, _)) = (as_index, &ty) {
+            if let Some(result) = integer_method(owner, name) {
+                selected(&ty, Takes::Value, false)?;
+                return Some(match result {
+                    IntegerResult::Same => ty,
+                    IntegerResult::Checked => some(ty),
+                    IntegerResult::Overflowing => Val::Composite(
+                        Shape::Tuple,
+                        vec![ty, Val::Primitive("bool".into(), Vec::new())].into(),
+                    ),
+                    IntegerResult::Count => Val::Primitive("u32".into(), Vec::new()),
+                    IntegerResult::CheckedCount => some(Val::Primitive("u32".into(), Vec::new())),
+                    IntegerResult::Unsigned => {
+                        Val::Primitive(format!("u{}", &owner[1..]), Vec::new())
                     }
-                    (Holder::Maybe(_), "ok" | "ok_or" | "ok_or_else") => Some(ty),
-                    (Holder::Many(_), "drain" | "into_iter" | "iter" | "iter_mut" | "rev") => {
-                        Some(ty)
+                    IntegerResult::Signed => {
+                        Val::Primitive(format!("i{}", &owner[1..]), Vec::new())
                     }
-                    (
-                        Holder::Many(_),
-                        "first" | "first_mut" | "get" | "get_mut" | "last" | "last_mut" | "next"
-                        | "pop" | "pop_back" | "pop_front",
-                    ) => some(held()),
-                    (Holder::Many(_), "remove" | "swap_remove") => Some(held()),
-                    (Holder::Cell, "borrow" | "borrow_mut" | "get_mut" | "into_inner") => {
-                        Some(held())
+                });
+            }
+        }
+        // String owns len; select it before considering methods on str.
+        if ty.is_string() || matches!(&ty, Val::Primitive(kind, _) if kind == "str") {
+            match name {
+                "len" => {
+                    selected(&ty, Takes::Shared, false)?;
+                    return Some(Val::Primitive("usize".into(), Vec::new()));
+                }
+                "as_str" | "as_mut_str" if ty.is_string() => {
+                    return access(&ty, name == "as_mut_str", true)
+                }
+                "deref" | "deref_mut" if ty.is_string() => {
+                    return access(&ty, name == "deref_mut", false)
+                }
+                _ => {}
+            }
+        }
+        if let Some(item) = ty.iterator_item() {
+            // Iterator is implemented for &mut I as well as I. Consuming
+            // adapters keep that reference as part of their concrete type.
+            let iter = if borrow == Some(true) {
+                ty.clone().borrowed(true)
+            } else {
+                ty.clone()
+            };
+            let adapter =
+                |kind: &str| Val::Foreign(format!("std::iter::{kind}"), vec![iter.clone()].into());
+            let (takes, result) = match name {
+                "next" => (Takes::Mut, some(item)),
+                "last" => (Takes::Value, some(item)),
+                "by_ref" => (Takes::Mut, ty.clone().borrowed(true)),
+                "clone" => (Takes::Shared, ty.clone()),
+                "into_iter" => (Takes::Value, iter.clone()),
+                "len" => (Takes::Shared, Val::Primitive("usize".into(), Vec::new())),
+                "rev" => (Takes::Value, adapter("Rev")),
+                "take" => (Takes::Value, adapter("Take")),
+                "enumerate" => (Takes::Value, adapter("Enumerate")),
+                "copied" => (Takes::Value, adapter("Copied")),
+                "cloned" => (Takes::Value, adapter("Cloned")),
+                _ => return None,
+            };
+            selected(if takes == Takes::Value { &iter } else { &ty }, takes, true)?;
+            return Some(result);
+        }
+        if let (Some(kind), Some((takes, owners))) = (ty.collection(), collection_method(name)) {
+            if !owners.is_empty()
+                && !owners.contains(&kind)
+                && !(kind == "Vec" && owners.contains(&"[]"))
+            {
+                return None;
+            }
+            selected(&ty, takes, name == "into_iter")?;
+            if matches!(name, "iter" | "iter_mut" | "into_iter" | "drain") {
+                let mode = match name {
+                    "iter" => Some(false),
+                    "iter_mut" => Some(true),
+                    "into_iter" if legacy_array || !ty.into_iter_receiver(&ty) => {
+                        Some(borrow.unwrap_or(false))
                     }
-                    (Holder::Lock(_), "lock" | "read" | "write") => some(held()),
+                    "into_iter" => borrow,
                     _ => None,
                 };
+                return ty.collection_iterator(mode, name == "drain");
+            }
+            let Val::Held(_, item) = ty.projection() else {
+                return None;
+            };
+            return Some(match name {
+                "len" => Val::Primitive("usize".into(), Vec::new()),
+                "remove" | "swap_remove" => *item,
+                "pop" | "pop_back" | "pop_front" => some(*item),
+                _ => some(item.borrowed(takes == Takes::Mut)),
+            });
+        }
+        let (method, given) = match &ty {
+            Val::Held(..) | Val::Composite(Shape::Wrapper(_) | Shape::Array | Shape::Slice, _) => {
+                let Val::Held(holder, held) = ty.clone().projection() else {
+                    return None;
+                };
+                // Guards dereference to the item, but are not themselves
+                // usable as indices. Keep their identity through unwrap.
+                let guard = |name| {
+                    Val::Held(
+                        Holder::Pointer {
+                            name,
+                            standard: true,
+                        },
+                        held.clone(),
+                    )
+                };
+                let (takes, trait_method, result) = match (holder, name) {
+                    (_, "clone") => (Takes::Shared, true, ty.clone()),
+                    (Holder::Many("Vec" | "[]"), "as_ref" | "as_mut") => {
+                        let mutable = name == "as_mut";
+                        (
+                            if mutable { Takes::Mut } else { Takes::Shared },
+                            true,
+                            ty.clone().range_slice()?.borrowed(mutable),
+                        )
+                    }
+                    (Holder::Maybe(_), "as_ref" | "as_mut" | "as_deref" | "as_deref_mut") => {
+                        let mutable = matches!(name, "as_mut" | "as_deref_mut");
+                        let item = if matches!(name, "as_deref" | "as_deref_mut") {
+                            held.deref_target(mutable)?
+                        } else {
+                            *held
+                        };
+                        (
+                            if mutable { Takes::Mut } else { Takes::Shared },
+                            false,
+                            Val::Held(holder, Box::new(item.borrowed(mutable))),
+                        )
+                    }
+                    (Holder::Maybe(_), "copied" | "cloned") => {
+                        let Val::Composite(Shape::Reference { .. }, items) = *held else {
+                            return None;
+                        };
+                        (
+                            Takes::Value,
+                            false,
+                            Val::Held(holder, Box::new(items.first()?.clone())),
+                        )
+                    }
+                    (Holder::Maybe("Option"), "take") => (Takes::Mut, false, ty.clone()),
+                    (Holder::Maybe(_), "expect" | "unwrap" | "unwrap_or" | "unwrap_or_else") => {
+                        (Takes::Value, false, *held)
+                    }
+                    (Holder::Maybe("Result"), "ok") => (Takes::Value, false, some(*held)),
+                    (Holder::Maybe("Option"), "ok_or" | "ok_or_else") => (
+                        Takes::Value,
+                        false,
+                        Val::Composite(
+                            Shape::Wrapper(Holder::Maybe("Result")),
+                            vec![*held, Val::Unknown].into(),
+                        ),
+                    ),
+                    (Holder::Cell, "borrow") => (Takes::Shared, false, guard("Ref")),
+                    (Holder::Cell, "borrow_mut") => (Takes::Shared, false, guard("RefMut")),
+                    (Holder::Cell, "get_mut") => (Takes::Mut, false, held.borrowed(true)),
+                    (Holder::Cell, "into_inner") => (Takes::Value, false, *held),
+                    (Holder::Lock("Mutex"), "lock")
+                    | (Holder::Lock("RwLock"), "read" | "write") => {
+                        let guard = guard(match name {
+                            "lock" => "MutexGuard",
+                            "read" => "RwLockReadGuard",
+                            _ => "RwLockWriteGuard",
+                        });
+                        (
+                            Takes::Shared,
+                            false,
+                            Val::Held(Holder::Maybe("Result"), Box::new(guard)),
+                        )
+                    }
+                    _ => return None,
+                };
+                selected(&ty, takes, trait_method)?;
+                return Some(result);
             }
             Val::Type(at, arguments) => {
                 // An associated function is reached through a path alone.
@@ -2863,16 +3931,33 @@ impl<'r> Resolver<'r> {
     }
 }
 
+fn guard_pointer(name: &str) -> bool {
+    matches!(
+        name,
+        "Ref" | "RefMut" | "MutexGuard" | "RwLockReadGuard" | "RwLockWriteGuard"
+    )
+}
+
 // Whether a smart pointer itself has a method of the name, which a call on it
 // runs before one of the value it holds. `Rc::get_mut(&mut x)` and the like
 // are no methods.
 fn pointer_answers(pointer: &str, name: &str) -> bool {
+    // Guards forward ordinary methods such as clone and eq to the
+    // protected value. Keep the guard's own and blanket implementations.
+    if guard_pointer(pointer) {
+        return match name {
+            "deref_mut" => !matches!(pointer, "Ref" | "RwLockReadGuard"),
+            "deref" | "fmt" | "to_string" | "type_id" | "borrow" | "borrow_mut" | "into"
+            | "try_into" => true,
+            _ => false,
+        };
+    }
     let holds = match name {
         "get_mut" | "get_ref" | "into_ref" | "set" => pointer == "Pin",
         "as_mut" | "deref_mut" => matches!(pointer, "Box" | "Pin"),
         "borrow_mut" => pointer == "Box",
         "as_ptr" => false,
-        _ => pointer != DEREF,
+        _ => matches!(pointer, "Box" | "Rc" | "Arc" | "Pin"),
     };
     holds && full_calls::rust_pointer_method(name)
 }
@@ -2899,13 +3984,6 @@ fn collect_bindings(
         ) => {
             given.insert(name.clone(), value.clone());
         }
-        (Val::Composite(x, left), Val::Composite(y, right))
-            if x == y && left.len() == right.len() =>
-        {
-            for (p, v) in left.iter().zip(right.iter()) {
-                collect_bindings(p, v, given, budget);
-            }
-        }
         (Val::Foreign(a, left), Val::Foreign(b, right)) if a == b => {
             for (p, v) in left.iter().zip(right.iter()) {
                 collect_bindings(p, v, given, budget);
@@ -2916,10 +3994,13 @@ fn collect_bindings(
                 collect_bindings(p, v, given, budget);
             }
         }
-        (Val::Held(a, left), Val::Held(b, right)) if a == b => {
-            collect_bindings(left, right, given, budget)
+        _ => {
+            if let Some((left, right)) = pattern.matching_parts(other) {
+                for (p, v) in left.iter().zip(right.iter()) {
+                    collect_bindings(p, v, given, budget);
+                }
+            }
         }
-        _ => {}
     }
 }
 
@@ -2997,6 +4078,10 @@ fn substitute(ty: &Val, given: &HashMap<String, Val>) -> Val {
             },
             Some(other) => other.clone(),
         },
+        Val::Composite(Shape::Wrapper(h), items) => Val::wrapper(
+            *h,
+            items.iter().map(|item| substitute(item, given)).collect(),
+        ),
         Val::Composite(shape, items) => Val::Composite(
             *shape,
             items.iter().map(|item| substitute(item, given)).collect(),

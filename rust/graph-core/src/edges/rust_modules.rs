@@ -2,10 +2,15 @@
 // its module. Workspaces may contain many crates with identical module names.
 use super::*;
 
+#[path = "../next/lang/rust/editions.rs"]
+mod editions;
+use editions::{workspace, Edition};
+
 #[derive(Default)]
 pub(in crate::edges) struct Registry {
     crates: HashSet<String>,
     roots: Vec<(String, String)>,
+    editions: std::collections::BTreeMap<String, Edition>,
     default_crate: String,
     modules: HashMap<String, usize>,
     aliases: HashMap<String, String>,
@@ -75,6 +80,8 @@ fn crate_name(name: &str) -> String {
 
 #[derive(Default)]
 struct Manifest {
+    edition: Edition,
+    workspace_edition: Option<Edition>,
     package: String,
     lib: String,
     // The [lib] name, the name code uses for the library when it differs.
@@ -101,6 +108,9 @@ struct Manifest {
 fn manifest(content: &str) -> Manifest {
     let mut section = "";
     let mut m = Manifest::default();
+    if let Ok(table) = toml::de::DeTable::parse(content) {
+        m.read_editions(table.get_ref());
+    }
     let mut target: Option<(String, String)> = None;
     let flush = |m: &mut Manifest, section: &str, target: &mut Option<(String, String)>| {
         let Some((name, path)) = target.take() else {
@@ -586,17 +596,8 @@ impl Registry {
         // A member inherits a renamed key from the nearest enclosing
         // workspace manifest that declares it.
         let workspace_rename = |dir: &str, name: &str| {
-            manifests
-                .iter()
-                .filter(|(path, m)| {
-                    let root = directory(path);
-                    !m.workspace_renames.is_empty()
-                        && (root.is_empty()
-                            || dir == root
-                            || dir.strip_prefix(root).is_some_and(|r| r.starts_with('/')))
-                })
-                .max_by_key(|(path, _)| path.len())
-                .and_then(|(_, m)| m.workspace_renames.get(name).cloned())
+            workspace(&manifests, dir, |m| !m.workspace_renames.is_empty())
+                .and_then(|m| m.workspace_renames.get(name).cloned())
         };
         for (path, m) in &manifests {
             let Manifest {
@@ -613,6 +614,12 @@ impl Registry {
                 continue;
             }
             let dir = directory(path);
+            let edition = match m.edition {
+                Edition::Inherit => workspace(&manifests, dir, |m| m.workspace_edition.is_some())
+                    .and_then(|m| m.workspace_edition)
+                    .unwrap_or_default(),
+                edition => edition,
+            };
             let mut renames = renames.clone();
             for name in inherited {
                 if let Some(real) = workspace_rename(dir, name) {
@@ -647,7 +654,9 @@ impl Registry {
                 });
             }
             for path in paths {
-                declared.push((package.clone(), clean(dir, path)));
+                let path = clean(dir, path);
+                this.record_edition(path.clone(), edition);
+                declared.push((package.clone(), path));
             }
             this.packages.push(dir.to_owned());
             packages.insert(dir.to_owned(), package.clone());
@@ -662,6 +671,8 @@ impl Registry {
                     .or_default()
                     .push(package.clone());
             }
+            this.record_edition(dir.to_owned(), edition);
+            this.record_edition(format!("{root}/"), edition);
             this.roots.push((format!("{root}/"), package.clone()));
         }
         // One pass finds tests/name/main.rs targets of every package.

@@ -131,7 +131,12 @@ impl<'a> Calls<'a> {
                 Through::Parameter => Source::Parameter.receiver_call(),
                 Through::Local => Source::Local.receiver_call(),
                 Through::Field => (0.81, "method call resolved from declared receiver type"),
-                Through::Result | Through::Element => Source::Factory.receiver_call(),
+                Through::Factory { assigned: false } => {
+                    (0.78, "method call resolved via returned receiver type")
+                }
+                Through::Factory { assigned: true } | Through::Result | Through::Element => {
+                    Source::Factory.receiver_call()
+                }
                 Through::Path | Through::Named => {
                     (0.82, "static method call resolved to the named type")
                 }
