@@ -6966,7 +6966,7 @@ fn unknown_slot(v: &[Box<dyn Tick>]) { v[unknown()].tick(); }
 }
 
 #[test]
-fn rust_loop_last_position_tracks_the_indexed_place() {
+fn rust_loop_lengths_are_positions_independent_of_bounds() {
     let lib = b"
 pub trait Tick {fn tick(&self);}
 pub struct Store {items: Vec<Box<dyn Tick>>, more: Vec<Box<dyn Tick>>}
@@ -7006,6 +7006,7 @@ pub fn explicit(xs:&[Box<dyn Tick>],ys:&[Box<dyn Tick>]){let n:usize=ys.len();xs
         .filter(|(_, to)| to.starts_with("Tick.tick@"))
         .map(|(from, _)| from.as_str())
         .collect();
+    // The compiler selects Tick.tick even if the index may be out of bounds.
     assert_eq!(
         found,
         [
@@ -7016,15 +7017,88 @@ pub fn explicit(xs:&[Box<dyn Tick>],ys:&[Box<dyn Tick>]){let n:usize=ys.len();xs
             "Store.named",
             "Store.ordinary",
             "Store.parens",
+            "Store.replaced",
             "Store.saved",
+            "Store.stale",
+            "Store.wrong",
+            "changed",
             "deref",
+            "diff",
+            "diffrow",
             "explicit",
             "literal",
             "local",
             "nested",
+            "new_row",
+            "other",
             "pair",
             "range",
-            "row"
+            "rebind",
+            "row",
+            "shadow"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_index_types_survive_writes_and_nested_lookups() {
+    let lib = b"
+pub trait Tick { fn tick(&self); }
+struct Table { slots: Vec<usize>, rows: Vec<Vec<usize>>, items: Vec<Box<dyn Tick>> }
+impl Table {
+    fn field(&self) { self.items[self.slots[0]].tick(); }
+    fn row(&self) { self.items.get(self.rows[0][1]).unwrap().tick(); }
+}
+fn increment(xs: &[Box<dyn Tick>]) { let mut i = 0; i += 1; xs[i].tick(); }
+fn best(xs: &[Box<dyn Tick>], c: bool) {
+    let mut best = 0;
+    for j in 1..xs.len() { if c { best = j; } }
+    xs[best].tick();
+}
+fn nested(xs: &[Box<dyn Tick>], positions: &[usize]) { xs[positions[0]].tick(); }
+fn saved(xs: &[Box<dyn Tick>], p: &[usize]) { let q = p; let mut i = q[0]; i += 1; xs[i].tick(); }
+fn mutable(xs: &mut [Box<dyn Tick>], p: &[usize]) { xs.get_mut(p[0]).unwrap().tick(); }
+fn via_get(xs: &[Box<dyn Tick>], p: &[usize]) { xs[*p.get(0).unwrap()].tick(); }
+fn offsets() -> Vec<usize> { vec![0] }
+fn factory(xs: &[Box<dyn Tick>]) { xs[offsets()[0]].tick(); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+fn shadow(xs: &[Box<dyn Tick>], p: &[usize]) { let i = p[0]; let i = ..; xs[i].tick(); }
+fn ranges(xs: &[Box<dyn Tick>], p: &[std::ops::RangeFull]) { xs[p[0]].tick(); }
+struct Custom;
+impl Custom { fn len(&self) -> std::ops::RangeFull { .. } }
+impl std::ops::Index<usize> for Custom {
+    type Output = std::ops::RangeFull;
+    fn index(&self, _: usize) -> &Self::Output { &(..) }
+}
+fn custom(xs: &[Box<dyn Tick>], p: Custom) { xs[p[0]].tick(); }
+fn misleading(xs: &[Box<dyn Tick>], p: Custom) { xs[p.len()].tick(); }
+mod alternate {
+    pub trait Span { fn len(&self) -> std::ops::RangeFull; }
+    impl Span for [usize; 2] { fn len(&self) -> std::ops::RangeFull { .. } }
+}
+fn masked(xs: &[Box<dyn Tick>], p: [usize; 2]) { use alternate::Span as _; xs[p.len()].tick(); }
+fn standard(xs: &[Box<dyn Tick>], p: [usize; 2]) { xs[p.len()-1].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "Table.field",
+            "Table.row",
+            "best",
+            "factory",
+            "increment",
+            "mutable",
+            "nested",
+            "saved",
+            "standard",
+            "via_get"
         ]
     );
 }

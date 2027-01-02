@@ -342,13 +342,16 @@ impl Val {
     // Rust tries each dereference, then shared and mutable borrows of it.
     // Stop before an inherent method's receiver: it wins a tie. IntoIterator
     // is itself a trait, so another method at that receiver can conflict.
-    fn iterator_candidates(&self, collection: &Self, name: &str) -> Vec<Self> {
+    fn collection_candidates(&self, collection: &Self, name: &str) -> Vec<Self> {
         if name == "into_iter" {
             return vec![self.clone()];
         }
         let standard = match collection {
-            Self::Held(Holder::Many("Vec"), item) => {
+            Self::Held(Holder::Many("Vec"), item) if name != "len" => {
                 Self::Composite(Shape::Slice, vec![(**item).clone()].into())
+            }
+            Self::Composite(Shape::Wrapper(Holder::Many("Vec")), _) if name == "len" => {
+                collection.clone()
             }
             Self::Composite(Shape::Array | Shape::Wrapper(Holder::Many("Vec")), items) => {
                 let Some(item) = items.first() else {
@@ -1577,7 +1580,7 @@ impl<'r> Resolver<'r> {
                             .iter()
                             .filter(|(name, _)| !methods.contains_key(*name));
                         for (name, &method) in methods.iter().chain(defaults) {
-                            if matches!(name.as_str(), "iter" | "iter_mut" | "into_iter")
+                            if matches!(name.as_str(), "iter" | "iter_mut" | "into_iter" | "len")
                                 && out.receiver(method) != Some(false)
                             {
                                 // Match the method's receiver, including references
@@ -2766,7 +2769,10 @@ impl<'r> Resolver<'r> {
         value: &Value,
         depth: u32,
     ) -> Option<(Val, Through)> {
-        let (ty, through) = self.receiver_value(file, facts, value, depth)?;
+        // Nested index operands share a work budget across both sides
+        // of arithmetic expressions and all aliases.
+        let mut budget = MAX_PARTS;
+        let (ty, through) = self.receiver_value(file, facts, value, depth, &mut budget)?;
         Some((ty.unborrow(), through))
     }
 
@@ -2777,7 +2783,9 @@ impl<'r> Resolver<'r> {
         facts: &Facts,
         value: &Value,
         depth: u32,
+        budget: &mut usize,
     ) -> Option<(Val, Through)> {
+        *budget = budget.checked_sub(1)?;
         if depth > MAX_BINDINGS {
             return None;
         }
@@ -2798,7 +2806,7 @@ impl<'r> Resolver<'r> {
                 ((*result).clone(), through)
             }
             Origin::Type(index) => ((*self.value(file, facts, index)).clone(), Through::Local),
-            Origin::Value(value) => self.receiver_value(file, facts, value, depth + 1)?,
+            Origin::Value(value) => self.receiver_value(file, facts, value, depth + 1, budget)?,
         };
         for (pos, step) in value.steps.iter().enumerate() {
             if let Step::Borrow { mutable } = step {
@@ -2830,7 +2838,7 @@ impl<'r> Resolver<'r> {
                 );
                 match facts.places.index(*i) {
                     Index::Range => continue,
-                    idx if deque || self.position(file, facts, idx, depth) => (),
+                    idx if deque || self.position(file, facts, idx, depth, budget) => (),
                     _ => return None,
                 }
             }
@@ -2857,7 +2865,7 @@ impl<'r> Resolver<'r> {
             let element = matches!(step, Step::Element | Step::Index(_))
                 || matches!(ty, Val::Composite(Shape::Array | Shape::Slice, _))
                 || through == Through::Element && matches!(ty, Val::Held(Holder::Maybe(_), _));
-            let (next, result) = self.step(file, facts, ty, step, depth)?;
+            let (next, result) = self.step(file, facts, ty, step, depth, budget)?;
             ty = next;
             through = if element {
                 Through::Element
@@ -2872,15 +2880,22 @@ impl<'r> Resolver<'r> {
 
     // Resolve projected index operands with the same field types,
     // tuple slots and substitutions used for ordinary method receivers.
-    fn position(&self, file: u32, facts: &Facts, index: &Index, depth: u32) -> bool {
+    fn position(
+        &self,
+        file: u32,
+        facts: &Facts,
+        index: &Index,
+        depth: u32,
+        budget: &mut usize,
+    ) -> bool {
         match index {
             Index::Position => true,
             Index::Place(value) => {
-                matches!(self.evaluate(file, facts, value, depth + 1), Some((Val::Primitive(name, _), _)) if name == "usize")
+                matches!(self.receiver_value(file, facts, value, depth + 1,budget).map(|(ty,_)|ty.unborrow()), Some(Val::Primitive(name, _)) if name == "usize")
             }
             Index::Arithmetic(operands) => operands
                 .iter()
-                .all(|i| self.position(file, facts, i, depth)),
+                .all(|i| self.position(file, facts, i, depth, budget)),
             _ => false,
         }
     }
@@ -2893,6 +2908,7 @@ impl<'r> Resolver<'r> {
         mut ty: Val,
         step: &Step,
         depth: u32,
+        budget: &mut usize,
     ) -> Option<(Val, bool)> {
         if let Step::Call(name, scope) = step {
             let visible = facts.places.iterator_scopes.get(scope);
@@ -2922,7 +2938,7 @@ impl<'r> Resolver<'r> {
                             true,
                         ))
                     }
-                    idx if self.position(file, facts, idx, depth) => (),
+                    idx if self.position(file, facts, idx, depth, budget) => (),
                     _ => return None,
                 }
             }
@@ -3007,7 +3023,7 @@ impl<'r> Resolver<'r> {
                 return None;
             }
             if let Some((patterns, visible, receiver)) = competitors {
-                let candidates = receiver.iterator_candidates(&ty, name);
+                let candidates = receiver.collection_candidates(&ty, name);
                 let mut budget = MAX_TRAITS;
                 for (id, pattern) in patterns {
                     let available = |ty: &TypeRef| {
@@ -3047,6 +3063,7 @@ impl<'r> Resolver<'r> {
                         Some(held())
                     }
                     (Holder::Maybe(_), "ok" | "ok_or" | "ok_or_else") => Some(ty),
+                    (Holder::Many(_), "len") => Some(Val::Primitive("usize".into(), Vec::new())),
                     (Holder::Many(_), "drain" | "into_iter" | "iter" | "iter_mut" | "rev") => {
                         Some(ty)
                     }

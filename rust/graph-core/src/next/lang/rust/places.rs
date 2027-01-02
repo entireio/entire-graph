@@ -103,113 +103,6 @@ pub(crate) enum Ty {
     Unknown,
 }
 
-impl Ty {
-    fn unborrowed(&self) -> &Self {
-        let mut ty = self;
-        while let Self::Composite(Shape::Reference { .. }, items) = ty {
-            let Some(inner) = items.first() else { break };
-            ty = inner;
-        }
-        ty
-    }
-}
-
-/// A length proves a position only for the same collection. Keep the
-/// projection and the use sites until local shadowing has been resolved.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Sequence {
-    at: usize,
-    path: Vec<Part>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Part {
-    Name(String, usize),
-    Local(usize),
-    This,
-    Field(String),
-    Slot(String),
-}
-
-impl Sequence {
-    fn read(mut n: Node, src: &[u8]) -> Option<Self> {
-        let at = n.start();
-        let mut path = Vec::new();
-        for _ in 0..4 * MAX_STEPS {
-            n = match n.ty() {
-                b"reference_expression" => n.field(b"value")?,
-                b"parenthesized_expression" => n.children().into_iter().next()?,
-                b"unary_expression" if n.all_children().iter().any(|c| c.ty() == b"*") => {
-                    n.children().into_iter().next()?
-                }
-                b"field_expression" => {
-                    path.push(Part::Field(text(n.field(b"field")?, src)?));
-                    n.field(b"value")?
-                }
-                b"index_expression" => {
-                    let nodes = n.children();
-                    let [base, slot] = nodes.as_slice() else {
-                        return None;
-                    };
-                    path.push(match slot.ty() {
-                        b"identifier" => Part::Name(text(*slot, src)?, slot.start()),
-                        b"integer_literal" => Part::Slot(literal(*slot, src)?),
-                        _ => return None,
-                    });
-                    *base
-                }
-                b"identifier" | b"self" => {
-                    path.push(if n.ty() == b"self" {
-                        Part::This
-                    } else {
-                        Part::Name(text(n, src)?, n.start())
-                    });
-                    path.reverse();
-                    return Some(Self { at, path });
-                }
-                _ => return None,
-            }
-        }
-        None
-    }
-
-    fn key(
-        &self,
-        places: &Places,
-        find: &impl Fn(&str, usize) -> Option<usize>,
-        budget: &mut usize,
-    ) -> Option<Vec<Part>> {
-        let mut key = Vec::new();
-        for part in &self.path {
-            *budget = budget.checked_sub(1)?;
-            if let Part::Name(name, at) = part {
-                let i = find(name, *at)?;
-                let local = &places.locals[i];
-                if key.is_empty() && !local.parameter {
-                    if let Some(alias) = places.aliases.get(&local.span.start) {
-                        if places.written(i, local.span.start, *at, find) {
-                            return None;
-                        }
-                        key = alias.key(places, find, budget)?;
-                        continue;
-                    }
-                }
-                key.push(Part::Local(i));
-            } else {
-                key.push(part.clone());
-            }
-        }
-        Some(key)
-    }
-}
-
-#[derive(Debug)]
-struct Subscript {
-    index: Index,
-    function: Option<usize>,
-    receiver: Option<Sequence>,
-}
-
 /// A position selects an element. A range selects a slice. Resolve
 /// names after the nearest binding at each use is known.
 #[derive(Clone, Debug, PartialEq)]
@@ -219,7 +112,6 @@ pub(crate) enum Index {
     Name(String, usize, usize),
     Call(String, usize, usize),
     Arithmetic(Box<[Index; 2]>),
-    Length(Sequence),
     Project(Box<Index>, Step),
     Place(Box<Value>),
     Unknown,
@@ -235,15 +127,28 @@ enum IndexItem {
 }
 
 impl Index {
-    fn read(n: Node, src: &[u8], cx: &Context, depth: u32) -> Self {
+    fn read(places: &mut Places, n: Node, src: &[u8], cx: &Context, depth: u32) -> Self {
         if depth >= TYPE_DEPTH {
             return Self::Unknown;
         }
         let scope = cx.scope;
-        let child = |node| Self::read(node, src, cx, depth + 1);
+        let mut child = |node| Self::read(places, node, src, cx, depth + 1);
         match n.ty() {
             b"parenthesized_expression" => {
                 n.children().into_iter().next().map_or(Self::Unknown, child)
+            }
+            b"reference_expression" => n.field(b"value").map_or(Self::Unknown, |base| {
+                let mutable = n.children().iter().any(|c| c.ty() == b"mutable_specifier");
+                Self::Project(Box::new(child(base)), Step::Borrow { mutable })
+            }),
+            b"index_expression" => {
+                let parts = n.children();
+                let [base, slot] = parts.as_slice() else {
+                    return Self::Unknown;
+                };
+                let base = child(*base);
+                let index = child(*slot);
+                Self::Project(Box::new(base), Step::Index(places.save_index(index, cx)))
             }
             b"self" => cx
                 .around
@@ -288,16 +193,28 @@ impl Index {
                 Some(f) if f.ty() == b"identifier" => {
                     text(f, src).map_or(Self::Unknown, |name| Self::Call(name, f.start(), scope))
                 }
-                Some(f)
-                    if f.ty() == b"field_expression"
-                        && f.field(b"field").and_then(|n| text(n, src)).as_deref()
-                            == Some("len")
-                        && n.field(b"arguments")
-                            .is_some_and(|a| a.children().is_empty()) =>
-                {
-                    f.field(b"value")
-                        .and_then(|v| Sequence::read(v, src))
-                        .map_or(Self::Unknown, Self::Length)
+                Some(f) if f.ty() == b"field_expression" => {
+                    let (Some(base), Some(name), Some(args)) = (
+                        f.field(b"value"),
+                        f.field(b"field").and_then(|n| raw_text(n, src)),
+                        n.field(b"arguments"),
+                    ) else {
+                        return Self::Unknown;
+                    };
+                    let base = child(base);
+                    let step = match (name.as_str(), args.children().as_slice()) {
+                        ("len", []) => {
+                            places.iterator_scopes.entry(scope).or_default();
+                            Step::Call(name, scope)
+                        }
+                        ("get" | "get_mut", [slot]) => {
+                            let index = child(*slot);
+                            Step::Get(name, places.save_index(index, cx))
+                        }
+                        ("unwrap", []) => Step::Unwrap,
+                        _ => return Self::Unknown,
+                    };
+                    Self::Project(Box::new(base), step)
                 }
                 _ => Self::Unknown,
             },
@@ -312,6 +229,8 @@ impl Index {
         }))
     }
 
+    // A local keeps its type through assignments. Whether a position
+    // is in bounds has no bearing on the type selected by indexing.
     // An arithmetic operator can be overloaded. Only combine two
     // proven positions. Share one budget across operands and aliases.
     fn resolve(
@@ -319,77 +238,36 @@ impl Index {
         places: &Places,
         scopes: &Scopes<'_>,
         find: &impl Fn(&str, usize) -> Option<usize>,
-        receiver: Option<&Sequence>,
         budget: &mut usize,
     ) -> Self {
         if *budget == 0 {
             return Self::Unknown;
         }
         *budget -= 1;
-        let follow = |i: &Index, left: &mut usize| i.resolve(places, scopes, find, receiver, left);
+        let follow = |i: &Index, left: &mut usize| i.resolve(places, scopes, find, left);
         match self {
-            Self::Project(base, step) => {
-                let Self::Place(mut v) = follow(base, budget) else {
+            Self::Project(base, projection) => {
+                let Self::Place(v) = follow(base, budget) else {
                     return Self::Unknown;
                 };
-                v.steps.push(step.clone());
-                Self::Place(v)
+                step(*v, projection.clone())
+                    .map_or(Self::Unknown, |value| Self::Place(Box::new(value)))
             }
             Self::Arithmetic(pair) => Self::Arithmetic(Box::new([
                 follow(&pair[0], budget),
                 follow(&pair[1], budget),
             ])),
-            Self::Length(source) => {
-                let Some(target) = receiver else {
-                    return Self::Unknown;
-                };
-                let Some(key) = source.key(places, find, budget) else {
-                    return Self::Unknown;
-                };
-                if target.key(places, find, budget).as_ref() != Some(&key) {
-                    return Self::Unknown;
-                }
-                // A saved length cannot identify a replacement collection
-                // or a different row after its subscript was changed.
-                if source.at < target.at {
-                    for write in places.writes_between(source.at, target.at) {
-                        let Some(path) = write.key(places, find, budget) else {
-                            return Self::Unknown;
-                        };
-                        if key.starts_with(&path) || (path.len() == 1 && key.contains(&path[0])) {
-                            return Self::Unknown;
-                        }
-                    }
-                }
-                Self::Position
-            }
             Self::Name(name, at, scope) | Self::Call(name, at, scope) => {
                 let call = matches!(self, Self::Call(..));
                 if let Some(i) = find(name, *at) {
                     if call {
                         return Self::Unknown;
                     }
-                    let local = &places.locals[i];
-                    let Some(v) = &local.value else {
+                    let Some(v) = &places.locals[i].value else {
                         return Self::Unknown;
                     };
-                    // A written type survives reassignment. A position
-                    // inferred from an earlier initializer may not.
-                    if (!matches!(v.root, Root::Type(_)) || !v.steps.is_empty())
-                        && receiver.is_some_and(|target| {
-                            places.written(i, local.span.start, target.at, find)
-                        })
-                    {
-                        return Self::Unknown;
-                    }
-                    if let Some(length) = places.lengths.get(&local.span.start) {
-                        return follow(length, budget);
-                    }
                     let root = match &v.root {
-                        Root::Type(t) => match places.ty(*t).unborrowed() {
-                            Ty::Primitive(p) if p == "usize" => Self::Position,
-                            _ => Self::place(Root::Local(i)),
-                        },
+                        Root::Type(_) => Self::place(Root::Local(i)),
                         Root::Index(index) => follow(index, budget),
                         Root::Name(n, at, scope) => {
                             follow(&Self::Name(n.clone(), *at, *scope), budget)
@@ -400,6 +278,7 @@ impl Index {
                         _ => Self::Unknown,
                     };
                     return match (root, v.steps.as_slice()) {
+                        (Self::Place(_), _) => Self::place(Root::Local(i)),
                         (v, steps) if only_borrows(steps) => v,
                         (Self::Range, [Step::Element]) => Self::Position,
                         _ => Self::place(Root::Local(i)),
@@ -415,12 +294,13 @@ impl Index {
                     if let Some(item) = places.index_items.get(&(scope, name.clone())) {
                         return match item {
                             IndexItem::Position if !call => Self::Position,
-                            IndexItem::Function(end)
-                                if call && places.returned(*end).is_some_and(
-                                    |t| matches!(places.ty(t), Ty::Primitive(p) if p == "usize"),
-                                ) =>
-                            {
-                                Self::Position
+                            IndexItem::Function(end) if call => {
+                                places.returned(*end).map_or(Self::Unknown, |ty| {
+                                    match places.ty(ty) {
+                                        Ty::Primitive(name) if name == "usize" => Self::Position,
+                                        _ => Self::place(Root::Type(ty)),
+                                    }
+                                })
                             }
                             _ => Self::Unknown,
                         };
@@ -674,11 +554,7 @@ pub(crate) struct Places {
     types: Vec<Ty>,
     locals: Vec<Local>,
     /// Subscripts and their enclosing function until name resolution.
-    indices: Vec<Subscript>,
-    /// Initializers keyed by the start of the binding's live range.
-    aliases: HashMap<usize, Sequence>,
-    lengths: HashMap<usize, Index>,
-    writes: Vec<Sequence>,
+    indices: Vec<(Index, Option<usize>)>,
     index_items: HashMap<(usize, String), IndexItem>,
     pub(crate) iterator_scopes: HashMap<usize, IteratorScope>,
     declarations: Vec<Declaration>,
@@ -1180,26 +1056,7 @@ impl Places {
         }
         let rest = n.end()..cx.around.block.end;
         match n.ty() {
-            b"assignment_expression" | b"compound_assignment_expr" => {
-                if let Some(place) = n.field(b"left").and_then(|v| Sequence::read(v, src)) {
-                    self.writes.push(place);
-                }
-            }
             b"let_declaration" => {
-                if let Some(init) = n
-                    .field(b"value")
-                    .filter(|_| n.field(b"pattern").is_some_and(|p| p.ty() == b"identifier"))
-                {
-                    if let Some(alias) = Sequence::read(init, src) {
-                        self.aliases.insert(n.end(), alias);
-                    } else if n.field(b"type").is_none()
-                        && matches!(init.ty(), b"call_expression" | b"parenthesized_expression")
-                    {
-                        if let length @ Index::Length(_) = Index::read(init, src, cx, 0) {
-                            self.lengths.insert(n.end(), length);
-                        }
-                    }
-                }
                 let written = n.field(b"type").map(|t| self.read_type(t, src, cx, 0));
                 let value = match written {
                     // `let x: Vec<_> = ..` still names nothing it holds.
@@ -1589,38 +1446,20 @@ impl Places {
         (ty != Ty::Unknown).then(|| (self.declared(ty), None))
     }
 
-    fn writes_between(&self, start: usize, end: usize) -> impl Iterator<Item = &Sequence> {
-        let first = self.writes.partition_point(|w| w.at < start);
-        self.writes[first..].iter().take_while(move |w| w.at < end)
+    fn subscript(&mut self, n: Node, src: &[u8], cx: &Context) -> usize {
+        let index = Index::read(self, n, src, cx, 0);
+        self.save_index(index, cx)
     }
 
-    fn written(
-        &self,
-        local: usize,
-        start: usize,
-        end: usize,
-        find: &impl Fn(&str, usize) -> Option<usize>,
-    ) -> bool {
-        self.writes_between(start, end)
-            .enumerate()
-            .any(|(count, w)| {
-                count >= MAX_PASSED
-                    || matches!(w.path.as_slice(), [Part::Name(n, at)] if find(n, *at) == Some(local))
-            })
-    }
-
-    fn subscript(&mut self, base: Node, n: Node, src: &[u8], cx: &Context) -> usize {
+    fn save_index(&mut self, index: Index, cx: &Context) -> usize {
         let i = self.indices.len();
-        self.indices.push(Subscript {
-            index: Index::read(n, src, cx, 0),
-            function: cx.function.as_ref().map(|f| f.start),
-            receiver: Sequence::read(base, src),
-        });
+        self.indices
+            .push((index, cx.function.as_ref().map(|f| f.start)));
         i
     }
 
     pub(crate) fn index(&self, i: usize) -> &Index {
-        &self.indices[i].index
+        &self.indices[i].0
     }
 
     // The value an expression gives, when it starts at a name, at `self`,
@@ -1659,7 +1498,7 @@ impl Places {
                     let [base, index] = parts.as_slice() else {
                         return None;
                     };
-                    steps.push(Step::Index(self.subscript(*base, *index, src, cx)));
+                    steps.push(Step::Index(self.subscript(*index, src, cx)));
                     *base
                 }
                 b"call_expression" => {
@@ -1673,13 +1512,13 @@ impl Places {
                             let arguments = n.field(b"arguments").map(|a| a.children());
                             steps.push(match arguments.as_deref() {
                                 Some([index]) if matches!(name.as_str(), "get" | "get_mut") => {
-                                    Step::Get(
-                                        name,
-                                        self.subscript(callee.field(b"value")?, *index, src, cx),
-                                    )
+                                    Step::Get(name, self.subscript(*index, src, cx))
                                 }
                                 _ => {
-                                    if matches!(name.as_str(), "iter" | "iter_mut" | "into_iter") {
+                                    if matches!(
+                                        name.as_str(),
+                                        "iter" | "iter_mut" | "into_iter" | "len"
+                                    ) {
                                         self.iterator_scopes.entry(cx.scope).or_default();
                                     }
                                     Step::Call(name, cx.scope)
@@ -1714,7 +1553,7 @@ impl Places {
                         b"integer_literal" | b"range_expression" | b"binary_expression"
                             if only_borrows(&steps) =>
                         {
-                            Root::Index(Index::read(n, src, cx, 0))
+                            Root::Index(Index::read(self, n, src, cx, 0))
                         }
                         b"type_cast_expression" => {
                             let ty = self.read(n.field(b"type")?, src, cx, 0);
@@ -2028,7 +1867,7 @@ impl Places {
                 .iter()
                 .filter(|t| {
                     t.methods.iter().any(|(name, _, _)| {
-                        matches!(name.as_str(), "iter" | "iter_mut" | "into_iter")
+                        matches!(name.as_str(), "iter" | "iter_mut" | "into_iter" | "len")
                     })
                 })
                 .map(|t| t.end)
@@ -2037,27 +1876,17 @@ impl Places {
                 visible.collect(scopes, scope, &traits);
             }
         }
-        self.writes.sort_by_key(|w| w.at);
         let mut indices = std::mem::take(&mut self.indices);
-        for Subscript {
-            index,
-            function,
-            receiver,
-        } in &mut indices
-        {
+        for (index, function) in &mut indices {
             let mut budget = 4 * MAX_STEPS;
             *index = index.resolve(
                 self,
                 scopes,
                 &|name, at| find(name, at, *function),
-                receiver.take().as_ref(),
                 &mut budget,
             );
         }
         self.indices = indices;
-        self.aliases = HashMap::new();
-        self.lengths = HashMap::new();
-        self.writes = Vec::new();
         let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {
             Root::Name(name, at, _) => find(name, *at, function)
