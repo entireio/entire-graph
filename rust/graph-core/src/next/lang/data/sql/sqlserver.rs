@@ -1111,3 +1111,61 @@ fn a_view_or_function_ends_before_a_statement_it_cannot_hold() {
     let p = super::prepare(sql.as_bytes(), SqlDialect::SqlServer);
     assert_eq!(p.ddl[0].source_end_byte, sql.len());
 }
+
+/// The setup, then `sql`: each module or table of `sql` with the lines it
+/// spans there, the relations that begin in it, and the lines with errors.
+#[cfg(test)]
+fn outline(sql: &str) -> (Vec<String>, Vec<String>, Vec<usize>) {
+    let setup = "CREATE TABLE dbo.O (id int)\nGO\nCREATE TABLE dbo.L (id int)\nGO\n\
+         CREATE PROC dbo.q AS SELECT 1\nGO\n";
+    let whole = format!("{setup}{sql}");
+    let p = super::prepare(whole.as_bytes(), SqlDialect::SqlServer);
+    let symbols = p.ddl.iter().filter(|e| e.start_line > 6).map(|e| {
+        let (first, last) = (e.start_line - 6, e.end_line - 6);
+        format!("{} {first}-{last}", e.name)
+    });
+    let mut errors: Vec<_> = Script::new(sql.as_bytes())
+        .errors
+        .iter()
+        .map(|&at| sql[..at].matches('\n').count() + 1)
+        .collect();
+    errors.sort_unstable();
+    errors.dedup();
+    let edges = resolved(&whole).0.into_iter();
+    let edges = edges.map(|(edge, _)| edge.replace("USES_TYPE", "USES"));
+    (symbols.collect(), edges.collect(), errors)
+}
+
+#[test]
+fn a_damaged_query_stays_in_its_view() {
+    let edges = ["USES dbo.v dbo.L", "USES dbo.v dbo.O"];
+    for list in [
+        "id, IF(id=1, 2, 3) AS z",
+        "id IF(id=1, 2, 3) AS z",
+        "o.id, open, close",
+        "o.id, delete",
+        "o.id, load, backup",
+        "o.id +, drop",
+    ] {
+        for head in ["VIEW dbo.v AS", "FUNCTION dbo.v() RETURNS TABLE AS RETURN"] {
+            let sql = format!(
+                "CREATE {head} SELECT {list}\nFROM dbo.O o JOIN dbo.L l ON l.id=o.id\n\
+                 CREATE TABLE dbo.T (id int)"
+            );
+            let (symbols, found, errors) = outline(&sql);
+            // The statement after the damaged query still ends it.
+            assert_eq!(symbols, ["dbo.v 1-2", "dbo.T 3-3"], "{sql}");
+            assert_eq!(found, edges, "{sql}");
+            assert!(!errors.is_empty(), "{sql}");
+        }
+    }
+    // What follows a word such as DELETE is still a query.
+    let sql = "CREATE VIEW v AS SELECT o.id, delete FROM dbo.O o";
+    assert_eq!(sites(sql), ["read dbo.o"]);
+    // A semicolon ends the query, so a second one is no part of the view.
+    let (symbols, found, errors) =
+        outline("CREATE VIEW dbo.v AS SELECT id FROM dbo.O;\nSELECT id FROM dbo.L");
+    assert_eq!(symbols, ["dbo.v 1-1"]);
+    assert_eq!(found, ["USES a.sql dbo.L", "USES dbo.v dbo.O"]);
+    assert_eq!(errors, [2]);
+}

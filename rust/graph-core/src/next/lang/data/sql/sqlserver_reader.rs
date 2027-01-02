@@ -36,6 +36,8 @@ pub(super) struct Statement {
     schema: Option<String>,
     /// A call by the name of the procedure alone.
     bare: bool,
+    /// The rest of a damaged query, whatever its first word is.
+    rest: bool,
 }
 
 /// An unfinished piece of control flow.
@@ -57,6 +59,16 @@ enum Block {
     Plain,
     Try,
     Catch,
+}
+
+/// How far the body of a view or function has been read.
+#[derive(Clone, Copy, Default)]
+struct Body {
+    /// Its first token.
+    start: usize,
+    /// It is one query: a view, or a function that only returns one.
+    single: bool,
+    finished: bool,
 }
 
 pub(super) struct Module {
@@ -180,6 +192,26 @@ const NOT_IN_FUNCTION: &[&str] = &[
     "reconfigure",
     "shutdown",
     "setuser",
+];
+
+// Objects that CREATE, ALTER and DROP name.
+const OBJECTS: &[&str] = &[
+    "table",
+    "view",
+    "proc",
+    "procedure",
+    "function",
+    "trigger",
+    "index",
+    "schema",
+    "type",
+    "sequence",
+    "synonym",
+    "database",
+    "user",
+    "role",
+    "login",
+    "statistics",
 ];
 
 // What can follow common table expressions.
@@ -782,15 +814,67 @@ impl<'a> Script<'a> {
     }
 
     /// Whether the statement at `i` cannot be a part of the view or function
-    /// before it. A view is one query, so a second query may be a damaged part
-    /// of it, but no other statement is.
-    fn leaves_module(&self, i: usize, view: bool) -> bool {
-        self.starts(i)
-            && if view {
-                !self.any(i, &["select", "with", "else", "end"]) && !self.label(i)
-            } else {
-                self.any(i, NOT_IN_FUNCTION) && !self.label(i)
-            }
+    /// before it, whose body begins at `body`. With `single`, the body is one
+    /// query, which has been read if `finished`. A second query may be a damaged
+    /// part of it, unless a semicolon ends the first.
+    fn leaves_module(&self, i: usize, end: usize, body: Body) -> bool {
+        if !self.starts(i) || self.label(i) || self.any(i, &["else", "end"]) {
+            return false;
+        }
+        if body.single && body.finished && self.punct(i - 1, b';') {
+            return true;
+        }
+        let other = match body.single {
+            true => !self.any(i, &["select", "with", "return"]),
+            false => self.any(i, NOT_IN_FUNCTION),
+        };
+        other && (i == body.start || !self.awaits_value(i)) && self.begins(i, end)
+    }
+
+    /// Whether the token before `i` needs a value or name after it. In
+    /// `SELECT a, close FROM t` no statement begins at CLOSE.
+    fn awaits_value(&self, i: usize) -> bool {
+        let Some(before) = i.checked_sub(1) else {
+            return false;
+        };
+        self.any(
+            before,
+            &[
+                "select", "distinct", "from", "join", "on", "where", "and", "or", "not", "by",
+                "in", "like", "between", "case", "when", "then", "as",
+            ],
+        ) || self.kind(before) == Some(Kind::Punct)
+            && !matches!(self.text(before), b")" | b";" | b"}" | b"*")
+    }
+
+    /// Whether a statement certainly begins at `i`: it is complete, or its first
+    /// words have no other meaning. After a mistake, the keyword alone is no
+    /// proof: `IF(a = 1, 2, 3)` in a query is a damaged IIF.
+    fn begins(&self, i: usize, end: usize) -> bool {
+        self.any(i, &["create", "alter", "drop", "truncate"]) && self.any(i + 1, OBJECTS)
+            || self.created_table(i).is_some()
+            || self.is(i, "insert") && self.is(i + 1, "into")
+            || self.opens_block(i) && (self.any(i + 1, &["try", "atomic"]) || self.starts(i + 1))
+            || self
+                .matches("statement", i, end, |stop| {
+                    stop >= end || self.punct(stop, b';') || self.query(stop) || self.starts(stop)
+                })
+                .is_ok()
+    }
+
+    /// Whether BEGIN at `i` opens a block.
+    fn opens_block(&self, i: usize) -> bool {
+        self.is(i, "begin")
+            && !self.any(
+                i + 1,
+                &[
+                    "tran",
+                    "transaction",
+                    "distributed",
+                    "dialog",
+                    "conversation",
+                ],
+            )
     }
 
     /// Read `CREATE|ALTER PROCEDURE|FUNCTION|TRIGGER|VIEW`. Returns the module
@@ -889,6 +973,7 @@ impl<'a> Script<'a> {
         // Set while only a single statement or query can follow.
         let mut view = false;
         let mut single = false;
+        let mut content = Body::default();
         let mut finished = false;
         let mut schema: Option<String> = None;
         while i < end {
@@ -945,12 +1030,17 @@ impl<'a> Script<'a> {
                 } else if in_function && !self.any(body, &["begin", "return"]) {
                     self.errors.push(self.toks[body].start);
                 }
+                content = Body {
+                    start: body,
+                    single: view || self.is(body, "return"),
+                    finished: false,
+                };
                 i = body;
                 continue;
             }
             // Without GO, a statement that the view or function cannot hold ends
             // it. SQL Server rejects that, but a table stays a table.
-            if (view || in_function) && self.leaves_module(i, view) {
+            if (view || in_function) && self.leaves_module(i, end, content) {
                 self.errors.push(self.toks[i].start);
                 self.unfinished(&mut flow);
                 self.close(i);
@@ -974,18 +1064,7 @@ impl<'a> Script<'a> {
             }
             // Without ELSE, an IF is complete.
             settle(&mut flow);
-            if self.is(i, "begin")
-                && !self.any(
-                    i + 1,
-                    &[
-                        "tran",
-                        "transaction",
-                        "distributed",
-                        "dialog",
-                        "conversation",
-                    ],
-                )
-            {
+            if self.opens_block(i) {
                 let (kind, next) = match () {
                     _ if self.is(i + 1, "try") => (Block::Try, i + 2),
                     _ if self.is(i + 1, "catch") => (Block::Catch, i + 2),
@@ -1108,6 +1187,7 @@ impl<'a> Script<'a> {
                 in_module,
                 schema: schema.clone(),
                 bare,
+                rest: in_module && content.single && i > content.start,
             });
             match () {
                 _ if self.is(i, "if") => flow.push(Flow::If {
@@ -1118,6 +1198,7 @@ impl<'a> Script<'a> {
                 _ => complete(&mut flow),
             }
             finished = (view || in_function) && flow.is_empty();
+            content.finished |= finished;
             if view && single {
                 // Another element of CREATE SCHEMA can follow, for example.
                 self.close(stop);
@@ -1255,28 +1336,7 @@ impl<'a> Script<'a> {
                     // ALTER TABLE t ALTER COLUMN c, or DROP CONSTRAINT c.
                     self.is(i, "alter") && self.is(i + 1, "column")
                         || self.any(i, &["enable", "disable"])
-                        || self.is(i, "drop")
-                            && !self.any(
-                                i + 1,
-                                &[
-                                    "table",
-                                    "view",
-                                    "proc",
-                                    "procedure",
-                                    "function",
-                                    "trigger",
-                                    "index",
-                                    "schema",
-                                    "type",
-                                    "sequence",
-                                    "synonym",
-                                    "database",
-                                    "user",
-                                    "role",
-                                    "login",
-                                    "statistics",
-                                ],
-                            )
+                        || self.is(i, "drop") && !self.any(i + 1, OBJECTS)
                 } else {
                     self.is(i, "bulk") && self.is(previous, "openrowset")
                 };
@@ -1362,7 +1422,7 @@ impl<'a> Script<'a> {
 
     fn statement_references(&self, s: &Statement, sites: &mut Vec<TableSite>) {
         let (start, end) = (s.range.start, s.range.end);
-        if self.any(start, &["create", "alter"]) {
+        if !s.rest && self.any(start, &["create", "alter"]) {
             let altered = self.is(start, "alter") && self.is(start + 1, "table");
             let alter = altered
                 .then(|| self.name(start + 2))
@@ -1391,13 +1451,15 @@ impl<'a> Script<'a> {
                 return;
             }
         }
-        if self.any(
-            start,
-            &[
-                "fetch", "grant", "revoke", "deny", "drop", "backup", "restore", "use", "dbcc",
-                "execute", "exec", "receive",
-            ],
-        ) {
+        if !s.rest
+            && self.any(
+                start,
+                &[
+                    "fetch", "grant", "revoke", "deny", "drop", "backup", "restore", "use", "dbcc",
+                    "execute", "exec", "receive",
+                ],
+            )
+        {
             return;
         }
         // Names of common table expressions hide tables of the same name. Only
@@ -1431,7 +1493,7 @@ impl<'a> Script<'a> {
             (table.len() > 1 || !hidden(&table[0])).then_some(table)
         };
         let resolve = |parts: &[String]| visible(parts, &ctes);
-        let target = self.target(start, end);
+        let target = self.target(start, end).filter(|_| !s.rest);
         // The aliases in the FROM clause of the statement itself. Those of a
         // query in parentheses mean nothing outside it.
         let mut aliases: Vec<(String, Option<Vec<String>>)> = Vec::new();
@@ -1636,7 +1698,7 @@ impl<'a> Script<'a> {
         }
         for s in &self.statements {
             let (start, end) = (s.range.start, s.range.end);
-            if self.any(start, &["grant", "revoke", "deny", "drop", "alter"]) {
+            if !s.rest && self.any(start, &["grant", "revoke", "deny", "drop", "alter"]) {
                 continue;
             }
             if s.bare {
