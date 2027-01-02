@@ -373,6 +373,7 @@ fn spelling_follows_the_dialect_for_routines_and_tables() {
 #[test]
 fn both_profiles_find_the_default_schema() {
     for (dialect, schema) in [
+        ("sqlserver", "dbo"),
         ("postgresql", "public"),
         ("generic", "dbo"),
     ] {
@@ -382,7 +383,10 @@ fn both_profiles_find_the_default_schema() {
         for full in [false, true] {
             let rows = edges(&[(&path, &sql)], full);
             // The definition says nothing about its schema.
-            let expected = ["CALLS app.run std name_only"];
+            let mut expected = vec!["CALLS app.run std name_only"];
+            if full && dialect == "sqlserver" {
+                expected.push("DATA_FLOWS std app.run name_only");
+            }
             assert_eq!(rows, expected, "{dialect} {full}");
         }
     }
@@ -397,11 +401,13 @@ fn objects_answer_to_the_schema_they_move_to() {
             "table",
         ),
         ("generic", "ALTER TABLE a.t SET SCHEMA b;", "table"),
+        ("sqlserver", "ALTER SCHEMA b TRANSFER OBJECT::a.t;", "table"),
         (
             "postgresql",
             "ALTER FUNCTION a.t() SET SCHEMA b;",
             "function",
         ),
+        ("sqlserver", "ALTER SCHEMA b TRANSFER a.t;", "function"),
     ] {
         let path = format!("{dialect}/a.sql");
         let (define, edge) = if kind == "table" {
@@ -424,9 +430,12 @@ fn objects_answer_to_the_schema_they_move_to() {
             reader("new", "b"),
             reader("stale", "a"),
         ];
-        let sql = parts.concat();
+        let sql = parts.join(if dialect == "sqlserver" { "GO\n" } else { "" });
         let rows = edges(&[(&path, &sql)], true);
-        let expected = ["new", "old"].map(|v| format!("{edge} c.{v} a.t exact"));
+        let mut expected = Vec::from(["new", "old"].map(|v| format!("{edge} c.{v} a.t exact")));
+        if edge == "CALLS" && dialect == "sqlserver" {
+            expected.extend(["new", "old"].map(|v| format!("DATA_FLOWS a.t c.{v} exact")));
+        }
         assert_eq!(rows, expected, "{dialect} {statement}");
     }
 }

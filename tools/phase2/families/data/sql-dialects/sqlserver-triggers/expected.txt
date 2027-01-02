@@ -1,0 +1,16 @@
+# Derived from MicrosoftDocs/sql-docs 57927aae8, docs/t-sql: create-trigger, disable-trigger.
+# No SQL Server was available to check it. File-level DEFINES edges are left out.
+table dbo.Orders
+table dbo.Audit
+view dbo.open_orders
+function dbo.note
+trigger dbo.track
+trigger dbo.reroute
+trigger guard
+USES_TYPE dbo.open_orders -> dbo.Orders
+USES_TYPE dbo.note -> dbo.Audit
+USES_TYPE dbo.track -> dbo.Orders
+USES_TYPE dbo.track -> dbo.Audit
+USES_TYPE dbo.reroute -> dbo.open_orders
+USES_TYPE dbo.reroute -> dbo.Orders
+CALLS dbo.track -> dbo.note

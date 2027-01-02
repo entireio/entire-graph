@@ -143,6 +143,13 @@ fn another_database_has_other_objects() {
         ("sqlserver/c.sql", view),
     ];
     assert!(rows(&files).is_empty());
+    // Every database finds the system procedures of master.
+    let tool = "USE master;\nGO\nCREATE PROCEDURE dbo.sp_tool AS SELECT 1;\nGO\n";
+    let run = "USE shop;\nGO\nCREATE PROCEDURE dbo.run AS EXEC dbo.sp_tool;\nGO\n";
+    assert_eq!(
+        rows(&[("sqlserver/a.sql", tool), ("sqlserver/b.sql", run)]),
+        ["CALLS dbo.run dbo.sp_tool exact"]
+    );
 }
 
 #[test]
@@ -224,6 +231,21 @@ fn a_dollar_quote_inside_of_something_else_has_no_end() {
 fn every_dialect_reads_its_own_spellings() {
     for (dialect, def, used, expected) in [
         ("mysql", "shop.t", ".`t`", None),
+        ("sqlserver", "dbo.t", "..t", Some("exact")),
+        ("sqlserver", "t", "..t", Some("name_only")),
+        ("sqlserver", "other.t", "..t", None),
+        (
+            "sqlserver",
+            "[Orders (old)]",
+            "[orders (OLD)]",
+            Some("name_only"),
+        ),
+        (
+            "sqlserver",
+            "dbo.[a [b]] (c)]",
+            "dbo.[a [b]] (c)]",
+            Some("exact"),
+        ),
         (
             "postgresql",
             "app.\"a\"\"b\"",
@@ -241,8 +263,9 @@ fn every_dialect_reads_its_own_spellings() {
         ),
         ("x", "hr.t", "{schema}.t", None),
     ] {
+        let go = if dialect == "sqlserver" { "GO\n" } else { "" };
         let sql =
-            format!("CREATE TABLE {def} (id int);\nCREATE VIEW w AS SELECT id FROM {used};\n");
+            format!("CREATE TABLE {def} (id int);\n{go}CREATE VIEW w AS SELECT id FROM {used};\n");
         let found = rows(&[(&format!("{dialect}/a.sql"), &sql)]);
         let found: Vec<_> = found
             .iter()
@@ -250,6 +273,12 @@ fn every_dialect_reads_its_own_spellings() {
             .collect();
         assert_eq!(found, Vec::from_iter(expected), "{dialect} {def} {used}");
     }
+    let sql =
+        "CREATE PROCEDURE [my proc] AS SELECT 1;\nGO\nCREATE PROCEDURE run AS EXEC[my proc];\nGO\n";
+    assert_eq!(
+        rows(&[("sqlserver/a.sql", sql)]),
+        ["CALLS run my proc exact"]
+    );
 }
 
 #[test]
