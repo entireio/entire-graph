@@ -24,6 +24,7 @@ use super::*;
 mod field_paths;
 #[path = "places.rs"]
 pub(crate) mod places;
+use places::PendingBare;
 #[path = "pointer_extensions.rs"]
 mod pointer_extensions;
 #[path = "trait_flows.rs"]
@@ -872,7 +873,7 @@ struct Syntax {
     places: places::Places,
     associated: Vec<PendingAssociated>,
     nonlocal_calls: Vec<usize>,
-    bare_calls: Vec<Range<usize>>,
+    bare_calls: Vec<PendingBare>,
     generic_paths: Vec<(Range<usize>, Range<usize>)>,
     standard_paths: Vec<(usize, Vec<String>, usize)>,
     fields: Vec<(usize, PendingReturn)>,
@@ -1138,7 +1139,7 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
                     {
                         nonlocal_calls.push(callee.start());
                     } else if selected && callee.ty() == b"identifier" {
-                        bare_calls.push(callee.start()..callee.end());
+                        bare_calls.push(PendingBare::new(callee, &cx));
                     } else if callee.ty() == b"scoped_identifier" {
                         if let (Some(path), Some(name)) =
                             (callee.field(b"path"), callee.field(b"name"))
@@ -1245,7 +1246,11 @@ fn read(root: Node, source: &str, file: &File) -> Syntax {
             shadowable.push((args.start()..args.end(), name.clone()));
         }
         if class != Macro::Unread {
-            places.macro_calls(args, src, &cx);
+            if selected {
+                places.macro_calls_with_bare(args, src, &cx, Some((&mut bare_calls, &inner)));
+            } else {
+                places.macro_calls(args, src, &cx);
+            }
         }
         match class {
             Macro::Evaluating(name) => {
@@ -1382,8 +1387,6 @@ pub(crate) fn facts(
     }
     nonlocal_calls.sort_unstable();
     out.nonlocal_calls = nonlocal_calls;
-    bare_calls.sort_unstable_by_key(|s| s.start);
-    out.bare_calls = bare_calls;
     generic_paths.sort_unstable_by_key(|(_, name)| name.start);
     out.generic_paths = generic_paths;
     out.macros = macros;
@@ -1505,7 +1508,13 @@ pub(crate) fn facts(
         .into_iter()
         .map(|(range, declared)| (range, resolve(declared)))
         .collect();
-    places.finish(&scopes);
+    if bare_calls.is_empty() {
+        places.finish(&scopes);
+    } else {
+        places.finish_with_bare(&scopes, source, &mut bare_calls);
+    }
+    bare_calls.sort_unstable_by_key(|call| call.site.start);
+    out.bare_calls = bare_calls.into_iter().map(|call| call.site).collect();
     out.places = places;
     for (i, s) in scopes.scopes.iter().enumerate() {
         if s.module != i {

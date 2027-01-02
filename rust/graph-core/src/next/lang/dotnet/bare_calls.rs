@@ -263,7 +263,7 @@ impl Facts {
         self.all_sites(src, start, end, name, |_, _| true)
     }
 
-    fn all_sites(
+    pub(crate) fn all_sites(
         &self,
         src: &[u8],
         start: usize,

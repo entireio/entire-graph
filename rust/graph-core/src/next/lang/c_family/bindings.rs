@@ -563,6 +563,11 @@ impl<'a> Resolver<'a> {
             }
             return;
         }
+        // An unrelated definition cannot stand in for a runtime close.
+        // Same-file declarations (including prototypes) were handled above.
+        if from.language == "C" && crate::next::use_family("C") && name == "close" {
+            return;
+        }
         let mut remaining = candidates.clone();
         let Some(first) = remaining.next() else {
             return;

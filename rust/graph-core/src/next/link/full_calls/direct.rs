@@ -484,6 +484,18 @@ impl Calls<'_> {
             "Rust" => self.rust_unbound_visible(from, s),
             "Python" => self.star_visible(s),
             "JavaScript" | "TypeScript" => self.script_global(from, s),
+            // A workspace match alone cannot displace an implicit import
+            // or a runtime function. Explicit bindings have already won.
+            "Kotlin"
+                if crate::next::use_family("Kotlin")
+                    && matches!(s.name.as_str(), "print" | "println") =>
+            {
+                let package = self.type_imports.namespace(&s.file_path, 0);
+                self.type_imports
+                    .kotlin_visibility(&self.source.path, package, &s.name)
+                    .is_some()
+            }
+            "Lua" if crate::next::use_family("Lua") && s.name == "print" => false,
             _ => true,
         }
     }

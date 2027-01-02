@@ -103,6 +103,47 @@ pub(crate) enum Ty {
     Unknown,
 }
 
+// Keep the containing function while resolving local value bindings.
+pub(super) struct PendingBare {
+    pub(super) site: Range<usize>,
+    function: Option<usize>,
+}
+
+impl PendingBare {
+    pub(super) fn new(node: Node, cx: &Context) -> Self {
+        Self {
+            site: node.start()..node.end(),
+            function: cx.function.as_ref().map(|f| f.start),
+        }
+    }
+}
+
+// Macro operands are token trees. Require a complete turbofish followed
+// by an argument group, including when two closing brackets share a token.
+fn macro_generic_call(tokens: &[Node], src: &[u8]) -> bool {
+    let [sep, open, rest @ ..] = tokens else {
+        return false;
+    };
+    if sep.ty() != b"::" || open.ty() != b"<" {
+        return false;
+    }
+    let mut depth = 1usize;
+    for (i, node) in rest.iter().take(LIMIT as usize).enumerate() {
+        match node.ty() {
+            b"<" => depth += 1,
+            b"<<" => depth += 2,
+            b">" => depth -= 1,
+            b">>" if depth >= 2 => depth -= 2,
+            b">>" | b";" => return false,
+            _ => {}
+        }
+        if depth == 0 {
+            return rest.get(i + 1).is_some_and(|&n| opens(n, b'(', src));
+        }
+    }
+    false
+}
+
 /// Whether an index or an argument is written as a range.
 fn is_range(mut n: Node) -> bool {
     while n.ty() == b"parenthesized_expression" {
@@ -885,6 +926,16 @@ impl Places {
     /// A macro argument is a token tree, not a call expression. Keep bare
     /// invocations, excluding field and path suffixes and function items.
     pub(super) fn macro_calls(&mut self, args: Node, src: &[u8], cx: &Context) {
+        self.macro_calls_with_bare(args, src, cx, None);
+    }
+
+    pub(super) fn macro_calls_with_bare(
+        &mut self,
+        args: Node,
+        src: &[u8],
+        cx: &Context,
+        mut bare: Option<(&mut Vec<PendingBare>, &HashSet<String>)>,
+    ) {
         let mut stack = vec![args];
         while let Some(group) = stack.pop() {
             let tokens = inside(group);
@@ -929,9 +980,18 @@ impl Places {
                     stack.push(node);
                 } else if node.ty() == b"identifier"
                     && (i == 0 || !matches!(tokens[i - 1].ty(), b"." | b"::" | b"fn"))
-                    && tokens.get(i + 1).is_some_and(|&n| opens(n, b'(', src))
                 {
-                    self.bare_site(node, src, cx, true);
+                    let ordinary = tokens.get(i + 1).is_some_and(|&n| opens(n, b'(', src));
+                    if ordinary {
+                        self.bare_site(node, src, cx, true);
+                    }
+                    if let Some((calls, bound)) = &mut bare {
+                        if (ordinary || macro_generic_call(&tokens[i + 1..], src))
+                            && !text(node, src).is_some_and(|name| bound.contains(&name))
+                        {
+                            calls.push(PendingBare::new(node, cx));
+                        }
+                    }
                 }
             }
         }
@@ -1397,6 +1457,15 @@ impl Places {
     /// Resolve every name through the file's scopes, and tie each value to
     /// the binding its name reads. Calls on anything else are dropped.
     pub(super) fn finish(&mut self, scopes: &Scopes<'_>) {
+        self.finish_with_bare(scopes, "", &mut Vec::new());
+    }
+
+    pub(super) fn finish_with_bare(
+        &mut self,
+        scopes: &Scopes<'_>,
+        source: &str,
+        bare: &mut Vec<PendingBare>,
+    ) {
         fn resolve(ty: &mut Ty, scopes: &Scopes<'_>) {
             match ty {
                 Ty::Named(name, arguments) => {
@@ -1486,6 +1555,13 @@ impl Places {
                     l.span.contains(&at) && l.function == function
                 })
         };
+        // A local function value hides a module item only after the binding
+        // and within its lexical range. Use the same lookup as receivers.
+        bare.retain(|call| {
+            source
+                .get(call.site.clone())
+                .is_some_and(|name| find(name, call.site.start, call.function).is_none())
+        });
         let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {
             Root::Name(name, at) => find(name, *at, function)

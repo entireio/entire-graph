@@ -48,12 +48,19 @@ panic print println real recover`. `script_global` covers the JavaScript
 and TypeScript global names `Array Boolean Date Error Map Math Number
 Object Promise RegExp Request Response Set String URL URLSearchParams`,
 including globals supplied by the execution environment. These lists
-describe the previous exclusions, not a complete standard library.
+describe the previous exclusions.
 Dart checks `print Error Map Object RegExp Set String` from `dart:core`
 in `next/lang/dart/bindings.rs` before considering unimported files.
+In `next/link/full_calls/direct.rs`, Kotlin checks package and import
+visibility for `print` and `println`. Lua's `print` there and C's `close` in
+`next/lang/c_family/bindings.rs` require more than a workspace name match. C# uses
+the same member lookup for `Map` as for other method names.
 For Rust and projected Rattle files, parsed names and associated paths
-supplement the compatibility scan. C++ uses parsed invocations to distinguish
-calls from prototypes and hidden names. Each family uses its
+supplement the compatibility scan. Local value bindings hide module
+functions within their lexical scope. Macro operands use token trees
+to distinguish bare generic calls from qualified paths. C++ uses parsed
+invocations to distinguish calls from prototypes and hidden names.
+Each family uses its
 own declaration and import rules under `next/lang/`. The scanner handles
 control syntax such as `if`, `for` and `return` separately in `keyword`.
 Unselected families retain the previous scan in mixed requests.

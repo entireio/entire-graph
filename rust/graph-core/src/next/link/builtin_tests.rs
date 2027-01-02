@@ -18,6 +18,20 @@ fn calls(language: &str, full: bool, sources: &[(&str, &str)]) -> BTreeSet<Strin
         ..Default::default()
     };
     crate::populate(&mut inv);
+    // Overload IDs end in a disambiguator. Assert the declaration that
+    // actually won lookup instead of depending on the hash spelling.
+    let overloads: std::collections::HashMap<_, _> = inv
+        .files
+        .iter()
+        .flat_map(|file| &file.symbols)
+        .filter(|s| s.language == "C#" && s.kind == "method")
+        .map(|s| {
+            (
+                s.id.clone(),
+                format!("{}@{}", s.qualified_name, s.start_line),
+            )
+        })
+        .collect();
     let mut result = BTreeSet::new();
     crate::next::link::resolve_with_sites(
         &mut inv,
@@ -38,7 +52,10 @@ fn calls(language: &str, full: bool, sources: &[(&str, &str)]) -> BTreeSet<Strin
                     "{} {} {}",
                     short(&r.from_id),
                     r.kind,
-                    short(&r.to_id)
+                    overloads
+                        .get(&r.to_id)
+                        .cloned()
+                        .unwrap_or_else(|| short(&r.to_id))
                 ));
             }
         },
@@ -211,5 +228,120 @@ fn builtin_generic_path_keeps_the_module_target() {
     assert_eq!(
         calls("Rust", true, &files),
         ["run CALLS load".into()].into()
+    );
+}
+
+#[test]
+fn builtin_rust_local_values_hide_module_functions() {
+    let source = r#"
+fn close() {}
+fn make() {}
+fn copy() {}
+fn run() { close(); make(); copy(); }
+fn shadow() { let close = || (); close(); }
+fn branch() { let copy = || (); copy(); }
+fn inner() { { let make = || (); make(); } make(); }
+fn before() { close(); let close = || (); close(); }
+fn argument(close: fn()) { close(); }
+fn captured() { let copy = || (); let _ = || copy(); }
+"#;
+    for full in [false, true] {
+        assert_eq!(
+            calls("Rust", full, &[("lib.rs", source)]),
+            [
+                "run CALLS close".into(),
+                "run CALLS make".into(),
+                "run CALLS copy".into(),
+                "inner CALLS make".into(),
+                "before CALLS close".into()
+            ]
+            .into(),
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn builtin_rust_macro_generic_operands() {
+    let source = r#"
+fn load<T>() -> u8 { 0 }
+fn close<T>() -> u8 { 0 }
+fn run() { let _ = vec![load::<u8>()]; }
+fn standard() { let _ = vec![close::<Vec<u8>>()]; }
+fn masked() { let _ = stringify!(close::<u8>()); }
+fn path() { let _ = vec![Unknown::close::<u8>()]; }
+"#;
+    for full in [false, true] {
+        assert_eq!(
+            calls("Rust", full, &[("lib.rs", source)]),
+            ["run CALLS load".into(), "standard CALLS close".into()].into(),
+            "full={full}"
+        );
+    }
+}
+
+#[test]
+fn builtin_csharp_members_follow_normal_lookup() {
+    let files = [
+        ("Base.cs", "class Base { protected void Map() {} protected void Shut() {} }"),
+        ("Child.cs", "class Child : Base { void Run(){ Map(); Shut(); } }\nclass Box { void Error() {}\nvoid Error(int i) {} void Test(){ Error(1); } void Mixed() { { System.Action Local = () => {}; Local(); } Local(); } void Local() {} }"),
+    ];
+    assert_eq!(
+        calls("C#", true, &files),
+        [
+            "Child.Run CALLS Base.Map@1".into(),
+            "Child.Run CALLS Base.Shut@1".into(),
+            "Box.Test CALLS Box.Error@3".into(),
+            "Box.Mixed CALLS Box.Local@3".into()
+        ]
+        .into()
+    );
+}
+
+#[test]
+fn builtin_unrelated_declarations_do_not_shadow_runtime_calls() {
+    for (lang, defs, usage) in [
+        (
+            "Kotlin",
+            (
+                "one/Defs.kt",
+                "package one\nfun println(value: String) {}\n",
+            ),
+            (
+                "two/Use.kt",
+                "package two\nfun run() { println(\"hello\") }\n",
+            ),
+        ),
+        (
+            "Lua",
+            ("one/other.lua", "local function print(x) end\n"),
+            ("two/use.lua", "function run() print(1) end\n"),
+        ),
+        (
+            "C",
+            ("one/other.c", "static void close(int i) {}\n"),
+            ("two/use.c", "void run(int fd) { close(fd); }\n"),
+        ),
+    ] {
+        for full in [false, true] {
+            assert!(
+                calls(lang, full, &[defs, usage]).is_empty(),
+                "{lang} full={full}"
+            );
+        }
+    }
+    let visible = [
+        (
+            "one/Defs.kt",
+            "package one\nfun println(value: String) {}\n",
+        ),
+        (
+            "two/Use.kt",
+            "package one\nfun run() { println(\"hello\") }\n",
+        ),
+    ];
+    assert_eq!(
+        calls("Kotlin", true, &visible),
+        ["run CALLS println".into()].into()
     );
 }

@@ -23,9 +23,8 @@ pub(super) fn csharp_fixed_overload<'s>(
 }
 
 impl Calls<'_> {
-    // Keep the existing safety check for collision-prone names.
-    // Accept only an unqualified call to a unique, fixed
-    // signature in this C# type, with no local shadow or partial sibling.
+    // A local or parameter can hide any C# method. Leave overloads, base
+    // types and partial declarations to ordinary member lookup.
     pub(in crate::edges) fn csharp_bare_names<'s>(
         &self,
         from: Option<&Symbol>,
@@ -33,6 +32,30 @@ impl Calls<'_> {
         tokens: Option<&mut scip::Tokens>,
     ) -> std::collections::BTreeMap<&'s str, bool> {
         let mut names = resolver::scan_declarations(block, "C#", false, tokens);
+        if crate::next::use_family("C#") {
+            let facts = self
+                .source
+                .facts
+                .as_deref()
+                .and_then(|f| f.bare_calls.as_deref());
+            if let (Some(caller), Some(scopes), Some(facts)) =
+                (from, self.lexical(&self.source.path), facts)
+            {
+                // One edge covers every invocation. Keep it when a nested
+                // local hides the method at only some of its call sites.
+                names.retain(|name, _| {
+                    !facts.all_sites(
+                        &self.source.content,
+                        caller.source_start_byte,
+                        caller.source_end_byte,
+                        name,
+                        |at, _| scopes.declares_local(name, at),
+                    )
+                });
+            }
+            return names;
+        }
+        // Preserve the previous mixed-selector route for unselected C#.
         names.retain(|name, _| {
             if !resolver::formerly_filtered(name) {
                 return true;

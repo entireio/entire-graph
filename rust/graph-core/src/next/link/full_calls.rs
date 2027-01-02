@@ -523,8 +523,9 @@ impl Calls<'_> {
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let rust_sites = lang == "Rust" && from.is_some();
-        let mut tokens =
-            (self.sites.is_some() || rust_sites || lang == "Lua").then(scip::Tokens::default);
+        let perl_sites = lang == "Perl" && crate::next::use_family(lang);
+        let mut tokens = (self.sites.is_some() || rust_sites || lang == "Lua" || perl_sites)
+            .then(scip::Tokens::default);
         // Prefix forms are collected by call_forms below. In (lazy-seq
         // (step x)), the suffix seq is not a parenthesized callee.
         let mut names = if julia_mask.is_some() || matches!(lang, "Clojure" | "ClojureScript") {
@@ -670,6 +671,10 @@ impl Calls<'_> {
         // Shell commands at the top level of a script are calls too.
         if matches!(lang, "Bash" | "Zsh") {
             shell::scan(block, &mut names, tokens.as_mut());
+        }
+        if let Some(sites) = tokens.as_mut().filter(|_| perl_sites) {
+            self.modules
+                .perl_receiver_names(self.source, offset, block.len(), &mut names, sites);
         }
         let rust;
         let mut rust_modules = BTreeMap::new();
