@@ -428,18 +428,29 @@ impl Index {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Part {
+    Tuple(usize),
+    Payload(&'static str),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
     Field(String),
-    TupleBinding(usize),
+    /// Match ergonomics apply to destructuring, never to an expression projection.
+    Binding {
+        part: Part,
+        implicit: bool,
+    },
+    Constant(String),
     /// One round of a loop, including non-indexable collections.
     Element,
     Index(usize),
-    /// `?`, or the value a `Some(x)` or `Ok(x)` pattern binds.
+    /// Success value of `?`.
     Unwrap,
     /// The result of a method.
     Call(String, usize),
     /// A possible slice or element lookup by method.
-    Get(String, usize),
+    Get(String, usize, usize),
     /// The result of the function a path names in a type: `Type::name(..)`.
     Path(String),
     Borrow {
@@ -520,6 +531,38 @@ pub(crate) enum Takes {
     None,
 }
 
+/// Receiver and declaring types for the collection projections we model.
+/// A vector also reaches slice methods through dereference. An empty
+/// owner list denotes an operation shared by all supported collections.
+pub(crate) fn collection_method(name: &str) -> Option<(Takes, &'static [&'static str])> {
+    use Takes::{Mut, Shared, Value};
+    Some(match name {
+        "into_iter" => (Value, &[]),
+        "len" => (Shared, &[]),
+        "iter" => (
+            Shared,
+            &[
+                "[]",
+                "VecDeque",
+                "LinkedList",
+                "BTreeSet",
+                "HashSet",
+                "BinaryHeap",
+            ],
+        ),
+        "iter_mut" => (Mut, &["[]", "VecDeque", "LinkedList"]),
+        "drain" => (Mut, &["Vec", "VecDeque", "HashSet", "BinaryHeap"]),
+        "get" => (Shared, &["[]", "VecDeque", "BTreeSet", "HashSet"]),
+        "get_mut" => (Mut, &["[]", "VecDeque"]),
+        "first" | "last" => (Shared, &["[]", "BTreeSet"]),
+        "first_mut" | "last_mut" => (Mut, &["[]"]),
+        "pop" => (Mut, &["Vec", "BinaryHeap"]),
+        "pop_back" | "pop_front" => (Mut, &["VecDeque", "LinkedList"]),
+        "remove" | "swap_remove" => (Mut, &["Vec"]),
+        _ => return None,
+    })
+}
+
 /// A function item directly in a trait or `impl`: its name, its end and its
 /// receiver.
 pub(crate) type Member = (String, usize, Takes);
@@ -568,6 +611,7 @@ pub(crate) struct Impl {
     pub ty: usize,
     /// Outer references omitted from the nominal impl index, in source order.
     pub references: Vec<bool>,
+    pub constants: Vec<(String, usize)>,
     pub methods: Vec<Member>,
 }
 
@@ -668,6 +712,7 @@ struct Qualified {
 #[derive(Debug, Default)]
 pub(crate) struct Places {
     qualified: Vec<Qualified>,
+    aliases: HashMap<usize, usize>,
     /// Ordered by the method name's offset.
     pub sites: Vec<Site>,
     pub(crate) included: Option<String>,
@@ -963,6 +1008,13 @@ impl Places {
     pub(super) fn enter(&mut self, n: Node, src: &[u8], cx: &mut Context) {
         match n.ty() {
             b"source_file" => self.root_items(n, src),
+            b"type_item" if !cx.items && n.field(b"type_parameters").is_none() => {
+                if let Some(t) = n.field(b"type") {
+                    let ty = self.read_type(t, src, cx, 0);
+                    let slot = self.add(ty);
+                    self.aliases.insert(n.end(), slot);
+                }
+            }
             b"impl_item" => {
                 cx.around.own = None;
                 // An impl predicate such as T: Tr<Self> already refers to
@@ -990,7 +1042,25 @@ impl Places {
                 cx.around.argument_scope = ArgumentScope::Receiver;
                 let of = n.field(b"trait").and_then(|t| name(t, src, cx));
                 cx.around.argument_scope = ArgumentScope::Owner(n.end());
+                // Only direct declarations belong to this impl. Trait
+                // constants require a separate trait selection.
+                let mut constants = Vec::new();
+                if n.field(b"trait").is_none() {
+                    for item in n.field(b"body").into_iter().flat_map(Node::children) {
+                        if item.ty() == b"const_item" {
+                            if let Some((name, t)) = item
+                                .field(b"name")
+                                .and_then(|id| text(id, src))
+                                .zip(item.field(b"type"))
+                            {
+                                let declared = self.read_type(t, src, cx, 0);
+                                constants.push((name, self.add(declared)));
+                            }
+                        }
+                    }
+                }
                 self.impls.push(Impl {
+                    constants,
                     of,
                     ty,
                     references,
@@ -1485,6 +1555,13 @@ impl Places {
             let children = pattern.children();
             let inner = match pattern.ty() {
                 b"mut_pattern" | b"ref_pattern" | b"reference_pattern" => {
+                    // Explicit binding modes and reference patterns override
+                    // the implicit borrow of the immediately enclosing part.
+                    if let Some(Step::Binding { implicit, .. }) =
+                        value.as_mut().and_then(|v| v.steps.last_mut())
+                    {
+                        *implicit = false;
+                    }
                     match pattern.ty() {
                         b"reference_pattern" => value = value.and_then(|v| step(v, Step::Deref)),
                         b"ref_pattern" => {
@@ -1500,13 +1577,26 @@ impl Places {
                         .rfind(|c| c.ty() != b"mutable_specifier")
                 }
                 b"tuple_struct_pattern" => {
-                    let some = pattern
+                    let variant = pattern
                         .field(b"type")
-                        .and_then(|t| text(t, src))
-                        .is_some_and(|t| t == "Some" || t == "Ok");
+                        .and_then(|t| segments(t, src))
+                        .and_then(|mut path| path.pop());
+                    let holder = match variant.as_deref() {
+                        Some("Some") => "Option",
+                        Some("Ok") => "Result",
+                        _ => break,
+                    };
                     match children.as_slice() {
-                        [_, inner] if some => {
-                            value = value.and_then(|v| step(v, Step::Unwrap));
+                        [_, inner] => {
+                            value = value.and_then(|v| {
+                                step(
+                                    v,
+                                    Step::Binding {
+                                        part: Part::Payload(holder),
+                                        implicit: true,
+                                    },
+                                )
+                            });
                             Some(*inner)
                         }
                         _ => break,
@@ -1526,10 +1616,15 @@ impl Places {
                     b"remaining_field_pattern" | b".." => from_start = false,
                     _ => {}
                 }
-                let part = value
-                    .as_ref()
-                    .filter(|_| from_start)
-                    .and_then(|v| step(v.clone(), Step::TupleBinding(position)));
+                let part = value.as_ref().filter(|_| from_start).and_then(|v| {
+                    step(
+                        v.clone(),
+                        Step::Binding {
+                            part: Part::Tuple(position),
+                            implicit: true,
+                        },
+                    )
+                });
                 self.bind(item, src, cx, span, part, parameter);
                 position += 1;
             }
@@ -1697,9 +1792,9 @@ impl Places {
         cx: &Context,
         depth: u32,
     ) -> Option<(Node, Step)> {
-        let mut subscript = |slot| {
-            let index = Index::read(self, slot, src, cx, depth);
-            self.save_index(index, cx)
+        let subscript = |places: &mut Self, slot| {
+            let index = Index::read(places, slot, src, cx, depth);
+            places.save_index(index, cx)
         };
         match n.ty() {
             b"reference_expression" => {
@@ -1719,21 +1814,21 @@ impl Places {
                 let [base, index] = parts.as_slice() else {
                     return None;
                 };
-                Some((*base, Step::Index(subscript(*index))))
+                Some((*base, Step::Index(subscript(self, *index))))
             }
             b"call_expression" => {
                 let f = Self::callee(n).filter(|f| f.ty() == b"field_expression")?;
                 let base = f.field(b"value")?;
                 let name = raw_text(f.field(b"field")?, src)?;
                 let args = n.field(b"arguments")?.children();
+                if collection_method(&name).is_some() {
+                    self.iterator_scopes.entry(cx.scope).or_default();
+                }
                 let step = match (name.as_str(), args.as_slice()) {
-                    ("get" | "get_mut", [slot]) => Step::Get(name, subscript(*slot)),
-                    _ => {
-                        if matches!(name.as_str(), "iter" | "iter_mut" | "into_iter" | "len") {
-                            self.iterator_scopes.entry(cx.scope).or_default();
-                        }
-                        Step::Call(name, cx.scope)
+                    ("get" | "get_mut", [slot]) => {
+                        Step::Get(name, subscript(self, *slot), cx.scope)
                     }
+                    _ => Step::Call(name, cx.scope),
                 };
                 Some((base, step))
             }
@@ -1752,19 +1847,23 @@ impl Places {
         &self.indices[i].0
     }
 
-    // Keep the type-based interpretation of an associated call until
+    // Keep the type-based interpretation of an associated item until
     // all module declarations and aliases in this file are available.
     fn qualified(&mut self, n: Node, src: &[u8], cx: &Context, call: bool) -> Option<Root> {
-        let value = if call {
-            self.path_type(n, src, cx).and_then(|(v, qualified)| {
-                if qualified.is_some() {
-                    return None;
-                }
-                step(v, Step::Path(raw_text(n.field(b"name")?, src)?))
-            })
-        } else {
-            None
-        };
+        let value = self.path_type(n, src, cx).and_then(|(v, qualified)| {
+            if qualified.is_some() {
+                return None;
+            }
+            let name = n.field(b"name")?;
+            step(
+                v,
+                if call {
+                    Step::Path(raw_text(name, src)?)
+                } else {
+                    Step::Constant(text(name, src)?)
+                },
+            )
+        });
         let path = segments(n, src).unwrap_or_default();
         if path.is_empty() && value.is_none() {
             return None;
@@ -2174,6 +2273,48 @@ impl Places {
                 Ty::Same(_) | Ty::Primitive(_) | Ty::Literal(_) | Ty::Unknown => {}
             }
         }
+        // Resolve only the owner and declared type of an associated constant.
+        // Follow simple aliases in their defining scopes before paths are consumed.
+        let follow = |start: usize| {
+            let mut slot = start;
+            scopes.steps.set(0);
+            for _ in 0..TYPE_DEPTH {
+                let Ty::Named(name, args) = &self.types[slot] else {
+                    return slot;
+                };
+                if !args.is_empty() {
+                    return slot;
+                }
+                let Found::Alias(end) = scopes.resolve(name.scope, &name.path, 0, true) else {
+                    return slot;
+                };
+                let Some(&target) = self.aliases.get(&end) else {
+                    return start;
+                };
+                if scopes.steps.get() > super::MAX_STEPS {
+                    return start;
+                }
+                slot = target;
+            }
+            start
+        };
+        for q in &mut self.qualified {
+            if let Some(Value {
+                root: Root::Type(slot),
+                ..
+            }) = &mut q.value
+            {
+                if !q.call {
+                    *slot = follow(*slot);
+                }
+            }
+        }
+        for im in &mut self.impls {
+            for (_, slot) in &mut im.constants {
+                *slot = follow(*slot);
+            }
+        }
+        self.aliases.clear();
         self.types.iter_mut().for_each(|t| resolve(t, scopes));
         for owner in self.owners.values_mut() {
             owner.resolve(scopes);
@@ -2291,9 +2432,9 @@ impl Places {
                 .traits
                 .iter()
                 .filter(|t| {
-                    t.methods.iter().any(|(name, _, _)| {
-                        matches!(name.as_str(), "iter" | "iter_mut" | "into_iter" | "len")
-                    })
+                    t.methods
+                        .iter()
+                        .any(|(name, _, _)| collection_method(name).is_some())
                 })
                 .map(|t| t.end)
                 .collect();

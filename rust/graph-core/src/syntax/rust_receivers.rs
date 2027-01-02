@@ -356,8 +356,8 @@ type SelfPath = Option<(usize, Vec<String>)>;
 enum Item {
     /// A struct, enum, union or trait, ending at this offset.
     Type(usize),
-    /// A type alias, which this module does not follow.
-    Alias,
+    /// Alias declaration location, kept distinct from a nominal type.
+    Alias(usize),
     /// An inline module and its scope.
     Inline(usize),
     /// `mod m;`: a module in a file of its own.
@@ -392,6 +392,7 @@ struct Scope {
 #[derive(Debug)]
 enum Found {
     Type(TypeRef),
+    Alias(usize),
     /// A module of this file, by its scope.
     Module(usize),
     /// A module outside this file, by its crate and its path from that
@@ -577,7 +578,8 @@ impl Scopes<'_> {
                     }
                     None => Found::Unknown,
                 },
-                Item::Alias | Item::Ambiguous => Found::Unknown,
+                Item::Alias(end) => Found::Alias(end),
+                Item::Ambiguous => Found::Unknown,
             });
         }
         if let Some(path) = s.uses.get(name) {
@@ -863,7 +865,9 @@ pub(crate) fn facts(
             }
             // An associated type of an `impl` or trait is no item of the
             // module.
-            b"type_item" if !cx.items => declare_type(&mut scopes, cx.scope, n, src, Item::Alias),
+            b"type_item" if !cx.items => {
+                declare_type(&mut scopes, cx.scope, n, src, Item::Alias(n.end()))
+            }
             b"mod_item" => {
                 if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
                     if n.field(b"body").is_some() {

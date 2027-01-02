@@ -7706,3 +7706,127 @@ fn invalid_copy(xs: &[Box<dyn Tick>], ids: Vec<usize>) { for i in ids.into_iter(
         ]
     );
 }
+
+#[test]
+fn rust_loop_pattern_bindings_keep_their_inferred_reference_mode() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+fn borrowed(xs: &[Box<dyn Tick>], o: Option<usize>) { if let Some(i) = &o { xs[*i].tick(); } }
+fn nested(xs: &[Box<dyn Tick>], o: &Option<Option<usize>>) { if let Some(Some(i)) = o { xs[*i].tick(); } }
+fn layered(xs: &[Box<dyn Tick>], o: &Option<&usize>) { if let Some(i) = o { xs[**i].tick(); } }
+fn pair(xs: &[Box<dyn Tick>], o: &(Option<usize>,)) { if let (Some(i),) = o { xs[*i].tick(); } }
+fn mutable(xs: &[Box<dyn Tick>], r: &mut Result<usize, ()>) { match r { Ok(i) => xs[*i].tick(), _ => () } }
+fn explicit(xs: &[Box<dyn Tick>], o: &Option<usize>) { if let &Some(i) = o { xs[i].tick(); } }
+fn by_ref(xs: &[Box<dyn Tick>], o: Option<usize>) { if let Some(ref i) = o { xs[*i].tick(); } }
+fn value(xs: &[Box<dyn Tick>], o: &Option<usize>) { xs[o.unwrap()].tick(); }
+fn deref_value(xs: &[Box<dyn Tick>], o: &Option<usize>) { xs[*o.unwrap()].tick(); }
+fn missing(xs: &[Box<dyn Tick>], o: &Option<usize>) { if let Some(i) = o { xs[i].tick(); } }
+fn range(xs: &[Box<dyn Tick>], o: &Option<std::ops::RangeFull>) { if let Some(i) = o { xs[*i].tick(); } }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        ["borrowed", "by_ref", "explicit", "layered", "mutable", "nested", "pair", "value"]
+    );
+}
+
+#[test]
+fn rust_loop_associated_constant_indices_follow_the_declaring_type() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+struct Pos;
+impl Pos {
+    const START: usize = 0;
+    const REF: &'static usize = &0;
+    const NAMED: Slot = 0;
+    fn local(xs: &[Box<dyn Tick>]) { xs[Self::START].tick(); }
+}
+type Slot = usize;
+type Alias = Pos;
+type Cursor = Alias;
+type Recursive = Recursive;
+mod inner {
+    pub struct Pos;
+    impl Pos { pub const START: std::ops::RangeFull = ..; pub const INDEX: usize = 0; }
+}
+use inner::Pos as Imported;
+fn direct(xs: &[Box<dyn Tick>]) { xs[Pos::START].tick(); }
+fn imported(xs: &[Box<dyn Tick>]) { xs[Imported::INDEX].tick(); }
+fn qualified(xs: &[Box<dyn Tick>]) { xs[inner::Pos::INDEX].tick(); }
+fn aliased(xs: &[Box<dyn Tick>]) { xs.get(Alias::START).unwrap().tick(); }
+fn borrowed(xs: &[Box<dyn Tick>]) { xs[*Pos::REF].tick(); }
+fn named(xs: &[Box<dyn Tick>]) { xs[Cursor::NAMED].tick(); }
+fn cycle(xs: &[Box<dyn Tick>]) { xs[Recursive::START].tick(); }
+fn range(xs: &[Box<dyn Tick>]) { xs[inner::Pos::START].tick(); }
+fn missing(xs: &[Box<dyn Tick>]) { xs[Unknown::START].tick(); }
+struct Conflict;
+impl Conflict { const START: usize = 0; }
+impl Conflict { const START: std::ops::RangeFull = ..; }
+fn conflict(xs: &[Box<dyn Tick>]) { xs[Conflict::START].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let mut found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.rsplit('.').next().unwrap_or_default())
+        .collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            "aliased",
+            "borrowed",
+            "direct",
+            "imported",
+            "local",
+            "named",
+            "qualified"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_collection_projections_require_an_available_winning_method() {
+    let lib = b"
+use std::collections::{BTreeSet, BinaryHeap, HashSet, LinkedList, VecDeque};
+struct Item;
+impl Item { fn ping(&self) {} }
+struct Other;
+impl Other { fn ping(&self) {} }
+trait Drain { fn drain(&mut self) -> Vec<Other> { vec![] } }
+impl Drain for BTreeSet<Item> {}
+impl Drain for LinkedList<Item> {}
+impl Drain for VecDeque<Item> {}
+impl Drain for [Item] {}
+trait Early { fn drain(self) -> Vec<Other>; }
+impl Early for Vec<Item> { fn drain(self) -> Vec<Other> { vec![] } }
+fn absent(mut xs: BTreeSet<Item>) { for x in xs.drain() { x.ping(); } }
+fn list(mut xs: LinkedList<Item>) { for x in xs.drain() { x.ping(); } }
+fn slice(xs: &mut [Item]) { for x in xs.drain() { x.ping(); } }
+fn inherent(mut xs: VecDeque<Item>) { for x in xs.drain(..) { x.ping(); } }
+fn earlier(xs: Vec<Item>) { for x in xs.drain() { x.ping(); } }
+fn hash(mut xs: HashSet<Item>) { for x in xs.drain() { x.ping(); } }
+fn heap(mut xs: BinaryHeap<Item>) { for x in xs.drain() { x.ping(); } }
+trait Lookup { fn get(&self, n: usize) -> Option<Other> { None } }
+impl Lookup for Vec<Item> {}
+impl Lookup for VecDeque<Item> {}
+fn custom(xs: Vec<Item>) { xs.get(0).unwrap().ping(); }
+fn own(xs: VecDeque<Item>) { xs.get(0).unwrap().ping(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Item.ping@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(found, ["hash", "heap", "inherent", "own"]);
+}

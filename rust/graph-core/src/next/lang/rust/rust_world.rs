@@ -7,8 +7,8 @@ use super::*;
 #[path = "included.rs"]
 mod included;
 use crate::syntax::rust_receivers::places::{
-    Argument, Holder, Index, Integer, IteratorScope, Member as Declared, Name, Origin, Shape, Site,
-    Step, Takes, Ty, Value,
+    collection_method, Argument, Holder, Index, Integer, IteratorScope, Member as Declared, Name,
+    Origin, Part, Shape, Site, Step, Takes, Ty, Value,
 };
 use crate::syntax::rust_receivers::{Facts, Root, TypeRef};
 use included::Included;
@@ -411,15 +411,22 @@ impl Val {
     // Stop before an inherent method's receiver: it wins a tie. IntoIterator
     // is itself a trait, so another method at that receiver can conflict.
     fn collection_candidates(&self, collection: &Self, name: &str) -> Vec<Self> {
+        let Some((takes, owners)) = collection_method(name) else {
+            return Vec::new();
+        };
         let standard = match collection {
-            _ if name == "into_iter" => collection.clone(),
-            Self::Held(Holder::Many("Vec"), item) if name != "len" => {
+            Self::Held(Holder::Many("Vec"), item) if owners.contains(&"[]") => {
                 Self::Composite(Shape::Slice, vec![(**item).clone()].into())
             }
-            Self::Composite(Shape::Wrapper(Holder::Many("Vec")), _) if name == "len" => {
-                collection.clone()
+            Self::Composite(Shape::Array, items) if takes != Takes::Value => {
+                let Some(item) = items.first() else {
+                    return Vec::new();
+                };
+                Self::Composite(Shape::Slice, vec![item.clone()].into())
             }
-            Self::Composite(Shape::Array | Shape::Wrapper(Holder::Many("Vec")), items) => {
+            Self::Composite(Shape::Wrapper(Holder::Many("Vec")), items)
+                if owners.contains(&"[]") =>
+            {
                 let Some(item) = items.first() else {
                     return Vec::new();
                 };
@@ -427,7 +434,7 @@ impl Val {
             }
             _ => collection.clone(),
         };
-        let target = standard.clone().borrowed(name == "iter_mut");
+        let target = standard.clone().borrowed(takes == Takes::Mut);
         let mut candidates = Vec::new();
         let mut current = self;
         loop {
@@ -809,6 +816,8 @@ struct Traits {
     /// Pointer implementations indexed by wrapper and nominal pointee
     /// when present. The complete pattern decides applicability.
     pointers: HashMap<(&'static str, Option<At>), Vec<usize>>,
+    // Unique inherent constants by resolved nominal owner and value name.
+    constants: HashMap<At, HashMap<String, Option<Rc<Val>>>>,
     /// Repository methods that can change what a standard collection yields.
     iterators: HashMap<String, Vec<(usize, Rc<Val>)>>,
     /// The `impl` of each method.
@@ -951,7 +960,7 @@ pub(super) enum Through {
     Parameter,
     Local,
     Field,
-    /// An array or slice carries an explicit element type that the
+    /// A collection carries an explicit element type that the
     /// ordinary call-chain pass cannot infer from a method name.
     Element,
     /// A resolved factory that a name-only chain cannot identify.
@@ -1627,6 +1636,18 @@ impl<'r> Resolver<'r> {
             for (i, facts, ends) in files {
                 for im in &facts.places.impls {
                     let ty = self.value(i, &facts, im.ty);
+                    if let Val::Type(at, args) = &*ty {
+                        for (name, slot) in &im.constants {
+                            // Do not treat a specialized impl as covering all arguments.
+                            let declared = args.is_empty().then(|| self.value(i, &facts, *slot));
+                            out.constants
+                                .entry(*at)
+                                .or_default()
+                                .entry(name.clone())
+                                .and_modify(|v| *v = None)
+                                .or_insert(declared);
+                        }
+                    }
                     let mut arguments = Vec::new();
                     let of = im.of.as_ref().map(|name| {
                         let bound = self.bound(i, name, false);
@@ -1658,7 +1679,7 @@ impl<'r> Resolver<'r> {
                             .iter()
                             .filter(|(name, _)| !methods.contains_key(*name));
                         for (name, &method) in methods.iter().chain(defaults) {
-                            if matches!(name.as_str(), "iter" | "iter_mut" | "into_iter" | "len")
+                            if collection_method(name).is_some()
                                 && out.receiver(method) != Some(false)
                             {
                                 // Match the method's receiver, including references
@@ -2922,7 +2943,10 @@ impl<'r> Resolver<'r> {
                 }
                 continue;
             }
-            if !matches!(step, Step::Call(..) | Step::Element | Step::TupleBinding(_)) {
+            if !matches!(
+                step,
+                Step::Call(..) | Step::Get(..) | Step::Element | Step::Binding { .. }
+            ) {
                 ty = ty.unborrow();
             }
             // Deques implement Index only for usize. A slice or vector
@@ -2943,9 +2967,16 @@ impl<'r> Resolver<'r> {
                     _ => return None,
                 }
             }
-            // Indexing and for bindings give the element itself. Unlike
-            // arbitrary method results they need no separate chain lookup.
+            // A verified collection projection carries its element type
+            // through the optional result. A name-only chain cannot tell
+            // whether the collection or an extension supplied the method.
+            let projected = match step {
+                Step::Get(..) => true,
+                Step::Call(name, _) => collection_method(name).is_some(),
+                _ => false,
+            };
             let element = matches!(step, Step::Element | Step::Index(_))
+                || projected && ty.collection().is_some()
                 || matches!(ty, Val::Composite(Shape::Array | Shape::Slice, _))
                 || through == Through::Element && matches!(ty, Val::Held(Holder::Maybe(_), _));
             let (next, result) = self.step(file, facts, ty, step, depth, budget, as_index)?;
@@ -3052,11 +3083,17 @@ impl<'r> Resolver<'r> {
         if let Step::Path(name) = step {
             return Some((self.returned(file, ty, name, true, None, as_index)?, true));
         }
-        if let Step::Get(name, i) = step {
+        if let (Step::Constant(name), Val::Type(at, _)) = (step, &ty) {
+            let constant = self.traits().constants.get(at)?.get(name)?.as_ref()?;
+            return Some(((**constant).clone(), false));
+        }
+        if let Step::Get(name, i, scope) = step {
+            let visible = facts.places.iterator_scopes.get(scope);
+            let result = self.returned(file, ty.clone(), name, false, visible, as_index)?;
             // Of the methods of a sequence, these two take a range or an index.
-            let mut held = &ty;
+            let mut held = ty.unborrow();
             while let Val::Held(Holder::Pointer { .. }, inner) = held {
-                held = inner;
+                held = inner.unborrow();
             }
             if matches!(
                 held,
@@ -3077,7 +3114,7 @@ impl<'r> Resolver<'r> {
                     _ => return None,
                 }
             }
-            return Some((self.returned(file, ty, name, false, None, as_index)?, true));
+            return Some((result, true));
         }
         let (base, borrow) = ty.receiver();
         ty = base;
@@ -3087,17 +3124,23 @@ impl<'r> Resolver<'r> {
         if *step == Step::Element {
             return Some((ty.iteration_item(borrow)?, true));
         }
+        if let Step::Binding { part, implicit } = step {
+            let value = match (part, ty.projection()) {
+                (Part::Tuple(i), Val::Composite(Shape::Tuple, fields)) => fields.get(*i)?.clone(),
+                (Part::Payload(expected), Val::Held(Holder::Maybe(holder), item))
+                    if *expected == holder =>
+                {
+                    *item
+                }
+                _ => return None,
+            };
+            let bound = match borrow {
+                Some(mutable) if *implicit => value.borrowed(mutable),
+                _ => value,
+            };
+            return Some((bound, matches!(part, Part::Payload(_))));
+        }
         match (step, ty.projection()) {
-            (Step::TupleBinding(index), Val::Composite(Shape::Tuple, fields)) => {
-                let field = fields.get(*index)?.clone();
-                Some((
-                    match borrow {
-                        Some(mutable) => field.borrowed(mutable),
-                        None => field,
-                    },
-                    false,
-                ))
-            }
             (Step::Field(name), Val::Composite(Shape::Tuple, fields)) => {
                 Some((fields.get(name.parse::<usize>().ok()?)?.clone(), false))
             }
@@ -3170,10 +3213,11 @@ impl<'r> Resolver<'r> {
         // A trait method can win before the standard iterator (including
         // before autoderef to a slice). Compare the whole collection type,
         // with its arguments, before projecting it to its element.
-        if ty.collection().is_some() {
-            // A set or heap cannot expose mutable keys. Any iter_mut
-            // on those types comes from elsewhere.
-            if name == "iter_mut" && !ty.mutable_iterator() {
+        if let (Some(kind), Some((_, owners))) = (ty.collection(), collection_method(name)) {
+            if !owners.is_empty()
+                && !owners.contains(&kind)
+                && !(kind == "Vec" && owners.contains(&"[]"))
+            {
                 return None;
             }
             if let Some((patterns, visible, receiver)) = competitors {
