@@ -441,7 +441,6 @@ local      internal/sem/go_route_package_test.go
 local      internal/sem/go_route_recall_test.go
 local      internal/sem/go_route_servemux_pattern_test.go
 local      internal/sem/go_signature_budget_completeness_test.go
-local      internal/sem/go_signature_evidence_budget_test.go
 local      internal/sem/gobuild_test.go
 local      internal/sem/golden_test.go
 local      internal/sem/groovy_test.go
@@ -555,7 +554,6 @@ search     internal/sem/pr302_golden_schema_review_test.go
 search     internal/sem/pr302_lexer_independent_review_test.go
 search     internal/sem/pr302_qualified_binding_review_test.go
 search     internal/sem/pr303_known_name_line_review_test.go
-local      internal/sem/pr307_grouped_type_budget_review_test.go
 local      internal/sem/profile_test_scope_test.go
 local      internal/sem/protobuf_test.go
 robustness internal/sem/provider_budget_test.go
