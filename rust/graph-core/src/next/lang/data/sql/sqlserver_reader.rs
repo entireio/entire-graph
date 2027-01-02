@@ -71,6 +71,9 @@ struct Body {
     finished: bool,
     /// After the last END that closes one of its blocks.
     blocks: usize,
+    /// After the whole body, once that is known. No statement from there on
+    /// belongs to the module.
+    over: Option<usize>,
 }
 
 pub(super) struct Module {
@@ -872,13 +875,20 @@ impl<'a> Script<'a> {
                 .is_ok()
     }
 
-    /// Where the last END of the function whose body begins at `start` is, as
-    /// the token after it. CASE has an END as well. The scan stops at the next
-    /// module, so that all scans together read each token once.
-    fn blocks(&self, start: usize, end: usize) -> usize {
+    /// The token after the last END of the function whose body begins at
+    /// `start`, and the one after the END that closes the body, if any does.
+    /// CASE has an END as well.
+    ///
+    /// Where a BEGIN is missing, the body seems to close too early. SQL Server
+    /// wants RETURN as the last statement of a function. So another END closes
+    /// the body instead if RETURN precedes it outside of any block. The scan
+    /// stops at the next module, so that all scans together read each token once.
+    fn blocks(&self, start: usize, end: usize) -> (usize, Option<usize>) {
         // The open blocks. True stands for CASE.
         let mut open: Vec<bool> = Vec::new();
         let mut last = start;
+        let mut over = None;
+        let mut returned = false;
         let mut i = start;
         while i < end && !self.module_starts(i) {
             #[cfg(test)]
@@ -897,13 +907,27 @@ impl<'a> Script<'a> {
                 while named && open.last() == Some(&true) {
                     open.pop();
                 }
-                if open.pop() == Some(false) {
-                    last = i + 1 + usize::from(named);
+                let next = i + 1 + usize::from(named);
+                match open.pop() {
+                    Some(true) => {}
+                    Some(false) => {
+                        last = next;
+                        if open.is_empty() && over.is_none() && self.is(start, "begin") {
+                            over = Some(next);
+                        }
+                    }
+                    None if returned => {
+                        (last, over) = (next, Some(next));
+                        returned = false;
+                    }
+                    None => {}
                 }
+            } else if self.is(i, "return") && open.is_empty() {
+                returned = true;
             }
             i = self.step(i);
         }
-        last
+        (last, over)
     }
 
     /// Whether the header of a module begins at `i`.
@@ -1087,20 +1111,27 @@ impl<'a> Script<'a> {
                     start: body,
                     single: view || self.is(body, "return"),
                     finished: false,
-                    blocks: match in_function && !self.is(body, "return") {
-                        true => self.blocks(body, end),
-                        false => body,
-                    },
+                    blocks: body,
+                    over: None,
                 };
+                // RETURN with a query is the whole body. Before any other RETURN
+                // a BEGIN is missing.
+                let inline = self.is(body, "return")
+                    && (self.query(body + 1) || self.any(body + 1, &["select", "with"]));
+                if in_function && !inline {
+                    (content.blocks, content.over) = self.blocks(body, end);
+                    content.single &= content.over.is_none();
+                }
                 i = body;
                 continue;
             }
             // Without GO, a statement that the view or function cannot hold ends
             // it. SQL Server rejects that, but a table stays a table.
-            if (view || in_function) && self.leaves_module(i, end, content) {
+            let over = content.over.is_some_and(|over| i >= over);
+            if (view || in_function) && (over || self.leaves_module(i, end, content)) {
                 self.errors.push(self.toks[i].start);
                 // A block that is closed later goes on after the statement.
-                if i >= content.blocks {
+                if over || i >= content.blocks {
                     self.unfinished(&mut flow);
                     self.close(i);
                     (view, in_module, in_function) = (false, false, false);
@@ -1259,6 +1290,16 @@ impl<'a> Script<'a> {
             }
             finished = (view || in_function) && flow.is_empty();
             content.finished |= finished;
+            // Nothing can follow the query in RETURN (...).
+            if in_function
+                && content.single
+                && i == content.start
+                && matched.is_ok()
+                && self.punct(i + 1, b'(')
+                && self.step(i + 1) == stop
+            {
+                content.over = (stop..end).find(|&at| self.starts(at) || self.punct(at, b';'));
+            }
             if view && single {
                 // Another element of CREATE SCHEMA can follow, for example.
                 self.close(stop);

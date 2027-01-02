@@ -1225,3 +1225,37 @@ fn the_ends_of_functions_are_found_in_linear_work() {
         assert!(large <= 4 * small + 100, "{unit}: {small}, then {large}");
     }
 }
+
+#[test]
+fn what_follows_the_last_end_of_a_function_belongs_to_the_file() {
+    let inner = ["USES a.sql dbo.O", "USES dbo.f dbo.L"];
+    for body in [
+        "RETURNS int AS BEGIN RETURN (SELECT MAX(id) FROM dbo.L) END",
+        "RETURNS int AS BEGIN IF 1=1 BEGIN RETURN 1 END RETURN (SELECT CASE WHEN 1=1 THEN 2 END FROM dbo.L) END;",
+        "RETURNS TABLE AS RETURN (SELECT id FROM dbo.L)",
+        "RETURNS TABLE AS RETURN SELECT id FROM dbo.L;",
+        "RETURNS @r TABLE (id int) AS BEGIN INSERT @r SELECT id FROM dbo.L RETURN END",
+        // A BEGIN is missing. The last END still closes the function.
+        "RETURNS int AS BEGIN IF 1=1 RETURN 1 END DECLARE @x int = (SELECT 1 FROM dbo.L) RETURN @x END",
+        "RETURNS int AS DECLARE @x int = (SELECT 1 FROM dbo.L) RETURN @x END",
+        "RETURNS int AS RETURN (1 + 2) END IF EXISTS (SELECT 1 FROM dbo.L) RETURN 2 END",
+    ] {
+        for (next, edges) in [
+            ("UPDATE dbo.O SET id = 1", &inner[..]),
+            ("PRINT 'x' UPDATE dbo.O SET id = 1", &inner),
+            ("IF 1=1 BEGIN DELETE FROM dbo.O END", &inner),
+            // An END without a RETURN before it closes no function.
+            ("DELETE FROM dbo.O END", &inner),
+            ("EXEC dbo.q", &["CALLS a.sql dbo.q", "USES dbo.f dbo.L"]),
+        ] {
+            let sql = format!("CREATE FUNCTION dbo.f() {body}\n{next}");
+            let (symbols, found, errors) = outline(&sql);
+            assert_eq!(symbols, ["dbo.f 1-1"], "{sql}");
+            assert_eq!(found, edges, "{sql}");
+            assert!(errors.contains(&2), "{sql}");
+        }
+    }
+    // With GO, all of this is valid.
+    let sql = "CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1 END\nGO\nUPDATE dbo.O SET id = 1";
+    assert!(known(sql).1);
+}
