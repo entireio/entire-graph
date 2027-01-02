@@ -140,13 +140,20 @@ pub(crate) enum IntegerResult {
     Checked,
     Overflowing,
     Count,
+    CheckedCount,
+    Unsigned,
+    Signed,
 }
 
-pub(crate) fn integer_method(name: &str) -> Option<IntegerResult> {
+pub(crate) fn integer_method(owner: &str, name: &str) -> Option<IntegerResult> {
     use IntegerResult::*;
+    Integer::primitive(owner)?;
+    let signed = owner.starts_with('i');
     // These families share the operation but wrap its result differently.
     if let Some((family, op)) = name.split_once('_') {
-        let arithmetic = matches!(op, "add" | "sub" | "mul" | "div" | "pow" | "add_signed");
+        let arithmetic = matches!(op, "add" | "sub" | "mul" | "div" | "pow")
+            || (!signed && op == "add_signed")
+            || (signed && matches!(op, "add_unsigned" | "sub_unsigned" | "abs"));
         if family == "saturating" && arithmetic {
             return Some(Same);
         }
@@ -165,12 +172,16 @@ pub(crate) fn integer_method(name: &str) -> Option<IntegerResult> {
         }
     }
     match name {
-        "div_euclid" | "rem_euclid" | "div_ceil" | "next_multiple_of" | "next_power_of_two"
-        | "pow" | "isqrt" | "abs_diff" | "midpoint" | "rotate_left" | "rotate_right"
-        | "swap_bytes" | "reverse_bits" | "to_be" | "to_le" | "unbounded_shl" | "unbounded_shr" => {
-            Some(Same)
-        }
-        "checked_next_multiple_of" | "checked_next_power_of_two" => Some(Checked),
+        "abs_diff" => Some(Unsigned),
+        "unsigned_abs" | "cast_unsigned" if signed => Some(Unsigned),
+        "cast_signed" if !signed => Some(Signed),
+        "abs" | "signum" | "saturating_neg" if signed => Some(Same),
+        "next_power_of_two" | "div_ceil" | "next_multiple_of" if !signed => Some(Same),
+        "checked_next_power_of_two" | "checked_next_multiple_of" if !signed => Some(Checked),
+        "checked_ilog" | "checked_ilog2" | "checked_ilog10" => Some(CheckedCount),
+        "div_euclid" | "rem_euclid" | "pow" | "isqrt" | "midpoint" | "rotate_left"
+        | "rotate_right" | "swap_bytes" | "reverse_bits" | "to_be" | "to_le" | "unbounded_shl"
+        | "unbounded_shr" => Some(Same),
         "count_ones" | "count_zeros" | "leading_ones" | "leading_zeros" | "trailing_ones"
         | "trailing_zeros" | "ilog" | "ilog2" | "ilog10" => Some(Count),
         _ => None,
@@ -1089,6 +1100,9 @@ pub(crate) struct Places {
     qualified: Vec<Qualified>,
     standard_paths: Vec<(usize, Vec<String>)>,
     aliases: HashMap<usize, usize>,
+    // Lowercase aliases and imports lack a nominal type symbol. Retain
+    // whether each possible integer shadow is visible outside its module.
+    pub(crate) integer_shadows: HashMap<Vec<String>, HashMap<String, bool>>,
     associated: HashMap<(usize, String), Option<usize>>,
     /// Ordered by the method name's offset.
     pub sites: Vec<Site>,
@@ -2798,6 +2812,29 @@ impl Places {
                 Ty::Alias(_) | Ty::Same(_) | Ty::Primitive(_) | Ty::Literal(_) | Ty::Unknown => {}
             }
         }
+        for (i, module) in scopes
+            .scopes
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| s.module == *i)
+        {
+            let aliases = module.items.iter().filter_map(|(name, item)| match item {
+                Item::Alias(_, access) => Some((name, access.is_some())),
+                _ => None,
+            });
+            let imports = module
+                .uses
+                .keys()
+                .map(|name| (name, module.exported.contains_key(name)));
+            for (name, exported) in aliases.chain(imports) {
+                if Integer::primitive(name).is_some() {
+                    self.integer_shadows
+                        .entry(scopes.path(i))
+                        .or_default()
+                        .insert(name.clone(), exported);
+                }
+            }
+        }
         let aliases = std::mem::take(&mut self.aliases);
         self.associated.clear();
         self.types
@@ -3095,7 +3132,18 @@ impl Name {
         for argument in self.arguments.iter_mut().flatten() {
             argument.resolve(scopes);
         }
-        scopes.type_binding(self.scope, &std::mem::take(&mut self.path))
+        let path = std::mem::take(&mut self.path);
+        let binding = scopes.type_binding(self.scope, &path);
+        // A speculative glob candidate for the crate name must not hide
+        // a fully qualified primitive. Keep any explicit local binding.
+        if matches!(binding, Found::Unknown)
+            && matches!(path.as_slice(), [root, module, ty] if matches!(root.as_str(), "std" | "core")
+                && module == "primitive" && Integer::primitive(ty).is_some())
+            && scopes.steps.get() <= super::MAX_STEPS
+        {
+            return scopes.resolve(self.scope, &path, 0, false);
+        }
+        binding
     }
 }
 

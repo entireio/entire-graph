@@ -8793,3 +8793,92 @@ fn checked(xs: &[Box<dyn Tick>]) { xs[usize::try_from(1i32)].tick(); }
 ";
     assert!(rust_loop_index_targets(&[("src/lib.rs", lib)]).is_empty());
 }
+
+#[test]
+fn rust_loop_globs_only_displace_declared_integers_with_visible_types() {
+    let lib = b"
+pub struct Foo;
+impl Foo { pub fn run(&self) {} }
+pub trait SliceOnly { fn run(&self); }
+impl SliceOnly for [Foo] { fn run(&self) {} }
+mod worker;
+use std::io::prelude::*;
+struct Table { items: Vec<Foo>, cursor: usize }
+impl Table { fn field(&self) { self.items[self.cursor].run(); } }
+fn parameter(xs: Vec<Foo>, i: usize) { xs[i].run(); }
+fn cast(xs: &[Foo], i: u8) { xs[i as usize].run(); }
+fn local(xs: &[Foo], i: usize) { type Id = usize; let j: Id = i; xs.get(j).unwrap().run(); }
+";
+    let worker = b"use super::*;
+fn parent(xs: &[Foo], i: usize) { xs[i].run(); }";
+    let callers = |sources: &[(&str, &[u8])]| {
+        rust_calls(sources)
+            .into_iter()
+            .filter_map(|(from, to)| to.starts_with("Foo.run@").then_some(from))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        callers(&[("src/lib.rs", lib), ("src/worker.rs", worker)]),
+        ["Table.field", "cast", "local", "parameter", "parent"]
+    );
+    let file = b"
+struct Foo;
+impl Foo { fn run(&self) {} }
+trait SliceOnly { fn run(&self); }
+impl SliceOnly for [Foo] { fn run(&self) {} }
+mod prelude;
+use crate::prelude::*;
+fn index(xs: &[Foo], i: usize) { xs[i].run(); }
+";
+    for (import, element) in [
+        ("pub struct Other;", true),
+        ("type usize = std::ops::RangeFull;", true),
+        ("use std::ops::RangeFull as usize;", true),
+        ("pub(super) type usize = std::ops::RangeFull;", false),
+        ("pub type usize = std::ops::RangeFull;", false),
+        ("pub use std::ops::RangeFull as usize;", false),
+    ] {
+        let expected: &[&str] = if element { &["index"] } else { &[] };
+        assert_eq!(
+            callers(&[("src/lib.rs", file), ("src/prelude.rs", import.as_bytes())]),
+            expected,
+            "{import}"
+        );
+    }
+    let inline = b"
+struct Foo;
+impl Foo { fn run(&self) {} }
+trait SliceOnly { fn run(&self); }
+impl SliceOnly for [Foo] { fn run(&self) {} }
+enum Kind { A }
+use Kind::*;
+fn bare(xs: &[Foo], i: usize) { xs[i].run(); }
+mod types { pub type usize = std::ops::RangeFull; }
+fn hidden(xs: &[Foo], i: types::usize) { use types::*; let j: usize = i; xs[j].run(); }
+";
+    assert_eq!(callers(&[("src/lib.rs", inline)]), ["bare"]);
+}
+
+#[test]
+fn rust_loop_integer_operations_keep_the_result_type_before_indexing() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+fn shift(xs: &[Box<dyn Tick>], i: usize, n: u64) { xs[i >> n.count_ones()].tick(); }
+fn cast(xs: &[Box<dyn Tick>], n: i16) { xs[n.leading_zeros() as usize].tick(); }
+fn saved(xs: &[Box<dyn Tick>], i: usize, n: i8) { let k = n.overflowing_add(1); xs[i << k.0].tick(); }
+fn checked(xs: &[Box<dyn Tick>], i: usize, n: u32) -> Option<()> { xs[i >> n.checked_add(1)?].tick(); Some(()) }
+fn signed(xs: &[Box<dyn Tick>], n: isize) { xs[n.abs_diff(0)].tick(); }
+fn ranged(xs: &[Box<dyn Tick>], i: usize, n: u64) { xs[(i >> n.count_ones())..].tick(); }
+trait Change { fn count_ones(self) -> std::ops::RangeFull; }
+impl Change for &u64 { fn count_ones(self) -> std::ops::RangeFull { .. } }
+fn custom(xs: &[Box<dyn Tick>], n: &u64) { xs[n.count_ones()].tick(); }
+fn wrong(xs: &[Box<dyn Tick>], n: u64) { xs[n.count_ones()].tick(); }
+fn flag(xs: &[Box<dyn Tick>], i: usize, n: u64) { xs[i >> n.overflowing_add(1).1].tick(); }
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        ["cast", "checked", "saved", "shift", "signed"]
+    );
+}

@@ -1304,7 +1304,7 @@ struct Evaluation {
 pub(super) struct World {
     files: OnceCell<Files>,
     included: OnceCell<Included>,
-    types: RefCell<HashMap<(u32, TypeRef), Option<At>>>,
+    types: RefCell<HashMap<(u32, TypeRef), Found>>,
     values: RefCell<HashMap<(u32, usize), Rc<Val>>>,
     traits: OnceCell<Traits>,
     reach: RefCell<HashMap<ReachKey, Option<Reach>>>,
@@ -1375,11 +1375,16 @@ impl<'r> Resolver<'r> {
     /// remain, none. A path into a crate this repository does not declare
     /// names nothing.
     pub(super) fn type_symbol(&self, file: u32, ty: &TypeRef) -> Option<At> {
+        self.lookup_type(file, ty).ok().flatten()
+    }
+
+    // Preserve ambiguity and budget failures separately from an absent type.
+    fn lookup_type(&self, file: u32, ty: &TypeRef) -> Found {
         let key = (file, ty.clone());
         if let Some(found) = self.world.types.borrow().get(&key) {
             return *found;
         }
-        let found = self.follow(file, ty, &mut HashSet::new()).ok().flatten();
+        let found = self.follow(file, ty, &mut HashSet::new());
         self.world.types.borrow_mut().insert(key, found);
         found
     }
@@ -1519,6 +1524,16 @@ impl<'r> Resolver<'r> {
             let Some(facts) = (self.facts)(self.path(file)) else {
                 continue;
             };
+            let inside = self.inside(file, from, krate, path);
+            if facts
+                .places
+                .integer_shadows
+                .get(inline)
+                .and_then(|aliases| aliases.get(name))
+                .is_some_and(|exported| *exported || inside)
+            {
+                return Err(());
+            }
             let Some(imports) = facts.imports(inline) else {
                 // The path may lead through a module imported under a name.
                 let outer = path.len() - inline.len();
@@ -1539,7 +1554,6 @@ impl<'r> Resolver<'r> {
                 }
                 continue;
             };
-            let inside = self.inside(file, from, krate, path);
             let next = match imports.names.get(name) {
                 Some(_) if !inside && !imports.exported.contains(name) => None,
                 Some(ty) => self.follow(file, ty, seen)?,
@@ -1719,7 +1733,23 @@ impl<'r> Resolver<'r> {
     fn read(&self, file: u32, facts: &Facts, ty: &Ty, defaults_left: &mut u32) -> Val {
         match ty {
             Ty::Named(name, arguments) => {
-                let at = name.ty.as_ref().and_then(|ty| self.type_symbol(file, ty));
+                let at = match &name.ty {
+                    Some(reference) => match self.lookup_type(file, reference) {
+                        Ok(None)
+                            if name.plain
+                                && arguments.is_empty()
+                                && Integer::primitive(&name.name).is_some()
+                                && matches!(
+                                    reference,
+                                    TypeRef::Elsewhere { exact: true, .. } | TypeRef::Among { .. }
+                                ) =>
+                        {
+                            return Val::Primitive(name.name.clone(), Vec::new());
+                        }
+                        other => other.ok().flatten(),
+                    },
+                    None => None,
+                };
                 match at {
                     Some(at) if self.symbol(at).kind == "trait" => Val::Bounds {
                         traits: vec![self.bound(file, name, name.arguments.is_empty())],
@@ -3625,24 +3655,32 @@ impl<'r> Resolver<'r> {
             }
             ty = held.unborrow();
         }
-        if as_index && matches!(&ty, Val::Primitive(n, _) if n == "usize") {
-            let result = integer_method(name)?;
-            selected(&ty, Takes::Value, false)?;
-            return Some(match result {
-                IntegerResult::Same => ty,
-                IntegerResult::Checked => Val::Held(Holder::Maybe("Option"), Box::new(ty)),
-                IntegerResult::Overflowing => Val::Composite(
-                    Shape::Tuple,
-                    vec![ty, Val::Primitive("bool".into(), Vec::new())].into(),
-                ),
-                IntegerResult::Count => Val::Primitive("u32".into(), Vec::new()),
-            });
+        let some = |v| Val::Held(Holder::Maybe("Option"), Box::new(v));
+        if let (true, Val::Primitive(owner, _)) = (as_index, &ty) {
+            if let Some(result) = integer_method(owner, name) {
+                selected(&ty, Takes::Value, false)?;
+                return Some(match result {
+                    IntegerResult::Same => ty,
+                    IntegerResult::Checked => some(ty),
+                    IntegerResult::Overflowing => Val::Composite(
+                        Shape::Tuple,
+                        vec![ty, Val::Primitive("bool".into(), Vec::new())].into(),
+                    ),
+                    IntegerResult::Count => Val::Primitive("u32".into(), Vec::new()),
+                    IntegerResult::CheckedCount => some(Val::Primitive("u32".into(), Vec::new())),
+                    IntegerResult::Unsigned => {
+                        Val::Primitive(format!("u{}", &owner[1..]), Vec::new())
+                    }
+                    IntegerResult::Signed => {
+                        Val::Primitive(format!("i{}", &owner[1..]), Vec::new())
+                    }
+                });
+            }
         }
         if matches!(&ty, Val::Primitive(kind, _) if kind == "str") && name == "len" {
             selected(&ty, Takes::Shared, false)?;
             return Some(Val::Primitive("usize".into(), Vec::new()));
         }
-        let some = |v| Val::Held(Holder::Maybe("Option"), Box::new(v));
         if let Some(item) = ty.iterator_item() {
             // Iterator is implemented for &mut I as well as I. Consuming
             // adapters keep that reference as part of their concrete type.

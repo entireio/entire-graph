@@ -688,8 +688,11 @@ impl Scopes<'_> {
                     external.push((Root::Crate(head), path))
                 }
                 Found::Outside(root, path) => outside.push((root, path)),
-                // Another crate's module, an enum's variants, or a glob
-                // past the bounds.
+                // An unresolved glob (e.g. enum variants) alone cannot
+                // displace a built-in integer. Keep budget failures unknown.
+                _ if places::Integer::primitive(name).is_some()
+                    && self.steps.get() <= MAX_STEPS
+                    && depth < MAX_DEPTH => {}
                 _ => unknown = true,
             }
         }
