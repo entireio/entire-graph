@@ -153,7 +153,8 @@ impl Calls<'_> {
             .into_iter()
             .flatten()
             .copied()
-            .filter(eligible);
+            .filter(eligible)
+            .filter(|s| allow_methods || self.kotlin_bare_candidate(from, s));
         // Flow sites can spell qualified calls bare. Imports already name
         // their targets. Only filter the unbound direct-call candidates.
         let reaches = |s: &Symbol| {
@@ -224,6 +225,7 @@ impl Calls<'_> {
                     .flatten()
                     .copied()
                     .filter(eligible)
+                    .filter(|s| allow_methods || self.kotlin_bare_candidate(from, s))
                     .filter(|s| reaches(s));
                 if let Some(selection) = overloads::select(
                     policy,
@@ -477,6 +479,9 @@ impl Calls<'_> {
     /// TypeScript module or component never exposes its top-level names
     /// globally, but a classic script and a `declare global` block do. Builtins and undeclared names stay unresolved.
     fn unbound_visible(&self, from: Option<&Symbol>, s: &Symbol) -> bool {
+        if !self.kotlin_bare_candidate(from, s) {
+            return false;
+        }
         if s.file_path == self.source.path {
             return true;
         }

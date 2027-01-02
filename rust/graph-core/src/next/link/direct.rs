@@ -216,6 +216,47 @@ impl Calls<'_> {
         true
     }
 
+    // A Kotlin implicit import cannot be displaced by a method that
+    // needs a different receiver. Qualified calls have their own lookup.
+    pub(super) fn kotlin_bare_candidate(&self, from: Option<&Symbol>, to: &Symbol) -> bool {
+        if self.source.language != "Kotlin"
+            || to.kind != "method"
+            || !matches!(to.name.as_str(), "print" | "println")
+            || !crate::next::use_family("Kotlin")
+        {
+            return true;
+        }
+        let Some(caller) = from else { return false };
+        let owner = if is_type(caller) {
+            caller.id.as_str()
+        } else {
+            caller.container_id.as_str()
+        };
+        if owner.is_empty() || to.container_id.is_empty() {
+            return false;
+        }
+        if owner == to.container_id.as_str() {
+            return true;
+        }
+        let Some(supers) = self.kotlin_supers else {
+            return false;
+        };
+        let mut seen = HashSet::new();
+        let mut stack = vec![owner];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            for &base in supers.get(id).into_iter().flatten() {
+                if base == to.container_id.as_str() {
+                    return true;
+                }
+                stack.push(base);
+            }
+        }
+        false
+    }
+
     // Keep fast and full direct calls on the same declaration target.
     pub(super) fn direct_candidate(&self, s: &Symbol) -> bool {
         bind::rules(&s.language)
@@ -436,7 +477,8 @@ impl Calls<'_> {
                 .into_iter()
                 .flatten()
                 .copied()
-                .filter(eligible);
+                .filter(eligible)
+                .filter(|s| self.kotlin_bare_candidate(from, s));
             if let Some(to) = local.next() {
                 // A captured or local parameter can hide a same-file class
                 // even when the file has no corresponding import.

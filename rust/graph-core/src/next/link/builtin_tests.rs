@@ -347,6 +347,51 @@ fn builtin_unrelated_declarations_do_not_shadow_runtime_calls() {
 }
 
 #[test]
+fn builtin_kotlin_print_requires_a_receiver() {
+    let source = r#"package logs
+open class Log {
+    fun println(s: String) {}
+    fun print(s: String) {}
+    fun write() { println("member"); print("member") }
+}
+class Child : Log() {
+    fun inherited() { println("base"); print("base") }
+}
+class Other {
+    fun output() { println("other"); print("other") }
+}
+fun run() { println("outside"); print("outside") }
+fun explicit(l: Log) { l.println("explicit"); l.print("explicit") }
+"#;
+    for full in [false, true] {
+        let mut expected = BTreeSet::new();
+        for name in ["print", "println"] {
+            expected.insert(format!("Log.write CALLS Log.{name}"));
+            if full {
+                expected.insert(format!("Child.inherited CALLS Log.{name}"));
+                expected.insert(format!("explicit CALLS Log.{name}"));
+            }
+        }
+        assert_eq!(
+            calls("Kotlin", full, &[("Log.kt", source)]),
+            expected,
+            "full={full}"
+        );
+        let files = [
+            (
+                "Log.kt",
+                "package logs\nclass Log { fun println(s: String) {} }\n",
+            ),
+            (
+                "Run.kt",
+                "package logs\nfun run() { println(\"outside\") }\n",
+            ),
+        ];
+        assert!(calls("Kotlin", full, &files).is_empty(), "full={full}");
+    }
+}
+
+#[test]
 fn builtin_c_external_and_internal_linkage() {
     let files = [
         ("defs.c", "void close(int n) {}\nvoid shut(int n) {}\n#ifdef X\nstatic void hide(int);\n#endif\nvoid hide(int n) {}\nstatic void copy(int);\nvoid copy(int n) {}\nstatic void local(int n) {}\n"),
@@ -373,6 +418,11 @@ fn builtin_c_header_linkage_follows_literal_include_paths() {
             "custom/detail/extra.h",
             "static inline void extra(void) {}\n",
         ),
+        ("src/fallback.h", "static inline void fallback(void) {}\n"),
+        ("src/active.h", "static inline void active(void) {}\n"),
+        ("src/skipped.h", "static inline void skipped(void) {}\n"),
+        ("src/chosen.h", "static inline void chosen(void) {}\n"),
+        ("src/ignored.h", "static inline void ignored(void) {}\n"),
         ("src/off.h", "static inline void off(void) {}\n"),
         ("src/late.h", "static inline void late(void) {}\n"),
         ("one/other.h", "static inline void other(void) {}\n"),
@@ -387,8 +437,26 @@ fn builtin_c_header_linkage_follows_literal_include_paths() {
 #include <other.h>
 #if 0
 #include "off.h"
+#else
+#include "fallback.h"
 #endif
-void run(void) { shut(); close(); extra(); off(); other(); late(); }
+#if 1
+#include "active.h"
+#else
+#include "skipped.h"
+#endif
+#if 0
+#elif 0
+#include "ignored.h"
+#elif 1
+#include "chosen.h"
+#else
+#include "ignored.h"
+#endif
+void run(void) {
+    shut(); close(); extra(); off(); other(); late();
+    fallback(); active(); skipped(); ignored(); chosen();
+}
 #include "late.h"
 "#,
         ),
@@ -399,6 +467,9 @@ void run(void) { shut(); close(); extra(); off(); other(); late(); }
                 "run CALLS shut".into(),
                 "run CALLS close".into(),
                 "run CALLS extra".into(),
+                "run CALLS fallback".into(),
+                "run CALLS active".into(),
+                "run CALLS chosen".into(),
             ]
             .into()
         } else {
