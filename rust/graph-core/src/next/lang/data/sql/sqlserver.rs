@@ -1259,3 +1259,27 @@ fn what_follows_the_last_end_of_a_function_belongs_to_the_file() {
     let sql = "CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1 END\nGO\nUPDATE dbo.O SET id = 1";
     assert!(known(sql).1);
 }
+
+#[test]
+fn a_certain_statement_ends_a_view_that_breaks_off() {
+    for view in [
+        "SELECT id FROM dbo.O WHERE id =",
+        "SELECT id FROM dbo.O WHERE id = 1 AND",
+        "SELECT id FROM dbo.O o JOIN",
+        "SELECT id FROM dbo.O,",
+    ] {
+        let sql = format!(
+            "CREATE VIEW dbo.v AS {view}\nCREATE TABLE dbo.T (id int)\n\
+             CREATE INDEX ix ON dbo.T(id)\nGO\nCREATE VIEW dbo.w AS SELECT id FROM dbo.T"
+        );
+        let (symbols, found, errors) = outline(&sql);
+        let expected = ["dbo.v 1-1", "dbo.T 2-2", "ix 3-3", "dbo.w 5-5"];
+        assert_eq!(symbols, expected, "{sql}");
+        assert_eq!(found, ["USES dbo.v dbo.O", "USES dbo.w dbo.T"], "{sql}");
+        assert!(!errors.is_empty(), "{sql}");
+    }
+    for view in ["SELECT id,", "SELECT id FROM", "SELECT"] {
+        let sql = format!("CREATE VIEW dbo.v AS {view}\nCREATE TABLE dbo.T (id int)");
+        assert_eq!(outline(&sql).0, ["dbo.v 1-1", "dbo.T 2-2"], "{sql}");
+    }
+}

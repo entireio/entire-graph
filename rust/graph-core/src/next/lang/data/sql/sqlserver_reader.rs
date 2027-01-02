@@ -69,6 +69,10 @@ struct Body {
     /// It is one query: a view, or a function that only returns one.
     single: bool,
     finished: bool,
+    /// How far `look` has read.
+    looked: usize,
+    /// There, a SELECT still lacks its FROM, so its list can go on.
+    list: bool,
     /// After the last END that closes one of its blocks.
     blocks: usize,
     /// After the whole body, once that is known. No statement from there on
@@ -841,7 +845,34 @@ impl<'a> Script<'a> {
             true => !self.any(i, &["select", "with", "return"]),
             false => self.any(i, NOT_IN_FUNCTION),
         };
-        other && (i == body.start || !self.awaits_value(i)) && self.begins(i, end)
+        other && (i == body.start || !self.column(i, body)) && self.begins(i, end)
+    }
+
+    /// Follow the select list of the body up to token `to`. All calls together
+    /// read each token once.
+    fn look(&self, body: &mut Body, to: usize) {
+        while body.looked < to {
+            #[cfg(test)]
+            WORK.with(|work| work.set(work.get() + 1));
+            let i = body.looked;
+            if self.is(i, "select") {
+                body.list = true;
+            } else if self.is(i, "from") || self.punct(i, b';') {
+                body.list = false;
+            }
+            body.looked = self.step(i);
+        }
+    }
+
+    /// Whether the keyword at `i` can be a column of the query, with or without
+    /// an alias: the list goes on after it, or its FROM follows. `id, delete FROM
+    /// t` would otherwise be a statement.
+    fn column(&self, i: usize, body: Body) -> bool {
+        let next = match self.kind(i + 1) {
+            Some(Kind::Str) => i + 2,
+            _ => i + 1 + usize::from(self.part(i + 1).is_some()),
+        };
+        body.list && self.awaits_value(i) && (self.is(next, "from") || self.punct(next, b','))
     }
 
     /// Whether the token before `i` needs a value or name after it. In
@@ -1111,6 +1142,8 @@ impl<'a> Script<'a> {
                     start: body,
                     single: view || self.is(body, "return"),
                     finished: false,
+                    looked: body,
+                    list: false,
                     blocks: body,
                     over: None,
                 };
@@ -1127,6 +1160,7 @@ impl<'a> Script<'a> {
             }
             // Without GO, a statement that the view or function cannot hold ends
             // it. SQL Server rejects that, but a table stays a table.
+            self.look(&mut content, i);
             let over = content.over.is_some_and(|over| i >= over);
             if (view || in_function) && (over || self.leaves_module(i, end, content)) {
                 self.errors.push(self.toks[i].start);
