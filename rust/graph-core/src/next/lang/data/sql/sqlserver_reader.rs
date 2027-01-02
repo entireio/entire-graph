@@ -69,6 +69,8 @@ struct Body {
     /// It is one query: a view, or a function that only returns one.
     single: bool,
     finished: bool,
+    /// After the last END that closes one of its blocks.
+    blocks: usize,
 }
 
 pub(super) struct Module {
@@ -88,6 +90,12 @@ pub(super) struct Module {
 /// What opens a name that stands for a template parameter, such as
 /// `<name, sysname, t>`. Such a name is neither declared nor referenced.
 const PARAMETER: char = '\u{1}';
+
+#[cfg(test)]
+thread_local!(
+    /// The tokens that `blocks` and the grammar have visited.
+    pub(super) static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }
+);
 
 pub(super) struct Script<'a> {
     src: &'a [u8],
@@ -626,6 +634,8 @@ impl<'a> Script<'a> {
         ends: impl Fn(usize) -> bool,
     ) -> Result<usize, usize> {
         let (stop, reached) = GRAMMAR.matches(rule, &self.items, start..end, false);
+        #[cfg(test)]
+        WORK.with(|work| work.set(work.get() + reached + 1 - start));
         stop.filter(|&stop| ends(stop)).ok_or(reached)
     }
 
@@ -862,6 +872,49 @@ impl<'a> Script<'a> {
                 .is_ok()
     }
 
+    /// Where the last END of the function whose body begins at `start` is, as
+    /// the token after it. CASE has an END as well. The scan stops at the next
+    /// module, so that all scans together read each token once.
+    fn blocks(&self, start: usize, end: usize) -> usize {
+        // The open blocks. True stands for CASE.
+        let mut open: Vec<bool> = Vec::new();
+        let mut last = start;
+        let mut i = start;
+        while i < end && !self.module_starts(i) {
+            #[cfg(test)]
+            WORK.with(|work| work.set(work.get() + 1));
+            let conversation = self.is(i + 1, "conversation");
+            if self.is(i, "case") {
+                open.push(true);
+            } else if self.punct(i, b';') || self.opens_block(i) {
+                // No CASE goes on here, so one that is open lacks its END.
+                open.truncate(open.iter().rposition(|case| !case).map_or(0, |at| at + 1));
+                if self.opens_block(i) {
+                    open.push(false);
+                }
+            } else if self.is(i, "end") && !conversation && self.starts(i) {
+                let named = self.any(i + 1, &["try", "catch"]);
+                while named && open.last() == Some(&true) {
+                    open.pop();
+                }
+                if open.pop() == Some(false) {
+                    last = i + 1 + usize::from(named);
+                }
+            }
+            i = self.step(i);
+        }
+        last
+    }
+
+    /// Whether the header of a module begins at `i`.
+    fn module_starts(&self, i: usize) -> bool {
+        if !self.any(i, &["create", "alter"]) {
+            return false;
+        }
+        let at = i + 1 + 2 * usize::from(self.is(i + 1, "or") && self.is(i + 2, "alter"));
+        self.any(at, &["proc", "procedure", "function", "trigger", "view"])
+    }
+
     /// Whether BEGIN at `i` opens a block.
     fn opens_block(&self, i: usize) -> bool {
         self.is(i, "begin")
@@ -1034,6 +1087,10 @@ impl<'a> Script<'a> {
                     start: body,
                     single: view || self.is(body, "return"),
                     finished: false,
+                    blocks: match in_function && !self.is(body, "return") {
+                        true => self.blocks(body, end),
+                        false => body,
+                    },
                 };
                 i = body;
                 continue;
@@ -1042,10 +1099,13 @@ impl<'a> Script<'a> {
             // it. SQL Server rejects that, but a table stays a table.
             if (view || in_function) && self.leaves_module(i, end, content) {
                 self.errors.push(self.toks[i].start);
-                self.unfinished(&mut flow);
-                self.close(i);
-                (view, in_module, in_function) = (false, false, false);
-                finished = false;
+                // A block that is closed later goes on after the statement.
+                if i >= content.blocks {
+                    self.unfinished(&mut flow);
+                    self.close(i);
+                    (view, in_module, in_function) = (false, false, false);
+                    finished = false;
+                }
             }
             // Nothing follows the body of a function or view.
             if finished {

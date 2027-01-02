@@ -1169,3 +1169,59 @@ fn a_damaged_query_stays_in_its_view() {
     assert_eq!(found, ["USES a.sql dbo.L", "USES dbo.v dbo.O"]);
     assert_eq!(errors, [2]);
 }
+
+#[test]
+fn a_forbidden_statement_in_a_block_does_not_end_the_function() {
+    let edges = ["CALLS dbo.f dbo.q", "USES dbo.f dbo.L", "USES dbo.f dbo.O"];
+    for forbidden in [
+        "CREATE TABLE #t (id int);",
+        "CREATE TABLE dbo.inner1 (id int)",
+        "IF 1=1 BEGIN TRUNCATE TABLE #x END",
+        "IF 1=1 TRUNCATE TABLE #x ELSE DROP TABLE #x",
+        "SELECT @x = CASE WHEN 1=1 THEN 2; CREATE TABLE #t (id int)",
+    ] {
+        let sql = format!(
+            "CREATE FUNCTION dbo.f() RETURNS int AS BEGIN\nDECLARE @x int;\n\
+             SELECT @x = MAX(id) FROM dbo.L;\n{forbidden}\n\
+             INSERT INTO #t SELECT id FROM dbo.O;\nEXEC dbo.q;\nRETURN @x\nEND"
+        );
+        let (symbols, found, errors) = outline(&sql);
+        assert_eq!(symbols, ["dbo.f 1-8"], "{sql}");
+        assert_eq!(found, edges, "{sql}");
+        // The mistake is the statement, not the BEGIN of the function.
+        assert_eq!(errors, [4], "{sql}");
+    }
+}
+
+/// Counts tokens, not time.
+#[test]
+fn the_ends_of_functions_are_found_in_linear_work() {
+    let work = |sql: &str| {
+        reader::WORK.with(|work| work.set(0));
+        Script::new(sql.as_bytes());
+        reader::WORK.with(|work| work.get())
+    };
+    for (head, unit) in [
+        // No END, so that each scan could run to the end of the file.
+        ("", "CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1 "),
+        (
+            "",
+            "CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1 END PRINT 1 ",
+        ),
+        (
+            "CREATE FUNCTION f() RETURNS int AS BEGIN ",
+            "CREATE TABLE #t (a int) ",
+        ),
+        ("CREATE VIEW v AS SELECT a", ", close, drop"),
+        ("CREATE VIEW v AS SELECT a", " IF(a = 1, 2, 3)"),
+    ] {
+        let of = |n: usize| {
+            let sql = format!("{head}{}", unit.repeat(n));
+            let tokens = sql.split_ascii_whitespace().count();
+            (work(&sql), tokens)
+        };
+        let ((small, tokens), (large, _)) = (of(200), of(800));
+        assert!(small <= 12 * tokens, "{unit}: {small} for {tokens} words");
+        assert!(large <= 4 * small + 100, "{unit}: {small}, then {large}");
+    }
+}
