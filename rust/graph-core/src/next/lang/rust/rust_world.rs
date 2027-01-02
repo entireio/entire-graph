@@ -326,6 +326,21 @@ impl Val {
         self
     }
 
+    fn deref_index(self) -> Option<Self> {
+        // Pin<P> dereferences to P::Target, not P.
+        let mut ty = self;
+        while let Self::Held(Holder::Pointer("Pin"), inner) = ty {
+            ty = *inner;
+        }
+        match ty {
+            Self::Composite(Shape::Reference { .. } | Shape::Pointer { .. }, items) => {
+                items.first().cloned()
+            }
+            Self::Held(Holder::Pointer("Box" | "Rc" | "Arc"), inner) => Some(*inner),
+            _ => None,
+        }
+    }
+
     fn collection(&self) -> Option<&'static str> {
         match self {
             Self::Held(Holder::Many(name), _)
@@ -2772,7 +2787,7 @@ impl<'r> Resolver<'r> {
         // Nested index operands share a work budget across both sides
         // of arithmetic expressions and all aliases.
         let mut budget = MAX_PARTS;
-        let (ty, through) = self.receiver_value(file, facts, value, depth, &mut budget)?;
+        let (ty, through) = self.receiver_value(file, facts, value, depth, &mut budget, false)?;
         Some((ty.unborrow(), through))
     }
 
@@ -2784,6 +2799,7 @@ impl<'r> Resolver<'r> {
         value: &Value,
         depth: u32,
         budget: &mut usize,
+        as_index: bool,
     ) -> Option<(Val, Through)> {
         *budget = budget.checked_sub(1)?;
         if depth > MAX_BINDINGS {
@@ -2806,7 +2822,9 @@ impl<'r> Resolver<'r> {
                 ((*result).clone(), through)
             }
             Origin::Type(index) => ((*self.value(file, facts, index)).clone(), Through::Local),
-            Origin::Value(value) => self.receiver_value(file, facts, value, depth + 1, budget)?,
+            Origin::Value(value) => {
+                self.receiver_value(file, facts, value, depth + 1, budget, as_index)?
+            }
         };
         for (pos, step) in value.steps.iter().enumerate() {
             if let Step::Borrow { mutable } = step {
@@ -2814,7 +2832,11 @@ impl<'r> Resolver<'r> {
                 continue;
             }
             if *step == Step::Deref {
-                if let Val::Composite(Shape::Reference { .. }, inner) = &ty {
+                // Method lookup keeps pointer layers to check competing
+                // methods. An index needs the value of each explicit *.
+                if as_index {
+                    ty = ty.deref_index()?;
+                } else if let Val::Composite(Shape::Reference { .. }, inner) = &ty {
                     ty = inner.first()?.clone();
                 } else if matches!(ty, Val::Held(Holder::Pointer(_), _)) {
                     ty = Val::Held(Holder::Pointer(DEREF), Box::new(ty));
@@ -2866,7 +2888,14 @@ impl<'r> Resolver<'r> {
                 || matches!(ty, Val::Composite(Shape::Array | Shape::Slice, _))
                 || through == Through::Element && matches!(ty, Val::Held(Holder::Maybe(_), _));
             let (next, result) = self.step(file, facts, ty, step, depth, budget)?;
-            ty = next;
+            // get returns an optional borrow. Preserve that layer for
+            // explicit dereferences in the index, including through aliases.
+            ty = match (as_index, step, next) {
+                (true, Step::Get(name, _), Val::Held(holder @ Holder::Maybe(_), item)) => {
+                    Val::Held(holder, Box::new(item.borrowed(name == "get_mut")))
+                }
+                (_, _, ty) => ty,
+            };
             through = if element {
                 Through::Element
             } else if result || through == Through::Result {
@@ -2891,7 +2920,7 @@ impl<'r> Resolver<'r> {
         match index {
             Index::Position => true,
             Index::Place(value) => {
-                matches!(self.receiver_value(file, facts, value, depth + 1,budget).map(|(ty,_)|ty.unborrow()), Some(Val::Primitive(name, _)) if name == "usize")
+                matches!(self.receiver_value(file, facts, value, depth + 1, budget, true).map(|(ty,_)|ty.unborrow()), Some(Val::Primitive(name, _)) if name == "usize")
             }
             Index::Arithmetic(operands) => operands
                 .iter()

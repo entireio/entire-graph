@@ -7102,3 +7102,93 @@ fn standard(xs: &[Box<dyn Tick>], p: [usize; 2]) { xs[p.len()-1].tick(); }
         ]
     );
 }
+
+#[test]
+fn rust_loop_inner_items_bind_throughout_the_block() {
+    let lib = "
+pub struct Order;
+impl Order { pub fn settle(&self) {} }
+pub struct Refund;
+impl Refund { pub fn settle(&self) {} }
+mod source {
+    pub const VALUES: [super::Refund; 1] = [super::Refund];
+    pub const items: [super::Refund; 1] = [super::Refund];
+}
+mod hidden { const items: [super::Refund; 1] = [super::Refund]; }
+fn private(items: Vec<Order>) { { use hidden::*; for x in items { x.settle(); } } }
+fn earlier(items: Vec<Order>) {
+    { const items: [Refund; 1] = [Refund]; for x in items { x.settle(); } }
+}
+fn later(items: Vec<Order>) {
+    { for x in items { x.settle(); } const items: [Refund; 1] = [Refund]; }
+}
+fn direct(items: Vec<Order>) {
+    { static items: [Refund; 1] = [Refund]; items[0].settle(); }
+}
+fn alias(items: Vec<Order>) {
+    { use source::VALUES as items; let rows = items; for x in rows { x.settle(); } }
+}
+fn glob(items: Vec<Order>) { { use source::*; for x in items { x.settle(); } } }
+fn restored(items: Vec<Order>) {
+    { const items: [Refund; 1] = [Refund]; }
+    for x in items { x.settle(); }
+}
+fn type_only(items: Vec<Order>) { { type items = Refund; for x in items { x.settle(); } } }
+fn unknown(items: Vec<Order>) { { use external::items; for x in items { x.settle(); } } }
+";
+    check_collection_calls(
+        &[("src/lib.rs", lib)],
+        &[
+            ("private", "Order.settle"),
+            ("earlier", "Refund.settle"),
+            ("later", "Refund.settle"),
+            ("direct", "Refund.settle"),
+            ("alias", "Refund.settle"),
+            ("glob", "Refund.settle"),
+            ("restored", "Order.settle"),
+            ("type_only", "Order.settle"),
+        ],
+    );
+}
+
+#[test]
+fn rust_loop_dereferenced_indices_follow_the_pointee() {
+    let lib = b"
+pub trait Tick { fn tick(&self); }
+fn boxed(v: &[Box<dyn Tick>], i: Box<usize>) { v[*i].tick(); }
+fn nested(v: &[Box<dyn Tick>], i: &Box<usize>) { v[**i].tick(); }
+fn saved(v: &[Box<dyn Tick>], i: Box<usize>) { let j = *i; v[j].tick(); }
+fn shared(v: &[Box<dyn Tick>], i: std::sync::Arc<usize>) { v.get(*i).unwrap().tick(); }
+fn counted(v: &[Box<dyn Tick>], i: std::rc::Rc<usize>) { v[*i + 1].tick(); }
+fn typed(v: &[Box<dyn Tick>], p: &[Box<usize>]) { v[*p[0]].tick(); }
+fn borrowed(v: &[Box<dyn Tick>], p: &[Box<usize>]) { v[**p.get(0).unwrap()].tick(); }
+fn literal(v: &[Box<dyn Tick>]) { let i = 0; let j = &i; v[*j].tick(); }
+fn position(v: &[Box<dyn Tick>], i: std::ops::RangeFull) { { const i: usize = 0; v[i].tick(); } }
+pub trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+fn hidden(v: &[Box<dyn Tick>], i: usize) { { const i: std::ops::RangeFull = ..; v[i].tick(); } }
+fn range(v: &[Box<dyn Tick>], i: Box<std::ops::RangeFull>) { v[*i].tick(); }
+mod custom {
+    pub struct Box<T>(T);
+    impl<T> std::ops::Deref for Box<T> {
+        type Target = std::ops::RangeFull;
+        fn deref(&self) -> &Self::Target { &(..) }
+    }
+}
+fn disguised(v: &[Box<dyn Tick>], i: custom::Box<usize>) { v[*i].tick(); }
+fn foreign(v: &[Box<dyn Tick>], i: other::Box<usize>) { v[*i].tick(); }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Tick.tick@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "borrowed", "boxed", "counted", "literal", "nested", "position", "saved", "shared",
+            "typed"
+        ]
+    );
+}

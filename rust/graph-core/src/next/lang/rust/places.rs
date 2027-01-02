@@ -117,13 +117,20 @@ pub(crate) enum Index {
     Unknown,
 }
 
-/// Item bindings in the value namespace, including declarations
-/// that hide a scalar in an enclosing scope.
+/// A name in the value namespace, shared by receivers and subscripts.
 #[derive(Clone, Copy, Debug)]
-enum IndexItem {
-    Position,
+enum Binding {
+    Local(usize),
+    Declared(usize),
     Function(usize),
     Other,
+}
+
+#[derive(Debug)]
+struct ValueItem {
+    binding: Binding,
+    // None is private, an empty path is public and a path restricts pub(in ...).
+    visibility: Option<Vec<String>>,
 }
 
 impl Index {
@@ -161,9 +168,13 @@ impl Index {
                 (Some(v), Some(name)) => Self::Project(Box::new(child(v)), Step::Field(name)),
                 _ => Self::Unknown,
             },
-            b"unary_expression" if n.all_children().iter().any(|c| c.ty() == b"*") => {
-                n.children().into_iter().next().map_or(Self::Unknown, child)
-            }
+            b"unary_expression" if n.all_children().iter().any(|c| c.ty() == b"*") => n
+                .children()
+                .into_iter()
+                .next()
+                .map_or(Self::Unknown, |operand| {
+                    Self::Project(Box::new(child(operand)), Step::Deref)
+                }),
             b"integer_literal" => Self::Position,
             b"range_expression" => Self::Range,
             b"identifier" => {
@@ -236,19 +247,24 @@ impl Index {
     fn resolve(
         &self,
         places: &Places,
-        scopes: &Scopes<'_>,
-        find: &impl Fn(&str, usize) -> Option<usize>,
+        find: &impl Fn(&str, usize, usize) -> Option<Binding>,
         budget: &mut usize,
     ) -> Self {
         if *budget == 0 {
             return Self::Unknown;
         }
         *budget -= 1;
-        let follow = |i: &Index, left: &mut usize| i.resolve(places, scopes, find, left);
+        let follow = |i: &Index, left: &mut usize| i.resolve(places, find, left);
         match self {
             Self::Project(base, projection) => {
-                let Self::Place(v) = follow(base, budget) else {
-                    return Self::Unknown;
+                let v = match follow(base, budget) {
+                    Self::Place(v) => v,
+                    // Inferred integers and their borrows have no stored
+                    // place. A borrow or dereference preserves the scalar.
+                    Self::Position if matches!(projection, Step::Borrow { .. } | Step::Deref) => {
+                        return Self::Position;
+                    }
+                    _ => return Self::Unknown,
                 };
                 step(*v, projection.clone())
                     .map_or(Self::Unknown, |value| Self::Place(Box::new(value)))
@@ -259,10 +275,8 @@ impl Index {
             ])),
             Self::Name(name, at, scope) | Self::Call(name, at, scope) => {
                 let call = matches!(self, Self::Call(..));
-                if let Some(i) = find(name, *at) {
-                    if call {
-                        return Self::Unknown;
-                    }
+                let binding = find(name, *at, *scope);
+                if let (false, Some(Binding::Local(i))) = (call, binding) {
                     let Some(v) = &places.locals[i].value else {
                         return Self::Unknown;
                     };
@@ -284,34 +298,15 @@ impl Index {
                         _ => Self::place(Root::Local(i)),
                     };
                 }
-                // Items are visible throughout their block. A nearer
-                // declaration or import prevents fallback to an outer item.
-                let mut scope = *scope;
-                while let Some(block) = scopes.scopes.get(scope) {
-                    if block.uses.contains_key(name) {
-                        break;
-                    }
-                    if let Some(item) = places.index_items.get(&(scope, name.clone())) {
-                        return match item {
-                            IndexItem::Position if !call => Self::Position,
-                            IndexItem::Function(end) if call => {
-                                places.returned(*end).map_or(Self::Unknown, |ty| {
-                                    match places.ty(ty) {
-                                        Ty::Primitive(name) if name == "usize" => Self::Position,
-                                        _ => Self::place(Root::Type(ty)),
-                                    }
-                                })
-                            }
-                            _ => Self::Unknown,
-                        };
-                    }
-                    if scope == block.module || !block.globs.is_empty() {
-                        break;
-                    }
-                    let Some(parent) = block.parent else { break };
-                    scope = parent;
-                }
-                Self::Unknown
+                let ty = match (call, binding) {
+                    (false, Some(Binding::Declared(ty))) => Some(ty),
+                    (true, Some(Binding::Function(end))) => places.returned(end),
+                    _ => None,
+                };
+                ty.map_or(Self::Unknown, |ty| match places.ty(ty) {
+                    Ty::Primitive(name) if name == "usize" => Self::Position,
+                    _ => Self::place(Root::Type(ty)),
+                })
             }
             _ => self.clone(),
         }
@@ -467,6 +462,7 @@ struct Declaration {
 
 #[derive(Debug)]
 struct Local {
+    scope: usize,
     span: Range<usize>,
     /// The start of the function item it is bound in.
     function: Option<usize>,
@@ -555,7 +551,7 @@ pub(crate) struct Places {
     locals: Vec<Local>,
     /// Subscripts and their enclosing function until name resolution.
     indices: Vec<(Index, Option<usize>)>,
-    index_items: HashMap<(usize, String), IndexItem>,
+    value_items: HashMap<usize, HashMap<String, ValueItem>>,
     pub(crate) iterator_scopes: HashMap<usize, IteratorScope>,
     declarations: Vec<Declaration>,
     /// Trait and nominal defaults in argument syntax, keyed by declaration end.
@@ -1036,22 +1032,47 @@ impl Places {
 
     /// Record what a node binds or calls. `cx` is the node's own context.
     pub(super) fn visit(&mut self, n: Node, src: &[u8], cx: &Context) {
-        if !cx.items && matches!(n.ty(), b"const_item" | b"static_item" | b"function_item") {
+        // Items bind throughout the block, including before their declaration.
+        // Only unit and tuple structs introduce a value constructor.
+        if !cx.items
+            && (matches!(n.ty(), b"const_item" | b"static_item" | b"function_item")
+                || n.ty() == b"struct_item"
+                    && n.field(b"body")
+                        .is_none_or(|b| b.ty() == b"ordered_field_declaration_list"))
+        {
             if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
                 let item = match n.ty() {
-                    b"function_item" => IndexItem::Function(n.end()),
-                    _ if n.field(b"type").is_some_and(|t| {
-                        t.ty() == b"primitive_type" && text(t, src).as_deref() == Some("usize")
-                    }) =>
-                    {
-                        IndexItem::Position
+                    b"function_item" => Binding::Function(n.end()),
+                    b"const_item" | b"static_item" => {
+                        n.field(b"type").map_or(Binding::Other, |t| {
+                            let ty = self.read_type(t, src, cx, 0);
+                            Binding::Declared(self.add(ty))
+                        })
                     }
-                    _ => IndexItem::Other,
+                    _ => Binding::Other,
                 };
-                self.index_items
-                    .entry((cx.scope, name))
-                    .and_modify(|item| *item = IndexItem::Other)
-                    .or_insert(item);
+                let visibility = n
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"visibility_modifier")
+                    .map(|v| {
+                        v.children()
+                            .into_iter()
+                            .find_map(|p| segments(p, src))
+                            .unwrap_or_default()
+                    });
+                self.value_items
+                    .entry(cx.scope)
+                    .or_default()
+                    .entry(name)
+                    .and_modify(|item| {
+                        item.binding = Binding::Other;
+                        item.visibility = Some(Vec::new());
+                    })
+                    .or_insert(ValueItem {
+                        binding: item,
+                        visibility,
+                    });
             }
         }
         let rest = n.end()..cx.around.block.end;
@@ -1309,6 +1330,7 @@ impl Places {
             if matches!(n.ty(), b"identifier" | b"shorthand_field_identifier") {
                 if let Some(name) = text(n, src) {
                     self.locals.push(Local {
+                        scope: cx.scope,
                         span: span.clone(),
                         function: cx.function.as_ref().map(|f| f.start),
                         name,
@@ -1479,10 +1501,7 @@ impl Places {
                     n.field(b"value")?
                 }
                 b"unary_expression" if src.get(n.start()) == Some(&b'*') => {
-                    // One tells as much as several.
-                    if steps.last() != Some(&Step::Deref) {
-                        steps.push(Step::Deref);
-                    }
+                    steps.push(Step::Deref);
                     n.children().into_iter().next()?
                 }
                 b"try_expression" => {
@@ -1753,6 +1772,76 @@ impl Places {
         }
     }
 
+    // Follow direct and glob imports into known modules. An unresolved
+    // import can hide an outer binding, but cannot prove a receiver type.
+    fn item_at(
+        items: &HashMap<usize, HashMap<String, ValueItem>>,
+        scopes: &Scopes<'_>,
+        scope: usize,
+        name: &str,
+    ) -> Option<Binding> {
+        let declared = |at, name: &str| {
+            let item = items.get(&at)?.get(name)?;
+            if at == scope || scopes.within(scope, at) {
+                return Some(item.binding);
+            }
+            // A glob cannot import another module's private declarations.
+            let path = item.visibility.as_ref()?;
+            if path.is_empty() || path == &["crate"] {
+                return Some(item.binding);
+            }
+            scopes.steps.set(0);
+            match scopes.resolve(at, path, 0, false) {
+                Found::Module(m) => scopes.within(scope, m).then_some(item.binding),
+                _ => Some(Binding::Other),
+            }
+        };
+        if let Some(item) = declared(scope, name) {
+            return Some(item);
+        }
+        let block = &scopes.scopes[scope];
+        let module = |path: &[String]| {
+            scopes.steps.set(0);
+            match scopes.resolve(scope, path, 0, false) {
+                Found::Module(m) => Some(m),
+                _ => None,
+            }
+        };
+        if let Some(path) = block.uses.get(name) {
+            let Some((original, parent)) = path.as_ref().and_then(|p| p.split_last()) else {
+                return Some(Binding::Other);
+            };
+            let Some(m) = module(parent) else {
+                return Some(Binding::Other);
+            };
+            if let Some(item) = declared(m, original) {
+                return Some(item);
+            }
+            // A type-only import leaves the value namespace intact.
+            if !scopes.scopes[m].items.contains_key(original) {
+                return Some(Binding::Other);
+            }
+        }
+        let mut found = None;
+        if block.globs.len() > MAX_PASSED {
+            return Some(Binding::Other);
+        }
+        for path in &block.globs {
+            let Some(m) = module(path) else {
+                return Some(Binding::Other);
+            };
+            if let Some(item) = declared(m, name) {
+                if found.replace(item).is_some() {
+                    return Some(Binding::Other);
+                }
+            } else if scopes.scopes[m].uses.contains_key(name) || !scopes.scopes[m].globs.is_empty()
+            {
+                return Some(Binding::Other);
+            }
+        }
+        found
+    }
+
     /// Resolve every name through the file's scopes, and tie each value to
     /// the binding its name reads. Calls on anything else are dropped.
     pub(super) fn finish(&mut self, scopes: &Scopes<'_>) {
@@ -1785,16 +1874,16 @@ impl Places {
                         if !scopes.standard(scope, &path) {
                             return false;
                         }
-                        // A foreign collection with a familiar spelling
-                        // need not iterate over its first type argument.
-                        if let Holder::Many(expected) = holder {
+                        // A foreign namesake need not dereference to, or
+                        // iterate over, its first type argument.
+                        if let Holder::Pointer(expected) | Holder::Many(expected) = holder {
                             return match scopes.type_at(scope, &path) {
                                 Some(TypeRef::Elsewhere {
                                     name,
                                     module: (super::Root::Crate(root), _),
                                     ..
                                 }) => name == *expected && STANDARD_CRATES.contains(&root.as_str()),
-                                None => path.len() == 1 && *expected == "Vec",
+                                None => path.len() == 1 && matches!(*expected, "Vec" | "Box"),
                                 _ => false,
                             };
                         }
@@ -1848,7 +1937,7 @@ impl Places {
         for (i, l) in self.locals.iter().enumerate() {
             by_name.entry(&l.name).or_default().push(i);
         }
-        let find = |name: &str, at: usize, function: Option<usize>| {
+        let local = |name: &str, at: usize, function: Option<usize>| {
             let all = by_name.get(name)?;
             let end = all.partition_point(|&i| self.locals[i].span.start <= at);
             all[..end]
@@ -1860,6 +1949,24 @@ impl Places {
                     let l = &self.locals[i];
                     l.span.contains(&at) && l.function == function
                 })
+        };
+        let find = |name: &str, at: usize, scope: usize, function: Option<usize>| {
+            let local = local(name, at, function);
+            let mut at = scope;
+            for _ in 0..MAX_PASSED {
+                if let Some(i) = local.filter(|&i| self.locals[i].scope == at) {
+                    return Some(Binding::Local(i));
+                }
+                if let Some(item) = Self::item_at(&self.value_items, scopes, at, name) {
+                    return Some(item);
+                }
+                let block = &scopes.scopes[at];
+                if at == block.module {
+                    return None;
+                }
+                at = block.parent?;
+            }
+            Some(Binding::Other)
         };
         if !self.iterator_scopes.is_empty() {
             let traits = self
@@ -1881,19 +1988,20 @@ impl Places {
             let mut budget = 4 * MAX_STEPS;
             *index = index.resolve(
                 self,
-                scopes,
-                &|name, at| find(name, at, *function),
+                &|name, at, scope| find(name, at, scope, *function),
                 &mut budget,
             );
         }
         self.indices = indices;
         let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {
-            Root::Name(name, at, _) => find(name, *at, function)
-                .filter(|&i| self.locals[i].value.is_some())
-                .map(Root::Local),
+            Root::Name(name, at, scope) => match find(name, *at, *scope, function)? {
+                Binding::Local(i) if self.locals[i].value.is_some() => Some(Root::Local(i)),
+                Binding::Declared(ty) => Some(Root::Type(ty)),
+                _ => None,
+            },
             Root::Factory(name, at, scope) => {
-                if find(name, *at, function).is_some()
+                if local(name, *at, function).is_some()
                     || !matches!(self.bare(name, *at), Bare::Outside)
                 {
                     return None;
@@ -1921,7 +2029,7 @@ impl Places {
             let function = s.function.as_ref().map(|f| f.start);
             s.argument = s.argument.take().and_then(|mut v| {
                 v.root = match &v.root {
-                    Root::Name(name, at, _) if find(name, *at, function).is_none() => {
+                    Root::Name(name, at, _) if local(name, *at, function).is_none() => {
                         Root::Type(s.unit?)
                     }
                     _ => tie(&v, function)?,
