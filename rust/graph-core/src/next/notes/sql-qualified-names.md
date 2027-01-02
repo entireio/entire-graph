@@ -307,7 +307,7 @@ All of this runs on the data route only. `RULES` is the dialect's `SqlRules`, an
 |---|---|---|---|---|
 | 1 | Owner of a table use | `names::Owners::new(&File)`, `.at(offset) -> Option<&Symbol>` | the innermost symbol around the site, of any kind but `module`, `schema`, `database` and `namespace` | none |
 | 2 | Foreign key in a routine | `Tables::resolve` | any owner of rule 1 has the edge. Only a table's key to itself has none | none |
-| 3 | Table defined twice | `Tables::exact` | the one definition outside migrations, then the only one in the same file, then none | none |
+| 3 | Table defined twice | `Tables::exact` | the one definition outside migrations, then the only one in the same file, then none. Before that, the schema and the files of tests are told apart as in `sql_catalog.rs`: a key stays on the side of its own file, only tests see what tests define, and for a read in a test the schema comes first | none |
 | 4 | Same name, other kind | `Calls::sql_targets` | only the same symbol is recursion | none |
 | 5 | Nested routines | `workspace.rs`, `Index::find` | a caller loses the ranges of all symbols inside it. A routine sees those declared in it first | none, if the nested name is `outer.inner` and its range lies inside |
 | 6 | Folding | `SqlRules::fold: Option<fn(&str) -> String>` | `names::Rules` of the dialect | `fold: Some(f),` |

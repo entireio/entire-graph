@@ -114,7 +114,10 @@ pub(super) fn calls(f: &File, src: &str) -> String {
         None => (base.calls)(std::str::from_utf8(&text).unwrap_or(&plain)).into_bytes(),
     };
     (rules.call_forms)(&plain, &mut code);
-    lists::drop_lists(&mut code, plain.as_bytes(), file.dialect);
+    // Every other route reads these names as the library does.
+    if crate::next::use_family("SQL") {
+        lists::drop_lists(&mut code, plain.as_bytes(), file.dialect);
+    }
     // The binder reads positions in this text as positions in the file.
     debug_assert_eq!(code.len(), src.len());
     String::from_utf8(code)
