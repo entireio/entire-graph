@@ -247,8 +247,12 @@ fn terminators(src: &[u8], masked: &mut [u8]) {
             let hit = at + found;
             at = hit + mark.len();
             // The processor looks for it at the end of a line only.
-            let line = code[at..].split(|b| *b == b'\n').next().unwrap_or_default();
-            if line.trim_ascii().is_empty() {
+            let rest = code[at..].iter();
+            let blanks = rest
+                .take_while(|b| **b != b'\n' && b.is_ascii_whitespace())
+                .count();
+            visited(blanks + 1);
+            if code.get(at + blanks).is_none_or(|b| *b == b'\n') {
                 blank(&mut masked[hit..at]);
                 masked[hit] = b';';
             }
@@ -591,4 +595,17 @@ fn constructs_from_the_vendor_samples_are_read() {
             ("CREATE EXTERNAL TABLE '/tmp/a.dat' USING (FORMAT BINARY) AS SELECT a FROM t;", &[], &["- read t"]),
         ],
     );
+}
+
+/// A file can be one line, with `@` anywhere in it.
+#[test]
+fn terminators_on_one_line_take_work_that_grows_with_it() {
+    for piece in ["a @ ", "@", "@      ", "@\n", "a@ @"] {
+        for end in ["@", "\nEND@\n"] {
+            assert_linear(piece, 4, |text| {
+                let src = format!("SELECT {text}{end}").into_bytes();
+                terminators(&src, &mut src.clone());
+            });
+        }
+    }
 }
