@@ -499,6 +499,13 @@ fn related(sql: &str) -> Vec<String> {
 
 #[cfg(test)]
 fn linked(sql: &str) -> (Vec<String>, Vec<Diagnostic>) {
+    let (found, failures) = resolved(sql);
+    (found.into_iter().map(|(edge, _)| edge).collect(), failures)
+}
+
+/// Each relation with its resolution.
+#[cfg(test)]
+fn resolved(sql: &str) -> (Vec<(String, String)>, Vec<Diagnostic>) {
     let mut inv = Inventory {
         full: true,
         files: vec![File {
@@ -518,12 +525,8 @@ fn linked(sql: &str) -> (Vec<String>, Vec<Diagnostic>) {
         &mut inv,
         |r| {
             if r.kind != "DEFINES" {
-                found.push(format!(
-                    "{} {} {}",
-                    r.kind,
-                    short(&r.from_id),
-                    short(&r.to_id)
-                ));
+                let edge = format!("{} {} {}", r.kind, short(&r.from_id), short(&r.to_id));
+                found.push((edge, r.resolution.to_string()));
             }
         },
         None,
@@ -956,4 +959,73 @@ fn templates_keep_what_their_parameters_do_not_name() {
         (sites(sql), called(sql)),
         (vec!["read dbo.t".into()], vec!["dbo.Q".into()])
     );
+}
+
+/// Aliases mean nothing outside the query that declares them.
+#[test]
+fn an_alias_in_a_subquery_never_names_the_written_table() {
+    let setup = "CREATE TABLE dbo.Orders (id int)\nGO\nCREATE TABLE dbo.Customers (id int)\nGO\n\
+         CREATE TABLE dbo.Lines (id int)\nGO\nCREATE PROC dbo.p AS ";
+    // A name without a schema binds by name only.
+    for (sql, expected, linked) in [
+        (
+            "DELETE FROM Orders WHERE EXISTS (SELECT 1 FROM dbo.Customers AS Orders WHERE 1=1)",
+            &["write orders", "read dbo.customers"][..],
+            &[("Customers", "exact"), ("Orders", "name_only")][..],
+        ),
+        (
+            "UPDATE o SET id = (SELECT COUNT(*) FROM dbo.Lines o) FROM dbo.Orders o",
+            &["write dbo.orders", "read dbo.lines", "read dbo.orders"],
+            &[("Lines", "exact"), ("Orders", "exact")],
+        ),
+        (
+            "UPDATE Orders SET id = 1 WHERE id IN (SELECT 1 FROM dbo.Customers AS Orders)",
+            &["write orders", "read dbo.customers"],
+            &[("Customers", "exact"), ("Orders", "name_only")],
+        ),
+        (
+            "INSERT INTO Orders (id) SELECT Orders.id FROM dbo.Customers Orders",
+            &["write orders", "read dbo.customers"],
+            &[("Customers", "exact"), ("Orders", "name_only")],
+        ),
+        (
+            "MERGE Orders AS t USING dbo.Customers AS Orders ON t.id=Orders.id WHEN MATCHED THEN DELETE;",
+            &["write orders", "read dbo.customers"],
+            &[("Customers", "exact"), ("Orders", "name_only")],
+        ),
+    ] {
+        assert_eq!(sites(sql), expected, "{sql}");
+        let linked: Vec<_> = linked
+            .iter()
+            .map(|(t, how)| (format!("USES_TYPE dbo.p dbo.{t}"), how.to_string()))
+            .collect();
+        let (found, failures) = resolved(&format!("{setup}{sql}"));
+        assert!(failures.is_empty(), "{sql}: {failures:?}");
+        assert_eq!(found, linked, "{sql}");
+    }
+    for (sql, expected) in [
+        // Parentheses around a join stay in the FROM clause of the statement.
+        (
+            "DELETE o FROM ((dbo.Orders o JOIN dbo.Lines l ON 1=1) JOIN dbo.Customers c ON 1=1)",
+            &["write dbo.orders", "read dbo.orders", "read dbo.lines", "read dbo.customers"][..],
+        ),
+        // Derived tables, table variables and other queries have aliases too.
+        (
+            "DELETE Orders FROM dbo.Lines l JOIN (SELECT 1 a FROM (dbo.Customers Orders JOIN @v Orders ON 1=1)) d ON 1=1",
+            &["write orders", "read dbo.lines", "read dbo.customers"],
+        ),
+        ("DELETE d FROM (SELECT id FROM dbo.Orders) d", &["read dbo.orders"]),
+        ("DELETE v FROM @v v", &[]),
+        // The name after TOP (1) is the target, not an alias.
+        ("UPDATE TOP (1) Orders SET id = 1", &["write orders"]),
+        ("DELETE TOP (1) Orders", &["write orders"]),
+        // A common table expression hides the target only at the top.
+        (
+            "DELETE FROM Orders WHERE id IN (WITH Orders AS (SELECT 1 id) SELECT id FROM Orders)",
+            &["write orders"],
+        ),
+        ("WITH Orders AS (SELECT id FROM dbo.Lines) DELETE FROM Orders", &["read dbo.lines"]),
+    ] {
+        assert_eq!(sites(sql), expected, "{sql}");
+    }
 }

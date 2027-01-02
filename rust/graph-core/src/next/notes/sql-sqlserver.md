@@ -132,7 +132,7 @@ read, `out` left out on purpose, `gap` known and open.
 | Status | Construct | Source |
 |---|---|---|
 | yes | `INSERT` from `VALUES`, a query, `EXEC` or `DEFAULT VALUES` | S `insertStatement` |
-| yes | `UPDATE` and `DELETE`, also through an alias or `TOP` | S `updateStatement`, `deleteStatement`, D `update`, `delete` |
+| yes | `UPDATE` and `DELETE`, also through `TOP` or an alias from the `FROM` clause of the statement itself. An alias in a subquery means nothing outside it, and the target of `INSERT` and `MERGE` is never an alias | S `updateStatement`, `deleteStatement`, D `update`, `delete` |
 | yes | `MERGE`, `OUTPUT INTO`, `SELECT INTO`, `TRUNCATE TABLE` | S `mergeStatement`, `truncateTableStatement` |
 | new | `INSERT DEFAULT VALUES` in `MERGE`, a CTE before `MERGE` | D `merge` |
 | new | `BULK INSERT`, `INSERT BULK`, `COPY INTO` | S `bulkInsertStatement`, `insertBulkStatement`, `copyStatement` |
