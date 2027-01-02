@@ -1,6 +1,8 @@
-stats files=3 parsed=3 symbols=38 relations=86 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=75 relations=161 partial_failures=0 completeness=ok
 languages Python=semantic
+file "callbacks.py" Python
 file "helpers.py" Python
+file "receivers.py" Python
 file "scopes.py" Python
 file "use.py" Python
 external external:import:builtins import "builtins"
@@ -8,7 +10,44 @@ external external:import:builtins.staticmethod import "builtins.staticmethod"
 external external:import:helpers.imported import "helpers.imported"
 external external:import:outside import "outside"
 external external:import:outside.external import "outside.external"
+symbol Python:callbacks.py:function:work 1-1 "def work()"
 symbol Python:helpers.py:function:imported 1-1 "def imported()"
+symbol Python:receivers.py:class:Select 1-4 "class Select"
+symbol Python:receivers.py:method:Select.__init__ 2-2 "def __init__(self)" qualified "Select.__init__" in Python:receivers.py:class:Select
+symbol Python:receivers.py:method:Select.select 3-3 "def select(self)" qualified "Select.select" in Python:receivers.py:class:Select
+symbol Python:receivers.py:method:Select.get 4-4 "def get(self)" qualified "Select.get" in Python:receivers.py:class:Select
+symbol Python:receivers.py:class:Build 6-9 "class Build"
+symbol Python:receivers.py:method:Build.__init__ 7-7 "def __init__(obj)" qualified "Build.__init__" in Python:receivers.py:class:Build
+symbol Python:receivers.py:method:Build.build 8-8 "def build(self)" qualified "Build.build" in Python:receivers.py:class:Build
+symbol Python:receivers.py:method:Build.get 9-9 "def get(self)" qualified "Build.get" in Python:receivers.py:class:Build
+symbol Python:receivers.py:class:Capture 11-18 "class Capture"
+symbol Python:receivers.py:method:Capture.work 12-12 "def work(self)" qualified "Capture.work" in Python:receivers.py:class:Capture
+symbol Python:receivers.py:method:Capture.get 13-18 "def get(self, other)" qualified "Capture.get" in Python:receivers.py:class:Capture
+symbol Python:receivers.py:function:Capture.get.change 14-16 "def change()" qualified "Capture.get.change" in Python:receivers.py:method:Capture.get
+symbol Python:receivers.py:class:Other 20-21 "class Other"
+symbol Python:receivers.py:field:Other.work 21-21 "work" qualified "Other.work" in Python:receivers.py:class:Other
+symbol Python:receivers.py:class:Local 23-27 "class Local"
+symbol Python:receivers.py:method:Local.work 24-24 "def work(self)" qualified "Local.work" in Python:receivers.py:class:Local
+symbol Python:receivers.py:method:Local.get 25-27 "def get(self)" qualified "Local.get" in Python:receivers.py:class:Local
+symbol Python:receivers.py:class:Factory 29-51 "class Factory"
+symbol Python:receivers.py:method:Factory.build 30-30 "def build(this)" qualified "Factory.build" in Python:receivers.py:class:Factory
+symbol Python:receivers.py:method:Factory.choose 31-32 "def choose(obj: \"Factory\")" qualified "Factory.choose" in Python:receivers.py:class:Factory
+symbol Python:receivers.py:method:Factory.capture 33-34 "def capture(obj)" qualified "Factory.capture" in Python:receivers.py:class:Factory
+symbol Python:receivers.py:method:Factory.shadow 35-38 "def shadow(obj)" qualified "Factory.shadow" in Python:receivers.py:class:Factory
+symbol Python:receivers.py:function:Factory.shadow.assign 36-37 "def assign(obj)" qualified "Factory.shadow.assign" in Python:receivers.py:method:Factory.shadow
+symbol Python:receivers.py:method:Factory.unrelated 39-41 "def unrelated(self, obj)" qualified "Factory.unrelated" in Python:receivers.py:class:Factory
+symbol Python:receivers.py:method:Factory.changed 42-47 "def changed(obj, target)" qualified "Factory.changed" in Python:receivers.py:class:Factory
+symbol Python:receivers.py:function:Factory.changed.assign 43-45 "def assign()" qualified "Factory.changed.assign" in Python:receivers.py:method:Factory.changed
+symbol Python:receivers.py:method:Factory.borrowed 48-51 "def borrowed(obj)" qualified "Factory.borrowed" in Python:receivers.py:class:Factory
+symbol Python:receivers.py:class:Replace 53-59 "class Replace"
+symbol Python:receivers.py:method:Replace.build 54-54 "def build(self)" qualified "Replace.build" in Python:receivers.py:class:Replace
+symbol Python:receivers.py:method:Replace.__init__ 55-58 "def __init__(instance)" qualified "Replace.__init__" in Python:receivers.py:class:Replace
+symbol Python:receivers.py:function:Replace.__init__.change 56-57 "def change()" qualified "Replace.__init__.change" in Python:receivers.py:method:Replace.__init__
+symbol Python:receivers.py:method:Replace.choose 59-59 "def choose(self)" qualified "Replace.choose" in Python:receivers.py:class:Replace
+symbol Python:receivers.py:class:Alias 61-69 "class Alias"
+symbol Python:receivers.py:method:Alias.work 62-62 "def work(self)" qualified "Alias.work" in Python:receivers.py:class:Alias
+symbol Python:receivers.py:method:Alias.pick 63-65 "def pick(obj)" qualified "Alias.pick" in Python:receivers.py:class:Alias
+symbol Python:receivers.py:method:Alias.hidden 66-69 "def hidden(self)" qualified "Alias.hidden" in Python:receivers.py:class:Alias
 symbol Python:scopes.py:class:A 5-39 "class A"
 symbol Python:scopes.py:method:A.go 6-6 "def go(self)" qualified "A.go" in Python:scopes.py:class:A
 symbol Python:scopes.py:method:A.change 7-12 "def change(self, other)" qualified "A.change" in Python:scopes.py:class:A
@@ -48,6 +87,34 @@ symbol Python:use.py:method:Worker.closure 30-30 "def closure(self)" qualified "
 symbol Python:use.py:method:Worker.none 31-31 "def none(self)" qualified "Worker.none" in Python:use.py:class:Worker
 CALLS Python:use.py:function:called -> Python:use.py:function:default exact 0.92 file/symbol
 CALLS Python:use.py:method:Worker.none -> Python:use.py:method:Worker.step type_inferred 0.9 file/symbol
+CONTAINS Python:receivers.py:class:Alias -> Python:receivers.py:method:Alias.hidden exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Alias -> Python:receivers.py:method:Alias.pick exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Alias -> Python:receivers.py:method:Alias.work exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Build -> Python:receivers.py:method:Build.__init__ exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Build -> Python:receivers.py:method:Build.build exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Build -> Python:receivers.py:method:Build.get exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Capture -> Python:receivers.py:method:Capture.get exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Capture -> Python:receivers.py:method:Capture.work exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Factory -> Python:receivers.py:method:Factory.borrowed exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Factory -> Python:receivers.py:method:Factory.build exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Factory -> Python:receivers.py:method:Factory.capture exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Factory -> Python:receivers.py:method:Factory.changed exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Factory -> Python:receivers.py:method:Factory.choose exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Factory -> Python:receivers.py:method:Factory.shadow exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Factory -> Python:receivers.py:method:Factory.unrelated exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Local -> Python:receivers.py:method:Local.get exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Local -> Python:receivers.py:method:Local.work exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Other -> Python:receivers.py:field:Other.work exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Replace -> Python:receivers.py:method:Replace.__init__ exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Replace -> Python:receivers.py:method:Replace.build exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Replace -> Python:receivers.py:method:Replace.choose exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Select -> Python:receivers.py:method:Select.__init__ exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Select -> Python:receivers.py:method:Select.get exact 1 file/symbol
+CONTAINS Python:receivers.py:class:Select -> Python:receivers.py:method:Select.select exact 1 file/symbol
+CONTAINS Python:receivers.py:method:Capture.get -> Python:receivers.py:function:Capture.get.change exact 1 file/symbol
+CONTAINS Python:receivers.py:method:Factory.changed -> Python:receivers.py:function:Factory.changed.assign exact 1 file/symbol
+CONTAINS Python:receivers.py:method:Factory.shadow -> Python:receivers.py:function:Factory.shadow.assign exact 1 file/symbol
+CONTAINS Python:receivers.py:method:Replace.__init__ -> Python:receivers.py:function:Replace.__init__.change exact 1 file/symbol
 CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.alias exact 1 file/symbol
 CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.borrow exact 1 file/symbol
 CONTAINS Python:scopes.py:class:A -> Python:scopes.py:method:A.change exact 1 file/symbol
@@ -72,8 +139,46 @@ CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.replaced exac
 CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.size exact 1 file/symbol
 CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.start exact 1 file/symbol
 CONTAINS Python:use.py:class:Worker -> Python:use.py:method:Worker.step exact 1 file/symbol
+DATA_FLOWS Python:receivers.py:method:Factory.shadow -> Python:receivers.py:function:Factory.shadow.assign exact 0.7 file/symbol
 DATA_FLOWS Python:scopes.py:method:A.keep -> Python:scopes.py:function:A.keep.nested exact 0.7 file/symbol
+DEFINES file:callbacks.py -> Python:callbacks.py:function:work exact 1 file/symbol
 DEFINES file:helpers.py -> Python:helpers.py:function:imported exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:class:Alias exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:class:Build exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:class:Capture exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:class:Factory exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:class:Local exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:class:Other exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:class:Replace exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:class:Select exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:field:Other.work exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:function:Capture.get.change exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:function:Factory.changed.assign exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:function:Factory.shadow.assign exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:function:Replace.__init__.change exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Alias.hidden exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Alias.pick exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Alias.work exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Build.__init__ exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Build.build exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Build.get exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Capture.get exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Capture.work exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Factory.borrowed exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Factory.build exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Factory.capture exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Factory.changed exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Factory.choose exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Factory.shadow exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Factory.unrelated exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Local.get exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Local.work exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Replace.__init__ exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Replace.build exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Replace.choose exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Select.__init__ exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Select.get exact 1 file/symbol
+DEFINES file:receivers.py -> Python:receivers.py:method:Select.select exact 1 file/symbol
 DEFINES file:scopes.py -> Python:scopes.py:class:A exact 1 file/symbol
 DEFINES file:scopes.py -> Python:scopes.py:class:B exact 1 file/symbol
 DEFINES file:scopes.py -> Python:scopes.py:function:A.change.assign exact 1 file/symbol
@@ -111,13 +216,22 @@ DEFINES file:use.py -> Python:use.py:method:Worker.replaced exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:method:Worker.size exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:method:Worker.start exact 1 file/symbol
 DEFINES file:use.py -> Python:use.py:method:Worker.step exact 1 file/symbol
+IMPORTS file:receivers.py -> file:callbacks.py import_resolved 0.88 module/file
 IMPORTS file:scopes.py -> external:import:builtins name_only 0.8 external/external
 IMPORTS file:scopes.py -> external:import:builtins.staticmethod name_only 0.8 external/external
 IMPORTS file:use.py -> external:import:helpers.imported name_only 0.8 external/external
 IMPORTS file:use.py -> external:import:outside name_only 0.8 external/external
 IMPORTS file:use.py -> external:import:outside.external name_only 0.8 external/external
 IMPORTS file:use.py -> file:helpers.py import_resolved 0.88 module/file
+PARAM_TYPE Python:receivers.py:method:Factory.choose -> Python:receivers.py:class:Factory exact 0.85 file/symbol
 SIMILAR_TO Python:scopes.py:function:A.change.assign -> Python:scopes.py:function:A.keep.nested.assign pattern 1 workspace/symbol
+USES_TYPE Python:receivers.py:method:Factory.choose -> Python:receivers.py:class:Factory exact 0.85 file/symbol
+X-ENTIRE:REFERENCES Python:receivers.py:method:Alias.pick -> Python:callbacks.py:function:work import_resolved 0.86 module/symbol
+X-ENTIRE:REFERENCES Python:receivers.py:method:Factory.capture -> Python:receivers.py:method:Factory.build exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:receivers.py:method:Factory.choose -> Python:receivers.py:method:Factory.build exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:receivers.py:method:Factory.shadow -> Python:receivers.py:method:Factory.build exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:receivers.py:method:Factory.unrelated -> Python:receivers.py:method:Factory.build exact 1 file/symbol
+X-ENTIRE:REFERENCES Python:receivers.py:method:Local.get -> Python:callbacks.py:function:work import_resolved 0.86 module/symbol
 X-ENTIRE:REFERENCES Python:scopes.py:function:A.read.capture -> Python:scopes.py:method:A.go exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:scopes.py:method:A.choose -> Python:scopes.py:method:A.alias exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:scopes.py:method:A.choose -> Python:scopes.py:method:A.borrow exact 1 file/symbol
@@ -132,4 +246,4 @@ X-ENTIRE:REFERENCES Python:use.py:function:right -> Python:use.py:function:other
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.closure -> Python:use.py:method:Worker.step exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.start -> Python:use.py:method:Worker.fixed exact 1 file/symbol
 X-ENTIRE:REFERENCES Python:use.py:method:Worker.start -> Python:use.py:method:Worker.step exact 1 file/symbol
-records sha256 ab5748a0b6a333a191ab9a8e299c0abaa8c3e5222b9428a7dc0e30ce998a17f9
+records sha256 306647ed6093dc8a7ba8f11585fa9c5fd4d96038ba728baa0eb3b9128619308d

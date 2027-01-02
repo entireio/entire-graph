@@ -79,3 +79,77 @@ class A:
 class B:
     def go(self): return 2
 
+file "callbacks.py" 22
+def work(): return 23
+
+file "receivers.py" 1552
+class Select:
+    def __init__(self): (self).select = 0
+    def select(self): return 1
+    def get(self): return self.select
+
+class Build:
+    def __init__(obj): obj.build = 0
+    def build(self): return 2
+    def get(self): return self.build
+
+class Capture:
+    def work(self): return 3
+    def get(self, other):
+        def change():
+            nonlocal self
+            self = other
+        change()
+        return self.work
+
+class Other:
+    work = 19
+
+class Local:
+    def work(self): return 4
+    def get(self):
+        import callbacks as self
+        return self.work
+
+class Factory:
+    def build(this): return 5
+    def choose(obj: "Factory"):
+        return ((obj)).build
+    def capture(obj):
+        return lambda: obj.build
+    def shadow(obj):
+        def assign(obj):
+            obj.build = 0
+        return obj.build
+    def unrelated(self, obj):
+        obj.build = 0
+        return self.build
+    def changed(obj, target):
+        def assign():
+            nonlocal obj
+            obj = target
+        assign()
+        return obj.build
+    @staticmethod
+    def borrowed(obj):
+        obj.build = 0
+        return obj.build
+
+class Replace:
+    def build(self): return 8
+    def __init__(instance):
+        def change():
+            (instance).build = 0
+        change()
+    def choose(self): return self.build
+
+class Alias:
+    def work(self): return 9
+    def pick(obj):
+        import callbacks as obj
+        return (obj).work
+    def hidden(self):
+        import callbacks as self
+        self = None
+        return self.work
+

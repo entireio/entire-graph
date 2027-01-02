@@ -799,11 +799,15 @@ This includes both alternatives of
 `ready and fn`. A name used only as a test contributes no value reference.
 A call such as `fn()` remains a call.
 
-For `self.method`, the receiver must be the method's first parameter and
-the class must define the method unambiguously. Assigning to a captured
-receiver with `nonlocal self` invalidates that receiver. A static method has
-no receiver, even when its first parameter is named `self`. Properties,
-inherited methods and names replaced by instance writes are excluded.
+For a bound method such as `self.method`, the receiver is the first
+positional parameter, regardless of its name or surrounding parentheses.
+A static method has no receiver. Only an unambiguous method defined in
+that class qualifies. Properties, inherited methods and methods replaced
+by instance writes are excluded.
+
+A local or captured assignment to the receiver prevents a bound method
+link. If the name now refers to an imported module, the lookup can still
+link to a function in that module.
 
 ## Python object fields
 

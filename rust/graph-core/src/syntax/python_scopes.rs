@@ -874,6 +874,13 @@ pub(crate) enum Binding<'a> {
     Other,
 }
 
+#[derive(Clone, Copy)]
+struct MethodReceiver<'a> {
+    name: &'a str,
+    class_scope: usize,
+    owner: &'a str,
+}
+
 #[derive(Default)]
 struct Frame<'a> {
     definition: Option<(&'a Symbol, Node, usize)>,
@@ -1104,7 +1111,7 @@ impl<'a> Walker<'a> {
         while let Some(n) = stack.pop() {
             match n.ty() {
                 b"identifier" => self.bind(frame, self.text(n), at, Binding::Other),
-                b"attribute" if at != usize::MAX && self.self_field(n).is_some() => {
+                b"attribute" if at != usize::MAX && Self::value_attribute(n).is_some() => {
                     if let Some(owner) = self.frames[frame].attribute_owner {
                         self.frames[owner].attributes.push((n, frame));
                     }
@@ -1585,15 +1592,31 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// Grouping preserves a receiver. A call, a subscript or a chained
+    /// attribute is not a reference to the parameter itself.
+    fn value_attribute(node: Node) -> Option<(Node, Node)> {
+        if node.ty() != b"attribute" {
+            return None;
+        }
+        let mut object = node.field(b"object")?;
+        while object.ty() == b"parenthesized_expression" {
+            object = object
+                .children()
+                .into_iter()
+                .find(|child| child.ty() != b"comment")?;
+        }
+        (object.ty() == b"identifier").then_some((object, node.field(b"attribute")?))
+    }
+
     // Follow nonlocal declarations to the frame that owns the captured
     // cell. A nested parameter or a global declaration ends the search.
-    fn self_binding(&self, mut scope: usize) -> Option<usize> {
+    fn receiver_binding(&self, mut scope: usize, name: &str) -> Option<usize> {
         loop {
             let frame = &self.frames[scope];
-            if frame.globals.contains("self") {
+            if frame.globals.contains(name) {
                 return None;
             }
-            if !frame.nonlocals.contains("self") && frame.bindings.contains_key("self") {
+            if !frame.nonlocals.contains(name) && frame.bindings.contains_key(name) {
                 return Some(scope);
             }
             scope = frame.parent?;
@@ -1601,7 +1624,7 @@ impl<'a> Walker<'a> {
     }
 
     /// Class of the first parameter, before any writes to its binding.
-    fn self_class(&self, receiver: usize) -> Option<(usize, &'a str)> {
+    fn method_receiver(&self, receiver: usize) -> Option<MethodReceiver<'a>> {
         let frame = &self.frames[receiver];
         let (from, definition, header) = frame.method()?;
         let first = definition
@@ -1609,8 +1632,8 @@ impl<'a> Walker<'a> {
             .children()
             .into_iter()
             .find(|p| p.ty() != b"comment")?;
-        // An annotation or a default wraps the identifier. A splat,
-        // keyword-only parameter or a similarly named parameter is not self.
+        // An annotation or a default wraps the identifier. A splat
+        // or keyword-only parameter cannot receive the instance.
         let name = match first.ty() {
             b"identifier" => first,
             b"typed_parameter" | b"default_parameter" | b"typed_default_parameter" => first
@@ -1620,10 +1643,14 @@ impl<'a> Walker<'a> {
                 .filter(|p| p.ty() == b"identifier")?,
             _ => return None,
         };
-        if self.text(name) != "self" || self.fixed.contains(&definition.field(b"body")?.start()) {
+        if self.fixed.contains(&definition.field(b"body")?.start()) {
             return None;
         }
-        Some((self.frames[header].parent?, from.container_id.as_str()))
+        Some(MethodReceiver {
+            name: self.text(name),
+            class_scope: self.frames[header].parent?,
+            owner: from.container_id.as_str(),
+        })
     }
 
     /// The method `self.name` reads where `self` is an object of `owner`: the
@@ -1654,7 +1681,7 @@ impl<'a> Walker<'a> {
     /// parameter named self can refer to a different object.
     fn written_fields(
         &self,
-        mut class_for: impl FnMut(usize) -> Option<(usize, (usize, &'a str))>,
+        mut receiver_for: impl FnMut(usize, &'a str) -> Option<(usize, MethodReceiver<'a>)>,
     ) -> HashSet<(&'a str, &'a str)> {
         let mut fields = HashSet::new();
         for frame in &self.frames {
@@ -1664,9 +1691,9 @@ impl<'a> Walker<'a> {
                     b"attribute" => Some(node),
                     _ => node.field(b"left"),
                 };
-                if let Some(name) = target.and_then(|n| self.self_field(n)) {
-                    if let Some((_, (_, class))) = class_for(scope) {
-                        fields.insert((class, name));
+                if let Some((object, field)) = target.and_then(Self::value_attribute) {
+                    if let Some((_, receiver)) = receiver_for(scope, self.text(object)) {
+                        fields.insert((receiver.owner, self.text(field)));
                     }
                 }
             }
@@ -1690,58 +1717,60 @@ impl<'a> Walker<'a> {
             .collect();
         // A write through nonlocal changes the enclosing binding even
         // when the read is in a sibling closure. Reads alone are harmless.
-        let rebound: HashSet<_> = self
-            .frames
-            .iter()
-            .enumerate()
-            .filter_map(|(scope, frame)| {
-                if !frame.bindings.contains_key("self") {
-                    return None;
+        let mut captured_writes = HashSet::new();
+        for (scope, frame) in self.frames.iter().enumerate() {
+            for &name in &frame.nonlocals {
+                if frame.bindings.contains_key(name) {
+                    if let Some(binding) = self.receiver_binding(scope, name) {
+                        captured_writes.insert((binding, name));
+                    }
                 }
-                if frame.nonlocals.contains("self") {
-                    self.self_binding(scope)
-                } else if frame.bindings.get("self")?.len() > 1 {
-                    Some(scope)
-                } else {
-                    None
-                }
-            })
-            .collect();
+            }
+        }
         let written = std::cell::OnceCell::new();
-        let mut classes = HashMap::new();
-        let mut class_for = |scope| {
-            *classes.entry(scope).or_insert_with(|| {
-                let receiver = self.self_binding(scope)?;
-                Some((receiver, self.self_class(receiver)?))
-            })
+        let mut receivers = HashMap::new();
+        let mut receiver_for = |scope, name: &'a str| {
+            let binding = self.receiver_binding(scope, name)?;
+            let receiver = (*receivers
+                .entry(binding)
+                .or_insert_with(|| self.method_receiver(binding)))?;
+            (receiver.name == name).then_some((binding, receiver))
         };
         self.values
             .iter()
             .filter_map(|&(scope, value)| {
-                let own = self
-                    .self_field(value)
-                    .and_then(|name| Some((class_for(scope)?, name)));
-                if let Some(((receiver, class), name)) = own {
-                    if rebound.contains(&receiver) {
-                        return None;
-                    }
-                    let method = self.own_method(class, name, &definitions)?;
-                    let written = written.get_or_init(|| self.written_fields(&mut class_for));
-                    if written.contains(&(method.container_id.as_str(), name)) {
-                        return None;
-                    }
-                    return Some(ValueSite {
-                        owner: self.frames[scope].owner.into(),
-                        name: name.into(),
-                        at: value.field(b"attribute")?.start(),
-                        target: FunctionValue::Local(method.id.clone()),
-                    });
-                }
                 let (binding, member) = if value.ty() == b"attribute" {
-                    (
-                        value.field(b"object").filter(|o| o.ty() == b"identifier")?,
-                        Some(value.field(b"attribute")?),
-                    )
+                    let (object, field) = Self::value_attribute(value)?;
+                    let name = self.text(object);
+                    // A rebound name no longer proves a receiver, but may
+                    // still resolve to an imported module at this site.
+                    let own = receiver_for(scope, name).filter(|(id, _)| {
+                        self.frames[*id]
+                            .bindings
+                            .get(name)
+                            .is_some_and(|sites| sites.len() == 1)
+                            && !captured_writes.contains(&(*id, name))
+                    });
+                    if let Some((_, receiver)) = own {
+                        let field_name = self.text(field);
+                        let method = self.own_method(
+                            (receiver.class_scope, receiver.owner),
+                            field_name,
+                            &definitions,
+                        )?;
+                        let written =
+                            written.get_or_init(|| self.written_fields(&mut receiver_for));
+                        if written.contains(&(receiver.owner, field_name)) {
+                            return None;
+                        }
+                        return Some(ValueSite {
+                            owner: self.frames[scope].owner.into(),
+                            name: field_name.into(),
+                            at: field.start(),
+                            target: FunctionValue::Local(method.id.clone()),
+                        });
+                    }
+                    (object, Some(field))
                 } else {
                     (value, None)
                 };

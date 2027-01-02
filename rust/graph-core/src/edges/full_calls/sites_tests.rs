@@ -369,6 +369,71 @@ fn python_captured_receiver() {
 }
 
 #[test]
+fn python_receiver_attributes_follow_the_first_parameter() {
+    values(
+        "Python",
+        &[(
+            "app.py",
+            r#"class A:
+    def build(self): pass
+    def choose(obj: 'A'): return ((obj)).@build
+    def nested(obj):
+        def reset(obj): obj.build = 0
+        return lambda: obj.@build
+    def hidden(obj, target):
+        def assign():
+            nonlocal obj
+            obj = target
+        assign()
+        return obj.build
+    def unrelated(self, obj):
+        obj.build = 0
+        return self.@build
+"#,
+        )],
+        "app.py",
+        "A.build",
+    );
+    for assignment in [
+        "def __init__(self): (self).build = 0",
+        "def __init__(obj): obj.build = 0",
+        "def __init__(obj): ((obj)).build, other = 0, 1",
+        "def __init__(obj):\n        def change(): (obj).build = 0\n        change()",
+    ] {
+        let code = format!("class A:\n    def build(self): pass\n    {assignment}\n    def get(self): return self.build");
+        values("Python", &[("app.py", &code)], "app.py", "A.build");
+    }
+}
+
+#[test]
+fn python_receiver_rebound_to_import() {
+    values(
+        "Python",
+        &[
+            ("helpers.py", "def work(): pass"),
+            (
+                "app.py",
+                r#"class A:
+    def work(self): pass
+    def get(self):
+        import helpers as self
+        return self.@work
+    def wrapped(obj):
+        import helpers as obj
+        return (obj).@work
+    def hidden(self):
+        import helpers as self
+        self = None
+        return self.work
+"#,
+            ),
+        ],
+        "helpers.py",
+        "work",
+    );
+}
+
+#[test]
 fn python_builtin_method_decorators() {
     let code = r#"import builtins
 import builtins as lib

@@ -368,6 +368,42 @@ fn top_level_alias_skips_a_partial_module_suffix() {
 }
 
 #[test]
+fn python_function_value_receiver_writes() {
+    if !crate::next::selected("Python") {
+        return;
+    }
+    let rows = selected_records(
+        &[
+            ("helpers.py", "def work(): pass"),
+            (
+                "use.py",
+                r#"class A:
+    def __init__(obj):
+        (obj).work = 0
+    def work(self): pass
+    def none(self): return self.work
+    def pick(self):
+        import helpers as self
+        return self.work
+class B:
+    def work(self): pass
+    def get(obj): return (obj).work
+"#,
+            ),
+        ],
+        &["X-ENTIRE:REFERENCES"],
+    );
+    let pairs: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let parts: Vec<_> = row.split_whitespace().collect();
+            (parts[1], parts[2])
+        })
+        .collect();
+    assert_eq!(pairs, [("A.pick", "work"), ("B.get", "B.work")]);
+}
+
+#[test]
 fn python_function_value_alternatives() {
     if !crate::next::selected("Python") {
         return;
