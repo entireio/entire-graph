@@ -8517,3 +8517,153 @@ fn borrowed(xs: &[Box<dyn Tick>], i: Option<usize>) { xs[*i.as_ref().unwrap()].t
         ["borrowed", "ordinary", "size"]
     );
 }
+
+#[test]
+fn rust_loop_deref_projects_one_target_and_keeps_the_new_borrow() {
+    let lib = b"
+pub struct Item;
+impl Item { pub fn run(&self) {} }
+pub struct Store { items: Option<Vec<Item>> }
+impl Store {
+    fn pattern(&self) { if let Some(xs) = self.items.as_deref() { for x in xs { x.run(); } } }
+    fn direct(&self) { self.items.as_deref().unwrap().first().unwrap().run(); }
+    fn mutable(&mut self) { if let Some(xs) = self.items.as_deref_mut() { xs[0].run(); } }
+}
+type Items = Vec<Item>;
+fn alias(xs: Option<Items>) { for x in xs.as_deref().unwrap() { x.run(); } }
+fn result(mut xs: Result<Vec<Item>, ()>) { for x in xs.as_deref_mut().ok().unwrap() { x.run(); } }
+fn error(xs: Option<Vec<Item>>) { for x in xs.as_deref().ok_or(()).unwrap() { x.run(); } }
+fn cell(xs: std::cell::RefCell<Vec<Item>>) { for x in xs.borrow().iter() { x.run(); } }
+fn lock(xs: std::sync::Mutex<Vec<Item>>) { for x in xs.lock().unwrap().iter() { x.run(); } }
+mod ext {
+    pub struct Other;
+    impl Other { pub fn run(&self) {} }
+    pub trait Change { fn iter(&self) -> Vec<Other> { vec![] } }
+    impl Change for Vec<crate::Item> {}
+    pub trait Replace: Sized { fn as_deref(self) -> Option<Vec<Other>> { None } }
+    impl Replace for Option<Vec<crate::Item>> {}
+}
+fn slice(xs: Option<Vec<Item>>) { use ext::Change; for x in xs.as_deref().unwrap().iter() { x.run(); } }
+fn borrowed(xs: Option<&Vec<Item>>) { use ext::Change; for x in xs.as_deref().unwrap().iter() { x.run(); } }
+fn boxed(xs: Option<Box<Vec<Item>>>) { use ext::Change; for x in xs.as_deref().unwrap().iter() { x.run(); } }
+fn changed(xs: Option<Vec<Item>>) { use ext::Replace; for x in xs.as_deref().unwrap() { x.run(); } }
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Item.run@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "Store.direct",
+            "Store.mutable",
+            "Store.pattern",
+            "alias",
+            "cell",
+            "error",
+            "lock",
+            "result",
+            "slice"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_results_join_only_breaks_targeting_the_expression() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+struct Spot { i: usize }
+fn direct(xs: &[Box<dyn Tick>]) { xs[loop { break 0usize }].tick(); }
+fn saved(xs: &[Box<dyn Tick>], flag: bool, i: usize) {
+    let n = loop { if flag { break i; } break 0; };
+    xs.get(n).unwrap().tick();
+}
+fn nested(xs: &[Box<dyn Tick>], flag: bool) {
+    xs['out: loop { let _r = loop { if flag { break 'out 0usize; } break ..; }; break 1; }].tick();
+}
+fn block(xs: &[Box<dyn Tick>], flag: bool) {
+    xs['out: { if flag { break 'out 0usize; } 1 }].tick();
+}
+fn scoped(xs: &[Box<dyn Tick>], i: std::ops::RangeFull) {
+    xs[loop { let i = 1usize; break i; }].tick();
+}
+fn exits(xs: &[Box<dyn Tick>], i: usize) {
+    xs[loop { match i { 0 => continue, 1 => break i, _ => return } }].tick();
+}
+fn fields(xs: &[Box<dyn Tick>], a: Spot, b: Spot, flag: bool) {
+    xs[(loop { if flag { break a; } break b; }).i].tick();
+}
+fn borrowed(xs: &[Box<dyn Tick>], i: usize) { xs[*(loop { break &i })].tick(); }
+fn grouped(xs: &[Box<dyn Tick>], i: usize) { xs[loop { break (i + 1) }].tick(); }
+fn pointer(xs: &[Box<dyn Tick>], i: &usize) { xs[loop { break *i }].tick(); }
+fn suffix(xs: &[Box<dyn Tick>], i: usize) { xs[loop { break (i).. }].tick(); }
+fn ranges(xs: &[Box<dyn Tick>]) { xs[loop { let _i = loop { break 0usize; }; break ..; }].tick(); }
+fn labeled(xs: &[Box<dyn Tick>], flag: bool) {
+    xs['out: loop { if flag { break 'out ..; } let _n = 'out: loop { break 'out 1usize; }; break ..; }].tick();
+}
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        [
+            "block", "borrowed", "direct", "exits", "fields", "grouped", "nested", "pointer",
+            "saved", "scoped"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_exits_need_known_compatible_results() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+fn mixed(xs: &[Box<dyn Tick>], flag: bool) { xs[loop { if flag { break 0; } break ..; }].tick(); }
+fn conflict(xs: &[Box<dyn Tick>], flag: bool) { xs[loop { if flag { break 0usize; } break 1u32; }].tick(); }
+fn missing(xs: &[Box<dyn Tick>], flag: bool) { xs['out: { if flag { break 'out unknown(); } 1usize }].tick(); }
+fn unit(xs: &[Box<dyn Tick>], flag: bool) { xs[loop { if flag { break; } break 1usize; }].tick(); }
+fn none(xs: &[Box<dyn Tick>]) { xs[loop { continue }].tick(); }
+";
+    assert!(rust_loop_index_targets(&[("src/lib.rs", lib)]).is_empty());
+}
+
+#[test]
+fn rust_loop_result_receivers_agree_before_method_lookup() {
+    let lib = b"
+pub struct Item;
+impl Item { pub fn run(&self) {} }
+fn selected(a: Item, b: Item, flag: bool) {
+    (loop { if flag { break a; } break b; }).run();
+}
+fn local(a: &Item) { let x = loop { break a; }; x.run(); }
+fn through(a: &[Item], b: &[Item], flag: bool) {
+    for x in 'out: { if flag { break 'out a; } b } { x.run(); }
+}
+";
+    let calls = rust_calls(&[("src/lib.rs", lib)]);
+    let found: Vec<_> = calls
+        .iter()
+        .filter(|(_, to)| to.starts_with("Item.run@"))
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(found, ["local", "selected", "through"]);
+}
+
+#[test]
+fn rust_loop_repeated_exits_share_type_evidence_without_hiding_a_conflict() {
+    // More exits than the expression budget, but only two distinct proofs.
+    let exits: String = (0..36)
+        .map(|i| format!("if i == {i} {{ break {i}usize; }} "))
+        .collect();
+    let lib = format!(
+        "trait Tick {{ fn tick(&self); }}
+fn same(xs: &[Box<dyn Tick>], i: usize) {{ xs[loop {{ {exits} break i; }}].tick(); }}
+fn mixed(xs: &[Box<dyn Tick>], i: usize) {{ xs[loop {{ {exits} break ..; }}].tick(); }}
+"
+    );
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib.as_bytes())]),
+        ["same"]
+    );
+}

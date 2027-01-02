@@ -320,12 +320,21 @@ impl Index {
         if let Some(variant) = Self::constructor(places, n, src, cx, depth) {
             return variant;
         }
+        if matches!(
+            n.ty(),
+            b"binary_expression" | b"call_expression" | b"range_expression"
+        ) && n
+            .children()
+            .first()
+            .is_some_and(|first| first.ty() == b"break_expression")
+        {
+            return Self::Diverges;
+        }
         let scope = cx.scope;
         let mut child = |node| Self::read(places, node, src, cx, depth + 1);
         match n.ty() {
-            b"block" => {
-                // This expression is read before the walk enters its blocks.
-                // Read each tail in the scope that actually binds its names.
+            b"block" | b"loop_expression" => {
+                // Read tails and break operands later, in their lexical scope.
                 places.tails.entry(n.start()).or_insert(Self::Unknown);
                 Self::Block(n.start())
             }
@@ -476,11 +485,90 @@ impl Index {
             .find(|c| !matches!(c.ty(), b"line_comment" | b"block_comment"))
     }
 
-    fn tail(n: Node) -> Option<Node> {
-        // A labelled block may also yield a value through a labelled break.
-        if n.children().iter().any(|c| c.ty() == b"label") {
+    fn label(n: Node) -> Option<Node> {
+        n.children().into_iter().find(|c| c.ty() == b"label")
+    }
+
+    // A break supplies a value to exactly one enclosing expression.
+    // Unlabelled breaks stop at the nearest loop, including for and while.
+    fn destination(n: Node, src: &[u8]) -> Option<usize> {
+        let label = match Self::label(n) {
+            Some(l) => Some(text(l, src)?),
+            None => None,
+        };
+        let mut target = n;
+        for _ in 0..LIMIT {
+            target = target.parent()?;
+            match target.ty() {
+                b"function_item"
+                | b"closure_expression"
+                | b"async_block"
+                | b"const_block"
+                | b"gen_block" => return None,
+                b"block" if label.is_some() => (),
+                b"loop_expression" | b"for_expression" | b"while_expression" => (),
+                _ => continue,
+            }
+            if let Some(wanted) = &label {
+                if Self::label(target).and_then(|l| text(l, src)).as_ref() != Some(wanted) {
+                    continue;
+                }
+            }
+            return Some(target.start());
+        }
+        None
+    }
+
+    // With a prefix operator or parentheses the parser may attach the
+    // operand to a binary or call node whose first child is a bare break.
+    // Only use a complete operand. A trailing range or other operation
+    // must never be mistaken for its left endpoint.
+    fn break_value(places: &mut Places, n: Node, src: &[u8], cx: &Context) -> Option<Self> {
+        if let Some(v) = Self::last_child(n).filter(|v| v.ty() != b"label") {
+            return Some(Self::read(places, v, src, cx, 0));
+        }
+        let parent = n.parent().filter(|p| p.start() == n.start())?;
+        if parent
+            .parent()
+            .is_some_and(|p| p.start() == n.start() && p.ty() != b"expression_statement")
+        {
             return None;
         }
+        match parent.ty() {
+            b"range_expression" => Some(Self::Range),
+            b"call_expression" => {
+                let args = parent.field(b"arguments")?;
+                if args.all_children().iter().any(|c| c.ty() == b",") {
+                    return None;
+                }
+                Some(Self::read(places, Self::last_child(args)?, src, cx, 0))
+            }
+            b"binary_expression" => {
+                let right = parent.field(b"right")?;
+                if right.ty() == b"binary_expression" {
+                    return None;
+                }
+                let operand = Box::new(Self::read(places, right, src, cx, 0));
+                let borrow = Step::Borrow { mutable: false };
+                match parent.field(b"operator")?.ty() {
+                    b"&" => Some(Self::Project(operand, borrow)),
+                    b"&&" => Some(Self::Project(
+                        Box::new(Self::Project(operand, borrow.clone())),
+                        borrow,
+                    )),
+                    b"*" => Some(Self::Project(operand, Step::Deref)),
+                    b"-" => Some(Self::Unary {
+                        negate: true,
+                        operand,
+                    }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn tail(n: Node) -> Option<Node> {
         let tail = Self::last_child(n)?;
         if tail.ty() != b"expression_statement" {
             return Some(tail);
@@ -507,6 +595,7 @@ impl Index {
         for arm in arms {
             match arm {
                 Self::Diverges => continue,
+                Self::Results(inner) => values.extend(inner),
                 Self::Unknown => return Self::Unknown,
                 value => values.push(value),
             }
@@ -1648,10 +1737,40 @@ impl Places {
         }
         let rest = n.end()..cx.around.block.end;
         match n.ty() {
+            b"loop_expression" if self.tails.contains_key(&n.start()) => {
+                // A loop never falls through. Its body tail is not a result.
+                self.tails.insert(n.start(), Index::Results(Vec::new()));
+            }
             b"block" if self.tails.contains_key(&n.start()) => {
                 if let Some(tail) = Index::tail(n) {
                     let value = Index::read(self, tail, src, cx, 0);
-                    self.tails.insert(n.start(), value);
+                    let result = if Index::label(n).is_some() {
+                        Index::Results(vec![value])
+                    } else {
+                        value
+                    };
+                    self.tails.insert(n.start(), result);
+                }
+            }
+            b"break_expression" if !self.tails.is_empty() => {
+                let Some(target) = Index::destination(n, src) else {
+                    return;
+                };
+                if !matches!(self.tails.get(&target), Some(Index::Results(_))) {
+                    return;
+                }
+                let value = Index::break_value(self, n, src, cx).unwrap_or(Index::Unknown);
+                if let Some(Index::Results(arms)) = self.tails.get_mut(&target) {
+                    // Budget distinct proofs. Equal operands already carry
+                    // the same type information, including any scope keys.
+                    if arms.contains(&value) {
+                        return;
+                    }
+                    if arms.len() >= 4 * MAX_STEPS {
+                        self.tails.insert(target, Index::Unknown);
+                    } else {
+                        arms.push(value);
+                    }
                 }
             }
             b"let_declaration" => {
@@ -2275,7 +2394,7 @@ impl Places {
                         b"self" => Root::Type(cx.around.own?),
                         b"integer_literal" | b"range_expression" | b"binary_expression"
                         | b"unary_expression" | b"if_expression" | b"match_expression"
-                        | b"block" | b"const_block" | b"unsafe_block" => {
+                        | b"block" | b"loop_expression" | b"const_block" | b"unsafe_block" => {
                             Root::Index(Index::read(self, n, src, cx, 0))
                         }
                         b"type_cast_expression" => {
@@ -2808,7 +2927,6 @@ impl Places {
             );
         }
         self.indices = indices;
-        self.tails = HashMap::new();
         let mut sites = std::mem::take(&mut self.sites);
         let tie = |value: &Value, function: Option<usize>| match &value.root {
             Root::Name(name, at, scope) => match find(name, *at, *scope, function)? {
@@ -2833,6 +2951,14 @@ impl Places {
                 }
                 let end = (*self.factories.get(&(module, name.clone()))?)?;
                 self.returned(end).map(Root::Returned)
+            }
+            Root::Index(index @ (Index::Block(_) | Index::Results(_))) => {
+                let mut budget = 4 * MAX_STEPS;
+                Some(Root::Index(index.resolve(
+                    self,
+                    &|name, at, scope| find(name, at, scope, function),
+                    &mut budget,
+                )))
             }
             root => Some(root.clone()),
         };
@@ -2861,6 +2987,7 @@ impl Places {
             s.value.root = root;
             true
         });
+        self.tails = HashMap::new();
         for (l, root) in self.locals.iter_mut().zip(roots) {
             l.value = l.value.take().and_then(|mut v| {
                 v.root = root?;

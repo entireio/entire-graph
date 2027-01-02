@@ -450,7 +450,7 @@ impl Val {
         }
     }
 
-    fn deref_index(self) -> Option<Self> {
+    fn deref_target(self, mutable: bool) -> Option<Self> {
         // Pin<P> dereferences to P::Target, not P.
         let mut ty = self;
         while let Self::Held(
@@ -464,17 +464,32 @@ impl Val {
             ty = *inner;
         }
         match ty {
-            Self::Composite(Shape::Reference { .. } | Shape::Pointer { .. }, items) => {
+            Self::Composite(Shape::Reference { mutable: writable }, items)
+                if !mutable || writable =>
+            {
                 items.first().cloned()
             }
-            Self::Held(
-                Holder::Pointer {
-                    name: "Box" | "Rc" | "Arc",
-                    standard: true,
-                },
-                inner,
-            ) => Some(*inner),
-            _ => None,
+            Self::Foreign(name, args) if name == "String" && args.is_empty() => {
+                Some(Self::Primitive("str".into(), Vec::new()))
+            }
+            _ => {
+                let (Shape::Wrapper(holder), args) = ty.shape_and_args()? else {
+                    return None;
+                };
+                let item = args.first()?.clone();
+                match holder {
+                    Holder::Many("Vec") => Some(Self::Composite(Shape::Slice, vec![item].into())),
+                    Holder::Pointer {
+                        name: "Box",
+                        standard: true,
+                    } => Some(item),
+                    Holder::Pointer {
+                        name: "Rc" | "Arc",
+                        standard: true,
+                    } if !mutable => Some(item),
+                    _ => None,
+                }
+            }
         }
     }
 
@@ -557,6 +572,21 @@ impl Val {
 
     fn borrowed(self, mutable: bool) -> Self {
         Self::Composite(Shape::Reference { mutable }, vec![self].into())
+    }
+
+    // Identify the underlying sequence for evidence and index checks only.
+    // Method selection still tests the original receiver, including borrows.
+    fn method_base(&self) -> &Self {
+        let mut base = self;
+        loop {
+            match base {
+                Self::Composite(Shape::Reference { .. }, args) if !args.is_empty() => {
+                    base = &args[0]
+                }
+                Self::Held(Holder::Pointer { .. }, inner) => base = inner,
+                _ => return base,
+            }
+        }
     }
 
     fn mutable_iterator(&self) -> bool {
@@ -3136,6 +3166,23 @@ impl<'r> Resolver<'r> {
                     };
                 ((*result).clone(), through)
             }
+            Origin::Index(Index::Results(arms)) if !as_index => {
+                // An ordinary receiver needs the same concrete type on every
+                // value-producing exit. Never borrow the type of just one arm.
+                let mut result = None;
+                for arm in arms {
+                    let Index::Place(place) = arm else {
+                        return None;
+                    };
+                    let (ty, _) =
+                        self.receiver_value(file, facts, place, depth + 1, budget, false)?;
+                    if ty.has_unknown() || result.as_ref().is_some_and(|prev| prev != &ty) {
+                        return None;
+                    }
+                    result = Some(ty);
+                }
+                (result?, Through::Local)
+            }
             Origin::Index(index) => {
                 if !as_index {
                     return None;
@@ -3161,7 +3208,10 @@ impl<'r> Resolver<'r> {
                 // Method lookup keeps pointer layers to check competing
                 // methods. An index needs the value of each explicit *.
                 if as_index {
-                    ty = ty.deref_index()?;
+                    ty = match ty {
+                        Val::Composite(Shape::Pointer { .. }, args) => args.first()?.clone(),
+                        _ => ty.deref_target(false)?,
+                    };
                 } else if let Val::Composite(Shape::Reference { .. }, inner) = &ty {
                     ty = inner.first()?.clone();
                 } else if matches!(ty, Val::Held(Holder::Pointer { .. }, _)) {
@@ -3188,15 +3238,7 @@ impl<'r> Resolver<'r> {
             // Deques implement Index only for usize. A slice or vector
             // also accepts a range, so require positive position evidence.
             if let Step::Index(i) = step {
-                let mut collection = &ty;
-                while let Val::Held(Holder::Pointer { .. }, inner) = collection {
-                    collection = inner;
-                }
-                let deque = matches!(
-                    collection,
-                    Val::Held(Holder::Many("VecDeque"), _)
-                        | Val::Composite(Shape::Wrapper(Holder::Many("VecDeque")), _)
-                );
+                let deque = ty.method_base().collection() == Some("VecDeque");
                 match facts.places.index(*i) {
                     Index::Range => {
                         ty = ty.range_slice()?;
@@ -3215,7 +3257,7 @@ impl<'r> Resolver<'r> {
                 _ => false,
             };
             let element = matches!(step, Step::Element | Step::Index(_))
-                || projected && ty.collection().is_some()
+                || projected && ty.method_base().collection().is_some()
                 // A successful adapter or next/last step establishes element
                 // provenance just like a collection lookup, even after by_ref.
                 || matches!(step, Step::Call(..)) && ty.iterator_item().is_some()
@@ -3346,24 +3388,14 @@ impl<'r> Resolver<'r> {
             let visible = facts.places.iterator_scopes.get(scope);
             let result = self.returned(file, ty.clone(), name, false, visible, as_index, false)?;
             // Of the methods of a sequence, these two take a range or an index.
-            let mut held = ty.unborrow();
-            while let Val::Held(Holder::Pointer { .. }, inner) = held {
-                held = inner.unborrow();
-            }
-            if matches!(
-                held,
-                Val::Held(Holder::Many("Vec" | "[]"), _)
-                    | Val::Composite(
-                        Shape::Array | Shape::Slice | Shape::Wrapper(Holder::Many("Vec")),
-                        _
-                    )
-            ) {
+            let held = ty.method_base();
+            if matches!(held.collection(), Some("Vec" | "[]")) {
                 match facts.places.index(*i) {
                     Index::Range => {
                         return Some((
                             Val::Held(
                                 Holder::Maybe("Option"),
-                                Box::new(held.range_slice()?.borrowed(name == "get_mut")),
+                                Box::new(held.clone().range_slice()?.borrowed(name == "get_mut")),
                             ),
                             true,
                         ))
@@ -3613,7 +3645,7 @@ impl<'r> Resolver<'r> {
                     (Holder::Maybe(_), "as_ref" | "as_mut" | "as_deref" | "as_deref_mut") => {
                         let mutable = matches!(name, "as_mut" | "as_deref_mut");
                         let item = if matches!(name, "as_deref" | "as_deref_mut") {
-                            held.deref_index()?
+                            held.deref_target(mutable)?
                         } else {
                             *held
                         };
