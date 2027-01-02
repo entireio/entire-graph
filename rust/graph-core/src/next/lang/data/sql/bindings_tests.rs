@@ -1059,3 +1059,53 @@ fn a_temporary_function_of_bigquery_has_no_dataset() {
     let rows = bind(&files, true).0;
     assert!(rows.iter().all(|r| !r.ends_with(" exact")), "{rows:?}");
 }
+
+#[test]
+fn databricks_looks_for_its_own_functions_before_the_current_schema() {
+    let run = "CREATE FUNCTION other.run(x STRING) RETURNS STRING RETURN ";
+    let of = |name: &str| format!("FUNCTION {name}(x STRING) RETURNS STRING RETURN x;\n");
+    for (before, to, expected) in [
+        ("USE SCHEMA hr;\n", "hr.upper", "name_only"),
+        ("USE SCHEMA hr;\n", "hr.fn", "exact"),
+        ("", "upper", "name_only"),
+        ("", "default.upper", "name_only"),
+        ("", "fn", "exact"),
+        // The path says which one comes first.
+        ("SET PATH = hr, system.builtin;\n", "hr.upper", "exact"),
+        ("SET PATH = hr;\n", "hr.upper", "exact"),
+        ("SET PATH = system.builtin, hr;\n", "hr.upper", "name_only"),
+        ("SET PATH = SYSTEM_PATH, hr;\n", "hr.upper", "name_only"),
+        ("SET PATH = DEFAULT_PATH, hr;\n", "hr.upper", "name_only"),
+        ("SET PATH = SYSTEM_PATH, hr;\n", "hr.fn", "exact"),
+    ] {
+        let name = to.rsplit('.').next().unwrap_or(to);
+        let sql = format!("{before}CREATE {}{run}{name}(x);\n", of(to));
+        let rows = bind(&[("databricks/a.sql", &sql)], true).0;
+        let edge = format!("DATA_FLOWS {to} other.run {expected}");
+        assert!(rows.contains(&edge), "{before}{to} {rows:?}");
+        // With its schema the name is certain.
+        let sql = format!(
+            "{before}CREATE {}{run}hr.{name}(x);\n",
+            of(&format!("hr.{name}"))
+        );
+        let rows = bind(&[("databricks/a.sql", &sql)], true).0;
+        let edge = format!("DATA_FLOWS hr.{name} other.run exact");
+        assert!(rows.contains(&edge), "{before}{to} {rows:?}");
+    }
+    // CALL never means a function.
+    let sql =
+        "USE SCHEMA hr;\nCREATE PROCEDURE hr.upper(a INT) LANGUAGE SQL AS BEGIN SELECT 1; END;\n\
+        CREATE PROCEDURE other.run(a INT) LANGUAGE SQL AS BEGIN CALL upper(a); END;\n";
+    let rows = bind(&[("databricks/a.sql", sql)], true).0;
+    assert!(
+        rows.contains(&"DATA_FLOWS other.run hr.upper exact".into()),
+        "{rows:?}"
+    );
+    // A temporary function comes before the one of the system.
+    for create in ["CREATE TEMPORARY", "CREATE OR REPLACE TEMPORARY"] {
+        let sql = format!("{create} {}{run}upper(x);\n", of("upper"));
+        let rows = bind(&[("databricks/a.sql", &sql)], true).0;
+        let edge = "DATA_FLOWS upper other.run exact".to_owned();
+        assert!(rows.contains(&edge), "{create} {rows:?}");
+    }
+}

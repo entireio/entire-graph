@@ -84,6 +84,10 @@ pub(super) fn supplied(dialect: SqlDialect, name: &str, call: bool) -> Supplied 
     let (found, if_found) = match dialect {
         PostgreSql => return postgresql(),
         MySql | MariaDb => (mysql(), Supplied::Perhaps),
+        Databricks => (
+            call && DATABRICKS.contains(name.to_ascii_lowercase().as_str()),
+            Supplied::Perhaps,
+        ),
         CockroachDb | Redshift => (postgresql() != Supplied::No, Supplied::Perhaps),
         Generic => (postgresql() != Supplied::No || mysql(), Supplied::Perhaps),
         _ => (false, Supplied::No),
@@ -94,6 +98,15 @@ pub(super) fn supplied(dialect: SqlDialect, name: &str, call: bool) -> Supplied 
         Supplied::No
     }
 }
+
+/// The functions of Databricks, of any version.
+static DATABRICKS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    let lines = include_str!("databricks_names.txt").lines();
+    lines
+        .filter(|line| !line.starts_with(['@', '#']))
+        .flat_map(str::split_whitespace)
+        .collect()
+});
 
 /// Each name with whether all versions have it.
 struct Names {
@@ -143,6 +156,10 @@ fn the_lists_hold_functions_and_relations() {
         (SqlDialect::PostgreSql, "pg_class", true, No),
         (SqlDialect::PostgreSql, "fn", true, No),
         (SqlDialect::PostgreSql, "trim", true, Yes),
+        (SqlDialect::Databricks, "Upper", true, Perhaps),
+        (SqlDialect::Databricks, "h3_distance", true, Perhaps),
+        (SqlDialect::Databricks, "func", true, No),
+        (SqlDialect::Databricks, "upper", false, No),
         // Version 18 is the first, and version 14 the last.
         (SqlDialect::PostgreSql, "uuidv7", true, Perhaps),
         (SqlDialect::PostgreSql, "pg_start_backup", true, Perhaps),

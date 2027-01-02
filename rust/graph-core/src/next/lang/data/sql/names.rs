@@ -1918,6 +1918,14 @@ fn search_path(
         at = skip(src, path.end);
         let word = path.parts.len() == 1 && path.parts[0].quote == 0;
         let name = path.last().to_ascii_lowercase();
+        // These words begin with the system's own functions in Databricks.
+        let system = matches!(name.as_str(), "default_path" | "path" | "system_path");
+        if rules.dialect == SqlDialect::Databricks && word && system {
+            list.push(vec![Segment {
+                text: "builtin".to_owned(),
+                quote: 0,
+            }]);
+        }
         match name.as_str() {
             "current_schema" | "current_database" | "default_path" | "path" if word => {
                 list.extend_from_slice(current);
@@ -2844,7 +2852,14 @@ impl<'a> Index<'a> {
         let supplied = supplied(rules.dialect, &rules.fold(last), look.call);
         // PostgreSQL picks one of all functions of this name on the path by its
         // arguments, wherever the path has pg_catalog. Nothing here compares them.
-        let plain = supplied == Supplied::No;
+        // Databricks has one function of a name, and looks for its own after the
+        // temporary ones and before those of the current schema.
+        let databricks = rules.dialect == SqlDialect::Databricks;
+        let session = |d: &&Def<'_>| d.symbol.file_path == at.file && temporary(d.symbol);
+        let plain = supplied == Supplied::No
+            || databricks
+                && (all.iter().copied().any(|d| session(&d))
+                    || facts.is_some_and(|f| f.runs(at.at)));
         // It defines no procedure, so CALL means the first schema's own, if the
         // path lists pg_catalog behind that one.
         let ahead = |list: &[Vec<Segment>]| {
@@ -2935,11 +2950,14 @@ impl<'a> Index<'a> {
                 return done(hits, other.is_empty() && (i < packages || certain));
             }
         }
+        // SET PATH says where the system's own functions come.
+        let mut ahead = databricks;
         for schema in path.into_iter().flatten() {
+            ahead &= !matches!(&schema[..], [.., s] if s.text.eq_ignore_ascii_case("builtin"));
             let mut hits = within(&schema.iter().collect::<Vec<_>>());
             hits.retain(|d| rules.path_tables || d.symbol.kind == "function");
             if !hits.is_empty() {
-                return done(hits, other.is_empty() && plain);
+                return done(hits, other.is_empty() && (plain || ahead));
             }
         }
         if let Some(hits) = selected.and_then(|list| first(list)) {
