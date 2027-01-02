@@ -519,7 +519,9 @@ declaration before counting it as a dependent.
 
 For Java methods, incoming `neighbors` queries for callers or references and
 `impact` warn outside the full profile that method references are missing
-(`W_JAVA_METHOD_REFERENCES_NOT_READ` in JSON).
+(`W_JAVA_METHOD_REFERENCES_NOT_READ` in JSON). For Python functions and
+methods the same queries warn that the profile omits value uses
+(`W_VALUE_REFERENCES_NOT_READ`). Use `--profile full` for both languages.
 
 For a Swift symbol, `neighbors` warns when a search for incoming `CALLS`
 returns no results. JSON includes `W_SWIFT_CALLERS_MAY_BE_MISSING`.

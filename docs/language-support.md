@@ -790,6 +790,18 @@ type system. An unresolved tie produces no inferred target. Receiver matches hav
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
 
+## Python function values
+
+In the full profile, a function passed as an argument, assigned or returned
+can produce an `X-ENTIRE:REFERENCES` edge. This includes both alternatives of
+`fn or fallback` and `fn if ready else fallback`, and the right side of
+`ready and fn`. A name used only as a test contributes no value reference.
+A call such as `fn()` remains a call.
+
+For `self.method`, the receiver must be the method's first parameter and
+the class must define the method unambiguously. Properties, inherited
+methods and names replaced by instance writes are excluded.
+
 ## Python object fields
 
 A Python class has a `field` symbol for each of these names, one per class

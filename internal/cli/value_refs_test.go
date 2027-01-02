@@ -528,9 +528,22 @@ function shadow(fn) { register(fn); }
 // are two answers, each with its own.
 func TestValueReferenceProfileWarningForSeveralFunctions(t *testing.T) {
 	t.Parallel()
-	repo := t.TempDir()
-	write(t, repo, "A.java", "class A {\n void work() {}\n void use() { work(); }\n}\n")
-	write(t, repo, "B.java", "class B {\n void work() {}\n}\n")
+	t.Run("Java", func(t *testing.T) {
+		repo := t.TempDir()
+		write(t, repo, "A.java", "class A {\n void work() {}\n void use() { work(); }\n}\n")
+		write(t, repo, "B.java", "class B {\n void work() {}\n}\n")
+		checkAmbiguousValueUses(t, repo, "A.java", "B.java", valueReferenceProfileCode, valueReferenceProfileText)
+	})
+	t.Run("Python", func(t *testing.T) {
+		repo := t.TempDir()
+		write(t, repo, "a.py", "def use(): work()\ndef work(): pass\n")
+		write(t, repo, "b.py", "def work(): pass\n")
+		checkAmbiguousValueUses(t, repo, "a.py", "b.py", pythonValueReferenceProfileCode, pythonValueReferenceProfileText)
+	})
+}
+
+func checkAmbiguousValueUses(t *testing.T, repo, first, second, code, note string) {
+	t.Helper()
 	for _, verb := range []string{"neighbors", "impact"} {
 		var ambiguous struct {
 			DisambiguationRequired bool `json:"disambiguation_required"`
@@ -563,12 +576,12 @@ func TestValueReferenceProfileWarningForSeveralFunctions(t *testing.T) {
 		if text := run("--symbol", "work", "--format", "text"); strings.Contains(text, "Callers") || strings.Contains(text, "0 production callers") {
 			t.Errorf("%s: an ambiguous answer speaks of callers:\n%s", verb, text)
 		}
-		for _, file := range []string{"A.java", "B.java"} {
-			if text := run("--symbol", "work", "--file", file, "--format", "text"); strings.Count(text, valueReferenceProfileText) != 1 {
+		for _, file := range []string{first, second} {
+			if text := run("--symbol", "work", "--file", file, "--format", "text"); strings.Count(text, note) != 1 {
 				t.Errorf("%s: %s: want one note:\n%s", verb, file, text)
 			}
 		}
-		if text := run("--symbol", "use", "--symbol", "A.java:2", "--format", "json"); strings.Count(text, valueReferenceProfileCode) != 2 {
+		if text := run("--symbol", "use", "--symbol", first+":2", "--format", "json"); strings.Count(text, code) != 2 {
 			t.Errorf("%s: want one warning for each of two symbols:\n%s", verb, text)
 		}
 	}
@@ -651,22 +664,44 @@ function again() { schedule(again); }
 	if strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "References (4)") {
 		t.Errorf("impact does not list the uses:\n%s", impact)
 	}
-	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "full")
+	t.Run("Java", func(t *testing.T) {
+		checkValueUseProfile(t, repo, "fallback", valueReferenceProfileCode, "Java method references are not read in this profile; rerun with --profile full", func() {
+			write(t, repo, "Tool.java", tool+" void direct() { fallback(); }\n}\n")
+		})
+	})
+	t.Run("Python", func(t *testing.T) {
+		const py = "def backup(): pass\ndef select(callback): return callback or backup\n"
+		write(t, repo, "tool.py", py)
+		response := lookup("backup", "--profile", "fast")
+		if hasWarningCode(snapshotWarnings(response.Warnings), pythonValueReferenceProfileCode) {
+			t.Error("lookup warning counted as a snapshot diagnostic")
+		}
+		if got := string(compactAgentNeighbors(response, 140)); !strings.Contains(got, "!value-references-unread; use --profile full") {
+			t.Errorf("compact answer lost the profile warning:\n%s", got)
+		}
+		checkValueUseProfile(t, repo, "backup", "W_VALUE_REFERENCES_NOT_READ", "This profile omits value uses. To include them, rerun with --profile full", func() {
+			write(t, repo, "tool.py", py+"def direct(): backup()\n")
+		})
+	})
+}
+
+func checkValueUseProfile(t *testing.T, repo, symbol, code, unread string, addCaller func()) {
+	t.Helper()
+	impact := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", symbol, "--profile", "full")
 	if strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "References (1)") {
-		t.Errorf("impact does not list the Java use:\n%s", impact)
+		t.Errorf("impact does not list the use:\n%s", impact)
 	}
-	// The fast profile reads no Java uses and must say so.
-	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "fast")
+	// The fast profile omits value uses and must say so.
+	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", symbol, "--profile", "fast")
 	if !strings.Contains(impact, impactDegenerateMarker) || !strings.Contains(impact, "rerun with --profile full") {
 		t.Errorf("fast impact hides the profile's gap:\n%s", impact)
 	}
-	const unread = "Java method references are not read in this profile; rerun with --profile full"
-	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "fallback", "--profile", "fast", "--depth", "all")
+	impact = runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", symbol, "--profile", "fast", "--depth", "all")
 	if !strings.Contains(impact, impactDegenerateMarker) || strings.Count(impact, unread) != 1 {
 		t.Errorf("fast impact at any depth hides the profile's gap:\n%s", impact)
 	}
 	// With a caller the answer is not degenerate, and the gap remains.
-	write(t, repo, "Tool.java", tool+" void direct() { fallback(); }\n}\n")
+	addCaller()
 	for name, want := range map[string]struct {
 		args []string
 		note bool
@@ -685,7 +720,7 @@ function again() { schedule(again); }
 	} {
 		args := append(want.args[:len(want.args):len(want.args)], "--repo", repo)
 		if !slices.Contains(args, "--symbol") {
-			args = append(args, "--symbol", "fallback")
+			args = append(args, "--symbol", symbol)
 		}
 		output := runValueRefCommand(t, repo, args...)
 		if got := strings.Count(output, unread); got > 1 || (got == 1) != want.note {
@@ -707,7 +742,7 @@ function again() { schedule(again); }
 		}
 		codes := 0
 		for _, warning := range response.Warnings {
-			if warning.Code == valueReferenceProfileCode {
+			if warning.Code == code {
 				codes++
 				if warning.EffectScope != sem.EffectScopeSnapshot || warning.Detail != "rerun with --profile full" {
 					t.Errorf("%s: %#v", name, warning)
@@ -717,7 +752,7 @@ function again() { schedule(again); }
 		if codes > 1 || (codes == 1) != want.note {
 			t.Errorf("%s: %d JSON warnings on the profile, want %v", name, codes, want.note)
 		}
-		if strings.Contains(output, valueReferenceProfileCode) {
+		if strings.Contains(output, code) {
 			t.Errorf("%s: the note is printed a second time by its code:\n%s", name, output)
 		}
 		if strings.Contains(output, impactDegenerateMarker) {

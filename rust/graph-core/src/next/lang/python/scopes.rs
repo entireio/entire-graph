@@ -333,6 +333,8 @@ fn walker_for_tree<'a>(root: Node, source: &'a str, symbols: &'a [Symbol]) -> Wa
         rebound_modules: HashMap::new(),
         calls: Vec::new(),
         values: Vec::new(),
+        replaced: HashSet::new(),
+        fixed: HashSet::new(),
         selectors: Vec::new(),
         conditional: root
             .children()
@@ -1192,6 +1194,10 @@ struct Walker<'a> {
     frames: Vec<Frame<'a>>,
     calls: Vec<(usize, &'a str, usize)>,
     values: Vec<(usize, Node)>,
+    /// Bodies of functions with a decorator that can replace the function.
+    replaced: HashSet<usize>,
+    /// Bodies of static methods, whose first parameter is no object.
+    fixed: HashSet<usize>,
     selectors: Vec<(usize, &'a str, &'a str, usize, Option<usize>)>,
     conditional: Vec<std::ops::Range<usize>>,
     rebound_modules: HashMap<String, HashMap<String, HashSet<String>>>,
@@ -1868,16 +1874,30 @@ impl<'a> Walker<'a> {
     }
 
     fn collect_values(&mut self, scope: usize, n: Node, children: &[Node]) {
-        let mut record = |mut value: Node| {
-            while value.ty() == b"parenthesized_expression" {
-                let Some(inner) = value.children().into_iter().find(|v| v.ty() != b"comment")
-                else {
-                    return;
-                };
-                value = inner;
-            }
-            if matches!(value.ty(), b"identifier" | b"attribute") {
-                self.values.push((scope, value));
+        let mut record = |value: Node| {
+            let mut pending = vec![value];
+            while let Some(value) = pending.pop() {
+                let operands = |n: Node| n.children().into_iter().filter(|v| v.ty() != b"comment");
+                match value.ty() {
+                    b"parenthesized_expression" => pending.extend(operands(value).next()),
+                    // `a or b` can give either operand. `a and b` gives a
+                    // function only through `b`.
+                    b"boolean_operator" => {
+                        pending.extend(value.field(b"right"));
+                        if value.field(b"operator").is_some_and(|op| op.ty() == b"or") {
+                            pending.extend(value.field(b"left"));
+                        }
+                    }
+                    // `a if test else b`: the test is not a value.
+                    b"conditional_expression" => {
+                        let mut parts = operands(value);
+                        let first = parts.next();
+                        pending.extend(parts.nth(1));
+                        pending.extend(first);
+                    }
+                    b"identifier" | b"attribute" => self.values.push((scope, value)),
+                    _ => {}
+                }
             }
         };
         match n.ty() {
@@ -1905,6 +1925,90 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// The class scope and the class whose object `self` is in `scope`: that
+    /// of the method whose first parameter it is.
+    fn self_class(&self, scope: usize) -> Option<(usize, &'a str)> {
+        let mut frame = &self.frames[scope];
+        while !frame.bindings.contains_key("self") {
+            if frame.globals.contains("self") {
+                return None;
+            }
+            frame = &self.frames[frame.parent?];
+        }
+        let (from, definition, header) = frame.method()?;
+        let first = definition
+            .field(b"parameters")?
+            .children()
+            .into_iter()
+            .find(|p| p.ty() != b"comment")?;
+        // An annotation or a default wraps the identifier. A splat,
+        // keyword-only parameter or a similarly named parameter is not self.
+        let name = match first.ty() {
+            b"identifier" => first,
+            b"typed_parameter" | b"default_parameter" | b"typed_default_parameter" => first
+                .children()
+                .into_iter()
+                .find(|p| p.ty() != b"comment")
+                .filter(|p| p.ty() == b"identifier")?,
+            _ => return None,
+        };
+        if self.text(name) != "self"
+            || frame.bindings.get("self")?.len() != 1
+            || self.fixed.contains(&definition.field(b"body")?.start())
+        {
+            return None;
+        }
+        Some((self.frames[header].parent?, from.container_id.as_str()))
+    }
+
+    /// The method `self.name` reads where `self` is an object of `owner`: the
+    /// only binding of the name in the class. A decorator such as `property`
+    /// can replace the function, so only `staticmethod` and `classmethod`
+    /// keep it.
+    fn own_method(
+        &self,
+        (scope, owner): (usize, &str),
+        name: &str,
+        definitions: &HashMap<usize, &'a Symbol>,
+    ) -> Option<&'a Symbol> {
+        let class = &self.frames[scope];
+        let [(at, Binding::Other)] = class.bindings.get(name)?.as_slice() else {
+            return None;
+        };
+        let to = *definitions
+            .get(at)
+            .filter(|_| !self.replaced.contains(at))?;
+        (class.kind == Kind::Class
+            && to.kind == "method"
+            && to.name == name
+            && to.container_id.as_str() == owner)
+            .then_some(to)
+    }
+
+    /// Resolve the receiver of a write just as for a read. A nested
+    /// parameter named self can refer to a different object.
+    fn written_fields(
+        &self,
+        mut class_for: impl FnMut(usize) -> Option<(usize, &'a str)>,
+    ) -> HashSet<(&'a str, &'a str)> {
+        let mut fields = HashSet::new();
+        for frame in &self.frames {
+            for &(node, scope) in &frame.attributes {
+                let target = match node.ty() {
+                    b"call" => continue,
+                    b"attribute" => Some(node),
+                    _ => node.field(b"left"),
+                };
+                if let Some(name) = target.and_then(|n| self.self_field(n)) {
+                    if let Some((_, class)) = class_for(scope) {
+                        fields.insert((class, name));
+                    }
+                }
+            }
+        }
+        fields
+    }
+
     fn function_values(&self) -> Vec<ValueSite> {
         if self.values.is_empty() {
             return Vec::new();
@@ -1919,9 +2023,33 @@ impl<'a> Walker<'a> {
                 Some((def.field(b"body")?.start(), symbol))
             })
             .collect();
+        let written = std::cell::OnceCell::new();
+        // Read once per scope, however many values it holds.
+        let mut classes = HashMap::new();
+        let mut class_for = |scope| {
+            *classes
+                .entry(scope)
+                .or_insert_with(|| self.self_class(scope))
+        };
         self.values
             .iter()
             .filter_map(|&(scope, value)| {
+                let own = self
+                    .self_field(value)
+                    .and_then(|name| Some((class_for(scope)?, name)));
+                if let Some((class, name)) = own {
+                    let method = self.own_method(class, name, &definitions)?;
+                    let written = written.get_or_init(|| self.written_fields(&mut class_for));
+                    if written.contains(&(method.container_id.as_str(), name)) {
+                        return None;
+                    }
+                    return Some(ValueSite {
+                        owner: self.frames[scope].owner.into(),
+                        name: name.into(),
+                        at: value.field(b"attribute")?.start(),
+                        target: FunctionValue::Local(method.id.clone()),
+                    });
+                }
                 let (binding, member) = if value.ty() == b"attribute" {
                     (
                         value.field(b"object").filter(|o| o.ty() == b"identifier")?,
@@ -1979,6 +2107,21 @@ impl<'a> Walker<'a> {
                     annotation = n.start()..n.end();
                 } else {
                     self.collect_values(scope, n, &children);
+                    if n.ty() == b"decorated_definition" {
+                        if let Some(body) = n.field(b"definition").and_then(|d| d.field(b"body")) {
+                            for decorator in children.iter().filter(|c| c.ty() == b"decorator") {
+                                match decorator.child(b"identifier").map(|name| self.text(name)) {
+                                    Some("staticmethod") => {
+                                        self.fixed.insert(body.start());
+                                    }
+                                    Some("classmethod") => {}
+                                    _ => {
+                                        self.replaced.insert(body.start());
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             // Each module and class suite tracks its own active conditional

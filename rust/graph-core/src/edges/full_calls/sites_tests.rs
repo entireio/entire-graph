@@ -148,6 +148,8 @@ fn own_methods_as_values() {
         "main.js",
         "A.constructor",
     );
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def go(self):\n  run(self.@work); self.work()\n  return lambda: run(self.@work)\n def no(this, self): run(self.work)")], "app.py", "A.work");
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def set(self, f): self.work = f\n def go(self): run(self.work)")], "app.py", "A.work");
 }
 
 #[test]
@@ -264,6 +266,73 @@ fn alias_callback_and_await() {
     check("TypeScript", &files, "CALLS", "api.ts", "work");
     check("TypeScript", &files, "ASYNC_CALLS", "api.ts", "work");
     check("TypeScript", &[files[0], ("main.ts", "import {work as task} from './api';\nasync function run() { queue(@task); await task(); await task(); }")], "X-ENTIRE:REFERENCES", "api.ts", "work");
+}
+
+#[test]
+fn python_alternatives() {
+    values("Python", &[("app.py", "def work(): pass\ndef a(f): return f or @work\ndef b(f): return run(@work if f else None)\ndef c(f): return 1 if work else f or work()\ndef d(work): return work or 1")], "app.py", "work");
+}
+
+#[test]
+fn a_python_module_imported_as_self() {
+    let helpers = ("helpers.py", "def run(): pass");
+    values("Python", &[helpers, ("use.py", "import helpers as self\ndef callback(): return self.@run\nclass A:\n def go(self): return self.run\n def no(this): return self.@run")], "helpers.py", "run");
+}
+
+#[test]
+fn a_first_parameter_that_only_starts_like_self() {
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def no(selfish, self): return self.work\n def typed(self: 'A'): return self.@work")], "app.py", "A.work");
+}
+
+#[test]
+fn python_self_is_read_once_for_each_scope() {
+    values("Python", &[("app.py", "class A:\n def work(self): pass\n def go(self, a, b):\n  run(self.@work, self.@work); return lambda: run(self.@work, lambda self: run(self.work))\n def no(this, self, a): run(self.work)\nclass B:\n def work(self): pass\n def go(self): run(self.work)")], "app.py", "A.work");
+}
+
+#[test]
+fn python_value_paths() {
+    values(
+        "Python",
+        &[(
+            "pick.py",
+            r#"def job(): pass
+def pick(ok, send):
+    chosen = (@job or None)
+    send(ok and (@job if ok else @job))
+    send(job and None)
+    send(job())
+    return None if job else @job
+def shadow(job): return job or None
+def changed():
+    job = None
+    return job
+"#,
+        )],
+        "pick.py",
+        "job",
+    );
+    values(
+        "Python",
+        &[(
+            "pick.py",
+            r#"class A:
+    def job(self): pass
+    def choose(self=None):
+        a = self.@job
+        return self.@job if a else self.@job
+    def bad(self, other):
+        self = other
+        return self.job
+    def nested(self):
+        def shadow(self):
+            self.job = None
+            return self.job
+        return self.@job
+"#,
+        )],
+        "pick.py",
+        "A.job",
+    );
 }
 
 #[test]
@@ -395,6 +464,12 @@ fn names_that_no_longer_mean_the_method() {
             values(language, &[(path, &code)], path, "A.work");
         }
     }
+    // The `@` here is the source's own.
+    let code = "class A:\n def work(self): pass\n @staticmethod\n def f(self): run(self.work)\n def g(self): run(self.work)";
+    assert_eq!(
+        value_edges("Python", &sources(&[("app.py", code)])),
+        [("A.g".to_owned(), "A.work".to_owned(), 1.0)]
+    );
 }
 
 #[test]

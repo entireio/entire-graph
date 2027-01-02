@@ -1,6 +1,10 @@
 use super::*;
 
 fn records(files: &[(&str, &str)]) -> Vec<String> {
+    selected_records(files, &["CALLS", "TESTS"])
+}
+
+fn selected_records(files: &[(&str, &str)], kinds: &[&str]) -> Vec<String> {
     let mut inv = Inventory {
         full: true,
         files: files
@@ -31,7 +35,7 @@ fn records(files: &[(&str, &str)]) -> Vec<String> {
     crate::next::link::resolve_with_sites(
         &mut inv,
         |r| {
-            if r.kind == "CALLS" || r.kind == "TESTS" {
+            if kinds.contains(&r.kind.as_str()) {
                 if let Some(from) = names.get(&r.from_id) {
                     let to = names
                         .get(&r.to_id)
@@ -360,5 +364,49 @@ fn top_level_alias_skips_a_partial_module_suffix() {
     assert_eq!(
         rows,
         ["CALLS case.py statistics.mean import_external 0.78 st.mean"]
+    );
+}
+
+#[test]
+fn python_function_value_alternatives() {
+    if !crate::next::selected("Python") {
+        return;
+    }
+    let rows = selected_records(
+        &[(
+            "use.py",
+            r#"def one(): pass
+def two(): pass
+def choose(flag):
+    val = one or two
+    return two if flag else one
+def shadow(one): return one or None
+class Job:
+    def run(self): pass
+    def pick(self, ok): return ok and self.run
+    def call(self): self.run()
+    def hidden(self, other):
+        self = other
+        return self.run
+"#,
+        )],
+        &["X-ENTIRE:REFERENCES"],
+    );
+    let mut pairs: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let parts: Vec<_> = row.split_whitespace().collect();
+            (parts[1], parts[2])
+        })
+        .collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+    assert_eq!(
+        pairs,
+        [
+            ("Job.pick", "Job.run"),
+            ("choose", "one"),
+            ("choose", "two")
+        ]
     );
 }
