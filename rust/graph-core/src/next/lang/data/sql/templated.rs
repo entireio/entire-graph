@@ -104,7 +104,7 @@ fn without_tags(src: &str) -> String {
 
 // ---------------------------------------------------------------- sites
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Target {
     Ref {
         package: Option<String>,
@@ -2716,6 +2716,9 @@ fn package(f: &File, directory: &str) -> String {
         .unwrap_or_else(|| directory.rsplit('/').next().unwrap_or("").to_owned())
 }
 
+/// How many places an edge shows.
+const EVIDENCE: usize = 8;
+
 /// Each relation once, with the places that show it.
 #[derive(Default)]
 struct Edges {
@@ -2725,6 +2728,7 @@ struct Edges {
 
 impl Edges {
     fn add(&mut self, edge: Relation, f: &File, kind: &str, line: usize, text: &str) {
+        work(1);
         if edge.from_id == edge.to_id {
             return;
         }
@@ -2738,15 +2742,28 @@ impl Edges {
         });
         // Capped like `append_evidence` in link/workspace.rs.
         let edge = &mut self.edges[index];
-        if edge.evidence.len() < 8 {
+        if edge.evidence.len() < EVIDENCE {
             edge.evidence
                 .push(Evidence::new(kind, &f.path, line, line, text));
             return;
         }
+        Self::drop_evidence(edge, 1);
+    }
+
+    fn drop_evidence(edge: &mut Relation, count: usize) {
         if edge.evidence_dropped == 0 {
             edge.warning_codes.push("EVIDENCE_TRUNCATED".into());
         }
-        edge.evidence_dropped += 1;
+        edge.evidence_dropped += count;
+    }
+
+    /// Count `count` more places for an edge that holds all it can.
+    fn repeat(&mut self, from: &str, to: &str, count: usize) {
+        work(1);
+        let key = (from.to_owned(), to.to_owned());
+        if let Some(index) = self.seen.get(&key) {
+            Self::drop_evidence(&mut self.edges[*index], count);
+        }
     }
 }
 
@@ -2764,22 +2781,52 @@ fn scope(f: &File, target: Option<&Symbol>) -> &'static str {
 pub(super) struct Models<'a> {
     /// Directory to package name.
     projects: HashMap<&'a str, String>,
-    models: HashMap<&'a str, Vec<&'a Symbol>>,
-    macros: HashMap<&'a str, Vec<&'a Symbol>>,
-    functions: HashMap<&'a str, Vec<&'a Symbol>>,
+    models: HashMap<&'a str, Named<'a>>,
+    macros: HashMap<&'a str, Named<'a>>,
+    functions: HashMap<&'a str, Named<'a>>,
     /// Macro names after `<adapter>__`.
-    implementations: HashMap<&'a str, Vec<&'a Symbol>>,
+    implementations: HashMap<&'a str, Named<'a>>,
     inv: &'a Inventory,
     /// The linker's index of names, for what its own readers do not pass to
     /// it. Most repositories never need it.
     names: std::cell::OnceCell<names::Index<'a>>,
-    /// What `pick` found in a package, by the list it looked through. Many
-    /// calls can ask for a name that many files declare.
-    picked: std::cell::RefCell<HashMap<(usize, Option<String>), Picked<'a>>>,
 }
 
-/// The first match, and whether there is another.
-type Picked<'a> = (Option<&'a Symbol>, bool);
+/// What has one name, also by package. Many calls can ask for a name that many
+/// files declare, and must not look through all of them.
+#[derive(Default)]
+struct Named<'a> {
+    all: Vec<&'a Symbol>,
+    packages: HashMap<Option<String>, Vec<&'a Symbol>>,
+    /// What implements a macro of the package `dbt`. Its own adapters do, each
+    /// in a package of its own.
+    dbt: Vec<&'a Symbol>,
+}
+
+impl<'a> Named<'a> {
+    fn add(&mut self, symbol: &'a Symbol, package: Option<&str>) {
+        let adapter = || {
+            let (adapter, _) = symbol.name.split_once("__")?;
+            package?.strip_prefix("dbt_").filter(|p| *p == adapter)
+        };
+        if package == Some("dbt") || adapter().is_some() {
+            self.dbt.push(symbol);
+        }
+        self.all.push(symbol);
+        let package = package.map(str::to_owned);
+        self.packages.entry(package).or_default().push(symbol);
+    }
+
+    fn within(&self, package: Option<&str>) -> &[&'a Symbol] {
+        let package = package.map(str::to_owned);
+        self.packages.get(&package).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The package of the nearest project above a file.
+fn package_of<'p>(projects: &'p HashMap<&str, String>, path: &str) -> Option<&'p str> {
+    directories(path).find_map(|d| projects.get(d).map(String::as_str))
+}
 
 impl<'a> Models<'a> {
     fn new(inv: &'a Inventory) -> Self {
@@ -2791,7 +2838,6 @@ impl<'a> Models<'a> {
             implementations: HashMap::new(),
             inv,
             names: Default::default(),
-            picked: Default::default(),
         };
         for file in &inv.files {
             if let Some(directory) = project_file(&file.path) {
@@ -2800,16 +2846,17 @@ impl<'a> Models<'a> {
         }
         let sql = inv.files.iter().filter(|f| !f.skip && f.language == "SQL");
         for s in sql.flat_map(|f| &f.symbols) {
+            let package = package_of(&out.projects, &s.file_path);
             let block = template_block(&s.signature);
             if s.signature.starts_with(FUNCTION) {
-                out.functions.entry(&s.name).or_default().push(s);
+                out.functions.entry(&s.name).or_default().add(s, package);
             } else if s.kind == "function" && block {
-                out.macros.entry(&s.name).or_default().push(s);
+                out.macros.entry(&s.name).or_default().add(s, package);
                 if let Some((_, name)) = s.name.split_once("__") {
-                    out.implementations.entry(name).or_default().push(s);
+                    out.implementations.entry(name).or_default().add(s, package);
                 }
             } else if s.kind == "table" && (block || s.signature.starts_with(MODEL)) {
-                out.models.entry(&s.name).or_default().push(s);
+                out.models.entry(&s.name).or_default().add(s, package);
             }
         }
         out
@@ -2911,7 +2958,7 @@ impl<'a> Models<'a> {
     }
 
     fn package(&self, path: &str) -> Option<&str> {
-        directories(path).find_map(|d| self.projects.get(d).map(String::as_str))
+        package_of(&self.projects, path)
     }
 
     /// One match in the named package, else in the file's own, else anywhere.
@@ -2920,22 +2967,11 @@ impl<'a> Models<'a> {
         from: &str,
         package: Option<&str>,
         anywhere: bool,
-        candidates: &[&'a Symbol],
+        candidates: &Named<'a>,
     ) -> Option<&'a Symbol> {
-        let within = |package: Option<&str>| {
-            let key = (candidates.as_ptr() as usize, package.map(str::to_owned));
-            *self.picked.borrow_mut().entry(key).or_insert_with(|| {
-                let mut matches = candidates.iter().filter(|s| {
-                    work(1);
-                    self.package(&s.file_path) == package
-                });
-                (matches.next().copied(), matches.next().is_some())
-            })
-        };
-        match within(package.or_else(|| self.package(from))) {
-            (Some(one), false) => Some(one),
-            (Some(_), true) => None,
-            (None, _) if package.is_none() && anywhere => match candidates {
+        match candidates.within(package.or_else(|| self.package(from))) {
+            [one] => Some(one),
+            [] if package.is_none() && anywhere => match candidates.all[..] {
                 [one] => Some(one),
                 _ => None,
             },
@@ -2959,9 +2995,20 @@ impl Pass for Models<'_> {
         };
         let owners = names::Owners::new(f);
         let mut edges = Edges::default();
+        // A dispatch has an edge to every implementation. Once all of these
+        // hold the evidence they can, another one is only counted.
+        let mut dispatches: HashMap<(&str, Target), (usize, Vec<&str>)> = HashMap::new();
         for site in sites(src) {
             let owner = owners.at(site.offset);
             let from = owner.map_or(&f.id, |s| &s.id);
+            if matches!(site.target, Target::Dispatch { .. }) {
+                if let Some(known) = dispatches.get_mut(&(from.as_str(), site.target.clone())) {
+                    known.0 += 1;
+                    if known.0 > EVIDENCE {
+                        continue;
+                    }
+                }
+            }
             let mut targets = Vec::new();
             let mut endpoint = "type";
             let (kind, detail, external) = match &site.target {
@@ -3020,17 +3067,16 @@ impl Pass for Models<'_> {
                 Target::Dispatch { package, name } => {
                     // The adapter at run time selects one of these.
                     let package = package.as_deref().or_else(|| self.package(&f.path));
-                    let all = self.implementations.get(name.as_str());
-                    targets.extend(all.into_iter().flatten().filter(|s| {
-                        let home = self.package(&s.file_path);
-                        // dbt's own adapters implement the macros of
-                        // `dbt`, each in a package of its own.
-                        let adapter = || {
-                            let (adapter, _) = s.name.split_once("__")?;
-                            home?.strip_prefix("dbt_").filter(|p| *p == adapter)
-                        };
-                        home == package || package == Some("dbt") && adapter().is_some()
-                    }));
+                    if let Some(all) = self.implementations.get(name.as_str()) {
+                        targets.extend(match package {
+                            Some("dbt") => &all.dbt,
+                            _ => all.within(package),
+                        });
+                    }
+                    let key = (from.as_str(), site.target.clone());
+                    dispatches.entry(key).or_insert_with(|| {
+                        (1, targets.iter().map(|t: &&Symbol| t.id.as_str()).collect())
+                    });
                     ("call_site", name.clone(), false)
                 }
             };
@@ -3072,6 +3118,11 @@ impl Pass for Models<'_> {
                     ..Default::default()
                 };
                 edges.add(edge, f, kind, site.line, &detail);
+            }
+        }
+        for ((from, _), (count, targets)) in dispatches {
+            for to in targets.into_iter().filter(|_| count > EVIDENCE) {
+                edges.repeat(from, to, count - EVIDENCE);
             }
         }
         // In the fast profile the linker drops what this finds.
@@ -3366,36 +3417,74 @@ fn hostile_templates_take_linear_steps() {
     }
 }
 
-#[test]
-fn a_missing_package_is_looked_up_once() {
-    let steps = |n: usize| {
-        let src = "{{ nope.m() }}\n{% macro m() %}select 1{% endmacro %}\n".repeat(n);
-        let f = File {
+/// One file that holds `text` and declares the macros `names`.
+#[cfg(test)]
+fn macros(text: &str, names: &[String]) -> Inventory {
+    let symbol = |(i, name): (usize, &String)| Symbol {
+        id: format!("m{i}"),
+        kind: "function".into(),
+        name: name.as_str().into(),
+        signature: "{% macro m() %}".into(),
+        file_path: "m.sql".into(),
+        ..Default::default()
+    };
+    Inventory {
+        files: vec![File {
             id: "file:m.sql".into(),
             path: "m.sql".into(),
             language: "SQL".into(),
-            content: src.as_str().into(),
-            symbols: (0..n)
-                .map(|i| Symbol {
-                    id: format!("m{i}"),
-                    kind: "function".into(),
-                    name: "m".into(),
-                    signature: "{% macro m() %}".into(),
-                    file_path: "m.sql".into(),
-                    ..Default::default()
-                })
-                .collect(),
+            content: text.into(),
+            symbols: names.iter().enumerate().map(symbol).collect(),
             ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+/// The edges of `macros`, and the steps that finding them takes.
+#[cfg(test)]
+fn resolved(text: &str, names: &[String]) -> (Vec<Relation>, usize) {
+    let inv = macros(text, names);
+    let mut out = Vec::new();
+    let steps = steps_of(|| {
+        Models::new(&inv).resolve(&inv.files[0], &mut |r| out.push(r));
+    });
+    (out, steps)
+}
+
+#[test]
+fn a_call_does_not_look_through_all_macros_of_its_name() {
+    for dispatch in [false, true] {
+        let steps = |n: usize| {
+            let (call, name) = if dispatch {
+                ("{{ adapter.dispatch('m')() }}\n", "x__m")
+            } else {
+                ("{{ nope.m() }}\n", "m")
+            };
+            let (edges, steps) = resolved(&call.repeat(n), &vec![name.to_owned(); n]);
+            assert_eq!(edges.len(), if dispatch { n } else { 0 });
+            steps
         };
-        let inv = Inventory {
-            files: vec![f],
-            ..Default::default()
-        };
-        let models = Models::new(&inv);
-        steps_of(|| models.resolve(&inv.files[0], &mut |r| panic!("{}", r.to_id)))
-    };
-    let (small, large) = (steps(200), steps(400));
-    assert!(large <= 2 * small + 1000, "{small} then {large}");
+        let (small, large) = (steps(200), steps(400));
+        assert!(
+            large <= 2 * small + 1000,
+            "dispatch {dispatch}: {small} then {large}"
+        );
+    }
+}
+
+#[test]
+fn a_repeated_dispatch_counts_the_evidence_it_drops() {
+    for (count, shown, dropped) in [(1, 1, 0), (8, 8, 0), (9, 8, 1), (30, 8, 22)] {
+        let text = "{{ adapter.dispatch('m')() }}\n".repeat(count);
+        let (edges, _) = resolved(&text, &["a__m".to_owned(), "b__m".to_owned()]);
+        assert_eq!(edges.len(), 2);
+        for edge in edges {
+            let found = (edge.evidence.len(), edge.evidence_dropped);
+            assert_eq!(found, (shown, dropped), "{count}");
+            assert_eq!(edge.warning_codes.len(), usize::from(dropped > 0));
+        }
+    }
 }
 
 // Length is no reason to leave out what a call says, and depth is reported.
