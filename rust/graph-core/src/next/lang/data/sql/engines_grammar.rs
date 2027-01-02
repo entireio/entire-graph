@@ -132,13 +132,9 @@ impl Grammar {
         }
     }
 
-    /// Match all tokens against the first rule. The error is the token that no
-    /// rule could read, or the number of tokens if more had to follow. Otherwise
-    /// returns whether the rules read every token, and did not pass over one
-    /// with `any`.
-    pub(super) fn check(&self, src: &[u8], toks: &[Token]) -> Result<bool, usize> {
-        let words: Vec<u32> = toks
-            .iter()
+    /// The number of each token's text in this grammar, for `check`.
+    pub(super) fn words(&self, src: &[u8], toks: &[Token]) -> Vec<u32> {
+        toks.iter()
             .map(|t| match t.kind {
                 Kind::Word | Kind::Mark => {
                     let text = String::from_utf8_lossy(&src[t.start..t.end]);
@@ -147,9 +143,16 @@ impl Grammar {
                 }
                 _ => u32::MAX,
             })
-            .collect();
+            .collect()
+    }
+
+    /// Match all tokens against the first rule. The error is the token that no
+    /// rule could read, or the number of tokens if more had to follow. Otherwise
+    /// returns whether the rules read every token, and did not pass over one
+    /// with `any`.
+    pub(super) fn check(&self, src: &[u8], toks: &[Token], words: &[u32]) -> Result<bool, usize> {
         let rows = WINDOW.min((toks.len() + 1).next_power_of_two());
-        let run = |exact: bool, words: Vec<u32>| Run {
+        let run = |exact: bool| Run {
             grammar: self,
             src,
             toks,
@@ -163,11 +166,11 @@ impl Grammar {
             depth: 0,
             far: 0,
         };
-        let mut loose = run(false, words);
+        let mut loose = run(false);
         if loose.rule(0, 0) != Some(toks.len()) {
             return Err(loose.far);
         }
-        Ok(!loose.skipped || run(true, loose.words).rule(0, 0) == Some(toks.len()))
+        Ok(!loose.skipped || run(true).rule(0, 0) == Some(toks.len()))
     }
 }
 
@@ -277,7 +280,7 @@ struct Run<'a> {
     grammar: &'a Grammar,
     src: &'a [u8],
     toks: &'a [Token],
-    words: Vec<u32>,
+    words: &'a [u32],
     /// For each rule and token, two more than where the rule ends, 1 if it does
     /// not match and 0 if it has not been tried.
     memo: Vec<u32>,
