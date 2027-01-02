@@ -43,7 +43,6 @@ The two resolved columns count the original Old engine right and Both wrong
 judgments. The two later resolutions were New core right and Equivalent.
 
 Active totals are 254 New core right, 6 Equivalent, 0 Old engine right, 0 Both wrong and 0 Excluded.
-The [open regression](#open-regression) has no key and is not counted.
 The event counts below are historical. Each counts a changed record occurrence in one direction,
 profile and stage. The 15 supplemental entries count only the fresh stage. Shared entries cover
 derived records, ordering and diagnostics separately.
@@ -4551,25 +4550,6 @@ An existing nested entry is contained by a jobs sequence.
 Measured at `13a29f455`, with `ENTIRE_GRAPH_NEXT=data` against the production route. The
 entries above cover the SQL in the replayed fixtures, which show PostgreSQL, SQL Server and
 Oracle. What follows has no key in [differences.jsonl](differences.jsonl), and no gate checks it.
-
-#### Open regression
-
-The 24 events of this entry have no approved decision, so `gate.py` rejects `corpus/case-1261`
-until the readers change.
-
-#### data-sql-routine-signature
-
-**Old engine right** · open
-
-The header of a routine goes on after its first line.
-
-**Fixture** `corpus/case-1261, CREATE FUNCTION dbo.GetTotal (@id INT), with RETURNS INT on the next line`
-
-- **Old** The signature holds the header up to the body, with `RETURNS INT`.
-- **New** The signature ends with the first line, `CREATE FUNCTION dbo.GetTotal (@id INT)`.
-- **Reference** One function per dialect, each in a directory with the dialect's name. It is cut for SQL Server, MySQL, MariaDB, BigQuery, Databricks, Hive, Trino, Db2 and Teradata. PostgreSQL, CockroachDB, Redshift and Snowflake lose it on both routes.
-- **Decision** The return type is lost, and so is a parameter on a later line. After a change of either, `diff` reports `body_changed`, and `signature_changed` on the production route. Symbol IDs do not change.
-- **Test** None.
 
 #### Differences by dialect
 

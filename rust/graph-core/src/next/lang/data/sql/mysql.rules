@@ -535,13 +535,13 @@ event_status = ENABLE | DISABLE [ON SLAVE]
 
 create_routine = CREATE [OR REPLACE] [definer] (
     [AGGREGATE] FUNCTION [not_exists] <function routine> (
-      RETURNS (STRING | REAL | DECIMAL | INT) SONAME string | function_rest)
+      RETURNS (STRING | REAL | DECIMAL | INT) <body SONAME string> | function_rest)
     | PROCEDURE [not_exists] <function routine> procedure_rest)
-function_rest = ?o [parameters] RETURN return_type {characteristic} (AS | IS) body_o [routine]
+function_rest = ?o [parameters] RETURN return_type {characteristic} (AS | IS) <body body_o> [routine]
   | ?d parameters RETURNS return_type {characteristic} routine_body
-procedure_rest = ?o [parameters] {characteristic} (AS | IS) body_o [routine]
+procedure_rest = ?o [parameters] {characteristic} (AS | IS) <body body_o> [routine]
   | ?d parameters {characteristic} routine_body
-routine_body = AS string | body
+routine_body = AS <body string> | <body body>
 parameters = '(' [parameter%] ')'
 parameter = [IN | OUT | INOUT] ident [IN [OUT] | OUT | INOUT] [NOCOPY] variable_type
   [(DEFAULT | ':=') expr]
@@ -562,9 +562,9 @@ member_head = <member FUNCTION <name ident> [parameters] (RETURNS | RETURN) retu
     {characteristic}>
   | <member PROCEDURE <name ident> [parameters] {characteristic}>
 member = <member (FUNCTION <name ident> parameters RETURNS return_type
-  | PROCEDURE <name ident> parameters) {characteristic} [body]> ';'
+  | PROCEDURE <name ident> parameters) {characteristic} [<body body>]> ';'
 member_o = <member (FUNCTION <name ident> [parameters] RETURN return_type
-  | PROCEDURE <name ident> [parameters]) {characteristic} [(AS | IS) body_o [ident]]> ';'
+  | PROCEDURE <name ident> [parameters]) {characteristic} [(AS | IS) <body body_o> [ident]]> ';'
 
 create_user = CREATE [OR REPLACE] (USER [not_exists] account% | ROLE [not_exists] user%
   [WITH ADMIN user]) {account_option}

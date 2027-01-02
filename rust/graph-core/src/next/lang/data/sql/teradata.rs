@@ -175,6 +175,7 @@ fn statement(doc: &mut Doc, a: usize, b: usize) -> bool {
             "if", "while", "for", "sel", "ins", "upd", "del",
         ];
         let body = doc.find(options, b, STARTS).unwrap_or(b);
+        doc.sign(options, body, b);
         doc.body(body, b);
         doc.erase(a, body);
         return true;

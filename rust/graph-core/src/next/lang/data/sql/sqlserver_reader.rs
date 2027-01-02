@@ -2,6 +2,7 @@
 //! statements, table references and calls. T-SQL needs no `;` between
 //! statements, so the rules in `sqlserver.peg` decide where each one ends.
 use super::grammar::{Item, Symbol, GRAMMAR};
+use super::shared::Header;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,6 +72,8 @@ pub(super) struct Module {
     returns: bool,
     /// The schema that CREATE SCHEMA gives to a name without one.
     pub schema: Option<String>,
+    /// Only for a function, because a procedure returns no type.
+    pub header: Option<Header>,
 }
 
 /// What opens a name that stands for a template parameter, such as
@@ -860,6 +863,12 @@ impl<'a> Script<'a> {
         if i >= end {
             return None;
         }
+        // `AS` belongs to the header only before the query of `RETURNS TABLE`.
+        let connected = self.is(i - 1, "as") && !self.is(i, "return");
+        let header = returns.then(|| Header {
+            end: self.toks[i - usize::from(connected)].start,
+            body: self.toks[i].start,
+        });
         // The body of a CLR routine is a method, not SQL.
         if self.is(i, "external") {
             i = self.name(i + 2).map_or(end, |(_, next)| next);
@@ -873,6 +882,7 @@ impl<'a> Script<'a> {
                 on,
                 returns,
                 schema: None,
+                header,
             },
             i,
         ))

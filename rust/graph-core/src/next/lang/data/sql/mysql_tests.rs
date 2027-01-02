@@ -753,3 +753,55 @@ fn truncated_files_keep_their_shape() {
         }
     }
 }
+
+/// The expected text is what the production route emits for the functions that
+/// it can read.
+#[test]
+fn a_routine_is_signed_with_its_whole_header() {
+    let signatures = |sql: &str, dialect| {
+        let p = super::super::prepare(sql.as_bytes(), dialect);
+        let found = p.ddl.iter().map(|e| (e.name.clone(), e.signature.clone()));
+        found.collect::<Vec<_>>()
+    };
+    for (sql, expected) in [
+        (
+            "CREATE FUNCTION f(a INT)\nRETURNS INT\nDETERMINISTIC\nRETURN a;\n",
+            "CREATE FUNCTION f(a INT) RETURNS INT DETERMINISTIC",
+        ),
+        (
+            "CREATE FUNCTION f(\n  a INT,\n  b INT\n)\nRETURNS BIGINT\nBEGIN\n  RETURN a;\nEND;\n",
+            "CREATE FUNCTION f( a INT, b INT ) RETURNS BIGINT",
+        ),
+        (
+            "CREATE FUNCTION f(a INT)\nRETURNS INT\nIF a = 1 THEN\n  RETURN 1;\nEND IF;\n",
+            "CREATE FUNCTION f(a INT) RETURNS INT",
+        ),
+        (
+            "CREATE FUNCTION f\nRETURNS STRING\nSONAME 'udf.so';\n",
+            "CREATE FUNCTION f RETURNS STRING",
+        ),
+        (
+            "CREATE PROCEDURE f(\n  IN a INT,\n  OUT b INT)\nBEGIN\n  SELECT 1;\nEND;\n",
+            "CREATE PROCEDURE f( IN a INT, OUT b INT)",
+        ),
+        // So does the production route with a body in dollars.
+        (
+            "CREATE FUNCTION f(a INT)\nRETURNS INT\nLANGUAGE JAVASCRIPT\nAS $$\n  return a;\n$$;\n",
+            "CREATE FUNCTION f(a INT)",
+        ),
+        // The body starts on the first line.
+        (
+            "CREATE FUNCTION f() RETURNS INT BEGIN\n  RETURN 1;\nEND;\n",
+            "CREATE FUNCTION f() RETURNS INT BEGIN",
+        ),
+    ] {
+        for dialect in [SqlDialect::MySql, SqlDialect::MariaDb] {
+            let expected = ("f".to_owned(), expected.to_owned());
+            assert_eq!(signatures(sql, dialect), [expected], "{sql}");
+        }
+    }
+    let package = "SET sql_mode=ORACLE;\nDELIMITER //\nCREATE PACKAGE BODY p AS\n  FUNCTION f(a INT)\n  RETURN INT\n  AS\n  BEGIN\n    RETURN a;\n  END;\nEND;\n//\n";
+    let found = signatures(package, SqlDialect::MariaDb);
+    let member = found.iter().find(|(name, _)| name == "p.f");
+    assert_eq!(member.expect("p.f").1, "FUNCTION f(a INT) RETURN INT");
+}

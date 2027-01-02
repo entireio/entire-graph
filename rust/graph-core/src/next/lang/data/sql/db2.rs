@@ -489,6 +489,7 @@ fn routine(
     };
     doc.declare_as("function", a, b, published);
     let body = doc.find(options, b, STARTS).unwrap_or(b);
+    doc.sign(options, body, b);
     doc.body(body, b);
     doc.erase(a, body);
     true

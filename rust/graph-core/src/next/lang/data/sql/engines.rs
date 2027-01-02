@@ -1038,6 +1038,31 @@ impl Doc<'_> {
         self.declarations.push(e);
     }
 
+    /// Sign the routine that was just declared, whose clauses are in `a..b`
+    /// and whose body starts at `body`, or nowhere if that is `b`.
+    pub fn sign(&mut self, a: usize, body: usize, b: usize) {
+        let literal = |i: &usize| {
+            let next = self.toks.get(i + 1);
+            self.is(*i, &["as"]) && next.is_some_and(|t| t.kind == Kind::Literal)
+        };
+        let body = (a..body).find(literal).map_or(body, |i| i + 1);
+        if body < b && shared::plain_literal(self.text(body)) {
+            return;
+        }
+        let end = match body.checked_sub(1).filter(|i| self.is(*i, &["as"])) {
+            Some(connected) if body < b => self.toks[connected].start,
+            _ => self.span(a, body).end,
+        };
+        let start = self.toks.get(body).filter(|_| body < b);
+        let header = shared::Header {
+            end,
+            body: start.map_or(end, |t| t.start),
+        };
+        if let Some(e) = self.declarations.last_mut() {
+            shared::sign_header(e, self.src, header);
+        }
+    }
+
     // The parts of a name as they are written.
     fn spelled(&self, name: &Name) -> Vec<String> {
         let text = |i| String::from_utf8_lossy(self.text(i)).into_owned();
