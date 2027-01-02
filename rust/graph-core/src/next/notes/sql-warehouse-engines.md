@@ -62,9 +62,11 @@ that are not, such as `WITH f (a) AS`, `FROM t AS f (a)`, `INDEX f (a)` and
 These questions have an answer further on in the file, and would read the rest
 of it for each token or statement: where a dollar quote, block, name, clause or
 statement ends, and where the next `BEGIN ATOMIC` stands. One pass answers each
-of them for the whole file, and every later question is a lookup. In Db2, a terminator reads the blanks behind it and
-not the line. The tests count looks at tokens at two sizes, and they compare the
-lookups with a plain search on all short texts.
+of them for the whole file, and every later question is a lookup. In Db2, a
+terminator reads the blanks behind it and not the line. The tests count looks at
+tokens at two sizes. For dollar quotes and the ends of blocks they also compare
+the lookup with a plain search, on all short texts. For names, clauses, the ends
+of statements and `BEGIN ATOMIC` there is no such comparison.
 
 ## Sources
 
