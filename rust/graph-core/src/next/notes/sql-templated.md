@@ -198,7 +198,10 @@ Damage that stays undetected, because the result is a valid template:
 **Go templates.** `{{ .Schema }}`, `{{ if .Extra }}` and `{{ $id }}` are tags of
 Go's `text/template`, which SQL files outside dbt often hold. They are no Jinja,
 so the file reports `E_PARSE_ERROR`, and the SQL around the tags is still read.
-Such a file is no dbt model, even in a folder `models`, unless it lies in a dbt
+Only a tag that is no Jinja makes a file a Go template. `{{ target .name }}` is
+valid in both languages and is read as Jinja, and so is a file with a whole
+`{% %}`.
+A Go template is no dbt model, even in a folder `models`, unless it lies in a dbt
 project or also calls `ref`, `source`, `function` or `config`.
 
 ## Time

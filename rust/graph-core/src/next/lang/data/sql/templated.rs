@@ -502,17 +502,30 @@ fn folder(path: &str) -> Folder {
         .unwrap_or(Folder::Unknown)
 }
 
-/// Whether a tag is one of Go's `text/template`, as `{{ .Schema }}`,
-/// `{{ if .Extra }}` or `{{ $id }}`. No expression of Jinja starts like that.
+/// Whether the file is one of Go's `text/template`. Jinja allows white space
+/// before an attribute, so `{{ target .name }}` is valid in both languages and
+/// proves nothing. Only a tag that is no Jinja can, and each of those gives a
+/// diagnostic. A whole `{% %}` proves the opposite.
 fn go_template(src: &str, tags: &[Tag]) -> bool {
-    tags.iter().any(|tag| {
-        let text = src.get(tag.inner.clone()).unwrap_or_default().trim();
-        let name = word(text.as_bytes()).len();
-        let argument = text[name..].trim_start();
-        // `a.b` is an attribute in Jinja, and `.b` an argument in Go.
-        let apart = name == 0 || argument.len() < text.len() - name;
-        tag.kind == TagKind::Expression && apart && argument.starts_with(['.', '$'])
-    })
+    let broken = |tag: &Tag| {
+        let text = src.get(tag.inner.clone()).unwrap_or_default();
+        jinja::check(text, tag.kind).is_some()
+    };
+    let mut expressions = tags.iter().filter(|t| t.kind == TagKind::Expression);
+    expressions.any(|t| go_action(src.get(t.inner.clone()).unwrap_or_default()) && broken(t))
+        && !tags
+            .iter()
+            .any(|t| t.kind == TagKind::Statement && !broken(t))
+}
+
+/// Whether a tag without its braces looks like `.Schema`, `$id` or `if .Extra`.
+fn go_action(text: &str) -> bool {
+    let text = text.trim();
+    let name = word(text.as_bytes()).len();
+    let argument = text[name..].trim_start();
+    // `a.b` is an attribute in Jinja, and `.b` an argument in Go.
+    let apart = name == 0 || argument.len() < text.len() - name;
+    apart && argument.starts_with(['.', '$'])
 }
 
 /// The model or function that a file defines, named by the file: a query
@@ -3360,6 +3373,29 @@ fn a_macro_forgets_only_its_own_conditions() {
     assert_eq!(c.holds("if c"), None);
 }
 
+// Jinja allows white space before an attribute, and Go puts one there.
+#[test]
+fn an_attribute_after_white_space_is_no_go_template() {
+    let user = ("models/u.sql", "select * from {{ ref('m') }}");
+    for src in [
+        "select {{ target .name }} as t from orders",
+        "select {{ dbt_utils\n    .star('x') }} from orders",
+        "select {{ (target .name) }}, {{ f(a .b) | upper }} from orders",
+        // One whole statement of Jinja outweighs a broken expression.
+        "{% set a = 1 %}select {{ .a }} from orders",
+    ] {
+        let found = graph(&[("models/m.sql", src), user]);
+        assert!(found.contains(&"table m".to_owned()), "{src}: {found:?}");
+        assert!(found.contains(&"u > m".to_owned()), "{src}: {found:?}");
+        let broken = found.iter().any(|r| r.starts_with("E_"));
+        assert_eq!(broken, src.contains("{{ .a"), "{src}: {found:?}");
+    }
+    assert_eq!(
+        edges(&[("models/m.sql", "select {{ target .name }} as t"), user,]),
+        ["u > m exact 0.95"]
+    );
+}
+
 // `{{ .Schema }}` is a tag of Go's templates. dbt does not read such a file.
 #[test]
 fn go_templates_are_reported_and_are_no_models() {
@@ -3815,6 +3851,44 @@ fn graph(files: &[(&str, &str)]) -> Vec<String> {
             let end = |id: &String| names.get(id).unwrap_or(id).clone();
             if matches!(r.kind.as_str(), "USES_TYPE" | "CALLS") {
                 rows.push(format!("{} > {}", end(&r.from_id), end(&r.to_id)));
+            }
+        },
+        None,
+    );
+    rows.sort();
+    rows
+}
+
+/// The certainty of each relation between two files that are read as usual.
+#[cfg(test)]
+fn edges(files: &[(&str, &str)]) -> Vec<String> {
+    let mut inv = Inventory {
+        full: true,
+        files: files
+            .iter()
+            .map(|(path, src)| File {
+                id: format!("file:{path}"),
+                path: (*path).into(),
+                language: if path.ends_with("sql") { "SQL" } else { "YAML" }.into(),
+                content: (*src).into(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    let mut names = HashMap::new();
+    for s in inv.files.iter().flat_map(|f| &f.symbols) {
+        names.insert(s.id.clone(), s.qualified_name.to_string());
+    }
+    let mut rows = Vec::new();
+    crate::next::link::resolve_with_sites(
+        &mut inv,
+        |r| {
+            let end = |id: &String| names.get(id).unwrap_or(id).clone();
+            if matches!(r.kind.as_str(), "USES_TYPE" | "CALLS") {
+                let ends = format!("{} > {}", end(&r.from_id), end(&r.to_id));
+                rows.push(format!("{ends} {} {}", r.resolution, r.confidence));
             }
         },
         None,
