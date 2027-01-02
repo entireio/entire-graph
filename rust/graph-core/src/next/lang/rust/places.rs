@@ -2095,7 +2095,7 @@ impl Places {
                 )
             }
             b"scoped_identifier" => {
-                let (value, qualified_self) = self.path_type(callee, src, cx)?;
+                let (value, qualified_self) = self.path_type(callee, src, cx, false)?;
                 (callee.field(b"name")?, value, true, qualified_self)
             }
             _ => return None,
@@ -2139,6 +2139,7 @@ impl Places {
         callee: Node,
         src: &[u8],
         cx: &Context,
+        projection: bool,
     ) -> Option<(Value, Option<usize>)> {
         let mut path = callee.field(b"path")?;
         if path.ty() == b"bracketed_type" {
@@ -2183,7 +2184,9 @@ impl Places {
         let ty = match path.ty() {
             b"identifier" | b"scoped_identifier" => {
                 let path = segments(path, src)?;
-                if !path.last().is_some_and(crate::unicode::capitalised) {
+                // A projected value may come from a lowercase primitive or
+                // alias. Resolve the owner before interpreting its members.
+                if !projection && !path.last().is_some_and(crate::unicode::capitalised) {
                     return None;
                 }
                 self.named(path, Vec::new(), cx)
@@ -2313,7 +2316,7 @@ impl Places {
     // Keep the type-based interpretation of an associated item until
     // all module declarations and aliases in this file are available.
     fn qualified(&mut self, n: Node, src: &[u8], cx: &Context, call: bool) -> Option<Root> {
-        let value = self.path_type(n, src, cx).and_then(|(v, qualified)| {
+        let value = self.path_type(n, src, cx, true).and_then(|(v, qualified)| {
             if qualified.is_some() {
                 return None;
             }
@@ -2549,7 +2552,13 @@ impl Places {
             allows_unsized: false,
         };
         match ty.ty() {
-            b"primitive_type" => text(ty, src).map_or(Ty::Unknown, Ty::Primitive),
+            b"primitive_type" => match text(ty, src) {
+                Some(name) if Integer::primitive(&name).is_some() => {
+                    self.named(vec![name], Vec::new(), cx)
+                }
+                Some(name) => Ty::Primitive(name),
+                None => Ty::Unknown,
+            },
             b"parenthesized_expression"
             | b"block"
             | b"integer_literal"
@@ -2690,12 +2699,45 @@ impl Places {
         fn resolve(ty: &mut Ty, scopes: &Scopes<'_>, aliases: &HashMap<usize, usize>) {
             match ty {
                 Ty::Named(name, arguments) => {
-                    if let Some(end) = name.bind(scopes) {
-                        *ty = match aliases.get(&end) {
-                            Some(&slot) if arguments.is_empty() => Ty::Alias(slot),
-                            _ => Ty::Unknown,
-                        };
-                        return;
+                    let bare = name.path.len() == 1;
+                    match name.binding(scopes) {
+                        Found::Type(found) => name.ty = Some(found),
+                        Found::Alias(end) => {
+                            *ty = match aliases.get(&end) {
+                                Some(&slot) if arguments.is_empty() => Ty::Alias(slot),
+                                _ => Ty::Unknown,
+                            };
+                            return;
+                        }
+                        // A same-named module wins in an expression path
+                        // (resolved below), but cannot supply a type.
+                        Found::Module(_)
+                            if bare
+                                && arguments.is_empty()
+                                && Integer::primitive(&name.name).is_some() =>
+                        {
+                            *ty = Ty::Primitive(name.name.clone());
+                            return;
+                        }
+                        Found::Outside(super::Root::Crate(root), path)
+                            if arguments.is_empty() && !(scopes.workspace)(&root) =>
+                        {
+                            let primitive = match path.as_slice() {
+                                [] if bare => &root,
+                                [module, item]
+                                    if module == "primitive"
+                                        && matches!(root.as_str(), "std" | "core") =>
+                                {
+                                    item
+                                }
+                                _ => return,
+                            };
+                            if Integer::primitive(primitive).is_some() {
+                                *ty = Ty::Primitive(primitive.clone());
+                            }
+                            return;
+                        }
+                        _ => {}
                     }
                     arguments
                         .iter_mut()
@@ -2801,16 +2843,16 @@ impl Places {
             };
             let module = match scopes.type_binding(q.scope, prefix) {
                 Found::Module(module) => module,
-                // A module or alias named usize takes precedence over the primitive.
+                // The legacy integer modules export only the two limits.
                 Found::Outside(super::Root::Crate(root), tail)
-                    if q.call
-                        && root == "usize"
-                        && tail.is_empty()
-                        && prefix == ["usize"]
+                    if !q.call
+                        && matches!(name.as_str(), "MIN" | "MAX")
+                        && matches!(root.as_str(), "std" | "core")
                         && !(scopes.workspace)(&root)
-                        && integer_method(name).is_some() =>
+                        && tail.len() == 1
+                        && Integer::primitive(&tail[0]).is_some() =>
                 {
-                    q.value = step(self.declared(Ty::Primitive(root)), Step::Path(name.clone()));
+                    q.value = Some(self.declared(Ty::Primitive(tail[0].clone())));
                     continue;
                 }
                 _ => continue,
@@ -3044,19 +3086,16 @@ impl Argument {
 
 impl Name {
     fn resolve(&mut self, scopes: &Scopes<'_>) {
-        self.bind(scopes);
+        if let Found::Type(ty) = self.binding(scopes) {
+            self.ty = Some(ty);
+        }
     }
 
-    fn bind(&mut self, scopes: &Scopes<'_>) -> Option<usize> {
+    fn binding(&mut self, scopes: &Scopes<'_>) -> Found {
         for argument in self.arguments.iter_mut().flatten() {
             argument.resolve(scopes);
         }
-        match scopes.type_binding(self.scope, &std::mem::take(&mut self.path)) {
-            Found::Type(ty) => self.ty = Some(ty),
-            Found::Alias(end) => return Some(end),
-            _ => {}
-        }
-        None
+        scopes.type_binding(self.scope, &std::mem::take(&mut self.path))
     }
 }
 

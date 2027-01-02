@@ -3421,6 +3421,33 @@ impl<'r> Resolver<'r> {
                 true,
             ));
         }
+        // Associated items use the resolved integer owner. Only the final
+        // value is tested as a position, so a bit count can still be a shift.
+        if as_index && matches!(&ty, Val::Primitive(n, _) if Integer::primitive(n).is_some()) {
+            match step {
+                Step::Constant(name) => {
+                    return Some((
+                        match name.as_str() {
+                            "MIN" | "MAX" => ty,
+                            "BITS" => Val::Primitive("u32".into(), Vec::new()),
+                            _ => return None,
+                        },
+                        false,
+                    ))
+                }
+                Step::Path(name) => match name.as_str() {
+                    "from" | "default" | "from_be" | "from_le" | "from_be_bytes"
+                    | "from_le_bytes" | "from_ne_bytes" | "min_value" | "max_value" => {
+                        return Some((ty, true))
+                    }
+                    "try_from" => {
+                        return Some((Val::Held(Holder::Maybe("Result"), Box::new(ty)), true))
+                    }
+                    _ => (),
+                },
+                _ => (),
+            }
+        }
         if let Step::Path(name) = step {
             return Some((
                 self.returned(file, ty, name, true, None, as_index, false)?,

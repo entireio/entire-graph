@@ -8723,3 +8723,73 @@ fn adapter(xs: Rc<std::slice::Iter<'_, Item>>) { use ext::Adapter; for x in xs.b
         ["explicit", "hidden", "plain", "shared", "skipped", "wrong"]
     );
 }
+
+#[test]
+fn rust_loop_integer_paths_keep_the_declared_result_type() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+trait SliceOnly { fn tick(&self); }
+impl SliceOnly for [Box<dyn Tick>] { fn tick(&self) {} }
+use std::primitive::usize as Word;
+type Slot = core::primitive::usize;
+type Index = Slot;
+fn direct(xs: &[Box<dyn Tick>]) { xs[usize::MIN].tick(); }
+fn alias(xs: &[Box<dyn Tick>]) { xs[Index::MAX - Slot::MAX].tick(); }
+fn saved(xs: &[Box<dyn Tick>]) { let n = Word::MIN; xs.get(n).unwrap().tick(); }
+fn bits(xs: &[Box<dyn Tick>], i: usize) { xs[i >> (Slot::BITS - 1)].tick(); }
+fn shift(xs: &[Box<dyn Tick>], i: usize) { xs[i << u8::MIN].tick(); }
+fn bytes(xs: &[Box<dyn Tick>], i: usize) { xs[Word::from_le_bytes(i.to_le_bytes())].tick(); }
+fn convert(xs: &[Box<dyn Tick>]) { xs[Slot::try_from(0i32).unwrap()].tick(); }
+fn range(xs: &[Box<dyn Tick>]) { xs[usize::MIN..].tick(); }
+fn shadow(xs: &[Box<dyn Tick>]) {
+    mod usize { pub const MIN: std::ops::RangeFull = ..; }
+    xs[usize::MIN].tick();
+}
+fn qualified(xs: &[Box<dyn Tick>]) {
+    mod usize {}
+    xs[std::primitive::usize::MIN].tick();
+}
+fn bracket(xs: &[Box<dyn Tick>]) { xs[<usize>::from(0u8)].tick(); }
+mod scoped {
+    use super::Tick;
+    mod usize { pub const MIN: std::ops::RangeFull = ..; }
+    fn parameter(xs: &[Box<dyn Tick>], i: usize) { xs[i].tick(); }
+    fn primitive(xs: &[Box<dyn Tick>]) { xs[<usize>::MIN].tick(); }
+}
+fn namesake(xs: &[Box<dyn Tick>]) {
+    struct usize;
+    impl usize { const MAX: std::ops::RangeFull = ..; }
+    type Local = usize;
+    xs[Local::MAX].tick();
+}
+";
+    assert_eq!(
+        rust_loop_index_targets(&[("src/lib.rs", lib)]),
+        [
+            "alias",
+            "bits",
+            "bracket",
+            "bytes",
+            "convert",
+            "direct",
+            "parameter",
+            "primitive",
+            "qualified",
+            "saved",
+            "shift"
+        ]
+    );
+}
+
+#[test]
+fn rust_loop_non_position_constants_and_unconverted_results_stay_unresolved() {
+    let lib = b"
+trait Tick { fn tick(&self); }
+type Index = usize;
+fn bits(xs: &[Box<dyn Tick>]) { xs[Index::BITS].tick(); }
+fn narrow(xs: &[Box<dyn Tick>]) { xs[u8::MIN].tick(); }
+fn unknown(xs: &[Box<dyn Tick>]) { xs[other::usize::MAX].tick(); }
+fn checked(xs: &[Box<dyn Tick>]) { xs[usize::try_from(1i32)].tick(); }
+";
+    assert!(rust_loop_index_targets(&[("src/lib.rs", lib)]).is_empty());
+}
